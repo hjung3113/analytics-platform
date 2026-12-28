@@ -76,7 +76,7 @@ function picture({ layout, paint }: ReturnType<typeof timeline>, at = frame(), r
   const { lines, pixels, width } = drawStrip(layout, paint, at);
   return lines.map((line, i) => ({ ...line, text: [...pixels.subarray(i * width, (i + 1) * width)].map(v => v ? v - 1 : '.').join('') })).filter(line => line.row === row);
 }
-const idAt = ({ layout, paint }: ReturnType<typeof timeline>, x: number, y: number, at = frame()) => { const hit = barAt(layout, paint, at, x, y); return hit && hit.chunk.barId(hit.bar); };
+const idAt = ({ layout, paint }: ReturnType<typeof timeline>, x: number, y: number, at = frame()) => { const hit = barAt(drawStrip(layout, paint, at), x, y); return hit && hit.chunk.barId(hit.bar); };
 
 describe('bars that overlap in one row', () => {
   const two = timeline(['long', 0, 40], ['inside', 10, 20, 1], ['alone', 60, 90]);
@@ -197,9 +197,9 @@ describe('groups of two and of three overlapping bars in one row', () => {
     return rows;
   }
   it.each([24, 16, 13, 30.5])('are each seen where the pointer finds them, on a row of %s px', rowHeight => {
-    const at = frame({ rowHeight }), rows = seen(at), found = new Set<string>();
+    const at = frame({ rowHeight }), strip = drawStrip(mixed.layout, mixed.paint, at), rows = seen(at), found = new Set<string>();
     for (const [y, text] of rows) for (let x = 0; x < 100; x++) {
-      const hit = barAt(mixed.layout, mixed.paint, at, x + 0.5, y + 0.5);
+      const hit = barAt(strip, x + 0.5, y + 0.5);
       expect(text[x]).toBe(hit ? String(mixed.paint.colorOf.get('k')![hit.bar]) : '.'); if (hit) found.add(hit.chunk.barId(hit.bar));
     }
     expect([...found].sort()).toEqual(['a', 'alone', 'b', 'c', 'd', 'e']);
@@ -238,7 +238,7 @@ describe('the edge of what can be shown', () => {
       return { key: String(i), from: i, to: i + 1, carried: i === 1 ? 1 : 0, start: start === null ? none : Float64Array.of(start), end: start === null ? none : Float64Array.of(start + 1), barId: () => `of ${start}` };
     });
     const layout = layoutTimeline({ revision: 'r', domain: [0, 65_537], chunks }, { rows: [{ id: 'a', label: 'A' }], placements: new Map(chunks.map(chunk => [chunk.key, { row: new Uint32Array(chunk.start.length) }])) });
-    expect(barAt(layout, { palette: [], colorOf: new Map() }, frame({ view: [65_500, 65_537] }), 99, 12)?.chunk.key).toBe('65536');
+    expect(barAt(drawStrip(layout, { palette: [], colorOf: new Map() }, frame({ view: [65_500, 65_537] })), 99, 12)?.chunk.key).toBe('65536');
   });
 });
 
@@ -339,7 +339,7 @@ describe('bars that share a pixel', () => {
       }).join('');
       for (let y = band.top; y < band.top + band.height; y++) {
         for (let x = 18; x < 22; x++) {
-          const hit = barAt(cross.layout, cross.paint, crossFrame, x + 0.5, y + 0.5);
+          const hit = barAt(strip, x + 0.5, y + 0.5);
           expect(merged[x]).toBe(hit ? String(cross.paint.colorOf.get('k')![hit.bar]) : '.');
         }
       }
@@ -424,7 +424,7 @@ describe('bars that share a pixel', () => {
       }).join('');
       for (let y = band.top; y < band.top + band.height; y++) {
         for (let x = 9; x < 14; x++) {
-          const hit = barAt(crossing.layout, crossing.paint, crossFrame, x + 0.5, y + 0.5);
+          const hit = barAt(strip, x + 0.5, y + 0.5);
           expect(merged[x]).toBe(hit ? String(crossing.paint.colorOf.get('k')![hit.bar]) : '.');
         }
       }
@@ -711,7 +711,7 @@ describe('bars that share a pixel', () => {
         const y = (py + 0.5) / cfg.dpr;
         for (let px = 0; px < strip.width; px++) {
           const drawn = line ? line[px]! : 0;
-          const hit = barAt(layout, paint, at, (px + 0.5) / cfg.dpr, y);
+          const hit = barAt(strip, (px + 0.5) / cfg.dpr, y);
           const got = hit ? (colors[hit.bar] ?? 0) + 1 : 0;
           if (got !== drawn) { mismatch = `trial=${trial} dpr=${cfg.dpr} rh=${cfg.rowHeight} scroll=${cfg.scroll} px=${px} py=${py} drawn=${drawn} got=${got}`; break; }
         }
@@ -789,7 +789,7 @@ it('keeps generated strip, hit, box and span equal before and after a move', () 
         const painted = strip.pixels.subarray(0, strip.width);
         const from = painted.indexOf(1), to = painted.lastIndexOf(1) + 1;
         const box = barBox(layout, at, place);
-        const hits = painted.map((_, x) => Number(barAt(layout, paint, at, (x + 0.5) / dpr, 12) !== null));
+        const hits = painted.map((_, x) => Number(barAt(strip, (x + 0.5) / dpr, 12) !== null));
         const label = `sample ${sample} at ${dpr} dpr, ${time.join('–')}`;
         expect(hits.every((hit, x) => hit === painted[x]), label).toBe(true);
         if (start <= time[1] && end >= time[0]) {

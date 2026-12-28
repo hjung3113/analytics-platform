@@ -75,7 +75,7 @@ const meta = {
       page: guidedPage(
         [
           ['docs/contract/chart.md', '행 수백 개, 막대 수십만 개를 끌고 확대하며 보는 시간선이다'],
-          ['docs/contract/chart.md', '그 픽셀을 가장 많이 덮는 막대 하나의 색을 고른다'],
+          ['docs/contract/chart.md', '픽셀 순위는 강조(최소 폭 포함), 큰 실제 덮임, 최소 폭 순이다'],
         ],
         [['docs/contract/chart.md', 'SDK는 막대·행·색에 뜻을 붙이지 않는다']],
       ),

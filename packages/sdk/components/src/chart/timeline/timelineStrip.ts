@@ -22,10 +22,11 @@ export type Strip = {
   width: number; lines: StripLine[];
   /** `lines.length` lines of `width`: 0 is empty, else the palette number plus one. */
   pixels: Uint8Array;
-  /** Per-pixel winning rank matching `pixels`; zero on single-colour rows. */
-  scores: Int32Array;
+  /** Per-pixel rank and its index in RowBars, including cover waiting for a pixel to light. */
+  scores: Int32Array; owners: Uint32Array;
+  bands: Band[];
   /** What the lines were made from, and room for the next frame. */
-  layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; spare: Uint8Array | null; spareScores: Int32Array | null;
+  layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; spare: Uint8Array | null; spareScores: Int32Array | null; spareOwners: Uint32Array | null;
   /** Whether it has all rows in sight: a strip stopped before that goes on when it is handed back as `past`. */
   whole: boolean;
 };
@@ -34,15 +35,14 @@ export type Strip = {
 const COVER_MAX = 0x3FFFFF;
 const FULL_COVER = COVER_MAX << 8;
 const EMPHASIS_BASE = 0x40000000;
-const emphasisCache = new WeakMap<TimelinePaint['palette'], Uint8Array>();
-const singleColorCache = new WeakMap<TimelinePaint, WeakMap<TimelineLayout, Uint8Array>>();
+const emphasisCache = new WeakMap<TimelinePaint, Uint8Array>();
 
 function emphasisOf(paint: TimelinePaint): Uint8Array {
-  let flags = emphasisCache.get(paint.palette);
+  let flags = emphasisCache.get(paint);
   if (!flags) {
     flags = new Uint8Array(MOST_COLORS + 1);
     for (let i = 0, last = Math.min(MOST_COLORS, paint.palette.length); i < last; i++) if (paint.palette[i]?.emphasis) flags[i + 1] = 1;
-    emphasisCache.set(paint.palette, flags);
+    emphasisCache.set(paint, flags);
   }
   return flags;
 }
@@ -52,20 +52,6 @@ function pixelScore(value: number, emphasis: boolean, sPx: number, ePx: number, 
   if (emphasis) return EMPHASIS_BASE | value;
   const cover = Math.min(ePx, px + 1) - Math.max(sPx, px);
   return cover > 0 ? (Math.max(1, Math.round(cover * COVER_MAX)) << 8) | value : value;
-}
-
-function isSingleColorRow(layout: TimelineLayout, paint: TimelinePaint, colors: (Uint8Array | undefined)[], bars: RowBars, row: number): boolean {
-  let byLayout = singleColorCache.get(paint); if (!byLayout) singleColorCache.set(paint, byLayout = new WeakMap());
-  let flags = byLayout.get(layout); if (!flags) byLayout.set(layout, flags = new Uint8Array(layout.rows.length));
-  const cached = flags[row]; if (cached) return cached === 1;
-  const { count, chunk: chunks, bar: numbers } = bars;
-  let first = -1, color: Uint8Array | undefined, chunkOfColor = -1;
-  for (let i = 0; i < count; i++) {
-    const chunk = chunks[i] ?? 0; if (chunk !== chunkOfColor) { color = colors[chunk]; chunkOfColor = chunk; }
-    const v = Math.min(MOST_COLORS - 1, color ? color[numbers[i] ?? 0] ?? 0 : 0);
-    if (first < 0) first = v; else if (v !== first) { flags[row] = 2; return false; }
-  }
-  flags[row] = 1; return true;
 }
 
 const rowsOf = new WeakMap<TimelineLayout, (RowBars | undefined)[]>();
@@ -170,15 +156,6 @@ function lineBox(frame: StripFrame, row: number, line: number, lines: number) {
   const from = Math.round(height * line / lines), to = Math.round(height * (line + 1) / lines);
   return { top: top + from, height: Math.max(1, to - from - (line + 1 < lines ? 1 : 0)) };
 }
-/** The row whose painted box covers device y `py`, using the same rounding as `lineBox`. */
-function rowAt(frame: StripFrame, count: number, y: number, py: number) {
-  const guess = Math.floor((y + frame.scroll) / frame.rowHeight);
-  for (let r = Math.max(0, guess - 1), last = Math.min(count - 1, guess + 1); r <= last; r++) {
-    const { top, height } = rowBox(frame, r);
-    if (py >= top && py < top + height) return r;
-  }
-  return -1;
-}
 export const isSplit = (rowHeight: number, lines: number) => lines > 1 && rowHeight / lines >= LEAST_LINE;
 
 /**
@@ -197,35 +174,6 @@ export function barSpan({ view, width, dpr }: StripFrame, start: number, end: nu
 export function enoughInView(start: number, end: number, [from, to]: readonly [number, number]) {
   return Math.min(end, to) - Math.max(start, from) >= Math.min(end - start, (to - from) / 50);
 }
-/** One candidate per run of columns where the inputs to barAt are constant, ordered by distance to the preferred x. */
-export function nearestBarColumns(layout: TimelineLayout, frame: StripFrame, row: number, first: number, last: number, x: number) {
-  const cuts = new Set([first, last]);
-  if (last - first > 8) {
-    const bars = rowBars(layout, row), [viewFrom, viewTo] = frame.view;
-    const width = Math.round(frame.width * frame.dpr), scale = width / (viewTo - viewFrom);
-    const cut = (px: number) => { if (px > first && px < last) cuts.add(px); };
-    let previousStart = -Infinity, previousEnd = -Infinity;
-    for (let i = firstAt(bars, viewFrom); i < bars.count; i++) {
-      const start = itemAt(bars.start, i), end = itemAt(bars.end, i);
-      if (start > viewTo) break;
-      if (end < viewFrom) continue;
-      if (start === previousStart && end === previousEnd) continue;
-      previousStart = start; previousEnd = end;
-      const span = barSpan(frame, start, end); if (!span) continue;
-      const { from, to } = span;
-      const sPx = (start - viewFrom) * scale, ePx = (end - viewFrom) * scale;
-      // Isolate partial coverage, and split wherever the rounded span lights or stops lighting the column.
-      cut(from); cut(to); cut(Math.floor(sPx)); cut(Math.ceil(sPx)); cut(Math.floor(ePx)); cut(Math.ceil(ePx));
-      if (cuts.size > last - first) break;
-    }
-  } else {
-    for (let px = first + 1; px < last; px++) cuts.add(px);
-  }
-  const edges = [...cuts].sort((a, b) => a - b);
-  const nearest = Math.ceil(x * frame.dpr - 1);
-  const samples = edges.slice(1).map((end, i) => Math.max(itemAt(edges, i), Math.min(end - 1, nearest)));
-  return samples.sort((a, b) => Math.abs(a + 0.5 - x * frame.dpr) - Math.abs(b + 0.5 - x * frame.dpr));
-}
 const visibleRows = ({ scroll, height, rowHeight }: StripFrame, count: number) => ({ first: Math.max(0, Math.floor(scroll / rowHeight)), last: Math.min(count, Math.ceil((scroll + height) / rowHeight)) });
 /** The colours of each chunk of the layout, looked up once and not per bar. */
 const colorsOf = (layout: TimelineLayout, paint: TimelinePaint) => layout.chunks.map(({ chunk }) => paint.colorOf.get(chunk.key));
@@ -241,6 +189,7 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
   const { first, last } = visibleRows(frame, layout.rows.length), room = (last - first) * width;
   const spare = past?.spare; let pixels = spare && spare.length >= room ? spare : new Uint8Array(room);
   const spareScores = past?.spareScores; let scores = spareScores && spareScores.length >= room ? spareScores : new Int32Array(room);
+  const spareOwners = past?.spareOwners; let owners = spareOwners && spareOwners.length >= room ? spareOwners : new Uint32Array(room);
   const same = past && past.layout === layout && past.paint === paint && past.width === width && past.frame.dpr === frame.dpr && past.frame.rowHeight === frame.rowHeight
     && past.frame.view[0] === frame.view[0] && past.frame.view[1] === frame.view[1] ? past : null;
   let copied = 0;
@@ -250,7 +199,9 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
       const size = Math.max(at + width, pixels.length * 2);
       const more = new Uint8Array(size); more.set(pixels); pixels = more;
       const moreScores = new Int32Array(size); moreScores.set(scores); scores = moreScores;
+      const moreOwners = new Uint32Array(size); moreOwners.set(owners); owners = moreOwners;
     }
+    // An owner slot is read only when its pixel is lit and has a score.
     pixels.fill(0, at, at + width); scores.fill(0, at, at + width); lines.push({ row, line, count, ...lineBox(frame, row, line, count) });
     return at;
   };
@@ -265,13 +216,13 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
           const { line, count } = itemAt(same.lines, copied), at = add(row, line, count);
           pixels.set(same.pixels.subarray(copied * width, (copied + 1) * width), at);
           scores.set(same.scores.subarray(copied * width, (copied + 1) * width), at);
+          owners.set(same.owners.subarray(copied * width, (copied + 1) * width), at);
         }
         continue;
       }
     }
     const bars = rowBars(layout, row), whole = add(row, 0, 1), splits = frame.rowHeight >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
     const { count, start: starts, end: ends, chunk: chunks, bar: numbers, lines: shares } = bars;
-    const singleColor = isSingleColorRow(layout, paint, colors, bars, row);
     let color: Uint8Array | undefined, chunkOfColor = -1;
     // The px the bar before this one covered on the whole row, and its uniform score/value: a bar inside them that cannot beat it changes nothing.
     let lastFrom = 0, lastTo = 0, lastTop = 0;
@@ -289,31 +240,23 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
         const share = shares[i] ?? 1, key = share * 256 + itemAt(bars.line, i); split ??= new Map();
         line = split.get(key) ?? add(row, itemAt(bars.line, i), share); split.set(key, line);
       }
-      if (singleColor) {
-        if (!isLineSplit) {
-          if (value <= lastTop && left >= lastFrom && to <= lastTo) continue;
-          lastFrom = left; lastTo = to; lastTop = value;
-        }
-        for (let x = line + left, endX = line + to; x < endX; x++) if ((pixels[x] ?? 0) < value) pixels[x] = value;
-        continue;
-      }
       if (emphasis[value]) {
         const score = EMPHASIS_BASE | value;
         if (!isLineSplit) {
-          if (score <= lastTop && left >= lastFrom && to <= lastTo) continue;
+          if (score < lastTop && left >= lastFrom && to <= lastTo) continue;
           lastFrom = left; lastTo = to; lastTop = score;
         }
-        for (let x = line + left, endX = line + to; x < endX; x++) if (score > (scores[x] ?? 0)) { scores[x] = score; pixels[x] = value; }
+        for (let x = line + left, endX = line + to; x < endX; x++) if (score >= (scores[x] ?? 0)) { scores[x] = score; owners[x] = i; pixels[x] = value; }
         continue;
       }
       if (ePx > sPx) {
         if (left > 0 && sPx < left) {
           const s = pixelScore(value, false, sPx, ePx, left - 1), x = line + left - 1;
-          if (s > (scores[x] ?? 0)) { scores[x] = s; if (pixels[x]) pixels[x] = value; }
+          if (s >= (scores[x] ?? 0)) { scores[x] = s; owners[x] = i; if (pixels[x]) pixels[x] = value; }
         }
         if (ePx > to) for (let px = to, coverTo = Math.min(width, Math.ceil(ePx)); px < coverTo; px++) {
           const s = pixelScore(value, false, sPx, ePx, px), x = line + px;
-          if (s > (scores[x] ?? 0)) { scores[x] = s; if (pixels[x]) pixels[x] = value; }
+          if (s >= (scores[x] ?? 0)) { scores[x] = s; owners[x] = i; if (pixels[x]) pixels[x] = value; }
         }
       }
       const fullFrom = Math.max(left, Math.ceil(sPx)), fullTo = Math.min(to, Math.floor(ePx));
@@ -321,96 +264,114 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
         const full = FULL_COVER | value;
         for (let px = left; px < fullFrom; px++) {
           const s = pixelScore(value, false, sPx, ePx, px), x = line + px;
-          if (s > (scores[x] ?? 0)) { scores[x] = s; pixels[x] = value; } else if (!pixels[x]) pixels[x] = (scores[x] ?? 0) & 0xFF;
+          if (s >= (scores[x] ?? 0)) { scores[x] = s; owners[x] = i; pixels[x] = value; } else if (!pixels[x]) pixels[x] = (scores[x] ?? 0) & 0xFF;
         }
         for (let x = line + fullFrom, endX = line + fullTo; x < endX; x++) {
-          if (full > (scores[x] ?? 0)) { scores[x] = full; pixels[x] = value; } else if (!pixels[x]) pixels[x] = (scores[x] ?? 0) & 0xFF;
+          if (full >= (scores[x] ?? 0)) { scores[x] = full; owners[x] = i; pixels[x] = value; } else if (!pixels[x]) pixels[x] = (scores[x] ?? 0) & 0xFF;
         }
         for (let px = fullTo; px < to; px++) {
           const s = pixelScore(value, false, sPx, ePx, px), x = line + px;
-          if (s > (scores[x] ?? 0)) { scores[x] = s; pixels[x] = value; } else if (!pixels[x]) pixels[x] = (scores[x] ?? 0) & 0xFF;
+          if (s >= (scores[x] ?? 0)) { scores[x] = s; owners[x] = i; pixels[x] = value; } else if (!pixels[x]) pixels[x] = (scores[x] ?? 0) & 0xFF;
         }
       } else {
         for (let px = left; px < to; px++) {
           const x = line + px;
           const s = px >= ePx ? value : pixelScore(value, false, sPx, ePx, px);
-          if (s > (scores[x] ?? 0)) { scores[x] = s; pixels[x] = value; } else if (!pixels[x]) pixels[x] = (scores[x] ?? 0) & 0xFF;
+          if (s >= (scores[x] ?? 0)) { scores[x] = s; owners[x] = i; pixels[x] = value; } else if (!pixels[x]) pixels[x] = (scores[x] ?? 0) & 0xFF;
         }
       }
     }
     stop = enough?.() === true;
   }
-  return { width, lines, pixels, scores, layout, paint, frame, spare: past?.pixels ?? null, spareScores: past?.scores ?? null, whole: row >= last };
+  return {
+    width, lines, pixels, scores, owners, bands: bandsOf(lines), layout, paint, frame, whole: row >= last,
+    spare: past?.pixels ?? null, spareScores: past?.scores ?? null, spareOwners: past?.owners ?? null,
+  };
 }
 
 /** A stretch of a row with the same picture from top to bottom, in device px, and the lines of the strip that show in it. */
-export type Band = { top: number; height: number; lines: number[] };
+export type Band = { row: number; top: number; height: number; lines: number[] };
 /** Parts each row where one of its lines begins or ends. Groups with another number of overlapping bars have lines of other heights, which cross. */
 export function bandsOf(lines: readonly StripLine[]): Band[] {
   const bands: Band[] = [];
   for (let first = 0, next = 0; first < lines.length; first = next) {
     const { row, top, height } = itemAt(lines, first); next = first + 1;
-    if (lines[next]?.row !== row) { bands.push({ top, height, lines: [first] }); continue; }
+    if (lines[next]?.row !== row) { bands.push({ row, top, height, lines: [first] }); continue; }
     const edges = new Set([top, top + height]);
     for (; lines[next]?.row === row; next++) { const line = itemAt(lines, next); edges.add(line.top).add(line.top + line.height); }
     const at = [...edges].sort((a, b) => a - b);
     for (let i = 0; i + 1 < at.length; i++) {
       const from = itemAt(at, i), to = itemAt(at, i + 1), shown: number[] = [];
       for (let j = first; j < next; j++) { const line = itemAt(lines, j); if (line.top <= from && line.top + line.height >= to) shown.push(j); }
-      bands.push({ top: from, height: to - from, lines: shown });
+      bands.push({ row, top: from, height: to - from, lines: shown });
     }
   }
   return bands;
 }
 
 export type BarPlace = { chunk: TimelineChunk; bar: number; row: number };
-/** The bar drawn at a place of the plot (CSS px). A pixel between rows belongs to no bar. Where several share the pixel, the highest rank wins, then the later bar. */
-export function barAt(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, x: number, y: number): BarPlace | null {
-  const width = Math.round(frame.width * frame.dpr), px = Math.floor(x * frame.dpr), py = y * frame.dpr;
-  const row = rowAt(frame, layout.rows.length, y, py);
-  if (row < 0 || x < 0 || x > frame.width || px < 0 || px >= width) return null;
-  const bars = rowBars(layout, row), colors = colorsOf(layout, paint), emphasis = emphasisOf(paint);
-  const [viewFrom, viewTo] = frame.view, perPx = (viewTo - viewFrom) / width, scale = width / (viewTo - viewFrom);
-  const splits = frame.rowHeight >= 2 * LEAST_LINE;
-  // Include bars moved in by the minimum width and bars that only cover part of this column.
-  const reach = Math.round(1.5 * frame.dpr) + 1;
-  const first = firstAt(bars, viewFrom + Math.max(0, px - reach) * perPx);
-  const lastStart = px + reach >= width ? viewTo : viewFrom + (px + reach) * perPx;
-  let after = bars.count;
-  for (let low = first; low < after;) {
-    const middle = (low + after) >>> 1;
-    if (itemAt(bars.start, middle) <= lastStart) low = middle + 1;
-    else after = middle;
+/** First band ending below this device y. */
+function firstBand({ bands }: Strip, y: number) {
+  let low = 0;
+  for (let high = bands.length; low < high;) {
+    const mid = (low + high) >>> 1, { top, height } = itemAt(bands, mid);
+    if (top + height <= y) low = mid + 1; else high = mid;
   }
-  const strongestEmphasis = emphasis.lastIndexOf(1);
-  type Hit = { lit: boolean; top: number; order: number; found: BarPlace | null };
-  const wholeHit: Hit = { lit: false, top: 0, order: -1, found: null };
-  let byLine: Map<number, Hit> | null = null;
-  for (let i = after - 1; i >= first; i--) {
-    const start = itemAt(bars.start, i), end = itemAt(bars.end, i);
-    const span = barSpan(frame, start, end); if (!span) continue;
-    const sPx = (start - viewFrom) * scale, ePx = (end - viewFrom) * scale;
-    const inSpan = px >= span.from && px < span.to;
-    const chunk = itemAt(bars.chunk, i), bar = itemAt(bars.bar, i), value = (colors[chunk] ? Math.min(MOST_COLORS - 1, itemAt(colors[chunk], bar)) : 0) + 1;
-    const isEmphasis = emphasis[value] === 1;
-    if (!inSpan && (isEmphasis || !(ePx > sPx && px >= Math.floor(sPx) && px < Math.ceil(ePx)))) continue;
-    const count = itemAt(bars.lines, i), isLineSplit = splits && isSplit(frame.rowHeight, count);
-    let hit = wholeHit;
-    if (isLineSplit) {
-      const lineNo = itemAt(bars.line, i), box = lineBox(frame, row, lineNo, count);
-      if (py < box.top || py >= box.top + box.height) continue;
-      const key = count * 256 + lineNo; byLine ??= new Map();
-      hit = byLine.get(key) ?? { lit: false, top: 0, order: -1, found: null }; byLine.set(key, hit);
+  return low;
+}
+
+/** The winning strip index in a band. The score includes the palette tie-break. */
+export function winningPixel({ width, pixels, scores, owners }: Strip, { lines }: Band, x: number) {
+  let best = -1;
+  for (const line of lines) {
+    const at = line * width + x;
+    if (!pixels[at]) continue;
+    if (best < 0 || itemAt(scores, at) > itemAt(scores, best)
+      || (scores[at] === scores[best] && itemAt(owners, at) > itemAt(owners, best))) best = at;
+  }
+  return best;
+}
+
+function placeOf({ layout, owners }: Strip, row: number, at: number): BarPlace {
+  const bars = rowBars(layout, row), owner = itemAt(owners, at);
+  return { row, chunk: itemAt(layout.chunks, itemAt(bars.chunk, owner)).chunk, bar: itemAt(bars.bar, owner) };
+}
+
+/** The drawn bar under a plot point in CSS px. */
+export function barAt(strip: Strip, x: number, y: number): BarPlace | null {
+  const { dpr, width, height } = strip.frame, px = Math.floor(x * dpr), py = y * dpr;
+  if (x < 0 || x >= width || y < 0 || y >= height || px >= strip.width || py >= Math.round(height * dpr)) return null;
+  const band = strip.bands[firstBand(strip, py)];
+  if (!band || py < band.top) return null;
+  const at = winningPixel(strip, band, px);
+  return at < 0 ? null : placeOf(strip, band.row, at);
+}
+
+/** The closest owned column in the visible box, then the closest band in that column. */
+export function nearestOwnedPoint(strip: Strip, place: BarPlace, box: { left: number; right: number; top: number; bottom: number }, x: number, y: number) {
+  const { dpr, height } = strip.frame, { left, right, top } = box, bottom = Math.min(box.bottom * dpr, Math.round(height * dpr));
+  const bars = rowBars(strip.layout, place.row);
+  const first = Math.round(left * dpr), last = Math.min(strip.width, Math.ceil(right * dpr));
+  let best: { x: number; y: number } | null = null, dx = Infinity, dy = Infinity;
+  for (let i = firstBand(strip, top * dpr); i < strip.bands.length; i++) {
+    const band = itemAt(strip.bands, i);
+    if (band.top >= bottom || band.row > place.row) break;
+    if (band.row !== place.row) continue;
+    const fromY = Math.max(top * dpr, band.top), toY = Math.min(bottom, band.top + band.height);
+    const sampleY = y * dpr >= fromY && y * dpr < toY ? y : (fromY + toY) / (2 * dpr);
+    const distanceY = Math.abs(sampleY - y);
+    for (let px = first; px < last; px++) {
+      const at = winningPixel(strip, band, px);
+      if (at < 0) continue;
+      const owner = itemAt(strip.owners, at);
+      if (bars.bar[owner] !== place.bar || strip.layout.chunks[bars.chunk[owner] ?? -1]?.chunk !== place.chunk) continue;
+      const centreX = (px / dpr + Math.min(right, (px + 1) / dpr)) / 2, distanceX = Math.abs(px + 0.5 - x * dpr);
+      if (distanceX < dx || (distanceX === dx && (best === null || centreX < best.x || (centreX === best.x && distanceY < dy)))) {
+        best = { x: centreX, y: sampleY }; dx = distanceX; dy = distanceY;
+      }
     }
-    if (inSpan) hit.lit = true;
-    // This emphasis lights its own line and nothing earlier can beat it or win a tie.
-    if (isEmphasis && value === strongestEmphasis) return { chunk: itemAt(layout.chunks, chunk).chunk, bar, row };
-    const score = pixelScore(value, isEmphasis, sPx, ePx, px);
-    if (score > hit.top) { hit.top = score; hit.order = i; hit.found = { chunk: itemAt(layout.chunks, chunk).chunk, bar, row }; }
   }
-  let found = wholeHit.lit ? wholeHit.found : null, top = wholeHit.lit ? wholeHit.top : 0, order = wholeHit.lit ? wholeHit.order : -1;
-  if (byLine) for (const hit of byLine.values()) if (hit.lit && (hit.top > top || (hit.top === top && hit.order > order))) { top = hit.top; order = hit.order; found = hit.found; }
-  return found;
+  return best;
 }
 
 /** The box of a bar in one of its rows, in CSS px of the plot; null when it is out of sight. */

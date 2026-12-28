@@ -8,7 +8,7 @@ import { analysisGesture, type ScreenGestureOf } from './timelineGestures';
 import type { GroupHeading } from './timelineFold';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { bandsOf, barAt, barBox, drawStrip, enoughInView, LEAST_LINE, nearestBarColumns, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { barAt, barBox, drawStrip, enoughInView, nearestOwnedPoint, winningPixel, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
 import { timelineTicks } from './timelineTicks';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
@@ -68,7 +68,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** What the frame on screen was drawn from: hits, texts, keyboard place and heading boxes read this, not later values. */
   type DrawnHeading = { top: number; bottom: number; whole: string; short: string };
   let drawn: {
-    layout: TimelineLayout; paint: TimelinePaint; strip: StripFrame; lines: Strip['lines'];
+    strip: Strip;
     describe: TimelineState['describe']; emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
     nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[]; focus: BarPlace | null;
   } | null = null;
@@ -107,38 +107,27 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return colors;
   }
   /** Stretches the px [from, to) of the strip to the rows; `empty` is the pixel where there is no bar. */
-  function stretch(ctx: CanvasRenderingContext2D, frame: TimelineFrame, { width, lines, pixels, scores }: Strip, sheet: Sheet, empty: number, from: number, to: number) {
-    const { canvas: on, context } = sheet; if (!context || !lines.length || to <= from) return;
-    const bands = bandsOf(lines);
+  function stretch(ctx: CanvasRenderingContext2D, frame: TimelineFrame, strip: Strip, sheet: Sheet, empty: number, from: number, to: number) {
+    const { bands, width, pixels } = strip, { canvas: on, context } = sheet; if (!context || !bands.length || to <= from) return;
     if (!sheet.image || sheet.image.width !== width || sheet.image.height < bands.length) {
       sheet.image = new ImageData(width, Math.max(bands.length, sheet.image?.width === width ? sheet.image.height : 0));
       on.width = width; on.height = sheet.image.height;
     }
     const { image } = sheet, out = new Uint32Array(image.data.buffer), pixel = pixelColors().bars.slice(); pixel[0] = empty;
     let at = 0;
-    for (const { lines: [first = 0, ...others] } of bands) {
-      const own = first * width;
-      // Crossing lines merge by the same pixel score as drawStrip and barAt.
-      if (!others.length) for (let x = from; x < to; x++) out[at + x] = pixel[pixels[own + x] ?? 0] ?? 0;
-      else for (let x = from; x < to; x++) {
-        let best = own + x, bestScore = pixels[best] ? scores[best] ?? 0 : 0;
-        for (const line of others) {
-          const idx = line * width + x;
-          if (!pixels[idx]) continue;
-          const score = scores[idx] ?? 0;
-          if (!pixels[best] || score > bestScore || (score === bestScore && (pixels[idx] ?? 0) > (pixels[best] ?? 0))) { best = idx; bestScore = score; }
-        }
-        out[at + x] = pixel[pixels[best] ?? 0] ?? 0;
-      }
+    for (const band of bands) {
+      const own = (band.lines[0] ?? 0) * width;
+      if (band.lines.length === 1) for (let x = from; x < to; x++) out[at + x] = pixel[pixels[own + x] ?? 0] ?? 0;
+      else for (let x = from; x < to; x++) out[at + x] = pixel[pixels[winningPixel(strip, band, x)] ?? 0] ?? 0;
       at += width;
     }
     context.putImageData(image, 0, 0, from, 0, to - from, bands.length);
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
     const left = Math.round(frame.gutter * frame.ratio) + from;
-    // Low rows stand against each other and are never parted: all go in one call.
+    // Nearest-neighbour stretching keeps the band edges only when contiguous bands have equal heights.
     for (let i = 0; i < bands.length;) {
-      const { top } = itemAt(bands, i), low = rowHeight() < 2 * LEAST_LINE; let next = i, bottom = top;
-      do { const band = itemAt(bands, next++); bottom = band.top + band.height; } while (low && bands[next]?.top === bottom);
+      const { top, height } = itemAt(bands, i); let next = i, bottom = top;
+      do { const band = itemAt(bands, next++); bottom = band.top + band.height; } while (bands[next]?.top === bottom && bands[next]?.height === height);
       ctx.drawImage(on, from, i, to - from, next - i, left, top, to - from, bottom - top); i = next;
     }
     ctx.restore();
@@ -241,11 +230,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // After the texts: they make the browser work out the styles of the page there and then, also those of names written before them.
     drawNames(frame);
     drawn = {
-      layout: state.layout, paint: state.paint, strip: strip.frame, lines: strip.lines,
+      strip,
       describe: state.describe, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
       nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings, focus,
     };
-    return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight || last.emptyTimes !== drawn.emptyTimes);
+    return last !== null && (last.strip.layout !== strip.layout || last.strip.paint !== strip.paint || last.strip.frame.rowHeight !== strip.frame.rowHeight || last.emptyTimes !== drawn.emptyTimes);
   }
 
   /** A line over the first row of each group, while the rows are high enough to spare it. */
@@ -380,11 +369,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     });
   }
 
-  function placeAt(x: number, y: number) { return drawn && x >= NAME_GUTTER ? barAt(drawn.layout, drawn.paint, drawn.strip, x - NAME_GUTTER, y) : null; }
+  function placeAt(x: number, y: number) { return drawn && x >= NAME_GUTTER ? barAt(drawn.strip, x - NAME_GUTTER, y) : null; }
   function hoverAt(x: number, y: number): TimelineHover {
     const place = placeAt(x, y); if (place && drawn) return { text: drawn.describe(place), ofFrame: 'recheck' };
     if (!drawn || x < NAME_GUTTER) return { text: null, ofFrame: false };
-    const { strip } = drawn, time = strip.view[0] + (x - NAME_GUTTER) / strip.width * (strip.view[1] - strip.view[0]), row = drawn.layout.rows[Math.floor((y + strip.scroll) / strip.rowHeight)];
+    const { frame: { view, width, scroll, rowHeight }, layout } = drawn.strip;
+    const time = view[0] + (x - NAME_GUTTER) / width * (view[1] - view[0]), row = layout.rows[Math.floor((y + scroll) / rowHeight)];
     const empty = emptyTimeAt(drawn.emptyTimes, time, row?.id);
     return { text: empty ? `${drawn.emptyNames[empty.kind]} · ${drawn.describeTimes(empty.from, empty.to)}` : null, ofFrame: empty ? 'recheck' : false };
   }
@@ -435,7 +425,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   function onFrame() {
     if (!drawn) return;
-    const top = drawn.strip.scroll / drawn.strip.rowHeight, row = state.layout.rows[Math.floor(top)];
+    const { scroll, rowHeight } = drawn.strip.frame, top = scroll / rowHeight, row = state.layout.rows[Math.floor(top)];
     // Without rows there is no place to note: the one asked for waits for them.
     if (row) topPart = top - Math.floor(top);
     shown = { ...shown, time: host.view(), topRowId: row?.id ?? shown.topRowId }; view.report(shown);
@@ -447,7 +437,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: () => { colors = null; sheets.clear(); },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
-    press: (x, y) => { focus = null; if (drawn?.layout === state.layout) drawn.focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
+    press: (x, y) => { focus = null; if (drawn?.strip.layout === state.layout) drawn.focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
     onFrame, onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
   host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
@@ -540,20 +530,21 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) focusRowId = itemAt(state.layout.rows, focus.row).id;
         revealPlace(focus); host.schedule(false);
       }
-      if (drawn?.layout === state.layout) drawn.focus = focus;
+      if (drawn?.strip.layout === state.layout) drawn.focus = focus;
       sayFocus();
     },
     focus: () => focus,
-    clearFocus() { if (focus) { focus = null; if (drawn?.layout === state.layout) drawn.focus = null; host.schedule(false); sayFocus(); } },
+    clearFocus() { if (focus) { focus = null; if (drawn?.strip.layout === state.layout) drawn.focus = null; host.schedule(false); sayFocus(); } },
     /** The bar under a place of the page, and the place of the page a bar is at. */
     barAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placeAt(clientX - box.left, clientY - box.top); },
     pointOf(place: BarPlace) {
       const frame = drawn; if (!frame) return null;
       const id = place.chunk.barId(place.bar);
-      const { layout, paint, strip, lines } = frame, { dpr } = strip;
+      const picture = frame.strip, { layout, frame: strip } = picture;
       const rect = canvas.getBoundingClientRect();
       const client = (x: number, y: number) => ({ x: rect.left + NAME_GUTTER + x, y: rect.top + y });
       let fallback: ReturnType<typeof client> | null = null;
+      const first = place === focus && frame.focus?.chunk.barId(frame.focus.bar) === id ? frame.focus : layout === state.layout ? place : null;
       function anchor(on: BarPlace) {
         const bar = barBox(layout, strip, on);
         if (!bar) return null;
@@ -562,29 +553,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         if (left >= right || top >= bottom) return null;
         const x = right - left > 4 ? left + 4 : (left + right) / 2, y = (top + bottom) / 2;
         const preferred = client(x, y);
-        const wins = (point: ReturnType<typeof client>) => {
-          const hit = barAt(layout, paint, strip, (point.x - rect.left) - NAME_GUTTER, point.y - rect.top);
-          return hit?.row === on.row && hit.chunk.barId(hit.bar) === id;
-        };
-        if (wins(preferred)) return preferred;
-        fallback ??= preferred;
-        const ys = [y];
-        for (const band of bandsOf(lines.filter(line => line.row === on.row))) {
-          const from = Math.max(top, band.top / dpr), to = Math.min(bottom, (band.top + band.height) / dpr);
-          if (from < to && (y < from || y >= to)) ys.push((from + to) / 2);
-        }
-        ys.sort((a, b) => Math.abs(a - y) - Math.abs(b - y));
-        const first = Math.round(left * dpr), last = Math.min(Math.round((bar.x + bar.width) * dpr), Math.ceil(right * dpr));
-        for (const px of nearestBarColumns(layout, strip, on.row, first, last, x)) {
-          const centre = (px / dpr + Math.min(right, (px + 1) / dpr)) / 2;
-          for (const sampleY of ys) {
-            const point = client(centre, sampleY);
-            if (wins(point)) return point;
-          }
-        }
-        return null;
+        // The preferred anchor can land on an edge after translation into client coordinates.
+        const shownY = preferred.y - rect.top;
+        const hit = barAt(picture, preferred.x - rect.left - NAME_GUTTER, shownY);
+        if (hit?.row === on.row && hit.chunk.barId(hit.bar) === id) return preferred;
+        if (!first || on === first) fallback ??= preferred;
+        const owned = nearestOwnedPoint(picture, on, { left, right, top, bottom }, x, shownY);
+        return owned && client(owned.x, owned.y);
       }
-      const first = place === focus && frame.focus?.chunk.barId(frame.focus.bar) === id ? frame.focus : layout === state.layout ? place : null;
       const nearby = first && anchor(first); if (nearby) return nearby;
       const same = placesOf(layout, id);
       if (same) {
@@ -605,7 +581,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
       const heading = drawn.headings[low];
       if (heading && y >= heading.top && y < heading.bottom) return { name: heading.whole, drawn: drawn.allRows ? undefined : heading.short };
-      const row = Math.floor(y / drawn.strip.rowHeight), whole = drawn.layout.rows[row]?.label;
+      const row = Math.floor(y / drawn.strip.frame.rowHeight), whole = drawn.strip.layout.rows[row]?.label;
       return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
     },
     clearHover: host.clearHover, dragging: host.dragging, dropDrag: host.dropDrag,

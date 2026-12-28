@@ -6,17 +6,22 @@ import { itemAt } from '../../itemAt';
 import { CHART_MARKS } from '../chartMarks';
 import { Timeline, type TimelineProps } from '../Timeline';
 import { layoutTimeline } from '../timeline/timelineLayout';
-import { barAt, barBox } from '../timeline/timelineStrip';
+import * as renderers from '../timeline/timelineRenderer';
+import { barAt, barBox, drawStrip } from '../timeline/timelineStrip';
 import { TimelineViewStore } from '../timeline/timelineView';
 import * as strips from '../timeline/timelineStrip';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 
 const logs = new Map<HTMLCanvasElement, Op[]>();
+type Blit = { image: ImageData; source: number[]; destination: number[] };
+const images = new Map<HTMLCanvasElement, ImageData>();
+const blits = new Map<HTMLCanvasElement, Blit[]>();
+let sampleColors = 0, swatch = 0;
 let queue: Map<number, FrameRequestCallback>; let counter: number;
 function flush() { act(() => { for (let turn = 0; queue.size && turn < 5; turn++) { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); }); } }); }
 beforeEach(() => {
-  logs.clear(); counter = 0; queue = new Map();
+  logs.clear(); images.clear(); blits.clear(); sampleColors = swatch = 0; counter = 0; queue = new Map();
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; } });
@@ -25,12 +30,25 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
     const ops = logs.get(this) ?? []; logs.set(this, ops);
     return new Proxy(recordingContext(ops) as object, {
-      get: (target, key) => key === 'putImageData' ? () => {} : key === 'drawImage' ? (_: unknown, ...at: number[]) => { ops.push(['drawImage', ...at] as Op); } : key === 'getImageData' ? () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) }) : Reflect.get(target, key) as unknown,
+      get: (target, key) => {
+        if (key === 'putImageData') return (image: ImageData) => { if (sampleColors) images.set(this, image); };
+        if (key === 'drawImage') return (sheet: HTMLCanvasElement, ...at: number[]) => {
+          ops.push(['drawImage', ...at] as Op);
+          const image = images.get(sheet);
+          if (image) {
+            const calls = blits.get(this) ?? [];
+            calls.push({ image, source: at.slice(0, 4), destination: at.slice(4) });
+            blits.set(this, calls);
+          }
+        };
+        if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray([sampleColors ? (++swatch % (sampleColors + 1)) : 1, 2, 3, 255]) });
+        return Reflect.get(target, key) as unknown;
+      },
       set: (target, key, value) => Reflect.set(target, key, value),
     }) as never;
   } as never);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // A second is a pixel: the plot is 424 px wide.
 const S = 1000, GUTTER = 176, chunk: TimelineChunk = {
@@ -874,6 +892,142 @@ const edgeChunk: TimelineChunk = {
 };
 const edgeData: TimelineData = { revision: 'edge', domain: [edgeChunk.from, edgeChunk.to], chunks: [edgeChunk] };
 
+it('C1: opens the menu on the owned split band with a fractional canvas offset', () => {
+  vi.stubGlobal('devicePixelRatio', 1.25);
+  const narrow = { ...edgeChunk, start: Float64Array.of(0, 0, 0, 0, 100, 100), end: Float64Array.of(100, 100, 100, 100, 200, 200), barId: (i: number) => `b${i}` };
+  const colors = { palette: [{ ...itemAt(paint.palette, 0), emphasis: true }, itemAt(paint.palette, 1)], colorOf: new Map([['k', Uint8Array.of(0, 0, 0, 0, 1, 1)]]) };
+  const onBarMenu = vi.fn<(id: string, at: { x: number; y: number }) => void>();
+  shown({ data: { ...edgeData, chunks: [narrow] }, rows: oneRow(6), paint: colors, view: new TimelineViewStore({ time: edgeTime, rowHeight: 19.2 }), selectedBarId: 'b4', onBarMenu });
+  vi.spyOn(canvas(), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100.1, 600, 24));
+  fireEvent.contextMenu(canvas(), { clientX: 176.4, clientY: 105.3 });
+  expect(onBarMenu).toHaveBeenLastCalledWith('b4', expect.any(Object));
+  fireEvent.contextMenu(region());
+  const anchor = onBarMenu.mock.lastCall?.[1];
+  expect(anchor).toBeDefined();
+  onBarMenu.mockClear();
+  fireEvent.contextMenu(canvas(), { clientX: anchor?.x, clientY: anchor?.y });
+  expect(onBarMenu).toHaveBeenCalledWith('b4', expect.any(Object));
+});
+
+it('C1: keeps the missing default menu anchor when the only visible copy owns nothing', () => {
+  const overlap = { ...edgeChunk, start: Float64Array.of(0, 0), end: Float64Array.of(20 * S, 21 * S) };
+  const rows: TimelineRows = {
+    rows: Array.from({ length: 10 }, (_, i) => ({ id: `r${i}`, label: `R${i}` })),
+    placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1), row: Uint32Array.of(0, 4, 4) }]]),
+  };
+  const colors = { ...paint, colorOf: new Map([['k', Uint8Array.of(0, 1)]]) };
+  const onBarMenu = vi.fn();
+  shown({ data: { ...edgeData, chunks: [overlap] }, rows, paint: colors, height: 52, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), selectedBarId: 'a', onBarMenu });
+  scrollTo(16);
+  fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 2 });
+  expect(onBarMenu).toHaveBeenCalledWith('b', expect.any(Object));
+  onBarMenu.mockClear();
+  fireEvent.contextMenu(region());
+  expect(onBarMenu).not.toHaveBeenCalled();
+});
+
+it('C6: opens the menu after bounded row reads with 50,000 ordinary overlapping bars', () => {
+  const count = 50_000, time: [number, number] = [0, 1_264 * S];
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(GUTTER + 1_264);
+  const dense = { ...edgeChunk, to: time[1], start: Float64Array.from({ length: count }, (_, i) => Math.max(0, i - 1) * 25), end: Float64Array.from({ length: count }, (_, i) => i ? 1_254 * S : time[1]), barId: (i: number) => i ? `b${i}` : 'a' };
+  const colors = { ...paint, colorOf: new Map([['k', Uint8Array.from({ length: count }, (_, i) => Number(i > 0))]]) };
+  const draws = vi.spyOn(strips, 'drawStrip');
+  const onBarMenu = vi.fn();
+  shown({ data: { ...edgeData, domain: time, chunks: [dense] }, rows: oneRow(count), paint: colors, view: new TimelineViewStore({ time, rowHeight: 4 }), selectedBarId: 'a', onBarMenu });
+  const row = strips.rowBars(draws.mock.lastCall![0], 0), starts = row.start;
+  let reads = 0;
+  Object.defineProperty(row, 'start', { get() { reads++; return starts; } });
+  fireEvent.contextMenu(region());
+  expect.soft(onBarMenu).toHaveBeenCalledWith('a', { x: GUTTER + 1_254.5, y: 2 });
+  expect(reads).toBeLessThan(10);
+});
+
+it('C7: reads changed emphasis from a new paint with the same palette', () => {
+  const overlap = { ...edgeChunk, start: Float64Array.of(0, 4 * S), end: Float64Array.of(20 * S, 5 * S) };
+  const colors = { palette: paint.palette.map(color => ({ ...color })), colorOf: new Map([['k', Uint8Array.of(0, 1)]]) };
+  const draws = vi.spyOn(strips, 'drawStrip'), onBarMenu = vi.fn();
+  const props = { data: { ...edgeData, chunks: [overlap] }, rows: oneRow(2), paint: colors, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), onBarMenu };
+  const { rerender } = shown(props);
+  const hit = () => fireEvent.contextMenu(canvas(), { clientX: GUTTER + 5.5, clientY: 2 });
+  hit();
+  expect(onBarMenu).toHaveBeenLastCalledWith('a', expect.any(Object));
+  itemAt(colors.palette, 1).emphasis = true;
+  rerender(tree({ ...props, paint: { ...colors } })); flush();
+  expect.soft(draws.mock.results.at(-1)?.value.pixels[5]).toBe(2);
+  hit();
+  expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.any(Object));
+});
+
+function drawnPixels(on: HTMLCanvasElement) {
+  const pixels = new Uint8Array(on.width * on.height);
+  for (const { image, source: [sx = 0, sy = 0, sw = 0, sh = 0], destination: [dx = 0, dy = 0, dw = 0, dh = 0] } of blits.get(on) ?? []) {
+    for (let y = Math.max(0, dy); y < Math.min(on.height, dy + dh); y++) {
+      const row = Math.floor(sy + (y + 0.5 - dy) * sh / dh);
+      for (let x = dx; x < Math.min(on.width, dx + dw); x++) {
+        const column = Math.floor(sx + (x + 0.5 - dx) * sw / dw);
+        pixels[y * on.width + x] = image.data[4 * (row * image.width + column)] ?? 0;
+      }
+    }
+  }
+  return pixels;
+}
+
+it.each([1, 1.25, 2])('C32: samples the canvas picture against the pointer at DPR %s', dpr => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.stubGlobal('devicePixelRatio', dpr);
+  const render = vi.spyOn(renderers, 'createTimelineRenderer');
+  const drawStrip = strips.drawStrip;
+  const draw = vi.spyOn(strips, 'drawStrip').mockImplementation((layout, paint, frame, past, enough) =>
+    drawStrip(layout, paint, frame, past, enough && (() => true)));
+  let seed = 4934;
+  for (const rowHeight of [1.5, 2.01, 4, 4.2, 8.4, 24]) for (const mode of ['plain', 'open', 'folded']) {
+    const bars = Array.from({ length: 100 }, (_, i) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const start = itemAt([0, 1, 2, 14, 15], Math.floor(i / 20)) * S;
+      return { start, end: start + (3 + seed % 7) * S, row: i % 20, color: 1 + (i % 3) };
+    });
+    const chunk = { ...edgeChunk, start: Float64Array.from(bars, b => b.start), end: Float64Array.from(bars, b => b.end), barId: (i: number) => `b${i}` };
+    const rows: TimelineRows = {
+      rows: Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, label: `R${i}`, group: i < 2 ? 'g' : undefined })),
+      groups: mode === 'plain' ? undefined : [{ id: 'g', label: 'Group' }],
+      placements: new Map([['k', { row: Uint32Array.from(bars, b => b.row) }]]),
+    };
+    const palette = Array.from({ length: 3 }, (_, i) => ({ ...itemAt(paint.palette, 0), label: `Color ${i}` }));
+    const colors = { palette, colorOf: new Map([['k', Uint8Array.from(bars, b => b.color - 1)]]) };
+    sampleColors = palette.length;
+    const props = { data: { ...edgeData, chunks: [chunk] }, rows, paint: colors, height: 52, view: new TimelineViewStore({ time: edgeTime, rowHeight }), collapsedGroups: new Set(mode === 'folded' ? ['g'] : []) };
+    const app = shown(props);
+    const on = canvas() as HTMLCanvasElement, renderer = render.mock.results.at(-1)?.value;
+    function compare(stage: string) {
+      expect(blits.get(on)?.length, stage).toBeGreaterThan(0);
+      const pixels = drawnPixels(on), ratio = on.width / 600;
+      const left = Math.round(GUTTER * ratio);
+      let mismatch: object | undefined;
+      for (let y = 0; y < on.height && !mismatch; y++) for (let x = left; x < on.width; x++) {
+        const owner = renderer.barAtPoint((x + 0.5) / ratio, (y + 0.5) / ratio);
+        const hit = owner ? itemAt(bars, owner.bar).color : 0, drawn = pixels[y * on.width + x];
+        if (hit !== drawn) { mismatch = { stage, mode, rowHeight, ratio, x, y, hit, drawn }; break; }
+      }
+      expect.soft(mismatch).toBeUndefined();
+    }
+    compare('initial');
+    blits.delete(on); scrollTo(rowHeight + 0.1);
+    compare('scrolled');
+    if (rowHeight < 4) {
+      vi.advanceTimersByTime(120);
+      expect(draw.mock.results.at(-1)?.value.whole).toBe(false);
+      compare('partial sharpen, coarse canvas');
+      blits.delete(on); vi.advanceTimersByTime(30); flush();
+      expect(draw.mock.results.at(-1)?.value.whole).toBe(true);
+      compare('resumed sharpen');
+    }
+    blits.delete(on); itemAt(palette, 1).emphasis = true;
+    app.rerender(tree({ ...props, paint: { ...colors } })); flush();
+    compare('changed paint');
+    app.unmount();
+  }
+});
+
 it('moves time to reveal a left-edge sliver and begins keyboard focus at the bar far enough in', () => {
   const view = new TimelineViewStore({ time: edgeTime }), onSelectBar = vi.fn();
   shown({ data: edgeData, rows: oneRow(2), view, onSelectBar });
@@ -972,11 +1126,12 @@ it('anchors each bar that wins a visible pixel at a point barAt gives to the sam
         colorOf: new Map([['k', Uint8Array.from(bars, b => b.color)]]),
       };
       const frame = { view: edgeTime, width: 424, height: 40, scroll: 0, rowHeight, dpr };
+      const strip = drawStrip(layout, paint, frame);
       const winners = new Map<string, NonNullable<ReturnType<typeof barBox>>>();
-      const find = (x: number, y: number) => { const hit = barAt(layout, paint, frame, x, y); return hit?.chunk.barId(hit.bar); };
+      const find = (x: number, y: number) => { const hit = barAt(strip, x, y); return hit?.chunk.barId(hit.bar); };
       for (let y = 0.5; y / dpr < rowHeight + 1; y++) {
         for (let x = 0.5; x / dpr < frame.width; x++) {
-          const hit = barAt(layout, paint, frame, x / dpr, y / dpr);
+          const hit = barAt(strip, x / dpr, y / dpr);
           if (!hit) continue;
           const box = barBox(layout, frame, hit);
           if (box && x / dpr >= box.x && x / dpr < box.x + box.width && y / dpr >= box.y && y / dpr < box.y + box.height) {
