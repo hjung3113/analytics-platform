@@ -1,9 +1,15 @@
 import { cellOf, type SideScreen } from './tab-stamp';
 
-/** A screen of `tab` that is to have the focus. `pane` is the id of a side screen, empty for the first one. `follows`: it came to the cell that had the focus. */
-export type SideFocusRequest = { readonly tab: string; readonly pane: string; readonly follows: boolean };
+/**
+ * The screen of `tab` that is to be shown, and what happens to the focus. `pane` is the id of a side screen, empty for the first one. `follows`: it stands in
+ * the cell that had the focus. `focus`: `give` moves the focus to that screen, `keep` leaves it where it is.
+ */
+export type SideFocusRequest = { readonly tab: string; readonly pane: string; readonly follows: boolean; readonly focus: 'give' | 'keep' };
 /** What the shell tells of its page. No value: the focus also changes without an event, so one kept here would be out of date when it is needed. */
-export type SideFocusReader = { focusedPane: (tab: string) => string | null };
+export type SideFocusReader = {
+  /** The pane that has the focus. `orWorking`: where nothing on the page has it, the one that was worked in. */
+  focusedPane: (tab: string, orWorking: boolean) => string | null;
+};
 /** `first`: the address is of a menu, so the tab has its first screen. */
 type Shown = { owner: string; tab: string; first: boolean; sides: readonly SideScreen[] };
 
@@ -23,12 +29,20 @@ export function createSideFocus() {
     for (const listener of listeners) listener();
   };
   const holds = ({ tab, first, sides }: Shown, now: SideFocusRequest) => now.tab === tab && (now.pane === '' ? first : sides.some(({ id }) => id === now.pane));
-  /** The screen that stands now in the cell that has the focus, where another screen or menu stood before. The page still has the screens of before. */
-  const follower = (before: Shown, now: Shown) => {
-    const from = reader?.focusedPane(now.tab);
-    if (!from) return undefined;
-    const left = before.sides.find(({ id }) => cellOf(id) === cellOf(from));
-    return left && now.sides.find(({ id, screen }) => cellOf(id) === cellOf(from) && (id !== left.id || screen.menuId !== left.screen.menuId))?.id;
+  const sameScreen = (a: SideScreen, b: SideScreen) => a.id === b.id && a.screen.menuId === b.screen.menuId;
+  /**
+   * The screen that stands now in the cell that has the focus. Another screen or menu than before is given it. One that stays keeps it, and is to be shown
+   * where the screens beside it change, as their arrangement can have another tab in front of it. The page still has the screens of before.
+   */
+  const follower = (before: Shown, now: Shown): Pick<SideFocusRequest, 'pane' | 'focus'> | undefined => {
+    const from = reader?.focusedPane(now.tab, true);
+    const left = from ? before.sides.find(({ id }) => cellOf(id) === cellOf(from)) : undefined;
+    const next = left && now.sides.find(({ id }) => cellOf(id) === cellOf(left.id));
+    if (left && next && !sameScreen(left, next)) return { pane: next.id, focus: 'give' };
+    if (before.sides.length === now.sides.length && now.sides.every(side => before.sides.some(one => sameScreen(one, side)))) return undefined;
+    const at = reader?.focusedPane(now.tab, false) ?? null;
+    if (at === null || !(at === '' ? before.first && now.first : now.sides.some(({ id }) => id === at))) return undefined;
+    return { pane: at, focus: 'keep' };
   };
   return {
     get: () => request,
@@ -41,8 +55,8 @@ export function createSideFocus() {
       const before = shown;
       shown = now;
       if (!now) { set(null); return; }
-      const pane = opened ?? (before?.owner === now.owner && before.tab === now.tab ? follower(before, now) : undefined);
-      if (pane !== undefined) set(reader === null ? null : { tab: now.tab, pane, follows: opened === undefined });
+      const next = opened !== undefined ? { pane: opened, focus: 'give' as const } : before?.owner === now.owner && before.tab === now.tab ? follower(before, now) : undefined;
+      if (next) set(reader === null ? null : { tab: now.tab, follows: opened === undefined, ...next });
       // The browser's own buttons make no press on the page, so a step of the person is told here.
       else if (request && (history || !holds(now, request))) set(null);
     },
@@ -54,7 +68,7 @@ export function createSideFocus() {
     },
     /** For a screen of the shown tab that is there already. */
     ask(pane: string) {
-      const next = shown && { tab: shown.tab, pane, follows: false };
+      const next = shown && { tab: shown.tab, pane, follows: false, focus: 'give' as const };
       if (shown && next && reader !== null && holds(shown, next)) set(next);
     },
     /** With `which`, only while that is the one. */

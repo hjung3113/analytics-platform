@@ -11,11 +11,12 @@ const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper
  * The pane that has the focus now, on its dock tab, on its card or inside; `working` when nothing on the page has it. Null on any other control, where a person
  * put it. `working` alone does not say it: a press on a control that takes no focus moves that and leaves the focus where it is.
  */
-export function focusedPane(working: string | null): string | null {
+function focusedPane(working: string | null): string | null {
   const at = document.activeElement;
   if (at === null || at === document.body) return working;
   const dockTab = at.closest<HTMLElement>('[data-pane-dock] [data-tab-panel-id]');
-  if (dockTab) return dockTab.dataset.tabPanelId ?? null;
+  // The tab list calls the first screen by an id of its own, which no card has.
+  if (dockTab) { const { tabPanelId: id = '' } = dockTab.dataset; return document.getElementById(paneElementId(id)) ? id : MAIN_PANE; }
   const card = at.closest<HTMLElement>(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`);
   return card && (card.dataset.sideScreen ?? MAIN_PANE);
 }
@@ -33,7 +34,7 @@ export function useSideFocus({ mainTab, drawn, working }: { mainTab: ReturnType<
   useLayoutEffect(() => { drawnRequest.current = mainTab?.focusRequest; });
   useLayoutEffect(() => {
     if (!sideFocus) return;
-    const detach = sideFocus.attach({ focusedPane: tab => (page.current.drawn === tab ? focusedPane(page.current.working) : null) });
+    const detach = sideFocus.attach({ focusedPane: (tab, orWorking) => (page.current.drawn === tab ? focusedPane(orWorking ? page.current.working : null) : null) });
     const onPress = () => { sideFocus.end(); };
     const onKey = ({ key, repeat }: KeyboardEvent) => { if (!repeat && !MODIFIERS.has(key)) sideFocus.end(); };
     const onFocus = () => { const now = sideFocus.get(); if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now); };

@@ -663,18 +663,65 @@ describe('a request for the focus', () => {
     expect([main.sides.length, seen(), focused(), maximized()]).toEqual([3, [''], '본문으로 건너뛰기', [true]]);
   });
 
-  it.each<[string, Sheet, string, string]>([
-    ['a side screen', layout(['a', 'b', 'a', 'c'], row([50, 50], group('p0'), group('p1', 'p2', 'p3'))), 'p1', 'p3'],
-    ['the first screen', layout(['a', 'b', 'c'], row([50, 50], group('p1', 'p0'), group('p2'))), 'p1', ''],
-  ])('L29: Back to an arrangement that has another tab in front keeps %s with the focus in sight', async (_, saved, closed, at) => {
+  const BEHIND = layout(['a', 'b', 'a', 'c'], row([50, 50], group('p0'), group('p1', 'p2', 'p3')));
+  const FIRST_BEHIND = layout(['a', 'b', 'c'], row([50, 50], group('p1', 'p0'), group('p2')));
+  /** Closes `p1`, which stands in front in the saved arrangement, puts `at` in front and the focus on what `find` gives, and goes Back. */
+  const backToFront = async (saved: Sheet, at: string, find: () => HTMLElement | null) => {
     await openLayout(saved);
-    await click(closeOf(closed));
+    await click(closeOf('p1'));
     if (at !== '') await select(at);
-    act(() => { note(at).focus(); });
+    const target = find();
+    act(() => { if (target) target.focus(); else (document.activeElement as HTMLElement).blur(); });
     await go(() => { window.history.back(); });
     await settle();
-    await waitFor(() => { expect(main.sides.some(({ id }) => id === closed)).toBe(true); });
-    expect([isOff(at), document.activeElement === note(at), isOff(closed), main.focusRequest]).toEqual([[false, false], true, [true, true], null]);
+    await waitFor(() => { expect(main.sides.some(({ id }) => id === 'p1')).toBe(true); });
+    return target ?? document.body;
+  };
+  it.each<[string, Sheet, string]>([['a side screen', BEHIND, 'p3'], ['the first screen', FIRST_BEHIND, '']])('L29: Back to an arrangement that has another tab in front keeps %s with the focus in sight', async (_, saved, at) => {
+    const target = await backToFront(saved, at, () => note(at));
+    expect([isOff(at), document.activeElement === target, isOff('p1'), main.focusRequest]).toEqual([[false, false], true, [true, true], null]);
+  });
+
+  it.each(['its close button', 'Forward'])('L30: the screen with the focus goes by %s, and the remembered front tab is shown', async way => {
+    await openLayout(layout(['a', 'b', 'c', 'a'], row([30, 30, 40], group('p1', 'p0'), group('p2'), group('p3'))));
+    await click(closeOf('p3'));
+    await go(() => { window.history.back(); });
+    await settle();
+    await select('p0');
+    act(() => { note('p3').focus(); });
+    expect(seen()).toEqual(['', 'p2', 'p3']);
+    if (way === 'Forward') await go(() => { window.history.forward(); });
+    else await click(closeOf('p3'));
+    await settle();
+    await waitFor(() => { expect(seen()).toEqual(['p1', 'p2']); });
+    expect(main.focusRequest).toBeNull();
+  });
+
+  it('L31: where Back splits the maximized group, the maximize stays with the screen that has the focus', async () => {
+    await openLayout(layout(['a', 'b', 'c', 'b'], row([50, 50], group('p0', 'p1'), group('p3', 'p2'))));
+    await click(closeOf('p3'));
+    await arrange(row([50, 50], group('p1'), group('p2', 'p0')));
+    await click(button('p2'));
+    act(() => { note('p2').focus(); });
+    expect(seen()).toEqual(['p2']);
+    await go(() => { window.history.back(); });
+    await settle();
+    await waitFor(() => { expect(main.sides).toHaveLength(3); });
+    expect([seen(), document.activeElement === note('p2'), maximized()]).toEqual([['p2'], true, [true]]);
+  });
+
+  it.each<[string, Sheet, string, () => HTMLElement]>([
+    ['a side screen', BEHIND, 'p3', () => tabOf('p3')],
+    ['the first screen', layout(['a', 'b', 'c', 'a'], row([50, 50], group('p1', 'p0', 'p3'), group('p2'))), 'p0', () => tabOf('p0')],
+  ])('L32: with the focus on the dock tab of %s, Back shows that screen and leaves the focus on the tab', async (_, saved, at, find) => {
+    await backToFront(saved, at, find);
+    // The dock can have drawn the tab anew.
+    expect([isOff(at === 'p0' ? '' : at), document.activeElement === tabOf(at), isOff('p1')]).toEqual([[false, false], true, [true, true]]);
+  });
+
+  it.each<[string, () => HTMLElement | null]>([['a link of the shell', () => skip()], ['nothing', () => null]])('L33: with the focus on %s, Back shows the remembered front tab and moves no focus', async (_, find) => {
+    const target = await backToFront(BEHIND, 'p3', find);
+    expect([isOff('p1'), isOff('p3'), document.activeElement === target]).toEqual([[false, false], [true, true], true]);
   });
 
   it('N3: a link in a side screen to another menu keeps the focus in that card, and the maximize', async () => {

@@ -62,18 +62,20 @@ export function usePanes({ mainTab, arranged, covered, gaveUp }: {
   const inFront = [MAIN_PANE, ...ids].filter(pane => placeOf(pane)?.visible);
 
   // The one request for the focus is the kernel's (`focusRequest`): the pane may have no place yet, or stand behind another, and the dock brings it to the front.
-  // It is read here and given; nothing here ends it but the giving.
+  // It is read here and done; nothing here ends it but that.
   const sideFocus = mainTab?.sideFocus;
   const request = mainTab?.focusRequest?.tab === tab ? mainTab.focusRequest : null;
-  const requestVisible = request !== null && placeOf(request.pane)?.visible === true;
+  // Until the arrangement of these screens is the one drawn, a card says only that it was in front in the one before.
+  const isDrawn = next !== null && (placed || snapshot.status === 'failed');
+  const requestVisible = request !== null && isDrawn && placeOf(request.pane)?.visible === true;
   // An effect, not a layout effect: a menu or a search that closes with the choice holds the focus until the clean-up of its effects, which runs before.
   // Each render tries again, as what held the focus back before may be gone.
   useEffect(() => {
     if (!request || !requestVisible || covered) return;
     const card = document.getElementById(paneElementId(request.pane));
     if (!card || card.hidden) return;
-    if (!card.contains(document.activeElement)) card.focus({ preventScroll: true });
-    if (card.contains(document.activeElement)) sideFocus?.end(request);
+    if (request.focus === 'give' && !card.contains(document.activeElement)) card.focus({ preventScroll: true });
+    if (request.focus === 'keep' || card.contains(document.activeElement)) sideFocus?.end(request);
   });
 
   // The list can be a step behind the address: the dock hears of a pane once it has a place for it.

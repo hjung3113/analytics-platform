@@ -13,7 +13,6 @@ import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
 import { GAP, MAIN_PANE, paneElementId } from './sideSplit';
-import { focusedPane } from './useSideFocus';
 
 /** The dock's engine, without which a first drawing would have no places to tell. */
 export const ready = preloadDockEngine;
@@ -37,9 +36,13 @@ export const placedCard = (lone: boolean | undefined) => cn(PLACED_CARD, lone ? 
 
 /** The group of `tree` that has one of the cells `cells`. */
 const groupWith = (tree: LayoutNode, cells: readonly string[]) => groupsOf(tree).find(({ panes }) => panes.some(id => cells.includes(cellOf(id))));
-/** The cells of the enlarged group, `was` until now, in the arrangement `tree`: null when none of them is there, or only one group is left. The same list while they are the same. */
-function followEnlarged(was: readonly string[], tree: LayoutNode): readonly string[] | null {
-  const now = groupsOf(tree).length < 2 ? undefined : groupWith(tree, was)?.panes.map(cellOf);
+/**
+ * The cells of the enlarged group, `was` until now, in the arrangement `tree`: null when none of them is there, or only one group is left. Where they stand in
+ * several groups now, it is the one with `asked`, the screen to be shown. The same list while they are the same.
+ */
+function followEnlarged(was: readonly string[], tree: LayoutNode, asked: string | null): readonly string[] | null {
+  const cells = asked !== null && was.includes(cellOf(asked)) ? [cellOf(asked)] : was;
+  const now = groupsOf(tree).length < 2 ? undefined : (groupWith(tree, cells) ?? groupWith(tree, was))?.panes.map(cellOf);
   return now ? (now.join() === was.join() ? was : now) : null;
 }
 
@@ -82,7 +85,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
   /** The menu of each pane, the first screen (`MAIN_PANE`) first. */
   menus: readonly { pane: string; menuId: string }[];
   working: string; hidden: boolean;
-  /** A pane that is asked for (`usePanes`): in front from now on, until it has the focus or the request ends. */
+  /** The pane to be shown (`usePanes`): in front from now on, until the request for it ends. */
   requested: string | null;
   onPlaces: (places: PanePlaces) => void;
   /** Tells what draws the maximize button at the end of a page's head, null while no pane can be maximized. */
@@ -118,7 +121,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
   const [kept, setEnlarged] = useState<readonly string[] | null>(null);
   const width = useElementWidth(area, !hidden);
   const wide = !(width > 0 && width < STACK_BELOW);
-  const enlarged = wide && kept ? followEnlarged(kept, tree) : null;
+  const enlarged = wide && kept ? followEnlarged(kept, tree, requested === null ? null : idOf(requested)) : null;
   if (kept !== enlarged) setEnlarged(enlarged);
   const canMaximize = wide && groupsOf(tree).length > 1;
   /** The pane in front of the enlarged group, by the id of the list. */
@@ -150,17 +153,11 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
     const card = document.getElementById(paneElementId(before === first ? MAIN_PANE : before));
     ((byPerson && canMaximize && card?.querySelector<HTMLElement>('[data-pane-maximize]')) || card)?.focus({ preventScroll: true });
   }, [maximized, canMaximize, first]);
-  /** The screens of the last arrangement drawn. */
-  const drawnSet = useRef<string | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ids`, `idOf` and `tree` are new on every render, and neither call is made again once the pane is in front
   useLayoutEffect(() => {
-    // Other screens bring an arrangement of their own, which can have another tab in front of the screen that a person is in: that one stays in sight.
-    const set = JSON.stringify(groupsOf(tree).flatMap(({ panes }) => panes).sort());
-    const pane = requested ?? (set === drawnSet.current ? null : focusedPane(null));
-    drawnSet.current = set;
-    if (pane === null || !ids.includes(idOf(pane))) return;
-    if (requested !== null && enlarged && !enlarged.includes(cellOf(idOf(pane)))) setEnlarged(null);
-    const fronted = activateInTree(tree, idOf(pane));
+    if (requested === null || !ids.includes(idOf(requested))) return;
+    if (enlarged && !enlarged.includes(cellOf(idOf(requested)))) setEnlarged(null);
+    const fronted = activateInTree(tree, idOf(requested));
     if (fronted !== tree) arrange(fronted);
   });
 

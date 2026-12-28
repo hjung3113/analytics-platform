@@ -7,7 +7,7 @@ import { useSideFocus } from '../useSideFocus';
 
 type MainTab = ReturnType<typeof useMainTab>;
 type Reader = Parameters<MainTab['sideFocus']['attach']>[0];
-const FOLLOWS = { tab: 't', pane: 'x~1', follows: true }, OPENED = { ...FOLLOWS, follows: false };
+const FOLLOWS = { tab: 't', pane: 'x~1', follows: true, focus: 'give' as const }, OPENED = { ...FOLLOWS, follows: false };
 let request: typeof FOLLOWS | null;
 const readers = new Set<Reader>();
 const end = vi.fn();
@@ -17,7 +17,7 @@ function Host({ drawn = 't', drawnRequest = null }: { drawn?: string | null; dra
   return null;
 }
 const mount = (props: ComponentProps<typeof Host> = {}) => render(<Host {...props} />, { wrapper: StrictMode });
-const read = (tab = 't') => [...readers].map(reader => reader.focusedPane(tab));
+const read = (tab = 't', orWorking = true) => [...readers].map(reader => reader.focusedPane(tab, orWorking));
 const at = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 
 let page: HTMLElement;
@@ -44,6 +44,18 @@ it.each<[string, string | null, string | null]>([
 ])('tells the pane that has the focus: %s', (_name, focused, pane) => {
   mount();
   if (focused !== null) at(focused).focus();
+  expect(read()).toEqual([pane]);
+  // Asked for the real focus only, nothing focused is no pane.
+  expect(read('t', false)).toEqual([focused === null ? null : pane]);
+});
+
+it.each([['side', 'y'], ['the first screen, which the tab list calls by an id of its own', '']])('tells the pane whose dock tab has the focus: %s', (_name, pane) => {
+  mount();
+  const card = pane === '' ? null : Object.assign(document.querySelector<HTMLElement>('[data-side-screen="y"]')!, { id: 'platform-side-y' });
+  const dock = document.createElement('div');
+  dock.innerHTML = `<div data-pane-dock><div data-tab-panel-id="${card ? 'y' : 'p0'}" tabindex="0"></div></div>`;
+  page.append(dock);
+  at('[data-tab-panel-id]').focus();
   expect(read()).toEqual([pane]);
 });
 
