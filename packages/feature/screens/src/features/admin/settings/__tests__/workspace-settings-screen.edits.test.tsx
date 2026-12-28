@@ -3,6 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { configureApiClient } from '../../../../lib/api/client';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { WorkspaceSettingsScreen } from '../WorkspaceSettingsScreen';
 import { type WorkspaceSettings, workspaceSettingsQueryKey } from '../use-workspace-settings';
@@ -49,6 +50,7 @@ function clickEdit(index: number) {
 
 afterEach(() => {
   cleanup();
+  configureApiClient({ basePath: '' });
   vi.unstubAllGlobals();
 });
 
@@ -156,6 +158,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
       },
     });
     const staleRead = createDeferred<Response>();
+    let server = initial;
     let reads = 0;
     const patches: unknown[] = [];
 
@@ -167,19 +170,21 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
           if (init?.method === 'PATCH') {
             const body = JSON.parse(String(init.body));
             patches.push(body);
-            if (patches.length === 1) return jsonResponse(saved);
-            return jsonResponse(
-              makeSettings({
-                coverage_thresholds: {
-                  ...saved.coverage_thresholds,
-                  'voc-task': { good_min_percent: 85, warn_min_percent: 30 },
-                },
-              }),
-            );
+            if (patches.length === 1) {
+              server = saved;
+              return jsonResponse(saved);
+            }
+            server = makeSettings({
+              coverage_thresholds: {
+                ...saved.coverage_thresholds,
+                'voc-task': { good_min_percent: 85, warn_min_percent: 30 },
+              },
+            });
+            return jsonResponse(server);
           }
           reads += 1;
-          if (reads === 1) return jsonResponse(initial);
-          return staleRead.promise;
+          if (reads === 2) return staleRead.promise;
+          return jsonResponse(server);
         }
         if (url.includes('/me')) return jsonResponse({ actor: null });
         return jsonResponse({ items: [] });
@@ -439,6 +444,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
       },
     });
     const firstPatch = createDeferred<Response>();
+    let server = initial;
     const patches: unknown[] = [];
 
     vi.stubGlobal(
@@ -448,18 +454,20 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
         if (url.includes('/workspace/settings')) {
           if (init?.method === 'PATCH') {
             patches.push(JSON.parse(String(init.body)));
-            if (patches.length === 1) return firstPatch.promise;
-            return jsonResponse(
-              makeSettings({
-                coverage_thresholds: {
-                  ...afterFirstSave.coverage_thresholds,
-                  'voc-task': { good_min_percent: 85, warn_min_percent: 30 },
-                },
-                survey_anonymity_threshold: 12,
-              }),
-            );
+            if (patches.length === 1) {
+              server = afterFirstSave;
+              return firstPatch.promise;
+            }
+            server = makeSettings({
+              coverage_thresholds: {
+                ...afterFirstSave.coverage_thresholds,
+                'voc-task': { good_min_percent: 85, warn_min_percent: 30 },
+              },
+              survey_anonymity_threshold: 12,
+            });
+            return jsonResponse(server);
           }
-          return jsonResponse(initial);
+          return jsonResponse(server);
         }
         if (url.includes('/me')) return jsonResponse({ actor: null });
         return jsonResponse({ items: [] });
@@ -501,10 +509,12 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     });
 
     // Both edits typed after pressing Save must survive; the save bar stays up.
-    expect(screen.getByLabelText('익명성 임계값')).toHaveValue(12);
-    expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
-      '양호 ≥ 85% · 주의 ≥ 30%',
+    await waitFor(() =>
+      expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+        '양호 ≥ 85% · 주의 ≥ 30%',
+      ),
     );
+    expect(screen.getByLabelText('익명성 임계값')).toHaveValue(12);
     expect(screen.getByTestId('workspace-settings-save-bar')).toBeInTheDocument();
 
     // Next Save sends only the remaining unsaved edits (not good 85 again).
@@ -607,7 +617,416 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     fireEvent.change(screen.getByLabelText('실행 중인 Finding 양호 기준'), {
       target: { value: '85' },
     });
-    expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeDisabled();
+    const saveButton = screen.getByRole('button', { name: '변경사항 저장' });
+    expect(saveButton).toBeDisabled();
+    expect(screen.getByText('0에서 100 사이의 정수를 입력하세요.')).toBeInTheDocument();
+    expect(saveButton).toHaveAccessibleDescription(
+      'VOC → Task 연결: 0에서 100 사이의 정수를 입력하세요.',
+    );
+  });
+
+  it('C1 (403 read): late PATCH response never restores the form or cache after a refused read', async () => {
+    const initial = makeSettings();
+    const patchResult = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const pendingPatch = createDeferred<Response>();
+    let authorized = true;
+    let patchStarted = false;
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            patchStarted = true;
+            return pendingPatch.promise;
+          }
+          reads += 1;
+          if (!authorized) {
+            return jsonResponse(
+              { code: 'permission.denied', message: 'workspace.admin required' },
+              403,
+            );
+          }
+          return jsonResponse(initial);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() => expect(patchStarted).toBe(true));
+
+    // Lose workspace.admin and trigger a re-read while PATCH is still pending.
+    authorized = false;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: workspaceSettingsQueryKey });
+    });
+
+    expect(await screen.findByTestId('workspace-settings-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(client.getQueryData(workspaceSettingsQueryKey)).toBeUndefined();
+
+    // Now the earlier PATCH resolves.
+    await act(async () => {
+      pendingPatch.resolve(jsonResponse(patchResult));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+
+    // Refused state must hold: no form remount, no cached settings.
+    expect(screen.getByTestId('workspace-settings-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(client.getQueryData(workspaceSettingsQueryKey)).toBeUndefined();
+  });
+
+  it('C1 (newer read): late PATCH response never overwrites a newer settled settings read', async () => {
+    const initial = makeSettings();
+    const olderPatchResult = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const newerServer = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 50 },
+      },
+    });
+    const pendingPatch = createDeferred<Response>();
+    let server = initial;
+    let patchStarted = false;
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            patchStarted = true;
+            return pendingPatch.promise;
+          }
+          reads += 1;
+          return jsonResponse(server);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() => expect(patchStarted).toBe(true));
+
+    // A newer read settles with warn 50 while PATCH (holding warn 40) is still pending.
+    server = newerServer;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: workspaceSettingsQueryKey });
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByLabelText('VOC → Task 연결 주의 기준')).toHaveValue(50);
+
+    // Now the late PATCH resolves with older warn 40.
+    await act(async () => {
+      pendingPatch.resolve(jsonResponse(olderPatchResult));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(3));
+
+    // Newer warn 50 must remain in both the cache and the rendered UI.
+    expect(
+      client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)?.coverage_thresholds[
+        'voc-task'
+      ].warn_min_percent,
+    ).toBe(50);
+    expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 50%',
+    );
+  });
+
+  it('C1 (session retirement): late PATCH response never recreates cache or triggers a read after retirement', async () => {
+    const initial = makeSettings();
+    const patchResult = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const pendingPatch = createDeferred<Response>();
+    let session1Current = true;
+    let reads = 0;
+
+    configureApiClient({
+      basePath: '',
+      isSessionCurrent: () => session1Current,
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') return pendingPatch.promise;
+          reads += 1;
+          return jsonResponse(initial);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const view = render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    expect(reads).toBe(1);
+
+    // Retire session 1: unmount screen, mark session non-current, clear feature cache.
+    session1Current = false;
+    view.unmount();
+    client.clear();
+    expect(client.getQueryData(workspaceSettingsQueryKey)).toBeUndefined();
+
+    // Release the late PATCH response.
+    await act(async () => {
+      pendingPatch.resolve(jsonResponse(patchResult));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(client.getQueryData(workspaceSettingsQueryKey)).toBeUndefined();
+    expect(reads).toBe(1);
+  });
+
+  it('C2: typing the pre-save cutoff value while Save is pending keeps it as a newer edit and sends only that cutoff next', async () => {
+    let server = makeSettings();
+    const firstPatch = createDeferred<Response>();
+    const patches: unknown[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            const body = JSON.parse(String(init.body)) as {
+              coverage_thresholds?: Record<
+                string,
+                { good_min_percent?: number; warn_min_percent?: number }
+              >;
+            };
+            patches.push(body);
+            const nextCoverage = { ...server.coverage_thresholds };
+            if (body.coverage_thresholds?.['voc-task']) {
+              nextCoverage['voc-task'] = {
+                ...nextCoverage['voc-task'],
+                ...body.coverage_thresholds['voc-task'],
+              };
+            }
+            server = { ...server, coverage_thresholds: nextCoverage };
+            if (patches.length === 1) return firstPatch.promise;
+            return jsonResponse(server);
+          }
+          return jsonResponse(server);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+
+    // While Save #1 (good 85) is pending, type the pre-save value 75 back.
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '75' },
+    });
+
+    await act(async () => {
+      firstPatch.resolve(jsonResponse(server));
+      await Promise.resolve();
+    });
+
+    // Good 75 must remain editable and dirty against the resulting server value 85.
+    await waitFor(() => {
+      expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(75);
+      expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeEnabled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() =>
+      expect(patches[1]).toEqual({
+        coverage_thresholds: { 'voc-task': { good_min_percent: 75 } },
+      }),
+    );
+  });
+
+  it('C2 sibling: returning survey anonymity threshold to its pre-save value while Save is pending keeps it as a newer edit', async () => {
+    let server = makeSettings({ survey_anonymity_threshold: 5 });
+    const firstPatch = createDeferred<Response>();
+    const patches: unknown[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            const body = JSON.parse(String(init.body)) as {
+              survey_anonymity_threshold?: number;
+            };
+            patches.push(body);
+            if (body.survey_anonymity_threshold !== undefined) {
+              server = { ...server, survey_anonymity_threshold: body.survey_anonymity_threshold };
+            }
+            if (patches.length === 1) return firstPatch.promise;
+            return jsonResponse(server);
+          }
+          return jsonResponse(server);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(1),
+    );
+    clickEdit(1);
+    fireEvent.change(screen.getByLabelText('익명성 임계값'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+
+    // Type back the pre-save value 5 while Save #1 is pending.
+    fireEvent.change(screen.getByLabelText('익명성 임계값'), { target: { value: '5' } });
+
+    await act(async () => {
+      firstPatch.resolve(jsonResponse(server));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('익명성 임계값')).toHaveValue(5);
+      expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeEnabled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() => expect(patches[1]).toEqual({ survey_anonymity_threshold: 5 }));
+  });
+
+  it('C3: closed Coverage row with an out-of-range value names the row and the range rule', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) return jsonResponse(makeSettings());
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '101' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '완료' }));
+
+    // The closed row keeps showing its range error and the Save button names row + rule.
+    expect(screen.getByText('0에서 100 사이의 정수를 입력하세요.')).toBeInTheDocument();
+    const saveButton = screen.getByRole('button', { name: '변경사항 저장' });
+    expect(saveButton).toBeDisabled();
+    expect(saveButton).toHaveAccessibleDescription(
+      'VOC → Task 연결: 0에서 100 사이의 정수를 입력하세요.',
+    );
+    expect(saveButton).not.toHaveAccessibleDescription(/주의 기준은 양호 기준보다 작아야 합니다/);
   });
 
   it('D2 same-field: keeps a newer value typed into the same cutoff while Save is in flight', async () => {
@@ -619,6 +1038,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
       },
     });
     const firstPatch = createDeferred<Response>();
+    let server = initial;
     const patches: unknown[] = [];
 
     vi.stubGlobal(
@@ -628,17 +1048,19 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
         if (url.includes('/workspace/settings')) {
           if (init?.method === 'PATCH') {
             patches.push(JSON.parse(String(init.body)));
-            if (patches.length === 1) return firstPatch.promise;
-            return jsonResponse(
-              makeSettings({
-                coverage_thresholds: {
-                  ...initial.coverage_thresholds,
-                  'voc-task': { good_min_percent: 90, warn_min_percent: 40 },
-                },
-              }),
-            );
+            if (patches.length === 1) {
+              server = afterFirstSave;
+              return firstPatch.promise;
+            }
+            server = makeSettings({
+              coverage_thresholds: {
+                ...initial.coverage_thresholds,
+                'voc-task': { good_min_percent: 90, warn_min_percent: 40 },
+              },
+            });
+            return jsonResponse(server);
           }
-          return jsonResponse(initial);
+          return jsonResponse(server);
         }
         if (url.includes('/me')) return jsonResponse({ actor: null });
         return jsonResponse({ items: [] });
@@ -674,6 +1096,9 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
       await Promise.resolve();
     });
 
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeEnabled(),
+    );
     expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(90);
     fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
     await waitFor(() =>

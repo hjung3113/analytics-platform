@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { CoverageThresholds, CoverageThresholdsPatch } from '@ap/feature-shared';
 
-import { apiClient } from '../../../lib/api/client';
+import { apiClient, captureApiSession } from '../../../lib/api/client';
 import { ApiError } from '../../../lib/api/types';
 import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 
@@ -47,19 +47,31 @@ export function useWorkspaceSettings() {
 
 export function useUpdateWorkspaceSettings() {
   const queryClient = useQueryClient();
-  return useMutation<WorkspaceSettings, ApiError, UpdateWorkspaceSettings>({
+  return useMutation<
+    WorkspaceSettings,
+    ApiError,
+    UpdateWorkspaceSettings,
+    { isSessionCurrent: () => boolean }
+  >({
     mutationFn: patchWorkspaceSettings,
     onMutate: async () => {
+      const isSessionCurrent = captureApiSession();
       await queryClient.cancelQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
+      return { isSessionCurrent };
     },
-    onSuccess: async (settings) => {
+    onSuccess: async (_settings, _variables, context) => {
+      if (context && !context.isSessionCurrent()) return;
+      // The settings query alone owns the server snapshot: never write the PATCH
+      // response into the cache. Cancel any in-flight read and trigger a fresh
+      // read under the current session.
       await queryClient.cancelQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
-      queryClient.setQueryData(workspaceSettingsQueryKey, settings);
+      await queryClient.invalidateQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
       // FO ADR-0067 56-C: bands apply to every scope at once, so saving
       // invalidates the whole dashboard-summary family, not just one scope.
       void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
     },
-    onError: (error) => {
+    onError: (error, _variables, context) => {
+      if (context && !context.isSessionCurrent()) return;
       if (error instanceof ApiError && error.code === 'validation.failed') {
         void queryClient.invalidateQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
       }

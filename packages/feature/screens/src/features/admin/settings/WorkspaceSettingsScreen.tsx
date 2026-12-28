@@ -54,6 +54,7 @@ import {
 type EditableKey = keyof WorkspaceSettings;
 type BandField = 'good_min_percent' | 'warn_min_percent';
 type CoverageEdits = Partial<Record<CoverageMetricId, Partial<Record<BandField, string>>>>;
+type CoverageMetricError = 'range' | 'order';
 
 interface SettingsEdits {
   permission_self_approval?: PermissionSelfApproval;
@@ -64,6 +65,7 @@ interface SettingsEdits {
 
 interface FormState {
   edits: SettingsEdits;
+  submitted: SettingsEdits | null;
   editing: EditableKey | CoverageMetricId | null;
 }
 
@@ -187,8 +189,10 @@ function buildPatch(server: WorkspaceSettings, edits: SettingsEdits): UpdateWork
 function isCoverageMetricDirty(
   server: CoverageThresholds,
   edits: CoverageEdits | undefined,
+  submitted: CoverageEdits | undefined,
   metric: CoverageMetricId,
 ): boolean {
+  if (submitted?.[metric] !== undefined) return true;
   const metricEdits = edits?.[metric];
   if (!metricEdits) return false;
   const serverPair = server[metric];
@@ -201,64 +205,86 @@ function isCoverageMetricDirty(
   return goodDirty || warnDirty;
 }
 
-function isCoverageMetricValid(
+function getCoverageMetricError(
   server: CoverageThresholds,
   edits: CoverageEdits | undefined,
   metric: CoverageMetricId,
-): boolean {
+): CoverageMetricError | null {
   const serverPair = server[metric];
   const metricEdits = edits?.[metric];
   const good = parseBandPercent(metricEdits?.good_min_percent ?? String(serverPair.good_min_percent));
   const warn = parseBandPercent(metricEdits?.warn_min_percent ?? String(serverPair.warn_min_percent));
-  return good !== null && warn !== null && warn < good;
+  if (good === null || warn === null) return 'range';
+  if (warn >= good) return 'order';
+  return null;
 }
 
-function clearSentEdits(current: SettingsEdits, sent: UpdateWorkspaceSettings): SettingsEdits {
+function mergeEdits(base: SettingsEdits | null, overlay: SettingsEdits): SettingsEdits {
+  if (!base) return overlay;
   const next: SettingsEdits = {};
-  if (
-    current.voc_cluster_suggestions_enabled !== undefined &&
-    current.voc_cluster_suggestions_enabled !== sent.voc_cluster_suggestions_enabled
-  ) {
-    next.voc_cluster_suggestions_enabled = current.voc_cluster_suggestions_enabled;
-  }
-  if (
-    current.permission_self_approval !== undefined &&
-    current.permission_self_approval !== sent.permission_self_approval
-  ) {
-    next.permission_self_approval = current.permission_self_approval;
-  }
-  if (
-    current.survey_anonymity_threshold !== undefined &&
-    !(
-      sent.survey_anonymity_threshold !== undefined &&
-      parseAnonymityThreshold(current.survey_anonymity_threshold) ===
-        sent.survey_anonymity_threshold
-    )
-  ) {
-    next.survey_anonymity_threshold = current.survey_anonymity_threshold;
-  }
-  if (current.coverage_thresholds) {
+  const suggestions =
+    overlay.voc_cluster_suggestions_enabled !== undefined
+      ? overlay.voc_cluster_suggestions_enabled
+      : base.voc_cluster_suggestions_enabled;
+  if (suggestions !== undefined) next.voc_cluster_suggestions_enabled = suggestions;
+  const selfApproval = overlay.permission_self_approval ?? base.permission_self_approval;
+  if (selfApproval !== undefined) next.permission_self_approval = selfApproval;
+  const anonymity = overlay.survey_anonymity_threshold ?? base.survey_anonymity_threshold;
+  if (anonymity !== undefined) next.survey_anonymity_threshold = anonymity;
+  if (base.coverage_thresholds || overlay.coverage_thresholds) {
     const nextCoverage: CoverageEdits = {};
     for (const metric of COVERAGE_METRIC_IDS) {
-      const curMetric = current.coverage_thresholds[metric];
+      const baseMetric = base.coverage_thresholds?.[metric];
+      const overlayMetric = overlay.coverage_thresholds?.[metric];
+      if (!baseMetric && !overlayMetric) continue;
+      const mergedMetric: Partial<Record<BandField, string>> = {};
+      const good = overlayMetric?.good_min_percent ?? baseMetric?.good_min_percent;
+      const warn = overlayMetric?.warn_min_percent ?? baseMetric?.warn_min_percent;
+      if (good !== undefined) mergedMetric.good_min_percent = good;
+      if (warn !== undefined) mergedMetric.warn_min_percent = warn;
+      if (Object.keys(mergedMetric).length > 0) nextCoverage[metric] = mergedMetric;
+    }
+    if (Object.keys(nextCoverage).length > 0) next.coverage_thresholds = nextCoverage;
+  }
+  return next;
+}
+
+function pruneMatchingEdits(edits: SettingsEdits, server: WorkspaceSettings): SettingsEdits {
+  const next: SettingsEdits = {};
+  if (
+    edits.voc_cluster_suggestions_enabled !== undefined &&
+    edits.voc_cluster_suggestions_enabled !== server.voc_cluster_suggestions_enabled
+  ) {
+    next.voc_cluster_suggestions_enabled = edits.voc_cluster_suggestions_enabled;
+  }
+  if (
+    edits.permission_self_approval !== undefined &&
+    edits.permission_self_approval !== server.permission_self_approval
+  ) {
+    next.permission_self_approval = edits.permission_self_approval;
+  }
+  if (
+    edits.survey_anonymity_threshold !== undefined &&
+    parseAnonymityThreshold(edits.survey_anonymity_threshold) !== server.survey_anonymity_threshold
+  ) {
+    next.survey_anonymity_threshold = edits.survey_anonymity_threshold;
+  }
+  if (edits.coverage_thresholds) {
+    const nextCoverage: CoverageEdits = {};
+    for (const metric of COVERAGE_METRIC_IDS) {
+      const curMetric = edits.coverage_thresholds[metric];
       if (!curMetric) continue;
-      const sentMetric = sent.coverage_thresholds?.[metric];
+      const serverPair = server.coverage_thresholds[metric];
       const remaining: Partial<Record<BandField, string>> = {};
       if (
         curMetric.good_min_percent !== undefined &&
-        !(
-          sentMetric?.good_min_percent !== undefined &&
-          parseBandPercent(curMetric.good_min_percent) === sentMetric.good_min_percent
-        )
+        parseBandPercent(curMetric.good_min_percent) !== serverPair.good_min_percent
       ) {
         remaining.good_min_percent = curMetric.good_min_percent;
       }
       if (
         curMetric.warn_min_percent !== undefined &&
-        !(
-          sentMetric?.warn_min_percent !== undefined &&
-          parseBandPercent(curMetric.warn_min_percent) === sentMetric.warn_min_percent
-        )
+        parseBandPercent(curMetric.warn_min_percent) !== serverPair.warn_min_percent
       ) {
         remaining.warn_min_percent = curMetric.warn_min_percent;
       }
@@ -351,14 +377,39 @@ export function WorkspaceSettingsForm({
   );
   const suggestionsAvailable =
     suggestionsQuery.isSuccess && suggestionsQuery.data?.available === true;
-  const [serverSettings, setServerSettings] = useState(initialSettings);
-  const [prevInitial, setPrevInitial] = useState(initialSettings);
-  if (prevInitial !== initialSettings) {
-    setPrevInitial(initialSettings);
-    setServerSettings(initialSettings);
+  const serverSettings = initialSettings;
+  const [formState, setFormState] = useState<FormState>({
+    edits: {},
+    submitted: null,
+    editing: null,
+  });
+  const [prevSync, setPrevSync] = useState({
+    server: serverSettings,
+    pending: formState.submitted !== null,
+    serverChangedWhilePending: false,
+  });
+  const isPending = formState.submitted !== null;
+  if (prevSync.server !== serverSettings || prevSync.pending !== isPending) {
+    const serverChanged = prevSync.server !== serverSettings;
+    const shouldPrune =
+      !isPending && (serverChanged || (prevSync.pending && prevSync.serverChangedWhilePending));
+    setPrevSync({
+      server: serverSettings,
+      pending: isPending,
+      serverChangedWhilePending: isPending ? prevSync.serverChangedWhilePending || serverChanged : false,
+    });
+    if (shouldPrune) {
+      const pruned = pruneMatchingEdits(formState.edits, serverSettings);
+      const keepEditing = formState.editing !== null && hasEditFor(pruned, formState.editing);
+      setFormState((current) => ({
+        ...current,
+        edits: pruned,
+        editing: prevSync.pending && !keepEditing ? null : current.editing,
+      }));
+    }
   }
-  const [formState, setFormState] = useState<FormState>({ edits: {}, editing: null });
-  const { edits, editing } = formState;
+  const { edits, submitted, editing } = formState;
+  const effectiveEdits = mergeEdits(submitted, edits);
 
   // #1087 UX: 커버리지 기준 편집 links to /admin/settings#coverage; scroll the
   // section into view after the settings data renders it.
@@ -372,31 +423,46 @@ export function WorkspaceSettingsForm({
     document.getElementById('coverage')?.scrollIntoView();
   }, [section]);
 
-  const patch = buildPatch(serverSettings, edits);
+  const patch = buildPatch(serverSettings, effectiveEdits);
   const patchKeys = Object.keys(patch) as EditableKey[];
   const thresholdRaw =
-    edits.survey_anonymity_threshold ?? String(serverSettings.survey_anonymity_threshold);
+    effectiveEdits.survey_anonymity_threshold ?? String(serverSettings.survey_anonymity_threshold);
   const thresholdParsed = parseAnonymityThreshold(thresholdRaw);
   const thresholdValid = thresholdParsed !== null;
   const thresholdDirty =
-    edits.survey_anonymity_threshold !== undefined &&
-    thresholdParsed !== serverSettings.survey_anonymity_threshold;
+    submitted?.survey_anonymity_threshold !== undefined ||
+    (effectiveEdits.survey_anonymity_threshold !== undefined &&
+      thresholdParsed !== serverSettings.survey_anonymity_threshold);
   const dirtyCoverageMetrics = COVERAGE_METRIC_IDS.filter((metric) =>
-    isCoverageMetricDirty(serverSettings.coverage_thresholds, edits.coverage_thresholds, metric),
+    isCoverageMetricDirty(
+      serverSettings.coverage_thresholds,
+      effectiveEdits.coverage_thresholds,
+      submitted?.coverage_thresholds,
+      metric,
+    ),
   );
-  const coverageValid = COVERAGE_METRIC_IDS.every((metric) =>
-    isCoverageMetricValid(serverSettings.coverage_thresholds, edits.coverage_thresholds, metric),
-  );
+  const coverageErrors = COVERAGE_METRIC_IDS.flatMap((metric) => {
+    const error = getCoverageMetricError(
+      serverSettings.coverage_thresholds,
+      effectiveEdits.coverage_thresholds,
+      metric,
+    );
+    return error ? [{ metric, error }] : [];
+  });
+  const coverageValid = coverageErrors.length === 0;
   const selfApprovalValue =
-    edits.permission_self_approval ?? serverSettings.permission_self_approval;
+    effectiveEdits.permission_self_approval ?? serverSettings.permission_self_approval;
   const selfApprovalDirty =
-    edits.permission_self_approval !== undefined &&
-    edits.permission_self_approval !== serverSettings.permission_self_approval;
+    submitted?.permission_self_approval !== undefined ||
+    (effectiveEdits.permission_self_approval !== undefined &&
+      effectiveEdits.permission_self_approval !== serverSettings.permission_self_approval);
   const suggestionsValue =
-    edits.voc_cluster_suggestions_enabled ?? serverSettings.voc_cluster_suggestions_enabled;
+    effectiveEdits.voc_cluster_suggestions_enabled ?? serverSettings.voc_cluster_suggestions_enabled;
   const suggestionsDirty =
-    edits.voc_cluster_suggestions_enabled !== undefined &&
-    edits.voc_cluster_suggestions_enabled !== serverSettings.voc_cluster_suggestions_enabled;
+    submitted?.voc_cluster_suggestions_enabled !== undefined ||
+    (effectiveEdits.voc_cluster_suggestions_enabled !== undefined &&
+      effectiveEdits.voc_cluster_suggestions_enabled !==
+        serverSettings.voc_cluster_suggestions_enabled);
 
   const barKeys: EditableKey[] = [];
   if (suggestionsDirty) barKeys.push('voc_cluster_suggestions_enabled');
@@ -408,10 +474,22 @@ export function WorkspaceSettingsForm({
     patchKeys.length > 0 && thresholdValid && coverageValid && !updateMutation.isPending;
   // The save bar names what blocks it instead of a silently disabled button (#2574).
   const saveBlockedReasonId = useId();
+  const coverageBlockedReason =
+    coverageErrors.length > 0
+      ? coverageErrors
+          .map(({ metric, error }) => {
+            const rule =
+              error === 'range'
+                ? WORKSPACE_SETTINGS_COVERAGE_COPY.rangeInvalid
+                : WORKSPACE_SETTINGS_COVERAGE_COPY.orderInvalid;
+            return `${COVERAGE_METRIC_LABELS[metric]}: ${rule}`;
+          })
+          .join(' · ')
+      : undefined;
   const saveBlockedReason = !thresholdValid
     ? '익명성 임계값을 5에서 50 사이의 정수로 고치면 저장할 수 있습니다.'
-    : !coverageValid
-      ? '커버리지 기준을 고치면 저장할 수 있습니다. 주의 기준은 양호 기준보다 작아야 합니다.'
+    : coverageBlockedReason
+      ? coverageBlockedReason
       : updateMutation.isPending
         ? '저장 중입니다.'
         : undefined;
@@ -443,8 +521,9 @@ export function WorkspaceSettingsForm({
   function updateSelfApproval(value: PermissionSelfApproval) {
     setFormState((current) => {
       const { permission_self_approval: _removed, ...rest } = current.edits;
+      const pending = current.submitted?.permission_self_approval !== undefined;
       const nextEdits: SettingsEdits =
-        value === serverSettings.permission_self_approval
+        !pending && value === serverSettings.permission_self_approval
           ? rest
           : { ...rest, permission_self_approval: value };
       return { ...current, edits: nextEdits };
@@ -454,8 +533,9 @@ export function WorkspaceSettingsForm({
   function updateThresholdRaw(raw: string) {
     setFormState((current) => {
       const { survey_anonymity_threshold: _removed, ...rest } = current.edits;
+      const pending = current.submitted?.survey_anonymity_threshold !== undefined;
       const nextEdits: SettingsEdits =
-        parseAnonymityThreshold(raw) === serverSettings.survey_anonymity_threshold
+        !pending && parseAnonymityThreshold(raw) === serverSettings.survey_anonymity_threshold
           ? rest
           : { ...rest, survey_anonymity_threshold: raw };
       return { ...current, edits: nextEdits };
@@ -465,8 +545,9 @@ export function WorkspaceSettingsForm({
   function updateSuggestionsEnabled(value: boolean) {
     setFormState((current) => {
       const { voc_cluster_suggestions_enabled: _removed, ...rest } = current.edits;
+      const pending = current.submitted?.voc_cluster_suggestions_enabled !== undefined;
       const nextEdits: SettingsEdits =
-        value === serverSettings.voc_cluster_suggestions_enabled
+        !pending && value === serverSettings.voc_cluster_suggestions_enabled
           ? rest
           : { ...rest, voc_cluster_suggestions_enabled: value };
       return { ...current, edits: nextEdits };
@@ -476,11 +557,14 @@ export function WorkspaceSettingsForm({
   function updateCoverageBand(metric: CoverageMetricId, field: BandField, raw: string) {
     setFormState((current) => {
       const serverValue = serverSettings.coverage_thresholds[metric][field];
+      const pending = current.submitted?.coverage_thresholds?.[metric]?.[field] !== undefined;
       const { coverage_thresholds: currentCoverage, ...restEdits } = current.edits;
       const { [metric]: currentMetric, ...restCoverage } = currentCoverage ?? {};
       const { [field]: _removedField, ...restMetric } = currentMetric ?? {};
       const nextMetric: Partial<Record<BandField, string>> =
-        parseBandPercent(raw) === serverValue ? restMetric : { ...restMetric, [field]: raw };
+        !pending && parseBandPercent(raw) === serverValue
+          ? restMetric
+          : { ...restMetric, [field]: raw };
       const nextCoverage: CoverageEdits =
         Object.keys(nextMetric).length === 0
           ? restCoverage
@@ -496,24 +580,33 @@ export function WorkspaceSettingsForm({
   async function save() {
     if (!canSave) return;
     const sentPatch = patch;
+    setFormState((current) => ({
+      ...current,
+      submitted: mergeEdits(current.submitted, current.edits),
+      edits: {},
+    }));
     try {
-      const next = await updateMutation.mutateAsync(sentPatch);
-      setServerSettings(next);
+      await updateMutation.mutateAsync(sentPatch);
       setFormState((current) => {
-        const nextEdits = clearSentEdits(current.edits, sentPatch);
-        const keepEditing = current.editing !== null && hasEditFor(nextEdits, current.editing);
+        const keepEditing = current.editing !== null && hasEditFor(current.edits, current.editing);
         return {
-          edits: nextEdits,
+          edits: current.edits,
+          submitted: null,
           editing: keepEditing ? current.editing : null,
         };
       });
     } catch {
       // Keep the local edits intact so the Admin can retry or discard them.
+      setFormState((current) => ({
+        ...current,
+        edits: mergeEdits(current.submitted, current.edits),
+        submitted: null,
+      }));
     }
   }
 
   function discard() {
-    setFormState({ edits: {}, editing: null });
+    setFormState((current) => ({ ...current, edits: {}, editing: null }));
   }
 
   return (
@@ -595,9 +688,14 @@ export function WorkspaceSettingsForm({
         <div className="overflow-hidden rounded-md border border-border-subtle bg-surface-card">
           {COVERAGE_METRIC_IDS.map((metric, index) => {
             const serverPair = serverSettings.coverage_thresholds[metric];
-            const metricEdits = edits.coverage_thresholds?.[metric];
+            const metricEdits = effectiveEdits.coverage_thresholds?.[metric];
             const goodRaw = metricEdits?.good_min_percent ?? String(serverPair.good_min_percent);
             const warnRaw = metricEdits?.warn_min_percent ?? String(serverPair.warn_min_percent);
+            const metricError = getCoverageMetricError(
+              serverSettings.coverage_thresholds,
+              effectiveEdits.coverage_thresholds,
+              metric,
+            );
             const displayPair: CoverageThresholdPair = {
               good_min_percent: parseBandPercent(goodRaw) ?? serverPair.good_min_percent,
               warn_min_percent: parseBandPercent(warnRaw) ?? serverPair.warn_min_percent,
@@ -609,9 +707,11 @@ export function WorkspaceSettingsForm({
                 editing={editing === metric}
                 isDirty={isCoverageMetricDirty(
                   serverSettings.coverage_thresholds,
-                  edits.coverage_thresholds,
+                  effectiveEdits.coverage_thresholds,
+                  submitted?.coverage_thresholds,
                   metric,
                 )}
+                error={metricError}
                 value={displayPair}
                 savedValue={serverPair}
                 goodRaw={goodRaw}
@@ -863,7 +963,14 @@ function EditableThresholdRow({
             </p>
           </>
         ) : (
-          <span className="text-sm font-medium text-text-primary">응답 {displayValue}건</span>
+          <>
+            <span className="text-sm font-medium text-text-primary">응답 {displayValue}건</span>
+            {!valid && (
+              <p id={hintId} className="mt-1 text-xs text-accent-danger">
+                5에서 50 사이의 정수를 입력하세요.
+              </p>
+            )}
+          </>
         )}
       </div>
       <div className="flex h-5 items-center justify-end">
@@ -879,6 +986,7 @@ function CoverageBandRow({
   metric,
   editing,
   isDirty,
+  error,
   value,
   savedValue,
   goodRaw,
@@ -891,6 +999,7 @@ function CoverageBandRow({
   metric: CoverageMetricId;
   editing: boolean;
   isDirty: boolean;
+  error: CoverageMetricError | null;
   value: CoverageThresholdPair;
   savedValue: CoverageThresholdPair;
   goodRaw: string;
@@ -905,8 +1014,8 @@ function CoverageBandRow({
   // offending input, and point both inputs at the hint.
   const good = parseBandPercent(goodRaw);
   const warn = parseBandPercent(warnRaw);
-  const rangeInvalid = good === null || warn === null;
-  const orderInvalid = !rangeInvalid && warn >= good;
+  const rangeInvalid = error === 'range';
+  const orderInvalid = error === 'order';
   const hintText = rangeInvalid
     ? WORKSPACE_SETTINGS_COVERAGE_COPY.rangeInvalid
     : orderInvalid
@@ -967,12 +1076,19 @@ function CoverageBandRow({
             </p>
           </>
         ) : (
-          <span
-            className="text-sm font-medium text-text-primary"
-            data-testid={`coverage-band-value-${metric}`}
-          >
-            {WORKSPACE_SETTINGS_COVERAGE_COPY.savedPair(value)}
-          </span>
+          <>
+            <span
+              className="text-sm font-medium text-text-primary"
+              data-testid={`coverage-band-value-${metric}`}
+            >
+              {WORKSPACE_SETTINGS_COVERAGE_COPY.savedPair(value)}
+            </span>
+            {error !== null && (
+              <p id={hintId} className="mt-1 break-keep text-xs text-accent-danger">
+                {hintText}
+              </p>
+            )}
+          </>
         )}
       </div>
       <div className="flex h-5 items-center justify-end">
