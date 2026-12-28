@@ -96,15 +96,27 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     ctx.restore();
   }
 
-  /** Lines at 45° over a sunken ground, the look of missing data everywhere else. */
-  function hatch(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number) {
-    ctx.save(); ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
-    ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(x, y, width, height);
+  /** The look of missing data over the whole canvas, drawn once: long slanted lines are what takes a frame without a graphics card longest. */
+  let hatched: HTMLCanvasElement | null = null;
+  function hatchSheet({ width, height, ratio }: TimelineFrame) {
+    const wide = Math.round(width * ratio), high = Math.round(height * ratio);
+    if (hatched?.width === wide && hatched.height === high) return hatched;
+    hatched = document.createElement('canvas'); hatched.width = wide; hatched.height = high;
+    const ctx = hatched.getContext('2d', { alpha: false }); if (!ctx) return hatched;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(0, 0, width, height);
     // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
     ctx.strokeStyle = host.color('border-subtle'); ctx.lineWidth = 1; ctx.beginPath();
-    // From a fixed origin: neighbouring rows join, and the lines stand still while the edge of the gap moves.
-    for (let at = Math.floor((x + y) / HATCH) * HATCH; at < x + width + y + height; at += HATCH) { ctx.moveTo(at - y, y); ctx.lineTo(at - y - height, y + height); }
-    ctx.stroke(); ctx.restore();
+    for (let at = 0; at < width + height; at += HATCH) { ctx.moveTo(at, 0); ctx.lineTo(at - height, height); }
+    ctx.stroke(); return hatched;
+  }
+  /** Lines at 45° over a sunken ground, the look of missing data everywhere else. They stand still while the edge of the gap moves, and join from row to row. */
+  function hatch(ctx: CanvasRenderingContext2D, frame: TimelineFrame, x: number, y: number, width: number, height: number) {
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
+    ctx.setTransform(1, 0, 0, 1, 0, 0); const from = Math.floor(x * frame.ratio), top = Math.max(0, Math.floor(y * frame.ratio)), on = hatchSheet(frame);
+    const wide = Math.min(on.width, Math.ceil((x + width) * frame.ratio)) - from, high = Math.min(on.height, Math.ceil((y + height) * frame.ratio)) - top;
+    if (wide > 0 && high > 0) ctx.drawImage(on, from, top, wide, high, from, top, wide, high);
+    ctx.restore();
   }
   function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number }[] = [], under: { left: number; right: number }[] = [];
@@ -122,9 +134,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     for (const { from, to, rowIds } of state.data.gaps ?? []) {
       const box = span(from, to); if (!box) continue;
-      if (!rowIds) { hatch(ctx, box.left, 0, box.right - box.left, height); words.push({ text: state.noData, from: box.left, to: box.right }); continue; }
+      if (!rowIds) { hatch(ctx, frame, box.left, 0, box.right - box.left, height); words.push({ text: state.noData, from: box.left, to: box.right }); continue; }
       const high = rowHeight();
-      for (const id of rowIds) { const row = rowNumber(id); if (row === undefined) continue; const y = row * high - frame.scroll; if (y + high > 0 && y < height) hatch(ctx, box.left, y, box.right - box.left, high); }
+      for (const id of rowIds) { const row = rowNumber(id); if (row === undefined) continue; const y = row * high - frame.scroll; if (y + high > 0 && y < height) hatch(ctx, frame, box.left, y, box.right - box.left, high); }
     }
     const write = () => {
       if (!words.length) return;
@@ -279,7 +291,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const host = createTimelineHost(elements, {
     gutter: NAME_GUTTER, ground: GROUND, analysis: { onRange: range => { state.onRange(range); }, resizeRows }, coarse: () => rowHeight() < LEAST_HAND_ROW,
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
-    tickSpacing: () => undefined, formatTick: time => state.formatTick(time), restyle: () => { colors = null; },
+    tickSpacing: () => undefined, formatTick: time => state.formatTick(time), restyle: () => { colors = null; hatched = null; },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => { focus = null; const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
     onFrame, onHover: text => { state.onHover(text); },
