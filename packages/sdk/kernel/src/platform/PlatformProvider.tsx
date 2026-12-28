@@ -344,7 +344,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const [guard] = useState(createNavigationGuard);
   const [tabMemories] = useState(() => createTabMemory(guard));
   const tabGeneration = useMemo(() => ({ session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration }), [epoch, userId, sessionEpoch, screenSessionGeneration]);
-  const tabMemory = useMemo(() => tabMemories.of(tabGeneration), [tabMemories, tabGeneration]);
+  const tabMemory = useMemo(() => tabMemories.of(tabGeneration, { userId, openRecords, slots: savedViewSlots }), [tabMemories, tabGeneration, userId, openRecords, savedViewSlots]);
   useInsertionEffect(() => { tabMemories.enter(tabGeneration); }, [tabMemories, tabGeneration]);
   useInsertionEffect(() => { tabMemories.serve(savedViews); }, [tabMemories, savedViews]);
   useLayoutEffect(() => tabMemories.attach(), [tabMemories, tabGeneration]);

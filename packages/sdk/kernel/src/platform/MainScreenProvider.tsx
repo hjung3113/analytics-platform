@@ -16,7 +16,6 @@ import type { Recent } from './types';
 import { useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { MainScreenSavedViews } from '../saved-view/useSavedViews';
 import type { EntryKey } from '../saved-view/entry-decision';
-import { dropSelectionsOf, mainSelectionKey } from '../saved-view/selection-storage';
 import { createOriginProofs } from './return-origin';
 
 import { useMainAddress, type MainTraversal } from './main-address';
@@ -84,10 +83,9 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const keyOf = useCallback((tab: string) => mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } }), [mainAddress, tabOwner]);
   const paneOf = useCallback((screen: PaneScreen): EntryPlace => {
     const menu = registry.has(screen.menuId) ? registry.menuById(screen.menuId) : null;
-    const parsed = menu ? placeOf(menu, screen.params, screen.query)
+    return menu ? placeOf(menu, screen.params, screen.query)
       : { screen: screenName(screen.menuId, screen.params), scopeId: null, destination: { global: emptyGlobal, page: [] } };
-    return screen.home ? { ...parsed, home: { ...screen.home, tab: keyOf(screen.home.tab) } } : parsed;
-  }, [registry, placeOf, keyOf]);
+  }, [registry, placeOf]);
   const entryOf = useCallback((url: string, stamp: TabStamp | undefined, hidden: readonly Pair[] = []): TabEntry => {
     const tab = mainAddress.screenKey(tabOwner, { stamp });
     const sides = new Map<Place, EntryPlace>();
@@ -142,13 +140,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [mainTabs, mainAddress, entryOf, tabMemory]);
   /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
-  const { openRecords, savedViewSlots } = app.internal;
-  /** Every tab a list of this document had, per owner: one that is in the list no more was closed here, and a late answer can still write for it. */
-  const knownTabs = useRef(new Map<string, Set<string>>());
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
     return {
-      subscribe: mainAddress.subscribe, screenKey: () => screenKey(), keyOf,
+      subscribe: mainAddress.subscribe, screenKey: () => screenKey(),
       tab: () => mainAddress.shownTab(tabOwner),
       several: () => mainAddress.hasSeveral(tabOwner),
       setSeveral: several => { if (isCurrentGeneration()) mainAddress.setSeveral(tabOwner, several); },
@@ -161,50 +156,26 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       sides: () => mainAddress.sides(tabOwner),
       sideOpenings: () => sideOpenings.current,
       sideRecent: (key, place) => recents.of(place, key),
-      forget: tab => {
-        tabMemory.close(keyOf(tab));
-        openRecords.close(tab);
-      },
-      holdTabs: (open, closed, panes) => {
-        const entry = panes && mainAddress.sides(tabOwner);
-        const hasHomes = panes?.some(({ screen }) => screen.home) || entry?.some(({ screen }) => screen.home);
-        tabMemory.hold({
-          open: new Set(open.map(keyOf)), closed: new Set(closed.map(keyOf)),
-          panes: hasHomes ? panes?.map(({ tab, side, screen }) => ({ tab: keyOf(tab), side, screen: paneOf(screen) })) : undefined,
-        });
-        if (!isCurrentGeneration()) return;
-        // The list can be a step behind the entry, so the shown tab counts too.
-        const listed = [...open, ...closed, mainAddress.shownTab(tabOwner)];
-        const tabs = new Set(listed);
-        for (const pane of panes ?? []) if (pane.screen.home) tabs.add(pane.screen.home.tab);
-        for (const { screen } of entry ?? []) if (screen.home) tabs.add(screen.home.tab);
-        const known = new Set([...knownTabs.current.get(tabOwner.id) ?? [], ...tabs]);
-        knownTabs.current.set(tabOwner.id, known);
-        dropSelectionsOf(tabOwner.userId, new Set([...known].filter(tab => !tabs.has(tab))));
-        savedViewSlots.keepTabs(new Set(listed.map(keyOf)));
+      forget: tab => { if (isCurrentGeneration()) tabMemory.close(tab, keyOf); },
+      holdTabs: (open, closed) => {
+        if (isCurrentGeneration()) tabMemory.hold({ open: new Set(open), closed: new Set(closed) }, keyOf);
       },
       unsavedWork: tabMemory.unsaved,
       writeSide: (key, write, { replace, authority, opens, onWritten, ...options }) => {
         const sideEdit: SideEdit = write.do === 'open'
-          ? { ...write, id: mainAddress.sides(tabOwner).length === 0 ? 'side' : newSideId() }
+          ? { ...write, id: newSideId() }
           : write;
-        let closing: PaneScreen | undefined;
         return commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
           ...options, opens, sideEdit, via: null,
           onWritten: () => {
-            if (closing?.home?.side === null) openRecords.closePlace(mainSelectionKey(tabOwner.userId, closing.menuId, closing.home.tab));
             if (opens) sideOpenings.current += 1;
             onWritten?.();
           },
-          authority: () => {
-            if (!isCurrentGeneration() || screenKey() !== key || (authority && !authority())) return false;
-            if (write.do === 'close') closing = mainAddress.sides(tabOwner).find(item => item.id === write.id)?.screen;
-            return true;
-          },
+          authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
         });
       },
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, openRecords, savedViewSlots, keyOf, paneOf]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, keyOf]);
   const recentStore = useCallback(() => recents.of('main', screenKey()), [recents, screenKey]);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
   const draftView = useMemo(() => drafts.view(() => screenKey()), [drafts, screenKey]);

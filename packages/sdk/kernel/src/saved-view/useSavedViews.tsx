@@ -1331,6 +1331,7 @@ function useSavedViewController(
         const panelsForRecord = outgoing.source === 'none'
           ? (view.kind !== 'menu-view' ? null : unreadable(view) ? undefined : view.panels ?? null)
           : outgoing.graph;
+        const work = workPlace && tabWork ? tabWork.capture(workPlace) : null;
         const running = records.run(open, panelsForRecord, panelCapture?.lifetime);
         const updatePatch = outgoing.source === 'none' ? patch : { ...patch, panels: outgoing.graph };
         let result: Result<SavedViewEntry>;
@@ -1348,7 +1349,7 @@ function useSavedViewController(
           // Keep the version the store refused (never raises open.version); cleared when open.version changes (#4745).
           if (open.version <= consent.version) open.refusedVersion = Math.max(open.refusedVersion ?? 0, consent.version);
         }
-        if (result.ok && receipt && !records.ended) {
+        if (result.ok && receipt && !records.ended && (work?.live() ?? true)) {
           const shownNow = !left();
           const newestVersion = shownNow
             ? isNewest(result.value.view)
@@ -1362,7 +1363,7 @@ function useSavedViewController(
               opens: false,
             }, {
               slots: panelSlots,
-              work: workPlace && tabWork ? answer => tabWork.send(workPlace, answer) : null,
+              work: work?.send ?? null,
               unmovedHost: () => shownNow && ((!stale(at) && unmoved()) || holder() === view.id),
             });
             if (delivered) {

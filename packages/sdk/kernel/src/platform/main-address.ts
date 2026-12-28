@@ -347,10 +347,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   }
 
   /** The menu that takes the place of the screen that asks. */
-  function destination(change: AddressChange, raw: string, env: AddressEnvironment) {
+  function destination(change: AddressChange, raw: string, next: TabStamp | undefined, env: AddressEnvironment) {
     if (env.guard.asksSideOnly(change)) {
       const id = env.guard.firstSideBlocker(change);
-      const target = id === null ? undefined : change.sides?.find(item => item.id === id)?.to;
+      const before = seen().stamp?.side;
+      const after = next?.side;
+      const at = id === null ? -1 : before?.findIndex(item => item.id === id) ?? -1;
+      const named = after?.find(item => item.id === id)?.screen;
+      // A new place can occupy the same cell. The guard still protects the old id, while its question names the incoming menu.
+      const incoming = at >= 0 && before?.length === after?.length ? after?.[at] : undefined;
+      const target = named ?? (incoming && !before?.some(item => item.id === incoming.id) ? incoming.screen : undefined);
       return env.registry.menus.find(({ id: menuId }) => menuId === target?.menuId)?.label ?? null;
     }
     return env.menuFor(raw)?.label ?? null;
@@ -371,7 +377,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           const via = request.options.via !== undefined ? request.options.via : usageNav.current.via;
           const before = moves;
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
-          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
+          guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, plan.stamp, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
             if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); return; }
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
@@ -454,7 +460,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           report('NavGuardHistoryError');
           return perform({ kind: 'arrive', idx: destinationIndex }, env);
         }
-        guard.request({ change, destination: destination(change, raw, env), via: 'history', isCurrent: authority, proceed: () => {
+        guard.request({ change, destination: destination(change, raw, tab, env), via: 'history', isCurrent: authority, proceed: () => {
           if (!authority() || entry.idx === null) return;
           // The person agreed to a destination, not to a distance. A discard that moved history can have cut a forward one off.
           if (entry.seg !== originSeg || (entry.idx !== originIndex && destinationIndex > originIndex)) return;

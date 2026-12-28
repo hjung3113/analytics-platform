@@ -246,7 +246,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
         attempt: { owns: () => here() && !board() && (side !== null || currentSides().length > 0), guarded: true, next: () => {
           const firstId = currentSides()[0]?.id ?? null;
           if (side === null) return { sideChange: { kind: 'remove', id: firstId ?? '' }, how };
-          return { sideChange: { kind: 'insert', over: firstId, side, fallbackId: firstId === null ? 'side' : model.nextRandomId() }, opens: how === 'push', how };
+          return { sideChange: { kind: 'insert', over: firstId, side, fallbackId: model.nextRandomId() }, opens: how === 'push', how };
         } },
         call: onWritten => setSide(side && screenOf(side), { replace: how === 'replace', onWritten }) };
     },
@@ -262,7 +262,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       const api = mainTabsApi!, key = tabs!.screenKey, here = tabOwner();
       return { name: `open side ${how} ${over ? `over ${over}` : 'at end'} ${JSON.stringify(screenOf(side))}`,
         attempt: { owns: () => here() && !board(), guarded: true, next: () => ({
-          sideChange: { kind: 'insert', over, side, fallbackId: currentSides().length === 0 ? 'side' : model.nextRandomId() },
+          sideChange: { kind: 'insert', over, side, fallbackId: model.nextRandomId() },
           opens: how === 'push', how,
         }) },
         call: onWritten => api.writeSide(key, { do: 'open', over, screen: screenOf(side) }, { kind: 'navigate', replace: how === 'replace', onWritten, opens: how === 'push' }) };
@@ -493,7 +493,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       const mId = modelSides[i]!.id;
       const kId = kernelSides[i]!.id;
       if (!model.isPendingId(mId)) continue;
-      expect(kId, 'Kernel-minted side id is non-empty').not.toBe('');
+      expect(kId, 'Kernel-minted side id is distinct from legacy positional ids').toMatch(/^s[a-z0-9]+$/);
       expect(taken.has(kId), `Kernel-minted side id ${kId} is not already in the entry`).toBe(false);
       taken.add(kId);
       model.bindSideId(mId, kId);

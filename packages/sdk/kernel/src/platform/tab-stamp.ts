@@ -14,12 +14,6 @@ const TAB_STATE_VERSION = 1;
 /** One place of a live tab: `'main'` or `'side:<id>'`. Used as the key everywhere. */
 export type Place = 'main' | `side:${string}`;
 export const sidePlace = (id: string): Place => `side:${id}`;
-/** The record named by a side screen, or its own place. */
-export function resolvePlace(tab: string, side: string | null, screen?: Pick<PaneScreen, 'home'>): { tab: string; place: Place } {
-  const home = screen?.home;
-  const id = home ? home.side : side;
-  return { tab: home?.tab ?? tab, place: id === null ? 'main' : sidePlace(id) };
-}
 /** One side screen in memory, with its tab-local id. The flat optional `id` exists only in the history entry. */
 export type SideScreen = { id: string; screen: PaneScreen };
 /** One side screen that changed between two entries. */
@@ -72,25 +66,18 @@ const isSideScreen = (value: unknown): value is PaneScreen => isRecord(value) &&
   && isRecord(value.params) && Object.values(value.params).every(param => typeof param === 'string');
 
 /** A malformed optional field is discarded without losing the screen. */
-function readScreen({ carried, home, ...stored }: PaneScreen, keepHome: boolean): PaneScreen {
-  const screen: PaneScreen = { ...stored, query: enterPane(stored.query) };
+function readScreen({ carried, menuId, params, query }: PaneScreen): PaneScreen {
+  const screen: PaneScreen = { menuId, params, query: enterPane(query) };
   const before = isRecord(carried) && isRecord(carried.before) ? carried.before : null;
   const isEnd = (end: unknown): end is string | null => end === null || typeof end === 'string';
   if (isRecord(carried) && typeof carried.menuId === 'string' && before && isEnd(before.from) && isEnd(before.to)) {
     screen.carried = { menuId: carried.menuId, before: { from: before.from, to: before.to } };
   }
-  if (keepHome && isRecord(home) && typeof home.tab === 'string' && home.tab !== ''
-    && (home.side === null || (typeof home.side === 'string' && home.side !== ''))) {
-    screen.home = { tab: home.tab, side: home.side };
-  }
   return screen;
 }
 
-/** A stored screen without a live tab's record address. */
-export const readPaneScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value, false) : undefined);
-
-/** A side screen from the window's own live tab list. */
-export const readLiveSideScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value, true) : undefined);
+/** A stored screen. Unknown fields are ignored. */
+export const readPaneScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value) : undefined);
 
 const periodOf = (query: string) => { const read = new URLSearchParams(query); return JSON.stringify([read.get('from'), read.get('to')]); };
 /** `next` as a write to `shown`: a carried period stays one until a write changes the period. */
@@ -109,7 +96,7 @@ export function readTabStamp(state: unknown): TabStamp | undefined {
   const taken = new Set<string>();
   const normalized: SideScreen[] = side.map(item => {
     const { id: rawId, ...rawScreen } = item as PaneScreen & { id?: unknown };
-    return { id: takeSideId(rawId, taken), screen: readScreen(rawScreen, true) };
+    return { id: takeSideId(rawId, taken), screen: readScreen(rawScreen) };
   });
   return { owner: field.owner, tab: field.tab, side: normalized, ...(typeof field.step === 'string' && field.step !== '' && { step: field.step }) };
 }
@@ -131,9 +118,7 @@ export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): Sid
       const shown = sides[index]?.screen;
       if (!shown) return 'refused';
       const next = [...sides];
-      const { home: _home, ...screen } = edit.screen;
-      const edited = withEnteredQuery(screen);
-      next[index] = { id: edit.id, screen: shown.home && routeKey(edited) === routeKey(shown) ? { ...edited, home: shown.home } : edited };
+      next[index] = { id: edit.id, screen: withEnteredQuery(edit.screen) };
       return next;
     }
     case 'close': {
@@ -142,18 +127,18 @@ export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): Sid
       return sides.filter((_, i) => i !== index);
     }
     case 'open': {
-      const { home: _home, ...opened } = edit.screen;
-      const screen = withEnteredQuery(opened);
+      const screen = withEnteredQuery(edit.screen);
+      const taken = new Set(sides.map(item => item.id));
+      const id = edit.id !== '' && !taken.has(edit.id) ? edit.id : freeSideId(taken);
       if (edit.over !== null) {
         const index = sides.findIndex(item => item.id === edit.over);
-        if (index !== -1) {
+        const before = sides[index];
+        if (before) {
           const next = [...sides];
-          next[index] = { id: edit.over, screen };
+          next[index] = { id: routeKey(before.screen) === routeKey(screen) ? edit.over : id, screen };
           return next;
         }
       }
-      const taken = new Set(sides.map(item => item.id));
-      const id = edit.id !== '' && !taken.has(edit.id) ? edit.id : freeSideId(taken);
       return [...sides, { id, screen }];
     }
   }
@@ -161,7 +146,7 @@ export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): Sid
 
 /** Which menu at which path values, whatever its conditions. */
 export const routeKey = ({ menuId, params }: PaneScreen) => JSON.stringify([menuId, Object.entries(params).sort(([a], [b]) => a.localeCompare(b))]);
-const itemKey = ({ id, screen }: SideScreen) => JSON.stringify([id, routeKey(screen), screen.query, screen.carried, screen.home && [screen.home.tab, screen.home.side]]);
+const itemKey = ({ id, screen }: SideScreen) => JSON.stringify([id, routeKey(screen), screen.query, screen.carried]);
 const sameSideItem = (a: SideScreen, b: SideScreen) => itemKey(a) === itemKey(b);
 const sideKey = (side: readonly SideScreen[]) => JSON.stringify(side.map(itemKey));
 /** Reuses held items with the same id and equal content; reuses the array when every item is kept in the same order. */

@@ -95,7 +95,6 @@ export const AppContext = createContext<AppValue | null>(null);
 export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
-  keyOf: (tab: string) => string;
   /** The id of the live tab that is shown. */
   tab: () => string;
   /** The person has several tabs, as `setSeveral` said last, also before a reload. */
@@ -115,7 +114,7 @@ export type MainTabs = {
   /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it. */
   forget: (tab: string) => void;
   /** The tabs the person has, and the closed ones they can open again. */
-  holdTabs: (open: readonly string[], closed: readonly string[], panes?: readonly { tab: string; side: string | null; screen: PaneScreen }[]) => void;
+  holdTabs: (open: readonly string[], closed: readonly string[]) => void;
   /** What a screen of the shown tab holds that its address does not. A store of its own, so only who reads it renders with it. */
   unsavedWork: TabMemory['unsaved'];
   /** Writes a side-screen edit while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
@@ -130,7 +129,6 @@ export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavig
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
 /** The side screen's id inside `SideScreenProvider`, or null outside it. Never empty while mounted. */
-export const SideRecordContext = createContext<{ tab: string; place: Place } | null>(null);
 export const SideScreenContext = createContext<string | null>(null);
 /** True in what the analysis board itself draws; a menu screen inside it is false again (#4641). Read it through `useFailurePlace`. */
 export const BoardFailureContext = createContext(false);

@@ -205,7 +205,7 @@ describe('the screen beside the first one (#4523)', () => {
   const written = { v: 1, owner, tab: 'a', side: [{ menuId: 'third', params: {}, query: '?v=1&q=y' }] };
   it('writes the entry shape the previous version reads', () => {
     open('/mars/first?v=1', { ...third, query: '?v=1&q=y' });
-    expect((window.history.state as { apTab: unknown }).apTab).toEqual({ ...written, step: expect.any(String) });
+    expect((window.history.state as { apTab: unknown }).apTab).toEqual({ ...written, side: [{ ...written.side[0], id: tabs.sides[0]!.id }], step: expect.any(String) });
   });
 
   it('opens an entry that carries a side screen in a host that draws none, and keeps it', async () => {
@@ -235,12 +235,13 @@ describe('unsaved input in the side screen (#4523)', () => {
 
   it.each(ways)('asks before %s, and staying keeps the screen and its input', async (_name, move) => {
     open();
+    const id = tabs.sides[0]!.id;
     dirty('right');
     await settle(move);
     expect(leave).not.toBeNull();
     expect(right().route?.menu.id).toBe('third');
     act(() => leave!.cancel());
-    expect([leave, right().route?.menu.id, stamped()]).toEqual([null, 'third', [third]]);
+    expect([leave, right().route?.menu.id, stamped()]).toEqual([null, 'third', [{ ...third, id }]]);
     expect([shown.right!.draft, discarded.mock.calls]).toEqual(['typed right', []]);
   });
 

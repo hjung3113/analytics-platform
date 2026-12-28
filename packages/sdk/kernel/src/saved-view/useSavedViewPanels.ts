@@ -1,11 +1,11 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import { followHeldSets, type MenuViewPanels } from '@ap/contracts';
 import type { Text } from '../i18n';
-import { AppContext, LentPanelPlatformContext, SideRecordContext, SideScreenContext } from '../platform/contexts';
+import { AppContext, LentPanelPlatformContext, SideScreenContext } from '../platform/contexts';
 import { useHostPlatformOptional, useLeaveGuard } from '../platform/hooks';
-import { screenName } from '../platform/tab-memory';
+import { useTabPlace } from '../platform/tabPlace';
 import type { HostPlatform } from '../platform/types';
-import { useMainTabIdentity, useTabKey } from '../platform/useMainTab';
+import { useMainTabIdentity } from '../platform/useMainTab';
 import type { PanelAnswer } from './panel-receipt';
 import { saveBlockKey, slotScreenKey } from './table-slots';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
@@ -74,13 +74,10 @@ export function useSavedViewPanels(options: {
   const slots = menu?.features.savedView === true ? mainScreenSlots : undefined;
   const supports = app?.internal.savedViewSupports;
   // The main screen's controller asks for what the slot reports. A side screen has no slot, so its panels ask here (#4638).
-  const home = useContext(SideRecordContext);
   const beside = useContext(SideScreenContext) !== null && menu?.features.savedView === true;
-  useLeaveGuard(beside && !(home && options.staysInTab) && options.lifetime !== undefined && options.unsaved === 'costly', { staysInTab: options.staysInTab });
+  useLeaveGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly', { staysInTab: options.staysInTab });
   const tabWork = app?.internal.tabWork ?? null;
-  const tabKey = useTabKey();
-  const route = host?.route;
-  const screen = route ? screenName(route.menu.id, route.params) : null;
+  const at = useTabPlace()?.at;
   const committed = useRef(options);
   useLayoutEffect(() => { committed.current = options; });
   const takeSave = useCallback((answer: PanelAnswer): boolean => {
@@ -96,9 +93,8 @@ export function useSavedViewPanels(options: {
   }, []);
   // Attach the save receiver to the tab's kept work so a late save while hidden, closed, or returned updates the same PanelState (#4523).
   useLayoutEffect(() => {
-    if (!tabWork || (!slots && !(beside && home)) || !screen) return;
-    tabWork.attach({ ...(home ?? { tab: tabKey, place: 'main' }), screen, scopeId: scopeId ?? null },
-      raw => takeSave(home ? { ...raw as PanelAnswer, opens: false } : raw as PanelAnswer), holder);
+    if (!tabWork || !at || (!slots && at.place === 'main')) return;
+    tabWork.attach(at, raw => takeSave(at.place === 'main' ? raw as PanelAnswer : { ...raw as PanelAnswer, opens: false }), holder);
   });
   // Held sets belong to the Scope they were held in (#2862): on a Scope switch the screen's panels follow at once, before any view list or
   // selection answers, so nothing saved in the new Scope carries the previous Scope's members (R2862C-2 C1).

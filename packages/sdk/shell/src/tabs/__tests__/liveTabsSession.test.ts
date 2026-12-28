@@ -168,7 +168,7 @@ describe('the live tabs of a window (#4523)', () => {
   });
 });
 
-it('restores a side screen home in the tab list and strips it from previous screens', () => {
+it('reads a tab list from a development build without restoring its record pointers', () => {
   const hosted = { ...side, home: { tab: 'origin-list', side: null } };
   const current = startTabs(null, { tab: 'host-list', screens: [screen('host-list'), hosted] });
   const sheet = current.board.sheets[0]!;
@@ -176,6 +176,7 @@ it('restores a side screen home in the tab list and strips it from previous scre
   const { result } = renderHook(() => useLiveTabs(OWNER));
   act(() => { result.current.update(() => ({ ...current, board: { ...current.board, sheets: [{ ...sheet, panes }] } })); });
   const restored = reload().result.current.tabs?.board.sheets[0]?.panes[1];
-  expect(restored).toMatchObject({ screen: hosted, previous: side });
+  expect(restored).toMatchObject({ screen: side, previous: side });
+  expect(restored?.screen).not.toHaveProperty('home');
   expect(restored?.previous).not.toHaveProperty('home');
 });

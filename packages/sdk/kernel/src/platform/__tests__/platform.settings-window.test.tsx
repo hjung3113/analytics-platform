@@ -141,19 +141,21 @@ describe('a screen beside the covered one', () => {
 
   it('stays on open and close, and both entries name it', async () => {
     openBeside();
-    expect([isOpen(), beside(), state()?.apTab?.side]).toEqual([true, ['third', 'y', 1], [third]]);
+    const side = [{ ...third, id: tabs!.sides[0]!.id }];
+    expect([isOpen(), beside(), state()?.apTab?.side]).toEqual([true, ['third', 'y', 1], side]);
     await closeWindow();
-    expect([isOpen(), beside(), state()?.apTab?.side]).toEqual([false, ['third', 'y', 1], [third]]);
+    expect([isOpen(), beside(), state()?.apTab?.side]).toEqual([false, ['third', 'y', 1], side]);
   });
 
   it('stays when the window closes after a reload', async () => {
     const view = openBeside();
+    const side = [{ ...third, id: tabs!.sides[0]!.id }];
     view.unmount();
     mounts.right = 0;
     load({ mainTabs: true });
     expect([isOpen(), beside()]).toEqual([true, ['third', 'y', 1]]);
     await closeWindow();
-    expect([isOpen(), beside(), state()?.apTab?.side]).toEqual([false, ['third', 'y', 1], [third]]);
+    expect([isOpen(), beside(), state()?.apTab?.side]).toEqual([false, ['third', 'y', 1], side]);
   });
 
   it.each([true, false])('keeps what it writes while covered, in place: %s', async replace => {
@@ -838,7 +840,8 @@ describe.each([['long addresses', {}], ['short addresses', short]] as const)('th
   ])('%s', (_way, write) => {
     start('/mars/first?v=1', { ...host, mainTabs: true });
     act(() => { expect(write()).toBe(true); });
-    expect([stored(), left().settingsOpen]).toEqual([[clean, [clean]], false]);
+    const saved = _way === 'set' ? { ...clean, id: tabs!.sides[0]!.id } : clean;
+    expect([stored(), left().settingsOpen]).toEqual([[clean, [saved]], false]);
     const { length } = window.history;
     act(() => { expect(tabs!.setSide({ ...third, query })).toBe(false); });
     expect(window.history.length).toBe(length);
@@ -848,7 +851,7 @@ describe.each([['long addresses', {}], ['short addresses', short]] as const)('th
     start('/mars/first?v=1', { ...host, mainTabs: true });
     act(() => { tabs!.setSide(third); });
     act(() => { right().navigate(`/mars/third${query}`); });
-    expect([stored(), right().settingsOpen]).toEqual([[clean, [clean]], false]);
+    expect([stored(), right().settingsOpen]).toEqual([[clean, [{ ...clean, id: tabs!.sides[0]!.id }]], false]);
     cleanup();
     const { apTab } = state()!;
     window.history.replaceState({ ...state(), apTab: { ...apTab, side: [{ ...third, query }] } }, '');
