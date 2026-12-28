@@ -295,6 +295,11 @@ export function createLaneRenderer(input: RendererInput) {
   }
   return {
     update,
+    /** Export the painted rows, drawing only when there is no frame to export yet. */
+    frameForCapture() {
+      if (!drawn) host.drawNow();
+      return drawn?.frame;
+    },
     /** Internal (tests): the model the overlay cache holds, or null. */
     overlayCacheModel: () => overlayCache?.model ?? null,
     resetZoom: host.showAll, zoom: host.zoom, reveal,

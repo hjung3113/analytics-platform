@@ -405,7 +405,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** Read the current picture once. A request survives only while its row is in sight. */
   function look(restore = true) {
-    if (!host.openBox(restore)) return null;
+    const opened = host.openBox(restore);
+    if (opened !== undefined) return opened;
     const offset = scroll.scrollTop, high = rowHeight(), top = offset / high, index = Math.floor(top);
     const id = state.layout.rows[index]?.id;
     // A top-of-list request stays at the start until a frame draws a specific row there.
@@ -417,10 +418,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return offset;
   }
   /** Put back the top row, then make the least move needed for the request. */
-  function write(offset = placeOffset(), fit: 'top' | 'request' | 'height' = 'request') {
+  function write(offset = placeOffset(), fit: 'top' | 'request' | 'height' = 'request'): number | null {
     const row = fit === 'top' ? undefined : wantedRow();
     if (row !== undefined) offset = fitRow(offset, row, rowHeight(), plotHeight(state.height), fit === 'request' ? 1 : 0, fit === 'request');
     scroll.scrollTop = Math.max(0, offset);
+    return look(false);
   }
   /** Another row height; the row at `y` of the plot stays where it is. */
   function setRowHeight(next: number | 'all', y: number) {
@@ -430,7 +432,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (offset !== null) wanted = null;
     shown = { ...shown, rowHeight: next };
     host.resize();
-    if (offset !== null) { write(at * rowHeight() - y, 'top'); look(); }
+    if (offset !== null) write(at * rowHeight() - y, 'top');
     host.schedule();
   }
   function resizeRows(asked: number, y: number) {
@@ -492,7 +494,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: () => { colors = null; sheets.clear(); },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => { focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
-    look, box: { visible: boxVisible, restore: () => { write(); } },
+    look, box: { visible: boxVisible, restore: write },
     onFrame: () => {
       if (!drawn) return;
       const { layout, frame } = drawn.strip;
@@ -561,7 +563,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         sameTop(last.layout.rows, shown.topRowId, topPart);
         if (wantedRow() === undefined) wanted = null;
         host.resize();
-        if (offset !== null) { write(undefined, 'top'); offset = look(); }
+        if (offset !== null) offset = write(undefined, 'top');
       }
       if (next.layout !== last.layout) {
         if (focus) {
@@ -572,7 +574,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       }
       if (heightChanged) {
         state = next; host.resize();
-        if (offset !== null) { write(undefined, 'height'); look(); }
+        if (offset !== null) write(undefined, 'height');
         else host.schedule();
       }
       if (next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1] || next.leastSpan !== last.leastSpan) host.setView();

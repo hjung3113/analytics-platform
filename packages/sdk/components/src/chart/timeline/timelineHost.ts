@@ -72,8 +72,8 @@ export type TimelineScene = {
   /** A frame was drawn. */
   onFrame?: () => void;
   /** The offset supplied by the scene. `null` means there is no box to draw. */
-  look?: () => number | null;
-  box?: { visible: () => boolean; restore: () => void };
+  look?: (restore?: boolean) => number | null;
+  box?: { visible: () => boolean; restore: () => number | null };
   onHover: (text: string | null) => void;
 };
 
@@ -138,10 +138,15 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (!destroyed && raf === null) raf = requestAnimationFrame(frame);
   }
   let boxOpen = false;
+  /** A reopened box returns its restored offset, an open one needs a read, and a closed one has no offset. */
   function openBox(restore: boolean) {
-    if (!scene.box?.visible()) boxOpen = false;
-    else if (!boxOpen && restore) { boxOpen = true; scene.box.restore(); schedule(); }
-    return boxOpen;
+    if (!scene.box?.visible()) { boxOpen = false; return null; }
+    if (boxOpen) return undefined;
+    if (!restore) return null;
+    boxOpen = true;
+    const offset = scene.box.restore();
+    schedule();
+    return offset;
   }
   /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
   function resize() {
@@ -417,7 +422,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function blur() { dropDrag(); stopMoving(); }
   function pointerLeave() { if (!drag) dropHover(); }
   /** The rows moved under the same time, so the axis stays as it is. */
-  function scrollView() { tooltip.hidden = true; moved(); dataDirty = true; request(); }
+  function scrollView() {
+    // Noted here too: the box can be hidden before its frame.
+    if (scene.box) scene.look?.(false);
+    tooltip.hidden = true; moved(); dataDirty = true; request();
+  }
   // A box can reopen at the same size. Let its scene restore its place even then.
   function boxResized() { resize(); if (scene.box) request(); }
   const observer = new ResizeObserver(boxResized); observer.observe(scroll);
@@ -434,6 +443,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   resize();
   return {
     color, font, schedule,
+    /** Paint synchronously when an export needs the first frame. */
+    drawNow() {
+      if (raf !== null) cancelAnimationFrame(raf);
+      frame();
+    },
     /** The texts of the ticks are others: the rows stay as they are. */
     redrawAxis() { axisDirty = true; request(); },
     resize, openBox, setView, zoom, clearHover, closeTooltip, dropDrag, letDragGo, startMoving, stopMoving,

@@ -211,7 +211,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
     }
     return rows;
   });
-  const capture = () => laneImageBlob({ axis: axis.current, plot: canvas.current, overlay: overlay.current, labels: spacer.current, names: laneNames, scroll: scroll.current });
+  const capture = () => laneImageBlob({ axis: axis.current, plot: canvas.current, overlay: overlay.current, labels: spacer.current, names: laneNames, frame: engine.current?.frameForCapture() });
   function summary(item: typeof focused) {
     if (!item) return '';
     return segmentText(model, item, props.formatTooltip, lang);

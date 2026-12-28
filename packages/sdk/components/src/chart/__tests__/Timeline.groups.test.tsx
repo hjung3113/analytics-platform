@@ -1633,6 +1633,31 @@ describe('kept Timeline row', () => {
     expect(t.scroll().scrollTop).toBe(168);
   });
 
+  it('C46 opens at the place End wrote before hiding and removing the requested row', () => {
+    const ids = Array.from({ length: 18 }, (_, i) => `r${i}`);
+    const t = mount({ rows: keptRows(ids, 'r10'), height: 106 });
+    t.scroll().scrollTop = 61.5; flush();
+    fireEvent.keyDown(region(), { key: 'End' });
+    expect(t.scroll().scrollTop).toBe(198);
+    t.hide(false);
+    t.update({ rows: keptRows(ids.filter(id => id !== 'r10'), 'r11') });
+    flush();
+    t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(198);
+  });
+
+  it('C46 notes a native scroll in its listener, before a frame', () => {
+    const t = mount();
+    const scroll = t.scroll();
+    scroll.scrollTop = 42.25; t.event(); flush();
+    scroll.scrollTop = 109.5; t.event(); flush();
+    expect(t.view.get().topRowId).toBe('r4');
+    scroll.scrollTop = 153.5; t.event();
+    t.hide(false); flush();
+    t.show(); flush();
+    expect(scroll.scrollTop).toBe(153.5);
+  });
+
   it('P2 draws the restored place on opening without a scroll event or a size change', () => {
     const t = mount(); t.ask(); flush();
     const ids = keptRows().rows.map(row => row.id); ids.splice(8, 0, 'added');
@@ -1933,8 +1958,9 @@ describe('kept Timeline row', () => {
     });
     t.view.subscribe(listener, { when: 'frame' });
     scroll.scrollTop = 192;
-    box.reads.mockClear();
     t.event();
+    // The notice of the scroll reads it once itself; the frame has one read for all its layers.
+    box.reads.mockClear();
     flush();
     expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: 'r8' }));
     expect.soft(strokesAtNotice).toEqual([0]);
