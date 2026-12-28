@@ -23,7 +23,8 @@
 //                    `## 검증` are present and each is filled once HTML comments, bare bullets, guard lines and the generator footer are
 //                    stripped (`없음` is an answer) (#3745).
 //     release notes  a `.planning/releases/v<semver>.md` that gains `## 병합 결과` in this PR (the release-docs PR) has the table
-//                    columns `사용자에게 무엇이 달라졌나` and `왜` filled on every row and a filled `## 일부러 안 한 것` (#3745, lead.md §Release spec).
+//                    columns `사용자에게 무엇이 달라졌나` and `왜` filled on every row and a filled `## 일부러 안 한 것` (#3745, lead.md §Release spec),
+//                    and the PR regenerates `.agents/conductor/hotspots.json`.
 //     review         a non-light PR (tier.sh's full test: a non-test, non-.md path, old or new side, under conductor.json
 //                    `lanes.tier_full_regex`; tier.sh's permission flag is not recomputed) needs a passing `Review: <role>
 //                    <PASS|PASS-WITH-NITS> @<sha>` line (7–40 hex digits, any case). A PASS covers the head if it identifies
@@ -60,7 +61,7 @@ import { isDeepStrictEqual } from 'node:util';
 export const MAX_LINES = 400;
 export const MAX_FILES = 40;
 export const SIZE_LABEL = 'owner-ok:size';
-export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|\/__snapshots__\/|\.snap$|^tooling\/sdk\/api\/|^packages\/sdk\/CHANGELOG\.md$|^packages\/sdk\/contract-schemas\/schemas\/[^/]+\.json$|^apps\/platform-api\/migrations\/meta\/\d+_snapshot\.json$)/;
+export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|\/__snapshots__\/|\.snap$|^tooling\/sdk\/api\/|^packages\/sdk\/CHANGELOG\.md$|^\.agents\/conductor\/hotspots\.json$|^packages\/sdk\/contract-schemas\/schemas\/[^/]+\.json$|^apps\/platform-api\/migrations\/meta\/\d+_snapshot\.json$)/;
 const SIZE_LINE = /^[ \t]*Size:[ \t]*(\S.*)$/m;
 // The PR that introduced the docs line; its merge time is when the rule starts.
 export const DOCS_LINE_FROM_PR = 3135;
@@ -342,13 +343,16 @@ export function sectionsVerdict(body) {
 
 const splitRow = (line) => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
 const MERGED = /^## 병합 결과\s*$/m;
+export const HOTSPOTS_FILE = '.agents/conductor/hotspots.json';
 
 /**
  * Release notes (#3745): a `.planning/releases/v<semver>.md` that gains its `## 병합 결과` section in this PR (the release-docs PR) has a
  * table with the columns `사용자에게 무엇이 달라졌나` and `왜`, both filled on every row, and a filled `## 일부러 안 한 것` (`없음` is an
- * answer). Notes written before this PR are not re-checked. `pairs`: the PR's changed release files, `{ name, base, head }` texts (null when absent).
+ * answer). Notes written before this PR are not re-checked. That PR also regenerates HOTSPOTS_FILE: the file names the commit it was made from
+ * (`ref`) and that commit's date (`until`), so a file with the base's `ref` or an earlier date is from an earlier release. `pairs`: the PR's changed release files,
+ * `{ name, base, head }` texts (null when absent); `lists`: the two texts of HOTSPOTS_FILE. Base texts are those at the PR's merge base.
  */
-export function releaseNotesVerdict(pairs) {
+export function releaseNotesVerdict(pairs, lists = { base: null, head: null }) {
   const targets = pairs.filter((p) => p.head !== null && MERGED.test(p.head) && !(p.base !== null && MERGED.test(p.base)));
   const problems = [];
   for (const { name, head } of targets) {
@@ -367,6 +371,12 @@ export function releaseNotesVerdict(pairs) {
       }
     }
     if (!hasText(found.get('일부러 안 한 것'))) problems.push(`${name}: no filled \`## 일부러 안 한 것\` (\`없음\` is an answer)`);
+  }
+  const madeFrom = (text) => { try { return JSON.parse(text) ?? {}; } catch { return {}; } };
+  const [was, now] = [madeFrom(lists.base), madeFrom(lists.head)];
+  // Two releases can come out on one day, so an equal date is fine.
+  if (targets.length && (!now.ref || now.ref === was.ref || (now.until ?? '') < (was.until ?? ''))) {
+    problems.push(`${HOTSPOTS_FILE} is stale: run \`bash tooling/scripts/release-close.sh hotspots\` and commit the file`);
   }
   return { ok: problems.length === 0, files: targets.map((t) => t.name), problems };
 }
@@ -566,6 +576,7 @@ async function selfTest() {
   // size
   assert.deepEqual(sizeVerdict([f('a.ts', 10, 5), f('pnpm-lock.yaml', 900, 0), f('x/__snapshots__/a.snap', 50, 0), f('tooling/sdk/api/ui.md', 70, 0), f('packages/sdk/CHANGELOG.md', 20, 0), f('packages/sdk/contract-schemas/schemas/chartConfig.json', 130, 0), f('apps/platform-api/migrations/meta/0024_snapshot.json', 28729, 0)], []), { lines: 15, files: 1, excluded: 6, over: false, answer: null, waived: false, ok: true });
   assert.equal(sizeVerdict([f('apps/platform-api/migrations/meta/_journal.json', 8, 0), f('apps/platform-api/migrations/0024_x.sql', 30, 0)], []).files, 2, 'the migration SQL and journal count');
+  assert.equal(sizeVerdict([f(HOTSPOTS_FILE, 309, 228)], []).lines, 0, 'the generated hotspots list does not count');
   assert.equal(sizeVerdict([f('a.ts', 401, 0)], []).ok, false);
   assert.equal(sizeVerdict([f('a.ts', 400, 0)], []).ok, true);
   assert.equal(sizeVerdict([f('a.test.ts', 300, 101)], []).ok, false, 'tests count');
@@ -724,9 +735,21 @@ async function selfTest() {
   // Release notes (#3745): a release file that gains `## 병합 결과` in this PR carries the fixed parts.
   const notes = (rows, notDone = '## 일부러 안 한 것\n\n- #9 — 다음 릴리스\n') => `# v0.62.0\n\n## 범위\n- #1\n\n## 병합 결과\n\n| PR | 이슈 | 사용자에게 무엇이 달라졌나 | 왜 |\n| --- | --- | --- | --- |\n${rows}\n\n${notDone}`;
   const goodNotes = notes('| #10 | #1 | 표가 줄었다 | 소유자 요청 |');
-  const releaseOf = (head, base = '# v0.62.0\n\n## 범위\n- #1\n') => releaseNotesVerdict([{ name: '.planning/releases/v0.62.0.md', base, head }]);
+  const madeFrom = (ref, until = '2026-12-20') => `{"ref":"${ref}","until":"${until}","files":{}}\n`;
+  const lists = { base: madeFrom('old'), head: madeFrom('new') };
+  const releaseOf = (head, base = '# v0.62.0\n\n## 범위\n- #1\n', texts = lists) => releaseNotesVerdict([{ name: '.planning/releases/v0.62.0.md', base, head }], texts);
   assert.deepEqual(releaseOf(goodNotes), { ok: true, files: ['.planning/releases/v0.62.0.md'], problems: [] });
   assert.equal(releaseOf(goodNotes, goodNotes.replace('표가 줄었다', '')).files.length, 0, 'an edit to notes written before this PR is not checked');
+  // The release-docs PR carries hotspots.json regenerated for this release.
+  const old = madeFrom('old');
+  for (const texts of [undefined, { base: old, head: old }, { base: old, head: `${old}\n` }, { base: old, head: null }, { base: old, head: 'not json' }, { base: old, head: '{}' }, { base: old, head: '{"until":"2026-12-30"}' }, { base: old, head: madeFrom('older', '2026-12-10') }]) {
+    const stale = releaseNotesVerdict([{ name: '.planning/releases/v0.62.0.md', base: null, head: goodNotes }], texts);
+    assert.equal(stale.ok, false, 'release notes without a regenerated hotspots.json fail');
+    assert.match(stale.problems.join(), /hotspots\.json is stale.*release-close\.sh hotspots/, 'the message names the command');
+  }
+  assert.equal(releaseOf(goodNotes, undefined, { base: null, head: old }).ok, true, 'the first list of a repository is new');
+  assert.equal(releaseOf('# v0.62.0\n\n## 범위\n- #1\n- #2\n', undefined, { base: old, head: old }).ok, true, 'a scope edit needs no lists');
+  assert.equal(releaseOf(goodNotes, goodNotes.replace('표가 줄었다', ''), { base: old, head: old }).ok, true, 'a later edit of the notes needs no lists');
   assert.equal(releaseNotesVerdict([]).ok, true, 'no release file in the PR');
   assert.equal(releaseOf('# v0.62.0\n\n## 범위\n- #1\n- #2\n').files.length, 0, 'a scope edit adds no notes');
   assert.match(releaseOf(goodNotes.replace('| 사용자에게 무엇이 달라졌나 | 왜 |', '| 바뀐 내용 |').replace('| --- | --- | --- | --- |', '| --- | --- | --- |').replace('| 표가 줄었다 | 소유자 요청 |', '| 표가 줄었다 |')).problems.join(), /columns/, 'the old one-column table fails');
@@ -994,7 +1017,8 @@ function localSelfTest() {
           const parsed = new URL(url);
           const path = parsed.pathname.replace('/repos/fake/repo', '');
           const page = parsed.searchParams.get('page');
-          const pagedKey = page ? path + '?page=' + page : null;
+          // A test may answer one page of a list, or one exact query (a file at one ref).
+          const pagedKey = page ? path + '?page=' + page : parsed.search ? path + parsed.search : null;
           const statusKey = pagedKey && pagedKey in statuses ? pagedKey : path;
           if (statusKey in statuses) {
             const spec = typeof statuses[statusKey] === 'number'
@@ -1010,6 +1034,45 @@ function localSelfTest() {
       return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, fileURLToPath(import.meta.url)],
         { cwd: runCwd, env: { ...env, REPO: 'fake/repo', GITHUB_TOKEN: 'fake', PR_NUMBER: '1', PR_HEAD_SHA: head, GITHUB_STEP_SUMMARY: '', ...extraEnv }, encoding: 'utf8' });
     };
+    // A release-docs PR, locally and in CI: only a list made from another commit counts, and base texts come from the merge base.
+    const notesFile = '.planning/releases/v9.9.0.md';
+    const commit = (message, files) => { for (const [path, text] of Object.entries(files)) put(path, text); run('add', ...Object.keys(files)); run('commit', '-qm', message); return run('rev-parse', 'HEAD'); };
+    const listsOf = (ref, until = '2026-12-20') => `{"ref":"${ref}","until":"${until}","files":{}}\n`;
+    const plan = '# v9.9.0\n\n## 범위\n- #1\n';
+    const closed = `${plan}\n## 병합 결과\n\n| PR | 사용자에게 무엇이 달라졌나 | 왜 |\n| --- | --- | --- |\n| #1 | 표 | 요청 |\n\n## 일부러 안 한 것\n\n없음\n`;
+    run('checkout', '-qb', 'release-base', 'main');
+    const earlier = '.planning/releases/v9.7.0.md';
+    const before = { [notesFile]: plan, [earlier]: closed, [HOTSPOTS_FILE]: listsOf('old') };
+    const planned = commit('docs: plan', before);
+    const releaseHeads = [
+      ['notes without the list', { [notesFile]: closed }, true],
+      ['a blank line in the old list', { [notesFile]: closed, [HOTSPOTS_FILE]: `${listsOf('old')}\n` }, true],
+      ['the list of an older release', { [notesFile]: closed, [HOTSPOTS_FILE]: listsOf('older', '2026-12-10') }, true],
+      ['a regenerated list', { [notesFile]: closed, [HOTSPOTS_FILE]: listsOf('new') }, false],
+      ['a later edit of the plan', { [notesFile]: `${plan}- #2\n` }, false],
+      ['a correction of notes closed earlier', { [earlier]: closed.replace('요청', '소유자 요청') }, false],
+    ].map(([name, files, stale], i) => { run('checkout', '-qb', `release-${i}`, planned); return { name, files, stale, sha: commit('docs: close', files) }; });
+    // main then renames both files and gets another list, so a lookup at main's tip would see other texts.
+    run('checkout', '-q', 'release-base');
+    for (const [i, path] of [notesFile, earlier].entries()) run('mv', path, `.planning/releases/v9.8.${i}.md`);
+    const moved = commit('docs: rename', { [HOTSPOTS_FILE]: listsOf('main') });
+    run('update-ref', 'refs/remotes/origin/main', moved);
+    const contents = (path, ref) => `/contents/${path}?ref=${ref}`;
+    for (const { name, files, stale, sha } of releaseHeads) {
+      const judge = (text) => (stale ? assert.match : assert.doesNotMatch)(text, /hotspots\.json is stale/, name);
+      assert.equal(local('--diff-only', '--base', 'release-base', '--head', sha), stale ? 1 : 0, `${name}: ${out.join('\n')}`);
+      judge(out.join('\n'));
+      const at = (ref, texts) => Object.keys(before).map((path) => [contents(path, ref), { status: 200, body: texts[path] }]);
+      const ci = mockedCi(sha, goodBody.replace(first, sha), {
+        ...Object.fromEntries([...at(planned, before), ...at(sha, { ...before, ...files })]),
+        [contents(notesFile, 'main')]: 404, [contents(earlier, 'main')]: 404, [contents(HOTSPOTS_FILE, 'main')]: { status: 200, body: listsOf('main') },
+      }, { routes: { '/pulls/1/files': Object.keys(files).map((filename) => ({ filename, status: 'modified', additions: 1, deletions: 0 })) } });
+      assert.match(ci.stdout, /## PR guard/, ci.stderr);
+      assert.equal(ci.status, stale ? 1 : 0, `${name}: ${ci.stdout}`);
+      judge(ci.stdout);
+    }
+    run('update-ref', 'refs/remotes/origin/main', 'main');
+    run('checkout', '-q', 'round-2');
     const reviewedCi = mockedCi(first, goodBody);
     assert.equal(reviewedCi.status, 0, reviewedCi.stderr);
     assert.match(reviewedCi.stdout, /PR workflow runs \| telemetry \| 4/);
@@ -1539,11 +1602,18 @@ async function main() {
   let releaseNotes = releaseNotesVerdict([]);
   if (intentState === 'on') {
     const changed = files.filter((f) => f.status !== 'removed' && RELEASE_NOTES_FILE.test(f.filename));
-    releaseNotes = releaseNotesVerdict(await Promise.all(changed.map(async (f) => ({
-      name: f.filename,
-      base: f.status === 'added' ? null : await api(`/repos/${repo}/contents/${f.previous_filename ?? f.filename}?ref=${baseRef}`, { raw: true }),
-      head: await api(`/repos/${repo}/contents/${f.filename}?ref=${pr.head.sha}`, { raw: true }),
-    }))));
+    if (changed.length) {
+      // The base branch may have renamed or closed the file since; the PR's own change starts at the merge base.
+      const from = git(['merge-base', `origin/${pr.base.ref}`, pr.head.sha]).trim();
+      const textAt = (path, ref) => api(`/repos/${repo}/contents/${path}?ref=${ref}`, { raw: true });
+      const pairs = await Promise.all(changed.map(async (f) => ({
+        name: f.filename,
+        base: f.status === 'added' ? null : await textAt(f.previous_filename ?? f.filename, from),
+        head: await textAt(f.filename, pr.head.sha),
+      })));
+      const [base, head] = await Promise.all([from, pr.head.sha].map((ref) => textAt(HOTSPOTS_FILE, ref)));
+      releaseNotes = releaseNotesVerdict(pairs, { base, head });
+    }
   }
   const closes = closingIssues(pr.title, pr.body);
   const exempt = intentExemption({ title: pr.title, author: pr.user?.login });
@@ -1642,7 +1712,7 @@ function localCheck(argv) {
   // The intent rows likewise, once INTENT_FROM_PR is set; while it is 0 they are off here as in CI.
   const intentState = INTENT_FROM_PR ? 'on' : 'pending';
   const releaseNotes = releaseNotesVerdict(files.filter((f) => f.status !== 'removed' && RELEASE_NOTES_FILE.test(f.filename))
-    .map((f) => ({ name: f.filename, base: f.status === 'added' ? null : show(from, f.previous_filename ?? f.filename), head: show(head, f.filename) })));
+    .map((f) => ({ name: f.filename, base: f.status === 'added' ? null : show(from, f.previous_filename ?? f.filename), head: show(head, f.filename) })), { base: show(from, HOTSPOTS_FILE), head: show(head, HOTSPOTS_FILE) });
   const exempt = intentExemption({ title });
   const intent = intentVerdict(diffOnly
     ? { state: intentState, body: null, releaseNotes, review: NOT_CHECKED, tests: NOT_CHECKED }

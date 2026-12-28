@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -233,6 +233,53 @@ test('CLI --report keeps a moved rule original declaration date, ignores prose m
     assert.match(out, /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/);
     assert.match(out, /- \*\*TST-03\*\* · `packages\/예시\/rules\.md:3`/);
     assert.doesNotMatch(out, /- \*\*TST-02\*\*/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the list names its commit date in UTC, so a commit in another time zone keeps the order', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-until-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    mkdirSync(path.join(repo, '.agents', 'conductor'), { recursive: true });
+    const untilAfter = (date) => {
+      const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', date], { cwd: repo, env });
+      execFileSync('node', [HOTSPOTS_CLI], { cwd: repo, stdio: 'pipe' });
+      return JSON.parse(readFileSync(path.join(repo, '.agents/conductor/hotspots.json'), 'utf8')).until;
+    };
+    // 15 minutes apart; the local dates run backwards.
+    assert.equal(untilAfter('2026-12-20T00:05:00+09:00'), '2026-12-19');
+    assert.equal(untilAfter('2026-12-19T08:20:00-07:00'), '2026-12-19');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the report window starts at the second newest minor release, not at a patch or a prerelease', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-tags-'));
+  const release = (tag, date) => {
+    const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+    const git = (args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: repo, env });
+    git(['commit', '-q', '--allow-empty', '-m', tag]);
+    git(['tag', tag]);
+  };
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    mkdirSync(path.join(repo, '.agents', 'conductor'), { recursive: true });
+    mkdirSync(path.join(repo, 'reports'));
+    writeFileSync(path.join(repo, '.agents/conductor/hotspots.json'), render({ ref: 'abc', until: 'u', days: 1, minFixes: 4, files: [] }));
+    release('v0.8.0', '2026-12-10T00:00:00Z');
+    release('v0.9.0-rc.0', '2026-12-19T00:00:00Z');
+    release('v0.9.0', '2026-12-20T00:00:00Z');
+    release('v0.9.10', '2026-12-21T00:00:00Z');
+    release('v0.9.11', '2026-12-21T01:00:00Z');
+    const out = execFileSync('node', [HOTSPOTS_CLI, '--report', '--reports', path.join(repo, 'reports')], { cwd: repo, encoding: 'utf8' });
+    assert.match(out, /cited since 2026-12-10 /, out);
+    execFileSync('git', ['tag', '-d', 'v0.8.0'], { cwd: repo });
+    assert.throws(() => execFileSync('node', [HOTSPOTS_CLI, '--report', '--reports', path.join(repo, 'reports')], { cwd: repo, encoding: 'utf8', stdio: 'pipe' }),
+      /no --since and fewer than two vX\.Y\.0 tags/, 'one release and a prerelease are not two releases');
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

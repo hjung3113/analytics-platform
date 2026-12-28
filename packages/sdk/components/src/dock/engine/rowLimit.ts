@@ -5,6 +5,15 @@ import { allot, sumWeights } from './shares';
 /** The key is a symbol: a spread takes it along with the row, and `JSON.stringify` leaves it out, so no limit reaches storage. */
 export const LIMIT: unique symbol = Symbol('row limit');
 
+declare const DRAWN: unique symbol;
+/** A height on screen: a stored height under its limit and minimum, or drawn for an estimate before measurement. */
+export type DrawnPx = number & { readonly [DRAWN]: true };
+/** A height that is stored: any number but a drawn one. */
+export type StoredPx = number & { readonly [DRAWN]?: never };
+
+/** Marks a height as drawn on screen so it cannot be written to a stored place. */
+export const asDrawn = (px: number): DrawnPx => px as DrawnPx;
+
 /**
  * The limit of a height given while nobody knew the visible area, never less than `least`: that area, for a row that several rows became the heights
  * those are drawn at, or for a part of a row its share of the limit of that row.
@@ -12,7 +21,7 @@ export const LIMIT: unique symbol = Symbol('row limit');
 export type WaitingLimit = { least: number; of: 'area' | readonly RowSize[] | LimitShare };
 type LimitShare = { limit: WaitingLimit; weights: readonly number[]; at: number };
 export type RowLimit = number | WaitingLimit;
-export type RowSize = { px?: number; [LIMIT]?: RowLimit };
+export type RowSize = { px?: StoredPx; [LIMIT]?: RowLimit };
 
 /** The size of a row, or of the place it left, without what else it holds. */
 export function sizeOf({ px, [LIMIT]: limit }: RowSize): RowSize {
@@ -47,8 +56,8 @@ function limitAt(limit: RowLimit, visible: number): number {
 }
 
 /** The height of `size` under its limit while `visible` px can be seen. */
-export const heightAt = ({ px = 0, [LIMIT]: limit }: RowSize, visible: number): number =>
-  limit === undefined ? px : Math.min(px, limitAt(limit, visible));
+export const heightAt = ({ px = 0, [LIMIT]: limit }: RowSize, visible: number): DrawnPx =>
+  asDrawn(limit === undefined ? px : Math.min(px, limitAt(limit, visible)));
 
 /** `row` once the visible area is known: a waiting limit becomes a number, or ends when the height is within it. */
 export function resolveLimit<T extends RowSize>(row: T, visible: number): T {

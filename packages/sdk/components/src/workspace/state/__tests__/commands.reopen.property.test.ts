@@ -47,7 +47,7 @@ function reload(state: WorkspaceState, ctx: Ctx, salt: number): WorkspaceState {
 const asStored = (layout: Layout): unknown => JSON.parse(JSON.stringify(layout));
 
 /** The rows on a screen lower than the one of the commands. */
-const drawn = (state: WorkspaceState, ctx: Ctx): Layout => layoutForDisplay(state, ctx, 300);
+const drawn = (state: WorkspaceState, ctx: Ctx) => layoutForDisplay(state, ctx, 300);
 
 function withoutReopen(state: WorkspaceState): WorkspaceState {
   const { hiddenLayout: _record, ...rest } = state;

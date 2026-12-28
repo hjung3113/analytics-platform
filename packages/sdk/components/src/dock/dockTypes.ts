@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { DockDropPosition } from './percent';
 import type { Target } from './engine/edit';
 import type { Limits } from './engine/draw';
+import type { StoredPx } from './engine/rowLimit';
 import type { FreeNode, LayoutAddress } from './engine/tree';
 import type { DockNode, DockFloatingPanel, PanelEdge } from './schema';
 
@@ -9,7 +10,7 @@ export type DockEdit =
   | { kind: 'drop'; panels: string[]; whole: boolean; target: Target; tabIndex?: number }
   | { kind: 'resize'; path: LayoutAddress; px: number[]; index: number; limits: Limits[] }
   | { kind: 'resizeBoundary'; path: LayoutAddress; index: number; delta: number; minimums: [number, number] }
-  | { kind: 'resizeRow'; index: number; heights: number[] }
+  | { kind: 'resizeRow'; index: number; heights: StoredPx[] }
   | { kind: 'activate'; panelId: string; user?: true }
   | { kind: 'float'; panel: DockFloatingPanel }
   | { kind: 'structure'; root: FreeNode };
