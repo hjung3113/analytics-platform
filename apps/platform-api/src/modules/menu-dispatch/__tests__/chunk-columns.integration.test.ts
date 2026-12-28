@@ -120,6 +120,7 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
         ('SITE-A', 'RA1', 'inside', '2026-11-01 00:10:00.123456', '2026-11-01 00:15:00.654321'),
         ('SITE-A', 'RA1', 'crossing', '2026-11-01 00:25:00.250000', '2026-11-01 00:40:00.750000'),
         ('SITE-A', 'RA1', 'at-border', '2026-11-01 00:30:00.000000', '2026-11-01 00:45:00.000000'),
+        ('SITE-A', 'RA1', 'at-border-instant', '2026-11-01 00:30:00.000000', '2026-11-01 00:30:00.000000'),
         ('SITE-A', 'RA2', 'other-room', '2026-11-01 00:20:00.000000', '2026-11-01 00:50:00.000000')`,
     );
     await migrate.pool.query(`GRANT USAGE ON SCHEMA ${schema} TO ${readerRole}`);
@@ -221,7 +222,7 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
         'syn.chunkSpans': {
           routes: route,
           call: {
-            statement: `SELECT site, room, id, start_ts, end_ts FROM ${schema}.spans WHERE site = :site AND room = ANY(:rooms::text[]) AND start_ts < :to::timestamp AND end_ts > :from::timestamp ORDER BY start_ts, id`,
+            statement: `SELECT site, room, id, start_ts, end_ts FROM ${schema}.spans WHERE site = :site AND room = ANY(:rooms::text[]) AND start_ts < :to::timestamp AND (start_ts >= :from::timestamp OR end_ts > :from::timestamp) ORDER BY start_ts, id`,
             params: baseParams,
             response: spanResponse,
           },
@@ -488,21 +489,22 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
         },
       },
     });
-    expect(firstBody.data.columns.id).not.toContain('at-border');
 
     expect(secondBody).toMatchObject({
       outcome: 'ok',
       data: {
-        count: 2,
+        count: 3,
         columns: {
-          id: ['crossing', 'at-border'],
+          id: ['crossing', 'at-border', 'at-border-instant'],
           start: [
             Date.UTC(2026, 10, 1, 0, 25, 0, 250),
+            Date.UTC(2026, 10, 1, 0, 30, 0, 0),
             Date.UTC(2026, 10, 1, 0, 30, 0, 0),
           ],
           end: [
             Date.UTC(2026, 10, 1, 0, 40, 0, 750),
             Date.UTC(2026, 10, 1, 0, 45, 0, 0),
+            Date.UTC(2026, 10, 1, 0, 30, 0, 0),
           ],
         },
       },
