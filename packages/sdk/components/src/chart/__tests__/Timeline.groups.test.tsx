@@ -503,7 +503,8 @@ describe('review fixes C10, C11, C2, C6', () => {
   });
 
   it('C11: keeps or renews the bar tooltip under a resting pointer across redraws without groups, and drops it on leave, drag or new revision', () => {
-    const { rerender } = shown({ rows: plain });
+    const first = { ...chunk, to: 320 * S };
+    const { rerender } = shown({ data: { ...data, chunks: [first] }, rows: plain });
     // Hover PM1 bar a (row 0, 10..40s).
     fireEvent.pointerMove(canvas(), point(20, 0));
     const initialTip = screen.getByRole('tooltip').textContent;
@@ -511,10 +512,10 @@ describe('review fixes C10, C11, C2, C6', () => {
 
     // Next chunk adds a bar on another row (VTM1, row 4); PM1 bar a is unchanged.
     const chunk2: TimelineChunk = {
-      key: 'k2', from: 0, to: 424 * S, carried: 0,
-      start: Float64Array.of(100 * S), end: Float64Array.of(140 * S), barId: () => 'e',
+      key: 'k2', from: first.to, to: 424 * S, carried: 0,
+      start: Float64Array.of(320 * S), end: Float64Array.of(360 * S), barId: () => 'e',
     };
-    const data2: TimelineData = { ...data, chunks: [chunk, chunk2] };
+    const data2: TimelineData = { ...data, chunks: [first, chunk2] };
     const rows2: TimelineRows = {
       ...plain,
       placements: new Map([...plain.placements, ['k2', { row: Uint32Array.of(4) }]]),
@@ -613,7 +614,8 @@ describe('review fixes C10, C11, C2, C6', () => {
 describe('review fixes C12, C13, C14', () => {
   it('C12: sends one bar id and its own drawn place to the keyboard menu across keys, folds, missing bars, and reordered rows', () => {
     const onBarMenu = vi.fn();
-    const { rerender, unmount } = shown({ rows: grouped, collapsedGroups: new Set(), onBarMenu });
+    const first = { ...chunk, to: 320 * S }, dataBefore = { ...data, chunks: [first] };
+    const { rerender, unmount } = shown({ data: dataBefore, rows: grouped, collapsedGroups: new Set(), onBarMenu });
 
     // 1. Menu right after a key in an unchanged layout (before any frame).
     fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1 a (x = 176 + 10 + 4 = 190, y = 24 + 12 = 36)
@@ -628,7 +630,7 @@ describe('review fixes C12, C13, C14', () => {
     expect(onBarMenu).toHaveBeenLastCalledWith('b', { x: 230, y: 54 });
 
     // Fold PM without flushing: same bar still opens at PM2's drawn copy.
-    rerender(tree({ rows: grouped, collapsedGroups: new Set(['pm']), onBarMenu }));
+    rerender(tree({ data: dataBefore, rows: grouped, collapsedGroups: new Set(['pm']), onBarMenu }));
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenLastCalledWith('b', { x: 230, y: 54 });
 
@@ -644,7 +646,7 @@ describe('review fixes C12, C13, C14', () => {
 
     // Bar not present in the drawn frame opens no menu.
     const chunk2: TimelineChunk = {
-      key: 'k2', from: 0, to: 424 * S, carried: 0,
+      key: 'k2', from: first.to, to: 424 * S, carried: 0,
       start: Float64Array.of(320 * S), end: Float64Array.of(360 * S), barId: () => 'e',
     };
     const withNewBar: TimelineRows = {
@@ -652,7 +654,7 @@ describe('review fixes C12, C13, C14', () => {
       placements: new Map([...grouped.placements, ['k2', { row: Uint32Array.of(4) }]]),
     };
     fireEvent.keyDown(region(), { key: 'Escape' });
-    rerender(tree({ data: { ...data, chunks: [chunk, chunk2] }, rows: withNewBar, collapsedGroups: new Set(['pm']), selectedBarId: 'e', onBarMenu }));
+    rerender(tree({ data: { ...data, chunks: [first, chunk2] }, rows: withNewBar, collapsedGroups: new Set(['pm']), selectedBarId: 'e', onBarMenu }));
     const callsBeforeMissing = onBarMenu.mock.calls.length;
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenCalledTimes(callsBeforeMissing);
@@ -766,6 +768,31 @@ describe('review fixes C12, C13, C14', () => {
     fireEvent.contextMenu(region());
     expect(onHiddenMenu).not.toHaveBeenCalled();
   });
+});
+
+it('starts keyboard focus at the first visible bar without moving the time view', () => {
+  const left: TimelineChunk = {
+    key: 'left', from: 0, to: 100 * S, carried: 0,
+    start: Float64Array.of(80 * S), end: Float64Array.of(100 * S), barId: () => 'edge',
+  };
+  const right: TimelineChunk = {
+    key: 'right', from: 100 * S, to: 200 * S, carried: 1,
+    start: Float64Array.of(80 * S, 100 * S), end: Float64Array.of(100 * S, 120 * S), barId: i => itemAt(['edge', 'next'], i),
+  };
+  const rows: TimelineRows = {
+    ...grouped,
+    placements: new Map([['left', { row: Uint32Array.of(0) }], ['right', { row: Uint32Array.of(0, 1) }]]),
+  };
+  const time = [100 * S, 150 * S] as const, view = new TimelineViewStore({ time });
+  const onBarMenu = vi.fn();
+  shown({ data: { ...data, chunks: [left, right] }, rows, collapsedGroups: new Set(['pm']), view, onBarMenu });
+  expect(view.get().time).toEqual(time);
+
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  flush();
+  expect.soft(view.get().time).toEqual(time);
+  fireEvent.contextMenu(region());
+  expect(onBarMenu).toHaveBeenCalledWith('next', expect.any(Object));
 });
 
 describe('C18: keyboard menu anchor', () => {

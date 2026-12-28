@@ -2,13 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import * as indexed from '../../../itemAt';
 import { bandsOf, barAt, barBox, drawStrip, rowBars, type Strip, type StripFrame } from '../timelineStrip';
 import { layoutTimeline } from '../timelineLayout';
+import { firstFocus } from '../timelineFocus';
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
 
 type Bar = [id: string, start: number, end: number, color?: number, row?: number];
-/** One chunk of 100 units drawn over 100 px, two rows. */
+/** One chunk around the default view, on two rows. */
 function timeline(...bars: Bar[]) {
-  const chunk: TimelineChunk = { key: 'k', from: 0, to: 100, carried: 0, start: Float64Array.from(bars, b => b[1]), end: Float64Array.from(bars, b => b[2]), barId: i => bars[i]![0] };
-  const layout = layoutTimeline({ revision: 'r', domain: [0, 100], chunks: [chunk] }, { rows: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], placements: new Map([['k', { row: Uint32Array.from(bars, b => b[4] ?? 0) }]]) });
+  bars.sort((a, b) => a[1] - b[1]);
+  const chunk: TimelineChunk = { key: 'k', from: -1, to: 101, carried: 0, start: Float64Array.from(bars, b => b[1]), end: Float64Array.from(bars, b => b[2]), barId: i => bars[i]![0] };
+  const layout = layoutTimeline({ revision: 'r', domain: [chunk.from, chunk.to], chunks: [chunk] }, { rows: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], placements: new Map([['k', { row: Uint32Array.from(bars, b => b[4] ?? 0) }]]) });
   const paint: TimelinePaint = { palette: [], colorOf: new Map([['k', Uint8Array.from(bars, b => b[3] ?? 0)]]) };
   return { layout, paint };
 }
@@ -97,8 +99,11 @@ describe('first-fit line placement', () => {
     for (let arrived = 1; arrived < 2 ** chunks.length; arrived++) {
       const some = chunks.filter((_, i) => arrived & (1 << i));
       const layout = layoutTimeline({ revision: 'r', domain: [0, 500], chunks: some }, { rows: [{ id: 'r0', label: 'R0' }], placements: new Map(some.map(({ key, start }) => [key, { row: new Uint32Array(start.length) }])) });
-      const { start, count } = rowBars(layout, 0), starts = [...start.subarray(0, count)];
+      const { start, count, chunk, bar } = rowBars(layout, 0), starts = [...start.subarray(0, count)];
       expect(starts, `chunks ${arrived.toString(2)}`).toEqual([...starts].sort((a, b) => a - b));
+      const actualIds = Array.from(bar.subarray(0, count), (index, i) => indexed.itemAt(layout.chunks, indexed.itemAt(chunk, i)).chunk.barId(index));
+      const expectedIds = new Set(some.flatMap(part => Array.from(part.start, (_, i) => part.barId(i))));
+      expect(actualIds.sort(), `chunks ${arrived.toString(2)}`).toEqual([...expectedIds].sort());
     }
   });
 
@@ -143,6 +148,17 @@ describe('groups of two and of three overlapping bars in one row', () => {
 });
 
 describe('the edge of what can be shown', () => {
+  it.each([20, 60])('starts keyboard focus at a visible zero-length bar at time %s', time => {
+    const all = timeline(['ends-at-left', 10, 20], ['point', time, time]), at = frame({ view: [20, 60] });
+    expect(idAt(all, time === 20 ? 0.5 : 99.5, 12, at)).toBe('point');
+    const focus = firstFocus(all.layout, 0, at.view);
+    expect(focus?.chunk.barId(focus.bar)).toBe('point');
+  });
+  it('falls back to the nearest bar when none are visible', () => {
+    const { layout } = timeline(['before', 5, 10], ['after', 25, 30]);
+    const focus = firstFocus(layout, 0, [18, 22]);
+    expect(focus?.chunk.barId(focus.bar)).toBe('after');
+  });
   it.each([1, 1.25, 2])('keeps a short bar at the right edge, seen and found, at %s px per px', dpr => {
     const late = timeline(['last', 99.9, 100]), at = frame({ dpr }), { pixels, width } = drawStrip(late.layout, late.paint, at);
     expect([...pixels.subarray(0, width)].filter(Boolean)).toHaveLength(Math.round(1.5 * dpr));
@@ -158,7 +174,10 @@ describe('the edge of what can be shown', () => {
     expect(picture(timeline(['last', 10, 20, 255]))[0]?.text.replaceAll('.', '')).toBe('254'.repeat(9));
   });
   it('tells more than 65,536 chunks apart', () => {
-    const none = new Float64Array(0), chunks = Array.from({ length: 65_537 }, (_, i): TimelineChunk => ({ key: String(i), from: i, to: i + 1, carried: 0, start: i % 65_536 ? none : Float64Array.of(i), end: i % 65_536 ? none : Float64Array.of(i + 1), barId: () => `of ${i}` }));
+    const none = new Float64Array(0), chunks = Array.from({ length: 65_537 }, (_, i): TimelineChunk => {
+      const start = i === 1 ? 0 : i % 65_536 === 0 ? i : null;
+      return { key: String(i), from: i, to: i + 1, carried: i === 1 ? 1 : 0, start: start === null ? none : Float64Array.of(start), end: start === null ? none : Float64Array.of(start + 1), barId: () => `of ${start}` };
+    });
     const layout = layoutTimeline({ revision: 'r', domain: [0, 65_537], chunks }, { rows: [{ id: 'a', label: 'A' }], placements: new Map(chunks.map(chunk => [chunk.key, { row: new Uint32Array(chunk.start.length) }])) });
     expect(barAt(layout, { palette: [], colorOf: new Map() }, frame({ view: [65_500, 65_537] }), 99, 12)?.chunk.key).toBe('65536');
   });

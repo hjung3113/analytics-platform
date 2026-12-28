@@ -80,7 +80,8 @@ describe('a bar that started before the first chunk that arrived', () => {
     expect(inRow(layout, 1, 351, 360)).toEqual([]);
   });
   it('is not mixed up with another bar that started at the same time', () => {
-    const layout = layoutTimeline(data(chunk(0, [['other', 50, 350]]), last), rows({ k0: on(0), k300: on(1, 1) }));
+    const other: Bar = ['other', 50, 350];
+    const layout = layoutTimeline(data(chunk(0, [other, long]), chunk(300, [other, long, ['new', 360, 370]])), rows({ k0: on(0, 1), k300: on(0, 1, 1) }));
     expect([inRow(layout, 0), inRow(layout, 1)]).toEqual([['other'], ['long', 'new']]);
   });
 });

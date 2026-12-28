@@ -217,7 +217,7 @@ export function bandsOf(lines: readonly StripLine[]): Band[] {
 }
 
 export type BarPlace = { chunk: TimelineChunk; bar: number; row: number };
-/** The bar drawn at a place of the plot (CSS px): where several share the pixel, the one whose colour is on top, then the later one. */
+/** The bar drawn at a place of the plot (CSS px), with the padding between rows counted as part of its row: where several share the pixel, the one whose colour is on top, then the later one. */
 export function barAt(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, x: number, y: number): BarPlace | null {
   const row = Math.floor((y + frame.scroll) / frame.rowHeight); if (row < 0 || row >= layout.rows.length || x < 0 || x > frame.width) return null;
   const bars = rowBars(layout, row), colors = colorsOf(layout, paint), px = Math.floor(x * frame.dpr), py = y * frame.dpr;

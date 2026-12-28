@@ -39,6 +39,11 @@ export function stepFocus(layout: TimelineLayout, from: BarPlace, key: FocusKey)
 /** Where the keyboard begins: the first bar in sight, else the nearest one to it. */
 export function firstFocus(layout: TimelineLayout, topRow: number, view: readonly [number, number]): BarPlace | null {
   const row = filledRow(layout, topRow, 1) ?? filledRow(layout, topRow, -1); if (row === null) return null;
-  const bars = rowBars(layout, row), first = firstAt(bars, view[0]);
-  return first < bars.count && itemAt(bars.start, first) <= view[1] ? placeAt(layout, row, first) : nearest(layout, row, view[0]);
+  const bars = rowBars(layout, row), [from, to] = view;
+  for (let i = firstAt(bars, from); i < bars.count; i++) {
+    const start = itemAt(bars.start, i);
+    if (start > to) break;
+    if (start >= from || itemAt(bars.end, i) > from) return placeAt(layout, row, i);
+  }
+  return nearest(layout, row, from);
 }
