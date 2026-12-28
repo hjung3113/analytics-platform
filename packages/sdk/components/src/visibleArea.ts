@@ -121,7 +121,7 @@ export function claimScrollPadding(container: HTMLElement, px: number): () => vo
 const stickyRowOf = (workspace: HTMLElement | null): HTMLElement | null =>
   workspace?.querySelector<HTMLElement>(':scope > [data-workspace-sticky-row]') ?? null;
 
-/** What a stacked workspace may show under the sticky chrome once its primary panel has scrolled away above (#4934). */
+/** What a stacked workspace may show under the sticky chrome over the last of its primary panel and the rows below it (#4934). */
 type WorkspaceStrip = { height: number; primaryBottom: () => number | null };
 const strips = new WeakMap<Element, WorkspaceStrip>();
 

@@ -486,6 +486,26 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
   });
 
   describe('the declared height', () => {
+    it('leaves the strip out while it would take more than half of the visible height, and hands the focus over', async () => {
+      const { main } = await mount();
+      const seen = async (visible: number) => {
+        Object.defineProperty(main, 'clientHeight', { configurable: true, value: COVER + visible });
+        await act(async () => { window.dispatchEvent(new Event('resize')); });
+        await frame();
+      };
+      await seen(2 * HEIGHT);
+      await scrollTo(-900);
+      expect(strip()).not.toBeNull();
+      expect(main.style.scrollPaddingTop).toBe(`${EDGE}px`);
+      act(() => { screen.getByRole('button', { name: '되돌리기' }).focus(); });
+      await seen(2 * HEIGHT - 1);
+      expect(strip()).toBeNull();
+      expect(main.style.scrollPaddingTop).toBe(`${COVER}px`);
+      await waitFor(() => expect(tab('trend')).toHaveFocus());
+      await seen(2 * HEIGHT);
+      expect(strip()).not.toBeNull();
+    });
+
     it.each([0, 0.5, -10, 200.5, Number.NaN, Number.POSITIVE_INFINITY])('%s px declares no strip and is reported once', async height => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const { main } = await mount({ primaryStrip: { ...STRIP, height } });

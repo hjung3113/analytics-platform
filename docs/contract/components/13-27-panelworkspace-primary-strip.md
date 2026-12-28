@@ -12,6 +12,7 @@ In the table, the cover is the height of the page's sticky chrome (none in a boa
 | `아래로 쌓기`, the bottom of the primary is at or above the cover plus h | shown directly under the cover |
 | `아래로 쌓기`, the primary is entirely below the visible area | absent |
 | `아래로 쌓기`, the primary is scrolled out sideways in a wide row | absent, also when that row is above |
+| h is more than half of the visible height (the scroll container less the cover), as in a short board pane | absent; the scroll padding and the reveals are those of a plain workspace |
 | A panel is maximized | absent |
 | `화면 맞춤`, compact or narrow | absent |
 | The primary shows again while a pointer is pressed inside the strip | stays until that press ends (release, cancel, lost capture, window blur, Escape, a press or release of another button), then follows the geometry |

@@ -283,7 +283,7 @@ export type PanelWorkspaceProps = {
   edges?: PanelEdge[];
   /**
    * Stays under the page's sticky head once no more than its own height of the primary panel's group is left below that head, in Stack only and never
-   * while a panel is maximized. It covers `height` px, from 1 to 200, and adds none to the page. The menu owns what it draws and the state of it, which must live above the
+   * while a panel is maximized. It covers `height` px, from 1 to 200, and adds none to the page; where that is more than half of the visible height there is no strip. The menu owns what it draws and the state of it, which must live above the
    * workspace: the content is mounted only while the strip shows, and has no vertical scroll area of its own. `label` names the region.
    */
   primaryStrip?: { label: Text; height: number; render: () => ReactNode };
@@ -1176,7 +1176,8 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     };
   }
 
-  const stripHeight = primaryStrip && isStripHeight(primaryStrip.height) ? primaryStrip.height : 0;
+  // In a short board pane the strip would cover the rows it stands over: at least as much stays free as it takes.
+  const stripHeight = primaryStrip && isStripHeight(primaryStrip.height) && visible !== null && primaryStrip.height * 2 <= visible ? primaryStrip.height : 0;
   const cancelPrimaryFocus = useRef<(() => void) | null>(null);
   const focusPrimaryInPlace = useCallback(() => {
     cancelPrimaryFocus.current?.();
