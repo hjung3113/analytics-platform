@@ -42,7 +42,7 @@ const attachPointerCapture = (element: HTMLElement) => {
   element.releasePointerCapture = vi.fn((id: number) => {
     if (captured !== id) return;
     captured = null;
-    fireEvent.lostPointerCapture(element);
+    firePointer(element, 'lostpointercapture', 0, id);
   });
   return { get captured() { return captured; } };
 };

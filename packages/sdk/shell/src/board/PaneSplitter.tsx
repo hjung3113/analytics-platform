@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type PointerEvent } from 'react';
 import { cn, useSurfacePaused } from '@ap/ui';
 import type { SplitBounds } from './layout';
 
@@ -31,6 +31,8 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
     if (root.current?.hasPointerCapture(active.pointerId)) root.current.releasePointerCapture(active.pointerId);
     if (active.last !== undefined) active.report([active.last, 100 - active.last], true);
   };
+  /** The same, for an event of one pointer: each finger on the handle has its own up, cancel and loss of capture. */
+  const finishFor = (event: PointerEvent) => { if (drag.current?.pointerId === event.pointerId) finish(); };
   // Runs before setup effects below when `target` changes (and on unmount), so an active drag reports to the target it began in.
   useLayoutEffect(() => () => { finish(); }, [target]);
   // Keeps the active drag's callback current while the same target re-renders (e.g. board rows).
@@ -72,12 +74,7 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
       if ((event.buttons & 1) === 0) { finish(); return; }
       active.last = change(active.value + ((horizontal ? event.clientY : event.clientX) - active.start) / active.extent * 100, false);
     }}
-    onPointerUp={event => {
-      if (drag.current?.pointerId !== event.pointerId) return;
-      finish();
-    }}
-    onPointerCancel={event => { if (drag.current?.pointerId === event.pointerId) finish(); }}
-    onLostPointerCapture={finish} onBlur={finish}
+    onPointerUp={finishFor} onPointerCancel={finishFor} onLostPointerCapture={finishFor} onBlur={finish}
     className={cn('absolute left-(--split-left) top-(--split-top) h-(--split-height) w-(--split-width) z-20 flex touch-none select-none items-center justify-center rounded-xs forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring', horizontal ? 'cursor-row-resize' : 'cursor-col-resize')}>
     <span aria-hidden className={cn('rounded-full', grip, horizontal ? 'h-0.5 w-8' : 'h-8 w-0.5')} />
   </div>;

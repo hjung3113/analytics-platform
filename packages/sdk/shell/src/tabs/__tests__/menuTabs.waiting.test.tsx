@@ -40,6 +40,20 @@ it('drops a pick of the person before when another one is there by the time the 
   expect(shell.names()).toEqual(['메뉴 a', '*메뉴 c']);
 });
 
+it.each([
+  ['a menu pick', () => shell.row('b')],
+  ['«탭 배치»', () => screen.getAllByRole('button', { name: /^탭 배치 저장 및 열기/, hidden: true })[0]],
+])('drops %s that waited when the person changed, also once the same person is back', async (_, pressed) => {
+  const { rerender } = await shell.start('/mars/a?v=1');
+  await shell.click(pressed());
+  for (const person of [shell.otherPerson, shell.session]) {
+    rerender(shell.app(person));
+    await shell.settle();
+  }
+  await arrive();
+  expect([shell.title(), shell.strip(), window.location.pathname, screen.queryByRole('dialog')]).toEqual(['메뉴 a', null, '/mars/a', null]);
+});
+
 it('does not close a menu search opened after the one the pick was made in', async () => {
   await shell.start('/mars/a?v=1');
   await shell.search('b');

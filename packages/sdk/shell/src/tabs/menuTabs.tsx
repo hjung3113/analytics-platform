@@ -60,6 +60,8 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
   useLayoutEffect(() => () => {
     nextInNewTab.current = false;
     last.current = null;
+    // `forPerson` alone would let it run once the same person is back.
+    waiting.current = {};
   }, [owner]);
 
   useEffect(() => {
