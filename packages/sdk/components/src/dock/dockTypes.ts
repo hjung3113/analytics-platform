@@ -3,7 +3,7 @@ import type { DockDropPosition } from './percent';
 import type { Target } from './engine/edit';
 import type { Limits } from './engine/draw';
 import type { FreeNode, LayoutAddress } from './engine/tree';
-import type { DockNode, DockFloatingPanel } from './schema';
+import type { DockNode, DockFloatingPanel, PanelEdge } from './schema';
 
 export type DockEdit =
   | { kind: 'drop'; panels: string[]; whole: boolean; target: Target; tabIndex?: number }
@@ -18,6 +18,8 @@ export type DockEdit =
 export type DockFloating = {
   panels: readonly DockFloatingPanel[];
   peekId?: string;
+  /** The edge the peek opened from: `right` holds it to the right end of the dock, `bottom` to the bottom of what shows of it. */
+  peekEdge?: PanelEdge;
   /** Minimum outer peek height, including its single tabbar; still capped by available space and 440px. */
   peekHeightFloor?: number;
   onDismissPeek: () => void;
@@ -151,6 +153,8 @@ export type DockRows = {
   /** px most a user resize may give a row (the visible area). */
   maximum: number;
   dropBelowLabel?: string;
+  /** px the host keeps at the bottom of the visible area; the drop strip and a bottom peek stand above it. Default 0. */
+  bottomInset?: number;
   /** px: while a panel is maximized the box is this tall instead of `sum(heights)` + gaps (the visible height under the toolbar); rows keep their px. */
   maximizedHeight?: number;
 };

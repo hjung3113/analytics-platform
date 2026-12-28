@@ -173,3 +173,102 @@ describe('hwTime.runRows and the motionDays equipment selection (#4390)', () => 
     expect([...equipment].sort()).toEqual([...few].sort());
   });
 });
+
+describe('hwTime.runRows by runId (#4391)', () => {
+  const previousRole = getRole();
+  beforeEach(() => { setRole('engineer'); });
+  afterEach(() => { setRole(previousRole); });
+
+  const photo = EQUIPMENT.filter(item => item.site === 'MEM' && item.room === 'PHOTO').map(item => item.equipmentId);
+  const lkDrill = { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' } as const;
+
+  it('finds a row from page 3 by runId, identical to the listed row, and keeps page rules', async () => {
+    const page3 = await rows({ ...lkDrill, page: 2, pageSize: 7 });
+    expect(page3.rows.length).toBeGreaterThan(2);
+    const target = page3.rows[2]!;
+
+    const found = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, runId: target.id,
+    });
+    expect(found.outcome, found.message).toBe('ok');
+    expect(found.data).toEqual({ rows: [target], total: 1 });
+
+    // Page rules stay: asking for page 1 of a 1-row match yields empty rows with total 1.
+    const pastEnd = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, page: 1, runId: target.id,
+    });
+    expect(pastEnd.data).toEqual({ rows: [], total: 1 });
+  });
+
+  it('answers empty for an ID outside the applied room, motionEquipment, day range, verdict or period, same as unknown ID', async () => {
+    const unknown = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, runId: 'does-not-exist-run-id',
+    });
+    expect(unknown).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+
+    // Compares the whole answer, except its request ID, with the answer to an unknown ID under the very same conditions.
+    const told = ({ correlationId: _correlationId, ...answer }: typeof unknown) => answer;
+    const expectSameAsUnknown = async (outside: typeof unknown, params: Record<string, unknown>, applied: Record<string, unknown> = {}) => {
+      expect(outside).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+      const same = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', { ...lkDrill, ...PAGE, ...params, runId: 'does-not-exist-run-id' }, applied);
+      expect(told(outside)).toStrictEqual(told(same));
+    };
+
+    // 1. Outside applied room (CVD equipment queried under PHOTO room)
+    const cvd = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE,
+    }, { roomNames: ['CVD'] });
+    expect(cvd.outcome, cvd.message).toBe('ok');
+    const cvdRow = cvd.data!.rows[0]!;
+    const outsideRoom = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, runId: cvdRow.id,
+    }, { roomNames: ['PHOTO'] });
+    await expectSameAsUnknown(outsideRoom, {}, { roomNames: ['PHOTO'] });
+
+    // 2. Outside motionEquipment
+    const page0 = await rows(lkDrill);
+    const target = page0.rows[0]!;
+    const otherPhoto = photo.filter(id => id !== target.equipmentId).slice(0, 2);
+    const outsideSelection = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, motionEquipment: otherPhoto, runId: target.id,
+    });
+    await expectSameAsUnknown(outsideSelection, { motionEquipment: otherPhoto });
+
+    // 3. Outside day range
+    const targetDay = target.at.slice(0, 10);
+    const otherDay = targetDay === '2026-09-25' ? '2026-09-26' : '2026-09-25';
+    const outsideDayRange = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, fromDate: otherDay, toDate: otherDay, runId: target.id,
+    });
+    await expectSameAsUnknown(outsideDayRange, { fromDate: otherDay, toDate: otherDay });
+
+    const otherDate = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, date: otherDay, runId: target.id,
+    });
+    await expectSameAsUnknown(otherDate, { date: otherDay });
+
+    // 4. With another verdict
+    const otherVerdict = target.judgement.status === 'over' ? 'normal' : 'over';
+    const wrongVerdict = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, verdict: otherVerdict, runId: target.id,
+    });
+    await expectSameAsUnknown(wrongVerdict, { verdict: otherVerdict });
+
+    // 5. Outside applied period (outside synthetic fixture coverage -> empty)
+    const outsidePeriod = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, runId: target.id,
+    }, { from: '2027-01-03T00:00:00', to: '2027-01-04T00:00:00' });
+    await expectSameAsUnknown(outsidePeriod, {}, { from: '2027-01-03T00:00:00', to: '2027-01-04T00:00:00' });
+
+    // 6. Another Module (LK1 runId queried under LK2)
+    const otherModule = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, drillModule: 'LK2', ...PAGE, runId: target.id,
+    });
+    await expectSameAsUnknown(otherModule, { drillModule: 'LK2' });
+  });
+
+  it.each(['', '   ', 42, null, ['PHOTO0103.LK1.Pump.0'], {}])('refuses malformed runId=%j', async (badRunId) => {
+    const response = await query('hwTime.runRows', { ...lkDrill, ...PAGE, runId: badRunId });
+    expect(response).toMatchObject({ outcome: 'error', data: null });
+  });
+});
