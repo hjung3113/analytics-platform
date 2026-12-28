@@ -20,15 +20,16 @@ export function drawsOlderOption(instance: ECharts, option: EChartsCoreOption) {
  */
 export function usePlotFit<T extends number | null>(initial: T, data: unknown, newData: 'restart' | 'carry') {
   const [fit, setFit] = useState<{ value: T; data: unknown; size: string; tried: readonly T[] }>({ value: initial, data, size: '', tried: [] });
-  const startOf = useCallback((old: typeof fit) => newData === 'restart' && old.data !== data ? initial : old.value, [newData, data, initial]);
+  // While rendering, so the first drawing of the new data has it, and data that come back later find nothing left.
+  if (newData === 'restart' && fit.data !== data) setFit({ value: initial, data, size: '', tried: [] });
   const take = useCallback((instance: ECharts, value: T) => {
     const size = `${instance.getWidth()}x${instance.getHeight?.()}`;
     setFit(old => {
-      const current = startOf(old), same = old.data === data && old.size === size;
-      const tried = same ? old.tried : [current];
+      const same = old.data === data && old.size === size;
+      const tried = same ? old.tried : [old.value];
       if (!tried.includes(value)) return { value, data, size, tried: [...tried, value] };
-      return same ? old : { value: current, data, size, tried };
+      return same ? old : { value: old.value, data, size, tried };
     });
-  }, [data, startOf]);
-  return [startOf(fit), take] as const;
+  }, [data]);
+  return [fit.value, take] as const;
 }

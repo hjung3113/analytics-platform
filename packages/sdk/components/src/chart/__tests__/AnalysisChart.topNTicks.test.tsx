@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { PanelHost } from '../../dock/PanelHost';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
-import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
+import { AnalysisChart, type ChartSpec, type TopNBarSpec } from '../AnalysisChart';
 import * as grid from '../heatmapGridContext';
 import { topNData } from '../topNBar';
 import { fittedSplit, MIN_TICK_PITCH } from '../valueAxisTicks';
@@ -328,6 +328,44 @@ it('starts from the default ticks when a collapsed chart opens with other rows',
   view.rerender(chartOf({ ...shortNames, expanded: true }));
   await settle();
   await waitFor(() => { expect(splitOf()).toBe(short); }, { timeout: 500 });
+});
+
+it('starts from the default ticks for other values that are written alike', async () => {
+  const valueFormat = (value: number) => `${Math.round(value / 1e12)} T`;
+  const small = { ...shortNames, valueFormat }, tiny = { ...small, items: [400, 300, 200, 100].map((value, i) => ({ ...itemAt(small.items, i), value })) };
+  await mountAt(NARROW_WIDTH, small);
+  const anew = splitOf();
+  cleanup();
+  const view = await mountAt(NARROW_WIDTH, tiny);
+  expect(splitOf()).not.toBe(anew);
+  view.rerender(chartOf(small));
+  await settle();
+  expect(splitOf()).toBe(anew);
+});
+
+const noRows: TopNBarSpec = { ...shortNames, items: [] };
+const donut: ChartSpec = { kind: 'donut', slices: [{ id: 'a', label: 'A', value: 1 }] };
+it.each([
+  ['collapsed', { ...shortNames, expanded: false }],
+  ['empty', noRows],
+  ['another kind', donut],
+])('starts a new engine from the default ticks when the same rows return after the chart was %s', async (_, between) => {
+  await mountAt(NARROW_WIDTH, shortNames);
+  const anew = splitOf();
+  cleanup();
+  const open = { ...shortNames, expanded: true };
+  const view = await mountAt(240, open);
+  expect(splitOf()).not.toBe(anew);
+  view.rerender(<I18nProvider><AnalysisChart chartId="topn-restart" title="Ranking" unit="s" spec={between} /></I18nProvider>);
+  await settle();
+  state.width = NARROW_WIDTH;
+  const draws = state.options.length;
+  view.rerender(chartOf(open));
+  await waitFor(() => { expect(state.options.length).toBeGreaterThan(draws); });
+  await settle();
+  expect(state.charts.at(-1)!.getWidth()).toBe(NARROW_WIDTH);
+  expect(state.options[draws]!.xAxis.splitNumber).toBeUndefined();
+  expect(splitOf()).toBe(anew);
 });
 
 it('keeps the fitted ticks when equal rows arrive as a new object', async () => {
