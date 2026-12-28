@@ -58,6 +58,11 @@ export type TimelinePlacement =
 /** Layer 2 (rows): row definitions and per-chunk placements keyed by `TimelineChunk.key`. */
 export type TimelineRows = {
   rows: readonly { id: string; label: string; group?: string }[];
+  /**
+   * Names the groups of `rows[].group`, whose rows must follow each other. Each group then has a heading row (id `group:<id>`) that folds it.
+   * Omitted, a group is only marked by a line over it.
+   */
+  groups?: readonly { id: string; label: string }[];
   /** Placement per chunk key; a missing key means that chunk is still loading. */
   placements: ReadonlyMap<string, TimelinePlacement>;
 };

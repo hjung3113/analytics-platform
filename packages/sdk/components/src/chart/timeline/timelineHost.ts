@@ -368,7 +368,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const theme = new MutationObserver(restyle);
   // Observe the cascade roots (including caller-owned containers), not the canvas mutations.
   for (let element: HTMLElement | null = root; element; element = element.parentElement) theme.observe(element, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-theme-scope'] });
-  canvas.addEventListener('wheel', wheel, { passive: false });
+  // The rows' own buttons stand over the canvas, in the spacer.
+  canvas.addEventListener('wheel', wheel, { passive: false }); spacer.addEventListener('wheel', wheel, { passive: false });
   const drags = [['pointerdown', pointerDown], ['pointermove', pointerMove], ['pointerup', endDrag], ['pointercancel', endDrag], ['lostpointercapture', endDrag]] as const;
   for (const on of [canvas, axis]) for (const [type, run] of drags) on.addEventListener(type, run);
   canvas.addEventListener('pointerleave', pointerLeave);
@@ -403,7 +404,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     },
     destroy() {
       letDragGo(); destroyed = true; if (resting !== null) clearTimeout(resting); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
-      canvas.removeEventListener('wheel', wheel); for (const on of [canvas, axis]) for (const [type, run] of drags) on.removeEventListener(type, run);
+      canvas.removeEventListener('wheel', wheel); spacer.removeEventListener('wheel', wheel); for (const on of [canvas, axis]) for (const [type, run] of drags) on.removeEventListener(type, run);
       canvas.removeEventListener('pointerleave', pointerLeave);
       scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', resize); window.removeEventListener('blur', blur);
     },
