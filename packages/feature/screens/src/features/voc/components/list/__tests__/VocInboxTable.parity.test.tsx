@@ -46,6 +46,9 @@ function capture(width: number, busy: boolean) {
         ];
     rows.slice(1).forEach((row, index) => {
       expect(row).toHaveAccessibleName(expectedNames[index]);
+      const references = row.getAttribute('aria-labelledby')?.split(' ') ?? [];
+      const targets = references.map((id) => table.querySelectorAll(`[id="${CSS.escape(id)}"]`).length);
+      expect(targets).toEqual(references.map(() => 1));
     });
 
     // jsdom does not apply container queries. Keep the DOM and complete class set for all regimes.

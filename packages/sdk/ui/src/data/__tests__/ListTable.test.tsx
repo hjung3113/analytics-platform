@@ -180,6 +180,8 @@ describe('ListTable', () => {
           <ListTableCell column="key">
             <span>Alpha</span>
             <button type="button">Inline action</button>
+            <input id="flag" type="checkbox" />
+            <label htmlFor="flag">Flag this pair</label>
             {createPortal(<button type="button">Portal action</button>, document.body)}
           </ListTableCell>
           <ListTableCell column="value">
@@ -191,6 +193,8 @@ describe('ListTable', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Inline action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Portal action' }));
+    fireEvent.click(screen.getByText('Flag this pair'));
+    expect(screen.getByRole('checkbox')).toBeChecked();
     const handled = screen.getByText('Handled text');
     fireEvent(handled, createEvent.click(handled));
 
