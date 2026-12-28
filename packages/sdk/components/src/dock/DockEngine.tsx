@@ -164,7 +164,22 @@ export default function DockEngine(props: DockEngineProps) {
     () => (rows ? JSON.stringify([topLevelRows(layout).map(panelOrder), rows.heights, rows.minimums]) : ''),
     [layout, rows],
   );
-  useDockFloat(surface, props.readOnly || !floating?.panels.length, layoutScope, props.gestureScope, sashGeneration, panelMap, minPanelSize, edit);
+  // A peek has no float drag or resize handles; closing it on an outside press must not cancel a floating drag that press started.
+  const peekId = floating?.peekId;
+  const draggableFloats = useMemo(
+    () => (floating?.panels ?? []).filter(panel => panel.panelId !== peekId),
+    [floating?.panels, peekId],
+  );
+  const floatGeneration = useMemo(
+    () => JSON.stringify([
+      drawing,
+      minPanelSize,
+      panels.filter(({ id }) => id !== peekId).map(({ id, minWidth, minHeight }) => [id, minWidth, minHeight]),
+      draggableFloats,
+    ]),
+    [drawing, minPanelSize, panels, peekId, draggableFloats],
+  );
+  useDockFloat(surface, props.readOnly || !draggableFloats.length, layoutScope, props.gestureScope, floatGeneration, panelMap, minPanelSize, edit);
   const commitDrop = (drop: MoveEdit) => {
     flushSync(() => edit(drop));
     const [panelId] = drop.panels;
@@ -225,7 +240,7 @@ export default function DockEngine(props: DockEngineProps) {
   }, [pressPointerMove, press, containerRef]);
   const renderGroup = (entry: (typeof groups)[number]) => <DockGroup key={entry.key} entry={entry} title={title} source={source} a11y={tabA11y}
         focused={focusedGroup === entry.key} movable={movable} floatMovable={!props.readOnly} pointerMove={pointerMove !== undefined}
-        peek={entry.float?.panelId === floating?.peekId && entry.float !== undefined} bottomInset={rows?.bottomInset}
+        peek={entry.float?.panelId === floating?.peekId && entry.float !== undefined} bottomInset={rows?.bottomInset} bottomPeekMaxHeight={rows?.bottomPeekMaxHeight}
         chartPanel={mergeChartHead && entry.group.panels.length === 1 && visible.has(entry.group.active) ? entry.group.active : undefined}
         activate={props.onTabSelect}
         register={register} beforeRemove={beforeGroupRemove} startDrag={native.startDrag} startPointer={native.startPointer} instanceId={instanceId} contentId={outside?.elementId}

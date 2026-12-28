@@ -129,7 +129,7 @@ test('required checks publish fixed job names', () => {
 test('required workspace verdict fails unless the PR guard succeeded', () => {
   const guardJob = workflow.split('  pr-guard:\n')[1].split('\n  # The required check')[0];
   assert.match(guardJob, /if: \$\{\{ github\.event_name == 'pull_request' \}\}/);
-  assert.match(guardJob, /pull-requests: read\n\s+actions: read/);
+  assert.match(guardJob, /pull-requests: read\n\s+issues: read\n\s+actions: read/);
   assert.match(guardJob, /run: node \.github\/scripts\/pr-guard\.mjs/);
   assert.match(workflow, /node \.github\/scripts\/pr-guard\.mjs --self-test/);
   for (const GUARD of ['success', 'failure', 'cancelled', 'skipped', '']) {

@@ -4,6 +4,7 @@ import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import type { DockEdit, DockPanel } from './dockTypes';
 import { DockChartPaneEngaged, DockChartPaneId } from './DockChartHead';
 import { PanelBoundary } from './PanelBoundary';
+import { PanelRest, type PanelRestHandle } from './PanelRest';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { isProgrammaticFocus } from './programmaticFocus';
@@ -33,6 +34,7 @@ export const PanelHost = memo(function PanelHost({
   const sourceHighlighted = useAnalysisSelectionSourceHighlighted(panel?.analysisSelectionSourceId ?? id);
   const host = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const rest = useRef<PanelRestHandle>(null);
   const previous = useRef<{ shown: boolean; geometry: string } | undefined>(undefined);
   useLayoutEffect(() => {
     const element = host.current;
@@ -125,10 +127,12 @@ export const PanelHost = memo(function PanelHost({
     onPointerOut={trackEngagement ? event => {
       if (event.currentTarget.contains(event.target as Node) && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setHovered(false);
     } : undefined}
-    onBlur={trackEngagement ? event => {
-      if (event.currentTarget.contains(event.target) && !event.currentTarget.contains(event.relatedTarget)) setFocused(false);
-    } : undefined}
+    onBlur={event => {
+      rest.current?.blurred();
+      if (trackEngagement && event.currentTarget.contains(event.target) && !event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+    }}
     onFocus={event => {
+      rest.current?.focused(event.target);
       if (trackEngagement && event.currentTarget.contains(event.target)) setFocused(true);
       // Focus moving into the panel from outside it is the user choosing the panel. Not: focus the dock itself moved, or an event of a nested
       // layout (its panel belongs to that layout's edit channel).
@@ -138,6 +142,6 @@ export const PanelHost = memo(function PanelHost({
       if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) onEdit({ kind: 'activate', panelId: id, user: true });
     }}>
     {/* A panel is a page-flow boundary: a workspace stacked inside it scrolls inside the panel and never changes the page around the dock. */}
-    <PageFlowContext.Provider value={null}><PageBoundContext.Provider value={null}><TransientOverlayScope active={visible}><WorkspacePanelVisibleContext.Provider value={parentVisible && visible}><div ref={content} data-dock-panel-content className="h-full min-w-0 w-full"><DockChartPaneId.Provider value={mergeChartHead ? id : null}><DockChartPaneEngaged.Provider value={trackEngagement && (hovered || focused)}><PanelBoundary render={panel?.render} /></DockChartPaneEngaged.Provider></DockChartPaneId.Provider></div></WorkspacePanelVisibleContext.Provider></TransientOverlayScope></PageBoundContext.Provider></PageFlowContext.Provider>
+    <PageFlowContext.Provider value={null}><PageBoundContext.Provider value={null}><TransientOverlayScope active={visible}><WorkspacePanelVisibleContext.Provider value={parentVisible && visible}><div ref={content} data-dock-panel-content className="h-full min-w-0 w-full"><DockChartPaneId.Provider value={mergeChartHead ? id : null}><DockChartPaneEngaged.Provider value={trackEngagement && (hovered || focused)}><PanelRest ref={rest} host={host} shown={visible && parentVisible} geometry={geometry}><PanelBoundary render={panel?.render} /></PanelRest></DockChartPaneEngaged.Provider></DockChartPaneId.Provider></div></WorkspacePanelVisibleContext.Provider></TransientOverlayScope></PageBoundContext.Provider></PageFlowContext.Provider>
   </div>;
 });

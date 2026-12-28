@@ -24,7 +24,7 @@ Prefill from stage 1 data preparation (columns, ranges, distributions, cardinali
 ## Hand steps the generator leaves
 
 - `@ap/ui` in the package `dependencies` when a panel imports it, then `pnpm install`.
-- `changes/<issue>.md` in the package (`menus/AGENTS.md`).
+- `changes/<issue>.md` in the package (`menus/AGENTS.md`; a second PR of the same issue adds its own `changes/<issue>-<name>.md`, because two PRs that edit one file conflict).
 - One sample in `ENDPOINT_PARAMS` (`apps/platform-web/src/__tests__/declarations/endpoint-samples.ts`) per endpoint with `paramKeys`, and a branch in its `sampleContext` function when the endpoint needs Context beyond `SAMPLE_CONTEXT`; conformance and the declaration checks read it.
 - The new group in the group-order pin of `apps/platform-web/src/__tests__/assembly/workspace-assembly.test.tsx`.
 - A menu the real server has no data for (a mock-only sample): its binding joins `MOCK_ONLY_GROUPS` in `apps/platform-web/src/menus.ts`.

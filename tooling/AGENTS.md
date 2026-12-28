@@ -68,7 +68,7 @@ Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matc
 
 ## changes/ (`pnpm menu:changelog`)
 
-- `fragments.mjs` owns the per-issue fragment file rules for the SDK and menu packages (name `<issue>.md`, non-empty, deleted after the release fold); `sdk/sdk-changelog.mjs` and `menus.mjs` own their row formats. Change a file rule here once, not per caller.
+- `fragments.mjs` owns fragment file rules for SDK and menus (`<issue>.md` or `<issue>-<name>.md`, non-empty, deleted after fold); `sdk/sdk-changelog.mjs` and `menus.mjs` own row formats. Change file rules here once.
 
 ## scripts/static-report.mjs (CI job `static-report`)
 
