@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-improvement-items",
   "private": true,
-  "version": "0.1.18",
+  "version": "0.1.19",
   "ap": {
     "sdk": ">=0.69.0 <0.70.0"
   },

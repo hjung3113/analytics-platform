@@ -1,4 +1,4 @@
-import type { GlobalContext, Pair } from '@ap/contracts';
+import type { GlobalContext, Pair, Result, SavedViewDeletionReceipt } from '@ap/contracts';
 import { createRecentPlaces } from '../context/recentScreens';
 import { createTabDrafts } from '../query/draft-state';
 import type { NavigationGuard } from './navigationGuard';
@@ -7,10 +7,11 @@ import { resolvePlace, routeKey, type Place } from './tab-stamp';
 export type { Place };
 
 /**
- * How long a payload lives. `session`: until another adapter, person or session snapshot. `renewal`: also until the same session is renewed, which may
- * allow less. A payload names one of the two and cleans up nothing itself.
+ * How long a payload lives. `user`: until another adapter or person (kept work outlives a renewal of the same session).
+ * `session`: until another adapter, person or session snapshot. `renewal`: also until the same session is renewed, which may
+ * allow less. A payload names one of the three and cleans up nothing itself.
  */
-export type TabGeneration = { readonly session: string; readonly renewal: string };
+export type TabGeneration = { readonly user: string; readonly session: string; readonly renewal: string };
 /** The destination place's own normalised conditions and declared page pairs; `null` means not known yet (an unread short address). */
 export type PlaceDestination = { readonly global: GlobalContext; readonly page: readonly Pair[] };
 /** Whether arriving at `destination` of the same screen and Scope would lose a costly part of kept work (`null`: unread short address). */
@@ -27,8 +28,21 @@ export type TabEntry =
 export type WorkPlace = { readonly tab: string; readonly place: Place; readonly screen: string; readonly scopeId: string | null; readonly drawnAt?: RecordPlace };
 export type ListedPane = { readonly tab: string; readonly side: string | null; readonly screen: EntryPlace };
 type HeldTabs = { open: ReadonlySet<string>; closed: ReadonlySet<string>; panes?: readonly ListedPane[] };
-/** The saved view that holds kept work, and whether a reload would lose something once that view is gone. */
-export type WorkHolder = { readonly viewId: string | null; readonly losesAlone: boolean };
+/** The workspace's current arrangement, with the state it would have without its saved view. */
+export type WorkFacts<T = unknown> = {
+  readonly made: 'costly' | 'easy' | null;
+  readonly graph: unknown;
+  readonly lifetime: object;
+  readonly heldBy: string | null;
+  readonly alone?: { readonly value: T; readonly unsaved: boolean; readonly loses?: WorkLoses; readonly facts: WorkFacts<T> };
+};
+type DeleteStatus = {
+  kind: 'asked' | 'unsure' | 'gone';
+  running: number;
+  /** Once an answer was lost, the clock of the most recent completion. */
+  ended?: number;
+};
+type DeleteResult = Result<Pick<SavedViewDeletionReceipt, 'version'> | null>;
 /**
  * What a screen of the shown tab says of itself, while it is drawn: it has conditions that are not applied (told for the screen beside the first one),
  * a saved view is open in it, and the person can use its «저장된 뷰».
@@ -37,12 +51,12 @@ export type TabNote = 'unapplied' | 'viewOpen' | 'viewControl';
 type Work = WorkPlace & {
   readonly value: unknown;
   readonly unsaved: boolean;
-  readonly loses?: WorkLoses;
+  readonly loses?: WorkLoses | undefined;
   readonly drawn: boolean;
   readonly givenUp: boolean;
   readonly mount: object;
   readonly onMessage?: (message: unknown) => boolean | void;
-  readonly holder?: () => WorkHolder;
+  readonly facts?: WorkFacts;
 };
 type DisplayEntry = WorkPlace & { readonly key: string; readonly value: unknown };
 
@@ -71,15 +85,27 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
   const listeners = new Set<() => void>();
   const notes = new Set<string>();
   const tell = () => { for (const listener of Array.from(listeners)) listener(); };
-  /** What this window heard last of each view in the store of the host, and which of them it deleted (#4854). */
-  const views = { store: null as unknown, versions: new Map<string, number>(), deleted: new Set<string>() };
-  const forgetViews = () => { views.versions.clear(); views.deleted.clear(); };
+  const book = (store: unknown) => ({ store, clock: 0, versions: new Map<string, number>(), deletes: new Map<string, DeleteStatus>() });
+  let views = book(null);
+  const statusOf = (id: string | null | undefined) => id == null ? undefined : views.deletes.get(id)?.kind;
+  const asksFor = (id: string | null | undefined) => {
+    const status = statusOf(id);
+    return status === 'gone' || status === 'unsure';
+  };
+  const isUnsaved = (work: Work): boolean => work.unsaved
+    || (work.facts?.alone?.unsaved === true && asksFor(work.facts.heldBy));
 
-  /** Read when it is asked, never written on the work: an undone delete leaves nothing to put back. */
-  const isUnsaved = ({ unsaved, holder }: Work): boolean => {
-    if (unsaved || views.deleted.size === 0) return unsaved;
-    const held = holder?.();
-    return held !== undefined && held.viewId !== null && held.losesAlone && views.deleted.has(held.viewId);
+  /** The arrangement available on the first returning render and committed by enter. */
+  const renewed = (work: Work): Work | undefined => {
+    const { facts } = work;
+    const status = statusOf(facts?.heldBy);
+    if (status === 'gone' && facts?.alone) {
+      const { onMessage: _receiver, ...place } = work;
+      return { ...place, ...facts.alone, loses: facts.alone.loses, mount: {}, drawn: false };
+    }
+    if (facts && facts.made === null
+      && !((status === 'asked' || status === 'unsure') && facts.alone && facts.alone.facts.made !== null)) return undefined;
+    return work.drawn ? { ...work, drawn: false } : work;
   };
   /** The entry is authoritative for its tab. A listed drawing only holds the screen and Scope it names. */
   function heldBy(at: RecordPlace | WorkPlace, entry: TabEntry | null = shown, only?: string) {
@@ -165,16 +191,28 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
   return {
     /** The committed generation. It runs before the layout effects of the screens it draws, where the guard may not be told yet; `attach` follows. */
     enter(generation: TabGeneration) {
-      if (current?.renewal !== generation.renewal) { works = []; forgetViews(); }
-      if (current?.session !== generation.session) { shown = null; tabs = { open: new Set(), closed: new Set() }; }
+      if (current?.user !== generation.user) {
+        works = [];
+        tabs = { open: new Set(), closed: new Set() };
+        views = book(views.store);
+      } else if (current.renewal !== generation.renewal) {
+        works = works.flatMap(work => {
+          const next = renewed(work);
+          return next ? [next] : [];
+        });
+        for (const [id, deletion] of views.deletes) {
+          if (deletion.kind === 'gone') views.deletes.delete(id);
+          else deletion.kind = 'unsure';
+        }
+      }
+      if (current?.session !== generation.session) shown = null;
       current = generation;
       for (const session of seen.keys()) if (session !== generation.session) seen.delete(session);
     },
     /** The store the host reads saved views from. What another one deleted says nothing about its views. Runs with `enter`; the guard is told by `reconcile`. */
     serve(store: unknown) {
       if (views.store === store) return;
-      views.store = store;
-      forgetViews();
+      views = book(store);
     },
     /** Tells the guard, from a layout effect, what `serve` changed. */
     reconcile: () => { sync(); },
@@ -185,6 +223,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
       return () => { attached = false; sync(); };
     },
     of(generation: TabGeneration) {
+      const isUserCurrent = () => current?.user === generation.user;
       const isCurrent = () => current?.renewal === generation.renewal;
       const isSessionCurrent = () => current?.session === generation.session;
       let payloads = seen.get(generation.session);
@@ -221,20 +260,25 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             if (owned && samePlace(owned, at)) displayOwners.delete(mount);
           },
         },
-        /** What a person made in a screen. Lives for the `renewal`. */
+        /** What a person made in a screen. Lives for the `user` (adapter + person); outlives a renewal of the same session. */
         work: {
-          read: (at: WorkPlace): unknown => (isCurrent() ? works.find(work => samePlace(work, at))?.value : undefined),
+          read: (at: WorkPlace): unknown => {
+            if (!isUserCurrent()) return undefined;
+            const kept = works.find(work => samePlace(work, at));
+            if (!kept) return undefined;
+            return isCurrent() ? kept.value : renewed(kept)?.value;
+          },
           /** `mount` draws the screen, or drew it last: its late answer still changes the work it left, and nothing once that work is gone or drawn again. Whether it was taken. */
-          put(at: WorkPlace, mount: object, value: unknown, unsaved: boolean, drawn: boolean, loses?: WorkLoses): boolean {
-            if (!isCurrent()) return false;
+          put(at: WorkPlace, mount: object, value: unknown, unsaved: boolean, drawn: boolean, loses?: WorkLoses, facts?: WorkFacts): boolean {
+            if (!isUserCurrent()) return false;
+            if (drawn && !isCurrent()) return false;
             // The address moved on before the screen was taken down: what it showed is retired.
             if (drawn && retired(at)) return false;
             const kept = works.find(work => samePlace(work, at));
             if (!drawn && (kept?.mount !== mount || kept.drawn)) return false;
             const onMessage = kept?.mount === mount ? kept.onMessage : undefined;
-            const holder = kept?.mount === mount ? kept.holder : undefined;
             const givenUp = drawn ? false : kept?.givenUp ?? false;
-            works = [...works.filter(work => work !== kept), { ...at, mount, value, unsaved, ...(loses && { loses }), drawn, givenUp, ...(onMessage && { onMessage }), ...(holder && { holder }) }];
+            works = [...works.filter(work => work !== kept), { ...at, mount, value, unsaved, ...(loses && { loses }), drawn, givenUp, ...(onMessage && { onMessage }), ...(facts && { facts }) }];
             sync();
             return true;
           },
@@ -248,29 +292,68 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             works = works.flatMap(work => (work !== kept ? [work] : stays ? [{ ...work, drawn: false }] : []));
             sync();
           },
-          /** Attaches a receiver for a late save answer that lands while the tab is hidden or closed, and what says which view holds the work. Ends with the work itself. */
-          attach(at: WorkPlace, onMessage: (message: unknown) => boolean | void, holder?: () => WorkHolder) {
+          /** Attaches the receiver of this arrangement while its body is mounted. */
+          attach(at: WorkPlace, onMessage: (message: unknown) => boolean | void) {
             if (!isCurrent()) return;
-            works = works.map(work => (samePlace(work, at) ? { ...work, onMessage, ...(holder && { holder }) } : work));
+            works = works.map(work => samePlace(work, at) ? { ...work, onMessage } : work);
           },
-          /** A delete of a view of `store` succeeded. `version`: of its receipt, below that of the view brought back. */
-          viewDeleted(store: unknown, id: string, version: number) {
-            if (!isCurrent() || views.store !== store || version < (views.versions.get(id) ?? version)) return;
-            views.versions.set(id, version);
-            views.deleted.add(id);
-            sync();
+          facts: (at: WorkPlace): WorkFacts | undefined => {
+            if (!isUserCurrent()) return undefined;
+            const work = works.find(candidate => samePlace(candidate, at));
+            return work && (isCurrent() ? work.facts : renewed(work)?.facts);
           },
-          /** An answer of `store` has the view at `version`: one above the delete is the view brought back. */
-          viewRead(store: unknown, id: string, version: number) {
-            if (!isCurrent() || views.store !== store || version <= (views.versions.get(id) ?? -Infinity)) return;
-            views.versions.set(id, version);
-            if (views.deleted.delete(id)) sync();
+          /** Its answer ends this request alone. Returns whether to read the list again, or null when the answer says nothing any more. */
+          startDelete(store: unknown, id: string): (result: DeleteResult) => boolean | null {
+            if (!isCurrent() || views.store !== store) return () => null;
+            const owner = views;
+            const deletion = owner.deletes.get(id) ?? { kind: 'asked', running: 0 };
+            deletion.running += 1;
+            owner.deletes.set(id, deletion);
+            return result => {
+              if (owner !== views) return null;
+              deletion.running -= 1;
+              const version = result.ok ? (result.value?.version ?? Infinity) : undefined;
+              const current = owner.deletes.get(id);
+              if (current !== deletion) {
+                // The view came back since. Only a receipt newer than it deletes it again.
+                if (version === undefined || version === Infinity || version <= (owner.versions.get(id) ?? version)) return null;
+                owner.versions.set(id, version);
+                if (current) current.kind = 'gone';
+                else owner.deletes.set(id, { kind: 'gone', running: 0 });
+              } else if (version !== undefined && version >= (owner.versions.get(id) ?? version)) {
+                owner.versions.set(id, version);
+                deletion.kind = 'gone';
+              } else if (deletion.kind !== 'gone') {
+                if (deletion.ended !== undefined || (!result.ok && result.reason !== 'forbidden' && result.reason !== 'conflict')) {
+                  deletion.ended = ++owner.clock;
+                } else if (deletion.running === 0) {
+                  owner.deletes.delete(id);
+                }
+              }
+              const crossed = !isCurrent();
+              if (result.ok || crossed || deletion.kind === 'unsure') sync();
+              return crossed || (deletion.kind === 'unsure' && deletion.running === 0 && deletion.ended !== undefined);
+            };
           },
-          /** Whether this window deleted that view and has not heard of it since. */
-          isDeleted: (id: string): boolean => isCurrent() && views.deleted.has(id),
-          /** Delivers a late save answer to kept work, whether its tab is hidden, closed, or drawn again after a return. */
+          readStarted: (store: unknown): number | undefined =>
+            isCurrent() && views.store === store ? ++views.clock : undefined,
+          viewRead(store: unknown, id: string, version: number, askedAt?: number) {
+            if (!isCurrent() || views.store !== store) return;
+            const previous = views.versions.get(id);
+            if (previous === undefined || version > previous) views.versions.set(id, version);
+            const deletion = views.deletes.get(id);
+            if (deletion && (deletion.kind === 'gone'
+              ? previous !== undefined && version > previous
+              : deletion.running === 0 && deletion.ended !== undefined && askedAt !== undefined && askedAt > deletion.ended)) {
+              views.deletes.delete(id);
+              sync();
+            }
+          },
+          isDeleted: (id: string): boolean => isCurrent() && statusOf(id) === 'gone',
+          asksFor: (id: string): boolean => isCurrent() && asksFor(id),
+          /** Delivers a late save answer to kept work, whether its tab is hidden, closed, or drawn again after a return or renewal. */
           send(at: WorkPlace, message: unknown): boolean {
-            if (!isCurrent()) return false;
+            if (!isUserCurrent()) return false;
             const kept = works.find(work => samePlace(work, at));
             if (!kept?.onMessage) return false;
             const taken = kept.onMessage(message) !== false;

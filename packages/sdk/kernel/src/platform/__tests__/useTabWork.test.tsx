@@ -217,7 +217,7 @@ it.each([['another person', () => testSession(['platform:view'], { user: { id: '
   expect(shown.main!.made).toBe(null);
 });
 
-it('the session renewed for the same person ends it too, in the tab that is shown and in the others', async () => {
+it('the session renewed for the same person keeps it, in the tab that is shown and in the others (#4746)', async () => {
   let renew = () => {};
   render(screen(session, true, testAdapter({ session: () => session, subscribe: listener => { renew = listener; return () => {}; } })));
   await settle(() => {});
@@ -225,9 +225,9 @@ it('the session renewed for the same person ends it too, in the tab that is show
   await show('b');
   expect(reloadAsks()).toBe(true);
   await settle(() => { renew(); });
-  expect(reloadAsks()).toBe(false);
+  expect(reloadAsks()).toBe(true);
   await show('a');
-  expect(shown.main!.made).toBe(null);
+  expect(shown.main!.made).toBe('chart of a');
 });
 
 it('another adapter ends it by the first render, also with the same session snapshot and revision', async () => {
@@ -440,7 +440,7 @@ describe('entry kinds × same or another tab × agree or refuse (#4523)', () => 
 });
 
 describe('kept work lifetime table (#4523)', () => {
-  type Transition = 'other tab' | 'board' | 'tab closed and reopened' | 'tab out of the closed list' | 'another menu in the place' | 'another side screen' | 'session renewal' | 'another adapter' | 'another saved view store' | 'another Scope' | 'same Scope checked again';
+  type Transition = 'other tab' | 'board' | 'tab closed and reopened' | 'tab out of the closed list' | 'another menu in the place' | 'another side screen' | 'session renewal' | 'another person' | 'another adapter' | 'another saved view store' | 'another Scope' | 'same Scope checked again';
   it.each<[Transition, boolean]>([
     ['other tab', true],
     ['board', true],
@@ -448,7 +448,8 @@ describe('kept work lifetime table (#4523)', () => {
     ['tab out of the closed list', false],
     ['another menu in the place', false],
     ['another side screen', false],
-    ['session renewal', false],
+    ['session renewal', true],
+    ['another person', false],
     ['another adapter', false],
     ['another saved view store', true],
     ['another Scope', false],
@@ -456,7 +457,8 @@ describe('kept work lifetime table (#4523)', () => {
   ])('%s -> kept=%s', async (transition, kept) => {
     let renew = () => {};
     let currentStore = createFakeSavedViewStore();
-    let currentAdapter = testAdapter({ session: () => session, subscribe: l => { renew = l; return () => {}; } });
+    let currentSession = session;
+    let currentAdapter = testAdapter({ session: () => currentSession, subscribe: l => { renew = l; return () => {}; } });
     let plat!: ReturnType<typeof useHostPlatform>;
     function ReadPlatform() { plat = useHostPlatform(); return null; }
     const tree = (shell = '') => <I18nProvider><PlatformProvider adapter={currentAdapter} registry={registry} savedViews={currentStore} mainTabs><ReadPlatform /><Leave /><Outlet key={shell} at="main" /><Side /></PlatformProvider></I18nProvider>;
@@ -503,6 +505,12 @@ describe('kept work lifetime table (#4523)', () => {
         break;
       case 'session renewal':
         await show('b');
+        await settle(() => { renew(); });
+        await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
+        break;
+      case 'another person':
+        await show('b');
+        currentSession = { ...session, user: { ...session.user, id: 'u2' } };
         await settle(() => { renew(); });
         await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
         break;
