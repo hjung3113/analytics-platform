@@ -11,6 +11,7 @@ interface Changes {
   at: (system: string | undefined) => Change | undefined;
   systems: ReadonlySet<string>;
   otherwise: Change | undefined;
+  known: boolean;
 }
 
 type SystemMatches = (system: string) => boolean;
@@ -22,11 +23,6 @@ export function subscribePermissionLoss(client: QueryClient, listener: LossListe
   lossListeners.set(client, listeners);
   listeners.add(listener);
   return () => { listeners.delete(listener); };
-}
-
-interface Issue {
-  order: number;
-  pass: number;
 }
 
 interface Point {
@@ -43,12 +39,29 @@ interface Scope {
 interface Decisions {
   workspace?: Point;
   scope?: Scope;
+  listed: Set<string>;
   points: Map<string, Point>;
 }
 
-function current(scope: Scope | undefined, point: Point | undefined, system: string): Point | undefined {
+function scopeOmitsArchived(capability: string): boolean {
+  return capability.startsWith('finding.') || capability.startsWith('survey.');
+}
+
+function isPermissionQuery([family]: QueryKey): boolean {
+  return family === 'permission-check' || family === 'permission-scope' || family === 'managed-system-scope';
+}
+
+function current(
+  scope: Scope | undefined,
+  point: Point | undefined,
+  system: string,
+  listed: ReadonlySet<string>,
+  omitsArchived: boolean,
+): Point | undefined {
   if (!scope || (point && point.order > scope.order)) return point;
-  return { order: scope.order, allowed: scope.all || scope.systems.has(system) };
+  if (scope.all || scope.systems.has(system)) return { order: scope.order, allowed: true };
+  if (omitsArchived && !listed.has(system)) return point;
+  return { order: scope.order, allowed: false };
 }
 
 function difference(previous: boolean | undefined, next: boolean): Change | undefined {
@@ -56,24 +69,34 @@ function difference(previous: boolean | undefined, next: boolean): Change | unde
   return next ? 'gained' : previous === undefined ? 'verify' : 'lost';
 }
 
-function acceptScope(decisions: Decisions, answer: CapabilityScope, order: number): Changes | undefined {
+function acceptScope(
+  decisions: Decisions,
+  answer: CapabilityScope,
+  order: number,
+  omitsArchived: boolean,
+): Changes | undefined {
   const previous = decisions.scope;
   if (previous && previous.order >= order) return undefined;
-  const next = {
+  const next: Scope = {
     order,
     all: answer.kind === 'all',
     systems: new Set(answer.kind === 'scoped' ? answer.managed_system_ids.map((id) => id.toLowerCase()) : []),
   };
   decisions.scope = next;
+  for (const id of next.systems) decisions.listed.add(id);
   const systems = new Set([...(previous?.systems ?? []), ...next.systems, ...decisions.points.keys()]);
-  const otherwise = previous ? difference(previous.all, next.all) : undefined;
+  const rawOtherwise = previous ? difference(previous.all, next.all) : undefined;
+  const otherwise = omitsArchived && rawOtherwise === 'lost' ? 'verify' : rawOtherwise;
   const changes = new Map<string, Change | undefined>();
-  let mixed = otherwise;
+  let mixed = rawOtherwise;
   for (const system of systems) {
     const point = decisions.points.get(system);
-    const before = current(previous, point, system);
-    const after = current(next, point, system);
-    const change = before && after ? difference(before.allowed, after.allowed) : undefined;
+    const before = current(previous, point, system, decisions.listed, omitsArchived);
+    const after = current(next, point, system, decisions.listed, omitsArchived);
+    let change = before && after ? difference(before.allowed, after.allowed) : undefined;
+    if (change === undefined && otherwise === 'verify' && omitsArchived && !decisions.listed.has(system) && before?.allowed !== false) {
+      change = 'verify';
+    }
     changes.set(system, change);
     if (change === 'lost' || mixed === undefined) mixed = change;
   }
@@ -81,20 +104,32 @@ function acceptScope(decisions: Decisions, answer: CapabilityScope, order: numbe
     at: (system) => system === undefined ? mixed : changes.has(system) ? changes.get(system) : otherwise,
     systems,
     otherwise,
+    known: mixed !== undefined,
   };
 }
 
-function acceptPoint(decisions: Decisions, system: string | undefined, allowed: boolean, order: number): Changes | undefined {
+function acceptPoint(
+  decisions: Decisions,
+  system: string | undefined,
+  allowed: boolean,
+  order: number,
+  omitsArchived: boolean,
+): Changes | undefined {
   const previous = system === undefined
     ? decisions.workspace
-    : current(decisions.scope, decisions.points.get(system), system);
+    : current(decisions.scope, decisions.points.get(system), system, decisions.listed, omitsArchived);
   if (previous && previous.order >= order) return undefined;
   const point = { allowed, order };
   if (system === undefined) {
     decisions.workspace = point;
     const change = previous && difference(previous.allowed, allowed);
     const workspaceChange = change === 'lost' ? 'verify' : change;
-    return { at: () => workspaceChange, systems: new Set(), otherwise: workspaceChange };
+    return {
+      at: () => workspaceChange,
+      systems: new Set(),
+      otherwise: workspaceChange,
+      known: previous !== undefined,
+    };
   }
   decisions.points.set(system, point);
   const change = difference(previous?.allowed, allowed);
@@ -102,6 +137,7 @@ function acceptPoint(decisions: Decisions, system: string | undefined, allowed: 
     at: (candidate) => candidate === undefined || candidate === system ? change : undefined,
     systems: new Set([system]),
     otherwise: undefined,
+    known: previous !== undefined,
   };
 }
 
@@ -112,16 +148,19 @@ function ask(query: Query): void {
 function reconcile(
   client: QueryClient,
   capability: string,
-  { at, systems, otherwise }: Changes,
-  keepRead: (query: Query) => boolean,
+  { at, systems, otherwise, known }: Changes,
 ): void {
   const mixedChange = at(undefined);
   if (mixedChange === undefined) return;
   const cache = client.getQueryCache();
   const read = client.getQueryData.bind(client);
+  const unclaimed = new Set<Query>();
   const affected = cache.getAll().flatMap((query) => {
     const owner = permissionAnswerTable.find((row) => row.capabilities.includes(capability) && row.matches(query.queryKey));
-    if (!owner) return [];
+    if (!owner) {
+      if (known && !isPermissionQuery(query.queryKey)) unclaimed.add(query);
+      return [];
+    }
     const change = at(systemId(owner.system(query, read)));
     return change ? [{ query, owner, change }] : [];
   });
@@ -142,12 +181,8 @@ function reconcile(
       const stillObserved = query.getObserversCount() > 0;
       if (change === 'verify' && stillObserved && query.state.data === undefined &&
           query.state.fetchStatus === 'idle' && withdrawsRecord(query.state.error)) continue;
-      if (change === 'gained' && keepRead(query)) {
-        query.invalidate();
-        continue;
-      }
       const withdraw = change === 'lost' || (change === 'verify' && !stillObserved);
-      if (laterPage || (withdraw && !owner.verifyOnLoss)) {
+      if (laterPage || withdraw) {
         if (change === 'lost' && owner.withdraw) owner.withdraw(client, query, previousRead, capability);
         else clearAnswer(client, query);
       } else {
@@ -156,6 +191,9 @@ function reconcile(
         query.invalidate();
       }
       if (stillObserved && !laterPage) restart.add(query);
+    }
+    if (unclaimed.size > 0) {
+      void client.invalidateQueries({ predicate: (query) => unclaimed.has(query) });
     }
     for (const [family, authorities] of vocListAuthorities) {
       if (authorities.includes(capability)) {
@@ -171,20 +209,9 @@ export function watchPermissionAnswers(client: QueryClient): () => void {
   const decisionsByCapability = new Map<string, Decisions>();
   const taskDependencies = new WeakMap<Query, QueryKey[]>();
   const cache = client.getQueryCache();
-  const issues = new WeakMap<Query, Issue>();
+  const issues = new WeakMap<Query, number>();
   let order = 0;
-  let pass = 0;
-  let advanceScheduled = false;
-  const issue = (): Issue => {
-    if (!advanceScheduled) {
-      advanceScheduled = true;
-      queueMicrotask(() => {
-        pass += 1;
-        advanceScheduled = false;
-      });
-    }
-    return { order: ++order, pass };
-  };
+  const issue = (): number => ++order;
   cache.subscribe((event) => {
     if (event.type !== 'updated') return;
     const { query, action } = event;
@@ -198,28 +225,26 @@ export function watchPermissionAnswers(client: QueryClient): () => void {
     const capability = family === 'managed-system-scope' ? system : target;
     if (isScope || family === 'permission-check') {
       if (typeof capability !== 'string' || !permissionAnswerTable.some((row) => row.capabilities.includes(capability))) return;
-      const request = action.type === 'success' && action.manual ? issue() : issues.get(query);
-      if (!request) return;
-      const decisions = decisionsByCapability.get(capability) ?? { points: new Map<string, Point>() };
+      const requestOrder = action.type === 'success' && action.manual ? issue() : issues.get(query);
+      if (requestOrder === undefined) return;
+      const decisions = decisionsByCapability.get(capability) ?? { listed: new Set<string>(), points: new Map<string, Point>() };
       decisionsByCapability.set(capability, decisions);
+      const omitsArchived = scopeOmitsArchived(capability);
       let changes: Changes | undefined;
       if (isScope) {
         const answer = action.type === 'success'
           ? (query.state.data as { scope?: CapabilityScope } | undefined)?.scope
           : withdrawsRecord(action.error) ? { kind: 'scoped' as const, managed_system_ids: [] } : undefined;
-        if (answer) changes = acceptScope(decisions, answer, request.order);
+        if (answer) changes = acceptScope(decisions, answer, requestOrder, omitsArchived);
       } else {
         const answer = query.state.data as PermissionCheckResponse | undefined;
         if (action.type === 'success' && answer) {
-          changes = acceptPoint(decisions, systemId(system), answer.state === 'approved', request.order);
+          changes = acceptPoint(decisions, systemId(system), answer.state === 'approved', requestOrder, omitsArchived);
         } else if (action.type === 'error' && withdrawsRecord(action.error)) {
-          changes = acceptPoint(decisions, systemId(system), false, request.order);
+          changes = acceptPoint(decisions, systemId(system), false, requestOrder, omitsArchived);
         }
       }
-      if (changes) {
-        reconcile(client, capability, changes, (candidate) =>
-          candidate.state.fetchStatus !== 'idle' && (issues.get(candidate)?.pass ?? -1) >= request.pass);
-      }
+      if (changes) reconcile(client, capability, changes);
       return;
     }
 
@@ -230,7 +255,7 @@ export function watchPermissionAnswers(client: QueryClient): () => void {
         (action.error.status !== 403 && action.error.status !== 404)) return;
     const owner = permissionAnswerTable.find((row) => row.matches(query.queryKey));
     if (!owner) return;
-    const handled = owner.withdraw !== undefined || owner.refusal === 'own' ||
+    const handled = owner.refusal === 'own' ||
       (owner.refusal === 'forbidden' && action.error.status === 403);
     notifyManager.batch(() => {
       if (query.state.data !== undefined && !handled) dropAnswer(query);

@@ -3,6 +3,7 @@ import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
 import { clearSurveyPermissionAnswer } from '../../features/surveys/policy/resultsReadDenial';
 import { vocListSystem } from '../../features/voc/hooks/withdrawVocLists';
 import { projectVocPermissionAnswer } from '../cross-system/clearVocConversations';
+import { clearAnswer } from './refused-read';
 
 type CacheRead = (key: QueryKey) => unknown;
 type System = (query: Query, read: CacheRead) => unknown;
@@ -32,8 +33,42 @@ interface AnswerOwner {
   matches: (key: QueryKey) => boolean;
   system: System;
   refusal?: 'own' | 'forbidden';
-  verifyOnLoss?: boolean;
   withdraw?: (client: QueryClient, query: Query, read: CacheRead, capability: string) => void;
+}
+
+const navCountAuthority = ['voc.read', 'voc.triage', 'finding.read', 'survey.read'];
+
+function isAffectedNavCount(capability: string, key: string): boolean {
+  if (capability === 'voc.read') {
+    return key === 'voc.inbox' || key === 'voc.inbox.no-link' || key === 'voc.triage' || key.startsWith('voc.tab.');
+  }
+  if (capability === 'voc.triage') {
+    return key === 'voc.triage' || key.startsWith('voc.tab.');
+  }
+  if (capability === 'finding.read') {
+    return key === 'findings.all' || key === 'voc.clusters';
+  }
+  if (capability === 'survey.read') {
+    return key === 'surveys.all';
+  }
+  return false;
+}
+
+function withdrawNavCounts(client: QueryClient, query: Query, _read: CacheRead, capability: string): void {
+  const data = query.state.data;
+  const counts = field(data, 'counts');
+  if (typeof counts !== 'object' || counts === null) {
+    clearAnswer(client, query);
+    return;
+  }
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(counts)) {
+    if (!isAffectedNavCount(capability, key)) next[key] = value;
+  }
+  void query.cancel({ silent: true });
+  query.setState({ fetchStatus: 'idle' });
+  query.setData({ ...(data as Record<string, unknown>), counts: next });
+  query.invalidate();
 }
 
 const taskAuthority = ['finding.manage'];
@@ -62,21 +97,17 @@ export const permissionAnswerTable: readonly AnswerOwner[] = [
     refusal: 'forbidden',
   },
   {
-    capabilities: vocQueueAuthority,
+    capabilities: navCountAuthority,
     matches: ([family]) => family === 'nav-counts',
     system: systemAt(1),
-  },
-  {
-    capabilities: ['finding.read', 'survey.read'],
-    matches: ([family]) => family === 'nav-counts',
-    system: systemAt(1),
-    verifyOnLoss: true,
+    withdraw: withdrawNavCounts,
   },
   {
     capabilities: ['voc.read', 'voc.triage'],
     matches: ([family, id, part]) => typeof id === 'string' &&
       ((family === 'voc' && part === undefined) || family === 'voc-conversation'),
     system: vocSystem,
+    refusal: 'own',
     withdraw: (client, query, read, capability) =>
       projectVocPermissionAnswer(client, query, read(['voc', query.queryKey[1]]), capability === 'voc.read'),
   },
@@ -154,6 +185,11 @@ export const permissionAnswerTable: readonly AnswerOwner[] = [
   },
   {
     capabilities: findingReadAuthority,
+    matches: ([family, , part]) => family === 'finding' && part === 'evidence-highlights',
+    system: relatedSystem('finding', 1),
+  },
+  {
+    capabilities: findingReadAuthority,
     matches: ([family, kind]) => family === 'progress-notes' && kind === 'finding',
     system: relatedSystem('finding', 2),
     refusal: 'own',
@@ -186,6 +222,7 @@ export const permissionAnswerTable: readonly AnswerOwner[] = [
     capabilities: ['survey.read'],
     matches: ([family, , part]) => family === 'surveys' && (part === 'results' || part === 'outcome-read'),
     system: surveySystem,
+    refusal: 'own',
     withdraw: clearSurveyPermissionAnswer,
   },
   {

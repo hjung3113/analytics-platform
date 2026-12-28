@@ -53,8 +53,6 @@ type FindingNotesProps = {
 type TaskNotesProps = {
   resource: { kind: 'task'; id: string };
   canCompose: boolean;
-  /** Whether the read check has a decided denial. */
-  readDenied?: boolean;
   actorNamesById?: ReadonlyMap<string, string>;
   actorsPending?: boolean | undefined;
   renderStatusBadge?: (status: TaskStatus) => React.ReactNode;
@@ -64,11 +62,10 @@ export type ProgressNotesSectionProps = FindingNotesProps | TaskNotesProps;
 
 export function ProgressNotesSection(props: ProgressNotesSectionProps): React.ReactElement {
   const { resource, canCompose, actorNamesById, actorsPending } = props;
-  const readDenied = 'readDenied' in props && props.readDenied === true;
   const copy = COPY[resource.kind];
   const query = useProgressNotesList(resource);
 
-  if (query.isPending || (readDenied && !query.isError)) {
+  if (query.isPending) {
     return <div className="py-2 text-sm text-text-muted">{copy.loading}</div>;
   }
 

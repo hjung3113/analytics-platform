@@ -14,7 +14,6 @@ import { GLOSSARY } from '../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { REPORTER_STATUS_LABELS } from '../../../lib/copy/reporter-status-labels';
 import { MILESTONE_LABEL, TASK_STATUS_CONTROL_COPY } from '../../../lib/copy/tasks';
-import { isPermissionCheckDenied } from '../../../lib/cross-system/permissionCheckDenied';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
 import type { DetailParts, DetailPartsOptions } from '../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
@@ -227,12 +226,6 @@ export function useTaskDetailParts({
   });
   const canManageNotes =
     me?.actor.role_level === 'admin' || notesManageQuery.data?.state === 'approved';
-  const isNonAdminWithTask =
-    taskQuery.data !== undefined &&
-    me !== undefined &&
-    me.actor.role_level !== 'admin';
-  const notesReadDenied =
-    isNonAdminWithTask && isPermissionCheckDenied(notesManageQuery);
   // Status-PATCH authority: Admin, or Developer with finding.manage on the
   // Task's Managed System — the same rule behind the responsibility editor.
   const canManageAssignment =
@@ -621,7 +614,6 @@ export function useTaskDetailParts({
               <ProgressNotesSection
                 resource={{ kind: 'task', id: task.id }}
                 canCompose={canManageNotes}
-                readDenied={notesReadDenied}
                 actorNamesById={actorNamesById}
                 actorsPending={actorsPending}
                 renderStatusBadge={(status: TaskStatus) => <InternalTaskBadge status={status} />}
