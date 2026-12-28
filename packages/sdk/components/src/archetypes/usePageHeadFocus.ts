@@ -46,9 +46,9 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
     const pin = active === controls.headPin.current || active === controls.linePin.current;
     const note: Left = { active, from, kind: pin ? 'pin' : active === controls.lineMenu.current ? 'menu' : 'control' };
     left.current = note;
-    // The commits of a move follow one another in one task, because every surface registers in a layout effect: one that registers in a
-    // passive effect would come too late for this note. A layer that closed or a button that folded leaves the head where it is,
-    // and its own part of the page may be all that is drawn, so the note ends here and not at the next `settle`.
+    // What moves the head registers in a layout effect or a DOM ref, so the place changes in the same task as this note. If it has not
+    // changed by the microtask, no move is under way: a layer closed or a button folded, and the page may draw nothing more that would
+    // `settle` the note. A surface that registered in a passive effect would come too late for it.
     queueMicrotask(() => { if (left.current === note && placeNow.current === from) left.current = null; });
   }, [controls]);
 
