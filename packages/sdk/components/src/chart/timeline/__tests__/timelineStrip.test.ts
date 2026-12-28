@@ -151,12 +151,12 @@ describe('the edge of what can be shown', () => {
   it.each([20, 60])('starts keyboard focus at a visible zero-length bar at time %s', time => {
     const all = timeline(['ends-at-left', 10, 20], ['point', time, time]), at = frame({ view: [20, 60] });
     expect(idAt(all, time === 20 ? 0.5 : 99.5, 12, at)).toBe('point');
-    const focus = firstFocus(all.layout, 0, at.view);
+    const focus = firstFocus(all.layout, 0, at);
     expect(focus?.chunk.barId(focus.bar)).toBe('point');
   });
   it('falls back to the nearest bar when none are visible', () => {
     const { layout } = timeline(['before', 5, 10], ['after', 25, 30]);
-    const focus = firstFocus(layout, 0, [18, 22]);
+    const focus = firstFocus(layout, 0, frame({ view: [18, 22] }));
     expect(focus?.chunk.barId(focus.bar)).toBe('after');
   });
   it.each([1, 1.25, 2])('keeps a short bar at the right edge, seen and found, at %s px per px', dpr => {

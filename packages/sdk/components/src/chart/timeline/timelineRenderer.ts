@@ -8,7 +8,7 @@ import { analysisGesture, type ScreenGestureOf } from './timelineGestures';
 import type { GroupHeading } from './timelineFold';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { bandsOf, barAt, barBox, drawStrip, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { bandsOf, barAt, barBox, drawStrip, inSight, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
 import { timelineTicks } from './timelineTicks';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
@@ -418,8 +418,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (next.time === null) host.showAll(); else if (next.time) host.setView([next.time[0], next.time[1]]);
   }
   function revealPlace({ chunk, bar, row }: BarPlace) {
-    const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar), [from, to] = host.view(), seen = start < to && end > from;
-    host.reveal(row * rowHeight(), rowHeight(), seen ? (from + to) / 2 : (start + end) / 2);
+    const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar), [from, to] = host.view();
+    host.reveal(row * rowHeight(), rowHeight(), inSight(stripFrame(host.frame()), start, end) ? (from + to) / 2 : (start + end) / 2);
   }
   function revealBar(id: string) {
     const bar = placesOf(state.layout, id), top = scroll.scrollTop / rowHeight();
@@ -529,7 +529,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     /** The keyboard's place after a key, brought into sight. */
     moveFocus(key: FocusKey) {
       const prev = focus;
-      focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), host.view());
+      focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), stripFrame(host.frame()));
       if (focus) {
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) focusRowId = itemAt(state.layout.rows, focus.row).id;
         revealPlace(focus); host.schedule(false);

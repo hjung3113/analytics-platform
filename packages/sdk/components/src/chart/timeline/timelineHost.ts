@@ -410,6 +410,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     resize, setView, zoom, clearHover, dropDrag, letDragGo, startMoving, stopMoving,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
+    /** What the next drawing shows, with a change that is not drawn yet. */
+    frame: nextFrame,
     /** Whether a drag is under way. */
     dragging: () => drag !== null,
     showAll: () => setView(whole()),

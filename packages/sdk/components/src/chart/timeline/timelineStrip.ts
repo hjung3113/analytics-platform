@@ -136,6 +136,8 @@ function barSpan({ view, width, dpr }: StripFrame, start: number, end: number) {
   const from = Math.min(at, plot - least);
   return { from, to: from + Math.max(least, length - pieceGapTrim(length / dpr) * dpr) };
 }
+/** Whether the plot shows a bar at that time: by its least width also one that only touches the view. Without a width the time alone decides. */
+export const inSight = (frame: StripFrame, start: number, end: number) => start <= frame.view[1] && end >= frame.view[0] && (frame.width <= 0 || barSpan(frame, start, end).to > 0);
 const visibleRows = ({ scroll, height, rowHeight }: StripFrame, count: number) => ({ first: Math.max(0, Math.floor(scroll / rowHeight)), last: Math.min(count, Math.ceil((scroll + height) / rowHeight)) });
 /** The colours of each chunk of the layout, looked up once and not per bar. */
 const colorsOf = (layout: TimelineLayout, paint: TimelinePaint) => layout.chunks.map(({ chunk }) => paint.colorOf.get(chunk.key));

@@ -795,6 +795,27 @@ it('starts keyboard focus at the first visible bar without moving the time view'
   expect(onBarMenu).toHaveBeenCalledWith('next', expect.any(Object));
 });
 
+it.each([
+  { place: 'ends at the left edge and shows by its least width', start: 99.9, end: 100, focus: 'edge' },
+  { place: 'has no length at the left edge', start: 100, end: 100, focus: 'edge' },
+  { place: 'has no length at the right edge', start: 150, end: 150, focus: 'edge' },
+  { place: 'ends less than half a px into the view and is not drawn', start: 40, end: 100.05, focus: 'other' },
+])('begins at a bar the plot shows and leaves the time alone: one that $place', ({ start, end, focus }) => {
+  const other = { start: start < 150 ? 120 : 160, end: start < 150 ? 130 : 170 };
+  const one: TimelineChunk = {
+    key: 'k', from: 0, to: 200 * S, carried: 0,
+    start: Float64Array.of(start * S, other.start * S), end: Float64Array.of(end * S, other.end * S), barId: i => itemAt(['edge', 'other'], i),
+  };
+  const rows: TimelineRows = { ...grouped, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) };
+  const time = [100 * S, 150 * S] as const, view = new TimelineViewStore({ time }), onBarMenu = vi.fn();
+  shown({ data: { ...data, chunks: [one] }, rows, view, onBarMenu });
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  flush();
+  expect.soft(view.get().time).toEqual(time);
+  fireEvent.contextMenu(region());
+  expect(onBarMenu).toHaveBeenCalledWith(focus, expect.any(Object));
+});
+
 describe('C18: keyboard menu anchor', () => {
   it.each([
     { clip: 'at the top', scroll: 34, from: 0, bar: 'a', visible: { left: 186, right: 215, top: 0, bottom: 1 } },

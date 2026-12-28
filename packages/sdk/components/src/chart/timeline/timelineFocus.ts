@@ -1,6 +1,6 @@
 import { itemAt } from '../../itemAt';
 import type { TimelineLayout } from './timelineLayout';
-import { firstAt, rowBars, type BarPlace } from './timelineStrip';
+import { firstAt, inSight, rowBars, type BarPlace, type StripFrame } from './timelineStrip';
 
 export type FocusKey = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
 export const isFocusKey = (key: string): key is FocusKey => ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key);
@@ -37,13 +37,13 @@ export function stepFocus(layout: TimelineLayout, from: BarPlace, key: FocusKey)
   return from;
 }
 /** Where the keyboard begins: the first bar in sight, else the nearest one to it. */
-export function firstFocus(layout: TimelineLayout, topRow: number, view: readonly [number, number]): BarPlace | null {
+export function firstFocus(layout: TimelineLayout, topRow: number, frame: StripFrame): BarPlace | null {
   const row = filledRow(layout, topRow, 1) ?? filledRow(layout, topRow, -1); if (row === null) return null;
-  const bars = rowBars(layout, row), [from, to] = view;
+  const bars = rowBars(layout, row), [from, to] = frame.view;
   for (let i = firstAt(bars, from); i < bars.count; i++) {
     const start = itemAt(bars.start, i);
     if (start > to) break;
-    if (start >= from || itemAt(bars.end, i) > from) return placeAt(layout, row, i);
+    if (inSight(frame, start, itemAt(bars.end, i))) return placeAt(layout, row, i);
   }
   return nearest(layout, row, from);
 }
