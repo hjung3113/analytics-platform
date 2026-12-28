@@ -24,8 +24,8 @@ const HATCH = 8 * Math.SQRT2;
 const FAILED_DASH = [4, 3];
 /** Where the name of a time without bars stands in the plot. */
 const WORDS = { top: 6, height: 20, side: 8 };
-/** The dots of a time that is loading: `pitch` apart in a line, `step` from line to line, each line moved by its shift. Together the shifts put a dot in every px of the width, so the narrowest time has some. */
-const DOTS = { pitch: 16, step: 4, size: 2, shifts: [0, 8, 4, 12, 2, 10, 6, 14] };
+/** The dots of a time that is loading: `pitch` apart in a line, `step` from line to line, each line moved by its shift. Together the shifts put a dot in every px of the width, and all of them fit the lowest plot (24 px), so the narrowest time has some. */
+const DOTS = { pitch: 16, step: 3, size: 2, shifts: [0, 8, 4, 12, 2, 10, 6, 14] };
 /** How long the sharp strip is worked on at a time after the view came to rest. */
 const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';

@@ -25,7 +25,7 @@ import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placesOf, rowsOf, type TimelineBar } from './timeline/timelineLayout';
 import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
-import { exactTime, exactTimes } from './timeline/timelineTicks';
+import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
@@ -77,7 +77,7 @@ const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
   loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken fill-chart-remainder">{[[1, 1], [9, 1], [5, 5], [3, 9], [11, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="2" height="2" />)}</svg>,
 };
 /** A line may break beside a day, not at the hyphens in it. */
-const wholeDays = (text: string) => text.split(/(\d{4}-\d{2}-\d{2})/).map((part, i) => i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part);
+const wholeDays = (text: string) => text.split(/((?:[+-]\d{2})?\d{4}-\d{2}-\d{2})/).map((part, i) => i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part);
 /** The shortest range the keyboard makes. */
 const LEAST_RANGE_MS = 1_000;
 /** A row name inside its padding. */
@@ -121,7 +121,7 @@ export function Timeline(props: TimelineProps) {
   const timeText = (time: number) => props.formatTick?.(time) ?? exactTime(time);
   const timesText = (from: number, to: number) => props.formatTick ? `${timeText(from)} – ${timeText(to)}` : exactTimes(from, to);
   // A drag ends at any millisecond, which says something only where the range is short.
-  const rangeText = ([from, to]: AxisRange) => props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : exactTimes(Math.floor(from / 1_000) * 1_000, Math.floor(to / 1_000) * 1_000);
+  const rangeText = ([from, to]: AxisRange) => props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : secondTimes(from, to);
   function describe({ chunk, bar }: TimelineBar, onRows: readonly number[]) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
     const line = [onRows.map(row => rows.rows[row]?.label).join(', '), timesText(start, end), formatDurationMs(end - start, lang), paint.palette[colorAt(paint, chunk, bar)]?.label].filter(Boolean).join(' · ');

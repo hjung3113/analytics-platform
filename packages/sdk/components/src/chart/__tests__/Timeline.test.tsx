@@ -319,8 +319,9 @@ describe('time without bars', () => {
     // The first of two leaves the right side the wider one, and the second takes it.
     const [left] = texts([{ from: 230 * S, to: 240 * S }, { from: 240 * S, to: 424 * S }]); expect(left).toBeDefined(); expect(left).toBeLessThan(GUTTER + 230);
   });
-  it('shows a dot in every place it can be, however narrow', () => {
-    shown({ data: { ...data, chunks: [part] }, rows: both }); const dots = [...logs.entries()].filter(([on]) => !on.isConnected).flatMap(([, ops]) => ops.filter(op => op[0] === 'rect'));
+  // The lowest plot there is, 24 px, and the default one.
+  it.each([[64, 24], [360, 320]])('shows a dot in every place it can be, however narrow, at a height of %i', (height, plot) => {
+    shown({ data: { ...data, chunks: [part] }, rows: both, height }); const dots = [...logs.entries()].filter(([on]) => !on.isConnected).flatMap(([, ops]) => ops.filter(op => op[0] === 'rect' && Number(op[2]) + Number(op[4]) <= plot));
     const empty = Array.from({ length: 400 }, (_, x) => x / 2).filter(x => !dots.some(([, left, , width]) => Number(left) <= x && Number(left) + Number(width) >= x + 0.5));
     expect(dots.length).toBeGreaterThan(100); expect(empty).toEqual([]);
   });
@@ -391,4 +392,9 @@ it('says the day of a bar and of the range once, and never breaks a day over two
   shown({ selectedBarId: 'b', range: [100 * S, 300 * S] }); expect(summary()).toContain('1970-01-01 00:01:40 – 00:05:00'); expect(summary()).toContain('1970-01-01 00:00:50 – 00:01:30');
   fireEvent.pointerMove(canvas(), point(60)); const days = [...screen.getByRole('tooltip').querySelectorAll('.whitespace-nowrap')].map(day => day.textContent);
   expect(screen.getByRole('tooltip').textContent).toContain('1970-01-01 00:00:50 – 00:01:30'); expect(days).toEqual(['1970-01-01']);
+});
+it('gives a long range to the second it is in, also before 1970, and keeps a long year whole', () => {
+  shown({ range: [-0.25, 60_000] }); expect(summary()).toContain('1970-01-01 00:00:00 – 00:01:00'); cleanup();
+  const far = Date.UTC(10_000, 0, 1); shown({ range: [far, far + 90_000] });
+  expect(summary()).toContain('+010000-01-01 00:00:00 – 00:01:30'); expect(screen.getByRole('region', { name: '선택 요약' }).querySelector('.whitespace-nowrap')?.textContent).toBe('+010000-01-01');
 });
