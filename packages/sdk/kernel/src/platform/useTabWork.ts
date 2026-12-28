@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { type PlaceDestination, type WorkFacts, type WorkLoses } from './tab-memory';
 import { useTabPlace } from './tabPlace';
 
@@ -18,13 +18,13 @@ export function useTabWork<T>(): TabWork<T> | null {
   const at = target?.at ?? null;
   const [left] = useState(() => store && at ? store.read(at) as T | undefined : undefined);
   /** Whether this mount is on the screen; the object itself names the mount. */
-  const drawn = useRef(false);
+  const drawn = useMemo(() => store && at ? { store, at, current: false } : null, [store, at]);
   useLayoutEffect(() => {
-    if (!store || !at) return;
+    if (!drawn) return;
     drawn.current = true;
-    return () => { drawn.current = false; store.leave(at, drawn); };
-  }, [store, at]);
+    return () => { drawn.current = false; drawn.store.leave(drawn.at, drawn); };
+  }, [drawn]);
   const keep = useCallback((value: T, unsaved: boolean, loses?: WorkLoses, facts?: WorkFacts<T>) =>
-    store !== null && at !== null && store.put(at, drawn, value, unsaved, drawn.current, loses, facts), [store, at]);
+    drawn !== null && drawn.store.put(drawn.at, drawn, value, unsaved, drawn.current, loses, facts), [drawn]);
   return useMemo(() => store && at ? { left, keep } : null, [store, at, left, keep]);
 }

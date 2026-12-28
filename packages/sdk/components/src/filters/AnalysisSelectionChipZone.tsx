@@ -7,7 +7,7 @@ import { useReturnNavigation } from '../archetypes/DrillLayout';
 import { usePublishedNextAnalysis, usePublishedSelectionDrag } from '../chart/NextAnalysisBridge';
 import { NextAnalysisMenuItem, SelectionPanelPicker, useNextAnalysisItems, type NextAnalysisAction } from '../chart/NextAnalysisItems';
 import { FILTER_MESSAGES } from './messages';
-import { capturePageFocusReturn } from '../state/pageFocus';
+import { capturePageFocusReturn, keepMovedFocus } from '../state/pageFocus';
 import { useElementSize, useObservedElementSize } from '../state/useElementSize';
 import { analysisSelectionChipLabel } from './analysisSelectionChipLabel';
 
@@ -165,6 +165,7 @@ function ChipActions({ chip, text, clear, clearAll, returnFocus, focusSource }: 
     onMenuCloseFocus: event => {
       // The action or the destination owns focus after this menu dismisses.
       if (actionClaimsFocus.current || openingPath.current !== path()) event.preventDefault();
+      else keepMovedFocus(event);
     },
     onPickerCloseFocus: event => {
       event.preventDefault();

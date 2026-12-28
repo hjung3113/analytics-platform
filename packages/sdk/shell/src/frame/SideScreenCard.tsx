@@ -1,26 +1,25 @@
 import { Ban, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, type PaneScreen } from '@ap/kernel/host';
-import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, StateMessage } from '@ap/components';
+import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, programmaticFocus, StateMessage } from '@ap/components';
 import { Button, cn, TransientOverlayScope } from '@ap/ui';
 import { admitPaneScreen } from '../board/boardMenus';
 import { SHELL_MESSAGES } from '../messages';
 import { PageScopeChip } from './AppSidebar';
 import { screenPart } from './screenPart';
-import { MAIN_PANE, paneElementId, SPLIT_CARD } from './sideSplit';
+import { MAIN_PANE, paneElementId, shownCard, SPLIT_CARD } from './sideSplit';
 
 const SCOPE_CHIP = <PageScopeChip />;
 const SideScreenBody = screenPart(() => import('./SideScreenBody'));
 
 /**
- * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is. Focus moves in at each of
- * its openings (`openings`), also of a new range in the same menu, and back to a screen that stays when the card leaves with focus inside. Switching to a tab
- * is no opening: `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
- * mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
+ * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is, and gives the focus back
+ * to a screen that stays when it leaves with focus inside. What brings the focus in is the request that the kernel holds (`useSideFocus`, `usePanes`). `hidden` keeps
+ * the screen, and what is being written in it, mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
-export function SideScreenCard({ id, screen, tab, drawnTab, openings, hidden, working, corner, className, onWork, onClose }: {
-  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
+export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, onWork, onClose }: {
+  id: string; screen: PaneScreen; tab: string; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
   onWork: (id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
@@ -32,42 +31,21 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, hidden, wo
   const label = m('sideScreen', { menu: menu ? tx(menu.label) : screen.menuId });
   const [seenIn, setSeenIn] = useState<string | null>(null);
   if (!hidden && seenIn !== tab) setSeenIn(tab);
-  const judged = useRef<{ tab: string; menuId: string; openings: number; opens: boolean }>(null);
-  /** Where focus was when a card opened that has no place yet: it goes in once the card is there, unless the person moved it. */
-  const owed = useRef<Element | null>(null);
-  useLayoutEffect(() => {
-    const card = root.current;
-    const last = judged.current;
-    // StrictMode runs this twice, and by the second time `drawnTab` is this tab.
-    const opens = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings ? last.opens : drawnTab.current === tab;
-    judged.current = { tab, menuId: screen.menuId, openings, opens };
-    owed.current = null;
-    if (!opens || !card || card.contains(document.activeElement)) return;
-    if (card.hidden) owed.current = document.activeElement;
-    else card.focus({ preventScroll: true });
-  }, [screen.menuId, openings, tab, drawnTab]);
-  useLayoutEffect(() => {
-    if (hidden || !owed.current) return;
-    const stayed = owed.current === document.activeElement;
-    owed.current = null;
-    if (stayed) root.current?.focus({ preventScroll: true });
-  }, [hidden]);
   const left = useRef<HTMLElement>(null);
   // Before React detaches the card, so focus is still inside it. A card that stays, as in StrictMode, takes it back.
   useLayoutEffect(() => {
     const card = root.current;
-    left.current?.focus({ preventScroll: true });
+    programmaticFocus(() => left.current?.focus({ preventScroll: true }));
     left.current = null;
     return () => {
       const at = document.activeElement;
       if (!(at instanceof HTMLElement) || !card?.contains(at)) return;
       left.current = at;
       const main = document.getElementById(paneElementId(MAIN_PANE));
-      main?.focus({ preventScroll: true });
+      programmaticFocus(() => main?.focus({ preventScroll: true }));
       // The first screen can stand behind another one, or come to the front only with the arrangement of this commit.
       if (document.activeElement !== main) queueMicrotask(() => {
-        if (document.activeElement !== document.body && document.activeElement !== null) return;
-        [main, ...document.querySelectorAll<HTMLElement>('[data-side-screen]')].find(pane => pane?.closest('[hidden]') === null)?.focus({ preventScroll: true });
+        if (document.activeElement === document.body || document.activeElement === null) programmaticFocus(() => shownCard(main)?.focus({ preventScroll: true }));
       });
     };
   }, []);

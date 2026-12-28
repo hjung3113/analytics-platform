@@ -36,6 +36,7 @@ import * as publicApi from '../index.ts';
 import dataFileArtifact from '../../schemas/uploadedFileDataFile.json';
 import defaultArtifact from '../../schemas/uploadedFileDefault.json';
 import logArchiveArtifact from '../../schemas/uploadedFileLogArchive.json';
+import preferencesSnapshotArtifact from '../../schemas/preferencesSnapshot.json';
 import { matchesJsonSchema } from './json-schema-assertions.ts';
 
 const text = { ko: '제목', en: 'Title' };
@@ -134,7 +135,7 @@ describe('uploadedFileSchemaByProfile', () => {
 });
 
 describe('preferences', () => {
-  it.each(['favorites', 'recents', 'lastScope', 'lang', 'motion', 'theme', 'columns:equipment.list'])('accepts key %s', (key) => {
+  it.each(['favorites', 'recents', 'lastScope', 'lang', 'motion', 'theme', 'chartKeys', 'columns:equipment.list'])('accepts key %s', (key) => {
     expect(preferenceKeySchema.safeParse(key).success).toBe(true);
   });
 
@@ -179,6 +180,20 @@ describe('preferences', () => {
     expect(preferencesSnapshotSchema.safeParse({ values: {}, importedAt: '2026-10-28T09:00:00Z' }).success).toBe(true);
     expect(preferencesSnapshotSchema.safeParse({ values: {} }).success).toBe(false);
     expect(preferencesSnapshotSchema.safeParse({ importedAt: null }).success).toBe(false);
+  });
+
+  it('snapshot accepts unknown keys from later versions while keeping size limits; patch and import refuse them', () => {
+    const withLaterKey = { values: { laterKey: { v: 2 } }, importedAt: null };
+    expect(preferencesSnapshotSchema.safeParse(withLaterKey).success).toBe(true);
+    expect(matchesJsonSchema(preferencesSnapshotArtifact, withLaterKey)).toBe(true);
+    expect(preferencesPatchSchema.safeParse({ set: { laterKey: 1 } }).success).toBe(false);
+    expect(preferencesImportSchema.safeParse({ values: { laterKey: 1 } }).success).toBe(false);
+    expect(
+      preferencesSnapshotSchema.safeParse({
+        values: { laterKey: 'x'.repeat(PREFERENCE_VALUE_MAX_BYTES) },
+        importedAt: null,
+      }).success,
+    ).toBe(false);
   });
 
   it('patch: set, remove, both, neither are shapes; overlapping keys are rejected at runtime', () => {
