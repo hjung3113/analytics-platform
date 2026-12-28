@@ -129,6 +129,7 @@ export function InternalCommentComposer({
     token: 0,
     serverIds: [],
   });
+  const submitInFlightRef = React.useRef(false);
   const sentAttachmentIdsRef = React.useRef<readonly string[]>([]);
   // #4801: bumped on confirmed discard so the dropzone aborts running uploads
   // and drops all rows (kept separate from send-success resetToken).
@@ -195,6 +196,7 @@ export function InternalCommentComposer({
 
   const mutation = useVocInternalCommentMutation({
     onSuccess: (_data, vars) => {
+      submitInFlightRef.current = false;
       draftRevision.markSucceeded(vars.idempotencyKey);
       queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
       const linkedIds = sentAttachmentIdsRef.current;
@@ -210,7 +212,8 @@ export function InternalCommentComposer({
       onCommentAdded?.();
     },
     onError: (error, vars) => {
-      draftRevision.markFailed(error);
+      submitInFlightRef.current = false;
+      draftRevision.markFailed(error, vars?.idempotencyKey);
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
         void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });
@@ -227,11 +230,13 @@ export function InternalCommentComposer({
       !draftDoc ||
       draftRevision.isConflictLocked ||
       mutation.isPending ||
+      submitInFlightRef.current ||
       attachmentsUploading ||
       editorUpload.isUploading
     ) {
       return;
     }
+    submitInFlightRef.current = true;
     const snapshot = { body: draftDoc, attachmentIds };
     draftRevision.markSending(snapshot);
     const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);

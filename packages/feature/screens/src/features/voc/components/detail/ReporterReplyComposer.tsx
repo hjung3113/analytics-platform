@@ -126,6 +126,7 @@ export function ReporterReplyComposer({
   }
 
   const [previewOpen, setPreviewOpen] = useState(false);
+  const submitInFlightRef = useRef(false);
 
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
@@ -217,6 +218,7 @@ export function ReporterReplyComposer({
 
   const mutation = useVocReporterReplyMutation({
     onSuccess: (_data, vars) => {
+      submitInFlightRef.current = false;
       draftRevision.markSucceeded(vars.idempotencyKey);
       queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
       const linkedIds = sentAttachmentIdsRef.current;
@@ -232,7 +234,8 @@ export function ReporterReplyComposer({
       onPosted?.('public');
     },
     onError: (error, vars) => {
-      draftRevision.markFailed(error);
+      submitInFlightRef.current = false;
+      draftRevision.markFailed(error, vars.idempotencyKey);
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
         void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });
@@ -251,11 +254,13 @@ export function ReporterReplyComposer({
       !draftDoc ||
       draftRevision.isConflictLocked ||
       mutation.isPending ||
+      submitInFlightRef.current ||
       attachmentsUploading ||
       editorUpload.isUploading
     ) {
       return;
     }
+    submitInFlightRef.current = true;
     const snapshot = { body: draftDoc, attachmentIds };
     draftRevision.markSending(snapshot);
     const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);

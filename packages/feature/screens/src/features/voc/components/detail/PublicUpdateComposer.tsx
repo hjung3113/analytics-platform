@@ -396,7 +396,7 @@ export function PublicUpdateComposer({
     onError: (error, vars) => {
       submitInFlightRef.current = false;
       onSendingChange?.(false);
-      draftRevision.markFailed(error);
+      draftRevision.markFailed(error, vars.idempotencyKey);
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
         void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });

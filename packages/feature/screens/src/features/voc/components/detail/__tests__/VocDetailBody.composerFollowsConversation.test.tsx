@@ -492,6 +492,46 @@ describe('a send holds the field until its outcome is known or its draft is disc
     expectComposer(sides(row.from).moved);
   });
 
+  it.each(SURFACES)('stays on $from when the retry of a lost send is refused, until it is discarded', async (row) => {
+    const posts = holdPosts();
+    open(row);
+    await sendAndClear(row, posts, 1);
+    await settle(row, () => posts[0]?.lose());
+    // The system was archived in between: the refusal does not say whether the first send was saved.
+    await sendAndClear(row, posts, 2);
+    await settle(row, () => posts[1]?.answer({ code: 'conflict.parent_archived', message: 'x' }, 409));
+    chooseAway(row);
+    expectComposer(row.from);
+
+    discard();
+    chooseAway(row);
+    expectComposer(sides(row.from).moved);
+  });
+
+  it.each(SURFACES)('sends one request for two presses in one turn on $from, and can send again after every end', async (row) => {
+    const posts = holdPosts();
+    open(row);
+    const pressTwice = async (nth: number) => {
+      type(row.surface, `글 ${nth}`);
+      await waitFor(() => expect(screen.getByRole('button', { name: row.submit })).toBeEnabled());
+      const button = screen.getByRole('button', { name: row.submit });
+      await act(async () => {
+        fireEvent.click(button);
+        fireEvent.click(button);
+      });
+      await waitFor(() => expect(posts.length).toBeGreaterThanOrEqual(nth));
+      expect(posts).toHaveLength(nth);
+    };
+    await pressTwice(1);
+    await settle(row, () => posts[0]?.answer({ code: 'validation.failed', message: 'x' }, 422));
+    await pressTwice(2);
+    await settle(row, () => posts[1]?.answer(row.receipt, 201));
+    await pressTwice(3);
+    discard();
+    await settle(row, () => posts[2]?.lose());
+    await pressTwice(4);
+  });
+
   it.each(SURFACES)('leaves an empty $from after a definite refusal', async (row) => {
     const posts = holdPosts();
     open(row);

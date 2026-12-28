@@ -29,17 +29,21 @@ export interface DraftSendRevision {
   /** End the idempotency key and retry state for the content that just succeeded. */
   markSucceeded: (idempotencyKey?: string) => void;
   /**
-   * Record that the latest send of this generation failed (a composer has one open at a time): no answer, a timeout or a 5xx leaves its outcome unknown, a definite refusal (4xx) ends
-   * that, and a 429 says nothing about an earlier send of the same content.
+   * Record that the send with this idempotency key failed. No answer, an unreadable one, a timeout or a 5xx leaves its
+   * outcome unknown. A definite refusal (4xx) ends `hasUnknownOutcome`, not `hasUnresolvedSend`; a 429 changes neither.
+   * A key that is not open in this generation (discarded, settled, or none) changes nothing.
    */
-  markFailed: (error: unknown) => void;
+  markFailed: (error: unknown, idempotencyKey: string | undefined) => void;
   /** Lock only the exact content that hit conflict.idempotency_key_reuse; editing unlocks. */
   markConflict: (idempotencyKey?: string) => void;
   /** True only while the current draft content matches the conflicted content. */
   isConflictLocked: boolean;
   /** True only while the current draft content matches an unchanged send whose outcome is unknown. */
   hasUnknownOutcome: boolean;
-  /** True while any send of this generation has an unknown outcome, whatever the draft holds now. */
+  /**
+   * True while any send of this generation is unaccounted for, whatever the draft holds now. Only a success of the same
+   * content or a discard ends it: a refused retry does not say what happened to the first send.
+   */
   hasUnresolvedSend: boolean;
   /** True once `markSending()` ran in this generation; a discard or scope switch resets it. */
   hasSentInGeneration: boolean;
@@ -51,6 +55,9 @@ export interface DraftSendRevision {
   /** True only when no discard/scope switch happened since `markSending()`. */
   isSentGenerationCurrent: () => boolean;
 }
+
+/** An unknown send, by content: still without a definite answer, or its retry was refused. */
+type UnresolvedSend = 'unknown' | 'retry-refused';
 
 function isUnknownSendOutcome(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
@@ -91,15 +98,15 @@ export function useDraftSendRevision(
   const keysByFingerprintRef = useRef<Map<string, string>>(new Map());
   const [seenScopeKey, setSeenScopeKey] = useState(scopeKey);
   const [lockedFingerprint, setLockedFingerprint] = useState<string | null>(null);
-  const [unknownFingerprints, setUnknownFingerprints] = useState<ReadonlySet<string>>(
-    () => new Set(),
+  const [unresolvedSends, setUnresolvedSends] = useState<ReadonlyMap<string, UnresolvedSend>>(
+    () => new Map(),
   );
   const [hasSentInGeneration, setHasSentInGeneration] = useState(false);
 
   if (seenScopeKey !== scopeKey) {
     setSeenScopeKey(scopeKey);
     setLockedFingerprint(null);
-    setUnknownFingerprints(new Set());
+    setUnresolvedSends(new Map());
     setHasSentInGeneration(false);
   }
 
@@ -122,7 +129,7 @@ export function useDraftSendRevision(
     sentRef.current = null;
     keysByFingerprintRef.current.clear();
     setLockedFingerprint(null);
-    setUnknownFingerprints(new Set());
+    setUnresolvedSends(new Map());
     setHasSentInGeneration(false);
   }, []);
 
@@ -163,9 +170,9 @@ export function useDraftSendRevision(
       if (fp === null) return;
       keysByFingerprintRef.current.delete(fp);
       setLockedFingerprint((prev) => (prev === fp ? null : prev));
-      setUnknownFingerprints((prev) => {
+      setUnresolvedSends((prev) => {
         if (!prev.has(fp)) return prev;
-        const next = new Set(prev);
+        const next = new Map(prev);
         next.delete(fp);
         return next;
       });
@@ -174,17 +181,16 @@ export function useDraftSendRevision(
   );
 
   const markFailed = useCallback(
-    (error: unknown) => {
-      const unknown = isUnknownSendOutcome(error);
-      if (!unknown && isRateLimited(error)) return;
-      const fp = findFingerprint();
+    (error: unknown, idempotencyKey: string | undefined) => {
+      if (idempotencyKey === undefined || isRateLimited(error)) return;
+      const fp = findFingerprint(idempotencyKey);
       if (fp === null) return;
-      setUnknownFingerprints((prev) => {
-        if (prev.has(fp) === unknown) return prev;
-        const next = new Set(prev);
-        if (unknown) next.add(fp);
-        else next.delete(fp);
-        return next;
+      const outcome: UnresolvedSend = isUnknownSendOutcome(error) ? 'unknown' : 'retry-refused';
+      setUnresolvedSends((prev) => {
+        const before = prev.get(fp);
+        // A send refused at its first try was never unknown.
+        if (before === outcome || (before === undefined && outcome === 'retry-refused')) return prev;
+        return new Map(prev).set(fp, outcome);
       });
     },
     [findFingerprint],
@@ -214,7 +220,7 @@ export function useDraftSendRevision(
 
   const currentFingerprint = fingerprintDraft(current);
   const isConflictLocked = lockedFingerprint !== null && lockedFingerprint === currentFingerprint;
-  const hasUnknownOutcome = unknownFingerprints.has(currentFingerprint);
+  const hasUnknownOutcome = unresolvedSends.get(currentFingerprint) === 'unknown';
 
   return {
     update,
@@ -226,7 +232,7 @@ export function useDraftSendRevision(
     markConflict,
     isConflictLocked,
     hasUnknownOutcome,
-    hasUnresolvedSend: unknownFingerprints.size > 0,
+    hasUnresolvedSend: unresolvedSends.size > 0,
     hasSentInGeneration,
     isSentCurrent,
     isSentGenerationCurrent,
