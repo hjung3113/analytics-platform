@@ -18,6 +18,8 @@ export type Scope = string | null;
 
 export type Declaration = Readonly<{
   identity: string;
+  /** What decides the declared arrangement of a step. */
+  step?: string;
   ids: readonly string[];
   defaultLayoutRevision?: string;
   /** The minimums its rows are drawn with. */
@@ -438,7 +440,7 @@ export function createMemoryHandle(
       }
       const viewport = isFitDrop(base.state, commands) ? null : measure();
       const ctx = contextOf(pane, base.opening.scope, spec, viewport);
-      const next = applyWorkspaceCommands(base.state, commands, ctx);
+      const next = applyWorkspaceCommands(base.state, commands, ctx, base.edit === null && !base.opening.opened.hasStoredState);
       if (next === base.state) return;
       pane.view = viewAfter(base, next, mint, commands).view;
       onView?.(pane.view, false);
@@ -550,7 +552,7 @@ export function holdWorkspace(
       }
       const viewport = isFitDrop(base.state, commands) ? null : measure();
       const ctx = contextOf(pane, base.opening.scope, spec, viewport);
-      const next = applyWorkspaceCommands(base.state, commands, ctx);
+      const next = applyWorkspaceCommands(base.state, commands, ctx, base.edit === null && !base.opening.opened.hasStoredState);
       if (next === base.state) return;
       const { view, storesOther, minted } = viewAfter(base, next, mint, commands);
       pane.view = view;

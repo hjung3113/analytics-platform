@@ -67,7 +67,8 @@ export const ctxOf = (d: Declared, area: Area): Ctx => ({ spec: specOf(d), viewp
 
 /** `apart`: every panel of the row stands on its own, as in a row that members share. */
 export type Row = { panels: string[]; px: number | undefined; apart: boolean };
-export const rowsIn = (layout: Layout | undefined): Row[] => layout?.mode === 'stack' ? layout.rows.map(({ node, px }) => ({
+/** A record of «기본 배치» with steps holds no rows: they are the declared ones at the next opening. */
+export const rowsIn = (layout: Layout | undefined): Row[] => layout?.mode === 'stack' && 'rows' in layout ? layout.rows.map(({ node, px }) => ({
   panels: panelOrder(node), px, apart: (node.type === 'branch' ? node.children : [node]).every(child => child.type === 'group' && child.panels.length === 1),
 })) : [];
 
@@ -110,7 +111,7 @@ export function declare(s: Session, before: Declared, d: Declared, area: Area): 
 }
 
 export function dispatch(s: Session, commands: readonly Command[], d: Declared, area: Area): Session {
-  const state = applyWorkspaceCommands(s.state, commands, { ...ctxOf(d, area), lastFit: s.lastFit });
+  const state = applyWorkspaceCommands(s.state, commands, { ...ctxOf(d, area), lastFit: s.lastFit }, !s.edited && !s.opened.hasStoredState);
   const storesOther = !sameStored(s.state, state);
   const dragged = !storesOther && state !== s.state && commands.some(isRowResize);
   return observe({ ...s, state, edited: s.edited || storesOther || dragged }, d, area);

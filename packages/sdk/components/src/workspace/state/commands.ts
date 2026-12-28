@@ -3,6 +3,7 @@ import { activate, flattenOf, insert, removePanels, resizeBranchBoundary, resize
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { canMoveBelow, dockRoot } from '../../dock/workspaceGeometry';
+import { rememberedEdges, withDeclared } from './declared';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { withoutNames } from './lending';
@@ -540,8 +541,9 @@ export function applyCommand(state: WorkspaceState, command: Command, { lastFit,
   const given: Ctx = { ...ctx, before: ctx.before ?? { layout: state.layout, rowMinimum, moved } };
   const next = editWorkspace(state, command, given);
   // These two build the arrangement from the declaration, also when it is the one in use.
-  if (command.type !== 'preset' && command.type !== 'reset') return next;
-  return keepSameState(state, next, ctx.viewport || lastFit === undefined ? undefined : editWorkspace(state, command, { ...given, lastFit }));
+  const kept = command.type !== 'preset' && command.type !== 'reset' ? next
+    : keepSameState(state, next, ctx.viewport || lastFit === undefined ? undefined : editWorkspace(state, command, { ...given, lastFit }));
+  return withDeclared(state, kept, command, ctx.spec);
 }
 
 function editWorkspace(state: WorkspaceState, command: Command, ctx: Ctx): WorkspaceState {
@@ -669,10 +671,7 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx): Works
     }
     case 'reset': {
       const { panels, memory: _memory, sharedRows: _sharedRows, otherMode: _otherMode, wholeLayout: _wholeLayout, ...base } = state;
-      const rememberedEdges = Object.entries(panels ?? {}).flatMap(([panelId, intent]) =>
-        intent.edge ? [[panelId, { place: { at: 'free' as const }, edge: intent.edge }] as const] : []);
-      return arrangePreset(rememberedEdges.length ? { ...base, panels: Object.fromEntries(rememberedEdges) } : base,
-        state.preset, state.layout.mode, ctx);
+      return arrangePreset({ ...base, ...rememberedEdges(panels) }, state.preset, state.layout.mode, ctx);
     }
     case 'peek': case 'dismiss': case 'dockEdge': {
       if (primary || !ctx.spec.panelIds.includes(command.panelId)) return state;

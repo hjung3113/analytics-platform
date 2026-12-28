@@ -396,7 +396,8 @@ describe.each([['without steps', false], ['with steps', true]] as const)('FIX6-A
     // Reopen scope A from storage in a wide window (fitBaseline 860): reset must be kept, not stale 200px.
     const scopes = new Map<string, string>(JSON.parse(map.get(`${keys.current}:scopes`)!));
     const storedAfter = JSON.parse(scopes.get('A')!);
-    expect(storedAfter.layout.rows[0].px).toBeUndefined();
+    if (steps) expect(storedAfter.layout).toEqual({ mode: 'stack' });
+    else expect(storedAfter.layout.rows[0].px).toBeUndefined();
     const reopened = openScope({ spec, viewport: { visible: 600, fitBaseline: 860, oneRow: 300 } }, storedAfter);
     // Single automatic row stays without px in storage (never reverts to 200px).
     expect(rowsIn(reopened.state.layout).map(({ px }) => px)).toEqual([undefined]);

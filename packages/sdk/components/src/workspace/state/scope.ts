@@ -2,7 +2,8 @@ import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
 import { initializedWorkspace, normalizeWorkspace, readWorkspace, restoreWorkspace } from './read';
 import { awaitsViewport, limitOpenedRows, resolveRowLimits } from './rows';
-import { sameStored } from './sameState';
+import { keepSameState, sameStored } from './sameState';
+import { serializePreference } from './storage';
 import type { Command, Ctx, RowPlacement, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
@@ -27,19 +28,25 @@ export function settleWaitingRows({ state, opened }: Opened, ctx: Ctx & { viewpo
 
 /**
  * The state after the menu declared other panels, heights or a new default layout. An arrangement nobody touched opens anew from the new
- * default. `seen` is the layout the person was reading, drawn with the minimums `rowMinimum`. `stores` says whether that left something else to store, which a limit is not.
+ * default, and one that stands as declared since «기본 배치» opens anew at every step. `seen` is the layout the person was reading, drawn with the minimums `rowMinimum`. `stores` says whether that left something else to store, which a limit is not.
  */
-export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen, rowMinimum, rowPlacement }: { followsDefault: boolean; seen: Layout; rowMinimum: WorkspaceSpec['rowMinimum']; rowPlacement?: RowPlacement }, ctx: Ctx): Opened & { stores: boolean } {
+export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, stepChanged = false, seen, rowMinimum, rowPlacement }: { followsDefault: boolean; stepChanged?: boolean; seen: Layout; rowMinimum: WorkspaceSpec['rowMinimum']; rowPlacement?: RowPlacement }, ctx: Ctx): Opened & { stores: boolean } {
+  const record: unknown = stepChanged && state.declared ? JSON.parse(serializePreference(state)) : undefined;
   const read = (viewport: Ctx['viewport']) => followsDefault ? readWorkspace(null, ctx.spec, { ...ctx, viewport })
-    : normalizeWorkspace(state, { ...ctx, viewport, before: { layout: seen, rowMinimum, rowPlacement } }, 'live', seen);
+    : record ? keepSameState(state, openScope({ ...ctx, viewport }, record).state) : normalizeWorkspace(state, { ...ctx, viewport, before: { layout: seen, rowMinimum, rowPlacement } }, 'live', seen);
   const next = read(ctx.viewport);
   // A declaration arriving with the first measurement owes only its own changes.
   const owed = ctx.viewport && state.layout.mode === 'stack' && state.layout.rows.some(({ px }) => px === undefined) ? read(null) : next;
   return { state: next, opened: followsDefault ? { ...opened, state: next } : opened, stores: !sameStored(state, owed) };
 }
 
-export const applyWorkspaceCommands = (state: WorkspaceState, commands: readonly Command[], ctx: Ctx): WorkspaceState =>
-  commands.reduce((current, command) => applyCommand(current, command, ctx), state);
+/** `untouched`: nobody arranged anything here, now or before. Every step stands as declared then, so a reset that finds the declared rows changes nothing. */
+export function applyWorkspaceCommands(state: WorkspaceState, commands: readonly Command[], ctx: Ctx, untouched = false): WorkspaceState {
+  const next = commands.reduce((current, command) => applyCommand(current, command, ctx), state);
+  if (!untouched || !next.declared) return next;
+  const { declared: _declared, ...arranged } = next;
+  return sameStored(state, arranged) ? keepSameState(state, arranged) : next;
+}
 
 // A local command creates the first token for an opening. Declaration changes
 // that alter its preference renew the token. A save and departure share it.

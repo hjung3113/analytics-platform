@@ -39,6 +39,8 @@ export type WorkspaceState = {
   otherMode?: OtherMode;
   /** Every place of a workspace with steps, kept while the screen holds other panels (`wholeLayout.ts`). It has the mode of `layout`. */
   wholeLayout?: Layout;
+  /** «기본 배치» arranged every step and nobody changed a panel since (`declared.ts`). Only in memory: the record says it by a layout without rows. */
+  declared?: true;
 };
 
 /**
