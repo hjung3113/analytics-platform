@@ -80,6 +80,7 @@ it('keeps a menu pick that waits while the host hides the shell and shows it aga
   await hideAndShow(rerender);
   await arrive();
   await waitFor(() => { expect(shell.names()).toEqual(['메뉴 a', '*메뉴 b']); });
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 it('keeps «탭 배치» that waits while the host hides the shell and shows it again', async () => {
   const { rerender } = await shell.start('/mars/a?v=1');
@@ -87,6 +88,7 @@ it('keeps «탭 배치» that waits while the host hides the shell and shows it 
   await hideAndShow(rerender);
   await arrive();
   expect(await screen.findByRole('textbox', { name: '배치 이름' })).toBeTruthy();
+  expect(shell.names().length).toBeLessThan(2);
 });
 it('keeps the only tab’s screen as a tab when the host hid the shell on the board and showed it again', async () => {
   const { rerender } = await shell.start('/mars/a?v=1&part=x');
