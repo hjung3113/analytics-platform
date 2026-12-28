@@ -1,6 +1,6 @@
 import { itemAt } from '../../itemAt';
 import { pieceGapTrim, timelineRowInset } from '../chartMarks';
-import type { TimelineLayout } from './timelineLayout';
+import { MOST_COLORS, type TimelineLayout } from './timelineLayout';
 import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
 
 /** Rows go down to this height, and an overlapped bar gets a line of its own while the line is at least this high. */
@@ -131,7 +131,7 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
       const start = starts[i] ?? 0; if (start > viewTo) break;
       const end = ends[i] ?? 0; if (end < viewFrom) continue;
       const chunk = chunks[i] ?? 0; if (chunk !== chunkOfColor) { color = colors[chunk]; chunkOfColor = chunk; }
-      const value = Math.min(254, color ? color[numbers[i] ?? 0] ?? 0 : 0) + 1;
+      const value = Math.min(MOST_COLORS - 1, color ? color[numbers[i] ?? 0] ?? 0 : 0) + 1;
       const at = Math.round((start - viewFrom) * scale), length = Math.round((end - viewFrom) * scale) - at, from = at < edge ? at : edge;
       const to = Math.min(width, from + (length <= least ? least : Math.max(least, length - pieceGapTrim(length / dpr) * dpr))), left = Math.max(0, from);
       let line = whole;
@@ -174,14 +174,15 @@ export type BarPlace = { chunk: TimelineChunk; bar: number; row: number };
 export function barAt(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, x: number, y: number): BarPlace | null {
   const row = Math.floor((y + frame.scroll) / frame.rowHeight); if (row < 0 || row >= layout.rows.length || x < 0 || x > frame.width) return null;
   const bars = rowBars(layout, row), colors = colorsOf(layout, paint), px = Math.floor(x * frame.dpr), py = y * frame.dpr;
-  const perPx = (frame.view[1] - frame.view[0]) / frame.width, time = frame.view[0] + x * perPx, reach = 3 * perPx;
+  const [viewFrom, viewTo] = frame.view, perPx = (viewTo - viewFrom) / frame.width, time = viewFrom + x * perPx, reach = 3 * perPx;
   let found: BarPlace | null = null; let top = -1;
   for (let i = firstAt(bars, time - reach); i < bars.count; i++) {
-    const start = itemAt(bars.start, i); if (start > time + reach) break;
-    const { from, to } = barSpan(frame, start, itemAt(bars.end, i)); if (px < from || px >= to) continue;
+    const start = itemAt(bars.start, i), end = itemAt(bars.end, i); if (start > time + reach || start > viewTo) break;
+    // The picture leaves out a bar beside the view, which its least width would bring in.
+    const { from, to } = barSpan(frame, start, end); if (end < viewFrom || px < from || px >= to) continue;
     const count = itemAt(bars.lines, i);
     if (isSplit(frame.rowHeight, count)) { const box = lineBox(frame, row, itemAt(bars.line, i), count); if (py < box.top || py >= box.top + box.height) continue; }
-    const chunk = itemAt(bars.chunk, i), bar = itemAt(bars.bar, i), color = colors[chunk] ? itemAt(colors[chunk], bar) : 0;
+    const chunk = itemAt(bars.chunk, i), bar = itemAt(bars.bar, i), color = colors[chunk] ? Math.min(MOST_COLORS - 1, itemAt(colors[chunk], bar)) : 0;
     if (color >= top) { top = color; found = { chunk: itemAt(layout.chunks, chunk).chunk, bar, row }; }
   }
   return found;

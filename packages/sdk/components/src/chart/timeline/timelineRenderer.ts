@@ -22,8 +22,10 @@ const LEAST_MARK = 6;
 /** Along x, as the lines of `surface-hatched` stand 8 px apart across themselves. */
 const HATCH = 8 * Math.SQRT2;
 const FAILED_DASH = [4, 3];
-/** The dots of a time that is loading: this far apart in a line, every other line moved by half. */
-const DOTS = { pitch: 8, size: 1.5 };
+/** Where the name of a time without bars stands in the plot. */
+const WORDS = { top: 6, height: 20 };
+/** The dots of a time that is loading: `pitch` apart in a line, `step` from line to line, each line moved by its shift. Together the shifts put a dot in every px of the width, so the narrowest time has some. */
+const DOTS = { pitch: 8, step: 4, size: 1.5, shifts: [0, 4, 2, 6] };
 /** How long the sharp strip is worked on at a time after the view came to rest. */
 const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';
@@ -134,8 +136,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       for (let at = 0; at < width + height; at += HATCH) { ctx.moveTo(at, 0); ctx.lineTo(at - height, height); }
       ctx.stroke(); return sheet;
     }
-    const { pitch, size } = DOTS;
-    for (let line = 0; line * pitch / 2 < height; line++) for (let x = line % 2 * pitch / 2; x < width; x += pitch) ctx.rect(x, line * pitch / 2, size, size);
+    const { pitch, step, size, shifts } = DOTS;
+    for (let line = 0; line * step < height; line++) for (let x = itemAt(shifts, line % shifts.length); x < width; x += pitch) ctx.rect(x, line * step, size, size);
     // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
     ctx.fillStyle = host.color('text-muted'); ctx.fill(); return sheet;
   }
@@ -150,14 +152,27 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** Times without bars. The three differ without their colours and at any width: dots while loading, a dashed frame when it could not be read, slanted lines where there is no data. */
   function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number }[] = [], under: { left: number; right: number }[] = [];
+    // A name goes with the picture: what is drawn over a time leaves its name the wider side.
+    const coverWords = (left: number, right: number) => {
+      for (const word of words) {
+        if (left >= word.to || right <= word.from) continue;
+        if (left - word.from >= word.to - right) word.to = Math.max(word.from, left); else word.from = Math.min(word.to, right);
+      }
+    };
     for (const { kind, from, to, rowIds } of state.emptyTimes) {
       const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)), width = right - left; if (width <= 0) continue;
       under.push({ left, right });
       if (rowIds) {
-        const high = rowHeight();
-        for (const id of rowIds) { const row = rowNumber(id); if (row === undefined) continue; const y = row * high - frame.scroll; if (y + high > 0 && y < height) fillWith('lines', ctx, frame, left, y, width, high); }
+        const high = rowHeight(); let overWords = false;
+        for (const id of rowIds) {
+          const row = rowNumber(id); if (row === undefined) continue;
+          const y = row * high - frame.scroll; if (y + high <= 0 || y >= height) continue;
+          fillWith('lines', ctx, frame, left, y, width, high); overWords ||= y < WORDS.top + WORDS.height;
+        }
+        if (overWords) coverWords(left, right);
         continue;
       }
+      coverWords(left, right);
       if (kind === 'failed') {
         ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(left, 0, width, height);
         // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
@@ -171,7 +186,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       for (const { text, from, to } of words) {
         const wide = ctx.measureText(text).width; if (wide + 16 > to - from) continue;
         const at = (from + to - wide) / 2;
-        ctx.fillStyle = host.color('surface-card'); ctx.fillRect(at - 6, 6, wide + 12, 20);
+        ctx.fillStyle = host.color('surface-card'); ctx.fillRect(at - 6, WORDS.top, wide + 12, WORDS.height);
         // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
         ctx.fillStyle = host.color('text-secondary'); ctx.fillText(text, at, 10);
       }
@@ -370,7 +385,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         if (next.layout.rows !== last.layout.rows) scrollTo(sameTop(last.layout.rows) ?? 0, topPart);
         host.schedule();
       }
-      if (next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1]) host.setView([...host.view()]);
+      if (next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1] || next.leastSpan !== last.leastSpan) host.setView([...host.view()]);
       if (next.emptyTimes !== last.emptyTimes || next.nameOf !== last.nameOf) host.schedule();
       if (next.height !== last.height) host.resize();
     }
@@ -381,15 +396,21 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // It follows its bar and its row, whose name can be another, and may be gone.
     sayFocus();
   }
+  /** The key whose repeats move the view. */
+  let heldKey: string | null = null;
+  const hold = (key: string) => { heldKey = key; host.startMoving('key'); };
   return {
     update, view: host.view,
     zoom: (factor: number) => { move('person', () => { host.zoom(factor); }); }, showAll: () => { move('person', host.showAll); },
     showRange: (range: AxisRange) => { move('person', () => { host.setView([range[0], range[1]]); }); },
     setRowHeight: (next: number | 'all') => { move('person', () => { setRowHeight(next, 0); }); },
     /** By a key: until `letGo` its repeats are one move. */
-    zoomByKey: (factor: number) => { host.startMoving('key'); host.zoom(factor); },
-    resizeRowsByKey: (steps: number) => { host.startMoving('key'); resizeRows(rowHeight() * ROW_STEP ** steps, plotHeight(state.height) / 2); },
-    letGo: () => { host.stopMoving('key'); },
+    zoomByKey: (factor: number, key: string) => { hold(key); host.zoom(factor); },
+    resizeRowsByKey: (steps: number, key: string) => { hold(key); resizeRows(rowHeight() * ROW_STEP ** steps, plotHeight(state.height) / 2); },
+    /** This key, or without one whatever is held. */
+    letGo: (key = heldKey) => { if (key === heldKey) { heldKey = null; host.stopMoving('key'); } },
+    /** Notes the place while the page still has it: a scroll or a key just before may never get its frame. */
+    leave: () => { view.keep(read()); },
     /** The keyboard's place after a key, brought into sight. */
     moveFocus(key: FocusKey) {
       focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), host.view());

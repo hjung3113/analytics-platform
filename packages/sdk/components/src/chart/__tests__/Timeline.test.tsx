@@ -145,6 +145,25 @@ describe('the view', () => {
   });
 });
 
+it('takes a held key as one move, whatever other key is let go meanwhile', () => {
+  const view = new TimelineViewStore(), moves: string[] = []; shown({ view }); view.onMove(({ phase }) => { moves.push(phase); });
+  fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); fireEvent.keyDown(region(), { key: 'a', code: 'KeyA' }); fireEvent.keyUp(region(), { key: 'a', code: 'KeyA' });
+  fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); expect(moves).toEqual(['start']);
+  fireEvent.keyUp(region(), { key: '-', code: 'Minus' }); expect(moves).toEqual(['start', 'end']);
+  fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); fireEvent.blur(region()); expect(moves).toEqual(['start', 'end', 'start', 'end']);
+});
+
+it('widens the view when the screen asks for a longer shortest time', () => {
+  const view = new TimelineViewStore({ time: [100 * S, 110 * S] }), { rerender } = shown({ view, leastSpan: 1 });
+  rerender(tree({ view, leastSpan: 50 * S })); flush(); expect(view.get().time).toEqual([80 * S, 130 * S]);
+});
+
+it('gives a colour past the 255th one name and one colour everywhere', () => {
+  const palette = Array.from({ length: 256 }, (_, i) => ({ colorToken: i === 255 ? 'chart-series-1' as const : 'chart-remainder' as const, label: `c${i}` }));
+  shown({ paint: { palette, colorOf: new Map([['k', Uint8Array.of(255, 0, 0)]]) } }); click(20);
+  expect(summary()).toContain('c254'); expect(within(region()).queryByText('c255')).toBeNull();
+});
+
 describe('gestures the screen gives', () => {
   const axis = () => { const found = region().querySelector('canvas[aria-hidden]'); if (!(found instanceof HTMLCanvasElement)) throw new Error('no axis'); return found; };
   const pull = (on: HTMLElement, from: { clientX: number; clientY: number }, byX: number, byY: number) => {
@@ -156,6 +175,11 @@ describe('gestures the screen gives', () => {
     pull(axis(), { clientX: GUTTER + 100, clientY: 5 }, 50, 0); expect(view.get().time?.[1]).toBeLessThan(424 * S); expect(view.get().rowHeight).toBe(24);
     const { time } = view.get(); pull(canvas(), { clientX: 20, clientY: 12 }, 0, 40); expect(view.get().rowHeight).toBeCloseTo(24 * Math.exp(0.4)); expect(view.get().time).toEqual(time);
     expect(onRangeChange).not.toHaveBeenCalled(); drag(100, 300); expect(onRangeChange).toHaveBeenCalled();
+  });
+  it('zooms by the wheel over the names as over the bars, unless the screen gives it back', () => {
+    const view = new TimelineViewStore(), { rerender } = shown({ view }), turn = () => fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: -80, clientX: 20, clientY: 12 });
+    expect(turn()).toBe(false); flush(); const { time } = view.get(); expect(time?.[1]).toBeLessThan(424 * S);
+    rerender(tree({ view, gestureOf: () => null })); expect(turn()).toBe(true); flush(); expect(view.get().time).toEqual(time);
   });
   it('leaves the axis and the names alone without them, and an event the screen gives back to the page', () => {
     const view = new TimelineViewStore(), onRangeChange = vi.fn(), { rerender } = shown({ view, onRangeChange }), before = view.get();
@@ -212,6 +236,24 @@ describe('what stays', () => {
     rerender(tree({ rows: { rows: [r2, r1, { ...r0, label: 'Renamed' }], placements: placed(2, 2, 0, 1) } })); flush(); expect(status()).toContain('Renamed · ');
     rerender(tree({ rows: { rows: [r2, r1, r0], placements: placed(2, TIMELINE_NO_ROW, TIMELINE_NO_ROW, 1) } })); flush(); expect(status()).toBe('');
   });
+  it('the row at the top, when the timeline goes away before the frame that would show it', () => {
+    const many: TimelineRows = { rows: Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, label: `Row ${i}` })), placements: new Map([['k', { row: Uint32Array.of(0, 1, 2) }]]) };
+    const view = new TimelineViewStore(), { unmount } = shown({ view, rows: many });
+    fireEvent.wheel(canvas(), { ctrlKey: true, shiftKey: true, deltaY: -100, clientX: GUTTER + 100, clientY: 200 });
+    const box = region().querySelector('.overflow-y-auto'), top = Math.floor((box?.scrollTop ?? 0) / (24 * 1.15)); expect(top).toBeGreaterThan(0);
+    unmount(); expect(view.get().topRowId).toBe(`n${top}`);
+    const again = shown({ view, rows: many }), scrolled = region().querySelector('.overflow-y-auto'); if (scrolled) scrolled.scrollTop = 20 * 24 * 1.15 + 1;
+    again.unmount(); expect(view.get().topRowId).toBe('n20');
+  });
+  it('the settled view, when another one was set and never drawn', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), frame: unknown[] = [], settled: unknown[] = []; view.subscribe(({ time }) => { frame.push(time); }, { when: 'frame' }); view.subscribe(({ time }) => { settled.push(time); }, { when: 'settled' });
+      const { unmount } = shown({ view }); vi.advanceTimersByTime(100); view.set({ time: [100 * S, 200 * S] }); unmount(); vi.advanceTimersByTime(500);
+      expect(settled).toEqual(frame); expect(settled).toHaveLength(1);
+      shown({ view }); vi.advanceTimersByTime(500); expect(settled.at(-1)).toEqual([100 * S, 200 * S]);
+    } finally { vi.useRealTimers(); }
+  });
   it('the focus, on the timeline, when the button that clears the range goes with it', () => {
     shown(); drag(100, 300); const clear = screen.getByRole('button', { name: '구간 지우기' }); clear.focus(); fireEvent.click(clear);
     expect(document.activeElement).toBe(region());
@@ -246,6 +288,18 @@ describe('time without bars', () => {
     expect({ dots: sheets.some(ops => has(ops, 'rect', 100)), lines: sheets.some(ops => has(ops, 'moveTo', 10)), frame: has(drawn, 'setLineDash', 0) }).toEqual(look);
     const names = ['불러오는 중', '읽지 못함', '데이터 없음'];
     expect(names.filter(each => within(region()).queryAllByText(each).length > 0)).toEqual([name]);
+  });
+  it('writes its name only where nothing is drawn over it', () => {
+    const texts = (gaps: TimelineData['gaps']) => { logs.clear(); shown({ data: { ...data, chunks: [part], ...(gaps && { gaps }) }, rows: placed }); const found = itemAt([...logs.entries()].filter(([on]) => on === canvas()), 0)[1].filter(op => op[0] === 'fillText' && op[1] === '불러오는 중').map(op => Number(op[2])); cleanup(); return found; };
+    // The time that loads is 100 to 424 and its middle 262.
+    const [free] = texts([]); expect(free).toBeGreaterThan(GUTTER + 200);
+    const [beside] = texts([{ from: 240 * S, to: 290 * S }]); expect(beside).toBeDefined(); expect(Math.abs((beside ?? 0) - (free ?? 0))).toBeGreaterThan(50);
+    expect(texts([{ from: 105 * S, to: 420 * S }])).toEqual([]);
+  });
+  it('shows a dot in every place it can be, however narrow', () => {
+    shown({ data: { ...data, chunks: [part] }, rows: both }); const dots = [...logs.entries()].filter(([on]) => !on.isConnected).flatMap(([, ops]) => ops.filter(op => op[0] === 'rect'));
+    const empty = Array.from({ length: 200 }, (_, x) => x).filter(x => !dots.some(([, left, , width]) => Number(left) < x + 1 && Number(left) + Number(width) > x));
+    expect(dots.length).toBeGreaterThan(100); expect(empty).toEqual([]);
   });
   it('is in the table with the bars, by start', () => {
     shown({ data: { ...partial, gaps: [{ from: 92 * S, to: 98 * S, rowIds: ['r1', 'r2'] }] }, rows: placed });

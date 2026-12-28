@@ -78,6 +78,11 @@ describe('the edge of what can be shown', () => {
     expect(idAt(late, 99.5, 12, at)).toBe('last');
     const box = barBox(late.layout, at, { chunk: late.layout.chunks[0]!.chunk, bar: 0, row: 0 })!; expect(box.x + box.width).toBeCloseTo(100);
   });
+  it('finds no bar beside the view that the picture leaves out', () => {
+    const all = timeline(['before', -0.4, -0.2], ['after', 100.1, 100.2]);
+    expect(picture(all)[0]?.text.replaceAll('.', '')).toBe('');
+    expect(idAt(all, 99.5, 12)).toBeFalsy(); expect(idAt(all, 0.1, 12)).toBeFalsy();
+  });
   it('draws a bar whose colour number is past the palette', () => {
     expect(picture(timeline(['last', 10, 20, 255]))[0]?.text.replaceAll('.', '')).toBe('254'.repeat(9));
   });

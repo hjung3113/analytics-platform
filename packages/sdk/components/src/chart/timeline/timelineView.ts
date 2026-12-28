@@ -85,7 +85,7 @@ export class TimelineViewStore implements TimelineView {
     this.#reported = state;
     for (const listener of [...this.#listeners.frame]) listener(state);
     if (this.#timer !== null) clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => { this.#timer = null; for (const listener of [...this.#listeners.settled]) listener(this.#state); }, SETTLED_MS);
+    this.#timer = setTimeout(() => { this.#timer = null; for (const listener of [...this.#listeners.settled]) listener(state); }, SETTLED_MS);
   }
 }
 

@@ -132,8 +132,10 @@ export function placesOf(layout: TimelineLayout, id: string): BarPlaces | undefi
   return places;
 }
 
+/** What a byte of the picture can tell apart beside «empty». A higher number is taken for the last one, in the picture as in every text. */
+export const MOST_COLORS = 255;
 /** The palette number of a bar: 0 while its chunk has no colours. */
 export function colorAt(paint: TimelinePaint, chunk: TimelineChunk, bar: number): number {
   const colors = paint.colorOf.get(chunk.key);
-  return colors ? itemAt(colors, bar) : 0;
+  return colors ? Math.min(MOST_COLORS - 1, itemAt(colors, bar)) : 0;
 }

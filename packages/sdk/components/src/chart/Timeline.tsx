@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { RotateCcw, Rows4, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Assessment } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -23,7 +23,7 @@ import { CHART_MESSAGES } from './messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
 import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
-import { barsIn, colorAt, layoutTimeline, placesOf, rowsOf, type TimelineBar } from './timeline/timelineLayout';
+import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placesOf, rowsOf, type TimelineBar } from './timeline/timelineLayout';
 import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
 import { exactTime } from './timeline/timelineTicks';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
@@ -52,6 +52,7 @@ export type TimelineProps = {
   /**
    * What a turn of the wheel or a press does, asked once when it begins, with the part of the timeline it is on: `null` leaves it to the page, `undefined`
    * to the timeline. Its own rule: a drag picks a range and with Shift moves the view, Ctrl+wheel zooms the time, Ctrl+Shift+wheel the rows, Shift+wheel moves the time.
+   * Over the names the wheel does the same, so that Ctrl+wheel never zooms the page; a drag there or on the axis does nothing.
    */
   gestureOf?: ScreenGestureOf;
   /** Marks over the bars. Memoize the array. */
@@ -73,7 +74,7 @@ const startOf = (line: TimelineBar | EmptyTime) => 'kind' in line ? line.from : 
 const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
   gap: <span aria-hidden className="surface-hatched size-3" />,
   failed: <span aria-hidden className="size-3 border border-dashed border-text-muted bg-surface-sunken" />,
-  loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken text-text-muted">{[[1, 1], [9, 1], [5, 5], [1, 9], [9, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="1.5" height="1.5" fill="currentColor" />)}</svg>,
+  loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken text-text-muted">{[[1, 1], [9, 1], [5, 5], [3, 9], [11, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="1.5" height="1.5" fill="currentColor" />)}</svg>,
 };
 /** The shortest range the keyboard makes. */
 const LEAST_RANGE_MS = 1_000;
@@ -146,6 +147,8 @@ export function Timeline(props: TimelineProps) {
       markUnavailable();
     }
   });
+  // Before the page takes the box away, and with it the place it is scrolled to.
+  useLayoutEffect(() => () => { engine.current?.leave(); }, [view]);
   // Another view starts another renderer: the clean-up runs before the effect above.
   useEffect(() => () => { engine.current?.destroy(); engine.current = null; }, [view]);
 
@@ -158,7 +161,7 @@ export function Timeline(props: TimelineProps) {
   }
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const at = engine.current; if (event.target !== event.currentTarget || !at) return;
-    const { key } = event;
+    const { key, code } = event;
     if (key === 'Escape') {
       // One thing at a time, and never the finished range. With nothing to end the key is left to the panel around it.
       if (at.dragging()) at.dropDrag();
@@ -169,14 +172,14 @@ export function Timeline(props: TimelineProps) {
     }
     if (event.ctrlKey || event.metaKey) return;
     if (event.altKey) {
-      if (key === 'ArrowUp' || key === 'ArrowDown') { event.preventDefault(); at.resizeRowsByKey(key === 'ArrowUp' ? 1 : -1); }
+      if (key === 'ArrowUp' || key === 'ArrowDown') { event.preventDefault(); at.resizeRowsByKey(key === 'ArrowUp' ? 1 : -1, code); }
       return;
     }
     if (brush.keyDown(event, at.view())) return;
     if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
     else if (key === 'Enter') { const place = at.focus(); if (place) { event.preventDefault(); select(place.chunk.barId(place.bar)); } }
-    else if (key === '+' || key === '=') { event.preventDefault(); at.zoomByKey(0.8); }
-    else if (key === '-') { event.preventDefault(); at.zoomByKey(1.25); }
+    else if (key === '+' || key === '=') { event.preventDefault(); at.zoomByKey(0.8, code); }
+    else if (key === '-') { event.preventDefault(); at.zoomByKey(1.25, code); }
   }
   /** The menu key sends the same event as a right click, to the element that has the focus. */
   function onContextMenu(event: React.MouseEvent<HTMLElement>) {
@@ -204,7 +207,7 @@ export function Timeline(props: TimelineProps) {
   });
   const chosenText = chosen && describe(chosen, chosen.rows), { range } = brush;
 
-  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={() => { engine.current?.letGo(); }} onBlur={() => { engine.current?.letGo(); }} onContextMenu={onContextMenu}
+  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { engine.current?.letGo(event.code); }} onBlur={() => { engine.current?.letGo(); }} onContextMenu={onContextMenu}
     className="relative min-w-0 rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel">
     <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
       subtitle={props.description && <p className="text-xs text-text-muted">{props.description}</p>} actions={<>
@@ -216,7 +219,7 @@ export function Timeline(props: TimelineProps) {
         <ChartTableToggle compact shown={table} toggle={() => { setTable(shown => !shown); }} />
       </>} />
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
-      {paint.palette.map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
+      {paint.palette.slice(0, MOST_COLORS).map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
       {(['gap', 'failed', 'loading'] as const).filter(kind => empty.some(time => time.kind === kind)).map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{emptyNames[kind]}</span>)}
     </div>
     <p id={helpId} className="sr-only">{m('timelineHelp')}</p>
