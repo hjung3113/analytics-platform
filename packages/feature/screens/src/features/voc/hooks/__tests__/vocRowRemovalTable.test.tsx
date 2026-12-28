@@ -1,5 +1,5 @@
 // One VOC, or two, leave the lists: every state a list can be in, for every list kind, with real hooks and only the transport controlled.
-import { type QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider, notifyManager, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,12 @@ const respond = ({ status, ids = [], next }: Answer) =>
     { status, headers: { 'content-type': 'application/json' } },
   );
 
+/** Inside `act`: until no list read runs, or `until` holds, and what the cache announced up to then is delivered to the hooks. */
+const settle = async (until = () => false) => {
+  await vi.waitFor(() => { if (!until()) expect(client.isFetching({ queryKey: ['vocs'] })).toBe(0); }, { interval: 1 });
+  await new Promise<void>((done) => notifyManager.schedule(done));
+};
+
 beforeEach(() => {
   client = createFeatureQueryClient();
   client.setDefaultOptions({ queries: { retryDelay: 1 } });
@@ -47,7 +53,8 @@ beforeEach(() => {
       reads.push({
         cursor: url.searchParams.get('cursor'),
         signal: init?.signal,
-        answer: (value) => act(async () => { resolve(respond(value)); await new Promise((r) => setTimeout(r, 10)); }),
+        // A refused read ends, or asks again.
+        answer: (value) => act(async () => { const asked = reads.length; resolve(respond(value)); await settle(() => reads.length > asked); }),
       });
     });
   }));
@@ -141,7 +148,7 @@ describe.each(['inbox', 'my', 'triage'] as const)('a VOC leaves the %s list', (k
     await reread(kind);
     await read(1);
     await remove(A);
-    await act(async () => { list.unmount(); await new Promise((r) => setTimeout(r, 10)); });
+    await act(async () => { list.unmount(); await settle(); });
     const again = mountList(kind);
     expect(again.ids() ?? []).not.toContain(A);
     await (await read(2)).answer({ status: 200, ids: [B, C] });
