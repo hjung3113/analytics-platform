@@ -11,7 +11,10 @@ import { TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
  */
 const OPEN_EVENT = 'tooltip.open';
 const SHOWN = 'shown';
-if (typeof window !== 'undefined') {
+let openEventGuardInstalled = false;
+function installOpenEventGuard() {
+  if (openEventGuardInstalled || typeof window === 'undefined') return;
+  openEventGuardInstalled = true;
   window.addEventListener(OPEN_EVENT, event => { if ((event as CustomEvent).detail !== SHOWN) event.stopPropagation(); }, true);
 }
 
@@ -21,6 +24,7 @@ const ScopedTooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay
 const NoticeOwed = React.createContext<{ current: boolean }>({ current: false });
 export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange, ...props }) => {
   const owed = React.useRef(false);
+  React.useLayoutEffect(installOpenEventGuard, []);
   return (
     <NoticeOwed.Provider value={owed}>
       <ScopedTooltip {...props} onOpenChange={open => { owed.current = open; onOpenChange?.(open); }} />
@@ -30,7 +34,7 @@ export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange,
 export const TooltipTrigger = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
->(({ onBlur, onPointerLeave, ...props }, ref) => {
+>(({ onBlur, onFocus, onPointerLeave, onPointerMove, ...props }, ref) => {
   const flushDroppedClose = useTooltipDroppedClose();
   const owed = React.useContext(NoticeOwed);
   const withFlush = <E extends React.SyntheticEvent>(handler?: (event: E) => void) =>
@@ -44,6 +48,8 @@ export const TooltipTrigger = React.forwardRef<
     <TooltipPrimitive.Trigger
       ref={ref}
       {...props}
+      onFocus={event => { installOpenEventGuard(); onFocus?.(event); }}
+      onPointerMove={event => { installOpenEventGuard(); onPointerMove?.(event); }}
       onBlur={withFlush(onBlur)}
       onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
     />
