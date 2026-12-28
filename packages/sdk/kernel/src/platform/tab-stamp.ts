@@ -86,8 +86,11 @@ function readScreen({ carried, home, ...stored }: PaneScreen, keepHome: boolean)
   return screen;
 }
 
-/** A stored screen, preserving a home only for live side screens. */
-export const readPaneScreen = (value: unknown, keepHome = false): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value, keepHome) : undefined);
+/** A stored screen without a live tab's record address. */
+export const readPaneScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value, false) : undefined);
+
+/** A side screen from the window's own live tab list. */
+export const readLiveSideScreen = (value: unknown): PaneScreen | undefined => (isSideScreen(value) ? readScreen(value, true) : undefined);
 
 const periodOf = (query: string) => { const read = new URLSearchParams(query); return JSON.stringify([read.get('from'), read.get('to')]); };
 /** `next` as a write to `shown`: a carried period stays one until a write changes the period. */

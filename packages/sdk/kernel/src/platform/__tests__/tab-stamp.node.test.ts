@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isRecord } from '@ap/contracts';
 import { enterPane } from '../../links/detail-expansion';
+import { readPaneScreen } from '../../host';
 import type { PaneScreen } from '../PaneProviders';
 import { applySideEdit, besideOf, normalizeSides, readTabStamp, sameSide, sidesChange, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
 
@@ -176,4 +177,10 @@ describe('an optional home in a history entry', () => {
 it('reuses a pane whose home fields were supplied in another order', () => {
   const shown = [{ id: 'order-pane', screen: { ...first, home: { tab: 'order-source', side: null } } }];
   expect(sameSide(shown, [{ id: 'order-pane', screen: { ...first, home: { side: null, tab: 'order-source' } } }])).toBe(true);
+});
+
+it('reads stored screens with the public unary callback and drops every home', () => {
+  const home = { tab: 'callback-source', side: null };
+  const screens = [{ ...first, home }, { ...second, home }];
+  expect(screens.map(readPaneScreen)).toEqual([first, second]);
 });

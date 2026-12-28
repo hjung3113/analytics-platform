@@ -248,7 +248,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             if (!isCurrent() || kept?.mount !== mount) return;
             const holder = heldBy(at);
             const stays = !(holder?.inEntry && holder.draws && holder.matches)
-              && (!at.drawnAt || tabs.panes === undefined || keptBy(at));
+              && (!at.drawnAt || tabs.panes === undefined || (holder !== null && (holder.matches || holder.target === null)));
             works = works.flatMap(work => (work !== kept ? [work] : stays ? [{ ...work, drawn: false }] : []));
             sync();
           },
@@ -317,7 +317,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             const result = arriving(at);
             return draftRetention(at, result, !result.ended);
           });
-          recents.keepSides(at => {
+          recents.drop(at => {
             const { removed, absent } = arriving(at);
             return removed || absent;
           });
@@ -349,7 +349,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             const closing = heldBy(at, shown, tab) ?? heldBy(at, null, tab);
             return closing !== null && (!holder?.open || sameRecord(holder, closing));
           };
-          recents.close(closes);
+          recents.drop(closes);
           for (const [id, item] of displayMap) {
             if (closes(item)) displayMap.delete(id);
           }
@@ -370,7 +370,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
               const holder = result.holder;
               return draftRetention(at, result, holder !== null && (holder.matches || holder.target === null));
             });
-            recents.close(at => heldBy(at) === null);
+            recents.drop(at => heldBy(at) === null);
           }
           for (const [id, item] of displayMap) {
             if (!keptBy(item)) displayMap.delete(id);

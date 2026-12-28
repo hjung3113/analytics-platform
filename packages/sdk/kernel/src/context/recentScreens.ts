@@ -77,8 +77,7 @@ export function createRecentPlaces() {
       if (!held) { held = createRecentScreens(); places.set(place, held); }
       return held;
     },
-    keepSides: drop,
-    close: drop,
+    drop,
   };
 }
 

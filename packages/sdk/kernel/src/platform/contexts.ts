@@ -210,6 +210,7 @@ export type ScreenSource = ScreenAddress & {
   mintCarry?: (href: string, carried: CarriedSelection, scopeId: string | null) => CarryProof;
   draftStore?: DraftStore;
   adoptDraft?: ReturnType<DraftStore['get']>;
+  draftVisitKey?: symbol;
   /** Where the owner of the place keeps what was seen in it; absent (a board pane), nothing is kept. */
   recentStore?: RecentScreensStore;
   availability?: ScreenState['analysisSelectionAvailability'];

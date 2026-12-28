@@ -1,6 +1,6 @@
 import { decodePageConditions, PageConditionError } from './page-conditions';
 import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './condition-preset';
-import { useLayoutEffect } from 'react';
+import { useInsertionEffect, useLayoutEffect } from 'react';
 import { buildQuery, calendarPeriod, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, missingRequiredContext, pageConditionKeys, parseQuery, sameGlobal, shift, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair, type PlatformAdapter, type Session } from '@ap/contracts';
 import { createHistoryState, deriveScreenHistory, useScreenHistoryEffects, canonicalHistoryQuery, historyChanged } from './query-history';
 import { queryHistoryId, type QueryHistoryStore, type QueryHistoryKey, type QueryHistoryEntry } from '@ap/contracts';
@@ -22,20 +22,30 @@ import type { nextDerivation } from '../stable-derivation';
 export type DraftValues = QueryDraft['draft'];
 type Values = DraftValues;
 type RecordEvent = { port: QueryHistoryStore; key: QueryHistoryKey; entry: QueryHistoryEntry };
-type Snapshot = { identity: string; record?: DraftInputs['record']; session: Session; address: string; addressGeneration: number; appliedRevision?: number; draft: Values; editRevision: number; historyInitialized: boolean; pageBasis?: GlobalContext; lastRestoreRevision?: number; pending: { target: string; dispatching: boolean; editRevision: number; record?: RecordEvent } | null };
+type Snapshot = { identity: string; record?: DraftInputs['record']; session: Session; address: string; addressGeneration: number; appliedRevision?: number; draft: Values; editRevision: number; historyInitialized: boolean; pageBasis?: GlobalContext; lastRestoreRevision?: number; pending: { drawing: symbol; target: string; dispatching: boolean; editRevision: number; record?: RecordEvent } | null };
 export function createDraftStore() {
   let snapshot: Snapshot | null = null;
   const listeners = new Set<() => void>();
+  let owner: symbol | undefined;
+  const owns = (drawing: symbol) => owner === undefined || owner === drawing;
   return {
+    // Remember the last committed drawing even after it unmounts. Its retained writers still work
+    // until another drawing commits, and cleanup can never release a successor's ownership.
+    register(drawing: symbol) { owner = drawing; },
+    owns,
     history: createHistoryState(),
     get: () => snapshot,
     subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
-    put: (next: Snapshot) => { if (snapshot !== next) { snapshot = next; listeners.forEach(fn => fn()); } },
+    put: (drawing: symbol, next: Snapshot) => { if (owns(drawing) && snapshot !== next) { snapshot = next; listeners.forEach(fn => fn()); } },
     /** Writes without a notice. Only for a state whose readers already draw the same content. */
-    settle: (next: Snapshot | null) => { snapshot = next; },
+    settle: (drawing: symbol, next: Snapshot) => { if (owns(drawing)) snapshot = next; },
+    clear: () => { snapshot = null; },
   };
 }
 export type DraftStore = ReturnType<typeof createDraftStore>;
+export type DraftView = Pick<DraftStore, 'get' | 'subscribe'> & {
+  history: Pick<DraftStore['history'], 'get' | 'subscribe'>;
+};
 
 /**
  * One draft store per live tab (ADR-0190), so unapplied conditions and history rows never cross tabs. `of` is the tab's own store, for a
@@ -57,16 +67,11 @@ export function createTabDrafts() {
     return store;
   };
   const listen = (set: Set<() => void>, listener: () => void) => { set.add(listener); return () => { set.delete(listener); }; };
-  const view = (current: () => string): DraftStore => ({
+  const view = (current: () => string): DraftView => ({
     get: () => of(current()).get(),
-    put: next => of(current()).put(next),
-    settle: next => of(current()).settle(next),
     subscribe: listener => listen(drafts, listener),
     history: {
-      active: () => of(current()).history.active(),
-      retain: () => of(current()).history.retain(),
       get: () => of(current()).history.get(),
-      put: next => of(current()).history.put(next),
       subscribe: listener => listen(histories, listener),
     },
   });
@@ -76,7 +81,7 @@ export function createTabDrafts() {
       if (!state?.record) continue;
       const [tab, place] = JSON.parse(key) as [string, Place];
       const keep = holds({ tab, place, ...state.record });
-      if (keep === 'reset') store.settle(null);
+      if (keep === 'reset') store.clear();
       else if (!keep) stores.delete(key);
     }
   } };
@@ -85,7 +90,7 @@ export function createTabDrafts() {
 export type DraftInputs = {
   hiddenKeys: readonly string[];
   history?: QueryHistoryStore; revision: number; currentRevision: () => number; allowed: boolean;
-  record?: { screen: string; scopeId: string | null }; adopt?: Snapshot | null; authority?: () => boolean;
+  record?: { screen: string; scopeId: string | null }; adopt?: Snapshot | null;
   store?: DraftStore; menu: MenuEntry | null; identity: string; session: Session; url: string;
   global: GlobalContext; page: Pair[]; extras: Pair[]; defaultRangeTo: string | null; scope: ScopeState;
   extraContextReset?: Pick<MenuEntry, 'contextResetKeys'>;
@@ -109,8 +114,10 @@ export function draftConditions({ global, page, menu }: Pick<DraftInputs, 'globa
   return canonicalHistoryQuery({ global, page }, menu?.pageKeys ?? [], menu?.repeatedPageKeys);
 }
 
-function reconcile(state: Snapshot | null, input: DraftInputs): Snapshot {
+function reconcile(state: Snapshot | null, input: DraftInputs, drawing: symbol): Snapshot {
   if (!state || state.identity !== input.identity || state.session !== input.session) return { identity: input.identity, record: input.record, session: input.session, address: input.url, addressGeneration: (state?.addressGeneration ?? -1) + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, pending: null };
+  const adopts = state === input.adopt;
+  if (state.pending && state.pending.drawing !== drawing) state = { ...state, pending: null };
   if (state.pending && state.pending.target === input.url) {
     if (state.address === input.url) return state;
     const restoredAfterClick = (state.lastRestoreRevision ?? -1) > state.pending.editRevision;
@@ -118,7 +125,7 @@ function reconcile(state: Snapshot | null, input: DraftInputs): Snapshot {
   }
   if (state.address === input.url) return state;
   // A new drawing can take an equivalent address with different spelling once.
-  if (state === input.adopt) return { ...state, record: input.record, address: input.url, pending: null };
+  if (adopts) return { ...state, record: input.record, address: input.url, pending: null };
   return { ...state, record: input.record, address: input.url, addressGeneration: state.addressGeneration + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, lastRestoreRevision: undefined, pending: null };
 }
 const alternativeLabels = {
@@ -223,24 +230,24 @@ function dirtyFields(applied: Values, draft: Values): string[] {
   const valuesOf = (page: Pair[], key: string) => JSON.stringify(page.filter(([k, v]) => k === key && v !== '').map(([, v]) => v));
   return [...changed, ...keys.filter(key => valuesOf(applied.page, key) !== valuesOf(draft.page, key))];
 }
-export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDerivation>, rawInput: DraftInputs, local: DraftStore, active: { current: boolean }, snapshot: ReturnType<DraftStore['get']>, historySnapshot: ReturnType<DraftStore['history']['get']>) {
+export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDerivation>, rawInput: DraftInputs, local: DraftStore, drawing: symbol, active: { current: boolean }, snapshot: ReturnType<DraftStore['get']>, historySnapshot: ReturnType<DraftStore['history']['get']>) {
   // The screen state rebuilds this object every render; one identity per distinct content keeps `queryDraft` and `queryHistory` stable (#824).
   const input = retain('draftInput', rawInput, shallowEqual);
   const store = input.store ?? local;
   const mode = input.menu?.query?.mode ?? 'live';
   // What this render draws. Once written down it reconciles to itself, so reading it back keeps the identity of `queryDraft`.
-  const drawn = derive('draft-state/drawn', [snapshot, input], () => reconcile(snapshot, input));
+  const drawn = derive('draft-state/drawn', [snapshot, input, drawing], () => reconcile(snapshot, input, drawing));
   function reconcileAddress() {
-    if (mode !== 'apply' || input.authority?.() === false) return;
+    if (mode !== 'apply' || !store.owns(drawing)) return;
     // A store that still holds the state this render started from gets what was drawn, so no reader has anything new to hear.
     // A store that moved on since may reconcile to something else, and a cleared `pending` changes `canApply` and `applying`: both are announced.
     const held = store.get();
-    const next = held === snapshot ? drawn : reconcile(held, input);
+    const next = held === snapshot ? drawn : reconcile(held, input, drawing);
     const write = held === snapshot ? store.settle : store.put;
     const { pending } = next;
-    if (pending?.target !== input.url) { write(next); return; }
+    if (pending?.target !== input.url) { write(drawing, next); return; }
     const acknowledgement = pending.record ? historyAcknowledgement(input) : 'discard';
-    if (acknowledgement === 'waiting') write(next); else store.put({ ...next, pending: null });
+    if (acknowledgement === 'waiting') write(drawing, next); else store.put(drawing, { ...next, pending: null });
     if (pending.record && acknowledgement === 'record') {
       const event = pending.record;
       void Promise.resolve().then(async () => {
@@ -249,31 +256,31 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
         historyChanged(event.port, event.key);
       }).catch(() => {
         const view = store.history.get();
-        if (view.tag?.session === input.session && view.tag.revision === input.revision && view.tag.identity === input.identity && view.tag.port === event.port) store.history.put({ ...view, status: 'unavailable', rows: [] });
+        if (store.owns(drawing) && view.tag?.session === input.session && view.tag.revision === input.revision && view.tag.identity === input.identity && view.tag.port === event.port) store.history.put({ ...view, status: 'unavailable', rows: [] });
       });
     }
   }
-  const replace = derive('draft-state/replace', [store, input], () => (values: Values) => {
-    if (input.authority && (!active.current || !input.authority())) return;
-    const previous = reconcile(store.get(), input);
+  const replace = derive('draft-state/replace', [store, input, drawing], () => (values: Values) => {
+    if (!store.owns(drawing)) return;
+    const previous = reconcile(store.get(), input, drawing);
     const next = normalize(input, values);
-    store.put({ ...previous, draft: next, pageBasis: next.global, lastRestoreRevision: previous.editRevision + 1, editRevision: previous.editRevision + 1, historyInitialized: true });
+    store.put(drawing, { ...previous, draft: next, pageBasis: next.global, lastRestoreRevision: previous.editRevision + 1, editRevision: previous.editRevision + 1, historyInitialized: true });
   });
   const normalizeFor = derive('draft-state/normalizeFor', [input], () => (values: Values) => normalize(input, values));
-  const historyState = deriveScreenHistory(derive, input, store, normalizeFor, replace, historySnapshot);
-  const queryDraft = derive('draft-state/queryDraft', [input, store, drawn, active], (): QueryDraft => draftApi(input, store, drawn, active));
-  return { historyState, queryHistory: historyState.queryHistory, queryDraft, reconcileAddress };
+  const historyState = deriveScreenHistory(derive, input, store, drawing, normalizeFor, replace, historySnapshot);
+  const queryDraft = derive('draft-state/queryDraft', [input, store, drawing, drawn, active], (): QueryDraft => draftApi(input, store, drawing, drawn, active));
+  return { store, drawing, historyState, queryHistory: historyState.queryHistory, queryDraft, reconcileAddress };
 }
-export function useScreenDraftEffects({ historyState, reconcileAddress }: ReturnType<typeof deriveScreenDraft>, active: { current: boolean }) {
+export function useScreenDraftEffects({ store, drawing, historyState, reconcileAddress }: ReturnType<typeof deriveScreenDraft>, active: { current: boolean }) {
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, [active]);
+  useInsertionEffect(() => { store.register(drawing); }, [store, drawing]);
   useLayoutEffect(reconcileAddress);
   useScreenHistoryEffects(historyState);
 }
-function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active: { current: boolean }): QueryDraft {
+function draftApi(input: DraftInputs, store: DraftStore, drawing: symbol, state: Snapshot, active: { current: boolean }): QueryDraft {
   const mode = input.menu?.query?.mode ?? 'live';
   if (mode === 'live') return { mode, draft: { global: input.global, page: input.page }, dirty: [], setDraftGlobal: input.setGlobal, setDraftPage: input.setPage, apply() {}, revert() {}, reset() {}, missing: [], canApply: true, applying: false };
-  const writable = () => !input.authority || (active.current && input.authority());
-  const current = () => reconcile(store.get(), input);
+  const current = () => reconcile(store.get(), input, drawing);
   const candidate = (values: Values, retained?: Values) => {
     const next = normalize(input, values, retained);
     return { ...next, page: dropResetKeys(input.menu, next.page, current().pageBasis ?? input.global, next.global) };
@@ -287,17 +294,17 @@ function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active
   const edit = (values: Values) => {
     const previous = current();
     const next = candidate(values, previous.draft);
-    store.put({ ...previous, draft: next, editRevision: previous.editRevision + 1 });
+    store.put(drawing, { ...previous, draft: next, editRevision: previous.editRevision + 1 });
   };
   return {
     mode, draft: state.draft, appliedRevision: state.appliedRevision, dirty: dirtyFields(initial(input), state.draft), missing, canApply, applying: state.pending?.dispatching === true,
     setDraftGlobal(patch) {
-      if (!writable()) return;
+      if (!store.owns(drawing)) return;
       if ('scopeId' in patch && patch.scopeId !== input.global.scopeId) { input.setGlobal({ scopeId: patch.scopeId }); return; }
       edit({ ...current().draft, global: { ...current().draft.global, ...patch } });
     },
     setDraftPage(patch) {
-      if (!writable()) return;
+      if (!store.owns(drawing)) return;
       for (const [key, value] of Object.entries(patch)) {
         if (!input.menu?.pageKeys.includes(key)) throw new RangeError(`Undeclared page key ${key}`);
         if (value !== null && typeof value !== 'string' && value.filter(item => item !== '').length > 1 && !input.menu.repeatedPageKeys?.includes(key)) throw new RangeError(`setDraftPage: "${key}" is not a repeated page key`);
@@ -306,7 +313,7 @@ function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active
       edit({ ...values, page: [...values.page.filter(([key]) => !Object.hasOwn(patch, key)), ...Object.entries(patch).flatMap(([key, value]): Pair[] => (value === null ? [] : (typeof value === 'string' ? [value] : value).filter(item => item !== '').map(item => [key, item])))] });
     },
     apply() {
-      if (!writable()) return;
+      if (!store.owns(drawing)) return;
       const previous = current();
       if (!active.current || previous.pending || input.invalid) return;
       let next: Values;
@@ -320,18 +327,19 @@ function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active
       const target = input.url.split('?')[0] + buildQuery(next.global, page, extras);
       const query = canonicalHistoryQuery(next, input.menu?.pageKeys ?? [], input.menu?.repeatedPageKeys);
       const record: RecordEvent | undefined = input.history && input.menu ? { port: input.history, key: { userId: input.session.user.id, menuId: input.menu.id, scopeId: next.global.scopeId }, entry: { id: queryHistoryId(query), query, schemaVersion: 1, lastAppliedAt: Date.now(), count: 1 } } : undefined;
-      const pending = { target, dispatching: true, editRevision: previous.editRevision + 1, record };
-      store.put({ ...previous, draft: next, pending, editRevision: previous.editRevision + 1 });
-      try { if (!input.commit(target, 'push')) store.put({ ...previous, draft: next, pending: null }); }
-      catch (error) { store.put({ ...previous, pending: null }); throw error; }
+      const pending = { drawing, target, dispatching: true, editRevision: previous.editRevision + 1, record };
+      store.put(drawing, { ...previous, draft: next, pending, editRevision: previous.editRevision + 1 });
+      if (!store.owns(drawing)) return;
+      try { if (!input.commit(target, 'push')) store.put(drawing, { ...previous, draft: next, pending: null }); }
+      catch (error) { store.put(drawing, { ...previous, pending: null }); throw error; }
       // Address acknowledgement may be arbitrarily delayed. Dispatch itself finishes this turn; keep the
       // proposal only for duplicate suppression and recognizing its echo, not as a request spinner.
       queueMicrotask(() => {
         const latest = store.get();
-        if (latest?.pending === pending) store.put({ ...latest, pending: { ...pending, dispatching: false } });
+        if (latest?.pending === pending) store.put(drawing, { ...latest, pending: { ...pending, dispatching: false } });
       });
     },
-    revert() { if (!writable()) return; const previous = current(); store.put({ ...previous, draft: initial(input), pageBasis: undefined, editRevision: previous.editRevision + 1 }); },
-    reset() { if (!writable()) return; const previous = current(); store.put({ ...previous, draft: defaults(input), pageBasis: undefined, editRevision: previous.editRevision + 1 }); },
+    revert() { if (!store.owns(drawing)) return; const previous = current(); store.put(drawing, { ...previous, draft: initial(input), pageBasis: undefined, editRevision: previous.editRevision + 1 }); },
+    reset() { if (!store.owns(drawing)) return; const previous = current(); store.put(drawing, { ...previous, draft: defaults(input), pageBasis: undefined, editRevision: previous.editRevision + 1 }); },
   };
 }

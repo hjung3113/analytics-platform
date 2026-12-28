@@ -1,4 +1,5 @@
 import { StrictMode, useContext, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,11 +38,13 @@ let openRecords: OpenRecords;
 let mainTabsForProbe: MainTabs;
 const views: Partial<Record<Place, ReturnType<typeof useSavedViews>>> = {};
 const drafts: Partial<Record<Place, ReturnType<typeof useHostPlatform>['queryDraft']>> = {};
+const histories: Partial<Record<Place, ReturnType<typeof useHostPlatform>['queryHistory']>> = {};
 
 /** A screen that keeps what was made in it with its tab, as `useWorkspacePanels` does, and which has an ordinary form. */
 function Page({ at }: { at: Place }) {
-  const { navigate, route, queryDraft } = useHostPlatform();
+  const { navigate, route, queryDraft, queryHistory } = useHostPlatform();
   drafts[at] = queryDraft;
+  histories[at] = queryHistory;
   const work = useTabWork<string | null | ReceiptWork>();
   const kept = typeof work?.left === 'object' ? work.left : null;
   const [made, make] = useState(typeof work?.left === 'string' ? work.left : kept?.made ?? null);
@@ -103,7 +106,10 @@ afterEach(() => {
   leave = null;
   receiptProbe = false;
   queryHistory = undefined;
-  for (const at of ['main', 'side', 'pane'] as const) delete shown[at];
+  for (const at of ['main', 'side', 'pane'] as const) {
+    delete shown[at];
+    delete histories[at];
+  }
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
 });
@@ -740,6 +746,83 @@ it.each(['reset', 'edit'] as const)('refuses a retained home draft %s after the 
     else retained.setDraftPage({ q: 'late' });
   });
   expect(drafts.main!.draft.page).toEqual([['q', 'kept']]);
+});
+
+const draftVisitQuery = '?v=1&from=2026-09-01T00%3A00%3A00&to=2026-10-01T00%3A00%3A00';
+const draftVisitHref = '/mars/first' + draftVisitQuery;
+
+it.each(['main-to-pane', 'pane-to-main', 'scope-round-trip'] as const)('refuses every draft write after %s', async direction => {
+  const source = 'draft-writer-source', host = 'draft-writer-host';
+  const pane = { ...beside('first'), query: draftVisitQuery, home: { tab: source, side: null } };
+  queryHistory = {
+    list: async () => [{ id: 'old', query: draftVisitQuery + '&q=history', schemaVersion: 1, lastAppliedAt: 1, count: 1 }],
+    record: async () => {}, remove: async () => {}, clear: async () => {},
+  };
+  await mount();
+  await settle(() => { tabs.activate(source, draftVisitHref); });
+  const before = direction === 'main-to-pane' ? 'main' : 'side';
+  const after = direction === 'pane-to-main' ? 'main' : 'side';
+  if (before === 'side') await show(host, [pane]);
+  await settle(() => { histories[before]!.open(); });
+  const writer = drafts[before]!;
+  const history = histories[before]!;
+  const row = history.entries[0]!;
+  expect(row.status).toBe('ready');
+
+  if (direction === 'main-to-pane') {
+    await show(host, [pane]);
+  } else if (direction === 'pane-to-main') {
+    await settle(() => { tabs.activate(source, draftVisitHref); });
+  } else {
+    await settle(() => { drafts.side!.setDraftGlobal({ scopeId: 'MEM2' }); });
+    expect(drafts.side!.draft.global.scopeId).toBe('MEM2');
+    await settle(() => { drafts.side!.setDraftGlobal({ scopeId: null }); });
+    expect(drafts.side!.draft.global.scopeId).toBeNull();
+  }
+
+  const run = {
+    reset: () => writer.reset(),
+    setDraftPage: () => writer.setDraftPage({ q: 'retired' }),
+    setDraftGlobal: () => writer.setDraftGlobal({ from: '2026-09-02T00:00:00' }),
+    revert: () => writer.revert(),
+    apply: () => writer.apply(),
+  };
+  const address = [window.location.href, tabs.side?.query];
+  await settle(() => { drafts[after]!.setDraftPage({ q: 'current' }); });
+  const kept = drafts[after]!.draft;
+  const observations = [];
+  for (const [operation, write] of Object.entries(run)) {
+    await settle(write);
+    observations.push({ operation, draft: drafts[after]!.draft, address: [window.location.href, tabs.side?.query] });
+    await settle(() => { drafts[after]!.setDraftPage({ q: 'current' }); });
+  }
+  let restored: boolean | undefined;
+  await act(async () => { restored = await history.restore(row); });
+  observations.push({ operation: 'restore', draft: drafts[after]!.draft, address: [window.location.href, tabs.side?.query] });
+  expect(observations).toEqual([...Object.keys(run), 'restore'].map(operation => ({ operation, draft: kept, address })));
+  expect(restored).toBe(false);
+});
+
+it('a failed source Apply cannot replace the draft after its pane takes over', async () => {
+  const source = 'failed-apply-source', host = 'failed-apply-host';
+  const pane = { ...beside('first'), query: draftVisitQuery, home: { tab: source, side: null } };
+  await mount();
+  await settle(() => { tabs.activate(source, draftVisitHref); });
+  await settle(() => { drafts.main!.setDraftPage({ q: 'source edit' }); });
+  const writer = drafts.main!;
+  const push = vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {
+    flushSync(() => { tabs.activate(host, '/mars/first?v=1', [pane]); });
+    expect(tabs.tab).toBe(host);
+    flushSync(() => { drafts.side!.setDraftPage({ q: 'pane edit' }); });
+    throw new Error('Apply write refused');
+  });
+  try {
+    await settle(() => { expect(() => writer.apply()).toThrow('Apply write refused'); });
+  } finally {
+    push.mockRestore();
+  }
+  expect([drafts.side!.draft.page, drafts.side!.canApply, drafts.side!.applying, tabs.side?.query, new URLSearchParams(window.location.search).get('q')])
+    .toEqual([[['q', 'pane edit']], true, false, draftVisitQuery, null]);
 });
 
 it.each([
