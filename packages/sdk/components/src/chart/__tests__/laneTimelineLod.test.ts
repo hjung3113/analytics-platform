@@ -54,9 +54,9 @@ function expectSamePixels(a: Raster, b: Raster, from = 0, to = WIDTH) {
   }
 }
 /** The expected LOD fills from the independent winners: one opaque column rect per (lane, depth, column), depth ascending, over the plot clip. */
-function winnerRaster(rects: OldRect[], rows: number[], laneOnly?: number) {
+function winnerRaster(rects: OldRect[], rows: number[], view: [number, number], laneOnly?: number) {
   const r = rasterContext(WIDTH, rows); r.ctx.save(); r.ctx.beginPath(); r.ctx.rect(GUTTER, 0, PLOT, HEIGHT); r.ctx.clip();
-  const winners = oldWinners(rects, Math.ceil(WIDTH) + 2).filter(w => laneOnly === undefined || w.lane === laneOnly).sort((p, q) => p.depth - q.depth || p.lane - q.lane || p.column - q.column);
+  const winners = oldWinners(rects, Math.ceil(WIDTH) + 2, view, WIDTH).filter(w => laneOnly === undefined || w.lane === laneOnly).sort((p, q) => p.depth - q.depth || p.lane - q.lane || p.column - q.column);
   for (const w of winners) {
     const { segment } = w.rect;
     r.ctx.fillStyle = resolve(segment.colorToken ?? (segment.neutral ? 'chart-no-data' : itemAt(COLORS, w.lane % COLORS.length)));
@@ -76,7 +76,7 @@ describe('LOD vs the exact painter (oracle)', () => {
     const { rects, view } = oldRects(lanes, undefined);
     const exact = rasterContext(WIDTH, sampleRows); exactPaint(exact.ctx, rects);
     const lod = rasterContext(WIDTH, sampleRows); lodPaint(lanes, lod.ctx, PLOT, view);
-    const winners = oldWinners(rects, WIDTH + 2); const winnerAt = (l: number, depth: number, c: number) => winners.find(w => w.lane === l && w.depth === depth && w.column === c);
+    const winners = oldWinners(rects, WIDTH + 2, view, WIDTH); const winnerAt = (l: number, depth: number, c: number) => winners.find(w => w.lane === l && w.depth === depth && w.column === c);
     const colorOfRect = (r: OldRect) => resolve(r.segment.colorToken ?? (r.segment.neutral ? 'chart-no-data' : itemAt(COLORS, r.laneIndex % COLORS.length)));
     let pure = 0; let edge = 0; let edgeDiffers = 0;
     for (let l = 0; l < lanes.length; l++) {
@@ -84,9 +84,12 @@ describe('LOD vs the exact painter (oracle)', () => {
         const touching = rects.filter(r => r.laneIndex === l && Math.min(r.x + r.width, c + 1) - Math.max(r.x, c) > 0); // paint order
         const a = itemAt(exact.pixels.get(itemAt(sampleRows, l))!, c); const b = itemAt(lod.pixels.get(itemAt(sampleRows, l))!, c);
         if (!touching.length) { expect(pixelColours(b)).toEqual([]); continue; }
-        const last = itemAt(touching, touching.length - 1); const lastCover = Math.min(last?.x + last?.width, c + 1) - Math.max(last?.x, c);
+        const last = itemAt(touching, touching.length - 1);
+        const lastRx0 = GUTTER + Math.max(0, (last.segment.start - view[0]) / (view[1] - view[0]) * PLOT);
+        const lastRx1 = GUTTER + Math.min(PLOT, (last.segment.end - view[0]) / (view[1] - view[0]) * PLOT);
+        const lastRealCover = Math.max(0, Math.min(lastRx1, c + 1) - Math.max(lastRx0, c));
         const topDepth = Math.max(...touching.map(r => r.segment.depth ?? 0)); const winner = winnerAt(l, topDepth, c)!;
-        if (lastCover >= 1 - 1e-9) {
+        if (lastRealCover >= 1 - 1e-9) {
           pure++;
           expect(pixelColours(a)).toEqual([[colorOfRect(last), 1]]); expect(pixelColours(b)).toEqual([[colorOfRect(last), 1]]);
         } else {
@@ -106,7 +109,7 @@ describe('LOD vs the exact painter (oracle)', () => {
     // Allowed difference: where two lanes meet inside one pixel row (fractional scroll) their blend order is colour-grouped in LOD, input order in the exact painter; those rows are left out.
     const rows = allRows.filter(r => !scroll || (r + 8) % ROW_HEIGHT !== 0);
     const lod = rasterContext(WIDTH, rows); lodPaint(five, lod.ctx, PLOT, view, {}, scroll);
-    expectSamePixels(winnerRaster(rects, rows), lod);
+    expectSamePixels(winnerRaster(rects, rows, view), lod);
     expect(Math.max(...rects.map(r => r.segment.depth ?? 0))).toBeGreaterThan(5);
   });
   it('draws decorations only for rects the exact painter also decorates, and keeps those of an unobstructed rect', () => {
@@ -185,7 +188,7 @@ describe('winner coverage keeps full precision (C2)', () => {
   ] });
   const columns = (lane: TimelineLane) => {
     const { rects, view } = oldRects([lane], [0, 288]); const lod = rasterContext(WIDTH, [12]); lodPaint([lane], lod.ctx, PLOT, view);
-    const winners = oldWinners(rects, WIDTH + 2).filter(w => w.depth === 0);
+    const winners = oldWinners(rects, WIDTH + 2, view, WIDTH).filter(w => w.depth === 0);
     return { lod, winners, at: (c: number) => pixelColours(itemAt(lod.pixels.get(12)!, c)) };
   };
   it('equal coverage goes to the highest input index in every touched column', () => {
@@ -216,7 +219,7 @@ describe('mixed sparse and LOD lanes in one frame', () => {
     const sparseRows = Array.from({ length: ROW_HEIGHT }, (_, r) => r); const denseRows = sparseRows.map(r => r + ROW_HEIGHT);
     const sub = (r: Raster, rows: number[]) => ({ ...r, pixels: new Map(rows.map(row => [row, r.pixels.get(row)!])) }) as Raster;
     expectSamePixels(sub(exact, sparseRows), sub(lod, sparseRows));
-    expectSamePixels(sub(winnerRaster(rects, allRows, 1), denseRows), sub(lod, denseRows));
+    expectSamePixels(sub(winnerRaster(rects, allRows, view, 1), denseRows), sub(lod, denseRows));
   });
 });
 function laneWindowCounts(model: ReturnType<typeof prepareLanes>, view: [number, number]) {
@@ -373,4 +376,215 @@ it.each([
   expect(lodLanes.has(1)).toBe(lane1Dense);
   expect(pixelColours(itemAt(raster.pixels.get(y)!, GUTTER + 20))).toEqual([[resolve(itemAt(COLORS, 1)), weight]]);
   expect(hitTest(f.model, f.view, WIDTH, HEIGHT, scroll, GUTTER + 20 + 0.9, y, undefined, lodLanes)?.segment.id).toBe('short');
+});
+
+describe('column winners compare real cover before widened cover (#4983)', () => {
+  const paintAndHit = (segments: Seg[], view: [number, number] = [0, 288]) => {
+    const lanes: TimelineLane[] = [{ id: 'x', label: 'X', segments: [...segments, ...ENDS, ...FILLERS] }];
+    const f = frame(lanes, view);
+    const raster = rasterContext(WIDTH, [12]);
+    const lodLanes = new Set<number>();
+    paintFrame(raster.ctx, f.style, { view: f.view, width: WIDTH, height: HEIGHT, scroll: 0 }, f.buf, PLOT, undefined, lodLanes);
+    expect(lodLanes.has(0)).toBe(true);
+    return {
+      colorAt: (c: number) => pixelColours(itemAt(raster.pixels.get(12)!, c)),
+      hitAt: (c: number) => hitTest(f.model, f.view, WIDTH, HEIGHT, 0, c + 0.5, 12, undefined, lodLanes)?.segment.id,
+    };
+  };
+
+  it('gives a column to the piece that really fills most of it rather than a widened neighbour', () => {
+    // Column GUTTER + 21: `short` is [20.8, 21.1] (widened to [20.8, 22.3], drawn cover 1.0 in col 21, real cover 0.1);
+    // `long` is [21.1, 24] (real cover 0.9 in col 21). Real cover 0.9 > 0.1 so `long` must win col 21.
+    const { colorAt, hitAt } = paintAndHit([
+      { id: 'long', start: 21.1, end: 24, colorToken: 'chart-series-1' },
+      { id: 'short', start: 20.8, end: 21.1, colorToken: 'chart-series-2' },
+    ]);
+    expect(colorAt(GUTTER + 21)).toEqual([[resolve('chart-series-1'), 1]]);
+    expect(hitAt(GUTTER + 21)).toBe('long');
+    // Column GUTTER + 20 is lit only by `short` (real cover 0.2), so `short` still stays visible there.
+    expect(colorAt(GUTTER + 20)).toEqual([[resolve('chart-series-2'), 1]]);
+    expect(hitAt(GUTTER + 20)).toBe('short');
+  });
+
+  it('never lets zero-length pieces steal a column from a positive-length piece, while still lighting empty columns', () => {
+    const { colorAt, hitAt } = paintAndHit([
+      { id: 'real', start: 30.7, end: 32, colorToken: 'chart-series-1' },
+      { id: 'z1', start: 30.2, end: 30.2, colorToken: 'chart-series-2' },
+      { id: 'z2', start: 35.1, end: 35.1, colorToken: 'chart-series-2' },
+    ]);
+    // Column GUTTER + 30: `real` covers 0.3, `z1` covers 0 real (0.8 drawn) -> `real` wins.
+    expect(colorAt(GUTTER + 30)).toEqual([[resolve('chart-series-1'), 1]]);
+    expect(hitAt(GUTTER + 30)).toBe('real');
+    // Column GUTTER + 35: only `z2` touches it -> `z2` still lights it.
+    expect(colorAt(GUTTER + 35)).toEqual([[resolve('chart-series-2'), 1]]);
+    expect(hitAt(GUTTER + 35)).toBe('z2');
+  });
+
+  it('breaks ties between two short pieces alone in a column by widened cover then input index', () => {
+    // Two zero-length pieces in col GUTTER + 40: `a` at 40.1 (drawn 0.9), `b` at 40.3 (drawn 0.7) -> `a` wins col 40;
+    // in col GUTTER + 41: `a` drawn 0.6, `b` drawn 0.8 -> `b` wins col 41.
+    const { colorAt, hitAt } = paintAndHit([
+      { id: 'a', start: 40.1, end: 40.1, colorToken: 'chart-series-1' },
+      { id: 'b', start: 40.3, end: 40.3, colorToken: 'chart-series-2' },
+      { id: 'tie1', start: 50.2, end: 50.4, colorToken: 'chart-series-1' },
+      { id: 'tie2', start: 50.2, end: 50.4, colorToken: 'chart-series-2' },
+    ]);
+    expect(colorAt(GUTTER + 40)).toEqual([[resolve('chart-series-1'), 1]]);
+    expect(hitAt(GUTTER + 40)).toBe('a');
+    expect(colorAt(GUTTER + 41)).toEqual([[resolve('chart-series-2'), 1]]);
+    expect(hitAt(GUTTER + 41)).toBe('b');
+    expect(colorAt(GUTTER + 50)).toEqual([[resolve('chart-series-2'), 1]]);
+    expect(hitAt(GUTTER + 50)).toBe('tie2');
+  });
+
+  it('keeps paint and pointer in agreement when real covers differ by float rounding', () => {
+    // In col GUTTER + 60: `a` has real cover 0.50000001, `b` has real cover 0.5 (higher input index).
+    const { colorAt, hitAt } = paintAndHit([
+      { id: 'a', start: 60, end: 60.50000001, colorToken: 'chart-series-1' },
+      { id: 'b', start: 60.5, end: 61, colorToken: 'chart-series-2' },
+    ]);
+    expect(colorAt(GUTTER + 60)).toEqual([[resolve('chart-series-1'), 1]]);
+    expect(hitAt(GUTTER + 60)).toBe('a');
+  });
+
+  it('does not let a right-edge shifted short piece steal columns from a piece that really covers them', () => {
+    // View [0, 288], plot = 288, width = 400. Right-edge clamp shifts x >= 398.5 to x0 = 398.5.
+    // `tail` at [287.8, 288] has real range [399.8, 400] (0 real cover in col 398, 0.2 in col 399),
+    // shifted left to [398.5, 400] (drawn cover 0.5 in col 398, 1.0 in col 399).
+    // `body` at [284, 287.8] has real cover 1.0 in col 398 and 0.8 in col 399.
+    const lanes: TimelineLane[] = [{ id: 'x', label: 'X', segments: [
+      { id: 'first', start: 0, end: 2, colorToken: 'chart-series-3' },
+      { id: 'body', start: 284, end: 287.8, colorToken: 'chart-series-1' },
+      { id: 'tail', start: 287.8, end: 288, colorToken: 'chart-series-2' },
+      ...FILLERS,
+    ] }];
+    const f = frame(lanes, [0, 288]);
+    const raster = rasterContext(WIDTH, [12]);
+    const lodLanes = new Set<number>();
+    paintFrame(raster.ctx, f.style, { view: f.view, width: WIDTH, height: HEIGHT, scroll: 0 }, f.buf, PLOT, undefined, lodLanes);
+    expect(lodLanes.has(0)).toBe(true);
+    expect(pixelColours(itemAt(raster.pixels.get(12)!, WIDTH - 2))).toEqual([[resolve('chart-series-1'), 1]]);
+    expect(hitTest(f.model, f.view, WIDTH, HEIGHT, 0, WIDTH - 1.5, 12, undefined, lodLanes)?.segment.id).toBe('body');
+    expect(pixelColours(itemAt(raster.pixels.get(12)!, WIDTH - 1))).toEqual([[resolve('chart-series-1'), 1]]);
+    expect(hitTest(f.model, f.view, WIDTH, HEIGHT, 0, WIDTH - 0.5, 12, undefined, lodLanes)?.segment.id).toBe('body');
+  });
+
+  it('clips real cover to the view when a piece extends past both ends', () => {
+    // View [100, 388] (span 288 = 1 px/unit). `span` is [0, 500] (clipped to full view -> real cover 1.0 everywhere).
+    // `blip` at [120, 120.2] has real cover 0.2, widened to [120, 121.5] (drawn cover 1.0 in col 120, higher index) -> must lose to `span`.
+    const view: [number, number] = [100, 388];
+    const fillers = Array.from({ length: 290 }, (_, i) => ({ id: `vf${i}`, start: 300, end: 302, colorToken: 'chart-series-3' as const }));
+    const lanes: TimelineLane[] = [{ id: 'x', label: 'X', segments: [
+      { id: 'span', start: 0, end: 500, colorToken: 'chart-series-1' },
+      { id: 'blip', start: 120, end: 120.2, colorToken: 'chart-series-2' },
+      ...fillers,
+    ] }];
+    const f = frame(lanes, view);
+    const raster = rasterContext(WIDTH, [12]);
+    const lodLanes = new Set<number>();
+    paintFrame(raster.ctx, f.style, { view, width: WIDTH, height: HEIGHT, scroll: 0 }, f.buf, PLOT, undefined, lodLanes);
+    expect(lodLanes.has(0)).toBe(true);
+    for (const c of [GUTTER, GUTTER + 20, GUTTER + 21, WIDTH - 1]) {
+      expect(pixelColours(itemAt(raster.pixels.get(12)!, c))).toEqual([[resolve('chart-series-1'), 1]]);
+      expect(hitTest(f.model, view, WIDTH, HEIGHT, 0, c + 0.5, 12, undefined, lodLanes)?.segment.id).toBe('span');
+    }
+  });
+
+  it('keeps pointer hitTest and LOD paint in agreement across seeded random lanes and every column', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const random = rng(seed * 97);
+      const lanes: TimelineLane[] = Array.from({ length: 3 }, (_, l) => ({
+        id: `l${l}`,
+        label: `L${l}`,
+        segments: Array.from({ length: 400 }, (_, i) => {
+          const kind = random();
+          const start = kind < 0.05 ? -50 : kind < 0.1 ? 999.2 + random() * 0.8 : random() * 1000;
+          const len = kind < 0.05 ? 1100 : kind < 0.25 ? 0 : kind < 0.65 ? random() * 1.5 : random() * 30;
+          return {
+            id: `s${seed}-${l}-${i}`,
+            start,
+            end: start + len,
+            depth: Math.floor(random() * 4),
+            colorToken: COLORS[Math.floor(random() * COLORS.length)],
+          };
+        }),
+      }));
+      const view: [number, number] = [0, 1000];
+      const f = frame(lanes, view);
+      const sampleRows = lanes.map((_, l) => l * ROW_HEIGHT + 12);
+      const raster = rasterContext(WIDTH, sampleRows);
+      const lodLanes = new Set<number>();
+      paintFrame(raster.ctx, f.style, { view, width: WIDTH, height: HEIGHT, scroll: 0 }, f.buf, PLOT, undefined, lodLanes);
+      const { rects } = oldRects(lanes, view);
+      const winners = oldWinners(rects, WIDTH + 2, view, WIDTH);
+      const topWinner = new Map<string, OldRect>();
+      for (const w of winners) {
+        const key = `${w.lane}|${w.column}`;
+        const prev = topWinner.get(key);
+        if (!prev || (w.rect.segment.depth ?? 0) > (prev.segment.depth ?? 0)) topWinner.set(key, w.rect);
+      }
+      for (let l = 0; l < lanes.length; l++) {
+        expect(lodLanes.has(l)).toBe(true);
+        const y = itemAt(sampleRows, l);
+        for (let c = GUTTER; c < WIDTH; c++) {
+          const expected = topWinner.get(`${l}|${c}`);
+          const hit = hitTest(f.model, view, WIDTH, HEIGHT, 0, c + 0.5, y, undefined, lodLanes);
+          expect(hit?.segment.id).toBe(expected?.segment.id);
+          const painted = pixelColours(itemAt(raster.pixels.get(y)!, c));
+          if (!expected) {
+            expect(painted).toEqual([]);
+          } else {
+            const expectedColor = resolve(expected.segment.colorToken ?? itemAt(COLORS, l % COLORS.length));
+            expect(painted).toEqual([[expectedColor, 1]]);
+          }
+        }
+      }
+    }
+  });
+
+  it('matches full per-column comparison on seeded random lanes with fractional edges and overlapping spans (#4983 C1)', () => {
+    // Mixes long spans with fractional left/right edges, out-of-order starts, short widened pieces, and full-cover ties.
+    // If the interior full-cover shortcut included a partly covered edge column, a later overlapping span would steal it.
+    for (const seed of [101, 202, 303, 404]) {
+      const random = rng(seed * 31);
+      const lanes: TimelineLane[] = Array.from({ length: 3 }, (_, l) => ({
+        id: `fl${l}`,
+        label: `FL${l}`,
+        segments: Array.from({ length: 420 }, (_, i) => {
+          const kind = random();
+          // 1 time unit = 1 px on view [0, 288] so fractional starts/ends land predictably inside pixel columns.
+          const start = kind < 0.08 ? -20 : kind < 0.16 ? 286.8 + random() * 1.2 : random() * 280;
+          const len = kind < 0.08 ? 330 : kind < 0.35 ? 2 + random() * 40 : kind < 0.6 ? 0.2 + random() * 1.3 : kind < 0.75 ? 0 : 8 + random() * 90;
+          return {
+            id: `c1-${seed}-${l}-${i}`,
+            start,
+            end: start + len,
+            depth: Math.floor(random() * 4),
+            colorToken: COLORS[Math.floor(random() * COLORS.length)],
+          };
+        }),
+      }));
+      const view: [number, number] = [0, 288];
+      const f = frame(lanes, view);
+      const { rects } = oldRects(lanes, view);
+      const lod = rasterContext(WIDTH, allRows);
+      const lodLanes = new Set<number>();
+      paintFrame(lod.ctx, f.style, { view, width: WIDTH, height: HEIGHT, scroll: 0 }, f.buf, PLOT, undefined, lodLanes);
+      expectSamePixels(winnerRaster(rects, allRows, view), lod);
+      const winners = oldWinners(rects, WIDTH + 2, view, WIDTH);
+      const topWinner = new Map<string, OldRect>();
+      for (const w of winners) {
+        const key = `${w.lane}|${w.column}`;
+        const prev = topWinner.get(key);
+        if (!prev || (w.rect.segment.depth ?? 0) > (prev.segment.depth ?? 0)) topWinner.set(key, w.rect);
+      }
+      for (let l = 0; l < lanes.length; l++) {
+        expect(lodLanes.has(l)).toBe(true);
+        const y = l * ROW_HEIGHT + 12;
+        for (let c = GUTTER; c < WIDTH; c++) {
+          expect(hitTest(f.model, view, WIDTH, HEIGHT, 0, c + 0.5, y, undefined, lodLanes)?.segment.id).toBe(topWinner.get(`${l}|${c}`)?.segment.id);
+        }
+      }
+    }
+  });
 });
