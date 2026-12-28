@@ -12,7 +12,7 @@ import { PanelPickerContent, type PanelPickerRow } from '../workspace/PanelPicke
 import { drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { usePublishNextAnalysis } from './NextAnalysisBridge';
 import { keepFocusAfterPanelAdd } from '../dock/focusTab';
-import { capturePageFocusReturn } from '../state/pageFocus';
+import { capturePageFocusReturn, keepMovedFocus } from '../state/pageFocus';
 
 export type NextAnalysisPointDrill = { level: string; value: string | null; options?: (value: string) => DrillNavigationOptions | undefined };
 
@@ -256,7 +256,7 @@ function ActionMenu({ action, focusKey }: { action: GroupAction; focusKey?: stri
   </Popover>;
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
-    <DropdownMenuContent align="start"><ChoiceRows choices={choices} /></DropdownMenuContent>
+    <DropdownMenuContent align="start" onCloseAutoFocus={keepMovedFocus}><ChoiceRows choices={choices} /></DropdownMenuContent>
   </DropdownMenu>;
 }
 

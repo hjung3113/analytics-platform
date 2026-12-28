@@ -38,10 +38,6 @@ App Shell (06 §8–9, screen design [07](../../../docs/design/app-shell.md)). R
 - Coordinate shell geometry, Kernel's reserved address key, UI slot state and PlatformPage's inert covered body. Follow the [drawer contract](../../../docs/contract/components/13-14-detaildrawer.md#detaildrawer--docked-shell-slot-decided-adr-0013).
 - Keep expanded content mounted. Measure against the actual sticky header and remeasure after layout or scroll. Clear expansion only on open-to-closed, so late registration can restore it. Preserve VOC draft guarding in both modes.
 
-## Verification
-
-Check by hand with `pnpm dev`: sidebar, rail, Context bar, and menu exposure after a role switch.
-
 ## Invariants
 
 - **CPSHL-05** · `packages/sdk/shell/src` · Changing a shell accessible name or visible word also affects role/name E2E locators, including specs absent from the PR diff — search the word and scope ambiguous locators to their region · check: `rg -n <word> apps/platform-e2e/tests`

@@ -41,18 +41,19 @@ export type DraftStore = ReturnType<typeof createDraftStore>;
  * screen's writers; a `view` follows whichever tab `current` names, for the one screen subscription that outlives a tab switch.
  */
 export function createTabDrafts() {
-  const stores = new Map<string, DraftStore>();
+  const stores = new Map<string, { store: DraftStore; release: () => void }>();
   const drafts = new Set<() => void>();
   const histories = new Set<() => void>();
   const of = (tab: string): DraftStore => {
-    let store = stores.get(tab);
-    if (!store) {
-      store = createDraftStore();
-      stores.set(tab, store);
-      store.subscribe(() => { for (const listener of drafts) listener(); });
-      store.history.subscribe(() => { for (const listener of histories) listener(); });
+    let held = stores.get(tab);
+    if (!held) {
+      const store = createDraftStore();
+      const stopDraft = store.subscribe(() => { for (const listener of drafts) listener(); });
+      const stopHistory = store.history.subscribe(() => { for (const listener of histories) listener(); });
+      held = { store, release: () => { stopDraft(); stopHistory(); } };
+      stores.set(tab, held);
     }
-    return store;
+    return held.store;
   };
   const listen = (set: Set<() => void>, listener: () => void) => { set.add(listener); return () => { set.delete(listener); }; };
   const view = (current: () => string): DraftStore => ({
@@ -68,7 +69,13 @@ export function createTabDrafts() {
       subscribe: listener => listen(histories, listener),
     },
   });
-  return { of, view };
+  return { of, view, drop(ends: (tab: string) => boolean) {
+    for (const [tab, held] of stores) {
+      if (!ends(tab)) continue;
+      held.release();
+      stores.delete(tab);
+    }
+  } };
 }
 
 export type DraftInputs = {

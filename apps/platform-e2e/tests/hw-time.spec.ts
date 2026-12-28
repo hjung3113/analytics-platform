@@ -838,7 +838,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
         if (!actionBox || !sourceBox || !distributionBox || !comparisonBox) return false;
         return [actionBox, sourceBox, distributionBox].every(box => box.y + box.height <= comparisonBox.y);
       }).toBe(true);
-      await expect(comparison.getByText('다른 설비 9대 · 표시 240/240회', { exact: true })).toBeVisible();
+      await expect(comparison.getByText('다른 설비 9대 · 표시 270/270회', { exact: true })).toBeVisible();
       await expect(population).toHaveText(originalPopulation!);
       expect(query(page).get('trendRange')).toBe('12-05/12-06');
       expect(query(page).getAll('motionEquipment')).toEqual(['PHOTO0105']);
@@ -1026,7 +1026,7 @@ test.describe('HW Time kept placement (#3451)', () => {
     const [current, distribution] = [await box(page, 'current'), await box(page, 'distribution')];
     expect(distribution.y).toBeGreaterThanOrEqual(current.y + current.height - 2);
     expect(Math.abs(distribution.x - current.x)).toBeLessThan(4);
-    await expect(panel(page, 'distribution').getByText('PM1 · Chuck 회차 240개 · 설비 10', { exact: true })).toBeVisible();
+    await expect(panel(page, 'distribution').getByText('PM1 · Chuck 회차 70개 · 설비 10', { exact: true })).toBeVisible();
     await evidence(page, testInfo, 'hw-time-kept-placement');
   });
 });

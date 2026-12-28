@@ -262,7 +262,7 @@ describe('openings in OpenRecords (O1–O10)', () => {
     expect(onP1).toHaveBeenCalledTimes(1);
     expect(records.openings.at('p2')).not.toBeNull();
 
-    records.close('tab-2');
+    records.end(tab => tab === 'tab-2', true);
     expect(records.openings.at('p2')).toBeNull();
     expect(onP2).toHaveBeenCalledTimes(1);
 

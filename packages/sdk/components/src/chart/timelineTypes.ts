@@ -41,6 +41,8 @@ export type TimelineData = {
   chunks: readonly TimelineChunk[];
   /** Missing-data intervals drawn as hatched regions, optionally scoped to specific `rowIds`. */
   gaps?: readonly { from: number; to: number; rowIds?: readonly string[] }[];
+  /** Times whose chunk could not be read (epoch ms). A time without a chunk that is not in here is still loading. */
+  failed?: readonly { from: number; to: number }[];
 };
 
 /**
@@ -62,7 +64,7 @@ export type TimelineRows = {
 
 /** Layer 3 (paint): color palette and per-chunk bar color indices keyed by `TimelineChunk.key`. */
 export type TimelinePaint = {
-  /** Palette entries; later entries win when bars overlap. */
+  /** Palette entries, 255 at most; later entries win when bars overlap. */
   palette: readonly { colorToken: ThemeColorToken; label: string }[];
   /** Color index per bar for each chunk key; a missing key paints with index 0. */
   colorOf: ReadonlyMap<string, Uint8Array>;

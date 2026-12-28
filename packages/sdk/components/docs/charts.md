@@ -120,11 +120,11 @@ const overlays = useMemo((): TimelineOverlay[] => [{ kind: 'segments', id: 'same
 
 ### 시간선 행 배치·색·구간 집계 (`placeTimelineBars`, `paintTimelineBars`, `sumTimelineRange`)
 
-조각 단위 시간선 데이터(`TimelineChunk`) 위에서 행 배치, 막대 색 번호, 반열린 구간 `[from, to)`의 행별 집계를 계산하는 순수 함수다(#4934). 메뉴가 종류나 구성원 번호 표를 만들어 넘기며, SDK는 도메인 이름을 모른다. 화면 부품 `Timeline`은 아직 없다.
+조각 단위 시간선 데이터(`TimelineChunk`) 위에서 행 배치, 막대 색 번호, 반열린 구간 `[from, to)`의 행별 집계를 계산하는 순수 함수다(#4934). 메뉴가 종류나 구성원 번호 표를 만들어 넘기며, SDK는 도메인 이름을 모른다. 그 결과를 그리는 부품은 [`Timeline`](#분석용-시간선-timeline-usetimelineview)이다.
 
 - `placeTimelineBars(columns, basis)`: `{ placement, unplaced }`를 돌려준다. `placement`는 `by: 'kind'`이면 짧은 꼴 `{ row }`, `by: 'member'`이면 막대 순서의 목록 꼴 `{ bar, row }`다. `unplaced`는 어느 행에도 없는 막대 수다. 한 막대의 구성원 둘이 같은 행을 가리키면 한 번만 넣는다. 표 밖 번호, 없는 `members`, `TIMELINE_NO_ROW`는 행 없음이다.
 - `paintTimelineBars(columns, colorOfKind)`: 막대 종류를 팔레트 색 번호(`Uint8Array`)로 바꾼다. 표 밖 종류는 `0`을 칠한다.
-- `sumTimelineRange(chunks, columnsByKey, basis, range)`: 행마다 `started`(`from <= start < to`), `carriedIn`(`start < from && end > from`), `ms`(구간에 잘라 겹친 시간 합)를 돌려준다. `from >= to`이면 모두 0이다. 앞 조각에서 이어진 막대(`index < carried`)는 시작 조각이 있으면 건너뛰고(시작 조각의 열이 없어도 같다), 없으면 시간 순서상 첫 조각에서만 `barId`로 한 번만 센다. 누구의 막대인지는 번호 열과 구간의 시작을 보기 전에 정하므로, 첫 조각의 열이 아직 없어도 뒤 조각이 대신 세지 않는다. 같은 막대는 어느 조각에서나 id, 시작, 끝이 같아야 한다. 조각의 `[from, to)`는 비어 있지 않고 서로 겹치지 않아야 하며, 어기면 `RangeError`를 던진다. 빈 구간은 조각을 보기 전에 0으로 답한다. 이어지지 않은 막대에는 `barId`를 부르지 않는다.
+- `sumTimelineRange(chunks, columnsByKey, basis, range)`: 행마다 `started`(`from <= start < to`), `carriedIn`(`start < from && end > from`), `ms`(구간에 잘라 겹친 시간 합)를 돌려준다. `from >= to`이면 모두 0이다. 앞 조각에서 이어진 막대(`index < carried`)는 시작 조각이 있으면 건너뛰고(시작 조각의 열이 없어도 같다), 없으면 시간 순서상 첫 조각에서만 `barId`로 한 번만 센다. 누구의 막대인지는 번호 열과 구간의 시작을 보기 전에 정하므로, 첫 조각의 열이 아직 없어도 뒤 조각이 대신 세지 않는다. 같은 막대는 어느 조각에서나 id, 시작, 끝이 같아야 한다. 조각의 `[from, to)`는 비어 있지 않고 서로 겹치지 않아야 하며, 어기면 `RangeError`를 던진다. 빈 구간은 조각을 보기 전에 0으로 답한다. 이어지지 않은 막대에는 `barId`를 부르지 않는다. `Timeline`은 행 배치가 온 조각만으로 막대를 그리므로, 그림과 같은 막대를 세려면 `chunks`에 행 배치를 만든 조각만 넘긴다.
 
 ```ts
 const basis: TimelineRowBasis = { by: 'kind', rowOf: Uint32Array.from([0, 1, TIMELINE_NO_ROW]), rowCount: 2 };
@@ -150,6 +150,21 @@ const sums = sumTimelineRange(chunks, columnsByKey, basis, [from, to]);
 </I18nProvider>
 ```
 
+### 분석용 시간선 (`Timeline`, `useTimelineView`)
+
+```tsx
+const view = useTimelineView({ initial: { time: [from, to] } });
+<Timeline ariaLabel="Motions" data={data} rows={rows} paint={paint} view={view} range={range} onRangeChange={setRange} />;
+```
+
+- `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
+- 보이는 시간은 렌더링에 들어오지 않는다. 따라가야 하는 패널은 `view.subscribe(listener, { when: 'settled' })`로 듣는다.
+- `view.onMove(({ phase, by, state }) => …)`는 움직임 하나의 시작과 끝을 알린다. 화면의 단추가 사람 대신 `view.set`이나 `view.revealBar`를 부르면 `{ by: 'person' }`을 함께 준다. 주지 않으면 코드가 움직인 것이다.
+- `leastSpan`(ms)은 보기가 가장 짧아질 수 있는 시간이다. 데이터보다 잘게 확대하면 빈 화면만 보이므로 데이터에 맞춰 준다. `view.set`으로 더 짧은 시간을 주면 가운데를 지키며 이만큼 넓힌다. 기본은 1ms다.
+- `gestureOf={(event, part) => …}`는 휠 한 번이나 누르기 하나가 무엇을 하는지 정한다. `part`는 `'plot'`·`'axis'`·`'names'`다. `'time.zoom'` 같은 `TimelineGesture`를 돌려주면 그 조작을 하고, `null`이면 페이지에 넘기며, `undefined`면 시간선의 기본 조작을 쓴다. 휠은 막대와 이름 위에서만 묻는다.
+- `selectedBarId`와 `range`는 주지 않으면 시간선이 스스로 갖는다. `onRangeChange`는 끄는 동안에도 불린다.
+- 규칙은 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)이 맡는다.
+
 ## 변경 기록
 
 2026-10-21 / #541: `ChartPoint`, `ChartPointAction` 추가. `AnalysisChartFrame`에 `pointActivation`, `pointActions`, `orientation`, `visibleSeriesIds`, `onVisibleSeriesChange` 추가. `AnalysisChart` 반환 타입이 `JSX.Element`에서 `JSX.Element | null`로 바뀌었다(`topNBar.hideWhenEmpty`, 호환성 변경).
@@ -173,4 +188,4 @@ const sums = sumTimelineRange(chunks, columnsByKey, basis, [from, to]);
 
 2026-11-22 / #2700: `AnalysisChart` 범주 차트의 `초기화`·`구간 선택` 도구와 히트맵 발산 범례의 선택 `scale.pivotLabel`은 [Chart Contract §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)을 따른다.
 
-2026-12-28 / #4934: 추가(기존 동작 불변). 시간선 데이터 타입 `TimelineChunk`·`TimelineData`·`TimelinePlacement`·`TimelineRows`·`TimelinePaint`·`TIMELINE_NO_ROW`와 순수 계산 함수 `placeTimelineBars`·`paintTimelineBars`·`sumTimelineRange` 및 타입 `TimelineColumns`·`TimelineRowBasis`·`TimelineRangeSums`. 화면 부품 `Timeline`은 아직 없다.
+2026-12-28 / #4934: 추가(기존 동작 불변). 시간선 데이터 타입 `TimelineChunk`·`TimelineData`·`TimelinePlacement`·`TimelineRows`·`TimelinePaint`·`TIMELINE_NO_ROW`와 순수 계산 함수 `placeTimelineBars`·`paintTimelineBars`·`sumTimelineRange` 및 타입 `TimelineColumns`·`TimelineRowBasis`·`TimelineRangeSums`.
