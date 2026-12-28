@@ -22,6 +22,7 @@ const EQUIPMENT_SETS: readonly SetKey[] = ['lineNames', 'prcGroups', 'roomNames'
 const CAPABILITY: Record<SetKey, Capability> = {
   lineNames: 'line', prcGroups: 'prcGroup', roomNames: 'roomNames', selection: 'selection', lotIds: 'lot', recipeIds: 'recipe',
 };
+
 const ALL_SETS = Object.values(CAPABILITY);
 
 function endpoint(over: Partial<Spec>): Spec {
@@ -30,17 +31,18 @@ function endpoint(over: Partial<Spec>): Spec {
 }
 
 /** Checklist §3 steps 1, 5 and 6, in that order. `ignored`: a set whose `[]` the server reads as no constraint. */
-function judge(spec: Spec, context: GlobalContext, ignored?: SetKey): ApiResponse<unknown> {
+function judge(spec: Spec, context: GlobalContext, ignored?: SetKey, rows = true): ApiResponse<unknown> {
   const answer = (outcome: ApiResponse<unknown>['outcome'], message?: string) =>
     ({ outcome, data: outcome === 'ok' ? ['row'] : null, assessments: [], trust: null, correlationId: 'syn', ...(message ? { message } : {}) }) as ApiResponse<unknown>;
   if (context.from === null || context.to === null) return answer('error', 'time needs from and to');
   if (missingRequiredContext(spec.requiredContext ?? [], context).length > 0) return answer('error', 'required');
   const any = spec.requiredAnyContext ?? [];
   if (any.length > 0 && missingRequiredContext(any, context).length === any.length) return answer('error', 'one of');
+  if (context.membershipBasis === 'asOf' && context.condition == null && context.prcGroups == null) return answer('error', 'orphaned asOf');
   const { maxHours, maxEquipment } = spec.limits ?? {};
   if (maxHours !== undefined && periodHours(context)! > maxHours && !context.selection?.length) return answer('too_large', 'hours');
-  if (maxEquipment !== undefined && EQUIPMENT_SETS.every(key => context[key] === null || key === ignored && context[key]!.length === 0)) return answer('too_large', 'equipment');
-  return answer(SET_KEYS.some(key => key !== ignored && context[key]?.length === 0) ? 'empty' : 'ok');
+  if (maxEquipment !== undefined && context.condition == null && EQUIPMENT_SETS.every(key => context[key] === null || key === ignored && context[key]!.length === 0)) return answer('too_large', 'equipment');
+  return answer(SET_KEYS.some(key => key !== ignored && context[key]?.length === 0) ? 'empty' : rows ? 'ok' : 'empty');
 }
 
 /** The planner reads the port samples even though these cases run no port check. */
@@ -51,11 +53,11 @@ const PORTS = {
   clientError: { correlationId: 'syn', menuId: 'syn', spaceId: 'syn', path: '/syn', name: 'Error' },
 };
 
-function check(spec: Spec, target: SetKey, sample: Partial<GlobalContext> = {}) {
+function check(spec: Spec, target: SetKey, sample: Partial<GlobalContext> = {}, rows = true) {
   let ignored: SetKey | undefined;
   let sent: GlobalContext | undefined;
   const adapter = {
-    menuQuery: async (request: MenuQuery) => { sent = request.context as GlobalContext; return judge(spec, sent, ignored); },
+    menuQuery: async (request: MenuQuery) => { sent = request.context as GlobalContext; return judge(spec, sent, ignored, rows); },
   } as unknown as PlatformAdapter;
   const harness = {
     adapter, context: { ...emptyGlobal, ...SAMPLE }, cases: [{ spec, params: {}, context: sample }], foreignScopeId: 'S2', ports: PORTS,
@@ -115,6 +117,34 @@ describe('an explicit empty set check', () => {
     expect(await lots.run()).toMatchObject({ problem: null, sent: { lotIds: [], selection: ['E1'] } });
     expect((await lots.run('lotIds')).problem).toContain('expected empty, got ok');
     expect(await check(spec, 'roomNames').run()).toMatchObject({ problem: null, sent: { roomNames: [], selection: null } });
+  });
+
+  it.each(['lotIds', 'recipeIds'] as const)('clears an empty equipment set when a Selection bounds the equipment (%s)', async (target) => {
+    const probe = check(endpoint({ limits: { maxEquipment: 1 } }), target, { roomNames: [] });
+    expect((await probe.run(target)).problem).toEqual(expect.stringContaining('expected empty, got ok'));
+    expect(await probe.run()).toMatchObject({ problem: null, sent: { [target]: [], roomNames: null, selection: ['E1'] } });
+  });
+
+  it('keeps a condition that alone narrows the equipment', async () => {
+    const base = endpoint({ requiredAnyContext: ['condition', 'lot'], limits: { maxEquipment: 1 } });
+    const probe = check({ ...base, context: { ...base.context, condition: 'apply' } }, 'lotIds', {
+      condition: { model: ['M1'] }, lineNames: null, prcGroups: null, roomNames: null, selection: null,
+    });
+    expect(await probe.run()).toMatchObject({ problem: null, sent: { lotIds: [], condition: { model: ['M1'] } } });
+    expect((await probe.run('lotIds')).problem).toEqual(expect.stringContaining('expected empty, got ok'));
+  });
+
+  it('clears asOf together with the empty PRC groups it belonged to', async () => {
+    const probe = check(endpoint({}), 'lotIds', { prcGroups: [], membershipBasis: 'asOf' });
+    expect(await probe.run()).toMatchObject({ problem: null, sent: { lotIds: [], prcGroups: null, membershipBasis: null } });
+  });
+
+  it.each(SET_KEYS)('is no pass when an endpoint without kinds has no rows in the sample (%s)', async (target) => {
+    const spec = endpoint({ kinds: [] });
+    for (const server of [undefined, target]) {
+      expect((await check(spec, target, {}, false).run(server)).problem).toEqual({ skipped: expect.stringContaining(`no rows without ${target}`) });
+    }
+    expect((await check(spec, target).run()).problem).toBeNull();
   });
 
   it('sends the checked set as the only alternative when nothing else must stay', async () => {

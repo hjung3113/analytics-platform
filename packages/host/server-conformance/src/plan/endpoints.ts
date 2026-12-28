@@ -174,12 +174,14 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
     const { from, to } = base.context;
     const [start, end] = [from, to].map(value => typeof value === 'string' ? wallClockEpochMs(value) : null);
     const overMaxHours = spec.limits?.maxHours !== undefined && start != null && end != null && (end - start) / 3_600_000 > spec.limits.maxHours;
+    // A named Selection bounds the resolved equipment by itself; without one, everything that narrows it stays.
+    const equipmentBound = base.context.selection?.length ? ['selection'] as const : EQUIPMENT_FIELDS;
     for (const emptySet of SET_KEYS.filter(key => applied.includes(key))) {
       const mustStay = (field: keyof GlobalContext) => field !== emptySet && base.context[field] != null && (
         mandatoryFields.has(field)
         || CONTEXT_FIELDS.time.some(bound => bound === field)
         || (overMaxHours && field === 'selection')
-        || (spec.limits?.maxEquipment !== undefined && !EQUIPMENT_FIELDS.includes(emptySet) && EQUIPMENT_FIELDS.includes(field)));
+        || (spec.limits?.maxEquipment !== undefined && !EQUIPMENT_FIELDS.includes(emptySet) && equipmentBound.some(kept => kept === field)));
       // A set alternative is the sole present alternative unless another one must stay.
       const alone = alternativeFields.has(emptySet) && ![...alternativeFields].some(mustStay);
       const context = { ...(alone ? withoutAlternatives : base.context), [emptySet]: [] };
@@ -202,6 +204,13 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
           const missing = missingEnvelopeKey(r, 'assessments') ?? missingEnvelopeKey(r, 'trust');
           if (missing) return missing;
           if (r.assessments.length > 0 || r.trust !== null) return 'an explicit empty set is answered without reading a source (06 §19): no assessments, null trust';
+          if (spec.kinds.length === 0) {
+            // Without a declared kind an ordinary answer with no rows looks the same, so a server that ignores the set shows only on a sample with rows.
+            const withoutSet = { ...context, [emptySet]: null };
+            clearOrphanedBasis(withoutSet);
+            const ignored = await harness.adapter.menuQuery({ ...base, context: withoutSet });
+            if (ignored.outcome === 'empty') return { skipped: `the sample has no rows without ${emptySet}: an ignored empty set would answer the same` };
+          }
           return null;
         },
       });
