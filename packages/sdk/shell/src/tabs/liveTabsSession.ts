@@ -1,9 +1,10 @@
 import { isRecord } from '@ap/contracts';
-import { readPaneScreen } from '@ap/kernel/host';
-import { parseBoard, parseSheet, type Sheet } from '../board/boardModel';
+import { readLiveSideScreen, readPaneScreen } from '@ap/kernel/host';
+import { boardVersionFor, parseBoard, parseSheet, type Sheet } from '../board/boardModel';
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
 import type { KeyValueStore } from '../board/boardStore';
-import { MAX_CLOSED, MAX_SCREENS, type ClosedTab, type LiveTabs } from './liveTabs';
+import { parsePane } from '../board/boardTypes';
+import { isPlainPair, linkOf, MAX_CLOSED, MAX_SCREENS, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
 
 /** `owner` names a person in one deployment: two deployments of one origin share the window's storage, not their menus. */
 export const liveTabsKey = (owner: string) => `platform:tabs:${owner}`;
@@ -12,9 +13,41 @@ const VERSION = 1;
 /** A window's own storage: no other window writes it, and a duplicated one starts from a copy. Resolved on each call, because touching it can throw. */
 const windowStorage: KeyValueStore = { getItem: key => sessionStorage.getItem(key), setItem: (key, value) => { sessionStorage.setItem(key, value); } };
 
-const readPane = (value: unknown) => (value === null ? null : readPaneScreen(value));
-/** A saved board may leave a pane empty; of a tab's two screens neither can be missing. */
-const isWhole = ({ panes }: Sheet) => panes.length === 1 || panes.every(({ screen }) => screen !== null);
+const readPane = (value: unknown, side = false) => (value === null ? null : (side ? readLiveSideScreen : readPaneScreen)(value));
+/** A tab shows its first screen. Its other panes may be empty, where a side screen that was closed keeps its place; two side by side keep none. */
+const isWhole = (sheet: Sheet) => sheet.panes.length === 1 || (sheet.panes[0].screen !== null && (sheet.panes[1].screen !== null || !isPlainPair(sheet)));
+
+function parseProjectionTree(node: unknown, count: number, seen: Set<number>): ProjectionTree | null {
+  if (!isRecord(node)) return null;
+  if (node.type === 'group') {
+    if (!Array.isArray(node.panes) || node.panes.length === 0) return null;
+    const panes: number[] = [];
+    for (const index of node.panes) {
+      if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= count || seen.has(index)) return null;
+      seen.add(index);
+      panes.push(index);
+    }
+    return { type: 'group', panes };
+  }
+  if (node.type !== 'branch' || (node.dir !== 'row' && node.dir !== 'column') || !Array.isArray(node.children) || node.children.length < 2
+    || !Array.isArray(node.sizes) || node.sizes.length !== node.children.length) return null;
+  const sizes: number[] = [];
+  let sum = 0;
+  for (const size of node.sizes) {
+    if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0 || size >= 100) return null;
+    sizes.push(size);
+    sum += size;
+  }
+  if (Math.abs(sum - 100) > sizes.length * 0.1) return null;
+  const children: ProjectionTree[] = [];
+  for (const child of node.children) {
+    const parsed = parseProjectionTree(child, count, seen);
+    if (!parsed) return null;
+    children.push(parsed);
+  }
+  return { type: 'branch', dir: node.dir, sizes, children };
+}
+
 function parseClosedTab(value: unknown): ClosedTab | null {
   if (!isRecord(value) || typeof value.index !== 'number' || !Number.isInteger(value.index) || value.index < 0) return null;
   const sheet = parseSheet(value.sheet, MAX_SCREENS, readPane);
@@ -26,6 +59,24 @@ function parseClosed(value: unknown, open: readonly { id: string }[]): ClosedTab
   const closed = (Array.isArray(value) ? value : []).flatMap(one => parseClosedTab(one) ?? []);
   return closed.filter(({ sheet: { id } }) => !ids.has(id) && ids.add(id)).slice(0, MAX_CLOSED);
 }
+function parseLink(value: unknown): LayoutLink | null {
+  if (!isRecord(value) || typeof value.tab !== 'string' || typeof value.sheet !== 'string' || value.sheet === '' || !isRecord(value.seen)) return null;
+  const { screens: stored, share, tree: storedTree } = value.seen;
+  if (!Array.isArray(stored) || stored.length < 1 || stored.length > MAX_SCREENS || typeof share !== 'number' || !(share > 0 && share < 100)) return null;
+  const screens = stored.flatMap(screen => parsePane(screen) ?? []);
+  if (screens.length !== stored.length) return null;
+  // Three or more screens always have one; two without are a plain pair.
+  if (storedTree === undefined) return screens.length > 2 ? null : { tab: value.tab, sheet: value.sheet, seen: { screens, share } };
+  if (screens.length === 1) return null;
+  const seen = new Set<number>();
+  const tree = parseProjectionTree(storedTree, screens.length, seen);
+  return tree && seen.size === screens.length ? { tab: value.tab, sheet: value.sheet, seen: { screens, share, tree } } : null;
+}
+/** The list with the links to saved layouts that can be read, the first of each tab. One that cannot be read costs that link only. */
+const withLinks = (tabs: LiveTabs, links: unknown): LiveTabs => (Array.isArray(links) ? links : []).reduce<LiveTabs>((list, value) => {
+  const link = parseLink(value);
+  return link && !linkOf(list, link.tab) ? withLink(list, link.tab, link) : list;
+}, tabs);
 /** Null for anything that is not a list this version wrote: the window then goes on with the shown tab. What it lets in, `liveTabs.ts` takes as it is. */
 function parseLiveTabs(raw: string | null): LiveTabs | null {
   if (raw === null) return null;
@@ -33,7 +84,7 @@ function parseLiveTabs(raw: string | null): LiveTabs | null {
   try { value = JSON.parse(raw); } catch { return null; }
   if (!isRecord(value) || value.v !== VERSION) return null;
   const board = parseBoard(value.board, { maxSheets: Infinity, maxPanes: MAX_SCREENS, readPane });
-  return board?.sheets.every(isWhole) ? { board, closed: parseClosed(value.closed, board.sheets) } : null;
+  return board?.sheets.every(isWhole) ? withLinks({ board, closed: parseClosed(value.closed, board.sheets) }, value.links) : null;
 }
 
 const sessions = createDocumentSessions<LiveTabs | null>({
@@ -44,7 +95,8 @@ const sessions = createDocumentSessions<LiveTabs | null>({
   },
   save(storage, owner, tabs) {
     if (!tabs) return 'saved';
-    try { storage.setItem(liveTabsKey(owner), JSON.stringify({ v: VERSION, ...tabs })); return 'saved'; } catch {
+    const board = { ...tabs.board, v: boardVersionFor(tabs.board.sheets) };
+    try { storage.setItem(liveTabsKey(owner), JSON.stringify({ v: VERSION, ...tabs, board })); return 'saved'; } catch {
       // An older list would bring back tabs that were closed since. Without one the next document goes on with the shown tab.
       try { sessionStorage.removeItem(liveTabsKey(owner)); } catch { /* storage is blocked: nothing is read from it either */ }
       return 'failed';
@@ -52,7 +104,7 @@ const sessions = createDocumentSessions<LiveTabs | null>({
   },
 });
 
-/** The live tabs of `owner` in this window; null while they have never had a second one. */
+/** The live tabs of `owner` in this window; null until they first have a second one, set the width of two screens, or save a layout. */
 export function useLiveTabs(owner: string): { tabs: LiveTabs | null; update: DocumentUpdate<LiveTabs | null> } {
   const { board, update } = sessions.useSession(owner, '');
   return { tabs: board, update };

@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-improvement-items",
   "private": true,
-  "version": "0.1.18",
+  "version": "0.1.19",
   "ap": {
-    "sdk": ">=0.68.0 <0.69.0"
+    "sdk": ">=0.69.0 <0.70.0"
   },
   "type": "module",
   "exports": {
@@ -23,7 +23,7 @@
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
     "@ap/mock-server": "workspace:*",
-    "lucide-react": "^1.95.0",
+    "lucide-react": "^1.96.0",
     "@ap/ui": "workspace:*"
   },
   "peerDependencies": {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FastifyInstance } from 'fastify';
 
 import { declaredContribution } from '../declared-endpoints.js';
 import type { DeclarationBundle, Routing } from '../declarations-file.js';
@@ -9,10 +10,12 @@ import { resolveBindings, validateParamValues } from '../binding-values.js';
 import { MenuUpstreamError } from '../forwarder.js';
 import { judgeQueryShape, runQuery } from '../query.js';
 import { createMenuDispatchRegistry } from '../registry.js';
+import { menuQueryDispatchRoutes } from '../routes.js';
 import type { EndpointHandlerArgs } from '../types.js';
 import type { CheckService } from '../../permissions/check-service.js';
 import { routedBundle } from './bundle-fixtures.js';
 import { menuSnapshotFor } from '../../../test-support/menu-snapshot.js';
+import { COOKIE, WORKSPACE, stubCheckService, stubSessionService, transportApp } from '../../../test-support/platform-route-stubs.js';
 
 const actor = { actor_id: 'syn-actor', workspace_id: 'syn-workspace', role_level: 'user' } as EndpointHandlerArgs['actor'];
 const args = (context: Record<string, unknown> = { scopeId: 'SITE-A' }): EndpointHandlerArgs => ({ actor, context, scopes: [{ site: 'SITE-A', rooms: ['RA1', 'RA2'] }, { site: 'SITE-B', rooms: ['RB1'] }], params: { q: 'synthetic' }, correlationId: 'syn-cid', sessionVersion: async () => 'syn-sv' });
@@ -273,4 +276,94 @@ it('resolve-keys with skip: a key resolving to a skipped room is forbidden and t
     mainCalls++; yield { value: 1 };
   } });
   expect(await endpoint.handle(args())).toMatchObject({ outcome: 'forbidden', data: null }); expect(mainCalls).toBe(0);
+});
+
+describe('core-made answers carry every declared assessment kind over HTTP (#4963)', () => {
+  let app: FastifyInstance | undefined;
+  afterEach(async () => { await app?.close(); app = undefined; });
+
+  async function queryHttp(endpointId: string, roomNames: string[], params: Record<string, unknown>, rowsToYield: unknown[] = [{ site: 'SITE-A', room: 'RA1', value: '7' }]) {
+    const calls: ConnectorLeg[] = [];
+    const call = { statement: 'SELECT :rooms, :site', params: { rooms: 'scope.rooms' as const, site: 'scope.site' as const } };
+    const scopeCheck = { mode: 'verify-rows' as const, siteField: '/site', roomField: '/room' };
+    const routes: Routing['routes'] = [{ sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'] }];
+    const sort: NonNullable<Routing['merge']>['sort'] = [{ field: 'value', direction: 'asc', unique: true }];
+    const baseSpec = { menuId: 'syn', permission: 'syn:view', requiresScope: true, context: { roomNames: 'apply' as const }, kinds: ['coverage' as const, 'collection' as const], mergeTimeDomain: false };
+    const bundle: DeclarationBundle = {
+      endpoints: [
+        { ...baseSpec, id: 'syn.skip', paramKeys: [], limits: { maxRows: 4 } },
+        { ...baseSpec, id: 'syn.partialSkip', paramKeys: [], limits: { maxRows: 4 } },
+        { ...baseSpec, id: 'syn.pagedSkip', paramKeys: ['page', 'pageSize', 'sorting'] },
+      ],
+      actions: [],
+      permissions: [{ permission: 'syn:view', capability: 'workspace.read' }],
+      targets: { 'tgt-1': { kind: 'sql', dialect: 'postgres', connectionFile: '/syn/secret' } },
+      endpointOwners: {
+        'syn.skip': { routes, call, scopeCheck, unroutedRooms: 'skip' },
+        'syn.partialSkip': { routes, call, scopeCheck, unroutedRooms: 'skip', merge: { partial: 'coverage', sort } },
+        'syn.pagedSkip': { routes, call, scopeCheck, unroutedRooms: 'skip', merge: { maxWindow: 4, sort } },
+      },
+    };
+    const contribution = declaredContribution({
+      bundle,
+      snapshot: menuSnapshotFor(bundle),
+      checkService: stubCheckService(true),
+      connectorFactories: {
+        sql: () => ({
+          async *query(leg) {
+            calls.push(leg);
+            for (const row of rowsToYield) yield row;
+          },
+        }),
+      },
+    });
+    const registry = createMenuDispatchRegistry([contribution], {
+      scopeResolver: { resolve: async () => [{ site: 'SITE-A', rooms: ['RA1', 'RA2'] }] },
+    });
+    app = await transportApp(async (instance) => {
+      await instance.register(menuQueryDispatchRoutes, {
+        sessionService: stubSessionService(),
+        workspaceId: WORKSPACE,
+        registry,
+        sessionVersionOf: async () => 'sv-1',
+      });
+    }, null);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/',
+      headers: COOKIE,
+      payload: { endpoint: endpointId, context: { scopeId: 'SITE-A', roomNames }, params },
+    });
+    return { response, calls };
+  }
+
+  const expectedUnknown = [
+    { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
+    { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+  ];
+
+  it.each([
+    ['no target with unroutedRooms: skip', 'syn.skip', ['RA2'], {}],
+    ['no target with merge.partial: coverage', 'syn.partialSkip', ['RA2'], {}],
+    ['no target on a paged endpoint', 'syn.pagedSkip', ['RA2'], { page: 0, pageSize: 2, sorting: [] }],
+  ])('%s returns every declared kind as unknown/source_unavailable without calling a connector', async (_label, endpointId, rooms, params) => {
+    const { response, calls } = await queryHttp(endpointId, rooms, params);
+    expect(response.statusCode).toBe(200);
+    const body = response.json<{ outcome: string; assessments: Record<string, unknown>[]; trust: unknown }>();
+    expect(body).toMatchObject({ outcome: 'empty', assessments: expectedUnknown, trust: null });
+    for (const assessment of body.assessments) expect(assessment).not.toHaveProperty('explainsEmpty');
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['with rows', [{ site: 'SITE-A', room: 'RA1', value: '7' }], 'ok'],
+    ['with zero rows', [], 'empty'],
+  ])('one target with coverage and no merge.partial (%s) returns every declared kind as unknown/source_unavailable', async (_label, rows, outcome) => {
+    const { response, calls } = await queryHttp('syn.skip', ['RA1'], {}, rows);
+    expect(response.statusCode).toBe(200);
+    const body = response.json<{ outcome: string; assessments: Record<string, unknown>[]; trust: unknown }>();
+    expect(body).toMatchObject({ outcome, assessments: expectedUnknown, trust: null });
+    for (const assessment of body.assessments) expect(assessment).not.toHaveProperty('explainsEmpty');
+    expect(calls).toHaveLength(1);
+  });
 });

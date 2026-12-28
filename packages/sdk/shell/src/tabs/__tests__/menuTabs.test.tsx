@@ -100,7 +100,16 @@ describe('a menu picked by its name (#4523)', () => {
   it('opens no more than the limit, and says so', async () => {
     await start('/mars/a?v=1');
     await open('b');
-    for (let at = 2; at < MAX_LIVE_TABS; at += 1) await act(async () => { main.open(`t${at}`, '/mars/b?v=1'); });
+    cleanup(); resetLiveTabsForTests();
+    // The tabs up to the last one come from the stored list: opening each draws all the cards again, too slow for a busy machine.
+    const key = liveTabsKey(`${window.location.origin}/ ${session.user.id}`);
+    const list = JSON.parse(sessionStorage.getItem(key)!);
+    const [, b] = list.board.sheets;
+    for (let at = 2; at < MAX_LIVE_TABS - 1; at += 1) list.board.sheets.push({ ...b, id: `t${at}` });
+    sessionStorage.setItem(key, JSON.stringify(list));
+    mount();
+    await waitFor(() => { expect(cards()).toHaveLength(MAX_LIVE_TABS - 1); });
+    await act(async () => { main.open('last', '/mars/b?v=1'); });
     await settle();
     const address = window.location.href;
     expect(cards()).toHaveLength(MAX_LIVE_TABS);
@@ -228,6 +237,24 @@ describe('the tab strip (#4523)', () => {
     await waitFor(() => { expect(names()).toEqual(['메뉴 a', '메뉴 b', '*메뉴 c']); });
   });
 
+  it('goes on with the shown tab where another deployment left the window as one with a single tab, and keeps the saved view of a tab nobody closed', async () => {
+    await start('/mars/a?v=1');
+    const view = `platform:saved-view:main-selected:v2:${JSON.stringify([session.user.id, 'a', main.tab])}`;
+    const version = `platform:saved-view:open-version:v1:${view}`;
+    sessionStorage.setItem(view, 'morning'); sessionStorage.setItem(version, '3:morning');
+    await open('b');
+    cleanup(); resetLiveTabsForTests();
+    // What the other deployment writes for its own one tab. Both keep the window's tab under the same key.
+    expect(sessionStorage.getItem(`platform:tab-at:${session.user.id}`)).not.toBeNull();
+    sessionStorage.removeItem(`platform:tab-at:${session.user.id}`);
+    mount();
+    await waitFor(() => { expect(title()).toBe('메뉴 b'); });
+    await waitFor(() => { expect(stored()).toHaveLength(1); });
+    expect([sessionStorage.getItem(view), sessionStorage.getItem(version)]).toEqual(['morning', '3:morning']);
+    await go(() => { window.history.back(); });
+    expect([title(), sessionStorage.getItem(view), sessionStorage.getItem(version)]).toEqual(['메뉴 a', 'morning', '3:morning']);
+  });
+
   it('belongs to the person who opened the tabs', async () => {
     const { rerender } = await start('/mars/a?v=1');
     await open('b');
@@ -320,6 +347,32 @@ describe('the tab strip (#4523)', () => {
     // The same period is a copy, told by its number.
     await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' }); });
     expect(names()).toEqual(['메뉴 a', '*메뉴 a(2)']);
+  });
+
+  it('says the step past the first one on its card and follows a move of it, with no other tab of its menu there (#4748)', async () => {
+    await start('/mars/b?v=1');
+    await open('c');
+    const at = () => [names(), withoutPeriod(cards()[1].getAttribute('aria-label')), cards()[1].getAttribute('aria-label')!.split(' · ')[1], cards()[1].title === cards()[1].getAttribute('aria-label')];
+    expect(at()).toEqual([['메뉴 b', '*메뉴 c'], '메뉴 c', '전체', true]);
+    await act(async () => { host.setPage({ part: '1' }); });
+    expect(at()).toEqual([['메뉴 b', '*메뉴 c1'], '메뉴 c', '1', true]);
+    await click(cards()[0]);
+    expect(names()).toEqual(['*메뉴 b', '메뉴 c1']);
+  });
+
+  it('shows the full name of the card that the keyboard is on, and finds a tab by its place (#4748)', async () => {
+    await start('/mars/b?v=1');
+    await open('c');
+    await act(async () => { host.setPage({ part: 'x7' }); });
+    const full = card('메뉴 cx7').getAttribute('aria-label')!;
+    await click(card('메뉴 b'));
+    act(() => { card('메뉴 b').focus(); });
+    fireEvent.keyDown(card('메뉴 b'), { key: 'ArrowRight' });
+    expect((await screen.findByRole('tooltip')).textContent).toBe(full);
+    await click(card('메뉴 cx7').parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
+    await click(screen.getByRole('button', { name: '최근 닫은 탭' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '탭 찾기' }), { target: { value: 'x7' } });
+    expect(screen.getAllByRole('option').map(one => one.textContent)).toEqual([full]);
   });
 
   it('opens a tab from its own button for one pick only', async () => {

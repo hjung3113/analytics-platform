@@ -2,7 +2,7 @@
 // router and query client; only fetch is stubbed.
 
 import { listVocsQuerySchema } from '@ap/feature-shared';
-import type { QueryClient } from '@tanstack/react-query';
+import { onlineManager, type QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
@@ -87,6 +87,7 @@ async function navigateSearch(patch: Record<string, unknown>) {
 }
 
 afterEach(() => {
+  onlineManager.setOnline(true);
   expect(mounted?.unhandled ?? []).toEqual([]);
   vi.unstubAllGlobals();
   nextPage = () => jsonResponse(200, { items: PAGE_TWO, page: { has_more: false } });
@@ -503,4 +504,28 @@ describe('Inbox and 내 VOC cursor paging (#1175)', () => {
       expect(await screen.findByText('둘째 페이지 C')).toBeInTheDocument();
     },
   );
+});
+
+describe('Inbox list not answered yet (#4784)', () => {
+  it('shows loading while the first read waits offline, and the empty text only after a real 0', async () => {
+    firstPage = (request) =>
+      jsonResponse(200, {
+        items: vocsQuery(request).raw.view === 'my' ? PAGE_ONE : [],
+        page: { has_more: false },
+      });
+    mount('/vocs?view=my');
+    expect(await screen.findByText('첫 페이지 A')).toBeInTheDocument();
+
+    act(() => onlineManager.setOnline(false));
+    const before = listRequests().length;
+    await navigateSearch({ view: 'inbox' });
+
+    expect(await screen.findByRole('rowgroup', { name: 'VOC 목록 로딩 중' })).toBeInTheDocument();
+    expect(screen.queryByText('큐가 비었습니다')).not.toBeInTheDocument();
+    expect(listRequests()).toHaveLength(before);
+
+    act(() => onlineManager.setOnline(true));
+    expect(await screen.findByText('큐가 비었습니다')).toBeInTheDocument();
+    expect(screen.queryByRole('rowgroup', { name: 'VOC 목록 로딩 중' })).not.toBeInTheDocument();
+  });
 });

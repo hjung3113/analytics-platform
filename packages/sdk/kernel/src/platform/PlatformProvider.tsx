@@ -5,7 +5,8 @@ import { stripDetailExpansion } from '../links/detail-expansion';
 import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortCache } from '../scope/selection-port-cache';
 import { createScopeSelectorRequest } from '../scope/scopeSelectorRequest';
-import { addressPath, addressStateReference, createAddressStateLocation, type AddressStatePolicy } from '../context/address-state-location';
+import { createAddressStateLocation, type AddressStatePolicy } from '../context/address-state-location';
+import { addressPath, addressStateReference } from '../context/address-state-reference';
 import { createBrowserLocation, type PlatformLocation } from '../context/location';
 import { createPaletteFocus, useFocusGate } from '../context/paletteFocus';
 import { createPageNavigation } from '../context/pageNavigation';
@@ -29,7 +30,7 @@ import type { DownloadAhead } from './link-preload';
 import { MainScreenProvider } from './MainScreenProvider';
 import { createSessionDraftStore } from './sessionDraft';
 import { createNavigationGuard } from './navigationGuard';
-import { createTabMemory } from './tab-memory';
+import { createTabMemory, type TabGeneration } from './tab-memory';
 import { splitWindow } from './window-stamp';
 import { createSupportRegistry } from '../saved-view/useSavedViewSupport';
 import { createViewSlotStore } from '../saved-view/table-slots';
@@ -147,12 +148,13 @@ function RecentVisits({ local, preferences, registry, recentRef, children }: {
   return <RecentContext.Provider value={recent}>{children}</RecentContext.Provider>;
 }
 
-function CommitGeneration({ authority, generation }: { authority: { current: string | null }; generation: string }) {
-  // Insertion effects survive layout replay and hiding.
+function CommitGeneration({ authority, generation, tabMemories, tabGeneration }: { authority: { current: string | null }; generation: string; tabMemories: ReturnType<typeof createTabMemory>; tabGeneration: TabGeneration }) {
+  // Insertion effects on an earlier sibling run before child unmounts and layout cleanups in the subtree.
   useInsertionEffect(() => {
     authority.current = generation;
     return () => { authority.current = null; };
   }, [authority, generation]);
+  useInsertionEffect(() => { tabMemories.enter(tabGeneration); }, [tabMemories, tabGeneration]);
   return null;
 }
 
@@ -288,23 +290,42 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const wasHidden = useRef(false);
   const preferenceState = usePreferenceState(preferences, ['lastScope']);
   // Another tab of the account may have changed a list since this tab's snapshot (#2033): coming back to the tab re-reads the server once,
-  // so the next change applies on top of the fresh value. The controller skips the read while any edit of this account is pending or in flight.
+  // so the next change applies on top of the fresh value. A return through the back/forward cache also resumes table edits.
   useEffect(() => {
     if (document.visibilityState === 'hidden') wasHidden.current = true;
-    const onVisible = () => {
+    let returnEvent: string | undefined;
+    let returnTimer: number | undefined;
+    const clearReturn = () => {
+      window.clearTimeout(returnTimer);
+      returnEvent = undefined;
+    };
+    const onVisible = (event: Event) => {
       if (document.visibilityState !== 'visible') {
         wasHidden.current = true;
+        clearReturn();
         return;
       }
       if (wasHidden.current) {
         wasHidden.current = false;
         hierarchyRefresh.publish({ reason: 'tab-return' });
       }
-      preferences?.refresh();
+      if (!preferences || (returnEvent !== undefined && returnEvent !== event.type)) return;
+      // Paired notifications in the same turn describe one return. Mark it before any later edit can send.
+      clearReturn();
+      returnEvent = event.type;
+      returnTimer = window.setTimeout(clearReturn, 0);
+      preferences.refresh();
     };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) onVisible(event); };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onVisible);
-    return () => { document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); };
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      clearReturn();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, [hierarchyRefresh, preferences]);
   useEffect(() => onlineManager.subscribe(online => {
     if (online) hierarchyRefresh.publish({ reason: 'reconnect' });
@@ -323,10 +344,11 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const openRecords = useOpenRecords(savedViews, userId);
   const [guard] = useState(createNavigationGuard);
   const [tabMemories] = useState(() => createTabMemory(guard));
-  const tabGeneration = useMemo(() => ({ session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration }), [epoch, userId, sessionEpoch, screenSessionGeneration]);
+  const tabGeneration = useMemo(() => ({ user: `${epoch}:${userId}`, session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration }), [epoch, userId, sessionEpoch, screenSessionGeneration]);
   const tabMemory = useMemo(() => tabMemories.of(tabGeneration), [tabMemories, tabGeneration]);
-  useInsertionEffect(() => { tabMemories.enter(tabGeneration); }, [tabMemories, tabGeneration]);
+  useInsertionEffect(() => { tabMemories.serve(savedViews); }, [tabMemories, savedViews]);
   useLayoutEffect(() => tabMemories.attach(), [tabMemories, tabGeneration]);
+  useLayoutEffect(() => { tabMemories.reconcile(); }, [tabMemories, savedViews]);
   // A new session generation never asks: a request still open for the old one is dropped (never confirmed).
   useEffect(() => { guard.dropRequest(); }, [guard, gen]);
   const [usageSessionId] = useState(() => {
@@ -560,8 +582,8 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const overlay = useMemo((): OverlayState => ({ paletteOpen, paletteSession, switcherOpen, switcherSession }), [paletteOpen, paletteSession, switcherOpen, switcherSession]);
   return (
     <AppContext.Provider value={value}>
-      {/* Replace the session authority before layout cleanups in its subtree. */}
-      <CommitGeneration authority={generationAuthority} generation={gen} />
+      {/* Replace the session authority and tab generation before layout cleanups in its subtree. */}
+      <CommitGeneration authority={generationAuthority} generation={gen} tabMemories={tabMemories} tabGeneration={tabGeneration} />
       <ToastsContext.Provider value={toasts}>
         <OverlayContext.Provider value={overlay}>
           <RecentVisits local={localRecent} preferences={preferences} registry={registry} recentRef={recentRef}>

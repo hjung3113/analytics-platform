@@ -1,5 +1,5 @@
 import { PlatformSubscriptionSource, useMainBound } from './subscriptions';
-import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hasDotSegment, isAppPath } from '../context/location';
 import { createPageNavigation } from '../context/pageNavigation';
@@ -8,9 +8,9 @@ import { createDraftStore, type DraftStore } from '../query/draft-state';
 import type { RecentScreensStore } from '../context/recentScreens';
 import { enterPane } from '../links/detail-expansion';
 import { withPagePreset } from '../registry/registry';
-import { keepCarried, routeKey } from './tab-stamp';
-import { useMainTab } from './useMainTab';
-import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
+import { keepCarried, resolvePlace, routeKey } from './tab-stamp';
+import { useTabKey } from './useMainTab';
+import { AppContext, MainTabContext, SideRecordContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
 import { useControlledEntry, type AddressEntry } from './visit';
 
@@ -19,6 +19,8 @@ export type PaneScreen = {
   menuId: string; params: Record<string, string>; query: string;
   /** Only on the screen beside the first one («옆에 열기»): its period is a range selected in `menuId`, opened over the period `before`. */
   carried?: CarriedPeriod;
+  /** The record place an entry or tab list names for a side screen. */
+  home?: { tab: string; side: string | null };
 };
 export type CarriedPeriod = { menuId: string; before: { from: string | null; to: string | null } };
 
@@ -82,27 +84,47 @@ export function PaneScreenProvider({ onChange, ...pane }: Omit<PaneProps, 'write
   return <PaneScreenBody {...pane} write={write} />;
 }
 
+const noSubscribe = () => () => {};
+
 /**
  * The screen beside the main screen's first one (ADR-0190): a pane whose screen lives in the history entry. A write is one Back step at
  * the same address, or a replace. Unlike a board pane, a write that would drop unsaved input waits for the person's answer. Draws nothing
  * while no screen is beside, and throws without `mainTabs`. The caller admits `useMainTab().side` first, under the preconditions of `PaneScreenProvider`. `onLeave` gets
- * a destination that cannot be drawn in a pane.
+ * a destination that cannot be drawn in a pane; it answers `false` when the host did not go there, and the link then reports no move.
  */
-export function SideScreenProvider({ paneLabel, onLeave, children }: { paneLabel?: string; onLeave: (href: string) => void; children: ReactNode }) {
-  const { screenKey, side } = useMainTab();
+export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, children }: { side?: string; paneLabel?: string; onLeave: (href: string) => unknown; children: ReactNode }) {
   const tabs = useContext(MainTabContext);
+  const screenKey = useTabKey();
+  const item = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => {
+    if (!tabs) return null;
+    const list = tabs.sides();
+    return sideProp === undefined ? list[0] ?? null : list.find(entry => entry.id === sideProp) ?? null;
+  });
+  const sideId = item?.id ?? null;
+  const side = item?.screen ?? null;
   const route = side && routeKey(side);
-  // A writer of this pane belongs to the tab, menu and path values it was drawn for; conditions and Scope are what it writes.
+  const homeTab = side?.home?.tab;
+  const homeSide = side?.home?.side;
+  // A writer of this pane belongs to the tab, side id, menu and path values it was drawn for; conditions and Scope are what it writes.
   const readLive = useCallback(() => {
-    const shown = tabs?.screenKey() === screenKey ? tabs.side() : null;
-    return shown && routeKey(shown) === route ? shown : null;
-  }, [tabs, screenKey, route]);
-  const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => tabs?.writeSide(screenKey, keepCarried(next, readLive()), {
+    if (sideId === null || tabs?.screenKey() !== screenKey) return null;
+    const shown = tabs.sides().find(entry => entry.id === sideId)?.screen ?? null;
+    return shown && routeKey(shown) === route && shown.home?.tab === homeTab && shown.home?.side === homeSide ? shown : null;
+  }, [tabs, screenKey, sideId, route, homeTab, homeSide]);
+  const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => (sideId === null ? false : tabs?.writeSide(screenKey, { do: 'edit', id: sideId, screen: keepCarried(next, readLive()) }, {
     replace: how === 'replace', kind, amends, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
-  }) ?? false, [tabs, screenKey, readLive]);
-  if (!side) return null;
-  return <SideScreenContext.Provider value={true}>
-    <PaneScreenBody key={screenKey} paneId={`side:${screenKey}`} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs?.sideRecent(screenKey)} onLeave={onLeave}>{children}</PaneScreenBody>
+  }) ?? false), [tabs, screenKey, sideId, readLive]);
+  const homeKey = homeTab === undefined ? undefined : tabs?.keyOf(homeTab);
+  const record = useMemo(() => homeKey !== undefined && homeSide !== undefined
+    ? resolvePlace(homeKey, homeSide) : null, [homeKey, homeSide]);
+  if (!tabs) throw new Error('SideScreenProvider needs a PlatformProvider with mainTabs');
+  if (!side || sideId === null) return null;
+  const recentPlace = record ?? resolvePlace(screenKey, sideId);
+  const paneId = sideId === 'side' ? `side:${screenKey}` : `side:${screenKey}:${sideId}`;
+  return <SideScreenContext.Provider value={sideId}>
+    <SideRecordContext.Provider value={record}>
+      <PaneScreenBody key={record ? JSON.stringify([paneId, record.tab, record.place]) : paneId} paneId={paneId} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs.sideRecent(recentPlace.tab, recentPlace.place)} onLeave={onLeave}>{children}</PaneScreenBody>
+    </SideRecordContext.Provider>
   </SideScreenContext.Provider>;
 }
 
@@ -111,7 +133,7 @@ type PaneWrite = (next: PaneScreen, how: 'push' | 'replace', step: {
   kind: PaneWriteKind; amends?: boolean; run?: () => boolean; admit: () => void; onWritten?: () => void;
 }) => boolean;
 type PaneProps = {
-  paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => void;
+  paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => unknown;
   /** What is shown at the time of the call, null once this pane's screen is not. Absent, the pane keeps its unanswered proposals itself. */
   readLive?: () => PaneScreen | null;
   /** The record of what was seen here; a board pane keeps none. */
@@ -213,8 +235,7 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStor
         navigation.advance(path + query, options?.focus);
       } });
     }
-    latest.current(href);
-    return true;
+    return latest.current(href) !== false;
   }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry, write]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);

@@ -191,18 +191,24 @@ function DetailStub({
 // ── Stub VocList to use real component but mock managed-systems query ─────────
 
 // VocList imports useQuery for managed-systems — stub @tanstack/react-query
+const stubQueryClient = {
+  getQueryCache: () => ({ find: () => undefined, findAll: () => [], get: () => undefined, remove: () => undefined }),
+};
 vi.mock('@tanstack/react-query', () => ({
-  // The real useVocListPages imports these two. Its placeholder data is not exercised here.
+  // The real useVocListPages imports these. Its placeholder data is not exercised here.
   hashKey: (key: unknown) => JSON.stringify(key),
+  notifyManager: { batch: <T,>(fn: () => T) => fn() },
+  useQueryClient: () => stubQueryClient,
   useInfiniteQuery: (options: {
     queryKey?: readonly unknown[];
     queryFn?: (context: {
       signal: AbortSignal;
       pageParam: string | undefined;
+      queryKey: readonly unknown[];
     }) => Promise<unknown>;
   }) => {
     if (options.queryKey?.[0] === 'vocs' && options.queryFn) {
-      void options.queryFn({ signal: new AbortController().signal, pageParam: undefined });
+      void options.queryFn({ signal: new AbortController().signal, pageParam: undefined, queryKey: options.queryKey });
     }
     return {
       data: { pages: [{ items: [], page: { has_more: false } }], pageParams: [undefined] },
@@ -332,7 +338,8 @@ describe('InboxScreen', () => {
       expect(screen.queryByText('심각도')).not.toBeInTheDocument();
       expect(screen.queryByRole('checkbox', { name: '높음' })).not.toBeInTheDocument();
     } else {
-      expect(screen.getByText('심각도')).toBeInTheDocument();
+      // The list has a column of the same name.
+      expect(screen.getByText('심각도', { ignore: '[role=columnheader]' })).toBeInTheDocument();
       expect(screen.getByRole('checkbox', { name: '높음' })).toBeChecked();
     }
   });
@@ -497,19 +504,13 @@ describe('InboxScreen', () => {
       ]));
       render(<InboxTestHarness view="inbox" />);
 
-      const assignedRow = within(screen.getByRole('row', { name: /VOC-001/ }));
-      expect(assignedRow.getAllByRole('term').map((term) => term.textContent)).toEqual(['담당자', '신고자']);
-      const owner = assignedRow.getByTitle(ownerName);
-      const reporter = assignedRow.getByTitle(reporterName);
-      expect(owner).toHaveTextContent(ownerName);
-      expect(owner.previousElementSibling).toHaveTextContent('담당자');
-      expect(reporter).toHaveTextContent(reporterName);
-      expect(reporter.previousElementSibling).toHaveTextContent('신고자');
-
-      const unassignedRow = within(screen.getByRole('row', { name: /VOC-002/ }));
-      expect(unassignedRow.getAllByRole('term').map((term) => term.textContent)).toEqual(['담당자', '신고자']);
-      expect(unassignedRow.getByText('담당자 없음')).toBeVisible();
-      expect(unassignedRow.getByText(reporterName)).toBeVisible();
+      expect(screen.getByRole('row', { name: /VOC-001/ })).toHaveAccessibleName(
+        new RegExp(`담당자 ${ownerName} .*신고 ${reporterName}$`),
+      );
+      expect(screen.getByTitle(ownerName)).toHaveTextContent(ownerName);
+      expect(screen.getByRole('row', { name: /VOC-002/ })).toHaveAccessibleName(
+        new RegExp(`담당자 없음 .*신고 ${reporterName}$`),
+      );
     } finally {
       actors.mockRestore();
     }
@@ -528,7 +529,8 @@ describe('InboxScreen', () => {
       render(<InboxTestHarness view="inbox" />);
 
       const row = within(screen.getByRole('row', { name: /VOC-001/ }));
-      expect(row.getAllByText(expected)).toHaveLength(2);
+      expect(row.getByText(expected)).toBeVisible();
+      expect(row.getByText(`신고 ${expected}`)).toBeVisible();
       expect(row.queryByText('담당자 없음')).not.toBeInTheDocument();
     } finally {
       actors.mockRestore();
@@ -616,18 +618,8 @@ describe('InboxScreen', () => {
     searchState = { view: 'inbox' };
     render(<InboxTestHarness view="inbox" />);
 
-    await waitFor(() => {
-      expect(screen.getByText('피드백 1')).toBeInTheDocument();
-    });
-
-    // VocRow emits click on the row element. Find the first row.
-    const row = screen.getAllByRole('row')[0];
-    if (row) {
-      fireEvent.click(row);
-    } else {
-      // Fallback: click the title text directly (VocRow may use different role)
-      fireEvent.click(screen.getByText('피드백 1'));
-    }
+    // The row of `VocInboxTable`, found by the name it takes from its cells.
+    fireEvent.click(await screen.findByRole('row', { name: /^피드백 1 / }));
 
     expect(navigateMock).toHaveBeenCalled();
     const [callArg] = navigations();

@@ -3,7 +3,7 @@ import { Ban, ChevronDown, FilePen, FilePlus2, FileX2, Loader2, RefreshCw, Rotat
 import { formatFeedTime, useI18n, useMessages, type AuditMore } from '@ap/kernel';
 import { Button, cn, StatusBadge } from '@ap/ui';
 import { compareAuditEvents, type AuditEvent, type Text } from '@ap/contracts';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { DRAWER_MESSAGES } from './messages';
 import { outcomeTone } from '../state/outcomePresentation';
 import { releaseFocusLater } from '../state/releaseFocusLater';
 import { StateMessageContent, useStateMessageBox } from '../StateView';
@@ -43,7 +43,7 @@ export type AuditTimelineProps<TEvent extends AuditEvent = AuditEvent> = {
  *  the plain list. The whole list, appended pages included, is sorted by the same comparison. */
 export function AuditTimeline<TEvent extends AuditEvent>({ events, more, fields, actorName, changeTitle, renderRowMetadata }: AuditTimelineProps<TEvent>) {
   const { t, tx, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DRAWER_MESSAGES);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const captionRef = useRef<HTMLParagraphElement>(null);
   const noticeRef = useRef<HTMLDivElement>(null);

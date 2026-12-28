@@ -263,6 +263,19 @@ export function useHostNotice(): {
   return { notify, dismiss };
 }
 
+type Notify = NonNullable<HostSeam['notify']>;
+let mountedNotice: Notify | null = null;
+
+/** The bridge replaces this notice function when it configures the current session transport. */
+export function setMountedHostNotice(notify: Notify | null): void {
+  mountedNotice = notify;
+}
+
+/** For a late command failure whose user and sign-in have already been checked. */
+export function getMountedHostNotice(fallback: Notify): Notify {
+  return mountedNotice ?? fallback;
+}
+
 export function useHostHere(): string {
   const { useHere } = useHostSeam();
   if (useHere === undefined) throw new Error('HostSeamProvider is missing');

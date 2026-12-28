@@ -12,7 +12,7 @@ import { WINDOW_NARROW_BELOW, fillArea, windowArea } from './windowLayout';
 const NO_AREA: FloatingArea = { left: 0, top: 0, width: 0, height: 0 };
 /** Where the ordinary screen's page header ends inside the area box (0 when the screen draws none): a window never covers it. */
 const pageHeaderBottom = (container: HTMLElement): number => {
-  const header = container.querySelector('[data-page-sticky-header] > header');
+  const header = container.querySelector('[data-page-sticky-header] header');
   return header ? Math.max(0, Math.round(header.getBoundingClientRect().bottom - container.getBoundingClientRect().top)) : 0;
 };
 /** The first window of a user: 60% × 70% of the area, nearly centred (prototype A). Computed here, in the lazy chunk, never stored. */

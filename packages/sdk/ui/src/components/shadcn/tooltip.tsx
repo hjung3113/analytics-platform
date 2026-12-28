@@ -91,7 +91,7 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
       <TooltipTrigger asChild title={title} aria-describedby={describedBy}
         onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
         onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
-      <TooltipContent portal onEscapeKeyDown={event => {
+      <TooltipContent portal className="max-w-(--radix-tooltip-content-available-width) wrap-anywhere" onEscapeKeyDown={event => {
         onEscapeKeyDown?.(event);
         setOpen(false);
       }}>{label}</TooltipContent>

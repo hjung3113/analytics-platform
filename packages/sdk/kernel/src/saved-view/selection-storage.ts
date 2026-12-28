@@ -19,8 +19,34 @@ export function writeSelected(key: string, paneId: string | null, id: string | n
   try { if (id === null) window.sessionStorage.removeItem(key); else window.sessionStorage.setItem(key, id); } catch { if (id === null) memory.delete(key); else memory.set(key, id); }
 }
 
+/** What was written under the key, '' for a clear, or null where nothing was. Throws where the storage refuses and this runtime keeps nothing. */
+export const readKept = (key: string) => memory.get(key) ?? window.sessionStorage.getItem(key);
+
+const MAIN_SELECTED = 'platform:saved-view:main-selected:v2:', OPEN_VERSION = 'platform:saved-view:open-version:v1:';
+/** Where the main screen of a menu keeps its selection. `tab`: the live tab, empty in a host without them. */
+export const mainSelectionKey = (userId: string, menuId: string, tab: string) => `${MAIN_SELECTED}${JSON.stringify([userId, menuId, ...(tab ? [tab] : [])])}`;
 /** The version `OpenView` sends, kept beside the selection of a main screen for when it comes back. An earlier version of the platform does not read it. */
-export const openVersionKey = (selection: string) => `platform:saved-view:open-version:v1:${selection}`;
+export const openVersionKey = (selection: string) => `${OPEN_VERSION}${selection}`;
+/** The person and live tab a selection, or the version beside it, belongs to; null for any other key, also one of no tab. */
+function tabOfKey(key: string): { userId: unknown; tab: unknown } | null {
+  const selection = key.startsWith(OPEN_VERSION) ? key.slice(OPEN_VERSION.length) : key;
+  if (!selection.startsWith(MAIN_SELECTED)) return null;
+  try {
+    const parts: unknown = JSON.parse(selection.slice(MAIN_SELECTED.length));
+    return Array.isArray(parts) && parts.length === 3 ? { userId: parts[0], tab: parts[2] } : null;
+  } catch { return null; }
+}
+/** Drops what these tabs of a person kept: nothing opens them again. The caller names them, since another deployment on this origin keeps its tabs here too. */
+export function dropSelectionsOf(userId: string, tabs: ReadonlySet<string>) {
+  if (tabs.size === 0) return;
+  const isOver = (key: string) => { const of = tabOfKey(key); return of !== null && of.userId === userId && tabs.has(of.tab as string); };
+  for (const key of [...memory.keys()].filter(isOver)) memory.delete(key);
+  try {
+    const { sessionStorage } = window;
+    const stored = Array.from({ length: sessionStorage.length }, (_, at) => sessionStorage.key(at) ?? '');
+    for (const key of stored.filter(isOver)) sessionStorage.removeItem(key);
+  } catch { /* The storage refuses: what it holds goes with the window. */ }
+}
 export function readOpenVersion(key: string, id: string): number | null {
   let kept = memory.get(key) ?? null;
   try { kept ??= window.sessionStorage.getItem(key); } catch { /* What this runtime keeps is all there is. */ }

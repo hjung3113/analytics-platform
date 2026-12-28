@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { formatText, useMessages, type Lang } from '@ap/kernel';
 import { Button, cn, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 
 /** Rows per page of the canvas charts' table view: the table is a text alternative, not a data grid. */
 export const INTERVAL_TABLE_PAGE_SIZE = 20;
@@ -26,7 +26,7 @@ export function IntervalTable({ title, columns, count, rows, page, onPage, capti
   caption?: ReactNode;
   describedBy?: string;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const pages = Math.max(1, Math.ceil(count / INTERVAL_TABLE_PAGE_SIZE));
   // `page` is a 0-based index; out-of-range or fractional input is clamped to a real page.
   const current = Math.max(0, Math.min(Math.floor(page) || 0, pages - 1));
@@ -52,16 +52,16 @@ export function IntervalTable({ title, columns, count, rows, page, onPage, capti
 }
 
 const DURATION_UNITS = [
-  [86_400_000, COMPONENTS_MESSAGES.durationDays],
-  [3_600_000, COMPONENTS_MESSAGES.durationHours],
-  [60_000, COMPONENTS_MESSAGES.durationMinutes],
-  [1_000, COMPONENTS_MESSAGES.durationSeconds],
+  [86_400_000, CHART_MESSAGES.durationDays],
+  [3_600_000, CHART_MESSAGES.durationHours],
+  [60_000, CHART_MESSAGES.durationMinutes],
+  [1_000, CHART_MESSAGES.durationSeconds],
 ] as const;
 
 /** A wall-clock length in its whole units, largest first (`1시간 5분`, `1h 5m`); under a second it reads in ms, a positive length under 1ms as `<1ms`. */
 export function formatDurationMs(ms: number, lang: Lang): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
-  if (ms < 1_000) return formatText(COMPONENTS_MESSAGES.durationMilliseconds, lang, { n: ms > 0 && ms < 1 ? '<1' : Math.floor(ms) });
+  if (ms < 1_000) return formatText(CHART_MESSAGES.durationMilliseconds, lang, { n: ms > 0 && ms < 1 ? '<1' : Math.floor(ms) });
   let rest = Math.floor(ms / 1_000) * 1_000;
   const parts: string[] = [];
   for (const [size, text] of DURATION_UNITS) {

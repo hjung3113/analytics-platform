@@ -137,6 +137,25 @@ describe('HW Time saved view panels', () => {
     expect(storedPercent({ getItem: () => savedLayout('A') ?? null }, 'hw-time-v2:v2')!.hidden).toContain('previous'); // O-1 owner decision
   });
 
+  it('opens a stored layout that holds the equipment × day heatmap where it was, without a workspace diagnostic', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const group = (id: string) => ({ type: 'group', panels: [id], active: id });
+    const stored = { version: 2, preset: 'step', layout: { mode: 'fit', root: { type: 'branch', dir: 'row', sizes: [200000, 500000, 300000],
+      children: [group('tree'), group('current'), group('equipmentDays')] } } };
+    layoutStorage.setItem('platform:workspace:preference:v2:["u1","hw-time","hw-time-v2"]:scopes',
+      JSON.stringify([[JSON.stringify(['MEM', 'A']), JSON.stringify(stored)]]));
+    await real(createFakeSavedViewStore([saved({ id: 'A', panels: { version: 1, instances: [makeInstance('equipmentDays')] } })]));
+    await open('A');
+    await settle();
+    const groups = [...document.querySelectorAll('[data-panel-workspace] [role="tablist"]')]
+      .map(list => [...list.querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id')));
+    expect(groups).toEqual([['tree'], ['current'], ['equipmentDays']]);
+    expect(screen.getByRole('tab', { name: '설비 × 날짜 히트맵' }).getAttribute('aria-selected')).toBe('true');
+    const problems = error.mock.calls.map(([message]) => String(message)).filter(text => text.includes('[PanelWorkspace]'));
+    error.mockRestore();
+    expect(problems).toEqual([]);
+  });
+
   it('isolates Save As layout edits and clearing the picker (#3080 C1)', async () => {
     await real(createFakeSavedViewStore([aliasView('A')]));
     await open('A');

@@ -1,15 +1,16 @@
 import { formatFeedTime, formatText, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
 import { IMPROVEMENT_ITEMS_MESSAGES, useCopy } from '../messages';
-import { useState } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { personFallbackLabel, type Text } from '@ap/contracts';
-import { PlatformPage, QueryView, ReturnLink } from '@ap/components';
+import { PlatformPage, QueryView, ReturnLink, focusPageFallback } from '@ap/components';
 import { Button } from '@ap/ui';
-import { MANAGE_PERMISSION, detailEndpoint, eventsEndpoint, itemsEndpoint, type ItemRow, type Target } from '../endpoints';
+import { MANAGE_PERMISSION, detailEndpoint, eventsEndpoint, itemsEndpoint, type ItemRow, type Status, type Target } from '../endpoints';
 import { formatTarget } from '../model';
 import { OriginSummary } from './OriginSummary';
 import { ItemStatus, Section } from './parts';
 import { QuestReference } from './QuestReference';
-import { StatusMoves } from './StatusMove';
+import { MoveDialog, StatusMoves } from './StatusMove';
+import { SaveFailureNotice } from './save-failure';
 import { EffectCheck, useEffectComparison } from './EffectCheck';
 function ChangeHistory({ itemId }: { itemId: string }) {
   const c = useCopy();
@@ -34,7 +35,8 @@ function TargetHistory({ target }: { target: Target }) {
   const query = useMenuQuery(itemsEndpoint, { page, pageSize: 10, sorting: [{ id: 'createdAt', desc: true }], targetKind: target.kind, targetKey: target.externalKey });
   return <div className="space-y-3"><p className="text-sm">{formatTarget(target, c)}</p><QueryView query={query}>{data => <><ul className="space-y-2">{data.rows.map(row => <li key={row.id}><PlatformLink className="text-sm text-accent-primary hover:underline" href={linkTo('improvement-item', { params: { itemId: row.id }, returnTo: true })}>IM-{row.itemNo} · {row.problem} · {row.actionDate ?? c.unset}</PlatformLink></li>)}</ul><div className="flex gap-2"><Button variant="secondary" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>{c.previous}</Button><Button variant="secondary" size="sm" disabled={(page + 1) * 10 >= data.total} onClick={() => setPage(p => p + 1)}>{c.next}</Button></div></>}</QueryView></div>;
 }
-function DetailBody({ item }: { item: ItemRow }) {
+type OpenMove = { item: ItemRow; move: Status | 'reopen'; compareLink: string | null };
+function DetailBody({ item, statusAreaRef, onStartMove }: { item: ItemRow; statusAreaRef: RefObject<HTMLDivElement | null>; onStartMove: (open: OpenMove) => void }) {
   const c = useCopy(), { can } = usePlatform();
   const [selectedTarget, setTarget] = useState(0);
   const target = item.targets[selectedTarget];
@@ -48,15 +50,28 @@ function DetailBody({ item }: { item: ItemRow }) {
       <EffectCheck item={item} days={days} onDaysChange={value => { setDays(value); setComparison(null); }} comparison={comparison} selected={!!compareLink} onSelect={() => setComparison(comparison.href)} />
       <Section title={c.targetHistory}>{item.restricted ? <p className="text-sm text-text-secondary">{c.restrictedDetail}</p> : item.targets.length ? <><div className="flex flex-wrap gap-2">{item.targets.map((t, i) => <Button key={`${t.kind}:${t.externalKey}`} size="sm" variant={i === selectedTarget ? 'secondary' : 'ghost'} aria-pressed={i === selectedTarget} onClick={() => setTarget(i)}>{formatTarget(t, c)}</Button>)}</div>{target && <TargetHistory key={`${target.kind}:${target.externalKey}`} target={target} />}</> : <p className="text-sm text-text-secondary">{c.noTarget}</p>}</Section>
     </div>
-    <aside className="min-w-0 border-l border-border-subtle pl-5"><Section title={c.status}><ItemStatus status={item.status} />{can(MANAGE_PERMISSION) ? <StatusMoves item={item} compareLink={compareLink} /> : <p className="text-sm text-text-secondary">{c.denied}</p>}{item.dropReason && <p className="break-words text-sm">{item.dropReason}</p>}</Section><ChangeHistory key={item.id} itemId={item.id} /></aside>
+    <aside className="min-w-0 border-l border-border-subtle pl-5"><Section title={c.status}><ItemStatus status={item.status} /><div ref={statusAreaRef}>{can(MANAGE_PERMISSION) ? <StatusMoves status={item.status} onSelect={move => onStartMove({ item, move, compareLink })} /> : <p className="text-sm text-text-secondary">{c.denied}</p>}</div>{item.dropReason && <p className="break-words text-sm">{item.dropReason}</p>}</Section><ChangeHistory key={item.id} itemId={item.id} /></aside>
   </div>;
 }
 export default function ImprovementDetail() {
   const c = useCopy(), { route, linkTo } = usePlatform();
-  const query = useMenuQuery(detailEndpoint, { itemId: route?.params.itemId ?? '' });
+  const itemId = route?.params.itemId ?? '';
+  const query = useMenuQuery(detailEndpoint, { itemId });
   const item = query.response?.outcome === 'ok' ? query.response.data : null;
+  const statusAreaRef = useRef<HTMLDivElement>(null);
+  // Held outside QueryView so a failed or pending background re-read leaves the dialog, its lock and its retry alone (#4889).
+  const [ownerId, setOwnerId] = useState(itemId);
+  const [openMove, setOpenMove] = useState<OpenMove | null>(null);
+  const [leftUnconfirmed, setLeftUnconfirmed] = useState(false);
+  if (ownerId !== itemId) {
+    setOwnerId(itemId);
+    setOpenMove(null);
+    setLeftUnconfirmed(false);
+  }
   return <PlatformPage title={item ? `IM-${item.itemNo} · ${c.title}` : c.title} description={c.description} primaryAction={<PlatformLink className="text-sm text-accent-primary hover:underline" href={linkTo('improvement-items')}>{c.list}</PlatformLink>}>
     <ReturnLink />
-    <QueryView query={query}>{data => data ? <DetailBody key={data.id} item={data} /> : <p role="status">{c.notFound}</p>}</QueryView>
+    {leftUnconfirmed && <div className="mb-2"><SaveFailureNotice tone="amber" title={c.moveLeftUnconfirmed}><p>{c.moveLeftUnconfirmedBody}</p><div className="mt-2 flex gap-2"><Button type="button" variant="secondary" size="sm" onClick={query.refetch}>{c.reloadStatus}</Button><Button type="button" variant="ghost" size="sm" onClick={event => { if (event.currentTarget === document.activeElement) { const next = statusAreaRef.current?.querySelector<HTMLButtonElement>('button'); if (next) next.focus(); else focusPageFallback(event.currentTarget); } setLeftUnconfirmed(false); }}>{c.cancel}</Button></div></SaveFailureNotice></div>}
+    <QueryView query={query}>{data => data ? <DetailBody key={data.id} item={data} statusAreaRef={statusAreaRef} onStartMove={open => { setOpenMove(open); setLeftUnconfirmed(false); }} /> : <p role="status">{c.notFound}</p>}</QueryView>
+    {openMove && <MoveDialog key={`${openMove.item.id}:${openMove.move}`} item={openMove.item} move={openMove.move} compareLink={openMove.compareLink} sourceRestricted={item ? Boolean(item.restricted) : null} onClose={unconfirmed => { setOpenMove(null); if (unconfirmed) { setLeftUnconfirmed(true); query.refetch(); } }} />}
   </PlatformPage>;
 }

@@ -16,7 +16,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, us
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button, Checkbox, cn } from '@ap/ui';
 import type { Assessment, Reaggregation } from '@ap/contracts';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { EChart, EChartInternal, token } from './EChart';
@@ -32,6 +32,7 @@ import { othersIn, type PlotFoot } from './chartTextFit';
 import { DonutCentre, DonutLegendLabel } from './DonutTexts';
 import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCategory, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
+import { drawsOlderOption, usePlotFit } from './usePlotFit';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
 import { addsUp, chartPrecision, roundingShows, shareNumber, sharePrecision, sharesRound, valueWriter } from './chartNumbers';
@@ -256,7 +257,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
 /** Kind-specific chart selection is local by default. Activation and Details are explicit consumer callbacks. */
 function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const platform = usePlatformOptional();
   const global = platform?.global ?? null;
   const exportGate = useImageActionGate(p.exportActions);
@@ -321,10 +322,6 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     [spec.kind, heatmapXCount, heatmapYCount],
   );
   const topN = spec.kind === 'topNBar';
-  // Top N's numeric ticks, fitted to the drawn plot (#3467). The measurement belongs to the engine and the width it was taken at: `width` makes
-  // the next read at that width a no-op (the `finished` of our own fitted option must not measure again), `split` is the only part the option sees.
-  const [topNTicks, setTopNTicks] = useState<{ width: number; split: FittedSplit }>({ width: 0, split: null });
-  const topNSplit = topN ? topNTicks.split : null;
   useEffect(() => {
     if (topN && !unit) warnMissingChartUnit(p.chartId);
   }, [p.chartId, unit, topN]);
@@ -340,6 +337,11 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const brushType: 'rect' | false = brushMode ? 'rect' : false;
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, unit), [spec, lang, unit]);
+  // Top N's numeric ticks, fitted to the drawn plot (#3467). The key is all that `topNData` places the plot
+  // by: the names and values on its axes, the unit and the reference marks. Equal rows in a new object keep the fitted ticks. Without a plot
+  // the key is `null`: the next engine starts anew.
+  const topNRows = useMemo(() => spec.kind === 'topNBar' && expanded && panelShown ? JSON.stringify([unit, rows.map(row => [row.label, row.value]), spec.referenceMarks]) : null, [spec, expanded, panelShown, unit, rows]);
+  const [topNSplit, takeTopNSplit] = usePlotFit<FittedSplit>(null, topNRows, 'restart');
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
   const showLegend = !(empty && p.emptyContent != null);
   const statusLegend = useMemo(() => distinctStatuses(cells.map(c => c.status)), [cells]);
@@ -563,26 +565,24 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   }, [plotShown, panelShown, spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, topNSplit, topN, axisNames, cellText, valueText, unit, textWidths, shareOf, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip, fitted]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
-  /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
+  /** The engine width of the last Top N measurement. A report of that same width moved nothing: what a drawing changed comes with `finished`. */
+  const measuredWidth = useRef<number>(undefined);
+  /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. */
   const measureGrid = useCallback((instance: ECharts | null) => {
     // A hidden panel still has the grid from its last draw. Measure after the held option is drawn on reveal.
     if (!panelVisible || !instance || instance.isDisposed?.()) return;
     if (topN) {
-      const width = instance.getWidth();
-      if (width <= 0 || width === topNTicks.width) return;
-      const rect = chartGridRect(instance);
-      setTopNTicks({ width, split: rect ? fittedSplit(rect.width) : null });
+      const rect = drawsOlderOption(instance, option) ? undefined : chartGridRect(instance);
+      if (!rect || instance.getWidth() <= 0) return;
+      measuredWidth.current = instance.getWidth();
+      takeTopNSplit(instance, rect.width, fittedSplit(rect.width));
       return;
     }
     if (spec.kind === 'heatmap' && isHeatmapSizedByEngine(instance)) return;
     const rect = spec.kind === 'heatmap' ? chartGridRect(instance) : undefined;
     if (!rect) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [panelVisible, spec.kind, topN, topNTicks.width]);
-  // New rows can change the drawn plot at the same width: the next `finished` must be allowed to measure again (the tick setting stays until it does).
-  useEffect(() => {
-    if (topN) setTopNTicks(old => old.width === 0 ? old : { width: 0, split: old.split });
-  }, [extended, topN]);
+  }, [panelVisible, spec.kind, topN, takeTopNSplit, option]);
   useEffect(() => {
     measureGrid(chart.current);
   }, [option, instanceReady, measureGrid]);
@@ -889,7 +889,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         style={fit ? { minHeight: fit.plotBox } : undefined}
         className={cn('relative', size === 'fill' && (chrome === 'standard' ? cn('min-h-0 grow basis-0 overflow-hidden', fit && 'contain-size') : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', donutFloor && 'min-h-28')}>
         <HeatmapGridContext.Provider value={heatmapGrid}>
-        <HeatmapColumnAxisContext.Provider value={rowFloor ? fit?.plot ?? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapColumnAxisContext.Provider value={rowFloor ? fit?.plot ?? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={width => { if (!topN || width !== measuredWidth.current) measureGrid(chart.current); }} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           ...(spec.kind === 'heatmap' && {

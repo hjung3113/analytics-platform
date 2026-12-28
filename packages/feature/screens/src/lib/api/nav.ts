@@ -1,6 +1,7 @@
-import { type NavResolveResponse, navResolveResponseSchema } from '@ap/feature-shared';
+import type { NavResolveResponse } from '@ap/feature-shared';
 
 import { apiRequest } from './client';
+import { startParser } from './start-parsers';
 import { ApiError, ApiParseError } from './types';
 import { UnauthenticatedError } from './unauthenticated';
 
@@ -71,7 +72,7 @@ export async function fetchNavResolve(
   const response = await apiRequest(
     'GET',
     `/nav/resolve?display_id=${encodeURIComponent(displayId)}`,
-    navResolveResponseSchema,
+    startParser((schemas) => schemas.navResolveResponseSchema),
     {
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
     },

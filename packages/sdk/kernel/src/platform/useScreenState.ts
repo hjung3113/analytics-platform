@@ -392,16 +392,17 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     if (!current) return;
     const { global, page, extras } = current;
     let next: GlobalContext = { ...global, ...patch };
+    let onWritten: (() => void) | undefined;
     if ('scopeId' in patch && patch.scopeId !== global.scopeId) {
       // Site is a Scope grant boundary (ADR-0153): the carried site-bound sets are cleared explicitly, never re-mapped. Values the same patch passes stay: the caller meant them for the new Scope (as in `resolveLink`).
       const had = hasSiteBound(global);
       next = { ...withoutSiteBound(global), ...patch };
       // Say so when the same change supplied some of those values: they stay (the toast would otherwise contradict the filter the user just set).
       const kept = SITE_BOUND_FIELDS.some(f => f in patch && patch[f] != null);
-      if (had && !options?.silent) toast(kept ? `${t('scopeChangedSiteReset')}${t('scopeChangedSiteKept')}` : t('scopeChangedSiteReset'), { tone: 'warning' });
+      if (had && !options?.silent) onWritten = () => { toast(kept ? `${t('scopeChangedSiteReset')}${t('scopeChangedSiteKept')}` : t('scopeChangedSiteReset'), { tone: 'warning' }); };
     }
     // A Scope change is never held by the unsaved-edit guard, even for a guard that leaves on address change (ADR-0115 decision 4).
-    write(pathname + buildQuery(next, dropResetKeys(chartKeys ?? routeMenu, page, global, next), extras), 'scopeId' in patch && patch.scopeId !== global.scopeId ? { ...options, kind: 'scope-change' } : options);
+    write(pathname + buildQuery(next, dropResetKeys(chartKeys ?? routeMenu, page, global, next), extras), 'scopeId' in patch && patch.scopeId !== global.scopeId ? { ...options, kind: 'scope-change', onWritten } : options);
   });
 
   const selectionChannels = derive('selectionChannels', [route?.menu], () => menuAnalysisSelections(route?.menu ?? noSelectionChannels));

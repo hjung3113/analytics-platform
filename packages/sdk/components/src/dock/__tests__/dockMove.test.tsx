@@ -79,6 +79,22 @@ function setup({ allowed = true } = {}) {
 }
 
 describe('fit workspace pointer move', () => {
+  it('clips the Fit landing paint while keeping the full projected placement', () => {
+    const { move } = setup();
+    root.querySelector('[data-panel-workspace-renderer]')!.getBoundingClientRect = () => new DOMRect(0, 0, 640, 400);
+    const target = root.querySelectorAll('[data-dock-group]')[1]!;
+    const line = document.createElement('div');
+    line.dataset.dockScrolls = '';
+    line.getBoundingClientRect = () => new DOMRect(0, 0, 595, 388);
+    Object.defineProperties(line, { clientWidth: { value: 595 }, clientHeight: { value: 388 } });
+    target.before(line);
+    line.append(target);
+    move();
+    const marker = root.querySelector<HTMLElement>(selector)!;
+    expect(marker.style.width).toBe('296px');
+    expect(marker.style.clipPath).toBe('inset(0px 5px 12px 0px)');
+  });
+
   it('refuses the original press if the grid generation changes during peek dismissal', () => {
     const { result, source, rerender } = setup();
     const down = pointer('pointerdown', 60, 18);
@@ -267,5 +283,56 @@ describe('fit workspace pointer move', () => {
     expect(root.querySelector('[data-dock-landing], [data-dock-lifted-tab]')).toBeNull();
     expect(animations.length).toBeGreaterThan(0);
     for (const animation of animations) expect(animation.cancel).toHaveBeenCalled();
+  });
+
+  it('ends the drag when a scrolling dock line scrolls inside the root, but ignores tab-strip scroll (#4753)', () => {
+    const { move, onDrop, unmount } = setup();
+    move();
+    expect(root.querySelector(selector)).not.toBeNull();
+    // Scrolling a tab strip inside the root keeps the drag alive.
+    const strip = root.querySelector('.dv-tabs-and-actions-container')!;
+    act(() => { strip.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    const nestedDock = document.createElement('section');
+    nestedDock.setAttribute('data-dock-layout', '');
+    const nestedLine = document.createElement('div');
+    nestedLine.setAttribute('data-dock-scrolls', '');
+    nestedDock.append(nestedLine);
+    strip.parentElement!.append(nestedDock);
+    act(() => { nestedLine.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // Scrolling a [data-dock-scrolls] line inside the root ends the drag without committing.
+    const line = document.createElement('div');
+    line.setAttribute('data-dock-scrolls', '');
+    root.querySelector('[data-panel-workspace-renderer]')!.append(line);
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(root.querySelector(selector)).toBeNull();
+    unmount();
+  });
+
+  it('ignores a delayed scroll event whose line offset matches the position sampled at drag start, and cancels once it moves (#4753)', () => {
+    const line = document.createElement('div');
+    line.setAttribute('data-dock-scrolls', '');
+    line.scrollLeft = 94;
+    const { move, onDrop, unmount } = setup();
+    root.querySelector('[data-panel-workspace-renderer]')!.append(line);
+    move();
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // Delayed clamp scroll event arriving after drag start at the already-sampled offset keeps the drag alive.
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // A real scroll movement during the drag still cancels it.
+    line.scrollLeft = 60;
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(root.querySelector(selector)).toBeNull();
+    unmount();
   });
 });

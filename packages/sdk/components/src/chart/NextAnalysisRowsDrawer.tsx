@@ -3,7 +3,7 @@ import type { AnalysisSelection, EndpointSpec } from '@ap/contracts';
 import { useI18n, useMenuQuery, useMessages, type Text } from '@ap/kernel';
 import { useSurfacePaused } from '@ap/ui';
 import { DetailDrawer } from '../drawer/DetailDrawer';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { QueryView } from '../StateView';
 import { PlatformDataTable, type PlatformColumn } from '../table/PlatformDataTable';
 
@@ -31,7 +31,7 @@ export function NextAnalysisRowsDrawer<P, T>({ chartId, declaration, selection, 
   onClose: () => void;
 }) {
   const { tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const title = declaration.title ? tx(declaration.title) : m('chartSourceRows');
   const subtitle = selection.shape === 'set' ? selection.values.join(', ') : `${formatRange(selection.from)} → ${formatRange(selection.to)}`;
   return <DetailDrawer title={title} subtitle={subtitle} focusOnOpen copyPage={null} closeOnSuperseded={declaration.closeOnSuperseded}
@@ -44,7 +44,7 @@ export function NextAnalysisRowsDrawer<P, T>({ chartId, declaration, selection, 
 function SourceRowsTable<P, T>({ declaration, selection, title, chartId }: {
   declaration: NextAnalysisRows<P, T>; selection: AnalysisSelection; title: string; chartId: string;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const { endpoint, params, columns, getRowId, maxRows = endpoint.limits?.maxRows } = declaration;
   const paused = useSurfacePaused();
   const query = useMenuQuery(endpoint, params(selection), { enabled: !paused });

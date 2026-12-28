@@ -216,6 +216,18 @@
         "hex": "#e5e7eb"
       }
     },
+    "border-pane": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.5451,
+          0.5882,
+          0.6549
+        ],
+        "hex": "#8b96a7"
+      }
+    },
     "border-row": {
       "$type": "color",
       "$value": {
@@ -958,6 +970,18 @@
           0.9529
         ],
         "hex": "#eceff3"
+      }
+    },
+    "surface-pane-floor": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.8627,
+          0.8824,
+          0.9059
+        ],
+        "hex": "#dce1e7"
       }
     },
     "surface-popover": {

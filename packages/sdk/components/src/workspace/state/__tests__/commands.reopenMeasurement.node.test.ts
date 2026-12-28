@@ -5,7 +5,7 @@ import { DOCK_GAP } from '../../../dock/layoutGeometry';
 import { rowPreferredOf } from '../../../dock/workspaceGeometry';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
-import { automaticRows } from '../rows';
+import { automaticRows, drawnRows } from '../rows';
 import { settleViewport } from '../scope';
 import type { Ctx, WorkspaceState } from '../types';
 
@@ -68,8 +68,11 @@ it('applies a new declared minimum to a row that was hidden when the constraint 
   const newCtx = { viewport, spec: { ...spec, rowMinimum: () => 700 } };
   const constrained = applyCommand(hidden, { type: 'stage' }, newCtx);
   const reopened = applyCommand(constrained, { type: 'show', panelId: 'detail' }, newCtx);
-  expect(reopened.layout).toEqual({ mode: 'stack', rows: [
+  // A minimum is an answer: it is stored uncut, and the row is limited to the visible height when the minimum ends.
+  expect(JSON.parse(JSON.stringify(reopened.layout))).toEqual({ mode: 'stack', rows: [
     { node: first, px: 700 }, { node: second, px: 700 },
   ] });
+  const drawn = (declared: Ctx['spec']) => reopened.layout.mode === 'stack' && drawnRows(reopened.layout.rows, declared, 300).map(({ px }) => px);
+  expect([drawn(newCtx.spec), drawn(spec)]).toEqual([[700, 700], [300, 300]]);
   expect(applyCommand(reopened, { type: 'measure' }, newCtx)).toBe(reopened);
 });

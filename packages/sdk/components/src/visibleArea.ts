@@ -84,6 +84,10 @@ export function useVisibleAreaHeight(ref: RefObject<HTMLElement | null>, active:
   return height;
 }
 
+/** The chips a stacked workspace sticks to the bottom of the visible area (#4934), or `null` while it has none. */
+const stickyRowOf = (workspace: HTMLElement | null): HTMLElement | null =>
+  workspace?.querySelector<HTMLElement>(':scope > [data-workspace-sticky-row]') ?? null;
+
 export type RowPlacement = { isCurrent: () => boolean; cancel: () => void };
 const rowPlacements = new WeakMap<HTMLElement, RowPlacement>();
 
@@ -98,7 +102,7 @@ export function claimRowPlacement(port: HTMLElement, placement: RowPlacement): (
 
 /**
  * Brings `element` into view in the workspace's own scroll container only (`scrollContainerOf(workspaceRoot)`: `#platform-main` on a page, the pane
- * body on a board), `nearest` semantics, below the sticky page chrome. Never `scrollIntoView`: that would also move the engine's inner containers. An
+ * body on a board), `nearest` semantics, below the sticky page chrome and above the workspace's own bottom chips. Never `scrollIntoView`: that would also move the engine's inner containers. An
  * element inside a dock panel counts by its rect clamped to the panel's. No-op for an element outside that container (a portaled menu, the rail)
  * or inside the sticky chrome. Reads layout.
  */
@@ -116,7 +120,8 @@ export function revealInScrollContainer(element: HTMLElement, workspaceRoot: HTM
   if (rectBottom < rectTop) return;
   const box = container.getBoundingClientRect();
   const top = box.top + stickyChromeHeight(page);
-  const bottom = box.top + container.clientHeight;
+  const chips = stickyRowOf(workspaceRoot.closest<HTMLElement>('[data-panel-workspace]'));
+  const bottom = box.top + container.clientHeight - (chips?.getBoundingClientRect().height ?? 0);
   // A target larger than the visible area that spans it already shows as much as it can: nearest means no scroll.
   if (rectTop < top && rectBottom > bottom) return;
   if (rectTop >= top && rectBottom <= bottom) return;
@@ -233,6 +238,27 @@ export function revealFocused(element: HTMLElement, options?: {
     if (!container) break;
   }
   revealHorizontally(element, getRect);
+}
+
+/**
+ * Reveals the dock group containing `element` inside its horizontally scrolling split (`[data-dock-scrolls]`), if any.
+ * Shows the whole group when it fits in the view, or its left edge when wider than the view.
+ */
+export function revealDockGroup(element: HTMLElement): void {
+  const group = element.closest<HTMLElement>('[data-dock-group]');
+  const scroller = group?.closest<HTMLElement>('[data-dock-scrolls]');
+  const root = element.closest<HTMLElement>('[data-dock-layout]');
+  if (!group || !scroller || scroller.closest('[data-dock-layout]') !== root
+    || scroller.scrollWidth <= scroller.clientWidth) return;
+  const viewLeft = scroller.getBoundingClientRect().left + scroller.clientLeft;
+  const viewWidth = scroller.clientWidth;
+  const viewRight = viewLeft + viewWidth;
+  const rect = group.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return;
+  const fits = rect.width <= viewWidth;
+  if (fits ? rect.left >= viewLeft - 1 && rect.right <= viewRight + 1 : Math.abs(rect.left - viewLeft) <= 1) return;
+  const delta = !fits || rect.left < viewLeft ? rect.left - viewLeft : rect.right - viewRight;
+  if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
 }
 
 /** Reveals an element within its opted-in horizontal strip only. */

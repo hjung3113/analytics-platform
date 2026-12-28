@@ -1148,3 +1148,85 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     await evidence(page, testInfo, 'narrow-heatmap-table-spacing');
   });
 });
+
+test.describe('HW Time compact workspace front tab (#4754)', () => {
+  test('keeps «현재 단계» and its «원본 행» drawer open when the compact arrangement changes beside another screen (#4754 A)', async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25&motionEquipment=PHOTO0105`);
+    const openBeside = page.getByRole('button', { name: '옆에 열기', exact: true }).first();
+    await expect(openBeside).toBeVisible();
+    await openBeside.click();
+    await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
+    await expect(page.locator('[data-side-screen]')).toBeVisible();
+
+    const mainWorkspace = page.locator('#platform-main').getByRole('region', { name: 'HW Time 분석 영역', exact: true });
+    const currentTab = mainWorkspace.getByRole('tab', { name: '현재 단계', exact: true });
+    await currentTab.click();
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+
+    const currentPanel = mainWorkspace.locator('[data-dock-panel="current"]');
+    const nextAnalysis = currentPanel.getByRole('group', { name: '다음 분석', exact: true });
+    await nextAnalysis.getByRole('button', { name: '원본 행', exact: true }).click();
+    const rawRowsDrawer = page.getByRole('dialog', { name: '원본 행', exact: true });
+    await expect(rawRowsDrawer).toBeVisible();
+
+    // Open the first raw table: compact layout switches (`trendInTab` false -> true).
+    await nextAnalysis.getByRole('button', { name: '새 패널', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('option', { name: '원본 표', exact: true }).click();
+    const rawTableTab = mainWorkspace.getByRole('tab', { name: '원본 표', exact: true });
+    await expect(rawTableTab).toBeVisible();
+    // «현재 단계» stays in front and its «원본 행» drawer stays open.
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+    await expect(rawRowsDrawer).toBeVisible();
+    await evidence(page, testInfo, 'compact-front-after-raw-table-open');
+
+    // Remove the raw table: compact layout switches back (`trendInTab` true -> false).
+    await rawTableTab.click();
+    await mainWorkspace.getByRole('button', { name: '원본 표 동작', exact: true }).click();
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await expect(rawTableTab).toHaveCount(0);
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+    await expect(rawRowsDrawer).toBeVisible();
+    await evidence(page, testInfo, 'compact-front-after-raw-table-remove');
+  });
+
+  test('keeps «앞 단계» in front in the side screen after switching to another main tab and returning (#4754 B)', async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'engineer');
+    // Open HW Time in the main screen with a selected range, then open HW Time beside it in the side screen.
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25`);
+    const openBeside = page.getByRole('button', { name: '옆에 열기', exact: true }).first();
+    await expect(openBeside).toBeVisible();
+    await openBeside.click();
+    await page.getByRole('menuitem', { name: /HW Time/ }).click();
+
+    const side = page.locator('[data-side-screen]');
+    await expect(side).toBeVisible();
+    const sideWorkspace = side.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
+    // Drill to Module in the side screen so «앞 단계» shares a compact tab group, then bring «앞 단계» to the front.
+    await sideWorkspace.locator('[data-dock-panel="tree"] [role="treeitem"][data-id="PM"]').first().getByText('PM', { exact: true }).click();
+    await sideWorkspace.locator('[data-dock-panel="tree"] [role="treeitem"][data-id="PM/Pump"]').first().getByText('Pump', { exact: true }).click();
+    await sideWorkspace.locator('[data-dock-panel="tree"] [role="treeitem"][data-id="PM/Pump/PM1"]').first().getByText('PM1', { exact: true }).click();
+    const previousTab = sideWorkspace.getByRole('tab', { name: '앞 단계', exact: true });
+    await expect(previousTab).toBeVisible();
+    // Select another tab first if Part A carried «앞 단계» in front, then explicitly bring «앞 단계» to the front.
+    const tableTab = sideWorkspace.getByRole('tab', { name: '설비 목록', exact: true });
+    await tableTab.click();
+    await expect(previousTab).toHaveAttribute('aria-selected', 'false');
+    await previousTab.click();
+    await expect(previousTab).toHaveAttribute('aria-selected', 'true');
+
+    // Open another main tab via the primary navigation, then switch back to the first tab.
+    await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '생산성 분석', exact: true }).click();
+    await page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name: '생산성 개요', exact: true }).click();
+    const strip = page.getByRole('tablist', { name: '열린 탭', exact: true });
+    await expect(strip.getByRole('tab', { name: /^생산성 개요/ })).toHaveAttribute('aria-selected', 'true');
+
+    await strip.getByRole('tab', { name: /^HW Time/ }).click();
+    await expect(sideWorkspace).toBeVisible();
+    await expect(sideWorkspace.getByRole('tab', { name: '앞 단계', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await evidence(page, testInfo, 'compact-front-side-after-tab-return');
+  });
+});

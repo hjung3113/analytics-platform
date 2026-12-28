@@ -52,12 +52,30 @@ case "$1 $2" in
   "inspect --format")
     case "$*" in
       *.State.Health*) echo running healthy ;;
+      *'{{range .Mounts}}'*fixture-postgres) printf 'running\\0372026-01-01T00:00:00Z\\037true\\037sha256:fixture\\036M\\037volume\\037fixture_postgres\\037/var/lib/postgresql/data\\036' ;;
+      *'{{range .Mounts}}'*fixture-minio) printf 'running\\0372026-01-01T00:00:00Z\\037true\\037sha256:fixture\\036M\\037volume\\037fixture_minio\\037/data\\036' ;;
       *) echo sha256:fixture ;;
     esac ;;
-  "ps -a") case "$*" in *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;; esac ;;
+  "exec -u")
+    case "$*" in
+      *"fixture-postgres sh -c "*) printf 'S\\t/var/lib/postgresql/data\\t10:1\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /pg /var/lib/postgresql/data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
+      *"fixture-minio sh -c "*) printf 'S\\t/data\\t10:2\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /minio /data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
+    esac ;;
+  "ps -a")
+    case "$*" in
+      *"service=postgres"*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-postgres fixture-postgres-1 running ;;
+      *"service=minio"*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-minio fixture-minio-1 running ;;
+      *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;;
+    esac ;;
+  "volume ls") printf 'fixture_postgres\\nfixture_minio\\n' ;;
   compose\\ *)
     case "$*" in
       "compose version --short") echo 2.29.1 ;;
+      *" config --hash "*) echo "service fixture-hash" ;;
+      *" config") printf 'services:\\n  backend:\\n    environment:\\n      STORAGE_S3_BUCKET: fixture-bucket\\nvolumes:\\n  release-minio-data:\\n    name: fixture_minio\\n  release-postgres-data:\\n    name: fixture_postgres\\n' ;;
+      *" config postgres minio") printf 'services:\\n  minio:\\n  postgres:\\n' ;;
+      *"--progress quiet run --rm --name "*-volcheck-*" --entrypoint sh postgres -c "*) printf 'S\\t/var/lib/postgresql/data\\t10:1\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /pg /var/lib/postgresql/data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
+      *"--progress quiet run --rm --name "*-volcheck-*" --entrypoint sh minio -c "*) printf 'S\\t/data\\t10:2\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /minio /data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
       *"select hash from drizzle"*) echo fixture-hash ;;
     esac
     ;;

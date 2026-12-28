@@ -82,9 +82,9 @@ const enterCases: [string, FreeNode, Ctx['viewport'], string[], (number | undefi
   ['group with viewport', pa, measured, ['p', 'a'], [undefined]],
   ['row without viewport', branch('row', [1, 2], p, a), null, ['p', 'a'], [undefined]],
   ['row with viewport', branch('row', [1, 2], p, a), measured, ['p', 'a'], [undefined]],
-  ['two rows without viewport', branch('column', [2, 3], p, a), null, ['p', 'a'], [undefined, undefined]],
+  ['two rows without viewport', branch('column', [2, 3], p, a), null, ['p', 'a'], [360, 360]],
   ['two rows with viewport', branch('column', [2, 3], p, a), measured, ['p', 'a'], [360, 540]],
-  ['three rows without viewport', branch('column', [1, 3, 6], p, a, b), null, ['p', 'a', 'b'], [undefined, undefined, undefined]],
+  ['three rows without viewport', branch('column', [1, 3, 6], p, a, b), null, ['p', 'a', 'b'], [360, 360, 360]],
   ['three rows with viewport', branch('column', [1, 3, 6], p, a, b), measured, ['p', 'a', 'b'], [200, 324, 648]],
 ];
 it.each(enterCases)('T-enter: %s', (_label, root, viewport, ids, heights) => {

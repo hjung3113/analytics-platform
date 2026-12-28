@@ -23,20 +23,14 @@ describe('column group preferences', () => {
       expect(hook.result.current.preferences.groups).toEqual({ basis: '[]', items: [] }); hook.unmount();
     }
   });
-  it('applies and clears only groups, and equal snapshots write nothing', () => {
+  it('resetPreferences({ keepGroups: true }) resets width, order, visibility and pins while keeping personal groups', () => {
     const { result } = renderHook(() => useColumnPreferences('groups'));
+    act(() => result.current.onColumnGroupsChange(() => ({ groups, order: ['b', 'a'] }), 'now'));
     act(() => result.current.onColumnSizingChange({ a: 123 }));
-    act(() => result.current.onColumnOrderChange(['b', 'a']));
-    act(() => result.current.applyColumnGroups(groups));
-    const write = vi.spyOn(localStorage, 'setItem');
-    act(() => result.current.applyColumnGroups(groups));
-    expect(write).not.toHaveBeenCalled();
-    act(() => result.current.applyColumnGroups(undefined));
-    expect(result.current.preferences).toMatchObject({ sizing: { a: 123 }, order: ['b', 'a'], visibility: {}, pinning: { left: [], right: [] } });
-    expect(result.current.preferences).not.toHaveProperty('groups');
-    write.mockClear();
-    act(() => result.current.applyColumnGroups(undefined));
-    expect(write).not.toHaveBeenCalled();
+    act(() => result.current.onColumnVisibilityChange({ b: false }));
+    act(() => result.current.resetPreferences({ keepGroups: true }));
+    expect(result.current.preferences).toEqual({ sizing: {}, visibility: {}, pinning: { left: [], right: [] }, order: [], groups });
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ sizing: {}, visibility: {}, pinning: { left: [], right: [] }, order: [], groups });
   });
   it('round-trips groups, spreads them through ordinary writes, and clears them on reset', () => {
     const first = renderHook(() => useColumnPreferences('groups'));

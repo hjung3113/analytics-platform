@@ -3,7 +3,7 @@ import type { DockDropPosition } from './percent';
 import type { Target } from './engine/edit';
 import type { Limits } from './engine/draw';
 import type { FreeNode, LayoutAddress } from './engine/tree';
-import type { DockNode, DockFloatingPanel } from './schema';
+import type { DockNode, DockFloatingPanel, PanelEdge } from './schema';
 
 export type DockEdit =
   | { kind: 'drop'; panels: string[]; whole: boolean; target: Target; tabIndex?: number }
@@ -18,6 +18,8 @@ export type DockEdit =
 export type DockFloating = {
   panels: readonly DockFloatingPanel[];
   peekId?: string;
+  /** The edge the peek opened from: `right` holds it to the right end of the dock, `bottom` to the bottom of what shows of it. */
+  peekEdge?: PanelEdge;
   /** Minimum outer peek height, including its single tabbar; still capped by available space and 440px. */
   peekHeightFloor?: number;
   onDismissPeek: () => void;
@@ -47,6 +49,26 @@ export type DockDrop = {
 };
 
 export type DockSeparatorInfo = { dir: 'row' | 'column'; before: string[]; after: string[] };
+
+/** Where the content of a panel belongs, in px from the top left corner of the layout. */
+export type DockPlace = {
+  panelId: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  /** False behind another tab and under a maximized panel; the box then says nothing. */
+  visible: boolean;
+  /** The only panel of its group: the box is the whole group with its strip. Else it is the part under the strip. */
+  lone: boolean;
+};
+/** For a host that draws the content of the panels itself, outside the layout, so that no element of it ever moves in the page. */
+export type DockOutside = {
+  /** The id of the element with a panel's content. It takes focus by script (`tabindex="-1"`) and stands after the layout in the page. */
+  elementId: (panelId: string) => string;
+  /** The places after each change of them, also while a separator is dragged. Called before the page is painted, so it must be cheap. */
+  onPlaces: (places: readonly DockPlace[]) => void;
+};
 
 export type DockLayoutProps = {
   panels: readonly DockPanel[];
@@ -102,6 +124,12 @@ export type DockLayoutProps = {
    */
   tabA11y?: (panelId: string) => { description?: string; keyShortcuts?: string } | undefined;
   separatorLabel: (info: DockSeparatorInfo) => string;
+  /**
+   * The host draws the panels' content outside the layout: the layout draws empty places and `render` is not called. A tab controls the
+   * host's element, Tab goes from a tab through that element to the next tab and back, and Escape in it ends a maximize. The host hides the content of a
+   * place that is not `visible`. While a tab is dragged the layout has `data-dock-dragging`, for the host to let the pointer through its content.
+   */
+  outside?: DockOutside;
   /** px, for Home/End and clamps. Default `{ width: 240, height: 160 }`. */
   minPanelSize?: { width: number; height: number };
   /** Container px: below it every panel sits in ONE tab group (display only, nothing is reported or stored). */
@@ -125,6 +153,8 @@ export type DockRows = {
   /** px most a user resize may give a row (the visible area). */
   maximum: number;
   dropBelowLabel?: string;
+  /** px the host keeps at the bottom of the visible area; the drop strip and a bottom peek stand above it. Default 0. */
+  bottomInset?: number;
   /** px: while a panel is maximized the box is this tall instead of `sum(heights)` + gaps (the visible height under the toolbar); rows keep their px. */
   maximizedHeight?: number;
 };

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
-import { PanelAddMenu, PanelWorkspace, type PanelWorkspaceProps } from '@ap/components';
+import { PanelAddMenu, PanelWorkspace, type PanelWorkspacePreset, type PanelWorkspaceProps } from '@ap/components';
 import { guidedPage } from '../guidance';
 import { ADD_ITEMS } from './panels';
 import { PANELS, PRESETS, workspacePage } from './workspace';
@@ -38,3 +38,12 @@ function AddDragWorkspace(args: PanelWorkspaceProps) {
   return <PanelWorkspace {...args} panels={panels} panelAddDrag toolbarActions={<PanelAddMenu items={DRAG_ITEMS} shown={panels.map(panel => panel.id)} onAdd={add} />} />;
 }
 export const WithAddDrag: Story = { args: { persistKey: 'storybook.add-drag' }, render: args => <AddDragWorkspace {...args} /> };
+const one = (id: string) => ({ type: 'group' as const, panels: [id] });
+/** The first row holds two panels, so a collapse from it frees width and one from the second row frees height. */
+const EDGE_ROWS: PanelWorkspacePreset[] = [{ id: 'balanced', label: { ko: '균형', en: 'Balanced' }, layout: { type: 'branch', dir: 'column', sizes: [50, 50],
+  children: [{ type: 'branch', dir: 'row', sizes: [60, 40], children: [one('util'), one('alarms')] }, one('cycle')] } }];
+/** `edges`: 네 가장자리를 모두 켜면 패널 메뉴에서 왼쪽·위·오른쪽·아래로 접는다. 아래 칩 줄은 줄을 스크롤하는 동안에도 보이는 영역 아래에 붙어 있다. */
+export const FourEdges: Story = {
+  args: { presets: EDGE_ROWS, edges: ['left', 'top', 'right', 'bottom'], persistKey: 'storybook.edges', initialMode: 'stack' },
+  render: args => <div data-edges-port className="flex min-h-0 flex-1 flex-col overflow-y-auto"><PanelWorkspace {...args} /></div>,
+};

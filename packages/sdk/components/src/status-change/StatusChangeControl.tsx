@@ -5,7 +5,7 @@ import {
   requiredDecisionReasonError, type Tone,
 } from '@ap/ui';
 import { useDetailReading } from '../drawer/DetailRegions';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { STATUS_CHANGE_MESSAGES } from './messages';
 
 export interface StatusChangeFields {
   values: Readonly<Record<string, string>>;
@@ -246,7 +246,7 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
   const { current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, confirmDiscard = true, allowDeferred } = props;
   const reading = useDetailReading();
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(STATUS_CHANGE_MESSAGES);
   const id = useId();
   const triggerId = `${id}-trigger`;
   const panelId = `${id}-panel`;
