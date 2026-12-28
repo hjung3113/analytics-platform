@@ -18,7 +18,7 @@ export const sidePlace = (id: string): Place => `side:${id}`;
 export type SideScreen = { id: string; screen: PaneScreen };
 /** One side screen that changed between two entries. */
 export type SideChange = { id: string; from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
-/** A side screen passed to tab commands: a bare screen or one that already names its id. */
+/** A side screen passed to tab commands: a bare screen or one that already names its id. Pass ids read from `sides`; one of your own has no `~`, which separates its cell (`cellOf`). */
 export type SideScreenInput = PaneScreen | { id?: string; screen: PaneScreen };
 /** One change to the list of side screens, carried as data and applied at each write preparation. */
 export type SideEdit =

@@ -288,7 +288,7 @@ export type HostPlatform = {
    * `guard` (host only, #2061): this `replace` is held by the unsaved-edit guard like a push (ADR-0115) — for a replace that leaves the menu screen,
    * such as opening the analysis board (ADR-0087). Without it a `replace` is never held.
    * `run` (host only): a step that must happen only if the move does, such as saving the board before opening it. It runs once, after a confirmed leave and just before the write; returning `false` cancels the move, and so does a history move it makes itself, which stays with its focus request (reported as `NavMovedUnderWrite`).
-   * `onShown` (host only, main screen): runs once this address is the one shown: after the accepted write, also when a question came first, or at once where it is shown already. Not for a move that is refused, given up at the question or dropped by the browser.
+   * `onShown` (host only, main screen): runs once this address is the one shown: after the accepted write, also when a question came first, or at once where it is shown already. Not for a move that is refused, given up at the question or dropped by the browser; a `PlatformLocation` without `readState` cannot tell a dropped one.
    */
   navigate: (url: string, options?: { replace?: boolean; keepFragment?: boolean; focus?: PageFocus; via?: MainUsageVia; carryProof?: CarryProof; guard?: boolean; run?: () => boolean; onShown?: () => void }) => boolean;
   setGlobal: (patch: Partial<GlobalContext>, options?: { replace?: boolean; silent?: boolean }) => void;
@@ -404,7 +404,7 @@ export type HostPlatform = {
  */
 export type MenuPlatform = Pick<HostPlatform, 'route' | 'url' | 'pathname' | 'absoluteUrl' | 'location' | 'global' | 'page' | 'pageParam' | 'pageParams' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'returnOrigin' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'session' | 'user' | 'revision' | 'can' | 'canOpen' | 'scope' | 'toast' | 'dismissToast' | 'registry' | 'adapter' | 'favorites' | 'toggleFavorite' | 'accessibleSpaces' | 'spaceEntry' | 'homeTodo' | 'searchPeople'> & {
   /** Main-screen replacements can opt into retaining the address fragment. */
-  navigate: (url: string, options?: Omit<NonNullable<Parameters<HostPlatform['navigate']>[1]>, 'guard' | 'run'>) => boolean;
+  navigate: (url: string, options?: Omit<NonNullable<Parameters<HostPlatform['navigate']>[1]>, 'guard' | 'run' | 'onShown'>) => boolean;
 };
 
 /** Context items named by return notifications, separate from menu capabilities. */

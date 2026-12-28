@@ -45,6 +45,7 @@ export function useMainTabIdentity(paneId: string | null): { key: string; id: st
  * runs once it is, also after the question. Neither takes the id of the shown tab: that writes nothing and asks nothing, since `setSide`
  * changes what is beside it and `navigate` its address. Only at an address without a menu, such as the board, `activate` takes it too and
  * brings its screens back.
+ * An id that a host makes itself for `activate` or `open` has no `~`: the part before it names the cell the screen stands in (`cellOf`).
  * When restoring a tab, pass the ids from its `sides`: an accepted menu entry ends the tab's side places whose ids it omits. The guard asks
  * first when the move would discard unsaved work.
  * `setSeveral` says whether the person has several tabs, and `several` gives it back, also after a reload. While they have, a document

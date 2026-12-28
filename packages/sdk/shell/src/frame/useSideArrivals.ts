@@ -1,20 +1,28 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { cellOf, type useMainTabOptional } from '@ap/kernel/host';
 import { MAIN_PANE, paneElementId } from './sideSplit';
 
 type Sides = NonNullable<ReturnType<typeof useMainTabOptional>>['sides'];
-/** A screen that came to the side `pane`. `from`: the pane that it takes the focus from, null for an opening, which takes it from any place. `working`: the pane worked in until then. */
-type Arrival = { pane: string; from: string | null; working: string };
+const DOCK_TAB = '[data-pane-dock] [data-tab-panel-id]';
 
 /**
- * Whose the focus is as a screen arrives: of the pane whose dock tab has it, else of the pane worked in, also when the focus went with that pane.
- * Null on any other control, where a person put it. A tab can have the focus without being picked, so the tab counts before `working`.
+ * The pane that has the focus now, on its dock tab, on its card or inside; `working` when nothing on the page has it. Null on any other control, where a person
+ * put it. `working` alone does not say it: a press on a control that takes no focus moves that and leaves the focus where it is.
  */
 function focusedPane(working: string): string | null {
   const at = document.activeElement;
-  const dockTab = at?.closest<HTMLElement>('[data-pane-dock] [data-tab-panel-id]');
+  if (at === null || at === document.body) return working;
+  const dockTab = at.closest<HTMLElement>(DOCK_TAB);
   if (dockTab) return dockTab.dataset.tabPanelId ?? null;
-  return at === null || at === document.body || at.closest(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`) ? working : null;
+  const card = at.closest<HTMLElement>(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`);
+  return card && (card.dataset.sideScreen ?? MAIN_PANE);
+}
+
+/** Nobody has moved the focus from `at` since. A card or tab that goes gives it to the first screen or another tab for now, which is no move of a person. */
+function isStillAt(at: Element | null): boolean {
+  const now = document.activeElement;
+  if (now === at || now === null || now === document.body) return true;
+  return at?.isConnected === false && (now.id === paneElementId(MAIN_PANE) || now.matches(DOCK_TAB));
 }
 
 /**
@@ -25,26 +33,21 @@ function focusedPane(working: string): string | null {
 export function useSideArrivals({ sides, opened, tab, drawn, working, focusPane }: {
   sides: Sides; /** The last opening, a new object for each. */ opened: { id: string } | null; tab: string | null; drawn: string | null; working: string; focusPane: (pane: string) => void;
 }) {
-  const [seen, setSeen] = useState<{ opened: typeof opened; sides: Sides; drawn: string | null; arrivals: readonly Arrival[] }>({ opened, sides, drawn, arrivals: [] });
+  const [seen, setSeen] = useState<{ opened: typeof opened; sides: Sides; drawn: string | null; arrival: { pane: string; /** What had the focus, none for an opening, which takes it from any place. */ from?: { at: Element | null } } | null }>({ opened, sides, drawn, arrival: null });
   if (seen.opened !== opened || seen.sides !== sides || seen.drawn !== drawn) {
-    let arrivals: readonly Arrival[] = [];
+    let arrival: typeof seen.arrival = null;
     if (seen.drawn === tab) {
-      if (opened && seen.opened !== opened) arrivals = sides.some(({ id }) => id === opened.id) ? [{ pane: opened.id, from: null, working }] : [];
+      if (opened && seen.opened !== opened) arrival = sides.some(({ id }) => id === opened.id) ? { pane: opened.id } : null;
       else {
-        arrivals = sides.flatMap(({ id, screen }) => {
-          const was = seen.sides.find(one => cellOf(one.id) === cellOf(id));
-          return was && (was.id !== id || was.screen.menuId !== screen.menuId) ? [{ pane: id, from: was.id, working }] : [];
-        });
+        // The page still has the screens of before, so this is the pane that has the focus as they change.
+        const from = seen.sides.find(({ id }) => id === focusedPane(working));
+        const pane = from && sides.find(({ id, screen }) => cellOf(id) === cellOf(from.id) && (id !== from.id || screen.menuId !== from.screen.menuId))?.id;
+        if (pane !== undefined) arrival = { pane, from: { at: document.activeElement } };
       }
     }
-    setSeen({ opened, sides, drawn, arrivals });
+    setSeen({ opened, sides, drawn, arrival });
   }
-  const { arrivals } = seen;
-  const asked = useRef(arrivals);
-  useLayoutEffect(() => {
-    if (asked.current === arrivals) return;
-    asked.current = arrivals;
-    const arrival = arrivals.find(({ from, working }) => from === null || from === focusedPane(working));
-    if (arrival) focusPane(arrival.pane);
-  }, [arrivals, focusPane]);
+  const { arrival } = seen;
+  // React can render again or wait before this, and the person can go elsewhere meanwhile.
+  useLayoutEffect(() => { if (arrival && (!arrival.from || isStillAt(arrival.from.at))) focusPane(arrival.pane); }, [arrival, focusPane]);
 }

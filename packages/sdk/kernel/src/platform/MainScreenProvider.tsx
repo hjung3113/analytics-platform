@@ -24,7 +24,7 @@ import { readArrival, type MainCommitOptions, type OriginAddress } from './main-
 import type { PaneScreen } from './PaneProviders';
 import { narrowedGlobal } from '../query/condition-preset';
 import { screenName, type EntryPlace, type Place, type TabEntry } from './tab-memory';
-import { newSideId, normalizeSides, sidePlace, type SideEdit, type TabStamp } from './tab-stamp';
+import { cellOf, newSideId, normalizeSides, sidePlace, type SideEdit, type TabStamp } from './tab-stamp';
 import type { ScreenVisit } from './visit';
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
@@ -173,9 +173,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
           onWritten: () => {
             if (opens && sideEdit.do === 'open') {
               sideOpenings.current += 1;
-              // Its new id ends with the one minted here. Without such a one it is the same menu at the same path values, which keeps its id.
-              const made = mainAddress.sides(tabOwner).find(({ id }) => id.endsWith(sideEdit.id));
-              sideOpened.current = { id: made?.id ?? sideEdit.over ?? sideEdit.id };
+              // It stands in the cell it was opened over, or else in a new one at the end.
+              const { over } = sideEdit, now = mainAddress.sides(tabOwner);
+              const made = now.find(({ id }) => over !== null && cellOf(id) === cellOf(over)) ?? now.at(-1);
+              sideOpened.current = made ? { id: made.id } : null;
             }
             onWritten?.();
           },

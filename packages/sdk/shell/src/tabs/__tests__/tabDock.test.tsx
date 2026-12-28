@@ -767,6 +767,14 @@ describe('a request for the focus', () => {
     expect(focused()).toBe(last);
   });
 
+  it.each(['p3', ''])('L11: a jump back over a replacement leaves the focus in the screen that has it (%j), also when a control that takes no focus was pressed in the replaced one', async stays => {
+    const last = await replaceSecond(1);
+    act(() => { note(stays).focus(); });
+    fireEvent.pointerDown(note(last));
+    await jump(-1);
+    expect([main.sides.map(({ id }) => id), focused()]).toEqual([['p2', 'p3'], stays]);
+  });
+
   it.each([false, true])('L10: a closed screen that a jump back brings leaves the focus of the one opened later in a cell of its own (after a reload: %s)', async after => {
     await openLayout({ ...COPIES, panes: [COPIES.panes[0], { ...COPIES.panes[0], id: 'p1', screen: at('b') }, { ...COPIES.panes[3], id: 'p2' }, COPIES.panes[3]] });
     await act(async () => { main.closeSide('p1'); });
