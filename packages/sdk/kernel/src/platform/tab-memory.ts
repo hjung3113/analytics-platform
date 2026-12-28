@@ -34,9 +34,12 @@ export type WorkFacts<T = unknown> = {
   readonly heldBy: string | null;
   readonly alone?: { readonly value: T; readonly unsaved: boolean; readonly loses?: WorkLoses; readonly facts: WorkFacts<T> };
 };
-type DeleteStatus =
-  | { kind: 'asked' | 'unsure'; ended?: number }
-  | { kind: 'gone' };
+type DeleteStatus = {
+  kind: 'asked' | 'unsure' | 'gone';
+  running: number;
+  /** Once an answer was lost, the clock of the most recent completion. */
+  ended?: number;
+};
 type DeleteResult = Result<Pick<SavedViewDeletionReceipt, 'version'> | null>;
 /**
  * What a screen of the shown tab says of itself, while it is drawn: it has conditions that are not applied (told for the screen beside the first one),
@@ -253,27 +256,37 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             const work = works.find(candidate => samePlace(candidate, at));
             return work && (isCurrent() ? work.facts : renewed(work)?.facts);
           },
-          startDelete(store: unknown, id: string): (result: DeleteResult) => boolean {
-            if (!isCurrent() || views.store !== store) return () => false;
+          /** Its answer ends this request alone. Returns whether to read the list again, or null when the answer says nothing any more. */
+          startDelete(store: unknown, id: string): (result: DeleteResult) => boolean | null {
+            if (!isCurrent() || views.store !== store) return () => null;
             const owner = views;
-            const existing = owner.deletes.get(id);
-            const deletion: DeleteStatus = existing?.kind === 'gone' ? existing : { kind: 'asked' };
+            const deletion = owner.deletes.get(id) ?? { kind: 'asked', running: 0 };
+            deletion.running += 1;
             owner.deletes.set(id, deletion);
             return result => {
-              if (owner !== views || owner.deletes.get(id) !== deletion) return false;
-              if (result.ok) {
-                const version = result.value?.version ?? Infinity;
-                if (version >= (owner.versions.get(id) ?? version)) {
-                  owner.versions.set(id, version);
-                  owner.deletes.set(id, { kind: 'gone' });
-                } else if (deletion.kind !== 'gone') owner.deletes.delete(id);
-              } else if (deletion.kind === 'gone') {
-                return false;
-              } else if (result.reason === 'forbidden' || result.reason === 'conflict') {
-                owner.deletes.delete(id);
-              } else deletion.ended = ++owner.clock;
-              if (result.ok || !isCurrent()) sync();
-              return !isCurrent();
+              if (owner !== views) return null;
+              deletion.running -= 1;
+              const version = result.ok ? (result.value?.version ?? Infinity) : undefined;
+              const current = owner.deletes.get(id);
+              if (current !== deletion) {
+                // The view came back since. Only a receipt newer than it deletes it again.
+                if (version === undefined || version === Infinity || version <= (owner.versions.get(id) ?? version)) return null;
+                owner.versions.set(id, version);
+                if (current) current.kind = 'gone';
+                else owner.deletes.set(id, { kind: 'gone', running: 0 });
+              } else if (version !== undefined && version >= (owner.versions.get(id) ?? version)) {
+                owner.versions.set(id, version);
+                deletion.kind = 'gone';
+              } else if (deletion.kind !== 'gone') {
+                if (deletion.ended !== undefined || (!result.ok && result.reason !== 'forbidden' && result.reason !== 'conflict')) {
+                  deletion.ended = ++owner.clock;
+                } else if (deletion.running === 0) {
+                  owner.deletes.delete(id);
+                }
+              }
+              const crossed = !isCurrent();
+              if (result.ok || crossed || deletion.kind === 'unsure') sync();
+              return crossed || (deletion.kind === 'unsure' && deletion.running === 0 && deletion.ended !== undefined);
             };
           },
           readStarted: (store: unknown): number | undefined =>
@@ -283,8 +296,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             const previous = views.versions.get(id);
             if (previous === undefined || version > previous) views.versions.set(id, version);
             const deletion = views.deletes.get(id);
-            if (deletion && ((previous !== undefined && version > previous)
-              || (deletion.kind !== 'gone' && deletion.ended !== undefined && askedAt !== undefined && askedAt > deletion.ended))) {
+            if (deletion && (deletion.kind === 'gone'
+              ? previous !== undefined && version > previous
+              : deletion.running === 0 && deletion.ended !== undefined && askedAt !== undefined && askedAt > deletion.ended)) {
               views.deletes.delete(id);
               sync();
             }

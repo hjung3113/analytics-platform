@@ -365,16 +365,90 @@ describe('kept work whose view was deleted (#4854)', () => {
     expect(asks()).toBe(false);
   });
 
+  function overlapping() {
+    const { work, store, asks } = held();
+    work.viewRead(STORE, 'v', 1);
+    const first = work.startDelete(STORE, 'v');
+    const generation = { ...NOW, renewal: 's1:1' };
+    store.enter(generation);
+    store.reconcile();
+    const next = store.of(generation).work;
+    const second = next.startDelete(STORE, 'v');
+    return { first, second, next, asks };
+  }
+  const refused = { ok: false, reason: 'forbidden' } as const;
+  const lost = { ok: false, reason: 'unavailable' } as const;
+  const succeeded = { ok: true, value: { version: 3 } } as const;
+
+  it.each(['success', 'refusal'] as const)('the second delete can answer %s before the first one', outcome => {
+    const { first, second, next, asks } = overlapping();
+    second(outcome === 'success' ? succeeded : refused);
+    expect(asks()).toBe(true);
+    expect(next.isDeleted('v')).toBe(outcome === 'success');
+    first(outcome === 'success' ? refused : succeeded);
+    expect(next.isDeleted('v')).toBe(true);
+    expect(asks()).toBe(true);
+  });
+
+  it('a read started between a lost first reply and a refused second reply cannot clear the warning', () => {
+    const { first, second, next, asks } = overlapping();
+    first(lost);
+    const early = next.readStarted(STORE);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    second(refused);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 2, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  it('a newer rename counts only if the readable list started after the unanswered delete ended', () => {
+    const { work, store, asks } = held();
+    work.viewRead(STORE, 'v', 1);
+    const end = work.startDelete(STORE, 'v');
+    const generation = { ...NOW, renewal: 's1:1' };
+    store.enter(generation);
+    store.reconcile();
+    const next = store.of(generation).work;
+    const early = next.readStarted(STORE);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    end(lost);
+    next.viewRead(STORE, 'v', 3, early);
+    expect.soft(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 3, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  it.each([
+    ['older than the restored view', { ok: true, value: { version: 3 } }, false],
+    ['without a version', { ok: true, value: null }, false],
+    ['newer than the restored view', { ok: true, value: { version: 5 } }, true],
+  ] as const)('after the undo of one delete, the other request’s success %s', (_, answer, deleted) => {
+    const { first, second, next, asks } = overlapping();
+    first(succeeded);
+    expect.soft(next.isDeleted('v')).toBe(true);
+    next.viewRead(STORE, 'v', 4);
+    expect.soft(asks()).toBe(false);
+    const third = next.startDelete(STORE, 'v');
+    second(answer);
+    expect(next.isDeleted('v')).toBe(deleted);
+    third(refused);
+    expect(next.isDeleted('v')).toBe(deleted);
+    expect(asks()).toBe(deleted);
+  });
+
   it('late deletes cannot affect another person’s or another store’s arrangements', () => {
     const { work, asks, store } = held();
     const end = work.startDelete(STORE, 'v');
     store.serve(NEXT);
-    expect(end({ ok: true, value: { version: 2 } })).toBe(false);
+    expect(end({ ok: true, value: { version: 2 } })).toBeNull();
     const endNext = work.startDelete(NEXT, 'v');
     const firstUserAgain = { ...NOW, session: 's3', renewal: 's3:0' };
     store.enter({ user: 'u2', session: 's2', renewal: 's2:0' });
     store.enter(firstUserAgain);
-    expect(endNext({ ok: true, value: { version: 2 } })).toBe(false);
+    expect(endNext({ ok: true, value: { version: 2 } })).toBeNull();
     const next = store.of(firstUserAgain).work;
     expect(next.isDeleted('v')).toBe(false);
     expect(next.read(MAIN)).toBeUndefined();

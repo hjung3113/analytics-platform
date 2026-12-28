@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { lazy } from 'react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, type PanelInstance, type SavedViewEntry, type ScopeCheck } from '@ap/contracts';
 import { panelSlots, PlatformPage, useWorkspacePanels, ViewSelector, type WorkspacePanels } from '@ap/components';
 import { bootstrapHttpAdapter } from '@ap/http-adapter';
@@ -8,7 +9,7 @@ import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { testMenu, testSavedView, testSession, testSpace, testViewCapabilities } from '@ap/kernel/testing';
 import { useMainTabOptional } from '@ap/kernel/host';
-import { RouteOutlet } from '@ap/shell';
+import { GlobalContextBar, RouteOutlet } from '@ap/shell';
 
 const range = { from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' };
 const chart = (id: string): PanelInstance => ({
@@ -24,7 +25,10 @@ function reset() {
   window.history.replaceState(null, '', '/');
 }
 
-afterEach(reset);
+afterEach(() => {
+  reset();
+  vi.unstubAllGlobals();
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -34,7 +38,7 @@ function deferred<T>() {
 
 type DeleteReply = 'success' | 'refusal' | 'loss';
 
-async function setup({ selected = true, edit = true, outside = false, walk = false } = {}) {
+async function setup({ selected = true, edit = true, outside = false, walk = false, controls = false } = {}) {
   let views!: SavedViews;
   let panels!: WorkspacePanels<undefined>;
   let tabs: ReturnType<typeof useMainTabOptional>;
@@ -166,8 +170,11 @@ async function setup({ selected = true, edit = true, outside = false, walk = fal
         }
         case 'save': {
           if (++writes === 1) await held;
-          const next = { view: { ...view, ...draft, id: 'new' }, capabilities: testViewCapabilities };
-          rows.set('new', next);
+          const saved = draft.kind === 'condition-set'
+            ? testSavedView({ ...draft, id: 'conditions', ownerId: view.ownerId })
+            : { ...view, ...draft, id: 'new' };
+          const next = { view: saved, capabilities: testViewCapabilities };
+          rows.set(saved.id, next);
           return Response.json({ ok: true, value: next });
         }
         default: return new Response(null, { status: 404 });
@@ -181,6 +188,7 @@ async function setup({ selected = true, edit = true, outside = false, walk = fal
     <PlatformProvider registry={registry} adapter={boot.adapter} savedViews={boot.store} mainTabs>
       <TabProbe />
       {outside && <OutsideReader />}
+      {controls && <GlobalContextBar />}
       <RouteOutlet />
     </PlatformProvider>
   </I18nProvider>);
@@ -193,10 +201,17 @@ async function setup({ selected = true, edit = true, outside = false, walk = fal
   return {
     current: () => views, bar: () => barViews, hideView: () => { viewReadable = false; }, versions, lists, listedVersions, releaseWrite, rows, tabs: () => tabs,
     commitDelete,
+    renameElsewhere() {
+      const entry = rows.get('v')!;
+      rows.set('v', { ...entry, view: { ...entry.view, name: 'Renamed elsewhere', version: entry.view.version + 1 } });
+    },
     holdDelete() {
       const reply = deferred<DeleteReply>();
       deleteReply = reply;
-      return (outcome: DeleteReply) => { deleteReply = undefined; reply.resolve(outcome); };
+      return (outcome: DeleteReply) => {
+        if (deleteReply === reply) deleteReply = undefined;
+        reply.resolve(outcome);
+      };
     },
     controlList() {
       const reply = deferred<'read' | 'fail'>();
@@ -357,6 +372,104 @@ it('rows 21–22: a committed HTTP delete with its reply held keeps hidden panel
   expect(env.current().unsavedPanels).toBe('costly');
 });
 
+it.each(['second delete', 'rename elsewhere'] as const)('keeps the chart and reload warning after a pending delete and %s', async race => {
+  const env = await setup({ edit: false, outside: true });
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const original = env.tabs()!.tab;
+  const address = window.location.pathname + window.location.search;
+  act(() => env.tabs()!.setSeveral(true));
+  await act(async () => env.tabs()!.open('other', address));
+  await waitFor(() => expect(env.bar().status).toBe('ready'));
+  expect(reloadAsks()).toBe(false);
+
+  if (race === 'rename elsewhere') env.renameElsewhere();
+  const first = env.holdDelete();
+  let pending!: ReturnType<SavedViews['remove']>;
+  await act(async () => { pending = env.bar().remove('v'); });
+
+  await env.renew();
+  await waitFor(() => expect(env.bar().menuViews).toEqual([
+    expect.objectContaining({ view: expect.objectContaining({ id: 'v', version: race === 'rename elsewhere' ? 2 : 1 }) }),
+  ]));
+  let second: ReturnType<typeof env.holdDelete> | undefined;
+  let retry: ReturnType<SavedViews['remove']> | undefined;
+  if (race === 'second delete') {
+    second = env.holdDelete();
+    await act(async () => { retry = env.bar().remove('v'); });
+  }
+  env.commitDelete();
+  expect(env.rows.has('v')).toBe(false);
+  await act(async () => env.tabs()!.open('third', address));
+  expect.soft(reloadAsks(), 'the committed delete still has no answer').toBe(true);
+
+  await act(async () => {
+    first('loss');
+    expect(await pending).toMatchObject({ ok: false, reason: 'unavailable' });
+  });
+  if (second) await act(async () => {
+    second('refusal');
+    expect(await retry).toMatchObject({ ok: false, reason: 'forbidden' });
+  });
+  expect.soft(reloadAsks()).toBe(true);
+  await env.renew();
+  await act(async () => env.tabs()!.activate(original, address));
+  expect(await screen.findByText('test-chart')).toBeVisible();
+  expect(reloadAsks()).toBe(true);
+  expect(env.rows.has('v')).toBe(false);
+});
+
+it.each([false, true])('Save as New explains the absent workspace and saves its chart after admission (selected: %s)', async selected => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const env = await setup({ selected, outside: true, controls: true });
+  const user = userEvent.setup();
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const gate = env.holdScope();
+  env.releaseWrite();
+  await env.renew();
+  await waitFor(() => expect(env.bar().status).toBe('ready'));
+  expect(screen.queryByText('test-chart')).toBeNull();
+  expect(reloadAsks()).toBe(true);
+
+  const openNew = async () => {
+    const disclosure = screen.queryByRole('button', { name: '조회 조건 펼치기' });
+    if (disclosure) await user.click(disclosure);
+    await user.click(await screen.findByRole('button', { name: '저장' }));
+    return screen.findByRole('menuitem', { name: '새 뷰로 저장' });
+  };
+  const writeMenuView = async (dialog: HTMLElement, name: string) => {
+    await user.type(within(dialog).getByRole('textbox', { name: '뷰 이름' }), name);
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+  };
+  const unavailable = await openNew();
+  expect.soft(unavailable).toHaveAccessibleDescription('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.');
+  await user.click(unavailable);
+  const earlyDialog = screen.queryByRole('dialog', { name: '뷰 저장' });
+  if (earlyDialog) await writeMenuView(earlyDialog, 'Premature menu view');
+  expect.soft(env.rows.size).toBe(1);
+  expect.soft(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull();
+  if (!earlyDialog) {
+    expect(screen.getByText('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.')).toBeVisible();
+    await user.keyboard('{Escape}');
+  }
+
+  await act(async () => {
+    expect(await env.bar().saveAs({ kind: 'menu-view', name: 'Direct premature menu view' })).toMatchObject({ ok: false, code: 'blocked' });
+    expect(await env.bar().saveAs({ kind: 'condition-set', name: 'Test conditions' })).toMatchObject({ ok: true });
+  });
+  expect(env.rows.get('conditions')?.view).toMatchObject({ kind: 'condition-set', name: 'Test conditions' });
+  expect(env.rows.get('conditions')?.view).not.toHaveProperty('panels');
+
+  await gate();
+  expect(await screen.findByText('test-chart')).toBeVisible();
+  await user.click(await openNew());
+  await writeMenuView(await screen.findByRole('dialog', { name: '뷰 저장' }), 'Complete menu view');
+  await waitFor(() => expect(env.rows.get('new')?.view).toMatchObject({
+    kind: 'menu-view', name: 'Complete menu view', panels: { instances: expect.arrayContaining([expect.objectContaining({ id: 'test-chart' })]) },
+  }));
+  expect(screen.getByText('test-chart')).toBeVisible();
+  expect(reloadAsks()).toBe(false);
+});
+
 it('row 32: the outer reader keeps the running overwrite when the answer comes before admission', async () => {
   const env = await setup({ outside: true });
   const gate = env.holdScope();
@@ -411,7 +524,11 @@ async function walk(seed: number, seen: Set<string>) {
   let holder: string | null = 'v';
   let altered = false;
   let renewals = 0;
-  let deleteRequest: { answer: ReturnType<typeof env.holdDelete>; result: ReturnType<SavedViews['remove']>; renewed: boolean } | undefined;
+  type Deletion = { answer: ReturnType<typeof env.holdDelete>; result: ReturnType<SavedViews['remove']>; renewed: boolean };
+  let deleteRequest: Deletion | undefined;
+  let retryDelete: Deletion | undefined;
+  const deleteInFlight = () => deleteRequest || retryDelete;
+  let renamed = false;
   let deleted: StoredCopy | undefined;
   let deleteResult: DeleteReply | undefined;
   let deletedBeforeRenewal = false;
@@ -454,6 +571,7 @@ async function walk(seed: number, seen: Set<string>) {
 
     const asks = !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
     if (warn()) expect(asks, 'memory-only chart needs a reload warning').toBe(true);
+    else if (onOtherTab && retryDelete) expect(asks, 'a retry cannot clear the unanswered delete warning').toBe(true);
     else if (!deleteUncertain && !undoAwaitingRead && !(undone && holder === null && !altered)) {
       expect(asks, 'every chart already has a readable stored copy').toBe(false);
     }
@@ -461,7 +579,7 @@ async function walk(seed: number, seen: Set<string>) {
 
   const holdList = async () => {
     read = env.controlList();
-    readAfterDelete = !deleteRequest;
+    readAfterDelete = !deleteInFlight();
     await act(async () => env.bar().refresh());
   };
   const finishList = async (answer: ListAnswer) => {
@@ -474,9 +592,14 @@ async function walk(seed: number, seen: Set<string>) {
     }
     await finish(answer);
     listReady = answer !== 'fail';
+    if (answer === 'with V' && onOtherTab && renamed && deleteRequest?.renewed && readVersion === copyOf('v')?.version) {
+      expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+        'the renamed row cannot clear the unanswered delete warning').toBe(false);
+      seen.add('read rename while deleting');
+    }
     if (answer !== 'fail' && !onOtherTab && !releaseScope) {
       if (!readVersion && holder === 'v' && altered) holder = null;
-      if (readVersion && readAfterDelete && !deleteRequest) deleteUncertain = false;
+      if (readVersion && readAfterDelete && !deleteInFlight()) deleteUncertain = false;
       if (readVersion && !altered && holder === 'v') undoAwaitingRead = false;
     }
     if (answer === 'with V' && readVersion === 1 && overwrite && releaseScope && !onOtherTab) earlierListWhileGated = true;
@@ -488,6 +611,12 @@ async function walk(seed: number, seen: Set<string>) {
     if (answer !== 'fail' && readVersion === undefined && deleteUncertain && !onOtherTab && !releaseScope) holder = null;
   };
 
+  const sendDelete = async (): Promise<Deletion> => {
+    const answer = env.holdDelete();
+    let result!: ReturnType<SavedViews['remove']>;
+    await act(async () => { result = env.bar().remove('v'); });
+    return { answer, result, renewed: false };
+  };
   const steps: [string, () => Promise<void>, number][] = [];
   const offer = (possible: unknown, name: string, run: () => Promise<void>, weight = 1) => {
     if (possible) steps.push([name, run, weight]);
@@ -521,7 +650,8 @@ async function walk(seed: number, seen: Set<string>) {
           if (onOtherTab) seen.add('row 21');
         }
         if (deleteRequest) deleteRequest.renewed = true;
-        if (deleteRequest || deleteResult === 'loss') deleteUncertain = true;
+        if (retryDelete) retryDelete.renewed = true;
+        if (deleteInFlight() || deleteResult === 'loss') deleteUncertain = true;
         if (!altered && holder !== null && !deleteUncertain && deleteResult !== 'success') cleanNeedsList = true;
         if (deleteResult === 'success' && holder === 'v' && !undone) {
           deletedBeforeRenewal = onOtherTab;
@@ -529,7 +659,7 @@ async function walk(seed: number, seen: Set<string>) {
         }
         if (!read) {
           read = env.controlList();
-          readAfterDelete = !deleteRequest;
+          readAfterDelete = !deleteInFlight();
         }
         readVersion = undefined;
         listReady = false;
@@ -557,12 +687,29 @@ async function walk(seed: number, seen: Set<string>) {
       offer(read && !picking && (!copyOf('v') || (answeredWhileGated && !onOtherTab && Boolean(releaseScope))), 'list without V', () => finishList('without V'));
       offer(read && !picking, 'list fails', () => finishList('fail'));
 
-      offer(onOtherTab && !releaseScope && !altered && holder === 'v' && !overwrite && !overwriteDone && !deleteRequest && !deleteResult && !cleanNeedsList && copyOf('v'), 'send delete', async () => {
-        const answer = env.holdDelete();
-        let result!: ReturnType<SavedViews['remove']>;
-        await act(async () => { result = env.bar().remove('v'); });
-        deleteRequest = { answer, result, renewed: false };
+      offer(onOtherTab && !releaseScope && !altered && holder === 'v' && !overwrite && !overwriteDone && !deleteInFlight() && !deleteResult && !cleanNeedsList && copyOf('v'), 'send delete', async () => {
+        deleteRequest = await sendDelete();
       });
+      offer(onOtherTab && !releaseScope && deleteRequest?.renewed && !retryDelete && !read && listReady && readable
+        && copyOf('v') && readVersion === copyOf('v')?.version, 'send overlapping delete', async () => {
+        retryDelete = await sendDelete();
+      }, 5);
+      offer(onOtherTab && !renamed && deleteRequest && copyOf('v'), 'rename in another window', async () => {
+        const copy = copyOf('v')!;
+        env.renameElsewhere();
+        stored.set('v', { ...copy, version: copy.version + 1 });
+        renamed = true;
+      }, 3);
+      for (const outcome of ['refusal', 'loss'] as const) {
+        offer(retryDelete, `overlapping delete ${outcome}`, async () => {
+          const { answer, result } = retryDelete!;
+          retryDelete = undefined;
+          await act(async () => {
+            answer(outcome);
+            expect(await result).toMatchObject({ ok: false });
+          });
+        });
+      }
       for (const outcome of ['success', 'refusal', 'loss'] as const) {
         offer(deleteRequest && (outcome !== 'refusal' || copyOf('v')), `delete ${outcome}`, async () => {
           const { answer, result, renewed } = deleteRequest!;
@@ -579,7 +726,7 @@ async function walk(seed: number, seen: Set<string>) {
           if (renewed) deleteUncertain = true;
         });
       }
-      offer(onOtherTab && !releaseScope && !deleteRequest && deleted && !undone, 'undo', async () => {
+      offer(onOtherTab && !releaseScope && !deleteInFlight() && deleted && !undone, 'undo', async () => {
         await act(async () => { expect(await env.bar().restore('v', { expectedVersion: deleted!.version + 1, idempotencyKey: '00000000-0000-4000-8000-000000004746' })).toMatchObject({ ok: true }); });
         stored.set('v', { ...deleted!, version: deleted!.version + 2 });
         undone = true;
@@ -587,13 +734,13 @@ async function walk(seed: number, seen: Set<string>) {
         readable = true;
       });
 
-      offer(shown() && hasCharts() && !picking && !deleteRequest && charts.length < 3, 'edit', async () => {
+      offer(shown() && hasCharts() && !picking && !deleteInFlight() && charts.length < 3, 'edit', async () => {
         const id = `edit-${step}`;
         env.addChart(id);
         charts = [...charts, id];
         altered = true;
       });
-      if (shown() && listReady && !read && altered && holder === 'v' && !deleteResult && !overwrite && !overwriteDone && readVersion === copyOf('v')?.version) {
+      if (shown() && listReady && !read && altered && holder === 'v' && !deleteInFlight() && !deleteResult && !overwrite && !overwriteDone && readVersion === copyOf('v')?.version) {
         const next = env.bar().startSave().overwrite();
         offer(!next.refused && !next.waiting, 'send overwrite', async () => {
           expect(next.loss).toBeNull();
@@ -633,7 +780,7 @@ async function walk(seed: number, seen: Set<string>) {
 
       const click = (button: HTMLElement) => act(async () => { fireEvent.click(button); });
       const question = () => screen.getByRole('dialog', { name: '변경한 내용을 어떻게 할까요?' });
-      offer(releaseScope && !onOtherTab && !picking && !overwrite && !deleteRequest && !pickedW() && warn() && !read && listReady, 'pick while down', async () => {
+      offer(releaseScope && !onOtherTab && !picking && !overwrite && !deleteInFlight() && !pickedW() && warn() && !read && listReady, 'pick while down', async () => {
         await click(screen.getByRole('button', { name: /^저장된 뷰:/ }));
         await click(screen.getByRole('button', { name: 'Test View W 메뉴 뷰 나만' }));
         expect(question()).toBeVisible();
@@ -682,7 +829,7 @@ async function walk(seed: number, seen: Set<string>) {
 it('walks kept work in seeded order with the list reader outside Scope', async () => {
   const first = Number(process.env.AP_WALK_FIRST ?? 1);
   const count = Number(process.env.AP_WALK_COUNT ?? 0);
-  const seeds = count ? Array.from({ length: count }, (_, i) => first + i) : [2, 57, 99, 109, 129, 139];
+  const seeds = count ? Array.from({ length: count }, (_, i) => first + i) : [2, 27, 38, 57, 64, 99, 109, 129, 139];
   const seen = new Set<string>();
   const failures: string[] = [];
   for (const seed of seeds) {
@@ -706,5 +853,6 @@ it('walks kept work in seeded order with the list reader outside Scope', async (
     'send overwrite', 'overwrite answers', 'overwrite again', 'edit',
     'pick while down', 'cancel pick', 'discard and pick', 'picked W drawn', 'clear while down',
     'row 13', 'row 21', 'row 31', 'row 35',
+    'send overlapping delete', 'overlapping delete refusal', 'rename in another window', 'read rename while deleting',
   ]));
 }, 180_000);

@@ -52,7 +52,7 @@ const registry = createRegistry({
   menus: [menu, testMenu({ id: 'other', path: '/other', group: groupId('demo'), permission, primary: false })],
 });
 
-interface Props { renderWorkspace?: boolean; inspectKept?: (value: unknown) => void; rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; saveBlocked?: { ko: string; en: string } | undefined; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
+interface Props { renderWorkspace?: boolean; inspectKept?: (value: unknown) => void; rules?: PanelSlotRules; status?: PanelStatus | (() => PanelStatus); hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; saveBlocked?: { ko: string; en: string } | undefined; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
 let host: HTMLDivElement;
 let root: Root;
 let panels: WorkspacePanels<PanelStatus>;
@@ -70,7 +70,10 @@ function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dir
   useUnsavedGuard(dirty, { leaves: 'address' });
   panels = useWorkspacePanels(rules, {
     hold, depth, focusReturn, away, saveBlocked, onClosed, titles: { orig: { ko: '원본', en: 'Original' } },
-    useFacts: () => ({ facts: status, status: { orig: status } }),
+    useFacts: () => {
+      const current = typeof status === 'function' ? status() : status;
+      return { facts: current, status: { orig: current } };
+    },
   });
   // Stands for a mounted `PanelWorkspace`, which takes every request it is given.
   const { reveal } = panels.workspace;
@@ -940,6 +943,24 @@ describe('live tabs (#4523)', () => {
 
     if (event === 'tab return') await leaveAndReturn();
     else await renew();
+    expect(panels.workspace.reveal).toBeNull();
+  });
+
+  it('reveals a pending panel ready on the first render of the renewed screen', async () => {
+    let status: PanelStatus = 'pending';
+    const render = await mount('', { status: () => status, workspace: false }, createFakeSavedViewStore(), true);
+    await act(async () => { panels.addChart(madeChart('mine')); });
+    await act(async () => { panels.openItem('trend', 'synthetic-result-row-701'); });
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'trend' });
+
+    const tab = tabs!.tab;
+    status = 'ready';
+    await renew();
+    expect(tabs!.tab).toBe(tab);
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'orig', restoreHidden: true, onHandled: expect.any(Function) });
+    await render({ workspace: true });
+    expect(panels.workspace.reveal?.onHandled).toBeUndefined();
+    await renew();
     expect(panels.workspace.reveal).toBeNull();
   });
 
