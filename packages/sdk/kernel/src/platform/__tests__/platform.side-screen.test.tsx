@@ -180,6 +180,19 @@ describe('the screen beside the first one (#4523)', () => {
     expect([here(), right().route?.menu.id]).toEqual(['/mars/first?v=1', 'third']);
   });
 
+  it('tells a link whether the host left for a destination that no pane can show', () => {
+    open();
+    const answers: boolean[] = [];
+    onLeave.mockImplementation((href: string) => left().navigate(href));
+    const skip = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+    act(() => { answers.push(right().navigate('/mars/plain')); });
+    skip.mockRestore();
+    expect([answers, left().route?.menu.id]).toEqual([[false], 'first']);
+    act(() => { answers.push(right().navigate('/mars/plain')); });
+    expect([answers, left().route?.menu.id]).toEqual([[false, true], 'plain']);
+    onLeave.mockReset();
+  });
+
   it('is not beside the board, and is back beside the menu it was opened with', async () => {
     open();
     act(() => { left().navigate('/board'); });

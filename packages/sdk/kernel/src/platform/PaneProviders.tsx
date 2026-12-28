@@ -88,9 +88,9 @@ const noSubscribe = () => () => {};
  * The screen beside the main screen's first one (ADR-0190): a pane whose screen lives in the history entry. A write is one Back step at
  * the same address, or a replace. Unlike a board pane, a write that would drop unsaved input waits for the person's answer. Draws nothing
  * while no screen is beside, and throws without `mainTabs`. The caller admits `useMainTab().side` first, under the preconditions of `PaneScreenProvider`. `onLeave` gets
- * a destination that cannot be drawn in a pane.
+ * a destination that cannot be drawn in a pane; it answers `false` when the host did not go there, and the link then reports no move.
  */
-export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, children }: { side?: string; paneLabel?: string; onLeave: (href: string) => void; children: ReactNode }) {
+export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, children }: { side?: string; paneLabel?: string; onLeave: (href: string) => unknown; children: ReactNode }) {
   const tabs = useContext(MainTabContext);
   const screenKey = useTabKey();
   const item = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => {
@@ -123,7 +123,7 @@ type PaneWrite = (next: PaneScreen, how: 'push' | 'replace', step: {
   kind: PaneWriteKind; amends?: boolean; run?: () => boolean; admit: () => void; onWritten?: () => void;
 }) => boolean;
 type PaneProps = {
-  paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => void;
+  paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => unknown;
   /** What is shown at the time of the call, null once this pane's screen is not. Absent, the pane keeps its unanswered proposals itself. */
   readLive?: () => PaneScreen | null;
   /** The record of what was seen here; a board pane keeps none. */
@@ -225,8 +225,7 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStor
         navigation.advance(path + query, options?.focus);
       } });
     }
-    latest.current(href);
-    return true;
+    return latest.current(href) !== false;
   }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry, write]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);
