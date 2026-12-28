@@ -6,7 +6,7 @@ type Offset = { top: number; left: number };
 type ReadyOffset = { element: Element; offset: Offset };
 type Container = { node: HTMLElement; needsOffsetPass: boolean };
 type Props = {
-  structure: string;
+  floatingSlots?: readonly string[];
   parking: RefObject<HTMLDivElement | null>;
   slot: (key: string) => HTMLElement | undefined;
   panels: ReadonlyMap<string, { slot: string; body: ReactNode; groupHidden?: boolean }>;
@@ -46,6 +46,21 @@ function move(node: HTMLElement, target: HTMLElement) {
   else target.append(node);
 }
 
+function movedFloatingSlots(previous?: readonly string[], next?: readonly string[]) {
+  if (!previous?.length || !next?.length || previous === next) return;
+  const oldIndices = new Map(previous.map((key, index) => [key, index]));
+  const moved = new Set<string>();
+  let lastPlacedIndex = -1;
+  // React moves a keyed sibling when it falls behind a retained sibling already placed.
+  for (const key of next) {
+    const index = oldIndices.get(key);
+    if (index === undefined) continue;
+    if (index < lastPlacedIndex) moved.add(key);
+    else lastPlacedIndex = index;
+  }
+  return moved;
+}
+
 /** The dock owns its portals while the drawing replaces or moves their slots. */
 export class RetainedPanels extends Component<Props, State> {
   state: State = { containers: new Map() };
@@ -65,18 +80,20 @@ export class RetainedPanels extends Component<Props, State> {
   override getSnapshotBeforeUpdate(previous: Props) {
     const parking = this.props.parking.current;
     if (!parking) return null;
-    const structureChanged = previous.structure !== this.props.structure;
+    const movedSlots = movedFloatingSlots(previous.floatingSlots, this.props.floatingSlots);
     const moving: HTMLElement[] = [];
     try {
       for (const [id, container] of this.state.containers) {
         const { node } = container;
         if (!node.isConnected || node.parentElement === parking) continue;
-        if (structureChanged) moving.push(node);
-        const wasHidden = Boolean(previous.panels.get(id)?.groupHidden);
-        const groupHidden = Boolean(this.props.panels.get(id)?.groupHidden);
-        if (!structureChanged && wasHidden === groupHidden) continue;
+        const oldPanel = previous.panels.get(id);
+        const panel = this.props.panels.get(id);
+        const shouldMove = oldPanel?.slot !== panel?.slot || (panel && movedSlots?.has(panel.slot));
+        if (shouldMove) moving.push(node);
+        const groupHidden = Boolean(panel?.groupHidden);
+        if (!shouldMove && Boolean(oldPanel?.groupHidden) === groupHidden) continue;
         container.needsOffsetPass = true;
-        if ((structureChanged || groupHidden) && hasLayout(node)) readOffsets(node);
+        if ((shouldMove || groupHidden) && hasLayout(node)) readOffsets(node);
       }
       const ownerDocument = parking.ownerDocument;
       if (moving.length && !supportsMoveBefore(parking)) {

@@ -118,8 +118,10 @@ export default function DockEngine(props: DockEngineProps) {
   const { groups, roots, separators } = useMemo(() => drawDock(drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels ?? [], floating?.peekId, geometry, floating?.peekEdge),
     [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId, floating?.peekEdge, geometry]);
   const owners = useMemo(() => new Map(groups.flatMap(entry => entry.group.panels.map(id => [id, entry] as const))), [groups]);
-  // Group keys include their paths and panel membership. Pixel geometry and splitter weights do not change ownership.
-  const structure = useMemo(() => JSON.stringify(groups.map(entry => entry.key)), [groups]);
+  const { floatingGroups, floatingSlots } = useMemo(() => {
+    const floatingGroups = groups.filter(entry => entry.float);
+    return { floatingGroups, floatingSlots: floatingGroups.map(entry => entry.key) };
+  }, [groups]);
   useOutsidePlaces({ outside, slots, groups, visible });
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
@@ -321,8 +323,8 @@ export default function DockEngine(props: DockEngineProps) {
       }}>
       {!outside && <div ref={parking} data-dock-parking aria-hidden="true" />}
       <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} maximizedPanelId={maximizedPanelId} separators={separators} geometry={geometry} render={renderTree} afterDraw={afterDraw} />
-      {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
-      {!outside && <RetainedPanels structure={structure} parking={parking} slot={key => slots.current.get(key)} panels={bodies} />}
+      {!!floatingGroups.length && <div data-dock-floats>{floatingGroups.map(renderGroup)}</div>}
+      {!outside && <RetainedPanels floatingSlots={floatingSlots} parking={parking} slot={key => slots.current.get(key)} panels={bodies} />}
       <div ref={native.preview} data-dock-native-target hidden />
     </div>
     {movable && native.tabDrag && rows?.dropBelowLabel && <div ref={native.strip} data-dock-drop-below style={rows.bottomInset ? { '--dock-drop-bottom': `${rows.bottomInset}px` } as CSSProperties : undefined}

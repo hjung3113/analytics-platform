@@ -5,7 +5,7 @@ import { I18nProvider } from '@ap/kernel';
 import { DockLayoutBase } from '../DockLayout';
 import { RetainedPanels } from '../RetainedPanel';
 import type { DockFloating } from '../dockTypes';
-import { column, fitFixture, group, installResizeObserver, row } from './harness';
+import { column, fitFixture, group, installResizeObserver, row, stackFixture } from './harness';
 
 const wide = row([50, 50], group(['a']), group(['b']));
 const swapped = row([50, 50], group(['b']), group(['a']));
@@ -162,8 +162,8 @@ it('keeps an external scroll during an unrelated dock commit without scanning', 
     return <div className={moved ? 'test-no-layout' : undefined} data-testid="wrapper">
       <div ref={parking} data-dock-parking />
       <div key={String(moved)} ref={slot} data-dock-slot />
-      <RetainedPanels structure={String(moved)} parking={parking} slot={() => slot.current ?? undefined}
-        panels={new Map([['box', { slot: 'test', body: <div data-testid="box" data-test-scroll="" data-revision={revision} /> }]])} />
+      <RetainedPanels parking={parking} slot={() => slot.current ?? undefined}
+        panels={new Map([['box', { slot: String(moved), body: <div data-testid="box" data-test-scroll="" data-revision={revision} /> }]])} />
     </div>;
   }
   const move = simulateMoveBefore();
@@ -307,8 +307,8 @@ it('parks an owner with no slot and attaches its same content when the slot regi
     return <>
       <div data-dock-parking ref={parking} />
       {hasSlot && <div data-dock-slot ref={slot} />}
-      <RetainedPanels structure={String(hasSlot)} parking={parking} slot={() => slot.current ?? undefined}
-        panels={new Map([['parked', { slot: 'test', body: <div data-testid="parked" /> }]])} />
+      <RetainedPanels parking={parking} slot={() => slot.current ?? undefined}
+        panels={new Map([['parked', { slot: String(hasSlot), body: <div data-testid="parked" /> }]])} />
     </>;
   }
   const view = render(<Draw hasSlot={false} />);
@@ -648,16 +648,17 @@ function ModelDock({ control, main, peer }: { control: ModelControl; main: React
   useImperativeHandle(control, () => action => setStage(previous => advance(previous, action)), []);
   const parking = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
+  const place = String(stage.moved);
   const panels = new Map([['main', {
-    slot: 'test', groupHidden: stage.hidden, body: <div hidden={stage.bodyHidden} data-dock-visible={stage.selected}>{main}</div>,
+    slot: place, groupHidden: stage.hidden, body: <div hidden={stage.bodyHidden} data-dock-visible={stage.selected}>{main}</div>,
   }]]);
   if (!stage.closed) panels.set('peer', {
-    slot: 'test', groupHidden: stage.hidden, body: <div hidden={stage.bodyHidden} data-dock-visible={!stage.selected}>{peer}</div>,
+    slot: place, groupHidden: stage.hidden, body: <div hidden={stage.bodyHidden} data-dock-visible={!stage.selected}>{peer}</div>,
   });
   return <>
     <div ref={parking} data-dock-parking />
-    <div key={String(stage.moved)} data-dock-group="" hidden={stage.hidden}><div ref={slot} data-dock-slot /></div>
-    <RetainedPanels structure={JSON.stringify([stage.moved, stage.closed])} parking={parking}
+    <div key={place} data-dock-group="" hidden={stage.hidden}><div ref={slot} data-dock-slot /></div>
+    <RetainedPanels parking={parking}
       slot={() => slot.current ?? undefined} panels={panels} />
   </>;
 }
@@ -858,6 +859,98 @@ it('skips parking on a weight-only resize and a repeated layout', async () => {
     view.draw({ tree: row([40, 60], group(['a']), group(['b'])) });
     expect(move.moves).toEqual([]);
   } finally {
+    move.restore();
+  }
+});
+
+it.each(['add', 'close', 'move'] as const)('leaves focus in place when another group changes (%s)', async edit => {
+  const initial = edit === 'add' ? wide : row([33, 33, 34], group(['a']), group(['b']), group(['c']));
+  const next = edit === 'close' ? wide : row([33, 33, 34], group(['a']),
+    group([edit === 'move' ? 'c' : 'b']), group([edit === 'move' ? 'b' : 'c']));
+  const view = mount({ tree: initial, ids: ['a', 'b', 'c'], inner: id => <input aria-label={id} /> });
+  const input = await screen.findByRole('textbox', { name: 'a' });
+  expect('moveBefore' in input).toBe(false);
+  const overlay = input.closest('.dv-render-overlay')!;
+  const groupNode = input.closest('[data-dock-group]')!;
+  const focus = vi.fn();
+  const blur = vi.fn();
+  input.addEventListener('focus', focus);
+  input.addEventListener('blur', blur);
+  act(() => input.focus());
+  const changes = new MutationObserver(() => {});
+  changes.observe(view.container, { childList: true, subtree: true });
+  try {
+    view.draw({ tree: next }, edit === 'close' ? ['a', 'b'] : ['a', 'b', 'c']);
+    const removals = changes.takeRecords().flatMap(record => [...record.removedNodes]);
+    expect({
+      moves: removals.filter(node => node === overlay || node === groupNode || node.contains(groupNode)).length,
+      focused: document.activeElement === input,
+      focus: focus.mock.calls.length,
+      blur: blur.mock.calls.length,
+    }).toEqual({ moves: 0, focused: true, focus: 1, blur: 0 });
+  } finally {
+    changes.disconnect();
+  }
+});
+
+it('parks only the floating group React moves when a peek becomes floating', async () => {
+  const move = simulateMoveBefore();
+  const float = (ids: string[], peekId?: string): DockFloating => ({
+    ...floated, panels: ids.map(panelId => ({ ...floated.panels[0]!, panelId })), peekId,
+  });
+  const tree = group(['d']);
+  const view = mount({ tree, ids: ['a', 'b', 'c', 'd'], floating: float(['b', 'c', 'a'], 'a') });
+  try {
+    const body = await screen.findByTestId('c');
+    const frame = body.closest('[data-dock-floating]')!;
+    const floats = frame.parentElement!;
+    const append = floats.appendChild;
+    const containedBody: boolean[] = [];
+    vi.spyOn(floats, 'appendChild').mockImplementation(node => {
+      if (node === frame) containedBody.push(node.contains(body));
+      return append.call(floats, node) as typeof node;
+    });
+    body.scrollTop = 52;
+    view.draw({ tree, floating: float(['b', 'a', 'c']) });
+    expect(containedBody).toEqual([false]);
+    expect(move.moves.map(({ panel, destination }) => [panel, destination])).toEqual([['c', 'surface'], ['c', 'slot']]);
+    expect(body.closest('[data-dock-floating]') === frame).toBe(true);
+    expect(body.scrollTop).toBe(52);
+
+    move.moves.length = 0;
+    view.draw({ tree, floating: float(['b', 'c']) }, ['b', 'c', 'd']);
+    expect(move.moves).toEqual([]);
+  } finally {
+    move.restore();
+  }
+});
+
+it('keeps the first row through row-count and scrolling changes but moves it between fit and rows', () => {
+  const move = simulateMoveBefore();
+  const panels = ['a', 'b', 'c'].map(id => ({ id, title: id, render: () => <div data-testid={id} /> }));
+  const draw = (layout: ReturnType<typeof fitFixture> | ReturnType<typeof stackFixture>) => withDock(
+    <DockLayoutBase panels={panels} layout={layout} rows={layout.mode === 'stack'
+      ? { heights: layout.rows.map(() => 200), minimums: layout.rows.map(() => 100), maximum: 600 } : undefined}
+      minPanelSize={{ width: 300, height: 100 }} onEdit={() => {}} label="Test dock" separatorLabel={() => 'Separator'} />,
+  );
+  try {
+    const view = render(draw(stackFixture(wide)));
+    const body = screen.getByTestId('a');
+    const firstRow = body.closest('[data-dock-split]')!;
+    expect(firstRow).toHaveAttribute('data-dock-split', 'row/0');
+    sizes.resize(500);
+    expect(firstRow).toHaveAttribute('data-dock-scrolls');
+    view.rerender(draw(stackFixture(column([50, 50], wide, group(['c'])))));
+    expect(firstRow).toHaveAttribute('data-dock-scrolls');
+    expect(body.closest('[data-dock-split]') === firstRow).toBe(true);
+    expect(move.moves).toEqual([]);
+
+    view.rerender(draw(fitFixture(wide)));
+    expect(move.moves.filter(entry => entry.panel === 'a').map(entry => entry.destination)).toEqual(['surface', 'slot']);
+    expect(body.closest('[data-dock-split]')).toHaveAttribute('data-dock-split', 'root');
+    expect(screen.getByTestId('a') === body).toBe(true);
+  } finally {
+    sizes.resize(900);
     move.restore();
   }
 });
