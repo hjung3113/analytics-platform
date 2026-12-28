@@ -202,3 +202,33 @@ test('설비 자료 첨부가 실패한 뒤 «다시 선택»을 누르면 올�
   await expect(upload.getByRole('button', { name: '파일 선택' })).toBeFocused();
   await evidence(page, testInfo, 'screen-focus-clear');
 });
+
+test('탭 메뉴가 열려 있을 때 바깥 입력을 누르면 입력이 초점을 유지하고, Escape는 탭으로, Tab은 메뉴를 열어 둔다 (#5024)', async ({ page }, testInfo) => {
+  await page.goto('/mars/chart-catalog?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&kind=pareto');
+  await page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name: '설비 마스터', exact: true }).click();
+  const strip = page.getByRole('tablist', { name: '열린 탭', exact: true });
+  const tab = strip.getByRole('tab', { name: /^설비 마스터/ });
+  const search = page.getByRole('searchbox', { name: '설비 ID 검색' });
+  await expect(tab).toBeVisible();
+  await expect(search).toBeVisible();
+
+  await tab.click({ button: 'right' });
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(menu).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(tab).toBeFocused();
+
+  await tab.click({ button: 'right' });
+  await expect(menu).toBeVisible();
+  await search.click();
+  await expect(menu).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await page.keyboard.type('PHOTO');
+  await expect(search).toHaveValue('PHOTO');
+  await expect(search).toBeFocused();
+  await evidence(page, testInfo, 'screen-focus-tab-menu');
+});
