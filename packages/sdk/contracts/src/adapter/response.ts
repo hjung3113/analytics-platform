@@ -55,7 +55,11 @@ export type ApiResponse<T> = {
   correlationId: string;
   message?: string;
   recovery?: QueryRecovery;
-  /** Adapter-derived capacity signal (for example HTTP 429 rate limit); never populated from a 200 envelope body. */
+};
+
+/** The menu-query result may carry the adapter's rate-limit capacity signal alongside the ordinary read envelope. */
+export type MenuQueryResponse<T> = ApiResponse<T> & {
+  /** Adapter-derived capacity signal (HTTP 429 rate limit); never populated from a 200 envelope body. */
   capacity?: ResponseCapacity<'rate_limit'>;
 };
 

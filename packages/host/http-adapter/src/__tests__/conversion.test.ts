@@ -58,6 +58,22 @@ describe('envelope methods (contract §2.1)', () => {
     expect('capacity' in result).toBe(false);
   });
 
+  it('sets capacity on HTTP 429 for menuQuery only, not for other envelope methods', async () => {
+    const { adapter } = await ready(() => new Response('', { status: 429, headers: { ...SERVER_ID, 'Retry-After': '12' } }));
+    const menuResult = await adapter.menuQuery(QUERY);
+    expect(menuResult.capacity).toEqual({ reason: 'rate_limit', retryAfterSeconds: 12 });
+    const entityResult = await adapter.getEntity({ type: 'lot', id: 'L1', scopeId: 'MEM' });
+    expect('capacity' in entityResult).toBe(false);
+    expect(entityResult).toEqual({
+      outcome: 'error',
+      data: null,
+      assessments: [],
+      trust: null,
+      correlationId: 'srv-7',
+      message: 'http_429',
+    });
+  });
+
   it('keeps the 429 outcome and message unchanged for a reader that ignores capacity', async () => {
     for (const headers of [SERVER_ID, { ...SERVER_ID, 'Retry-After': '12' }]) {
       const { adapter } = await ready(() => new Response('{"code":"rate_limited"}', { status: 429, headers }));

@@ -1,9 +1,9 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
-import { Activity, StrictMode, useLayoutEffect, type ReactNode } from 'react';
+import { Activity, StrictMode, Suspense, useLayoutEffect, type ReactNode } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineEndpoint, groupId, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter, type Session } from '@ap/contracts';
+import { defineEndpoint, groupId, spaceId, type ApiResponse, type MenuQuery, type MenuQueryResponse, type PlatformAdapter, type Session } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { useHierarchyRefreshSubscription, type HierarchyRefresh } from '../../platform/hierarchy-refresh';
 import { PlatformProvider, useHostPlatform } from '../../platform/platform';
@@ -107,10 +107,10 @@ const ok = (rows: string[]): ApiResponse<Raw> => ({
 const forbidden: ApiResponse<Raw> = {
   outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'deny-1',
 };
-const errResp = (message: string, extra: Partial<ApiResponse<Raw>> = {}): ApiResponse<Raw> => ({
+const errResp = (message: string, extra: Partial<MenuQueryResponse<Raw>> = {}): MenuQueryResponse<Raw> => ({
   outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'err-1', message, ...extra,
 });
-const rateLimited = (retryAfterSeconds?: number): ApiResponse<Raw> => errResp('http_429', {
+const rateLimited = (retryAfterSeconds?: number): MenuQueryResponse<Raw> => errResp('http_429', {
   capacity: retryAfterSeconds === undefined ? { reason: 'rate_limit' } : { reason: 'rate_limit', retryAfterSeconds },
 });
 const tooLarge: ApiResponse<Raw> = {
@@ -565,7 +565,9 @@ describe('useProtectedChunks', () => {
       h.calls[0]!.resolve(rateLimited(10));
       await Promise.resolve();
     });
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
     h.unmount();
+    expect(vi.getTimerCount()).toBe(0);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(RATE_LIMIT_DEFAULT_DELAY_MS * 3); });
     expect(h.calls).toHaveLength(1);
@@ -1022,5 +1024,344 @@ describe('useProtectedChunks', () => {
     });
     expect(hScope.calls).toHaveLength(2);
     hScope.unmount();
+  });
+
+  it('finding 1: real Suspense fallback aborts in-flight reads, blocks decode/dispatch while hidden, and resumes on reveal keeping ready parts', async () => {
+    window.history.replaceState(null, '', BASE_URL);
+    const calls: PendingCall[] = [];
+    const decodeSpy = vi.fn((data: Raw, params: Params): Decoded => ({ items: data.rows, version: params.version }));
+    const session = testSession(['platform:view'], { user: { id: 'u1', name: 'u1', title: { ko: 'u1', en: 'u1' } } });
+    const adapter = testAdapter({
+      menuQuery: (request: MenuQuery, signal?: AbortSignal) => new Promise<MenuQueryResponse<never>>((resolve, reject) => {
+        calls.push({
+          id: calls.length + 1,
+          request,
+          params: request.params as Params,
+          signal,
+          resolve: resp => resolve(resp as MenuQueryResponse<never>),
+          reject,
+        });
+      }),
+      session: () => session,
+    });
+
+    let suspendPromise: Promise<void> | null = null;
+    let releaseSuspend!: () => void;
+    let latest!: ProtectedChunks<Decoded, Raw>;
+
+    function Suspender() {
+      if (suspendPromise) throw suspendPromise;
+      return null;
+    }
+
+    function Reader() {
+      const state = useProtectedChunks(endpoint, {
+        chunks: fiveChunks,
+        first: ['2026-09-25T08:00:00', '2026-09-25T09:00:00'],
+        decode: decodeSpy,
+        empty: emptyData,
+      });
+      useLayoutEffect(() => { latest = state; });
+      return <div data-testid="status">{state.status}</div>;
+    }
+
+    const renderTree = () => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Suspense fallback={<div data-testid="fallback">loading</div>}>
+            <Reader />
+            <Suspender />
+          </Suspense>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+
+    const view = render(renderTree());
+    expect(calls).toHaveLength(3);
+
+    // Complete c0 first so we have a ready part before Suspense hides the tree
+    await act(async () => {
+      calls[0]!.resolve(ok(['ready-before-suspense']));
+      await Promise.resolve();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    expect(decodeSpy).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(4); // c1, c2, c3 now in flight
+    const readyPartBefore = latest.status === 'open' ? latest.parts.get('c0') : undefined;
+    expect(readyPartBefore?.status).toBe('ready');
+
+    // Commit a real Suspense fallback while 3 reads (c1, c2, c3) are in flight
+    suspendPromise = new Promise<void>(r => { releaseSuspend = r; });
+    view.rerender(renderTree());
+
+    // All three in-flight signals must be aborted immediately by layout cleanup
+    expect(calls[1]!.signal?.aborted).toBe(true);
+    expect(calls[2]!.signal?.aborted).toBe(true);
+    expect(calls[3]!.signal?.aborted).toBe(true);
+
+    // Completing one of those reads during fallback must NOT invoke decode or dispatch a 5th request
+    await act(async () => {
+      calls[1]!.resolve(ok(['during-fallback']));
+      await Promise.resolve();
+    });
+    expect(decodeSpy).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(4);
+
+    // Reveal the Suspense boundary -> waiting chunks resume in passive effect, ready part stays
+    suspendPromise = null;
+    await act(async () => {
+      releaseSuspend();
+      view.rerender(renderTree());
+      await Promise.resolve();
+    });
+    expect(calls).toHaveLength(7); // 3 waiting reads resumed
+    expect(latest.status).toBe('open');
+    if (latest.status === 'open') {
+      const readyPartAfter = latest.parts.get('c0');
+      expect(readyPartAfter?.status === 'ready' && readyPartBefore?.status === 'ready' && readyPartAfter.data === readyPartBefore.data).toBe(true);
+    }
+    view.unmount();
+  });
+
+  it('finding 1: real Suspense fallback clears the 429 wait timer and resumes with kept resumeAt on reveal', async () => {
+    window.history.replaceState(null, '', BASE_URL);
+    const calls: PendingCall[] = [];
+    const session = testSession(['platform:view'], { user: { id: 'u1', name: 'u1', title: { ko: 'u1', en: 'u1' } } });
+    const adapter = testAdapter({
+      menuQuery: (request: MenuQuery, signal?: AbortSignal) => new Promise<MenuQueryResponse<never>>((resolve, reject) => {
+        calls.push({
+          id: calls.length + 1,
+          request,
+          params: request.params as Params,
+          signal,
+          resolve: resp => resolve(resp as MenuQueryResponse<never>),
+          reject,
+        });
+      }),
+      session: () => session,
+    });
+
+    let suspendPromise: Promise<void> | null = null;
+    let releaseSuspend!: () => void;
+
+    function Suspender() {
+      if (suspendPromise) throw suspendPromise;
+      return null;
+    }
+
+    function Reader() {
+      useProtectedChunks(endpoint, {
+        chunks: fiveChunks.slice(0, 2),
+        first: ['2026-09-25T08:00:00', '2026-09-25T09:00:00'],
+        decode: (d, p) => ({ items: d.rows, version: p.version }),
+        empty: emptyData,
+      });
+      return null;
+    }
+
+    const renderTree = () => (
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Suspense fallback={<div>loading</div>}>
+            <Reader />
+            <Suspender />
+          </Suspense>
+        </PlatformProvider>
+      </I18nProvider>
+    );
+
+    const view = render(renderTree());
+    expect(calls).toHaveLength(2);
+    // Let any initial Provider startup timer settle first
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    const baselineTimers = vi.getTimerCount();
+    await act(async () => {
+      calls[0]!.resolve(rateLimited(10));
+      calls[1]!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+    // Flush the publish frame so only the owned 429 wait timer remains above baseline
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    expect(vi.getTimerCount()).toBe(baselineTimers + 1);
+
+    // Commit Suspense fallback -> owned 429 pause timer cleared immediately by layout cleanup
+    suspendPromise = new Promise<void>(r => { releaseSuspend = r; });
+    view.rerender(renderTree());
+    expect(vi.getTimerCount()).toBe(baselineTimers);
+
+    // Advancing past the 2-min deadline while hidden sends nothing
+    await act(async () => { await vi.advanceTimersByTimeAsync(RATE_LIMIT_GIVE_UP_MS + 60_000); });
+    expect(calls).toHaveLength(2);
+
+    // Reveal -> starts 1 probe read (not failing waiting chunks)
+    suspendPromise = null;
+    await act(async () => {
+      releaseSuspend();
+      view.rerender(renderTree());
+      await Promise.resolve();
+    });
+    expect(calls).toHaveLength(3);
+    view.unmount();
+  });
+
+  it('finding 1 (deletion): a read resolving during layout teardown of unmount neither decodes nor dispatches a fourth request', async () => {
+    window.history.replaceState(null, '', BASE_URL);
+    const calls: PendingCall[] = [];
+    const decodeSpy = vi.fn((data: Raw, params: Params): Decoded => ({ items: data.rows, version: params.version }));
+    const session = testSession(['platform:view'], { user: { id: 'u1', name: 'u1', title: { ko: 'u1', en: 'u1' } } });
+    const adapter = testAdapter({
+      menuQuery: (request: MenuQuery, signal?: AbortSignal) => new Promise<MenuQueryResponse<never>>((resolve, reject) => {
+        calls.push({
+          id: calls.length + 1,
+          request,
+          params: request.params as Params,
+          signal,
+          resolve: resp => resolve(resp as MenuQueryResponse<never>),
+          reject,
+        });
+      }),
+      session: () => session,
+    });
+
+    let abortedDuringLayoutCleanup = false;
+    function ResolveOnLayoutCleanup() {
+      useLayoutEffect(() => () => {
+        abortedDuringLayoutCleanup = calls[0]?.signal?.aborted === true;
+        // Resolve the first in-flight read during layout teardown of a scheduled deletion
+        calls[0]?.resolve(ok(['during-layout-cleanup']));
+      }, []);
+      return null;
+    }
+
+    function Reader() {
+      useProtectedChunks(endpoint, {
+        chunks: fiveChunks,
+        first: ['2026-09-25T08:00:00', '2026-09-25T09:00:00'],
+        decode: decodeSpy,
+        empty: emptyData,
+      });
+      return null;
+    }
+
+    const view = render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry}>
+          <Reader />
+          <ResolveOnLayoutCleanup />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    expect(calls).toHaveLength(3);
+
+    await act(async () => {
+      view.unmount();
+      await Promise.resolve();
+    });
+    expect(abortedDuringLayoutCleanup).toBe(true);
+    expect(decodeSpy).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(3);
+  });
+
+  it('finding 5: going offline before React commits stops a settling read from dispatching a fourth request', async () => {
+    const h = mountChunks();
+    expect(h.calls).toHaveLength(3);
+
+    // Interleave completion with onlineManager going offline before React commits the offline state
+    h.calls[0]!.resolve(ok(['done-before-offline']));
+    onlineManager.setOnline(false);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // No 4th request dispatched while offline
+    expect(h.calls).toHaveLength(3);
+
+    // Reconnecting starts the next waiting chunk
+    await act(async () => {
+      onlineManager.setOnline(true);
+      await Promise.resolve();
+    });
+    expect(h.calls).toHaveLength(4);
+  });
+
+  it('finding 6: two 404 refusals in separate frames each reach the hierarchy bridge once and keep ready parts', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 3), selectedRegistry: navTreeRegistry });
+    await act(async () => {
+      h.calls[0]!.resolve(ok(['ready-0']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    // Frame 1: first 404
+    await act(async () => {
+      h.calls[1]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+
+    // Frame 2: second distinct 404
+    const beforeSecond = h.commits.length;
+    await act(async () => {
+      h.calls[2]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(2);
+    for (const commit of h.commits.slice(beforeSecond)) {
+      expect(commit.status).toBe('open');
+      if (commit.status === 'open') {
+        expect(commit.parts.get('c0')?.status).toBe('ready');
+      }
+    }
+    const final = h.state();
+    expect(final.status).toBe('open');
+    if (final.status === 'open') {
+      expect(final.parts.get('c1')?.status).toBe('failed');
+      expect(final.parts.get('c2')?.status).toBe('failed');
+    }
+  });
+
+  it('finding 6: two 404 refusals arriving in one frame both reach the hierarchy bridge once and keep ready parts', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 3), selectedRegistry: navTreeRegistry });
+    await act(async () => {
+      h.calls[0]!.resolve(ok(['ready-0']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    const beforeBatch = h.commits.length;
+    await act(async () => {
+      h.calls[1]!.resolve(errResp('http_404'));
+      h.calls[2]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(2);
+    for (const commit of h.commits.slice(beforeBatch)) {
+      expect(commit.status).toBe('open');
+      if (commit.status === 'open') {
+        expect(commit.parts.get('c0')?.status).toBe('ready');
+      }
+    }
+    const final = h.state();
+    expect(final.status).toBe('open');
+    if (final.status === 'open') {
+      expect(final.parts.get('c1')?.status).toBe('failed');
+      expect(final.parts.get('c2')?.status).toBe('failed');
+    }
+  });
+
+  it('finding 7: duplicate chunk key throws in render with the key and endpoint id before dispatching', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const duplicate = [
+      makeChunk(0),
+      { ...makeChunk(1), key: 'c0' },
+    ];
+    expect(() => mountChunks({ chunks: duplicate })).toThrow(/fixture\.chunks.*c0|c0.*fixture\.chunks/);
+    consoleError.mockRestore();
   });
 });

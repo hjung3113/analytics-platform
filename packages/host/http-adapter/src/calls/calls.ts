@@ -1,4 +1,4 @@
-import { isRecord, PORT_ERROR_CODES, PortError, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type ApiResponse, type MenuAction, type PortErrorCode, type UploadedFile, type UploadFileResponse } from '@ap/contracts';
+import { isRecord, PORT_ERROR_CODES, PortError, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type ApiResponse, type MenuAction, type MenuQueryResponse, type PortErrorCode, type UploadedFile, type UploadFileResponse } from '@ap/contracts';
 import { newRequestId } from './correlation.js';
 import { abortError, parseJson, type Parsed, type Raw, type SendRequest, type Transport } from './transport.js';
 import { UPLOAD_INTERRUPTED, type SessionStore } from '../session/session.js';
@@ -102,7 +102,7 @@ function body(raw: Raw): Parsed {
  * Envelope methods (06 §19) never reject; the only exception is Kernel cancellation, which the Kernel discards.
  * Every failure becomes an `error`/`timeout` envelope with a short code (contract §2.1).
  */
-export async function envelopeCall<T>(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions = {}): Promise<ApiResponse<T>> {
+async function sendEnvelope<T>(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions, includeRateLimitCapacity: boolean): Promise<MenuQueryResponse<T>> {
   const raw = await send(context, request, options);
   if (raw.kind === 'aborted') throw abortError();
   const converted = (outcome: 'error' | 'timeout', message: string, correlationId: string): ApiResponse<T> =>
@@ -112,7 +112,7 @@ export async function envelopeCall<T>(context: CallContext, request: Omit<SendRe
     const result = converted(raw.kind === 'timeout' ? 'timeout' : 'error', failed.code, failed.correlationId);
     const transient = raw.kind === 'timeout' || raw.kind === 'network'
       || (raw.kind === 'response' && (raw.status === 504 || (raw.status === 503 && raw.retryAfterSeconds !== undefined)));
-    const capacity = raw.kind === 'response' && raw.status === 429
+    const capacity = includeRateLimitCapacity && raw.kind === 'response' && raw.status === 429
       ? { reason: 'rate_limit' as const, ...(raw.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: raw.retryAfterSeconds }) }
       : undefined;
     return {
@@ -126,6 +126,15 @@ export async function envelopeCall<T>(context: CallContext, request: Omit<SendRe
   if (!parsed.ok) return converted('error', 'invalid_response', correlationId);
   const envelope = toEnvelope(parsed.value);
   return envelope ? (envelope as ApiResponse<T>) : converted('error', 'invalid_envelope', correlationId);
+}
+
+export async function envelopeCall<T>(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions = {}): Promise<ApiResponse<T>> {
+  return sendEnvelope<T>(context, request, options, false);
+}
+
+/** Menu query envelope call: carries the adapter-derived HTTP 429 `capacity` signal alongside the ordinary envelope. */
+export async function menuQueryCall<T>(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions = {}): Promise<MenuQueryResponse<T>> {
+  return sendEnvelope<T>(context, request, options, true);
 }
 
 /**

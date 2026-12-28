@@ -11,7 +11,7 @@ import { LentPanelQueryContext } from './lent-panel-context';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
 import { useScopeValidationId } from '../platform/hooks';
-import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type AnnotationQuery, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
+import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type AnnotationQuery, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type MenuQueryResponse, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, expandCustomGroups } from '../saved-view/expand-custom-groups';
 import { readEquipmentFacts } from '../scope/equipment-facts-cache';
 import { readCustomGroupList } from '../saved-view/custom-group-list-cache';
@@ -343,7 +343,7 @@ function requestedEmptySet(projected: MenuQueryContext): boolean {
 }
 
 /** Replaces an `ok`/`empty` reply whose assessment kinds differ from the declaration with a `contract_violation` error. */
-function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryContext, response: ApiResponse<unknown>): ApiResponse<T> {
+function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryContext, response: MenuQueryResponse<unknown>): MenuQueryResponse<T> {
   const explicitEmpty = requestedEmptySet(projected) && response.outcome === 'empty' && response.assessments.length === 0 && response.trust === null;
   if ((isAnswered(response.outcome)) && !explicitEmpty && !hasExactAssessmentKinds(response.assessments, spec.kinds)) {
     const got = `[${response.assessments.map(({ kind }) => kind).join(', ')}]`;
@@ -357,7 +357,7 @@ function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryC
       message: `contract_violation: assessments ${got} ≠ declared ${declared}`,
     };
   }
-  return response as ApiResponse<T>;
+  return response as MenuQueryResponse<T>;
 }
 
 /** What the request gates read from the platform; a host port reads it at call time instead of from a hook. */
@@ -443,7 +443,7 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   const scopeReady = !spec.requiresScope || (scope.status === 'valid' && scope.scopeId === global.scopeId && scope.validatedFor === session);
   const groupReadPending = Boolean(projected.condition?.[CUSTOM_GROUP_AXIS]?.length) && scope.status === 'validating';
   const periodReady = spec.context.time !== 'apply' || (global.from !== null && global.to !== null);
-  const transport = async (context: MenuQueryContext, params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => {
+  const transport = async (context: MenuQueryContext, params: P, signal?: AbortSignal): Promise<MenuQueryResponse<T>> => {
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     // Keep the submitted Context apart from both platform state and adapter normalization.
     const submitted = structuredClone(context);
@@ -458,7 +458,7 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
       host => jsonHash([projectMenuContext(spec, host, options)]) === projectedKey, signal);
   };
   // Without a chosen custom group the adapter is called in the same tick as before; only expansion adds awaits.
-  const read = (params: P, callerSignal?: AbortSignal): Promise<ReadResult<T>> => {
+  const read = (params: P, callerSignal?: AbortSignal): Promise<ReadResult<T, MenuQueryResponse<T>>> => {
     const signal = lent && callerSignal ? AbortSignal.any([lent.signal, callerSignal]) : lent?.signal ?? callerSignal;
     if (lent && (aborted(signal) || !lent.current())) return Promise.reject(new DOMException('aborted', 'AbortError'));
     const sendContext = (context: MenuQueryContext) => transport(context, params, signal).then(response => ({ response }));
