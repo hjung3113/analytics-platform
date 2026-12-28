@@ -33,7 +33,7 @@ This repo builds the **platform**. Sample Consumers verify its contracts. In-hou
 | Worktree, sandbox or capture operations | [Operations](docs/agents/operations.md) |
 | Lane workflow, owner gates, verification | [PROFILE.md](.agents/conductor/PROFILE.md) |
 
-Leads read [lead.md](.agents/conductor/lead.md) and PROFILE §§Flow, Size and path, Owner gates and questions before any HANDOFF checklist.
+Leads read [lead.md](.agents/conductor/lead.md), [steps/flow.md](.agents/conductor/steps/flow.md) and [PROFILE §Owner gates and questions](.agents/conductor/PROFILE.md#owner-gates-and-questions) before any HANDOFF checklist.
 
 ## Code
 
@@ -41,7 +41,7 @@ Leads read [lead.md](.agents/conductor/lead.md) and PROFILE §§Flow, Size and p
 
 ## Verification
 
-- Use the [CI schedule](.agents/conductor/PROFILE.md#pre-go-live) and [local verification guidance](.agents/conductor/PROFILE.md#verify).
+- Use the [CI schedule](.agents/conductor/PROFILE.md#pre-go-live) and [local verification guidance](.agents/conductor/steps/verify.md#verify).
 - **Desktop capture scope.** Captures and visual QA cover desktop only. Check changed screens at 1440×900. Run targeted E2E in `apps/platform-e2e`. Full local E2E reproduces CI failures.
 - GitHub protects `main` with the Platform workspace and E2E checks, and blocks force pushes and deletions.
 - `pnpm lint` includes design-system rules. A suppression needs an inline reason.

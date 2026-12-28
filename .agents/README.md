@@ -7,7 +7,7 @@ Tooling for agents. Product contracts start at [docs/INDEX.md](../docs/INDEX.md)
 | Project instructions | `AGENTS.md` (root and folder) | every agent; `CLAUDE.md` is a symlink to it |
 | Common and folder rules | [common.md](rules/common.md) and folder `rules.md`, `implement.md`, `REVIEW.md` | via the guides picker: `implement.md` to implementers, `REVIEW.md` to reviewers, the rest to every role |
 | Repository skills | `.agents/skills/` | Codex directly; other agents through the `skills` symlinks in `.claude`, `.omp`, `.grok` and `.opencode` |
-| Issue workflow settings | [PROFILE.md](conductor/PROFILE.md), `.agents/conductor/conductor.json`, `.agents/conductor/addenda/` | the global `issue-wave-conductor` skill |
+| Issue workflow settings | [PROFILE.md](conductor/PROFILE.md) and its `steps/`, `.agents/conductor/conductor.json`, `.agents/conductor/addenda/` | the global `issue-wave-conductor` skill |
 | General skills, reviewer personas, model routing | `~/.agents/` (global) | every repository on this machine; keep no copy here |
 
 ## Where a rule goes
