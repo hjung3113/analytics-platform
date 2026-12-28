@@ -26,11 +26,10 @@ it('lists every production useTabWork consumer and its permitted domain IDs', ()
     if (definitionAndExport.includes(file) || /\.(?:test|spec|d)\.tsx?$/.test(file)) return false;
     const source = readFileSync(path.join(ROOT, file), 'utf8');
     if (!source.includes('useTabWork')) return false;
-    const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.JSX, source);
-    for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-      if (token === ts.SyntaxKind.Identifier && scanner.getTokenText() === 'useTabWork') return true;
-    }
-    return false;
+    // Parsed, not scanned: a bare scanner reads the code after a `${…}` template as text.
+    const names = (node: ts.Node): boolean =>
+      (ts.isIdentifier(node) && node.text === 'useTabWork') || (ts.forEachChild(node, names) ?? false);
+    return names(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
   });
   expect(users.sort()).toEqual(Object.keys(allowedIds).sort());
 });
