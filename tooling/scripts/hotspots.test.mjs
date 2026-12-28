@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { isFixSubject, isHotspotCandidate, MIN_FIXES, parseArgs, parseLog, RECENT_TITLES, render, reportFiles, ruleDates, tally, uncited, uncovered, wrongRules } from './hotspots.mjs';
+
+const execFileAsync = promisify(execFile);
 
 const HOTSPOTS_CLI = fileURLToPath(new URL('./hotspots.mjs', import.meta.url));
 
@@ -417,45 +420,26 @@ test('the report window starts at the second newest minor release, not at a patc
   }
 });
 
-test('CLI --report reads a rule declared in the root commit even with log.showRoot=false and a bad diff.orderFile', () => {
-  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-root-'));
-  try {
-    execFileSync('git', ['init', '-q'], { cwd: repo });
-    mkdirSync(path.join(repo, '.agents/conductor'), { recursive: true });
-    mkdirSync(path.join(repo, 'packages/demo'), { recursive: true });
-    mkdirSync(path.join(repo, 'reports'), { recursive: true });
-    writeFileSync(path.join(repo, '.agents/conductor/hotspots.json'), JSON.stringify({ files: {} }));
-    writeFileSync(path.join(repo, 'packages/demo/a.ts'), 'export const a = 1;\n');
-    writeFileSync(path.join(repo, 'packages/demo/rules.md'), '# Demo\n\n- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`\n');
-    const env = { ...process.env, GIT_AUTHOR_DATE: '2026-10-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-10-01T00:00:00Z' };
-    execFileSync('git', ['add', '-A'], { cwd: repo });
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'root'], { cwd: repo, env });
-
-    const out = execFileSync('node', [
-      HOTSPOTS_CLI, '--report', '--since', '2026-12-01T00:00:00Z', '--reports', path.join(repo, 'reports'),
-    ], {
-      cwd: repo,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        GIT_CONFIG_COUNT: '2',
-        GIT_CONFIG_KEY_0: 'log.showRoot',
-        GIT_CONFIG_VALUE_0: 'false',
-        GIT_CONFIG_KEY_1: 'diff.orderFile',
-        GIT_CONFIG_VALUE_1: 'missing-order-file',
-      },
-    });
-    assert.match(out, /\(1 of 1;.*0 newer rule\(s\) not judged\)/, out);
-    assert.match(out, /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/);
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('CLI ignores log.showSignature=true on a repository with SSH-signed commits', (t) => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'hotspots-sig-'));
+test('CLI --out and --report ignore personal Git configuration from global file and env count', { concurrency: 4 }, async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hotspots-gitconfig-'));
   const repo = path.join(dir, 'repo');
   const key = path.join(dir, 'signing_key');
+  const reports = path.join(dir, 'reports');
+  const cleanEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: '0' };
+  delete cleanEnv.GIT_CONFIG_PARAMETERS;
+  const git = (args, date) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+    cwd: repo,
+    encoding: 'utf8',
+    stdio: 'pipe',
+    env: { ...cleanEnv, ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) },
+  });
+  const writeFiles = (files) => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      writeFileSync(path.join(repo, file), text);
+    }
+  };
+  const body = (label, version) => Array.from({ length: 12 }, (_, i) => `export const ${label}_${i} = ${i === 0 ? version : i};\n`).join('');
   try {
     try {
       execFileSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-q', '-f', key], { stdio: 'pipe' });
@@ -464,35 +448,101 @@ test('CLI ignores log.showSignature=true on a repository with SSH-signed commits
       throw error;
     }
     mkdirSync(path.join(repo, '.agents/conductor'), { recursive: true });
-    mkdirSync(path.join(repo, 'packages/demo'), { recursive: true });
-    mkdirSync(path.join(repo, 'reports'), { recursive: true });
-    execFileSync('git', ['init', '-q'], { cwd: repo });
-    writeFileSync(path.join(repo, '.agents/conductor/hotspots.json'), JSON.stringify({ files: {} }));
-    writeFileSync(path.join(repo, 'packages/demo/a.ts'), 'export const a = 1;\n');
-    writeFileSync(path.join(repo, 'packages/demo/rules.md'), '# Demo\n\n- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`\n');
-    const env = { ...process.env, GIT_AUTHOR_DATE: '2026-10-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-10-01T00:00:00Z' };
-    execFileSync('git', ['add', '-A'], { cwd: repo });
-    execFileSync('git', [
-      '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
-      '-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`,
-      'commit', '-q', '-S', '-m', 'signed root',
-    ], { cwd: repo, env });
+    mkdirSync(reports, { recursive: true });
+    git(['init', '-q']);
 
-    const sigEnv = {
-      ...process.env,
-      GIT_CONFIG_COUNT: '1',
-      GIT_CONFIG_KEY_0: 'log.showSignature',
-      GIT_CONFIG_VALUE_0: 'true',
+    // Signed root commit declaring a rule and initial source files.
+    writeFiles({
+      'packages/demo/a.ts': body('a', 0),
+      'packages/demo/b.ts': body('b', 0),
+      'packages/demo/rules.md': '# Demo\n\n- **TST-01** · `packages/demo/rules.md` · root rule · check: `pnpm test`\n',
+    });
+    git(['add', '-A']);
+    git(['-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`, 'commit', '-q', '-S', '-m', 'chore: signed root'], '2026-10-01T00:00:00Z');
+
+    // Three Korean-titled fix commits on a.ts before it is renamed.
+    for (let i = 1; i <= 3; i++) {
+      writeFiles({ 'packages/demo/a.ts': body('a', i) });
+      git(['add', '-A']);
+      git(['commit', '-q', '-m', `fix: 한글 수정 제목 ${i}`], `2026-12-0${i}T00:00:00Z`);
+    }
+
+    // Two inexact renames in one commit so diff.renameLimit=1 skips inexact rename detection.
+    rmSync(path.join(repo, 'packages/demo/a.ts'));
+    rmSync(path.join(repo, 'packages/demo/b.ts'));
+    writeFiles({
+      'packages/demo/a-renamed.ts': body('a', 100),
+      'packages/demo/b-renamed.ts': body('b', 100),
+    });
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'refactor: rename two source files with edits'], '2026-12-10T00:00:00Z');
+
+    // Fourth fix commit on the renamed file so it crosses MIN_FIXES only when the rename is followed.
+    writeFiles({ 'packages/demo/a-renamed.ts': body('a', 101) });
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'fix: 이름 바꾼 뒤 한글 수정'], '2026-12-15T00:00:00Z');
+
+    const run = async (env, tag) => {
+      const outFile = path.join(dir, `hotspots-${tag}.json`);
+      await execFileAsync('node', [HOTSPOTS_CLI, '--out', outFile], { cwd: repo, env });
+      const { stdout: reportOut } = await execFileAsync('node', [
+        HOTSPOTS_CLI, '--report', '--out', outFile, '--since', '2026-12-01T00:00:00Z', '--reports', reports,
+      ], { cwd: repo, env, encoding: 'buffer' });
+      return { json: readFileSync(outFile), report: reportOut };
     };
-    const out = execFileSync('node', [
-      HOTSPOTS_CLI, '--report', '--since', '2026-12-01T00:00:00Z', '--reports', path.join(repo, 'reports'),
-    ], { cwd: repo, encoding: 'utf8', env: sigEnv });
-    assert.match(out, /\(1 of 1;.*0 newer rule\(s\) not judged\)/, out);
-    assert.match(out, /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/);
 
-    const written = path.join(dir, 'hotspots.json');
-    execFileSync('node', [HOTSPOTS_CLI, '--out', written], { cwd: repo, encoding: 'utf8', env: sigEnv });
-    assert.equal(JSON.parse(readFileSync(written, 'utf8')).until, '2026-10-01');
+    const baseline = await run(cleanEnv, 'baseline');
+    const baselineData = JSON.parse(baseline.json.toString('utf8'));
+    assert.equal(baselineData.files['packages/demo/a-renamed.ts']?.fixes, 4, 'baseline must follow the inexact rename');
+    assert.match(baseline.report.toString('utf8'), /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/, 'baseline must keep root-commit rule');
+
+    const entries = [
+      ['log.showSignature', 'true'],
+      ['log.showRoot', 'false'],
+      ['diff.orderFile', 'missing'],
+      ['color.ui', 'always'],
+      ['i18n.logOutputEncoding', 'UTF-16'],
+      ['diff.renameLimit', '1'],
+    ];
+    const cases = [
+      ...entries.map(([k, v]) => ({ name: `${k}=${v}`, settings: [[k, v]] })),
+      { name: 'all settings combined', settings: entries },
+    ];
+    const channels = [
+      ['GIT_CONFIG_GLOBAL', (settings, idx) => {
+        const cfg = path.join(dir, `gitconfig-${idx}`);
+        const text = settings.map(([k, v]) => {
+          const dot = k.indexOf('.');
+          return `[${k.slice(0, dot)}]\n\t${k.slice(dot + 1)} = ${v}\n`;
+        }).join('');
+        writeFileSync(cfg, text);
+        return { ...cleanEnv, GIT_CONFIG_GLOBAL: cfg };
+      }],
+      ['GIT_CONFIG_COUNT', (settings) => {
+        const env = { ...cleanEnv, GIT_CONFIG_COUNT: String(settings.length) };
+        settings.forEach(([k, v], i) => {
+          env[`GIT_CONFIG_KEY_${i}`] = k;
+          env[`GIT_CONFIG_VALUE_${i}`] = v;
+        });
+        return env;
+      }],
+    ];
+
+    let idx = 0;
+    const subtests = [];
+    for (const [channel, makeEnv] of channels) {
+      for (const { name, settings } of cases) {
+        const current = idx++;
+        const tag = `${channel}-${current}`;
+        const env = makeEnv(settings, current);
+        subtests.push(t.test(`${channel}: ${name}`, async () => {
+          const actual = await run(env, tag);
+          assert.deepEqual(actual.json, baseline.json, `--out bytes differ under ${channel} ${name}`);
+          assert.deepEqual(actual.report, baseline.report, `--report bytes differ under ${channel} ${name}`);
+        }));
+      }
+    }
+    await Promise.all(subtests);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

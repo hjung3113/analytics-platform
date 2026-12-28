@@ -45,13 +45,9 @@ const RULE_ID_LIST = new RegExp(`\\b${RULE_ID.source}(?:·\\d{2,})*`, 'g');
 const REASON_LENGTH = 200;
 const WRONG_RULES_LINE = /^[-* ]*Wrong rules:/i;
 const GUIDE_PATHSPECS = ['AGENTS.md', '*/AGENTS.md', 'rules.md', '*/rules.md', '.agents/rules/common.md'];
-const GIT_CONFIG = [
-  '-c', 'log.showSignature=false',
-  '-c', 'log.showRoot=true',
-  '-c', 'diff.orderFile=/dev/null',
-  '-c', 'color.ui=false',
-  '-c', 'color.diff=false',
-  '-c', 'core.quotePath=false',
+const GIT_ENV_STRIP = [
+  'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_SYSTEM', 'GIT_EXTERNAL_DIFF', 'GIT_DIFF_OPTS', 'GIT_PRINT_SHA1_ELLIPSIS',
+  'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS',
 ];
 
 export function isFixSubject(subject) {
@@ -141,8 +137,12 @@ function resolveRoot() {
   }
 }
 
+// Read no system or personal Git config (the repository's own `.git/config` stays in force).
+// `core.quotePath=false` is kept because Git's default octal-escapes non-ASCII paths in `--name-status`.
 function git(args, root = ROOT, options = {}) {
-  return execFileSync('git', [...GIT_CONFIG, ...args], { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, ...options });
+  const env = { ...(options.env ?? process.env), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: '0' };
+  for (const key of GIT_ENV_STRIP) delete env[key];
+  return execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, ...options, env });
 }
 
 /** The rules a report's `Wrong rules:` line names, ID → the line that names it (the reason), with its continuation up to a blank line, a heading or the next `Label:` line. A list may follow
@@ -192,7 +192,7 @@ function readBlobs(oids, root) {
  * and one written in the merge itself was. */
 export function ruleDates(root = ROOT) {
   const out = git([
-    'log', '--first-parent', '--diff-merges=first-parent', '--no-ext-diff',
+    'log', '--first-parent', '--diff-merges=first-parent',
     '--reverse', '--raw', '--no-abbrev', '--no-renames', '-z', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS,
   ], root);
   const commits = [];
