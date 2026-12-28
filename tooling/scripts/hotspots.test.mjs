@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isFixSubject, isHotspotCandidate, MIN_FIXES, parseArgs, parseLog, RECENT_TITLES, render, reportFiles, tally, uncited, uncovered, wrongRuleIds } from './hotspots.mjs';
+import { isFixSubject, isHotspotCandidate, MIN_FIXES, parseArgs, parseLog, RECENT_TITLES, render, reportFiles, ruleDates, tally, uncited, uncovered, wrongRuleIds } from './hotspots.mjs';
 
 const HOTSPOTS_CLI = fileURLToPath(new URL('./hotspots.mjs', import.meta.url));
 
@@ -243,6 +243,8 @@ test('wrongRuleIds reads the IDs of the «Wrong rules» line only, short lists a
   assert.deepEqual(ids('Rules applied: AAA-01\nWrong rules: DCK-06의 시험 줄이 낡았다. CMP-23도.\nUpstream: BBB-02'), ['DCK-06', 'CMP-23']);
   assert.deepEqual(ids('- **Wrong rules:** COM-02·04·05 (C6), CHT-17\n  and CHT-18\n\nCOM-09 holds'), ['COM-02', 'COM-04', 'COM-05', 'CHT-17', 'CHT-18']);
   assert.deepEqual(ids('Wrong rules:\n- TST-01: old path\n- TST-02\n\n## Details\nTST-03'), ['TST-01', 'TST-02']);
+  assert.deepEqual(ids('**Wrong rules:**\n\n- TST-01: old path\n\nTST-03'), ['TST-01'], 'a list after an empty line');
+  assert.deepEqual(ids('Wrong rules: none\n  (TST-02 was checked)'), []);
   assert.deepEqual(ids('Wrong rules: none\nRule proposal: TST-04'), []);
   assert.deepEqual(ids('Wrong rules: DCK-06 at 2863–2907 and 12'), ['DCK-06'], 'a line number is no rule');
 });
@@ -278,6 +280,25 @@ test('CLI --report lists a rule a review called wrong until its text changes, no
     assert.match(list(), /\(2\)[^]*- \*\*TST-02\*\* · `packages\/demo\/rules\.md:3` · `W-2-REPORT\.md`/);
   } finally {
     for (const dir of [repo, reports]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ruleDates follows the text in force: not a correction a merge left out, but one written in the merge', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-merge-'));
+  const git = (args, date = '2026-12-01T00:00:00Z') => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args],
+    { cwd: repo, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+  const save = (one, two) => writeFileSync(path.join(repo, 'rules.md'), ['TST-01', 'TST-02'].map((id, i) => `- **${id}** · \`a.ts\` · ${[one, two][i]} · check: \`pnpm test\`\n`).join(''));
+  try {
+    git(['init', '-q', '-b', 'main']);
+    save('kept', 'first'); git(['add', '-A']); git(['commit', '-qm', 'base']);
+    git(['checkout', '-qb', 'side']); save('left out', 'side'); git(['commit', '-qam', 'side'], '2026-12-10T00:00:00Z');
+    git(['checkout', '-q', 'main']); git(['commit', '-q', '--allow-empty', '-m', 'main'], '2026-12-11T00:00:00Z');
+    git(['merge', '-q', '--no-commit', '--no-ff', 'side']); save('kept', 'written in the merge'); git(['commit', '-qam', 'merge'], '2026-12-15T00:00:00Z');
+    const dates = ruleDates(repo);
+    assert.equal(dates.get('TST-01').changed, '2026-12-01T00:00:00.000Z');
+    assert.equal(dates.get('TST-02').changed, '2026-12-15T00:00:00.000Z');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
   }
 });
 

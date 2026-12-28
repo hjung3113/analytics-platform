@@ -16,7 +16,7 @@
 //     two minor releases (two patches can come out on one day). Prereleases do not count; with fewer than two such tags --since is
 //     needed. Rules added after <date> are not judged yet. A rule's added date is the first commit that brought its declaration
 //     (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date. Then the rules a report names in its
-//     `Wrong rules:` line whose text has not changed since that report.
+//     `Wrong rules:` line whose text has not changed since that report; the same <date> limits these reports.
 //     Nothing is deleted: the lead adds rules from the first list, prunes from the second, and corrects or answers the third.
 //
 // Limit: the walk keeps one name map for all branches, so in a merge whose discarded side deleted and re-added a file under a
@@ -137,11 +137,15 @@ function git(args, root = ROOT) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
 }
 
-/** The rule IDs a report's `Wrong rules:` line names, with its continuation up to a blank line or the next `Label:` line. `COM-02·04` names two. */
+/** The rule IDs a report's `Wrong rules:` line names, with its continuation up to a blank line or the next `Label:` line. A list may follow
+ * an empty line, `none` ends it, and `COM-02·04` names two. A rule named only as a comparison counts too: the lead reads the report. */
 export function wrongRuleIds(text) {
   const lines = text.split('\n');
-  const start = lines.findIndex((line) => WRONG_RULES_LINE.test(line));
+  let start = lines.findIndex((line) => WRONG_RULES_LINE.test(line));
   if (start < 0) return new Set();
+  const value = lines[start].replace(WRONG_RULES_LINE, '').replaceAll('*', '').trim();
+  if (/^(?:none|없음)/i.test(value)) return new Set();
+  if (!value) while (start + 1 < lines.length && !lines[start + 1].trim()) start++;
   const length = lines.slice(start + 1).findIndex((line) => !line.trim() || /^[-*]*\s*\**[A-Z][\w ,]*:/.test(line));
   const block = lines.slice(start, length < 0 ? undefined : start + 1 + length).join('\n');
   return new Set([...block.matchAll(RULE_ID_LIST)].flatMap(([list]) => {
@@ -150,9 +154,10 @@ export function wrongRuleIds(text) {
   }));
 }
 
-/** Dates (ISO) of each rule's declaration (`- **<ID>** ·`) in any guide path: `added` = first commit, `changed` = last commit that gave it another text. */
+/** Dates (ISO) of each rule's declaration (`- **<ID>** ·`) in any guide path: `added` = first commit, `changed` = last commit that gave it another text.
+ * First-parent only: a text that a merge left out was never in force, and one written in the merge itself was. */
 export function ruleDates(root = ROOT) {
-  const out = git(['log', '--no-color', '--no-ext-diff', '--reverse', '--unified=0', '-p', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS], root);
+  const out = git(['log', '--first-parent', '--diff-merges=first-parent', '--no-color', '--no-ext-diff', '--reverse', '--unified=0', '-p', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS], root);
   const dates = new Map();
   for (const block of out.split(RECORD)) {
     if (!block) continue;

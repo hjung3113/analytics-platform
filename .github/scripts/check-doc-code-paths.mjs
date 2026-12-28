@@ -37,7 +37,7 @@
 //
 // Exit status: 0 = clean, 1 = at least one missing path, broken review rule, guide link or Claude-only document, 2 = usage / git error.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -348,15 +348,19 @@ export function guideRules(documents) {
   return rules;
 }
 
-/** Rules that name a changed file, as their path or their check, while their own text stays as it was at the base. Only a file counts:
- * a folder or glob rule would show up on nearly every change. `baseRules`: the same rules at the base. */
-export function rulesToRecheck(rules, baseRules, changed) {
-  const before = new Map(baseRules.map((rule) => [rule.id, rule.text]));
-  const files = (rule) => [...rule.targets, ...rule.checks.flatMap((check) => check.split(/\s+/)).map((word) => word.replace(/:\d+(?:[-:]\d+)*$/, ''))];
-  return rules.filter((rule) => before.get(rule.id) === rule.text)
-    .map((rule) => ({ ...rule, touched: [...new Set(files(rule))].filter((file) => changed.has(file)) }))
+/** Rules that name a changed file, as their path or in their check, while their own line stays as it was: `baseLines` holds the guide lines of
+ * the base, wherever the guide was then. Only a file counts: a folder or glob rule would show up on nearly every change. A check command
+ * names a test from its package folder or by file name alone, so there the end of the path is enough. */
+export function rulesToRecheck(rules, baseLines, changed) {
+  const names = (rule) => (file) => rule.targets.includes(file) || rule.checks.flatMap((check) => check.split(/\s+/)).some((word) =>
+    word.replace(/:\d+(?:[-:]\d+)*$/, '') === file || (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(word) && file.endsWith(`/${word}`)));
+  return rules.filter((rule) => baseLines.has(rule.text))
+    .map((rule) => ({ ...rule, touched: changed.filter(names(rule)) }))
     .filter((rule) => rule.touched.length);
 }
+
+/** One workflow command is one line; the runner turns these escapes back. */
+const commandText = (text) => text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
 
 export function git(root, args, input, encoding = 'utf8') {
   return execFileSync('git', args, { cwd: root, encoding, maxBuffer: 256 * 1024 * 1024, input });
@@ -716,13 +720,17 @@ function selfTest() {
     '- **RCK-02** · `packages/sdk/b.ts` · new text · check: `pnpm --filter x test packages/sdk/c.test.ts`',
     '- **RCK-03** · `packages/sdk` · folder rule · check: `pnpm test`',
     '- **RCK-04** · `packages/sdk/a.ts` · new rule · check: `pnpm test`',
+    '- **RCK-05** · `packages/sdk/d.ts` · short names · check: `pnpm --filter x exec vitest run src/__tests__/e.test.tsx f.test.ts -t "a.ts"`',
   ].join('\n') }]);
-  const was = named.filter(({ id }) => id !== 'RCK-04');
-  const again = (changed, baseRules = was) => rulesToRecheck(named, baseRules, new Set(changed)).map(({ id, touched }) => `${id} ${touched.join(' ')}`);
+  const was = named.filter(({ id }) => id !== 'RCK-04').map(({ text: line }) => line);
+  const again = (changed, baseLines = was) => rulesToRecheck(named, new Set(baseLines), changed).map(({ id, touched }) => `${id} ${touched.join(' ')}`);
   const expectAgain = (actual, expected, message) => assert(JSON.stringify(actual) === JSON.stringify(expected), `${message}, got ${JSON.stringify(actual)}`);
   expectAgain(again(['packages/sdk/a.ts', 'packages/sdk/other.ts']), ['RCK-01 packages/sdk/a.ts'], 'a changed file names its rule; a folder rule and a new rule stay out');
   expectAgain(again(['packages/sdk/a.test.ts', 'packages/sdk/c.test.ts']), ['RCK-01 packages/sdk/a.test.ts', 'RCK-02 packages/sdk/c.test.ts'], 'a changed check counts, with a line suffix or inside a command');
-  expectAgain(again(['packages/sdk/b.ts'], was.map((rule) => ({ ...rule, text: rule.id === 'RCK-02' ? 'old' : rule.text }))), [], 'a rule corrected in the same change is not listed');
+  expectAgain(again(['packages/sdk/src/__tests__/e.test.tsx', 'packages/sdk/src/f.test.ts', 'packages/sdk/xf.test.ts']), ['RCK-05 packages/sdk/src/__tests__/e.test.tsx packages/sdk/src/f.test.ts'],
+    'a check command names a test from its package folder or by file name');
+  expectAgain(again(['packages/sdk/b.ts'], was.map((line) => line.replace('new text', 'old text'))), [], 'a rule corrected in the same change is not listed');
+  assert(commandText('a%0A:\r\nb') === 'a%250A:%0D%0Ab', 'a notice stays one line');
   console.log('check-doc-code-paths self-test passed');
 }
 
@@ -762,9 +770,11 @@ function main() {
   const ceilings = allowlistProblems(legacySizes, baseAllowlist === null ? null : JSON.parse(baseAllowlist), guides, readBase);
   const rules = ceilings.length ? ceilings : findRuleProblems(ruleDocs, exists, legacySizes);
   // Against the working tree, so a local run sees uncommitted work; --no-renames also gives the old path of a moved file.
-  const changed = new Set(git(root, ['diff', '--name-only', '--no-renames', '-z', base]).split('\0').filter(Boolean));
-  const baseRules = changed.size ? guideRules(ruleDocs.filter(({ file }) => basePaths.has(file)).map(({ file }) => ({ file, text: readBase(file) }))) : [];
-  const recheck = rulesToRecheck(guideRules(ruleDocs), baseRules, changed);
+  const changed = git(root, ['diff', '--name-only', '--no-renames', '-z', base]).split('\0').filter(Boolean);
+  // One search of the base tree for all guides. Status 1 = no match.
+  const found = spawnSync('git', ['grep', '-h', '--no-color', '-E', '^[-*+] \\*\\*', base, '--', ':(glob)**/AGENTS.md', ':(glob)**/rules.md', COMMON_RULES_FILE],
+    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const recheck = rulesToRecheck(guideRules(ruleDocs), new Set((found.stdout ?? '').split('\n')), changed);
   if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules, guideLinks, claudeOnly, recheck: recheck.map(({ id, file, line, touched }) => ({ id, file, line, touched })) }, null, 2));
   else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);
@@ -779,8 +789,7 @@ function main() {
   if (recheck.length && !json) {
     const lines = [`${recheck.length} rule(s) name a file this change touches. Check that each still holds, and correct it here if not:`,
       ...recheck.map((rule) => `${rule.id} ${rule.file}:${rule.line} (${rule.touched.join(', ')})`)];
-    // A workflow command is one line: GitHub reads %0A as a line break.
-    console.log(process.env.GITHUB_ACTIONS ? `::notice title=Folder guide rules::${lines.join('%0A')}` : `\n${lines.join('\n')}`);
+    console.log(process.env.GITHUB_ACTIONS ? `::notice title=Folder guide rules::${commandText(lines.join('\n'))}` : `\n${lines.join('\n')}`);
   }
   process.exit(missing.length || rules.length || guideLinks.length || claudeOnly.length ? 1 : 0);
 }
