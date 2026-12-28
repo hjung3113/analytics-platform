@@ -32,7 +32,7 @@ import { othersIn, type PlotFoot } from './chartTextFit';
 import { DonutCentre, DonutLegendLabel } from './DonutTexts';
 import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCategory, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
-import { usePlotFit } from './usePlotFit';
+import { drawsOlderOption, usePlotFit } from './usePlotFit';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
 import { addsUp, chartPrecision, roundingShows, shareNumber, sharePrecision, sharesRound, valueWriter } from './chartNumbers';
@@ -337,8 +337,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const brushType: 'rect' | false = brushMode ? 'rect' : false;
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, unit), [spec, lang, unit]);
-  // Top N's numeric ticks, fitted to the drawn plot (#3467).
-  const [topNSplit, takeTopNSplit] = usePlotFit<FittedSplit>(null, extended);
+  // Top N's numeric ticks, fitted to the drawn plot (#3467). The rows as written, so equal rows in a new object keep the fitted ticks.
+  // Without a drawn plot nothing is written, and a chart that opens again starts anew as its engine does.
+  const topNRows = useMemo(() => spec.kind === 'topNBar' && expanded && panelShown ? JSON.stringify([unit, extended?.tableValues, spec.referenceMarks]) : null, [spec, expanded, panelShown, unit, extended]);
+  const [topNSplit, takeTopNSplit] = usePlotFit<FittedSplit>(null, topNRows, 'restart');
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
   const showLegend = !(empty && p.emptyContent != null);
   const statusLegend = useMemo(() => distinctStatuses(cells.map(c => c.status)), [cells]);
@@ -569,7 +571,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     // A hidden panel still has the grid from its last draw. Measure after the held option is drawn on reveal.
     if (!panelVisible || !instance || instance.isDisposed?.()) return;
     if (topN) {
-      const rect = chartGridRect(instance);
+      const rect = drawsOlderOption(instance, option) ? undefined : chartGridRect(instance);
       if (!rect || instance.getWidth() <= 0) return;
       measuredWidth.current = instance.getWidth();
       takeTopNSplit(instance, fittedSplit(rect.width));
@@ -579,7 +581,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     const rect = spec.kind === 'heatmap' ? chartGridRect(instance) : undefined;
     if (!rect) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [panelVisible, spec.kind, topN, takeTopNSplit]);
+  }, [panelVisible, spec.kind, topN, takeTopNSplit, option]);
   useEffect(() => {
     measureGrid(chart.current);
   }, [option, instanceReady, measureGrid]);
