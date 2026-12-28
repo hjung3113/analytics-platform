@@ -3434,7 +3434,7 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     await chooseFromMenu('선택기 동작', '위로 접기');
     expect(edge('selector')).toBeInTheDocument();
     const css = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8');
-    expect(css).toMatch(/\[data-workspace-edge="top"\] > \[data-workspace-edge-panel\]:focus-visible \{[^}]*outline-offset: -2px;/);
+    expect(css).toMatch(/\[data-workspace-edge\] > \[data-workspace-edge-panel\]:focus-visible \{[^}]*outline-offset: -2px;/);
   });
   it('top chips keep their icon, accessible name and focus when the strip narrows and widens', async () => {
     const realRect = HTMLElement.prototype.getBoundingClientRect;

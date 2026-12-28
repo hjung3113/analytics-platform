@@ -4,7 +4,7 @@ import { splitLimits } from './engine/draw';
 import { sumWeights } from './engine/shares';
 import type { FreeGroup, FreeNode, Layout } from './engine/tree';
 import { engineGroupLimits } from './engineModel';
-import type { DockFloatingPanel } from './schema';
+import type { DockFloatingPanel, PanelEdge } from './schema';
 
 export const DOCK_GAP = 8;
 
@@ -12,7 +12,7 @@ type Box<T> = { left: T; top: T; width: T; height: T };
 type Dimensions = { width: number; height: number };
 type Axis = keyof Dimensions;
 
-export type DrawnGroup = { key: string; group: FreeGroup; box: CSSProperties; float?: DockFloatingPanel; hidden?: boolean };
+export type DrawnGroup = { key: string; group: FreeGroup; box: CSSProperties; float?: DockFloatingPanel; /** Held to the bottom of what shows of the dock instead of a `top`. */ anchor?: 'bottom'; hidden?: boolean };
 export type DrawnSeparator = { box: Box<string>; path: number[]; index: number };
 export type DrawnBranch = {
   key: string;
@@ -222,6 +222,7 @@ export function drawDock(
   floating: readonly DockFloatingPanel[],
   peekId?: string,
   geometry = dockGeometry(layout, panels, minimum),
+  peekEdge?: PanelEdge,
 ): { groups: DrawnGroup[]; roots: DrawnNode[]; separators: DrawnSeparator[] } {
   const groups: DrawnGroup[] = [];
   const separators: DrawnSeparator[] = [];
@@ -265,10 +266,11 @@ export function drawDock(
   });
   for (const float of floating) {
     const { panelId, x, y, width, height } = float;
+    const edge = panelId === peekId ? peekEdge : undefined;
     groups.push({
-      key: `float/${panelId}`, group: { type: 'group', panels: [panelId], active: panelId }, float,
+      key: `float/${panelId}`, group: { type: 'group', panels: [panelId], active: panelId }, float, ...(edge === 'bottom' ? { anchor: edge } : {}),
       box: {
-        left: `clamp(0px, ${x}px, calc(100% - ${width}px))`,
+        left: edge === 'right' ? `max(0px, calc(100% - ${width}px))` : `clamp(0px, ${x}px, calc(100% - ${width}px))`,
         top: panelId === peekId ? `min(100%, ${y}px)` : `clamp(0px, ${y}px, calc(100% - ${height}px))`,
         width: `min(100%, ${width}px)`,
         height: panelId === peekId ? `min(calc(100% - ${y}px), ${height}px)` : `min(100%, ${height}px)`,
