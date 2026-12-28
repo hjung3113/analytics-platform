@@ -251,6 +251,72 @@ test('wrongRules reads the IDs of the «Wrong rules» line only, short lists and
   assert.deepEqual(ids('Wrong rules: DCK-06 at 2863–2907 and 12'), ['DCK-06'], 'a line number is no rule');
 });
 
+test('wrongRules stops at a Markdown heading directly after an empty field', () => {
+  assert.deepEqual([...wrongRules('Wrong rules:\n## Details\nTST-01 was checked.').keys()], [], 'a heading directly after an empty field ends it');
+  assert.deepEqual([...wrongRules('Wrong rules: TST-01: old path\n## Details\nTST-02 was checked.').keys()], ['TST-01'], 'a heading ends the field');
+});
+
+test('wrongRules reads numbered lists after an empty field without keeping the marker in the reason', () => {
+  assert.deepEqual([...wrongRules('Wrong rules:\n\n1. TST-01: old path\n2) TST-02: moved')], [['TST-01', 'TST-01: old path'], ['TST-02', 'TST-02: moved']]);
+});
+
+test('CLI --report keeps a rule called wrong listed when a later commit adds a fenced code example with the same ID', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-fence-'));
+  const commit = (files, date) => {
+    for (const [file, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); writeFileSync(path.join(repo, file), text); }
+    const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', date], { cwd: repo, env });
+  };
+  const reports = mkdtempSync(path.join(tmpdir(), 'hotspots-fence-reports-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    const active = '- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`\n';
+    commit({
+      '.agents/conductor/hotspots.json': JSON.stringify({ files: {} }),
+      'packages/demo/a.ts': 'export const a = 1;\n',
+      'packages/demo/rules.md': `# Demo\n\n${active}`,
+    }, '2026-12-01T00:00:00Z');
+    writeFileSync(path.join(reports, 'W-1-REPORT.md'), 'Wrong rules: TST-01 points to an old check\n');
+    utimesSync(path.join(reports, 'W-1-REPORT.md'), new Date('2026-12-10'), new Date('2026-12-10'));
+    commit({
+      'packages/demo/rules.md': `# Demo\n\n${active}\n\`\`\`md\n- **TST-01** · \`packages/demo/a.ts\` · example text · check: \`pnpm test\`\n\`\`\`\n`,
+    }, '2026-12-20T00:00:00Z');
+    const out = execFileSync('node', [HOTSPOTS_CLI, '--report', '--since', '2026-11-01', '--reports', reports], { cwd: repo, encoding: 'utf8' });
+    const list = out.split('## Rules a review called wrong')[1];
+    assert.match(list, /\(1\)[^]*- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3` · `W-1-REPORT\.md` · TST-01 points to an old check\n/);
+  } finally {
+    for (const dir of [repo, reports]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI --report cuts a long wrong-rule reason at a Unicode code point boundary', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-utf-'));
+  const commit = (files, date) => {
+    for (const [file, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); writeFileSync(path.join(repo, file), text); }
+    const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', date], { cwd: repo, env });
+  };
+  const reports = mkdtempSync(path.join(tmpdir(), 'hotspots-utf-reports-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    commit({
+      '.agents/conductor/hotspots.json': JSON.stringify({ files: {} }),
+      'packages/demo/a.ts': 'export const a = 1;\n',
+      'packages/demo/rules.md': '# Demo\n\n- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`\n',
+    }, '2026-12-01T00:00:00Z');
+    writeFileSync(path.join(reports, 'W-1-REPORT.md'), `Wrong rules: TST-01 ${'a'.repeat(192)}😀 extra\n`);
+    utimesSync(path.join(reports, 'W-1-REPORT.md'), new Date('2026-12-10'), new Date('2026-12-10'));
+    const out = execFileSync('node', [HOTSPOTS_CLI, '--report', '--since', '2026-11-01', '--reports', reports], { cwd: repo, encoding: 'utf8' });
+    const list = out.split('## Rules a review called wrong')[1];
+    assert.equal(list.isWellFormed(), true, 'output must not contain unpaired surrogates');
+    assert.match(list, new RegExp(`- \\*\\*TST-01\\*\\* · \`packages/demo/rules\\.md:3\` · \`W-1-REPORT\\.md\` · TST-01 a{192}😀…\\n`));
+  } finally {
+    for (const dir of [repo, reports]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('CLI --report lists a rule a review called wrong until its text changes, not when it only moves', () => {
   const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-wrong-'));
   const commit = (files, date) => {

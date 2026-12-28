@@ -41,7 +41,6 @@ export const RECENT_TITLES = 5;
 const FIX_SUBJECT = /^(?:fix|revert)(?:\([^)]*\))?!?:|^Revert "/i;
 const RECORD = '\x1e';
 const RULE_CITATION = new RegExp(`\\b${RULE_ID.source}\\b`, 'g');
-const RULE_DECLARATION_LINE = new RegExp(`^\\+- \\*\\*(${RULE_ID.source})\\*\\* ·`);
 const RULE_ID_LIST = new RegExp(`\\b${RULE_ID.source}(?:·\\d{2,})*`, 'g');
 const REASON_LENGTH = 200;
 const WRONG_RULES_LINE = /^[-* ]*Wrong rules:/i;
@@ -138,7 +137,7 @@ function git(args, root = ROOT) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
 }
 
-/** The rules a report's `Wrong rules:` line names, ID → the line that names it (the reason), with its continuation up to a blank line or the next `Label:` line. A list may follow
+/** The rules a report's `Wrong rules:` line names, ID → the line that names it (the reason), with its continuation up to a blank line, a heading or the next `Label:` line. A list may follow
  * an empty line, `none` ends it, and `COM-02·04` names two. A rule named only as a comparison counts too: the lead reads the report. */
 export function wrongRules(text) {
   const lines = text.split('\n');
@@ -148,12 +147,12 @@ export function wrongRules(text) {
   if (/^(?:none|없음)/i.test(value)) return new Map();
   if (!value) {
     const next = lines.findIndex((line, i) => i > start && line.trim());
-    if (next > 0 && /^\s*[-*+] /.test(lines[next])) start = next - 1;
+    if (next > 0 && /^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[next])) start = next - 1;
   }
-  const length = lines.slice(start + 1).findIndex((line) => !line.trim() || /^[-*]*\s*\**[A-Z][\w ,]*:/.test(line));
+  const length = lines.slice(start + 1).findIndex((line) => !line.trim() || /^\s*#{1,6}(?:\s|$)/.test(line) || /^[-*]*\s*\**[A-Z][\w ,]*:/.test(line));
   const named = new Map();
   for (const line of lines.slice(start, length < 0 ? undefined : start + 1 + length)) {
-    const reason = line.replace(WRONG_RULES_LINE, '').replace(/^[\s*+-]+/, '').trim();
+    const reason = line.replace(WRONG_RULES_LINE, '').replace(/^\s*(?:\d+[.)]\s+|[*+-]+\s*)/, '').trim();
     for (const [list] of line.matchAll(RULE_ID_LIST)) {
       const [first, ...rest] = list.split('·');
       for (const id of [first, ...rest.map((number) => `${first.replace(/\d+$/, '')}${number}`)]) if (!named.has(id)) named.set(id, reason);
@@ -162,21 +161,84 @@ export function wrongRules(text) {
   return named;
 }
 
-/** Dates (ISO) of each rule's declaration (`- **<ID>** ·`) in any guide path: `added` = first commit, `changed` = last commit that gave it another text.
- * First-parent only: a text that a merge left out was never in force, and one written in the merge itself was. */
+function readBlobs(oids, root) {
+  const blobs = new Map();
+  if (!oids.length) return blobs;
+  const raw = execFileSync('git', ['cat-file', '--batch'], {
+    cwd: root,
+    input: `${oids.join('\n')}\n`,
+    maxBuffer: 512 * 1024 * 1024,
+  });
+  let pos = 0;
+  while (pos < raw.length) {
+    const nl = raw.indexOf(10, pos);
+    if (nl < 0) break;
+    const [oid, type, sizeText] = raw.toString('utf8', pos, nl).split(' ');
+    pos = nl + 1;
+    if (type === 'missing') continue;
+    const size = Number(sizeText);
+    blobs.set(oid, raw.toString('utf8', pos, pos + size));
+    pos += size + 1;
+  }
+  return blobs;
+}
+
+/** Dates (ISO) of each rule's declaration in any guide path, read with `guideRules`: `added` = first commit where the ID is active,
+ * `changed` = last commit that gave it another declaration line. First-parent only: a text that a merge left out was never in force,
+ * and one written in the merge itself was. */
 export function ruleDates(root = ROOT) {
-  const out = git(['log', '--first-parent', '--diff-merges=first-parent', '--no-color', '--no-ext-diff', '--reverse', '--unified=0', '-p', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS], root);
-  const dates = new Map();
+  const out = git([
+    'log', '--first-parent', '--diff-merges=first-parent', '--no-color', '--no-ext-diff',
+    '--reverse', '--raw', '--no-abbrev', '--no-renames', '-z', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS,
+  ], root);
+  const commits = [];
+  const oids = new Set();
   for (const block of out.split(RECORD)) {
     if (!block) continue;
-    const nl = block.indexOf('\n');
-    const rawDate = (nl === -1 ? block : block.slice(0, nl)).trim();
+    const parts = block.split('\0');
+    const rawDate = parts[0]?.trim();
     if (!rawDate) continue;
     const iso = new Date(rawDate).toISOString();
-    for (const line of block.slice(nl + 1).split('\n')) {
-      const match = RULE_DECLARATION_LINE.exec(line);
-      if (!match) continue;
-      const id = match[1];
+    const changes = [];
+    for (let i = 1; i + 1 < parts.length; i += 2) {
+      const meta = parts[i].trim();
+      const file = parts[i + 1];
+      if (!meta.startsWith(':') || !file || file === 'AGENTS.md') continue;
+      const [, newMode, , newOid, status] = meta.slice(1).split(' ');
+      const active = status !== 'D' && newMode.startsWith('100') && !/^0+$/.test(newOid);
+      if (active) oids.add(newOid);
+      changes.push({ file, oid: active ? newOid : null });
+    }
+    commits.push({ iso, changes });
+  }
+  const blobs = readBlobs([...oids], root);
+  const parsedCache = new Map();
+  const rulesOf = (file, oid) => {
+    const key = `${file}\0${oid}`;
+    let cached = parsedCache.get(key);
+    if (!cached) {
+      const text = blobs.get(oid) ?? '';
+      const lines = text.split(/\r?\n/);
+      cached = new Map();
+      for (const rule of guideRules([{ file, text }])) {
+        if (!cached.has(rule.id)) cached.set(rule.id, lines[rule.line - 1]);
+      }
+      parsedCache.set(key, cached);
+    }
+    return cached;
+  };
+  const byFile = new Map();
+  const dates = new Map();
+  for (const { iso, changes } of commits) {
+    for (const { file, oid } of changes) {
+      if (oid === null) byFile.delete(file);
+      else byFile.set(file, rulesOf(file, oid));
+    }
+    const active = new Map();
+    for (const fileRules of byFile.values()) {
+      for (const [id, line] of fileRules) if (!active.has(id)) active.set(id, line);
+    }
+    for (const [id, line] of active) {
       const known = dates.get(id);
       if (!known) dates.set(id, { added: iso, changed: iso, text: line });
       else {
@@ -266,7 +328,9 @@ function report({ out, reports, since }, root = resolveRoot()) {
   for (const { rule, by } of open) {
     const last = by.reduce((a, b) => (b.at > a.at ? b : a));
     const reason = last.ids.get(rule.id);
-    console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\` · ${by.map(({ file }) => `\`${path.basename(file)}\``).join(', ')} · ${reason.length > REASON_LENGTH ? `${reason.slice(0, REASON_LENGTH)}…` : reason}`);
+    const chars = [...reason];
+    const summary = chars.length > REASON_LENGTH ? `${chars.slice(0, REASON_LENGTH).join('')}…` : reason;
+    console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\` · ${by.map(({ file }) => `\`${path.basename(file)}\``).join(', ')} · ${summary}`);
   }
 }
 
