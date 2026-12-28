@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { expect, it } from 'vitest';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
-const SOURCES = ['packages', 'menus', 'platform', 'apps/platform-web/src'];
+const SOURCES = ['packages', 'menus', 'platform', 'apps/platform-web'];
 
 // Domain IDs in tab work. Workspace entries may hold equipment IDs, covered by
 // the held-equipment and Configuration-shaped workspace tests of `@ap/components`.
