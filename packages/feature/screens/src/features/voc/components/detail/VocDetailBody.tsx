@@ -8,7 +8,7 @@ import { vocEvidenceSummaryDefault } from '../../../cross-system/request-task/ev
 import type { MeResponse } from '../../../../lib/api/me';
 import { SAME_MANAGED_SYSTEM_VOC_LABEL, VOC_FOLLOW_UP_COPY } from '../../../../lib/copy/voc';
 import { ComposerSection } from './ComposerSection';
-import { type ConversationPostSignal, ConversationTimeline } from './ConversationTimeline';
+import { type ConversationTabSignal, ConversationTimeline } from './ConversationTimeline';
 import { DescriptionSection } from './DescriptionSection';
 import { VOC_DETAIL_SECTIONS } from './FullDetailView';
 import { IdentityMetadataStrip, IdentitySection } from './IdentitySection';
@@ -105,7 +105,12 @@ export function VocDetailBody({
   });
 
   // One sequence across all successful posts: the latest post selects its timeline tab.
-  const [postSignal, setPostSignal] = React.useState<ConversationPostSignal>({
+  const [postSignal, setPostSignal] = React.useState<ConversationTabSignal>({
+    tab: 'public',
+    seq: 0,
+  });
+  // The other direction (#4988): the latest tab the person chose, which an empty reply field follows.
+  const [chosenSignal, setChosenSignal] = React.useState<ConversationTabSignal>({
     tab: 'public',
     seq: 0,
   });
@@ -220,6 +225,7 @@ export function VocDetailBody({
           actorDirectoryState={actorDirectoryState}
           meActor={me?.actor ?? null}
           postSignal={postSignal}
+          onTabChosen={(tab) => setChosenSignal((previous) => ({ tab, seq: previous.seq + 1 }))}
         />
       </div>
       <div data-anchor="compose">
@@ -232,6 +238,7 @@ export function VocDetailBody({
           onConversationPosted={(tab) =>
             setPostSignal((previous) => ({ tab, seq: previous.seq + 1 }))
           }
+          chosenSignal={chosenSignal}
         />
         {canCreateFinding && pendingReviewCount > 0 && (
           <div className="mt-2 flex justify-end">

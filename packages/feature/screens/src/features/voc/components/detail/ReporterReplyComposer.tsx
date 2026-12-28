@@ -77,6 +77,8 @@ export interface ReporterReplyComposerProps {
   guardedByParent?: boolean;
   /** Reports non-body edits (attachments) to a parent composer guard. */
   onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Reports a failed file or a send in flight. Must be stable (a state setter). */
+  onHeldChange?: (held: boolean) => void;
   /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
   discardGeneration?: number;
 }
@@ -102,6 +104,7 @@ export function ReporterReplyComposer({
   onPosted,
   guardedByParent = false,
   onExtraDirtyChange,
+  onHeldChange,
   discardGeneration = 0,
 }: ReporterReplyComposerProps): ReactElement {
   const queryClient = useQueryClient();
@@ -126,6 +129,7 @@ export function ReporterReplyComposer({
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = useState(false);
+  const [failedAttachments, setFailedAttachments] = useState(0);
   // #354: bumped on send success so the dropzone drops only the rows the server
   // has now linked to the sent reply.
   const [attachmentReset, setAttachmentReset] = useState<{ token: number; serverIds: readonly string[] }>({
@@ -238,6 +242,11 @@ export function ReporterReplyComposer({
     },
   });
 
+  const held = failedAttachments > 0 || mutation.isPending;
+  useEffect(() => {
+    onHeldChange?.(held);
+  }, [held, onHeldChange]);
+
   function handleSubmit() {
     if (
       !draftDoc ||
@@ -334,6 +343,7 @@ export function ReporterReplyComposer({
         testId="reporter-reply-attachment-dropzone"
         onChange={handleAttachmentIdsChange}
         onUploadingChange={handleAttachmentsUploadingChange}
+        onErrorCountChange={setFailedAttachments}
         resetToken={attachmentReset.token}
         resetServerIds={attachmentReset.serverIds}
         discardToken={attachmentDiscardToken}

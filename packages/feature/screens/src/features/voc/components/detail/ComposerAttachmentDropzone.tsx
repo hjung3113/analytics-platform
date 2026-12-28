@@ -42,6 +42,8 @@ export interface ComposerAttachmentDropzoneProps {
   testId: string;
   onChange?: (serverAttachmentIds: string[]) => void;
   onUploadingChange?: (uploading: boolean) => void;
+  /** Rows whose upload failed: they stay listed but are in neither callback above. */
+  onErrorCountChange?: (errorCount: number) => void;
   /**
    * #354: bump this after a successful post to drop the rows whose attachments
    * the server has now linked to the published item. Only `uploaded` rows are
@@ -64,6 +66,7 @@ export function ComposerAttachmentDropzone({
   testId,
   onChange,
   onUploadingChange,
+  onErrorCountChange,
   resetToken,
   resetServerIds,
   discardToken,
@@ -71,6 +74,7 @@ export function ComposerAttachmentDropzone({
   const queue = useAttachmentUploadQueue({
     ...(onChange ? { onChange } : {}),
     ...(onUploadingChange ? { onUploadingChange } : {}),
+    ...(onErrorCountChange ? { onErrorCountChange } : {}),
     ...(resetToken === undefined ? {} : { resetToken }),
     ...(resetServerIds === undefined ? {} : { resetServerIds }),
     ...(discardToken === undefined ? {} : { discardToken }),

@@ -67,6 +67,8 @@ export interface InternalCommentComposerProps {
   guardedByParent?: boolean;
   /** Reports non-body edits (attachments) to a parent composer guard. */
   onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Reports a failed file or a send in flight. Must be stable (a state setter). */
+  onHeldChange?: (held: boolean) => void;
   /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
   discardGeneration?: number;
 }
@@ -83,6 +85,7 @@ export function InternalCommentComposer({
   onCommentAdded,
   guardedByParent = false,
   onExtraDirtyChange,
+  onHeldChange,
   discardGeneration = 0,
 }: InternalCommentComposerProps): React.ReactElement {
   const queryClient = useQueryClient();
@@ -118,6 +121,7 @@ export function InternalCommentComposer({
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = React.useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = React.useState(false);
+  const [failedAttachments, setFailedAttachments] = React.useState(0);
   // #354: bumped on submit success so the dropzone drops only the rows the server
   // has now linked to the added comment.
   const [attachmentReset, setAttachmentReset] = React.useState<{ token: number; serverIds: readonly string[] }>({
@@ -214,6 +218,11 @@ export function InternalCommentComposer({
     },
   });
 
+  const held = failedAttachments > 0 || mutation.isPending;
+  React.useEffect(() => {
+    onHeldChange?.(held);
+  }, [held, onHeldChange]);
+
   function handleSubmit() {
     if (
       !draftDoc ||
@@ -309,6 +318,7 @@ export function InternalCommentComposer({
         testId="internal-comment-attachment-dropzone"
         onChange={handleAttachmentIdsChange}
         onUploadingChange={handleAttachmentsUploadingChange}
+        onErrorCountChange={setFailedAttachments}
         resetToken={attachmentReset.token}
         resetServerIds={attachmentReset.serverIds}
         discardToken={attachmentDiscardToken}
