@@ -1,4 +1,5 @@
 import { itemAt } from '../../itemAt';
+import type { ShownRow } from './timelineFold';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlacement, TimelineRows } from '../timelineTypes';
 
 /**
@@ -8,7 +9,7 @@ import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlacement, Tim
 type RowIndex = { from: Uint32Array; bar: Uint32Array; latest: Float64Array };
 type PlacedChunk = { chunk: TimelineChunk; placement: TimelinePlacement; index: RowIndex; /** Carried bars that another chunk draws. */ elsewhere: ReadonlySet<number> };
 type Span = readonly [number, number];
-export type TimelineLayout = { rows: TimelineRows['rows']; chunks: readonly PlacedChunk[]; /** Parts of the domain whose bars or rows have not arrived. */ loading: readonly Span[]; /** Those whose bars could not be read. */ failed: readonly Span[] };
+export type TimelineLayout = { rows: readonly ShownRow[]; chunks: readonly PlacedChunk[]; /** Parts of the domain whose bars or rows have not arrived. */ loading: readonly Span[]; /** Those whose bars could not be read. */ failed: readonly Span[] };
 export type TimelineBar = { chunk: TimelineChunk; bar: number };
 
 // Kept by the placement and the chunk, so a chunk that arrives later leaves the indexes of the others alone.
@@ -107,11 +108,21 @@ export function barsIn(layout: TimelineLayout, from: number, to: number): Timeli
 
 /** The rows a bar of a chunk is on, from the top. */
 export function rowsOf({ rows, chunks }: TimelineLayout, chunk: TimelineChunk, bar: number): number[] {
-  const placement = chunks.find(part => part.chunk === chunk)?.placement, places: number[] = [];
-  if (!placement) return places;
-  if ('bar' in placement) placement.bar.forEach((other, place) => { if (other === bar) places.push(itemAt(placement.row, place)); });
-  else places.push(itemAt(placement.row, bar));
-  return places.filter(row => row < rows.length).sort((a, b) => a - b);
+  return placedRows(chunks.find(part => part.chunk === chunk)?.placement, bar, rows.length);
+}
+/** The same from a placement on `rowCount` rows. */
+export function placedRows(placement: TimelinePlacement | undefined, bar: number, rowCount: number): number[] {
+  const places: number[] = []; if (!placement) return places;
+  if ('bar' in placement) {
+    const { bar: bars, row } = placement;
+    let low = 0, high = bars.length;
+    while (low < high) { const mid = (low + high) >>> 1; if (itemAt(bars, mid) < bar) low = mid + 1; else high = mid; }
+    for (let i = low; i < bars.length && itemAt(bars, i) === bar; i++) { const on = itemAt(row, i); if (on < rowCount) places.push(on); }
+  } else {
+    const on = itemAt(placement.row, bar);
+    if (on < rowCount) places.push(on);
+  }
+  return places.sort((a, b) => a - b);
 }
 export type BarPlaces = TimelineBar & { rows: number[] };
 /** Where these bars are drawn. A bar that no chunk with rows has is left out; one on no row has no rows. One pass over the ids, however many are asked. */
