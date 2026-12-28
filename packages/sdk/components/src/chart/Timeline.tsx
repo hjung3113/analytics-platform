@@ -21,6 +21,7 @@ import type { TimelineOverlay } from './laneTimelineTypes';
 import { CHART_MESSAGES } from './messages';
 import { StateSwatch } from './StateSwatch';
 import type { TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
+import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { barsIn, colorAt, layoutTimeline, placesOf, rowsOf, type TimelineBar } from './timeline/timelineLayout';
 import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
@@ -46,6 +47,11 @@ export type TimelineProps = {
   range?: AxisRange | null;
   /** Called while the drag moves too; a cancelled drag gives back the range from before it. */
   onRangeChange?: (range: AxisRange | null) => void;
+  /**
+   * What a turn of the wheel or a press does, asked once when it begins, with the part of the timeline it is on: `null` leaves it to the page, `undefined`
+   * to the timeline. Its own rule: a drag picks a range and with Shift moves the view, Ctrl+wheel zooms the time, Ctrl+Shift+wheel the rows, Shift+wheel moves the time.
+   */
+  gestureOf?: ScreenGestureOf;
   /** Marks over the bars. Memoize the array. */
   overlays?: TimelineOverlay[];
   /** Height of the axis and the rows. The default is 360 px. */
@@ -95,7 +101,7 @@ export function Timeline(props: TimelineProps) {
   const [table, setTable] = useState(false);
   // The page belongs to one query: more chunks of it keep the page.
   const [pageOf, setPageOf] = useState({ revision: data.revision, page: 0 });
-  if (pageOf.revision !== data.revision) { setPageOf({ revision: data.revision, page: 0 }); setFocusText(''); }
+  if (pageOf.revision !== data.revision) { setPageOf({ revision: data.revision, page: 0 }); }
   const summaryId = useId(), helpId = useId();
   useDockChartHead(summaryId, { acceptsHead: false });
 
@@ -112,7 +118,8 @@ export function Timeline(props: TimelineProps) {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.height, leastSpan: props.leastSpan,
     noData: m('chartNoData'), loading: m('intervalLoading'), failed: m('timelineFailed'),
     describe: place => describe(place, [place.row]), formatTick: time => props.formatTick?.(time), describeTimes: timesText,
-    onSelect: id => { setFocusText(''); select(id); }, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover,
+    gestureOf: props.gestureOf,
+    onSelect: select, onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover,
   };
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` compares them.
   useEffect(() => {
@@ -130,6 +137,8 @@ export function Timeline(props: TimelineProps) {
   // Another view starts another renderer: the clean-up runs before the effect above.
   useEffect(() => () => { engine.current?.destroy(); engine.current = null; }, [view]);
 
+  /** The button goes away with the range. */
+  function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
   function toggleAllRows() {
     const { rowHeight } = view.get();
     if (rowHeight !== 'all') handHeight.current = rowHeight;
@@ -141,7 +150,7 @@ export function Timeline(props: TimelineProps) {
     if (key === 'Escape') {
       // One thing at a time, and never the finished range. With nothing to end the key is left to the panel around it.
       if (at.dragging()) at.dropDrag();
-      else if (selectedId !== null || at.focus()) { at.clearFocus(); setFocusText(''); if (selectedId !== null) select(null); }
+      else if (selectedId !== null || at.focus()) { at.clearFocus(); if (selectedId !== null) select(null); }
       else return;
       event.preventDefault(); event.stopPropagation(); at.clearHover(); setHover(null);
       return;
@@ -152,7 +161,7 @@ export function Timeline(props: TimelineProps) {
       return;
     }
     if (brush.keyDown(event, at.view())) return;
-    if (isFocusKey(key)) { event.preventDefault(); const place = at.moveFocus(key); setFocusText(place ? describe(place, [place.row]) : ''); }
+    if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
     else if (key === 'Enter') { const place = at.focus(); if (place) { event.preventDefault(); select(place.chunk.barId(place.bar)); } }
     else if (key === '+' || key === '=') { event.preventDefault(); at.zoomByKey(0.8); }
     else if (key === '-') { event.preventDefault(); at.zoomByKey(1.25); }
@@ -196,7 +205,7 @@ export function Timeline(props: TimelineProps) {
     <p id={helpId} className="sr-only">{m('timelineHelp')}</p>
     {unavailable ? <ChartUnavailable /> : <div className="scrollbar-panel overflow-x-auto">
       <div className="min-w-[352px]">
-        <canvas ref={axis} aria-hidden className="block w-full" />
+        <canvas ref={axis} aria-hidden className="block w-full touch-pan-y" />
         <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
           <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
             onPointerLeave={() => { clearGutterName(canvas.current); }}
@@ -213,7 +222,7 @@ export function Timeline(props: TimelineProps) {
       {range && <span className="flex flex-wrap items-center gap-1">
         <span>{t('selectedRange')}: {timesText(range[0], range[1])} · {formatDurationMs(range[1] - range[0], lang)}</span>
         <Button type="button" size="toolbar" variant="ghost" onClick={() => engine.current?.showRange(range)}><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
-        <Button type="button" size="toolbar" variant="ghost" onClick={() => { brush.clear(); }}><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
+        <Button type="button" size="toolbar" variant="ghost" onClick={clearRange}><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
       </span>}
       {chosenText ? <span className="min-w-0 break-words">{chosenText}</span> : !range && m('chartNoSelection')}
     </section>

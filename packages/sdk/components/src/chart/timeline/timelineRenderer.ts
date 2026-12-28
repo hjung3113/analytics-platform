@@ -4,7 +4,7 @@ import { CHART_MARKS, strokeTimelineRect, timelineRowInset } from '../chartMarks
 import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from '../laneTimelineOverlays';
 import type { AxisRange } from '../useRangeBrush';
 import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
-import { analysisGesture } from './timelineGestures';
+import { analysisGesture, type ScreenGestureOf } from './timelineGestures';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
 import { bandsOf, barAt, barBox, drawStrip, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
@@ -32,6 +32,8 @@ export type TimelineState = {
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   noData: string; loading: string; failed: string;
   describe: (place: BarPlace) => string; formatTick: (time: number) => string | undefined; describeTimes: (from: number, to: number) => string;
+  gestureOf: ScreenGestureOf | undefined;
+  /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
 };
 
@@ -43,6 +45,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** How far, in rows, the top of the view stands under the top of its row. */
   let topPart = 0;
   let focus: BarPlace | null = null;
+  let said = '';
+  function sayFocus() { const text = focus ? state.describe(focus) : ''; if (text !== said) { said = text; state.onFocus(text); } }
   /** What the frame on screen was drawn from: hits and texts read this, not later values. */
   let drawn: { layout: TimelineLayout; paint: TimelinePaint; strip: StripFrame } | null = null;
 
@@ -286,6 +290,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** What stands now, also before the next frame has drawn it. */
   function read(): TimelineViewState {
+    // Off the page a box has no scroll place any more.
+    if (!scroll.isConnected) return { ...shown, time: host.view(), topRowId: view.get().topRowId };
     return { time: host.view(), topRowId: state.layout.rows[Math.floor(scroll.scrollTop / rowHeight())]?.id ?? shown.topRowId, rowHeight: shown.rowHeight };
   }
   /** One whole move of the view that no gesture makes: a button or a call. */
@@ -317,12 +323,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
 
   const host = createTimelineHost(elements, {
-    gutter: NAME_GUTTER, ground: GROUND, gestureOf: analysisGesture, leastSpan: () => state.leastSpan,
+    gutter: NAME_GUTTER, ground: GROUND, gestureOf: (event, part) => { const asked = state.gestureOf?.(event, part); return asked === undefined ? analysisGesture(event, part) : asked; }, leastSpan: () => state.leastSpan,
     analysis: { onRange: range => { state.onRange(range); }, rowHeight, resizeRows, holdRows, onMoving: phase => { view.moving(phase, 'person', read()); } }, coarse: () => rowHeight() < LEAST_HAND_ROW, sharpen,
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     tickSpacing: () => undefined, formatTick: time => state.formatTick(time), restyle: () => { colors = null; hatched = null; },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
-    press: (x, y) => { focus = null; const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
+    press: (x, y) => { focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
     onFrame, onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
   host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
@@ -337,18 +343,22 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return undefined;
   }
   function update(next: TimelineState) {
-    const last = state; state = next;
+    const last = state;
+    // It would give the range of the old query to the new one.
+    if (next.data.revision !== last.data.revision) host.letDragGo();
+    state = next;
     if (next.data.revision !== last.data.revision) {
-      // Another query: nothing of the old one stays to be hit, and the place starts again.
-      host.dropDrag();
-      move('code', () => {
-        view.revision = next.data.revision; shown = view.initial; topPart = 0; focus = null; drawn = null; colors = null;
-        host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
-        scrollTo((shown.topRowId === null ? undefined : rowNumber(shown.topRowId)) ?? 0, 0);
-      });
+      // Another query: nothing of the old one stays to be hit, and the place starts again. That is no move of the view to go back over.
+      view.revision = next.data.revision; shown = view.initial; topPart = 0; focus = null; drawn = null; colors = null;
+      host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
+      scrollTo((shown.topRowId === null ? undefined : rowNumber(shown.topRowId)) ?? 0, 0);
+      view.keep(read());
     } else {
       if (next.layout !== last.layout) {
-        if (focus) { const id = focus.chunk.barId(focus.bar), row = focus.row, same = placesOf(next.layout, id); focus = same?.rows.length ? { ...same, row: same.rows.includes(row) ? row : itemAt(same.rows, 0) } : null; }
+        if (focus) {
+          const same = placesOf(next.layout, focus.chunk.barId(focus.bar)), row = rowNumber(itemAt(last.layout.rows, focus.row).id);
+          focus = same?.rows.length ? { ...same, row: row !== undefined && same.rows.includes(row) ? row : itemAt(same.rows, 0) } : null;
+        }
         host.resize();
         if (next.layout.rows !== last.layout.rows) scrollTo(sameTop(last.layout.rows) ?? 0, topPart);
         host.schedule();
@@ -360,6 +370,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (next.paint !== last.paint) { colors = null; host.schedule(); }
     if (next.selectedId !== last.selectedId || next.overlays !== last.overlays) host.schedule(false);
     host.setBrush({ mode: false, range: next.range, onSelect: () => {} });
+    // It follows its bar and its row, whose name can be another, and may be gone.
+    sayFocus();
   }
   return {
     update, view: host.view,
@@ -369,15 +381,15 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     /** By a key: until `letGo` its repeats are one move. */
     zoomByKey: (factor: number) => { host.startMoving('key'); host.zoom(factor); },
     resizeRowsByKey: (steps: number) => { host.startMoving('key'); resizeRows(rowHeight() * ROW_STEP ** steps, plotHeight(state.height) / 2); },
-    letGo: host.stopMoving,
+    letGo: () => { host.stopMoving('key'); },
     /** The keyboard's place after a key, brought into sight. */
-    moveFocus(key: FocusKey): BarPlace | null {
+    moveFocus(key: FocusKey) {
       focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), host.view());
       if (focus) { revealPlace(focus); host.schedule(false); }
-      return focus;
+      sayFocus();
     },
     focus: () => focus,
-    clearFocus() { if (focus) { focus = null; host.schedule(false); } },
+    clearFocus() { if (focus) { focus = null; host.schedule(false); sayFocus(); } },
     /** The bar under a place of the page, and the place of the page a bar is at. */
     barAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placeAt(clientX - box.left, clientY - box.top); },
     pointOf(place: BarPlace) {
@@ -386,6 +398,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     },
     rowAt: (clientY: number) => Math.floor((clientY - canvas.getBoundingClientRect().top + scroll.scrollTop) / rowHeight()),
     clearHover: host.clearHover, dragging: host.dragging, dropDrag: host.dropDrag,
-    destroy() { host.destroy(); detach(); for (const label of labels) label.remove(); },
+    destroy() { focus = null; sayFocus(); host.destroy(); detach(); for (const label of labels) label.remove(); },
   };
 }

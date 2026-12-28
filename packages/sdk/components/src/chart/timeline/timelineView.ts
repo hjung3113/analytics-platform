@@ -42,7 +42,7 @@ export type TimelineView = {
 };
 /** The view and what its timeline alone uses. */
 export class TimelineViewStore implements TimelineView {
-  #state: TimelineViewState; #target: ViewTarget | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
+  #state: TimelineViewState; /** What the listeners know. */ #reported: TimelineViewState; #target: ViewTarget | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
   #listeners = { frame: new Set<Listener>(), settled: new Set<Listener>() };
   readonly #moves = new Set<(move: TimelineMove) => void>();
   /** The query this place belongs to; another one starts again from the initial view. */
@@ -50,7 +50,7 @@ export class TimelineViewStore implements TimelineView {
   readonly initial: TimelineViewState;
   constructor(initial: Partial<TimelineViewState> = {}) {
     this.initial = { time: null, topRowId: null, rowHeight: DEFAULT_ROW, ...initial };
-    this.#state = this.initial;
+    this.#state = this.#reported = this.initial;
   }
   get(): TimelineViewState { return this.#state; }
   set(next: Partial<TimelineViewState>, { by = 'code' }: { by?: MovedBy } = {}): void {
@@ -62,7 +62,12 @@ export class TimelineViewStore implements TimelineView {
     const own = (move: TimelineMove) => { listener(move); };
     this.#moves.add(own); return () => { this.#moves.delete(own); };
   }
-  moving(phase: TimelineMove['phase'], by: MovedBy, state: TimelineViewState): void { for (const listener of [...this.#moves]) listener({ phase, by, state }); }
+  /** What stands now. A timeline that goes away before its next frame leaves it so; the listeners hear of it with that frame. */
+  keep(state: TimelineViewState): void { this.#state = state; }
+  moving(phase: TimelineMove['phase'], by: MovedBy, state: TimelineViewState): void {
+    if (phase === 'end') this.keep(state);
+    for (const listener of [...this.#moves]) listener({ phase, by, state });
+  }
   subscribe(listener: Listener, { when }: { when: 'frame' | 'settled' }): () => void {
     const own: Listener = state => { listener(state); };
     this.#listeners[when].add(own);
@@ -75,9 +80,9 @@ export class TimelineViewStore implements TimelineView {
   }
   /** What the last frame showed. */
   report(state: TimelineViewState): void {
-    const last = this.#state;
+    const last = this.#reported; this.#state = state;
     if (last.time?.[0] === state.time?.[0] && last.time?.[1] === state.time?.[1] && last.topRowId === state.topRowId && last.rowHeight === state.rowHeight) return;
-    this.#state = state;
+    this.#reported = state;
     for (const listener of [...this.#listeners.frame]) listener(state);
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = setTimeout(() => { this.#timer = null; for (const listener of [...this.#listeners.settled]) listener(this.#state); }, SETTLED_MS);

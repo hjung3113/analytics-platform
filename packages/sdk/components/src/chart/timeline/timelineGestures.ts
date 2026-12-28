@@ -9,6 +9,9 @@ export type GestureOf = (event: WheelEvent | PointerEvent, part: TimelinePart) =
 const isMainKey = (event: MouseEvent) => event.ctrlKey || event.metaKey;
 const isWheel = (event: Event): event is WheelEvent => event.type === 'wheel';
 
+/** The same from a screen; `undefined` leaves the event to the timeline's own rule. */
+export type ScreenGestureOf = (event: WheelEvent | PointerEvent, part: TimelinePart) => TimelineGesture | null | undefined;
+
 /** A plain timeline: a drag moves the time and Ctrl+wheel zooms it. */
 export const plainGesture: GestureOf = (event, part) => {
   if (part === 'axis') return null;

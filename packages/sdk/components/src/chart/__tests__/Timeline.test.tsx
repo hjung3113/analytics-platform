@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import { Timeline, type TimelineProps } from '../Timeline';
 import { TimelineViewStore } from '../timeline/timelineView';
-import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
+import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 
 const logs = new Map<HTMLCanvasElement, Op[]>();
@@ -136,12 +136,85 @@ describe('the view', () => {
     for (let i = 0; i < 3; i++) fireEvent.keyDown(region(), { key: 'ArrowUp', altKey: true }); expect(said()).toEqual(['start person 100 12']);
     fireEvent.keyUp(region(), { key: 'ArrowUp' }); expect(said()).toEqual(['end person 100 18']); flush();
     fireEvent.keyDown(region(), { key: 'ArrowRight' }); flush(); drag(20, 60); expect(said()).toEqual([]);
-    rerender(tree({ view, data: { ...data, revision: 'two' } })); expect(said()).toEqual(['start code 100 18', 'end code 424 24']);
+    rerender(tree({ view, data: { ...data, revision: 'two' } })); expect(said()).toEqual([]); expect(view.get()).toMatchObject({ time: [0, 424 * S], rowHeight: 24 });
   });
   it('moves to another holder of the view', () => {
     const first = new TimelineViewStore(), second = new TimelineViewStore({ time: [100 * S, 200 * S] }), { rerender } = shown({ view: first });
     rerender(tree({ view: second })); flush();
     expect(first.revealBar('a')).toBe(false); expect(second.revealBar('a')).toBe(true); expect(second.get().time?.[1]).not.toBe(424 * S);
+  });
+});
+
+describe('gestures the screen gives', () => {
+  const axis = () => { const found = region().querySelector('canvas[aria-hidden]'); if (!(found instanceof HTMLCanvasElement)) throw new Error('no axis'); return found; };
+  const pull = (on: HTMLElement, from: { clientX: number; clientY: number }, byX: number, byY: number) => {
+    fireEvent.pointerDown(on, { ...from, pointerId: 1, button: 0 }); fireEvent.pointerMove(on, { clientX: from.clientX + byX, clientY: from.clientY + byY, pointerId: 1 }); fireEvent.pointerUp(on, { clientX: from.clientX + byX, clientY: from.clientY + byY, pointerId: 1 }); flush();
+  };
+  it('zooms by the axis and by the names, and keeps its own where the screen says nothing', () => {
+    const view = new TimelineViewStore(), onRangeChange = vi.fn(), gestureOf: TimelineProps['gestureOf'] = (event, part) => event.type === 'wheel' || part === 'plot' ? undefined : part === 'axis' ? 'time.zoom' : 'rows.zoom';
+    shown({ view, onRangeChange, gestureOf });
+    pull(axis(), { clientX: GUTTER + 100, clientY: 5 }, 50, 0); expect(view.get().time?.[1]).toBeLessThan(424 * S); expect(view.get().rowHeight).toBe(24);
+    const { time } = view.get(); pull(canvas(), { clientX: 20, clientY: 12 }, 0, 40); expect(view.get().rowHeight).toBeCloseTo(24 * Math.exp(0.4)); expect(view.get().time).toEqual(time);
+    expect(onRangeChange).not.toHaveBeenCalled(); drag(100, 300); expect(onRangeChange).toHaveBeenCalled();
+  });
+  it('leaves the axis and the names alone without them, and an event the screen gives back to the page', () => {
+    const view = new TimelineViewStore(), onRangeChange = vi.fn(), { rerender } = shown({ view, onRangeChange }), before = view.get();
+    pull(axis(), { clientX: GUTTER + 100, clientY: 5 }, 50, 0); pull(canvas(), { clientX: 20, clientY: 12 }, 0, 40); expect(view.get()).toEqual(before);
+    rerender(tree({ view, onRangeChange, gestureOf: () => null })); drag(100, 300); expect(onRangeChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('the end of a drag', () => {
+  it('does not give the range of one query to the next', () => {
+    const first = vi.fn(), second = vi.fn(), view = new TimelineViewStore(), moves = vi.fn(), { rerender } = shown({ view, range: [100 * S, 200 * S], onRangeChange: first });
+    view.onMove(moves);
+    fireEvent.pointerDown(canvas(), point(20)); fireEvent.pointerMove(canvas(), point(60)); first.mockClear();
+    rerender(tree({ view, data: { ...data, revision: 'two' }, range: null, onRangeChange: second })); flush();
+    fireEvent.pointerMove(canvas(), point(90)); fireEvent.pointerUp(canvas(), point(90));
+    expect(first).not.toHaveBeenCalled(); expect(second).not.toHaveBeenCalled(); expect(moves).not.toHaveBeenCalled();
+  });
+  it('says nothing when the timeline goes away, and ends a move where it stood', () => {
+    const onRangeChange = vi.fn(), view = new TimelineViewStore(), moves: string[] = [], { unmount } = shown({ view, onRangeChange });
+    fireEvent.pointerDown(canvas(), point(20)); fireEvent.pointerMove(canvas(), point(60)); onRangeChange.mockClear(); unmount(); expect(onRangeChange).not.toHaveBeenCalled();
+    view.onMove(({ phase, state }) => { moves.push(`${phase} ${state.time?.map(Math.round).join('-') ?? ''}`); });
+    const again = shown({ view, onRangeChange }); fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: -80, clientX: GUTTER }); again.unmount();
+    expect(moves).toHaveLength(2); expect(moves[1]).toMatch(/^end 0-/); expect(moves[1]).not.toBe(moves[0]?.replace('start', 'end'));
+  });
+  it.each([['range', false], ['view', true]])('comes with another button, which gives the %s back', (_, shiftKey) => {
+    const onRangeChange = vi.fn(), view = new TimelineViewStore({ time: [100 * S, 200 * S] }); shown({ view, range: [120 * S, 140 * S], onRangeChange });
+    fireEvent.pointerDown(canvas(), { ...point(100), buttons: 1, shiftKey }); fireEvent.pointerMove(canvas(), { ...point(160), buttons: 1, shiftKey }); fireEvent.pointerMove(canvas(), { ...point(170), buttons: 5, shiftKey }); flush();
+    expect(view.get().time).toEqual([100 * S, 200 * S]); if (!shiftKey) expect(onRangeChange).toHaveBeenLastCalledWith([120 * S, 140 * S]);
+    const calls = onRangeChange.mock.calls.length; fireEvent.pointerMove(canvas(), { ...point(300), buttons: 5, shiftKey }); fireEvent.pointerUp(canvas(), { ...point(300), shiftKey }); flush();
+    expect(onRangeChange).toHaveBeenCalledTimes(calls); expect(view.get().time).toEqual([100 * S, 200 * S]);
+  });
+  it('is not the key let go before the button', () => {
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] }), moves: string[] = []; shown({ view }); view.onMove(({ phase, state }) => { moves.push(`${phase} ${Math.round((state.time?.[0] ?? 0) / S)}`); });
+    fireEvent.pointerDown(canvas(), { ...point(212), shiftKey: true }); fireEvent.pointerMove(canvas(), { ...point(170), shiftKey: true }); fireEvent.keyUp(region(), { key: 'Shift' });
+    expect(moves).toEqual(['start 100']);
+    fireEvent.pointerMove(canvas(), point(0)); fireEvent.pointerUp(canvas(), point(0)); expect(moves).toEqual(['start 100', 'end 150']);
+  });
+});
+
+describe('what stays', () => {
+  it('a view set just before the timeline goes away', () => {
+    const view = new TimelineViewStore(), { unmount } = shown({ view }); view.set({ time: [100 * S, 200 * S] }); unmount();
+    expect(view.get().time).toEqual([100 * S, 200 * S]);
+    const frames = vi.fn(); view.subscribe(frames, { when: 'frame' }); shown({ view }); expect(view.get().time).toEqual([100 * S, 200 * S]); expect(frames).toHaveBeenCalledTimes(1);
+  });
+  it('the place of the keyboard, by the ids of its bar and its row', () => {
+    const { rerender } = shown(), status = () => screen.getByRole('status').textContent;
+    fireEvent.keyDown(region(), { key: 'End' }); fireEvent.keyDown(region(), { key: 'End' }); expect(status()).toContain('Row 0 · '); expect(status()).toContain('Late');
+    // Bar b is on the first and the last row, which change places.
+    const [r0, r1, r2] = rows.rows; if (!r0 || !r1 || !r2) throw new Error('rows'); const placed = (...row: number[]) => new Map([['k', { bar: Uint32Array.of(0, 1, 1, 2), row: Uint32Array.from(row) }]]), log = () => itemAt([...logs.entries()].filter(([of]) => of === region().querySelector('canvas.pointer-events-none')), 0)[1];
+    log().length = 0; rerender(tree({ rows: { rows: [r2, r1, r0], placements: placed(2, 2, 0, 1) } })); flush();
+    expect(status()).toContain('Row 0 · '); const outlined = log().filter(op => op[0] === 'strokeRect').map(op => Number(op[2])); // Its row is the last one now, and still the top one in sight.
+    expect(outlined).toEqual([2]); expect(region().querySelector('.overflow-y-auto')?.scrollTop).toBe(48);
+    rerender(tree({ rows: { rows: [r2, r1, { ...r0, label: 'Renamed' }], placements: placed(2, 2, 0, 1) } })); flush(); expect(status()).toContain('Renamed · ');
+    rerender(tree({ rows: { rows: [r2, r1, r0], placements: placed(2, TIMELINE_NO_ROW, TIMELINE_NO_ROW, 1) } })); flush(); expect(status()).toBe('');
+  });
+  it('the focus, on the timeline, when the button that clears the range goes with it', () => {
+    shown(); drag(100, 300); const clear = screen.getByRole('button', { name: '구간 지우기' }); clear.focus(); fireEvent.click(clear);
+    expect(document.activeElement).toBe(region());
   });
 });
 
