@@ -1,7 +1,7 @@
 import { ENTITY_LINK_RELATION_LABELS } from '../../../../lib/copy/enum-labels';
 import { type EntityLinkDto, entityLinkRelationTypeSchema } from '@ap/feature-shared';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { EntityLinksInventoryTable, type EntityLinksInventoryTableProps } from '../EntityLinksInventoryTable';
 
 const SYSTEM = '40000000-0000-0000-0000-000000000004';
@@ -113,10 +113,26 @@ describe('entity links table (#4765)', () => {
     expect(dataRow()).toHaveAccessibleName(/ 상태 활성 시스템 40000000 생성자 /);
   });
 
-  it('keeps the whole creator name available when it is cut', () => {
-    const name = '아주긴이름'.repeat(20);
-    renderTable({}, { actorsById: { [ACTOR]: { display_name: name } } });
-    expect(within(cell('생성자')).getByTitle(name)).toHaveTextContent(name);
+  it('shows the whole system and creator to the pointer and the keyboard while they are cut', async () => {
+    const box = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
+    try {
+      renderTable();
+      for (const [heading, text] of [['시스템', 'Power BI'], ['생성자', '김운영']] as const) {
+        const cut = within(cell(heading)).getByText(text);
+        expect(cut).toHaveAttribute('tabindex', '0');
+        act(() => cut.focus());
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(text);
+        act(() => cut.blur());
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+      }
+    } finally {
+      box.mockRestore();
+    }
+  });
+
+  it('adds no Tab stop for a system and a creator that fit', () => {
+    renderTable();
+    for (const text of ['Power BI', '김운영']) expect(screen.getByText(text)).not.toHaveAttribute('tabindex');
   });
 
   it('is not pressable', () => {

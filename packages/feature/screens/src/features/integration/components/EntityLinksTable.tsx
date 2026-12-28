@@ -10,8 +10,8 @@ import { shortId } from '../../../lib/identity';
 import { EntityIconBadge, type EntityIconType } from '../../../ui/index';
 import type { EntityLinkDto } from '@ap/feature-shared';
 import {
-  ListTable, ListTableCell, type ListTableColumn, ListTableLoadingRow, ListTableLowerLine, ListTableRow, Skeleton, cn,
-  personFallbackLabel,
+  ListTable, ListTableCell, type ListTableColumn, ListTableLoadingRow, ListTableLowerLine, ListTableRow, Skeleton, Tooltip,
+  TooltipContent, TooltipProvider, TooltipTrigger, cn, personFallbackLabel, useIsTruncated,
 } from '@ap/ui';
 import { ArrowRight, Lock } from 'lucide-react';
 import * as React from 'react';
@@ -32,11 +32,12 @@ export interface ActorPresentation {
 const LIST_LABEL = '연결 관계 목록';
 
 /** Below @2xl the two ends and the relation stand under each other; from @4xl every fact has its own column.
- * The least widths there add up to what an @4xl list has, so no column is pushed out; the system takes what is left over. */
+ * The least widths there add up to what an @4xl list has, so no column is pushed out. An end keeps room for one line; the
+ * relation wraps, and the system and the creator are cut, before it would. */
 const GRID = cn(
   'grid-cols-[minmax(0,1fr)_5rem]',
   '@2xl/list-table:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5rem]',
-  '@4xl/list-table:grid-cols-[minmax(7rem,8.75rem)_minmax(8rem,9.5rem)_minmax(7rem,8.75rem)_minmax(4.5rem,5rem)_minmax(5.5rem,1fr)_minmax(5.25rem,8.75rem)_7rem_4rem]',
+  '@4xl/list-table:grid-cols-[9rem_minmax(7rem,9.5rem)_9rem_minmax(4.5rem,5rem)_minmax(4.25rem,1fr)_minmax(4rem,8.75rem)_minmax(6.75rem,7rem)_minmax(3.75rem,4rem)]',
 );
 const COLUMNS = [
   { id: 'source', label: '출발', placement: 'col-start-1 row-start-1 min-w-0' },
@@ -116,15 +117,13 @@ export const EntityLinksTableRow = React.forwardRef<HTMLDivElement, EntityLinksT
         <div className="contents row-meta">
           <ListTableLowerLine until="4xl" className={LOWER_LINE}>
             <ListTableCell column="system" layout="fact" textSize="small">
-              {managedSystem !== undefined
+              <CutText text={managedSystem !== undefined
                 ? managedSystemText(managedSystem)
-                : `${GLOSSARY.managedSystem} ${shortId(link.managed_system_id)}`}
+                : `${GLOSSARY.managedSystem} ${shortId(link.managed_system_id)}`} />
             </ListTableCell>{' '}
             <ListTableCell column="creator" layout="fact" textSize="small">
               <LowerLineLabel>생성자</LowerLineLabel>
-              <span className={cn('@4xl/list-table:block @4xl/list-table:truncate', creatorName && 'text-text-primary')} title={creator}>
-                {creator}
-              </span>
+              <CutText text={creator} className={creatorName ? 'text-text-primary' : undefined} />
             </ListTableCell>{' '}
             <ListTableCell column="updated" layout="fact" textSize="small">
               <LowerLineLabel>업데이트</LowerLineLabel>
@@ -139,6 +138,25 @@ export const EntityLinksTableRow = React.forwardRef<HTMLDivElement, EntityLinksT
     </div>
   );
 });
+
+/** One line in a column of its own. While it is cut it takes focus and shows its whole text, as in the platform table. */
+function CutText({ text, className }: { text: string; className?: string | undefined }) {
+  const ref = React.useRef<HTMLSpanElement>(null);
+  const cut = useIsTruncated(ref);
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the keyboard way to the text that is cut */}
+          <span ref={ref} tabIndex={cut ? 0 : undefined} className={cn('@4xl/list-table:block @4xl/list-table:truncate', className)}>
+            {text}
+          </span>
+        </TooltipTrigger>
+        {cut && <TooltipContent className="max-w-sm break-words">{text}</TooltipContent>}
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
 
 /** On the lower line the heading is out of sight, so the fact shows its word; it is read from the heading only. */
 function LowerLineLabel({ children }: { children: string }) {
@@ -183,15 +201,15 @@ function LinkEnd({ type, id, summary }: {
 }) {
   const displayId = summary?.type === type && summary.id === id ? summary.display_id : undefined;
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
       {/* The text beside the mark names the end; the mark's own name is an internal type word. */}
       <span aria-hidden="true" className="flex shrink-0">
         <EntityIconBadge type={iconTypeFor(type)} size={18} />
       </span>
       {displayId !== undefined ? (
-        <span className="min-w-0 wrap-anywhere font-mono text-text-primary">{displayId}</span>
+        <span className="font-mono text-text-primary">{displayId}</span>
       ) : (
-        <span className="min-w-0">
+        <span>
           <span className="font-medium text-text-primary">{ENTITY_TYPE_LABEL[type]}</span>{' '}
           <span className="row-meta ml-1 font-mono">{shortId(id)}</span>
         </span>
@@ -202,7 +220,7 @@ function LinkEnd({ type, id, summary }: {
 
 /** A placeholder bar; the box around it gives the width. */
 function SkeletonBar({ width }: { width: string }) {
-  return <span className={cn('inline-block align-middle', width)}><Skeleton className="h-3 w-full" shape="rounded" /></span>;
+  return <span className={cn('inline-block max-w-full align-middle', width)}><Skeleton className="h-3 w-full" shape="rounded" /></span>;
 }
 
 const LOWER_LINE_SKELETONS = [['system', 'w-16'], ['creator', 'w-20'], ['updated', 'w-24'], ['id', 'w-14']] as const;
