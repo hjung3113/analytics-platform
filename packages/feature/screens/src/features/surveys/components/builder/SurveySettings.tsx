@@ -16,6 +16,7 @@ export function SurveySettings({
   hasOutcomeTask,
   outcomeTaskLoading,
   outcomeTaskLoadError,
+  outcomeTaskError,
   onOutcomeTaskChange,
   onOutcomeTaskClear,
 }: {
@@ -28,6 +29,7 @@ export function SurveySettings({
   hasOutcomeTask: boolean;
   outcomeTaskLoading: boolean;
   outcomeTaskLoadError: boolean;
+  outcomeTaskError?: string | undefined;
   onOutcomeTaskChange: (task: { id: string; display_id: string; title: string }) => void;
   onOutcomeTaskClear: () => void;
 }) {
@@ -109,12 +111,17 @@ export function SurveySettings({
                 filterOptions={false}
                 options={taskOptions}
                 disabled={!editable || outcomeTaskLoadError}
-                loading={tasks.isLoading || tasks.isFetching}
+                loading={tasks.isLoading || tasks.isFetching || outcomeTaskLoading}
                 placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
                 searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
                 listboxLabel={OUTCOME_LINK_COPY.taskPickerLabel}
                 emptyText={tasks.isError ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskUnlinked}
               />
+              {outcomeTaskError ? (
+                <p role="alert" className="text-xs text-text-danger">
+                  {outcomeTaskError}
+                </p>
+              ) : null}
               {hasOutcomeTask ? (
                 <Button
                   type="button"

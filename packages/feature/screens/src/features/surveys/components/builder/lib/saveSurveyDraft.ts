@@ -21,7 +21,7 @@ export async function saveSurveyDraft(deps: {
   outcomeTaskId: string | null;
   outcomeTaskTouched: boolean;
   savedOutcomeTaskIdRef: { current: string | null };
-  onOutcomeTaskSaved: () => void;
+  onOutcomeTaskSaved: (savedOutcomeTaskId: string | null) => void;
   savedQuestionsRef: { current: SurveyQuestion[] };
   replaceLocalId: (localId: string, serverId: string) => void;
   updateQuestions: (update: (current: SurveyQuestion[]) => SurveyQuestion[]) => void;
@@ -69,7 +69,7 @@ export async function saveSurveyDraft(deps: {
     if (surveyPatch.description !== undefined) savedDescriptionRef.current = sentDescription;
     if (outcomeTaskTouched) {
       savedOutcomeTaskIdRef.current = outcomeTaskId;
-      onOutcomeTaskSaved();
+      onOutcomeTaskSaved(outcomeTaskId);
     }
   }
 
