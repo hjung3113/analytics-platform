@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { cn } from '@ap/ui';
 import { flushSync } from 'react-dom';
 import { useMessages } from '@ap/kernel';
@@ -6,6 +6,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { DOCK_MESSAGES } from './messages';
 import { observe, observing } from '../observation';
 import { revealDockGroup } from '../visibleArea';
+import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
 import { DockSeparators } from './DockSeparators';
@@ -85,6 +86,8 @@ export default function DockEngine(props: DockEngineProps) {
   const m = useMessages(DOCK_MESSAGES);
   const shared = useMessages(COMPONENTS_MESSAGES);
   const surface = useRef<HTMLDivElement>(null);
+  const parking = useRef<HTMLDivElement>(null);
+  const parentVisible = useContext(WorkspacePanelVisibleContext);
   const size = useRef<{ width: number; height: number } | null>(null);
   const wasMaximized = useRef<string | null>(maximizedPanelId);
   const shownReveal = useRef<DockEngineProps['reveal']>(null);
@@ -117,6 +120,9 @@ export default function DockEngine(props: DockEngineProps) {
   const { groups, roots, separators } = useMemo(() => drawDock(drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels ?? [], floating?.peekId, geometry, floating?.peekEdge),
     [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId, floating?.peekEdge, geometry]);
   const owners = useMemo(() => new Map(groups.flatMap(entry => entry.group.panels.map(id => [id, entry] as const))), [groups]);
+  // Group keys include their paths and panel membership. Pixel geometry and splitter weights do not change ownership.
+  const structure = useMemo(() => [maximizedPanelId, floating?.peekId, ...groups.map(entry => entry.key)]
+    .map(key => `${key?.length ?? 0}:${key ?? ''}`).join(''), [groups, maximizedPanelId, floating?.peekId]);
   useOutsidePlaces({ outside, slots, groups, visible });
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
@@ -308,13 +314,15 @@ export default function DockEngine(props: DockEngineProps) {
         if (event.relatedTarget === null && event.target instanceof Element && event.target.matches(':disabled')) return;
         setFocusedGroup(undefined);
       }}>
+      {!outside && <div ref={parking} data-dock-parking aria-hidden="true" />}
       <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} maximizedPanelId={maximizedPanelId} separators={separators} geometry={geometry} render={renderTree} afterDraw={afterDraw} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
       {!outside && panels.map(panel => {
         const owner = owners.get(panel.id);
         if (owner === undefined) return null;
-        return <RetainedPanel key={panel.id} slot={() => slots.current.get(owner.key)}>
-          <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)} mergeChartHead={mergeChartHead}
+        const shown = visible.has(panel.id);
+        return <RetainedPanel key={panel.id} structure={structure} visible={parentVisible && shown} parking={parking} slot={() => slots.current.get(owner.key)}>
+          <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={shown} mergeChartHead={mergeChartHead}
             geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
             fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} />
         </RetainedPanel>;

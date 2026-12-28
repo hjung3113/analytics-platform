@@ -6,7 +6,7 @@ Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds th
 ### `dock/` — host-only entry `@ap/components/dock`
 
 - Derive group and separator positions from the tree in the first commit. Use observer sizes for keyboard limits and gesture calculations.
-- Keep panel hosts keyed by panel ID and move their portal containers between group slots. Maximize and restore use the same stored tree.
+- Keep panel hosts keyed by panel ID, park their portal containers in their own dock surface before React changes the drawing, and attach them to their slots with scroll restored before body layout effects. Maximize and restore use the same stored tree.
 - Scope gestures and focus to the nearest dock. Test layout edits and mounted identities in jsdom, and check the resulting pixels in Chromium.
 
 ### `workspace/`

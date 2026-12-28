@@ -1,0 +1,294 @@
+import { Component, createContext, StrictMode, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { I18nProvider } from '@ap/kernel';
+import { DockLayoutBase } from '../DockLayout';
+import { RetainedPanel } from '../RetainedPanel';
+import type { DockFloating } from '../dockTypes';
+import { column, fitFixture, group, installResizeObserver, row } from './harness';
+
+const wide = row([50, 50], group(['a']), group(['b']));
+const swapped = row([50, 50], group(['b']), group(['a']));
+const stacked = group(['b', 'a'], 'a');
+const split = column([50, 50], group(['b']), group(['a']));
+const floated: DockFloating = {
+  panels: [{ panelId: 'a', x: 0, y: 0, width: 200, height: 200 }],
+  onDismissPeek: () => {},
+};
+const BodyRevision = createContext(false);
+
+function withDock(content: ReactNode) {
+  return <StrictMode><I18nProvider>{content}</I18nProvider></StrictMode>;
+}
+
+function mount({ inner, ids = ['a', 'b'], ...options }: Partial<Draw> & { inner?: (id: string) => ReactNode; ids?: string[] } = {}) {
+  const panels = ids.map(id => ({ id, title: id, render: () => <div data-testid={id}>{inner?.(id)}</div> }));
+  const draw = (state: Partial<Draw>, override = panels) => <BodyRevision.Provider value={state.revise ?? false}><DockLayoutBase panels={override}
+    layout={fitFixture(state.tree ?? wide)} floating={state.floating} narrow={state.narrow}
+    maximizedPanelId={state.maximizedPanelId} renderGroupActions={state.renderGroupActions}
+    onEdit={() => {}} label="Test dock" separatorLabel={() => 'Separator'} /></BodyRevision.Provider>;
+  const view = render(withDock(draw(options)));
+  return {
+    ...view,
+    draw: (state: Partial<Draw>, remaining = ids) => view.rerender(withDock(draw(state, panels.filter(panel => remaining.includes(panel.id))))),
+  };
+}
+
+type Draw = { tree: typeof wide; narrow: boolean; floating: DockFloating; maximizedPanelId: string | null; renderGroupActions: () => ReactNode; revise: boolean };
+
+let restoreObserver: () => void;
+beforeEach(() => { restoreObserver = installResizeObserver().restore; });
+afterEach(() => { cleanup(); restoreObserver(); vi.restoreAllMocks(); });
+
+type Move = { panel: string | undefined; destination: 'surface' | 'slot'; connected: boolean };
+
+/** Models the move contract at the DOM boundary. jsdom inserts synchronously but has no
+ * state-preserving insertion, layout, focus preservation, frames or animations to model. */
+function simulateMoveBefore() {
+  const moves: Move[] = [];
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'moveBefore');
+  Object.defineProperty(HTMLElement.prototype, 'moveBefore', {
+    configurable: true,
+    value(this: HTMLElement, node: HTMLElement, before: Node | null) {
+      moves.push({
+        panel: node.firstElementChild?.getAttribute('data-dock-panel') ?? undefined,
+        destination: this.hasAttribute('data-dock-slot') ? 'slot' : 'surface',
+        connected: this.isConnected && node.isConnected,
+      });
+      this.insertBefore(node, before);
+      expect(node.isConnected).toBe(true);
+      // Simulate Chromium losing smooth scroll state on both moves.
+      for (const element of node.querySelectorAll('*')) {
+        element.scrollTop = 0;
+        element.scrollLeft = 0;
+      }
+    },
+  });
+  return { moves, restore: () => {
+    if (descriptor) Object.defineProperty(HTMLElement.prototype, 'moveBefore', descriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'moveBefore');
+  } };
+}
+
+const panel = (id: string) => screen.getByTestId(id).closest<HTMLElement>('[data-dock-panel]')!;
+const parked = () => [...document.querySelectorAll('[data-dock-parking] > .dv-render-overlay')];
+
+it.each([
+  { name: 'swap', from: { tree: wide }, to: { tree: swapped } },
+  { name: 'stack', from: { tree: wide }, to: { tree: stacked } },
+  { name: 'split', from: { tree: stacked }, to: { tree: split } },
+  { name: 'reorder composite groups', from: { tree: column([50, 50], stacked, group(['c'])) }, to: { tree: column([50, 50], group(['c']), stacked) }, ids: ['a', 'b', 'c'] },
+  { name: 'float', from: { tree: wide }, to: { tree: group(['b']), floating: floated } },
+  { name: 'dock again', from: { tree: group(['b']), floating: floated }, to: { tree: wide } },
+  { name: 'peek', from: { tree: group(['b']), floating: floated }, to: { tree: group(['b']), floating: { ...floated, peekId: 'a', peekEdge: 'bottom' as const } } },
+  { name: 'maximize', from: { tree: wide }, to: { tree: wide, maximizedPanelId: 'b' }, hidden: true },
+  { name: 'restore', from: { tree: wide, maximizedPanelId: 'b' }, to: { tree: wide } },
+  { name: 'narrow', from: { tree: wide }, to: { tree: wide, narrow: true } },
+  { name: 'widen', from: { tree: wide, narrow: true }, to: { tree: wide } },
+])('keeps content connected through $name', async ({ from, to, hidden, ids }) => {
+  const move = simulateMoveBefore();
+  try {
+    const view = mount({ ...from, ids });
+    const body = await screen.findByTestId('a');
+    body.scrollTop = 52;
+    view.draw(to, ids);
+    expect(screen.getByTestId('a') === body).toBe(true);
+    expect(move.moves.filter(entry => entry.panel === 'a')).toEqual([
+      { panel: 'a', destination: 'surface', connected: true },
+      { panel: 'a', destination: 'slot', connected: true },
+    ]);
+    if (!hidden && from.maximizedPanelId !== 'b') expect(body.scrollTop).toBe(52);
+    expect(parked()).toHaveLength(0);
+  } finally {
+    move.restore();
+  }
+});
+
+it('parks an owner with no slot and attaches its same content when the slot registers', () => {
+  function Draw({ hasSlot }: { hasSlot: boolean }) {
+    const parking = useRef<HTMLDivElement>(null);
+    const slot = useRef<HTMLDivElement>(null);
+    return <>
+      <div data-dock-parking ref={parking} />
+      {hasSlot && <div data-dock-slot ref={slot} />}
+      <RetainedPanel structure={String(hasSlot)} visible parking={parking} slot={() => slot.current ?? undefined}>
+        <div data-testid="parked" />
+      </RetainedPanel>
+    </>;
+  }
+  const view = render(<Draw hasSlot={false} />);
+  const body = screen.getByTestId('parked');
+  expect(parked()).toHaveLength(1);
+  expect(parked()[0]).toHaveAttribute('hidden');
+  expect((parked()[0] as HTMLElement).inert).toBe(true);
+  view.rerender(<Draw hasSlot />);
+  expect(body.isConnected && !!body.closest('[data-dock-slot]')).toBe(true);
+  expect(parked()).toHaveLength(0);
+});
+
+it('keeps uncontrolled text, scroll and recovered focus with no native move', async () => {
+  const append = Element.prototype.append;
+  vi.spyOn(Element.prototype, 'append').mockImplementation(function (this: Element, ...nodes) {
+    append.call(this, ...nodes);
+    for (const node of nodes) {
+      if (!(node instanceof HTMLElement) || !node.matches('.dv-render-overlay')) continue;
+      for (const element of node.querySelectorAll('*')) element.scrollTop = 0;
+    }
+  });
+  const view = mount({ inner: id => <input aria-label={id} /> });
+  const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'a' });
+  const body = await screen.findByTestId('a');
+  input.value = 'dock text';
+  input.focus();
+  body.scrollTop = 52;
+  view.draw({ tree: swapped });
+  expect(body.scrollTop).toBe(52);
+  expect(input).toHaveValue('dock text');
+  expect(input).toHaveFocus();
+  expect(parked()).toHaveLength(0);
+});
+
+it('removes a closed panel in the same change that moves a survivor', async () => {
+  const move = simulateMoveBefore();
+  try {
+    const view = mount();
+    const closed = await screen.findByTestId('b');
+    view.draw({ tree: group(['a']) }, ['a']);
+    expect(closed.isConnected).toBe(false);
+    expect(move.moves.filter(entry => entry.panel === 'a').map(entry => entry.destination)).toEqual(['surface', 'slot']);
+    expect(parked()).toHaveLength(0);
+  } finally {
+    move.restore();
+  }
+});
+
+it('keeps offsets from the last visible slot through two hidden moves', async () => {
+  const move = simulateMoveBefore();
+  try {
+    const view = mount();
+    const body = await screen.findByTestId('a');
+    body.scrollTop = 52;
+    body.scrollLeft = 27;
+    view.draw({ tree: wide, maximizedPanelId: 'b' });
+    expect(panel('a')).toHaveAttribute('inert');
+    view.draw({ tree: swapped, maximizedPanelId: 'b' });
+    view.draw({ tree: split, maximizedPanelId: 'b' });
+    view.draw({ tree: split });
+    expect([body.scrollTop, body.scrollLeft]).toEqual([52, 27]);
+    expect(parked()).toHaveLength(0);
+  } finally {
+    move.restore();
+  }
+});
+
+it('restores scroll before the body layout effect, including when the body chooses another offset', async () => {
+  const move = simulateMoveBefore();
+  const reads: number[] = [];
+  function ReadScroll() {
+    const revise = useContext(BodyRevision);
+    useLayoutEffect(() => {
+      if (!revise) return;
+      const body = screen.getByTestId('a');
+      reads.push(body.scrollTop);
+      body.scrollTop = 12;
+    }, [revise]);
+    return null;
+  }
+  try {
+    const view = mount({ inner: id => id === 'a' && <ReadScroll /> });
+    const body = await screen.findByTestId('a');
+    body.scrollTop = 52;
+    view.draw({ tree: swapped, revise: true });
+    expect(reads).toEqual([52]);
+    expect(body.scrollTop).toBe(12);
+    view.draw({ tree: wide });
+    expect(body.scrollTop).toBe(12);
+  } finally {
+    move.restore();
+  }
+});
+
+it('keeps a scroll write made by the body between parking and attaching', async () => {
+  const move = simulateMoveBefore();
+  function WriteScroll() {
+    const revise = useContext(BodyRevision);
+    const box = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+      const element = box.current!;
+      return () => { if (!revise) element.scrollTop = 14; };
+    }, [revise]);
+    return <div ref={box} data-testid="scroll-cleanup" />;
+  }
+  try {
+    const view = mount({ inner: id => id === 'a' && <WriteScroll /> });
+    const box = await screen.findByTestId('scroll-cleanup');
+    box.scrollTop = 52;
+    box.scrollLeft = 31;
+    view.draw({ tree: swapped, revise: true });
+    expect([box.scrollTop, box.scrollLeft]).toEqual([14, 31]);
+  } finally {
+    move.restore();
+  }
+});
+
+it('does not move a nested dock’s content to its containing dock’s surface', async () => {
+  const move = simulateMoveBefore();
+  try {
+    const view = mount({ inner: id => id === 'a' && <DockLayoutBase
+      label="Nested dock" layout={fitFixture(group(['inner']))} onEdit={() => {}} separatorLabel={() => 'Separator'}
+      panels={[{ id: 'inner', title: 'Inner', render: () => <div data-testid="inner" /> }]} /> });
+    const inner = await screen.findByTestId('inner');
+    inner.scrollTop = 46;
+    view.draw({ tree: swapped });
+    expect(move.moves.map(entry => entry.panel)).toEqual(['a', 'b', 'a', 'b']);
+    expect(inner.closest('[data-dock-layout]') === screen.getByRole('region', { name: 'Nested dock' })).toBe(true);
+    expect(inner.scrollTop).toBe(46);
+    expect(parked()).toHaveLength(0);
+  } finally {
+    move.restore();
+  }
+});
+
+class CatchGroup extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <p>Dock unavailable</p> : this.props.children; }
+}
+
+it('clears parked content on a group layout-effect failure during the move', async () => {
+  const move = simulateMoveBefore();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // Wrap the live surface in a boundary that recovers from the same commit.
+  const tree = (changed: boolean) => withDock(<CatchGroup><DockLayoutBase
+    label="Test dock" layout={fitFixture(changed ? swapped : wide)} onEdit={() => {}} separatorLabel={() => 'Separator'}
+    panels={['a', 'b'].map(id => ({ id, title: id, render: () => <div data-testid={id} /> }))}
+    renderGroupActions={changed ? () => <FailInLayout /> : undefined} /></CatchGroup>);
+  function FailInLayout() {
+    useLayoutEffect(() => { throw new Error('Group failed'); }, []);
+    return null;
+  }
+  try {
+    const view = render(tree(false));
+    const body = await screen.findByTestId('a');
+    const surface = body.closest('[data-panel-workspace-renderer]')!;
+    view.rerender(tree(true));
+    expect(screen.getByText('Dock unavailable')).toBeInTheDocument();
+    expect(move.moves.some(entry => entry.destination === 'surface')).toBe(true);
+    expect(surface.querySelectorAll('.dv-render-overlay')).toHaveLength(0);
+    expect(body.isConnected).toBe(false);
+  } finally {
+    move.restore();
+  }
+});
+
+it('skips parking on a weight-only resize and a repeated layout', async () => {
+  const move = simulateMoveBefore();
+  try {
+    const view = mount();
+    await screen.findByTestId('a');
+    view.draw({ tree: row([40, 60], group(['a']), group(['b'])) });
+    expect(move.moves).toEqual([]);
+  } finally {
+    move.restore();
+  }
+});
