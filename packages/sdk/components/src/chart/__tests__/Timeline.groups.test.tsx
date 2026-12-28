@@ -741,7 +741,7 @@ describe('review fixes C12, C13, C14', () => {
       rows: [{ id: 'r3', label: 'R3' }, { id: 'r0', label: 'R0' }, { id: 'r1', label: 'R1' }, { id: 'r2', label: 'R2' }],
       placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 1) }]]),
     };
-    // Plot height 48 px (76 - 28 header): rows r0 (0..24) and r1 (24..48) are in the drawn frame; r2 and r3 are off-screen.
+    // The 36 px plot (76 minus the 40 px header) shows all of r0 and the first 12 px of r1. Rows r2 and r3 are off-screen.
     const { rerender, unmount } = shown({ rows: initial, selectedBarId: 'a', height: 76, onBarMenu });
 
     // Reorder without flushing the next frame: asked row r3 is off-screen in the drawn frame, so fall back to r0's visible copy.
@@ -765,5 +765,39 @@ describe('review fixes C12, C13, C14', () => {
     hiddenView.rerender(tree({ rows: offscreenReordered, selectedBarId: 'a', height: 76, onBarMenu: onHiddenMenu }));
     fireEvent.contextMenu(region());
     expect(onHiddenMenu).not.toHaveBeenCalled();
+  });
+});
+
+describe('C18: keyboard menu anchor', () => {
+  it.each([
+    { clip: 'at the top', scroll: 34, from: 0, bar: 'a', visible: { left: 186, right: 215, top: 0, bottom: 1 } },
+    { clip: 'at the bottom', scroll: 0, from: 0, bar: 'b', visible: { left: 194, right: 211, top: 36, bottom: 38 } },
+    { clip: 'at the left', scroll: 0, from: 38, bar: 'a', visible: { left: 176, right: 177, top: 24, bottom: 35 } },
+    { clip: 'at the right', scroll: 0, from: -413, bar: 'a', visible: { left: 598, right: 600, top: 24, bottom: 35 } },
+    { clip: 'fully above', scroll: 35, from: 0, bar: 'a', visible: null },
+    { clip: 'fully left', scroll: 0, from: 40, bar: 'a', visible: null },
+  ])('uses only the visible bar when it is clipped $clip', ({ scroll, from, bar, visible }) => {
+    const onBarMenu = vi.fn<(id: string, point: { x: number; y: number }) => void>();
+    const overlapping = { ...chunk, start: Float64Array.of(10 * S, 18 * S), end: Float64Array.of(40 * S, 36 * S) };
+    const rows: TimelineRows = {
+      rows: [{ id: 'r0', label: 'R0' }, { id: 'r1', label: 'R1', group: 'g' }, { id: 'r2', label: 'R2', group: 'g' }, { id: 'r3', label: 'R3' }, { id: 'r4', label: 'R4' }],
+      groups: [{ id: 'g', label: 'Group' }],
+      placements: new Map([['k', { row: Uint32Array.of(1, 2) }]]),
+    };
+    const view = new TimelineViewStore({ time: [from * S, (from + 424) * S] });
+    shown({ data: { ...data, domain: [-500 * S, 500 * S], chunks: [overlapping] }, rows, collapsedGroups: new Set(['g']), height: 78, view, selectedBarId: bar, onBarMenu });
+    scrollTo(scroll);
+    fireEvent.contextMenu(region());
+    if (!visible) {
+      expect(onBarMenu).not.toHaveBeenCalled();
+      return;
+    }
+    expect(onBarMenu).toHaveBeenCalledTimes(1);
+    const [id, anchor] = itemAt(onBarMenu.mock.calls, 0);
+    expect(id).toBe(bar);
+    expect(anchor.x).toBeGreaterThanOrEqual(visible.left);
+    expect(anchor.x).toBeLessThan(visible.right);
+    expect(anchor.y).toBeGreaterThan(visible.top);
+    expect(anchor.y).toBeLessThan(visible.bottom);
   });
 });

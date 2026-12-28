@@ -30,16 +30,63 @@ export type Strip = {
 
 const rowsOf = new WeakMap<TimelineLayout, (RowBars | undefined)[]>();
 
-/** Gives each bar the first free line of its group, a group being bars that follow each other without a time that none covers. */
+// Keep short queues flat. In wider ones, each parent holds the earliest end in its range of lines.
+// Searching the left range first finds the lowest free line even if a carried bar starts earlier.
+const FLAT_LINES = 8;
+function indexEnds(ends: number[]) {
+  const base = 2 ** Math.ceil(Math.log2(ends.length));
+  const queue = new Float64Array(base * 2).fill(Infinity);
+  queue.set(ends, base);
+  for (let node = base - 1; node > 0; node--) {
+    queue[node] = Math.min(itemAt(queue, node * 2), itemAt(queue, node * 2 + 1));
+  }
+  return queue;
+}
+
+function firstFree(queue: Float64Array, from: number, nextLine: number) {
+  if (itemAt(queue, 1) > from) return nextLine;
+  const base = queue.length / 2;
+  let node = 1;
+  while (node < base) {
+    node *= 2;
+    if (itemAt(queue, node) > from) node++;
+  }
+  return node - base;
+}
+
+function setEnd(queue: Float64Array, line: number, to: number) {
+  let node = queue.length / 2 + line;
+  queue[node] = to;
+  while (node > 1) {
+    node >>>= 1;
+    const earliest = Math.min(itemAt(queue, node * 2), itemAt(queue, node * 2 + 1));
+    if (itemAt(queue, node) === earliest) break;
+    queue[node] = earliest;
+  }
+}
+
+/** Gives each bar the first free line in its overlap group in amortized logarithmic time. */
 function takeLines(bars: RowBars) {
   const { count, start, end, line, lines } = bars; const free: number[] = [];
+  let queue: Float64Array | undefined;
   let first = 0; let until = -Infinity;
   const close = (last: number) => { lines.fill(Math.min(255, Math.max(1, free.length)), first, last); };
   for (let i = 0; i < count; i++) {
     const from = start[i] ?? 0, to = end[i] ?? 0;
-    if (from >= until) { close(i); first = i; free.length = 0; }
-    let at = 0; while (at < free.length && itemAt(free, at) > from) at++;
-    free[at] = to; line[i] = Math.min(254, at); if (to > until) until = to;
+    if (from >= until) { close(i); first = i; free.length = 0; queue = undefined; }
+    let at = 0;
+    if (queue) {
+      at = firstFree(queue, from, free.length);
+      free[at] = to;
+      if (free.length <= queue.length / 2) setEnd(queue, at, to);
+      else queue = indexEnds(free);
+    } else {
+      while (at < free.length && itemAt(free, at) > from) at++;
+      free[at] = to;
+      if (at === FLAT_LINES) queue = indexEnds(free);
+    }
+    line[i] = Math.min(254, at);
+    if (to > until) until = to;
   }
   close(count);
 }
@@ -94,8 +141,8 @@ const visibleRows = ({ scroll, height, rowHeight }: StripFrame, count: number) =
 const colorsOf = (layout: TimelineLayout, paint: TimelinePaint) => layout.chunks.map(({ chunk }) => paint.colorOf.get(chunk.key));
 
 /**
- * One line of pixels per visible row, and more for a row where bars overlap and there is height for it. A frame costs the visible bars
- * once in a byte array, however many rectangles that would be. In one pixel the higher palette number wins (ADR-0145). After a scroll
+ * One line of pixels per visible row, and more for a row where bars overlap and there is height for it. A frame visits each visible bar
+ * once, after indexing any new row. In one pixel the higher palette number wins (ADR-0145). After a scroll
  * the rows that were in `past` are copied from it; `past` is used up by this. `enough` is asked after each new row and may stop it there.
  */
 export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, past?: Strip, enough?: () => boolean): Strip {

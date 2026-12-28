@@ -554,7 +554,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       }
       for (const on of places) {
         const bar = barBox(frame.layout, frame.strip, on);
-        if (bar) { const box = canvas.getBoundingClientRect(); return { x: box.left + NAME_GUTTER + Math.max(0, bar.x) + 4, y: box.top + Math.max(0, bar.y + bar.height / 2) }; }
+        if (!bar) continue;
+        const left = Math.max(0, bar.x), right = Math.min(frame.strip.width, bar.x + bar.width);
+        const top = Math.max(0, bar.y), bottom = Math.min(frame.strip.height, bar.y + bar.height);
+        if (left >= right || top >= bottom) continue;
+        const box = canvas.getBoundingClientRect();
+        const x = right - left > 4 ? left + 4 : (left + right) / 2;
+        return { x: box.left + NAME_GUTTER + x, y: box.top + (top + bottom) / 2 };
       }
       return null;
     },

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { bandsOf, barAt, barBox, drawStrip, type Strip, type StripFrame } from '../timelineStrip';
+import { describe, expect, it, vi } from 'vitest';
+import * as indexed from '../../../itemAt';
+import { bandsOf, barAt, barBox, drawStrip, rowBars, type Strip, type StripFrame } from '../timelineStrip';
 import { layoutTimeline } from '../timelineLayout';
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
 
@@ -47,6 +48,62 @@ describe('bars that overlap in one row', () => {
     const [only, ...rest] = picture(two, frame({ rowHeight: 7 }));
     expect(rest).toEqual([]);
     expect(only?.text.slice(0, 41)).toBe(`${'0'.repeat(10)}${'1'.repeat(9)}${'0'.repeat(20)}..`);
+  });
+});
+
+describe('first-fit line placement', () => {
+  it('matches a plain first fit across sparse and dense stretches', () => {
+    const plain = (bars: Bar[]) => {
+      const line: number[] = [], lines: number[] = [], ends: number[] = [];
+      let until = -Infinity;
+      for (const [, start, end] of bars) {
+        if (start >= until) {
+          while (lines.length < line.length) lines.push(Math.min(255, ends.length));
+          ends.length = 0;
+        }
+        const available = ends.findIndex(at => at <= start);
+        const at = available < 0 ? ends.length : available;
+        ends[at] = end;
+        line.push(Math.min(254, at));
+        until = Math.max(until, end);
+      }
+      while (lines.length < line.length) lines.push(Math.min(255, ends.length));
+      return { line: Uint8Array.from(line), lines: Uint8Array.from(lines) };
+    };
+    for (const overlap of [1, 2, 6, 7, 12, 260, 400]) {
+      const bars: Bar[] = [];
+      for (let i = 0; i < overlap; i++) bars.push([`a${i}`, 0, 1 + (i * 31) % 20]);
+      for (let i = 0; i < 400; i++) {
+        const start = 1 + Math.floor(i / 8);
+        bars.push([`b${i}`, start, start + (i * 13) % 11]);
+      }
+      for (let i = 0; i < 24; i++) {
+        const start = 65 + Math.floor(i / 2);
+        bars.push([`c${i}`, start, start + i % 3]);
+      }
+      bars.push(['point', 80, 80], ['touching', 80, 81], ['next', 81, 82]);
+      const { layout } = timeline(...bars);
+      const { line, lines } = rowBars(layout, 0);
+      expect({ line, lines }, `initial overlap ${overlap}`).toEqual(plain(bars));
+    }
+  });
+
+  it('bounds indexed work even when every bar takes a different line', () => {
+    const count = 2_048;
+    const { layout } = timeline(...Array.from({ length: count }, (_, i): Bar => [`b${i}`, 0, count - i]));
+    const read = indexed.itemAt;
+    const budget = 3 * count * (2 + Math.ceil(Math.log2(count)));
+    let reads = 0;
+    const spy = vi.spyOn(indexed, 'itemAt').mockImplementation((items, index) => {
+      if (++reads > budget) throw new Error(`Line placement exceeded ${budget} indexed reads`);
+      return read(items, index);
+    });
+    try {
+      const { line, lines } = rowBars(layout, 0);
+      expect([line.at(-1), lines.at(-1)]).toEqual([254, 255]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
