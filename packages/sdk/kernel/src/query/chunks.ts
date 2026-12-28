@@ -2,8 +2,8 @@ import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, u
 import { onlineManager } from '@tanstack/react-query';
 import type { ApiResponse, EndpointSpec, MenuQueryResponse } from '@ap/contracts';
 import { jsonHash } from '../json-hash';
-import { useScreenRefusalPending } from '../platform/hierarchy-refresh';
-import { useQueryEngine } from '../platform/platform';
+import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
+import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import {
   initialChunksState,
   isChunksOutdated,
@@ -52,7 +52,16 @@ export type ProtectedChunks<D, T> = {
   | { status: 'open'; parts: ReadonlyMap<string, ProtectedChunkPart<D, T>>; outdated: boolean }
 );
 
-type PublicationRefusal<T> = { readonly response: ApiResponse<T>; readonly keys: ReadonlySet<string> };
+type PublicationRefusal<T> = {
+  readonly response: ApiResponse<T>;
+  readonly requestRoute: string | null;
+  readonly keys: ReadonlySet<string>;
+};
+
+type PendingRefusal<T> = {
+  readonly response: ApiResponse<T>;
+  readonly requestRoute: string | null;
+};
 
 type ViewSnapshot<D, T> =
   | { readonly status: 'denied'; readonly response: ApiResponse<T>; readonly refusal: PublicationRefusal<T> | null }
@@ -63,11 +72,13 @@ type LatestCallbacks<P extends ChunkTimeParams, T, D> = {
   decode: (data: T, params: P) => D;
   empty: T;
   gateOpen: boolean;
+  requestRoute?: string | null;
 };
 
 const HIDDEN_PUBLISH_MS = 16;
 const RAF_FALLBACK_MS = 50;
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
+const monotonicNow = () => performance.now();
 
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(() => listener());
 const getOnline = () => onlineManager.isOnline();
@@ -85,11 +96,12 @@ function projectSnapshot<P extends ChunkTimeParams, D, T>(
 export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: LatestCallbacks<P, T, D>) {
   let committed: ChunksBinding<P> | null = null;
   let state: ChunksMachineState<P, D, T> | null = null;
+  let publishedState: ChunksMachineState<P, D, T> | null = null;
   let snapshot: ViewSnapshot<D, T> | null = null;
   let revision = 0;
   let currentRefusal: PublicationRefusal<T> | null = null;
-  let pendingRefusalResponse: ApiResponse<T> | null = null;
-  const pendingRefusalKeys = new Set<string>();
+  let pendingDenial: PendingRefusal<T> | null = null;
+  const pendingRefusals = new Map<string, PendingRefusal<T>>();
   const previewCache = new WeakMap<ChunksBinding<P>, { readonly revision: number; readonly snapshot: ViewSnapshot<D, T> }>();
   const listeners = new Set<() => void>();
   const controllers = new Map<number, AbortController>();
@@ -104,8 +116,8 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
   const canRead = () => mounted && visible && latest.gateOpen && onlineManager.isOnline();
 
   const clearPendingRefusal = () => {
-    pendingRefusalResponse = null;
-    pendingRefusalKeys.clear();
+    pendingDenial = null;
+    pendingRefusals.clear();
   };
 
   const resetRefusal = () => {
@@ -113,8 +125,8 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
     clearPendingRefusal();
   };
 
-  const updateSnapshot = (next: ChunksMachineState<P, D, T>) => {
-    state = next;
+  const setPublished = (next: ChunksMachineState<P, D, T>) => {
+    publishedState = next;
     snapshot = projectSnapshot(next, currentRefusal);
     revision += 1;
   };
@@ -155,20 +167,35 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
   const publish = () => {
     if (state) {
       if (state.denial !== null) {
-        if (pendingRefusalResponse !== null) {
-          currentRefusal = { response: state.denial, keys: EMPTY_KEYS };
+        if (pendingDenial !== null) {
+          currentRefusal = { response: state.denial, requestRoute: pendingDenial.requestRoute, keys: EMPTY_KEYS };
           clearPendingRefusal();
         }
-      } else if (pendingRefusalKeys.size > 0 && pendingRefusalResponse !== null) {
-        const liveKeys = new Set<string>();
-        for (const key of pendingRefusalKeys) {
+      } else if (pendingRefusals.size > 0) {
+        const currentRoute = latest.requestRoute ?? null;
+        const live: Array<readonly [string, PendingRefusal<T>]> = [];
+        for (const [key, item] of pendingRefusals) {
           const entry = state.entries.get(key);
-          if (entry?.part.status === 'failed' && isNotFoundRefusal(entry.part.response)) liveKeys.add(key);
+          if (entry?.part.status === 'failed' && entry.part.response === item.response) {
+            live.push([key, item]);
+          }
         }
-        if (liveKeys.size > 0) currentRefusal = { response: pendingRefusalResponse, keys: liveKeys };
+        if (live.length > 0) {
+          const matching = live.filter(([, item]) => item.requestRoute === currentRoute);
+          const chosen = matching.length > 0 ? matching : live;
+          const first = chosen[0];
+          if (first) {
+            const chosenRoute = first[1].requestRoute;
+            const keys = new Set<string>();
+            for (const [key, item] of chosen) {
+              if (item.requestRoute === chosenRoute) keys.add(key);
+            }
+            currentRefusal = { response: first[1].response, requestRoute: chosenRoute, keys };
+          }
+        }
         clearPendingRefusal();
       }
-      updateSnapshot(state);
+      setPublished(state);
     }
     listeners.forEach(listener => listener());
   };
@@ -199,7 +226,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
     rateLimitTimer = setTimeout(() => {
       rateLimitTimer = null;
       if (startAvailableReads()) schedulePublish();
-    }, Math.max(0, wakeAt - Date.now()));
+    }, Math.max(0, wakeAt - monotonicNow()));
   };
 
   const startAvailableReads = (): boolean => {
@@ -209,33 +236,31 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       return false;
     }
     const prev = state;
-    const { state: next, started } = startChunks(state, Date.now());
+    const { state: next, started } = startChunks(state, monotonicNow());
     state = next;
     launchStarted(started);
     syncRateLimitTimer();
     return state !== prev;
   };
 
-  const onAnswer = (epoch: number, key: string, readId: number, response: MenuQueryResponse<T>) => {
+  const onAnswer = (epoch: number, key: string, readId: number, response: MenuQueryResponse<T>, requestRoute: string | null) => {
     if (!state || !visible) return;
     const prev = state;
     const answered = stepChunks(state, {
-      type: 'answer', epoch, key, readId, response, now: Date.now(), decode: latest.decode, empty: latest.empty,
+      type: 'answer', epoch, key, readId, response, now: monotonicNow(), decode: latest.decode, empty: latest.empty,
     });
     if (answered === prev) return;
     state = answered;
     if (state.denial !== null) {
-      pendingRefusalResponse = state.denial;
-      pendingRefusalKeys.clear();
+      pendingDenial = { response: state.denial, requestRoute };
+      pendingRefusals.clear();
       abortAll();
       clearRateLimitTimer();
       notifyNow();
       return;
     }
-    const entry = state.entries.get(key);
-    if (entry?.part.status === 'failed' && isNotFoundRefusal(entry.part.response)) {
-      pendingRefusalResponse ??= entry.part.response;
-      pendingRefusalKeys.add(key);
+    if (response.capacity?.reason !== 'rate_limit' && isNotFoundRefusal(response)) {
+      pendingRefusals.set(key, { response, requestRoute });
     }
     startAvailableReads();
     schedulePublish();
@@ -252,6 +277,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
   };
 
   const launchStarted = (started: readonly StartedChunkRead<P>[]) => {
+    const requestRoute = latest.requestRoute ?? null;
     for (const item of started) {
       const controller = new AbortController();
       controllers.set(item.readId, controller);
@@ -261,7 +287,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       }).then(
         result => {
           controllers.delete(item.readId);
-          if (!controller.signal.aborted) onAnswer(item.epoch, item.key, item.readId, result.response);
+          if (!controller.signal.aborted) onAnswer(item.epoch, item.key, item.readId, result.response, requestRoute);
         },
         error => {
           controllers.delete(item.readId);
@@ -274,7 +300,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
   const driveReads = (immediate: boolean) => {
     if (!mounted || !visible || !state) return;
     reconcileControllers();
-    if (startAvailableReads() || pendingRefusalResponse !== null) {
+    if (startAvailableReads() || state !== publishedState || pendingRefusals.size > 0 || pendingDenial !== null) {
       if (immediate) notifyNow();
       else schedulePublish();
     }
@@ -286,7 +312,8 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
     cancelPublish();
     clearRateLimitTimer();
     abortAll();
-    if (state) updateSnapshot(stepChunks(state, { type: 'suspend' }));
+    if (state) state = stepChunks(state, { type: 'suspend' });
+    if (publishedState) setPublished(stepChunks(publishedState, { type: 'suspend' }));
   };
 
   return {
@@ -299,11 +326,12 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       if (committed === binding && snapshot !== null) return snapshot;
       const cached = previewCache.get(binding);
       if (cached && cached.revision === revision) return cached.snapshot;
-      const previewState = state ? stepChunks(state, { type: 'bind', ...binding }) : initialChunksState<P, D, T>(binding);
-      const keepRefusal = state !== null && (
+      const base = publishedState;
+      const previewState = base ? stepChunks(base, { type: 'bind', ...binding }) : initialChunksState<P, D, T>(binding);
+      const keepRefusal = base !== null && (
         previewState.denial !== null
-          ? state.denial === previewState.denial
-          : state.accessKey === previewState.accessKey && state.readIdentity === previewState.readIdentity && state.gateOpen === previewState.gateOpen
+          ? base.denial === previewState.denial
+          : base.accessKey === previewState.accessKey && base.readIdentity === previewState.readIdentity && base.gateOpen === previewState.gateOpen
       );
       const preview = projectSnapshot(previewState, keepRefusal ? currentRefusal : null);
       previewCache.set(binding, { revision, snapshot: preview });
@@ -313,10 +341,14 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       committed = binding;
       const prev = state;
       const next = prev ? stepChunks(prev, { type: 'bind', ...binding }) : initialChunksState<P, D, T>(binding);
-      if (prev && next.denial === null && (next.accessKey !== prev.accessKey || next.readIdentity !== prev.readIdentity || next.gateOpen !== prev.gateOpen)) {
-        resetRefusal();
-      }
-      updateSnapshot(next);
+      const reset = prev !== null && next.denial === null
+        && (next.accessKey !== prev.accessKey || next.readIdentity !== prev.readIdentity || next.gateOpen !== prev.gateOpen);
+      if (reset) resetRefusal();
+      state = next;
+      const nextPublished = publishedState === null || reset
+        ? next
+        : stepChunks(publishedState, { type: 'bind', ...binding });
+      setPublished(nextPublished);
     },
     /** Called in `useLayoutEffect` setup. Returns true when revealing after a layout-only suspend (Suspense fallback). */
     reveal: (): boolean => {
@@ -357,10 +389,12 @@ export function useProtectedChunks<P extends ChunkTimeParams, T, D>(
   options: ProtectedChunksOptions<P, T, D>,
 ): ProtectedChunks<D, T> {
   const { chunks, first, decode, empty, alsoInvalidatedBy = [] } = options;
+  const { route } = useHostPlatform();
   const { gen } = useQueryEngine();
   const { ready, missing, read, identity } = useMenuReadIdentity(spec);
   const watchSnapshot = useEndpointWatchSnapshot([spec.id, ...alsoInvalidatedBy]);
   const gateOpen = ready && missing === null;
+  const requestRoute = screenReadRoute(route);
 
   // `identity` is [spec.id, projected, lentInstanceId, scopeValidationIdOrNull].
   // Denial latches across watch and Scope revalidation, clearing only on session, endpoint, Context or lent change.
@@ -382,12 +416,12 @@ export function useProtectedChunks<P extends ChunkTimeParams, T, D>(
   );
 
   const online = useSyncExternalStore(subscribeOnline, getOnline, getServerOnline);
-  const [store] = useState(() => createChunksStore<P, T, D>({ read, decode, empty, gateOpen }));
+  const [store] = useState(() => createChunksStore<P, T, D>({ read, decode, empty, gateOpen, requestRoute }));
   const [revealEpoch, setRevealEpoch] = useState(0);
   const getSnapshot = () => store.view(binding);
   const view = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 
-  useInsertionEffect(() => { store.setLatest({ read, decode, empty, gateOpen }); });
+  useInsertionEffect(() => { store.setLatest({ read, decode, empty, gateOpen, requestRoute }); });
   useInsertionEffect(() => { store.commit(binding); }, [store, binding]);
   useLayoutEffect(() => {
     if (store.reveal()) setRevealEpoch(n => n + 1);
@@ -397,7 +431,12 @@ export function useProtectedChunks<P extends ChunkTimeParams, T, D>(
   useEffect(() => { store.sync(); }, [store, binding, gateOpen, online, revealEpoch]);
 
   const refusal = gateOpen ? view.refusal : null;
-  const refusalPending = useScreenRefusalPending(refusal ? refusal.response : null, refusal, spec.menuId);
+  const refusalPending = useScreenRefusalPending(
+    refusal ? refusal.response : null,
+    refusal,
+    spec.menuId,
+    refusal ? refusal.requestRoute : undefined,
+  );
   const retry = useCallback((key?: string) => store.retry(key), [store]);
 
   if (missing !== null) return { status: 'idle', missing, retry };

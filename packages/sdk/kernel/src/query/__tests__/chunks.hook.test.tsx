@@ -77,6 +77,23 @@ const navTreeRegistry = createRegistry({
   }],
 });
 
+const twoRouteRegistry = createRegistry({
+  spaces: registry.spaces,
+  groups: registry.groups,
+  menus: [
+    {
+      ...homeMenu,
+      navTree: { label, Source: () => null },
+    },
+    {
+      ...homeMenu,
+      id: 'other',
+      primary: false,
+      path: '/other',
+    },
+  ],
+});
+
 const scopedEndpoint = defineEndpoint<Params, Raw>({
   ...endpoint,
   id: 'fixture.chunks.scoped',
@@ -162,6 +179,7 @@ function mountChunks(options: HarnessOptions = {}) {
   const spec = options.spec ?? endpoint;
   const calls: PendingCall[] = [];
   const commits: ProtectedChunks<Decoded, Raw>[] = [];
+  const refusalsAtCommit: number[] = [];
   const hierarchyEvents: HierarchyRefresh[] = [];
   let renderCount = 0;
   let session: Session = testSession(['platform:view'], { user: { id: 'u1', name: 'u1', title: { ko: 'u1', en: 'u1' } } });
@@ -209,6 +227,7 @@ function mountChunks(options: HarnessOptions = {}) {
       latest = state;
       platform = host;
       commits.push(state);
+      refusalsAtCommit.push(hierarchyEvents.filter(e => e.reason === 'screen-refusal').length);
     });
     return <div data-testid="status">{state.status}</div>;
   }
@@ -238,6 +257,7 @@ function mountChunks(options: HarnessOptions = {}) {
   return {
     calls,
     commits,
+    refusalsAtCommit,
     hierarchyEvents,
     renderCount: () => renderCount,
     resetRenderCount: () => { renderCount = 0; },
@@ -1519,5 +1539,224 @@ describe('useProtectedChunks', () => {
     ];
     expect(() => mountChunks({ chunks: duplicate })).toThrow(/fixture\.chunks.*c0|c0.*fixture\.chunks/);
     consoleError.mockRestore();
+  });
+
+  it('finding H: changing first after an unpublished 404 still invalidates the sidebar before the first failed commit', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 3), selectedRegistry: navTreeRegistry });
+    await act(async () => {
+      h.calls[0]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    // Change `first` before the scheduled publication frame flushes
+    act(() => {
+      h.update({ first: ['2026-09-25T10:00:00', '2026-09-25T11:00:00'] });
+    });
+    await h.flushFrame();
+
+    const firstFailedIndex = h.commits.findIndex(
+      commit => commit.status === 'open' && commit.parts.get('c0')?.status === 'failed',
+    );
+    expect(firstFailedIndex).toBeGreaterThanOrEqual(0);
+    expect(h.refusalsAtCommit[firstFailedIndex]).toBe(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+  });
+
+  it('finding H (list & reveal): changing the chunk list or revealing after an unpublished 404 still invalidates the sidebar before the first failed commit', async () => {
+    // 1. Chunk list change before frame flush
+    const h1 = mountChunks({ chunks: fiveChunks.slice(0, 2), selectedRegistry: navTreeRegistry });
+    await act(async () => {
+      h1.calls[0]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    act(() => {
+      h1.update({ chunks: fiveChunks.slice(0, 3) });
+    });
+    await h1.flushFrame();
+    const firstFailed1 = h1.commits.findIndex(
+      commit => commit.status === 'open' && commit.parts.get('c0')?.status === 'failed',
+    );
+    expect(firstFailed1).toBeGreaterThanOrEqual(0);
+    expect(h1.refusalsAtCommit[firstFailed1]).toBe(1);
+    h1.unmount();
+
+    // 2. Activity hide + reveal before frame flush
+    const h2 = mountChunks({ chunks: fiveChunks.slice(0, 2), selectedRegistry: navTreeRegistry, activityMode: 'visible' });
+    await act(async () => {
+      h2.calls[0]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    act(() => { h2.update({ activityMode: 'hidden' }); });
+    act(() => { h2.update({ activityMode: 'visible' }); });
+    await h2.flushFrame();
+    const firstFailed2 = h2.commits.findIndex(
+      commit => commit.status === 'open' && commit.parts.get('c0')?.status === 'failed',
+    );
+    expect(firstFailed2).toBeGreaterThanOrEqual(0);
+    expect(h2.refusalsAtCommit[firstFailed2]).toBe(1);
+  });
+
+  it('finding J: a decoder throwing not_found or http_404 fails the part without emitting a sidebar refusal', async () => {
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 3),
+      selectedRegistry: navTreeRegistry,
+      decode: (data, params) => {
+        if (data.rows[0] === 'throw-not-found') throw 'not_found';
+        if (data.rows[0] === 'throw-404') throw 'http_404';
+        return { items: data.rows, version: params.version };
+      },
+    });
+    await act(async () => {
+      h.calls[0]!.resolve(ok(['throw-not-found']));
+      h.calls[1]!.resolve(ok(['throw-404']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    const st = h.state();
+    expect(st.status).toBe('open');
+    if (st.status === 'open') {
+      expect(st.parts.get('c0')?.status).toBe('failed');
+      expect(st.parts.get('c1')?.status).toBe('failed');
+    }
+
+    // A real server 404 still triggers the sidebar refusal
+    await act(async () => {
+      h.calls[2]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+  });
+
+  it('finding K: a 404 or forbidden read sent on another screen never invalidates a later screen while keeping the failure or denial', async () => {
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 1),
+      selectedRegistry: twoRouteRegistry,
+      url: '/other?v=1&from=2026-09-25T08:00:00&to=2026-09-25T20:00:00',
+    });
+    expect(h.calls).toHaveLength(1);
+    await act(async () => {
+      h.calls[0]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.state().status).toBe('open');
+    if (h.state().status === 'open') {
+      expect((h.state() as Extract<ProtectedChunks<Decoded, Raw>, { status: 'open' }>).parts.get('c0')?.status).toBe('failed');
+    }
+
+    // Navigate to the endpoint's owning screen (`home`, with navTree) while retaining the reader
+    expect(h.platform().route?.menu.id).toBe('other');
+    act(() => {
+      h.platform().navigate(BASE_URL);
+    });
+    await h.flushFrame();
+
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    const st = h.state();
+    expect(st.status).toBe('open');
+    if (st.status === 'open') {
+      expect(st.parts.get('c0')?.status).toBe('failed');
+    }
+  });
+
+  it('finding K (denial): a forbidden read sent on another screen keeps its latched denial without invalidating a later screen', async () => {
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 1),
+      selectedRegistry: twoRouteRegistry,
+      url: '/other?v=1&from=2026-09-25T08:00:00&to=2026-09-25T20:00:00',
+    });
+    await act(async () => {
+      h.calls[0]!.resolve(forbidden);
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
+
+    expect(h.platform().route?.menu.id).toBe('other');
+    act(() => {
+      h.platform().navigate(BASE_URL);
+    });
+    await h.flushFrame();
+
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
+  });
+
+  it('finding L (forward): moving the wall clock forward does not bypass a Retry-After delay', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 2) });
+    await act(async () => {
+      h.calls[0]!.resolve(rateLimited(60));
+      h.calls[1]!.resolve(ok(['b']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.calls).toHaveLength(2);
+
+    vi.setSystemTime(Date.now() + 120_000);
+    act(() => {
+      h.update({ first: ['2026-09-25T10:00:00', '2026-09-25T11:00:00'] });
+    });
+    await h.flushFrame();
+    expect(h.calls).toHaveLength(2);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(h.calls).toHaveLength(3);
+  });
+
+  it('finding L (backward): moving the wall clock backward does not extend a Retry-After delay', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 2) });
+    await act(async () => {
+      h.calls[0]!.resolve(rateLimited(1));
+      h.calls[1]!.resolve(ok(['b']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.calls).toHaveLength(2);
+
+    vi.setSystemTime(Date.now() - 120_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+    expect(h.calls).toHaveLength(3);
+  });
+
+  it('finding M: disconnecting during a 429 wait lets the delay pass offline and sends one probe on reconnect', async () => {
+    const h = mountChunks({ chunks: fiveChunks });
+    expect(h.calls).toHaveLength(3);
+    const [c0, c1, c2] = h.calls;
+
+    await act(async () => {
+      c0!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    act(() => { onlineManager.setOnline(false); });
+    expect(c1!.signal?.aborted).toBe(false);
+    expect(c2!.signal?.aborted).toBe(false);
+
+    // Delay passes while offline -> nothing starts
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+    expect(h.calls).toHaveLength(3);
+
+    // Reconnect -> exactly one probe starts
+    act(() => { onlineManager.setOnline(true); });
+    expect(h.calls).toHaveLength(4);
+
+    // Probe succeeds -> remaining waiting chunk starts (concurrency restored)
+    await act(async () => {
+      h.calls[3]!.resolve(ok(['probed']));
+      c1!.resolve(ok(['c1']));
+      c2!.resolve(ok(['c2']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.calls).toHaveLength(6);
   });
 });
