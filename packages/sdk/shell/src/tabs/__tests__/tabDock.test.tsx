@@ -440,6 +440,27 @@ describe('maximize', () => {
     expect(seen()).toEqual(['', 'p1']);
   });
 
+  const GROUPED = layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p1'), group('p2')));
+  it('stays when Back brings a screen into the enlarged group', async () => {
+    await openLayout(GROUPED);
+    await again();
+    await click(button(''));
+    await select('again');
+    act(() => { note('again').focus(); });
+    expect(seen()).toEqual(['again']);
+    await back();
+    expect([seen(), document.activeElement]).toEqual([['p1'], pane('p1')]);
+  });
+
+  it.each([['b', ['p1'], 'of the enlarged group: stays'], ['c', ['', 'p2'], 'under the enlarged group: ends']])('for a screen picked from the menu, %s → %j, %s', async (menu, front) => {
+    await openLayout(GROUPED);
+    await click(button(''));
+    expect(seen()).toEqual(['']);
+    await search(menu);
+    const [picked] = front.slice(-1);
+    await waitFor(() => { expect([seen(), document.activeElement]).toEqual([front, pane(picked)]); });
+  });
+
   it('is not offered in a narrow window, where the panes are one group', async () => {
     width = 500;
     await openLayout(THREE);

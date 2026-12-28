@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { Arranged, PanePlace, PanePlaces } from '../tabs/menuPick';
 import { MAIN_PANE, paneElementId } from './sideSplit';
+import { untilFocusMoves } from './untilFocusMoves';
 
 /** The dock and what places the cards over it. A tab of one screen, or of two side by side, never asks for it, so the start-up chunk has none of it. */
 export const tabDockModule = createScreenModule(async () => {
@@ -60,30 +61,35 @@ export function usePanes({ mainTab, arranged, onWork, gaveUp }: {
   };
   const inFront = [MAIN_PANE, ...ids].filter(pane => placeOf(pane)?.visible);
 
-  // Go to a pane by its id. One that stands behind another waits here until the dock has brought it to the front.
+  const dockFailed = needsDock && snapshot.status === 'failed';
+
+  // Go to a pane by its id. One that has no place yet, or stands behind another, waits here until the dock has brought it to the front. The wait ends
+  // when the person moves the focus, and when the dock's code fails, as no place comes any more.
   const [wanted, setWanted] = useState<{ tab: string | null; pane: string } | null>(null);
+  const wantedVisible = wanted ? placeOf(wanted.pane)?.visible === true : false;
+  const wantedHere = wanted && wanted.tab === tab && (wanted.pane === MAIN_PANE || ids.includes(wanted.pane)) && (wantedVisible || !dockFailed) ? wanted : null;
+  if (wanted && !wantedHere) setWanted(null);
   const focusPane = useCallback((pane: string) => {
     onWork(pane);
     setWanted({ tab, pane });
   }, [tab, onWork]);
-  const wantedVisible = wanted ? placeOf(wanted.pane)?.visible === true : false;
+  useLayoutEffect(() => (wantedHere ? untilFocusMoves(() => { setWanted(null); }) : undefined), [wantedHere]);
   useLayoutEffect(() => {
-    if (!wanted) return;
-    if (wanted.tab !== tab || (wanted.pane !== MAIN_PANE && !ids.includes(wanted.pane))) { setWanted(null); return; }
-    if (!wantedVisible) return;
-    const card = document.getElementById(paneElementId(wanted.pane));
+    if (!wantedHere || !wantedVisible) return;
+    const card = document.getElementById(paneElementId(wantedHere.pane));
     if (!card || card.hidden) return;
     setWanted(null);
     card.focus({ preventScroll: true });
-  }, [wanted, wantedVisible, tab, ids]);
+    // `ids` is new in each render: under a review the card is still hidden, and the wait goes on.
+  }, [wantedHere, wantedVisible, ids]);
 
   return {
     kind: view?.kind ?? 'one', placeOf, inFront, focusPane,
-    dock: part && dock !== undefined ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, wanted: wanted?.tab === tab ? wanted.pane : null, onPlaces, onCorner } : null,
+    dock: part && dock !== undefined ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, wanted: wantedHere?.pane ?? null, onPlaces, onCorner } : null,
     /** Of the card of a pane that the dock places. */
     cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner,
     loading: view === null && snapshot.status !== 'failed',
     /** This tab needs the dock, and its code did not load. */
-    dockFailed: needsDock && snapshot.status === 'failed',
+    dockFailed,
   };
 }

@@ -343,7 +343,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...halves.splitter} />}
         {mainTab && sides.map(({ id, screen }) => {
           const place = several ? panes.placeOf(id) : undefined;
-          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} drawnTab={drawnTab} openings={openings.of.get(id) ?? 0} following={openings.following.get(id)} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
+          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} drawnTab={drawnTab} openings={openings.of.get(id) ?? 0} following={openings.following.get(id)} hidden={!place?.visible} dockFailed={panes.dockFailed} working={working === id} corner={cornerOf(id)}
             className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onTakeOver={focusSide} onClose={closePane} />;
         })}
         {panes.loading && !review && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}

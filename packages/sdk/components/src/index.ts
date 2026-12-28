@@ -148,6 +148,7 @@ export { type HierarchyNavState } from './hierarchy/hierarchyState';
 export { ObjectLinks, type ObjectLinksProps } from './archetypes/ObjectLinks';
 
 export { browserPreferenceKey } from './preferences/browserPreference';
+export { isRecoveryFocus, programmaticFocus, type ProgrammaticFocusKind } from './dock/programmaticFocus';
 export { followScrollOffset, type FollowEnd, type FollowLimit, type ScrollFollowOptions } from './visibleArea';
 export { useCollapsePreference, type CollapsePreference, type CollapsePreferenceOptions } from './filters/useCollapsePreference';
 

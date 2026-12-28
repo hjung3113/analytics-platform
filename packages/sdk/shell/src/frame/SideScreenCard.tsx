@@ -2,13 +2,14 @@ import { Ban, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, type PaneScreen } from '@ap/kernel/host';
-import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, StateMessage } from '@ap/components';
+import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, programmaticFocus, StateMessage } from '@ap/components';
 import { Button, cn, TransientOverlayScope } from '@ap/ui';
 import { admitPaneScreen } from '../board/boardMenus';
 import { SHELL_MESSAGES } from '../messages';
 import { PageScopeChip } from './AppSidebar';
 import { screenPart } from './screenPart';
 import { MAIN_PANE, paneElementId, SPLIT_CARD } from './sideSplit';
+import { untilFocusMoves } from './untilFocusMoves';
 
 const SCOPE_CHIP = <PageScopeChip />;
 const SideScreenBody = screenPart(() => import('./SideScreenBody'));
@@ -32,8 +33,8 @@ function focusedPane(working: string): string | null {
  * is no opening, nor is a card that takes the place of one of the same menu (`following`): it asks for the focus with `onTakeOver` if that one had it. `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
  * mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
-export function SideScreenCard({ id, screen, tab, drawnTab, openings, following, hidden, working, corner, className, onWork, onTakeOver, onClose }: {
-  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; following: Following | undefined; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
+export function SideScreenCard({ id, screen, tab, drawnTab, openings, following, hidden, dockFailed, working, corner, className, onWork, onTakeOver, onClose }: {
+  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; following: Following | undefined; hidden: boolean; /** No place comes for a hidden card any more. */ dockFailed: boolean; working: boolean; corner: ReactNode; className?: string;
   onWork: (id: string) => void; onTakeOver: (id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
@@ -46,8 +47,8 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, following,
   const [seenIn, setSeenIn] = useState<string | null>(null);
   if (!hidden && seenIn !== tab) setSeenIn(tab);
   const judged = useRef<{ tab: string; menuId: string; openings: number; opens: boolean }>(null);
-  /** Where focus was when a card opened that has no place yet: it goes in once the card is there, unless the person moved it. */
-  const owed = useRef<Element | null>(null);
+  /** A card opened that has no place yet: focus goes in once the card is there, unless the wait has ended before (`untilFocusMoves`). Ends it. */
+  const owed = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const card = root.current;
     const last = judged.current;
@@ -57,17 +58,18 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, following,
     const opens = again ? last.opens : arrives && !following;
     if (arrives && following?.left.some(gone => gone === focusedPane(following.working))) onTakeOver(id);
     judged.current = { tab, menuId: screen.menuId, openings, opens };
-    owed.current = null;
     if (!opens || !card || card.contains(document.activeElement)) return;
-    if (card.hidden) owed.current = document.activeElement;
-    else card.focus({ preventScroll: true });
+    if (!card.hidden) { card.focus({ preventScroll: true }); return; }
+    const stop = untilFocusMoves(() => { owed.current = null; });
+    const end = () => { stop(); owed.current = null; };
+    owed.current = end;
+    return end;
   }, [id, screen.menuId, openings, following, tab, drawnTab, onTakeOver]);
   useLayoutEffect(() => {
-    if (hidden || !owed.current) return;
-    const stayed = owed.current === document.activeElement;
-    owed.current = null;
-    if (stayed) root.current?.focus({ preventScroll: true });
-  }, [hidden]);
+    if (!owed.current || (hidden && !dockFailed)) return;
+    owed.current();
+    if (!hidden) root.current?.focus({ preventScroll: true });
+  });
   const left = useRef<HTMLElement>(null);
   // Before React detaches the card, so focus is still inside it. A card that stays, as in StrictMode, takes it back.
   useLayoutEffect(() => {
@@ -79,11 +81,12 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, following,
       if (!(at instanceof HTMLElement) || !card?.contains(at)) return;
       left.current = at;
       const main = document.getElementById(paneElementId(MAIN_PANE));
-      main?.focus({ preventScroll: true });
+      programmaticFocus(() => { main?.focus({ preventScroll: true }); });
       // The first screen can stand behind another one, or come to the front only with the arrangement of this commit.
       if (document.activeElement !== main) queueMicrotask(() => {
         if (document.activeElement !== document.body && document.activeElement !== null) return;
-        [main, ...document.querySelectorAll<HTMLElement>('[data-side-screen]')].find(pane => pane?.closest('[hidden]') === null)?.focus({ preventScroll: true });
+        const shown = [main, ...document.querySelectorAll<HTMLElement>('[data-side-screen]')].find(pane => pane?.closest('[hidden]') === null);
+        programmaticFocus(() => { shown?.focus({ preventScroll: true }); });
       });
     };
   }, []);
