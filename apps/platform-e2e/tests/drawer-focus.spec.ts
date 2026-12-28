@@ -66,22 +66,20 @@ function runTable(page: Page, table: typeof TABLE) {
       for (let frame = 0; frame < 4; frame += 1) await new Promise(done => { requestAnimationFrame(done); });
       await new Promise(done => { setTimeout(done, 30); });
     };
-    // A tab that opens reads its content: that late change must not count as the row's own.
-    const quiet = async () => {
-      let last = performance.now();
-      const observer = new MutationObserver(() => { last = performance.now(); });
-      observer.observe(dialog, { childList: true, subtree: true });
-      while (performance.now() - last < 300) await settle();
-      observer.disconnect();
-    };
     const shownPanel = () => dialog.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!;
     const select = (index: number) => {
       dialog.querySelectorAll('[role="tab"]')[index]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
     };
+    // A tab reads its content when it opens: the row starts, or goes on, only after that content is drawn.
+    const drawn = async (index: number) => {
+      const tab = dialog.querySelectorAll('[role="tab"]')[index]!;
+      while (tab.getAttribute('aria-selected') !== 'true' || !shownPanel().hasChildNodes() || dialog.querySelector('[aria-busy="true"]')) await settle();
+      await settle();
+    };
     const results: Record<string, [string, string][]> = {};
     for (const [name, steps] of Object.entries(table)) {
       select(1);
-      await quiet();
+      await drawn(1);
       const box = document.createElement('fieldset');
       const own = document.createElement('button');
       const outside = document.createElement('button');
@@ -136,7 +134,7 @@ function runTable(page: Page, table: typeof TABLE) {
       const seen: [string, string][] = focused() === 'control' ? [] : [['start', focused()]];
       for (const [step] of steps) {
         for (const action of step.split('+')) actions[action]!();
-        await (step.includes('switchTab') ? quiet() : settle());
+        await (step.includes('switchTab') ? drawn(0) : settle());
         seen.push([step, focused()]);
       }
       results[name] = seen;
@@ -148,9 +146,13 @@ function runTable(page: Page, table: typeof TABLE) {
 }
 
 test.describe('상세 서랍에서 초점을 가진 컨트롤이 더 이상 초점을 가질 수 없을 때 (#4819, §26)', () => {
-  test('사라짐, 가려짐, 꺼짐마다 초점이 정해진 자리에 있다', async ({ page }) => {
+  // In parts, so one test stays far inside the CI time limit.
+  const rows = Object.entries(TABLE);
+  const PART = 4;
+  for (let start = 0; start < rows.length; start += PART) test(`사라짐, 가려짐, 꺼짐마다 초점이 정해진 자리에 있다 (${start / PART + 1})`, async ({ page }) => {
+    const part = Object.fromEntries(rows.slice(start, start + PART));
     await openEquipmentSecondTab(page);
-    expect(await runTable(page, TABLE)).toEqual(TABLE);
+    expect(await runTable(page, part)).toEqual(part);
   });
 
   test('브라우저 뒤로 가기로 초점을 가진 탭 본문이 숨으면 선택된 탭이 받는다', async ({ page }, testInfo) => {
