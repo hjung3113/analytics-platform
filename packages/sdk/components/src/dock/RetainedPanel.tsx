@@ -53,7 +53,8 @@ function watchHold(element: Element) {
     }
     endHolds(ready);
   });
-  holdObserver.observe(element);
+  // The whole box: one that scrolls in its padding alone has a content area of 0x0, shown or not.
+  holdObserver.observe(element, { box: 'border-box' });
 }
 
 function supportsMoveBefore(target: HTMLElement): target is HTMLElement & { moveBefore(node: Node, before: Node | null): void } {

@@ -193,7 +193,17 @@ test('a board body reveal restores held scroll in its first painted frame', asyn
     Object.defineProperty(Element.prototype, 'moveBefore', { value: undefined, configurable: true });
   });
   const { dock, tab, group, slot } = await board(page);
-  const probe = await contentProbe(dock.locator('[data-pane-index="1"] [data-pane-body]'));
+  const content = dock.locator('[data-pane-index="1"] [data-pane-body]');
+  const probe = await contentProbe(content);
+  // Its content area is 0x0: a person sees and scrolls the padding.
+  const padded = await content.evaluateHandle(body => {
+    const element = document.createElement('div');
+    element.style.cssText = 'position:absolute;right:0;top:0;box-sizing:content-box;width:0;height:0;padding:24px;overflow:auto;scrollbar-width:none';
+    element.innerHTML = '<div style="width:400px;height:400px"></div>';
+    body.append(element);
+    element.scrollTop = 81;
+    return element;
+  });
   try {
     await group(1).getByRole('button', { name: '칸 1 최대화' }).click();
     await expect(group(1).getByRole('button', { name: '원래 크기로' })).toBeVisible();
@@ -211,12 +221,16 @@ test('a board body reveal restores held scroll in its first painted frame', asyn
       });
     }));
     expect(firstFrame).toMatchObject({ connected: true, scroll: [45, 90] });
+    expect(await padded.evaluate(element => element.scrollTop)).toBe(81);
     await evidence(page, testInfo, 'dock-body-revealed');
     await probe.evaluate(({ scroll }) => scroll(31, 72));
+    await padded.evaluate(element => { element.scrollTop = 0; });
     await drop(tab(2), slot(1), 'right');
     expect((await group(2).boundingBox())!.x).toBeGreaterThan((await group(1).boundingBox())!.x);
     expect(await probe.evaluate(({ read }) => read().scroll)).toEqual([31, 72]);
+    expect(await padded.evaluate(element => element.scrollTop)).toBe(0);
   } finally {
+    await padded.dispose();
     await probe.dispose();
   }
 });

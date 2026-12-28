@@ -171,6 +171,28 @@ it.each(['observer delivery', 'move before delivery'] as const)('keeps a new scr
   }
 });
 
+it('ends a hold on the reveal of a box that scrolls in its padding alone', async () => {
+  const move = simulateMoveBefore();
+  const observe = vi.spyOn(ResizeObserver.prototype, 'observe');
+  try {
+    const view = mount();
+    const box = await screen.findByTestId('a');
+    box.setAttribute('data-test-scroll', '');
+    box.scrollTop = 81;
+    view.draw({ maximizedPanelId: 'b' });
+    box.scrollTop = 0;
+    box.closest<HTMLElement>('[data-dock-group][hidden]')!.hidden = false;
+    // The content area is 0x0 before and after, so the browser reports the reveal for the border box only.
+    if (observe.mock.calls.some(([target, options]) => target === box && options?.box === 'border-box')) reportBoxLayout();
+    expect(box.scrollTop).toBe(81);
+    box.scrollTop = 0;
+    view.draw({ tree: swapped });
+    expect(box.scrollTop).toBe(0);
+  } finally {
+    move.restore();
+  }
+});
+
 it('leaves an external reveal to the observer during an unrelated dock commit', () => {
   function Draw({ moved, revision }: { moved: boolean; revision: number }) {
     const parking = useRef<HTMLDivElement>(null);
