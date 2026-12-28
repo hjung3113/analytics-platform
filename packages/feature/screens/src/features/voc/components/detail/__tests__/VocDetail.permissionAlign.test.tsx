@@ -188,8 +188,8 @@ describe('loaded values follow the current permission', () => {
       let convCalls = 0;
       const pendingOldDetail = deferred<Response>();
       const pendingOldConv = deferred<Response>();
-      const pendingFreshDetail = deferred<Response>();
-      const pendingFreshConv = deferred<Response>();
+      const pendingFreshDetail = deferred<VocDetailEnvelope>();
+      const pendingFreshConv = deferred<{ items: ConversationEntry[]; page: { has_more: boolean } }>();
 
       installFetch((url) => {
         if (url === '/me') return json(SESSION);
@@ -205,14 +205,14 @@ describe('loaded values follow the current permission', () => {
           detailCalls += 1;
           if (detailCalls === 1) return json(fullDetail);
           if (detailCalls === 2) return pendingOldDetail.promise;
-          return pendingFreshDetail.promise;
+          return pendingFreshDetail.promise.then((body) => json(body));
         }
         if (url.startsWith(`/vocs/${VOC_ID}/conversation`)) {
           if (url.includes('kind=internal_comment')) return json(internalPage);
           convCalls += 1;
           if (convCalls === 1) return json(fullPage);
           if (convCalls === 2) return pendingOldConv.promise;
-          return pendingFreshConv.promise;
+          return pendingFreshConv.promise.then((body) => json(body));
         }
         return json({ items: [] });
       });
@@ -255,30 +255,10 @@ describe('loaded values follow the current permission', () => {
 
       await waitFor(() => {
         expect(screen.queryByRole('tab', { name: '내부' })).not.toBeInTheDocument();
-        expect(screen.queryByText('상세 신고자 답글')).not.toBeInTheDocument();
-        expect(screen.queryByText('페이지 신고자 답글')).not.toBeInTheDocument();
-      });
-
-      expect(screen.getByText('공개 안내 문구')).toBeInTheDocument();
-
-      const cachedDetail = client.getQueryData<VocDetailEnvelope>(vocDetailQueryKey(VOC_ID));
-      expect(cachedDetail?.conversation_timeline.map((e) => e.id)).toEqual([uid(1)]);
-      expect(cachedDetail?.conversation_timeline[0]?.skip_reason).toBeNull();
-      expect(cachedDetail?.review_postponed_at).toBeUndefined();
-      expect(cachedDetail?.follow_up?.can_record).toBe(false);
-      expect(cachedDetail?.follow_up?.can_withdraw).toBe(false);
-
-      const cachedPublicPages = client.getQueryData<{ pages: { items: ConversationEntry[] }[] }>(
-        vocConversationQueryKey(VOC_ID, undefined),
-      );
-      expect(cachedPublicPages?.pages[0]?.items.map((e) => e.id)).toEqual([uid(1)]);
-      expect(cachedPublicPages?.pages[0]?.items[0]?.skip_reason).toBeNull();
-      expect(client.getQueryData(vocConversationQueryKey(VOC_ID, 'internal_comment'))).toBeUndefined();
-
-      await waitFor(() => {
         expect(detailCalls).toBe(3);
         expect(convCalls).toBe(3);
       });
+      expect(client.getQueryData(vocConversationQueryKey(VOC_ID, 'internal_comment'))).toBeUndefined();
 
       await act(async () => {
         pendingOldDetail.resolve(json(fullDetail));
@@ -286,26 +266,36 @@ describe('loaded values follow the current permission', () => {
         await Promise.resolve();
       });
 
-      expect(screen.queryByText('상세 신고자 답글')).not.toBeInTheDocument();
-      expect(screen.queryByText('페이지 신고자 답글')).not.toBeInTheDocument();
-      expect(
-        client.getQueryData<VocDetailEnvelope>(vocDetailQueryKey(VOC_ID))?.conversation_timeline.map((e) => e.id),
-      ).toEqual([uid(1)]);
-      expect(
-        client
-          .getQueryData<{ pages: { items: ConversationEntry[] }[] }>(vocConversationQueryKey(VOC_ID, undefined))
-          ?.pages[0]?.items.map((e) => e.id),
-      ).toEqual([uid(1)]);
+      const reducedPublic = { ...publicEntry, skip_reason: null };
+      const reducedDetail = {
+        ...makeDetail(OTHER_ACTOR_ID, [reducedPublic]),
+        review_postponed_at: null,
+        follow_up: { decision: null, can_record: false, can_withdraw: false },
+      };
+      const reducedPage = { items: [reducedPublic], page: { has_more: false } };
 
       await act(async () => {
-        pendingFreshDetail.resolve(json({ code: 'internal_error', message: 'boom' }, 500));
-        pendingFreshConv.resolve(json({ code: 'internal_error', message: 'boom' }, 500));
+        pendingFreshDetail.resolve(reducedDetail);
+        pendingFreshConv.resolve(reducedPage);
         await Promise.resolve();
       });
 
+      await waitFor(() => {
+        expect(screen.queryByText('상세 신고자 답글')).not.toBeInTheDocument();
+        expect(screen.queryByText('페이지 신고자 답글')).not.toBeInTheDocument();
+      });
       expect(screen.getByText('공개 안내 문구')).toBeInTheDocument();
-      expect(screen.queryByText('상세 신고자 답글')).not.toBeInTheDocument();
-      expect(screen.queryByText('페이지 신고자 답글')).not.toBeInTheDocument();
+      const cachedDetail = client.getQueryData<VocDetailEnvelope>(vocDetailQueryKey(VOC_ID));
+      expect(cachedDetail?.conversation_timeline.map((e) => e.id)).toEqual([uid(1)]);
+      expect(cachedDetail?.conversation_timeline[0]?.skip_reason).toBeNull();
+      expect(cachedDetail?.review_postponed_at).toBeNull();
+      expect(cachedDetail?.follow_up?.can_record).toBe(false);
+      expect(cachedDetail?.follow_up?.can_withdraw).toBe(false);
+      const cachedPublicPages = client.getQueryData<{ pages: { items: ConversationEntry[] }[] }>(
+        vocConversationQueryKey(VOC_ID, undefined),
+      );
+      expect(cachedPublicPages?.pages[0]?.items.map((e) => e.id)).toEqual([uid(1)]);
+      expect(cachedPublicPages?.pages[0]?.items[0]?.skip_reason).toBeNull();
     },
   );
 
@@ -369,6 +359,19 @@ describe('loaded values follow the current permission', () => {
         queryKey: permissionCheckQueryKey({ capability: 'voc.triage', managedSystemId: MS_ID }),
         exact: true,
       });
+    });
+
+    await waitFor(() => {
+      expect(detailCalls).toBe(2);
+      expect(convCalls).toBe(2);
+    });
+    expect(screen.getByTestId('editor-reporter-reply')).toHaveValue('작성 중인 답글 초안');
+    expect(document.activeElement).toBe(screen.getByTestId('editor-reporter-reply'));
+
+    await act(async () => {
+      pendingFreshDetail.resolve(json(makeDetail(ME_ID, [ownReply, publicEntry])));
+      pendingFreshConv.resolve(json({ items: [ownReply, publicEntry], page: { has_more: false } }));
+      await Promise.resolve();
     });
 
     await waitFor(() => {
@@ -437,13 +440,11 @@ describe('loaded values follow the current permission', () => {
 
   it('loaded values follow the current permission', () => {
     const publicEntry = makeEntry(uid(1), 'public_update', OTHER_ACTOR_ID, '공개 안내 문구', '2026-07-22T01:00:00.000Z');
-    const inlineReply = makeEntry(uid(2), 'reporter_reply', OTHER_ACTOR_ID, '상세 신고자 답글', '2026-07-22T01:05:00.000Z');
-    const pageReply = makeEntry(uid(3), 'reporter_reply', OTHER_ACTOR_ID, '페이지 신고자 답글', '2026-07-22T00:30:00.000Z');
-    const detail = makeDetail(OTHER_ACTOR_ID, [inlineReply, publicEntry]);
+    const detail = makeDetail(OTHER_ACTOR_ID, [publicEntry]);
 
     const client = createFeatureQueryClient();
     client.setQueryData(vocConversationQueryKey(VOC_ID, undefined), {
-      pages: [{ items: [publicEntry, pageReply], page: { has_more: false } }],
+      pages: [{ items: [publicEntry], page: { has_more: false } }],
       pageParams: [''],
     });
 
@@ -453,7 +454,6 @@ describe('loaded values follow the current permission', () => {
           <ConversationTimeline
             voc={detail}
             canTriage={false}
-            triageDenied={true}
             meActor={SESSION.actor}
           />
         </HostSeamProvider>
@@ -461,31 +461,30 @@ describe('loaded values follow the current permission', () => {
     );
 
     expect(screen.getByText('공개 안내 문구')).toBeInTheDocument();
-    expect(screen.queryByText('상세 신고자 답글')).not.toBeInTheDocument();
-    expect(screen.queryByText('페이지 신고자 답글')).not.toBeInTheDocument();
   });
 
   it('loaded values follow the current permission', () => {
     const item = makeEntry(uid(1), 'public_update', OTHER_ACTOR_ID, '공개 안내 문구', '2026-07-22T01:00:00.000Z');
     const reply = makeEntry(uid(2), 'reporter_reply', OTHER_ACTOR_ID, '확인한 답글 문구', '2026-07-22T01:05:00.000Z');
-    const voc = makeDetail(OTHER_ACTOR_ID, [reply, item]);
+    const fullVoc = makeDetail(OTHER_ACTOR_ID, [reply, item]);
+    const reducedVoc = makeDetail(OTHER_ACTOR_ID, [item]);
     const client = createFeatureQueryClient();
-    const view = (allowed: boolean) => (
+    const view = (voc: VocDetailEnvelope, allowed: boolean) => (
       <QueryClientProvider client={client}>
         <HostSeamProvider value={HOST}>
-          <ConversationTimeline voc={voc} canTriage={allowed} triageDenied={!allowed} meActor={SESSION.actor} />
+          <ConversationTimeline voc={voc} canTriage={allowed} meActor={SESSION.actor} />
         </HostSeamProvider>
       </QueryClientProvider>
     );
     installFetch(() => json({ items: [], page: { has_more: false } }));
-    const { rerender } = render(view(true));
+    const { rerender } = render(view(fullVoc, true));
     const replyEntry = screen.getByText('확인한 답글 문구').closest<HTMLElement>('[tabindex="-1"]');
     const publicEntry = screen.getByText('공개 안내 문구').closest<HTMLElement>('[tabindex="-1"]');
     expect(replyEntry).not.toBeNull();
     expect(publicEntry).not.toBeNull();
     replyEntry?.focus();
     expect(replyEntry).toHaveFocus();
-    rerender(view(false));
+    rerender(view(reducedVoc, false));
     expect(publicEntry).toHaveFocus();
   });
 
@@ -505,12 +504,8 @@ describe('loaded values follow the current permission', () => {
     client.setQueryData(check, { state: 'approved', decision: { allow: true } });
     client.setQueryData(check, { state: 'request_access', decision: { allow: false } });
 
-    expect(client.getQueryData(detailKey)).toMatchObject({ conversation_page: { has_more: false } });
-    expect(client.getQueryData<VocDetailEnvelope>(detailKey)?.conversation_page.cursor).toBeUndefined();
-    expect(client.getQueryData(conversationKey)).toEqual({
-      pages: [{ items: [item], page: { has_more: false } }],
-      pageParams: [''],
-    });
+    expect(client.getQueryData(detailKey)).toBeUndefined();
+    expect(client.getQueryData(conversationKey)).toBeUndefined();
     client.clear();
   });
 
@@ -590,12 +585,19 @@ describe('loaded values follow the current permission', () => {
 
     allowed = false;
     act(() => { client.setQueryData(key, { state: 'request_access', decision: { allow: false } }); });
-    expect(client.getQueryData(candidatesKey)).toBeUndefined();
-    await waitFor(() => {
-      expect(screen.queryByTestId('public-update-review-button')).not.toBeInTheDocument();
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await act(async () => {
+      pending.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+      await Promise.resolve();
     });
-    await waitFor(() => expect(document.activeElement).toHaveAttribute('data-anchor', 'conversation'));
+    await waitFor(() => {
+      expect(client.getQueryData(candidatesKey)).toBeUndefined();
+      expect(screen.queryByTestId('public-update-review-button')).not.toBeInTheDocument();
+    });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(document.activeElement).toHaveAttribute('data-anchor', 'conversation');
+    });
   });
 
 });

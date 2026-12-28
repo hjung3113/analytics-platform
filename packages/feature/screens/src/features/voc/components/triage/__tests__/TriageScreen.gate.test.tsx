@@ -641,8 +641,10 @@ describe('the queue is read again', () => {
     await act(async () => {
       client.setQueryData(SCOPE_KEY, { scope: { kind: 'scoped', managed_system_ids: [OTHER_SYSTEM] } });
     });
-    expect(screen.queryByText(LATER_ROW.title)).not.toBeInTheDocument();
-    expect(later?.state.data).toBeUndefined();
+    await waitFor(() => {
+      expect(screen.queryByText(LATER_ROW.title)).not.toBeInTheDocument();
+    });
+    expect(later && client.getQueryCache().get(later.queryHash)).toBeUndefined();
   });
 
   it('validates retained pages against their context', async () => {

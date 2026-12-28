@@ -34,7 +34,6 @@ import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { Button, PermissionBlockedPanel } from '@ap/ui';
 import { isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
-import { subscribePermissionLoss } from '../../../../lib/query/permission-answers';
 import { Plus } from 'lucide-react';
 import type * as React from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -87,10 +86,7 @@ export function TriageScreen(): React.ReactElement {
   const panelDrafts = useTriagePanelDrafts();
   const { dropAll: dropAllDrafts, dropVoc: dropVocDraft } = panelDrafts;
   const ownWrites = useTriageOwnWrites();
-  const { dropAll: dropAllOwnWrites, dropVoc: dropVocOwnWrite, dropSystems } = ownWrites;
-  useEffect(() => subscribePermissionLoss(queryClient, (capability, matches) => {
-    if (capability === 'voc.read' || capability === 'voc.triage') dropSystems(matches);
-  }), [queryClient, dropSystems]);
+  const { dropAll: dropAllOwnWrites, dropVoc: dropVocOwnWrite } = ownWrites;
   useEffect(() => {
     return queryClient.getQueryCache().subscribe((event) => {
       if (event.type !== 'updated') return;

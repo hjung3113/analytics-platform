@@ -9,7 +9,7 @@ export function useTriagePages(params: UseVocListParams) {
   const first = useVocList(params);
   const { managedSystemId, tab, filters } = params;
   const client = useQueryClient();
-  const refusalEpoch = useVocListRefusalEpoch(client, 'triage', managedSystemId);
+  const refusalEpoch = useVocListRefusalEpoch(client, 'triage');
   const scope = hashKey([managedSystemId, tab, filters]);
   const instance = useId();
   const [paging, setPaging] = useState<{ scope: string; requested: boolean; chain: number; refusalEpoch: number }>({

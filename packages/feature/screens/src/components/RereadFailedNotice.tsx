@@ -52,6 +52,13 @@ export function ReadAgainButton({
 }
 
 /**
+ * How a loaded value is shown when a re-read cannot reach the server:
+ * - `'banner'`: keep the value visible with the failure notice above it.
+ * - `'cover'`: cover the value with the notice, kept mounted with any typed text, until the server answers.
+ */
+export const REREAD_FAILED_PRESENTATION: 'banner' | 'cover' = 'banner';
+
+/**
  * Stands above a detail that stays on screen after a failed re-read. It is announced and never takes focus (#4757). When it leaves with
  * the focus on its button, the detail gets the focus: `detailRef` is the detail's own container, with `tabIndex={-1}`.
  * It sticks to the top of the scroll area for as long as its parent box is in view, so draw it as a child of the box that holds
@@ -71,14 +78,17 @@ export function RereadFailedNotice({
   surface?: 'card' | 'canvas';
   framed?: boolean;
 }): React.ReactElement {
+  const surfaceBg = surface === 'canvas' ? 'bg-surface-canvas' : 'bg-surface-card';
   return (
     <div
       role="alert"
       data-voc-reread-notice={framed ? undefined : ''}
       className={
-        framed
-          ? undefined
-          : `sticky top-[var(--page-sticky-offset,0px)] z-20 -mx-1 mb-2 shrink-0 px-1 py-2 ${surface === 'canvas' ? 'bg-surface-canvas' : 'bg-surface-card'}`
+        REREAD_FAILED_PRESENTATION === 'cover'
+          ? `absolute inset-0 z-30 flex items-start justify-center p-4 ${surfaceBg}`
+          : framed
+            ? undefined
+            : `sticky top-[var(--page-sticky-offset,0px)] z-20 -mx-1 mb-2 shrink-0 px-1 py-2 ${surfaceBg}`
       }
     >
       <Callout

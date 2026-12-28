@@ -1,5 +1,6 @@
 import { apiPath } from '../../../lib/api/path';
 import { apiRequest } from '../../../lib/api/client';
+import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
 import {
   type EvidenceHighlightDto,
   listEvidenceHighlightsResponseSchema,
@@ -22,6 +23,7 @@ export function useEvidenceHighlights(
     },
     enabled: Boolean(findingId),
     staleTime: 30_000,
-    retry: 1,
+    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
+    behavior: withdrawOnRefusal<EvidenceHighlightDto[]>(),
   });
 }

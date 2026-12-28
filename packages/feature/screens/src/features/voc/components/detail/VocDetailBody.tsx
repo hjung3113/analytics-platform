@@ -78,7 +78,6 @@ export function VocDetailBody({
     ownerTeamName,
     analyticsAreasById,
     canTriage,
-    triageDenied,
     noFollowUpScope,
     linkedTask,
     requestTaskIsPending,
@@ -241,7 +240,6 @@ export function VocDetailBody({
         <ConversationTimeline
           voc={voc}
           canTriage={canTriage}
-          triageDenied={triageDenied}
           actorNamesById={actorNamesById}
           actorsById={actorsById}
           actorDirectoryState={actorDirectoryState}

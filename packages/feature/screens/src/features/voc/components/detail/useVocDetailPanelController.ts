@@ -7,7 +7,6 @@ import { getTask } from '../../../../lib/api/tasks';
 import type { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
-import { isPermissionCheckDenied } from '../../../../lib/cross-system/permissionCheckDenied';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirectoryState';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
@@ -62,7 +61,6 @@ export function useVocDetailPanelController({
     managedSystemId: permissionManagedSystemId,
   });
   const canTriage = capCheck.data?.state === 'approved';
-  const triageDenied = isPermissionCheckDenied(capCheck);
   const { key: requestTaskIdempotencyKey, markConsumed: markRequestTaskConsumed } =
     useIdempotencyKey();
   // Scroll container ref for section nav anchor tracking
@@ -121,9 +119,8 @@ export function useVocDetailPanelController({
 
   // FE display hint only (FO ADR-0024 §C): gate button to Admin or Developer.
   const canCreateFinding = me?.actor.role_level === 'admin' || me?.actor.role_level === 'developer';
-  const reviewCandidates = usePublicUpdateReviewCandidates(voc.id, canCreateFinding && !triageDenied);
-  if (reviewOpen && triageDenied) setReviewOpen(false);
-  const pendingReviewCount = triageDenied ? 0 : reviewCandidates.data?.items.length ?? 0;
+  const reviewCandidates = usePublicUpdateReviewCandidates(voc.id, canCreateFinding);
+  const pendingReviewCount = reviewCandidates.data?.items.length ?? 0;
   const canRequestTask = canCreateFinding;
   const showsSimilarVocSection = hasSimilarVocSection(voc.similar, voc.similar_count);
   const isReporterArm = voc.similar === undefined || voc.similar_count === undefined;
@@ -193,7 +190,7 @@ export function useVocDetailPanelController({
     setCreateFindingOpen,
     requestTaskOpen,
     setRequestTaskOpen,
-    reviewOpen: reviewOpen && !triageDenied,
+    reviewOpen,
     setReviewOpen,
     scrollRef,
     actorNamesById,
@@ -202,7 +199,6 @@ export function useVocDetailPanelController({
     ownerTeamName: voc.owner_team_id != null ? identity.teamName(voc.owner_team_id) : null,
     analyticsAreasById,
     canTriage,
-    triageDenied,
     noFollowUpScope: `${vocId}:${voc.primary_managed_system_id}:${permissionManagedSystemId}:${canTriage}:${voc.follow_up?.can_record}:${voc.follow_up?.can_withdraw}`,
     linkedTask,
     requestTaskIsPending: requestTaskMutation.isPending,

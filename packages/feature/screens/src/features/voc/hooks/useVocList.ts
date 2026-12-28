@@ -2,6 +2,7 @@ import { apiClient } from '../../../lib/api/client';
 import type { VocListItem } from '@ap/feature-shared';
 import { type Query, type UseQueryResult, hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
+import { permissionSignalEpoch } from '../../../lib/query/permission-answers';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { isVocListAnswerAfterRemoval, useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
 import { isVocListAnswerAfterRefusal, readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
@@ -105,13 +106,16 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
   const contextKey = view === 'triage' ? hashKey(queryKey.slice(0, -1)) : '';
   const client = useQueryClient();
   const family = view === 'triage' || view === 'inbox' ? view : null;
-  useVocListRefusalEpoch(client, family, managedSystemId);
+  useVocListRefusalEpoch(client, family);
   useVocListRemovalRevision(client, view);
-  // The query and not its data, so that a refusal that drops the answer drops it here too.
-  const retainedPage = useRef<{ contextKey: string; query: Query<VocListPage> } | null>(null);
+  const signalEpoch = permissionSignalEpoch(client);
+  // The query and not its data, so that a refusal or cache eviction drops it here too.
+  const retainedPage = useRef<{ contextKey: string; query: Query<VocListPage>; signalEpoch: number } | null>(null);
   if (
     retainedPage.current &&
     (retainedPage.current.contextKey !== contextKey ||
+      retainedPage.current.signalEpoch !== signalEpoch ||
+      client.getQueryCache().get(retainedPage.current.query.queryHash) !== retainedPage.current.query ||
       !isVocListAnswerAfterRemoval(client, view, retainedPage.current.query) ||
       !isVocListAnswerAfterRefusal(client, family, retainedPage.current.query))
   ) {
@@ -139,6 +143,8 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
     // Triage keeps rows only for a pin-only change; tabs/scopes still load empty.
     placeholderData: (previousData, previousQuery) =>
       previousQuery &&
+      (client.getQueryCache().get(previousQuery.queryHash) === previousQuery ||
+        signalEpoch === 0) &&
       isVocListAnswerAfterRemoval(client, view, previousQuery) &&
       isVocListAnswerAfterRefusal(client, family, previousQuery) &&
       (view !== 'triage' || hashKey(previousQuery.queryKey.slice(0, -1)) === contextKey)
@@ -152,7 +158,7 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
   // from this full non-pin context; the failed query still cannot settle exclusions.
   if (view === 'triage' && query.isSuccess && !query.isPlaceholderData) {
     const answered = client.getQueryCache().get<VocListPage>(hashKey(queryKey));
-    if (answered) retainedPage.current = { contextKey, query: answered };
+    if (answered) retainedPage.current = { contextKey, query: answered, signalEpoch };
   }
   const data = retainedPage.current?.query.state.data;
   if (view === 'triage' && query.isError && !query.data && data) {

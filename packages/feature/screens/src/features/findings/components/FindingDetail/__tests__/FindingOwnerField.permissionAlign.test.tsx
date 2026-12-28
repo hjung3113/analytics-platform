@@ -80,6 +80,7 @@ describe('loaded values follow the current permission', () => {
     let checkState: 'approved' | 'denied' = 'approved';
     let candidateCalls = 0;
     const pendingOldCandidates = deferred<Response>();
+    const pendingFreshCandidates = deferred<Response>();
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -99,7 +100,8 @@ describe('loaded values follow the current permission', () => {
       if (url === `/findings/${FINDING_ID}/owner-candidates`) {
         candidateCalls += 1;
         if (candidateCalls === 1) return json({ actors: [{ id: CANDIDATE_ID, display_name: '후보 담당자' }] });
-        return pendingOldCandidates.promise;
+        if (candidateCalls === 2) return pendingOldCandidates.promise;
+        return pendingFreshCandidates.promise;
       }
       return json({ items: [] });
     });
@@ -137,15 +139,20 @@ describe('loaded values follow the current permission', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(client.getQueryData(candidatesKey)).toBeUndefined();
-    });
+    await waitFor(() => expect(candidateCalls).toBe(3));
 
     await act(async () => {
       pendingOldCandidates.resolve(json({ actors: [{ id: CANDIDATE_ID, display_name: '후보 담당자' }] }));
       await Promise.resolve();
     });
-    expect(client.getQueryData(candidatesKey)).toBeUndefined();
+
+    await act(async () => {
+      pendingFreshCandidates.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(client.getQueryData(candidatesKey)).toBeUndefined();
+    });
   });
   it('loaded values follow the current permission (1)', async () => {
     const candidate = { actors: [{ id: CANDIDATE_ID, display_name: '후보 담당자' }] };

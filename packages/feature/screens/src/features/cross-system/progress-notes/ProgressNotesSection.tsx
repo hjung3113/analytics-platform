@@ -11,11 +11,13 @@
 // permission; the timeline itself is a read surface (backend remains
 // authoritative — a denied read renders a permission-blocked panel).
 
+import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
 import { ApiError } from '../../../lib/api/types';
+import { rereadFailure } from '../../voc/components/detail/RereadFailedNotice';
 import { personFallbackLabel } from '@ap/ui';
 import type { FindingStatus, TaskStatus } from '@ap/feature-shared';
 import { Button, EmptyState, PermissionBlockedPanel } from '@ap/ui';
-import type * as React from 'react';
+import * as React from 'react';
 import { ProgressNoteEntry, type RenderStatusBadge } from './ProgressNoteEntry';
 import { ProgressNotesComposer } from './ProgressNotesComposer';
 import { useProgressNotesList } from './useProgressNotes';
@@ -63,13 +65,20 @@ export type ProgressNotesSectionProps = FindingNotesProps | TaskNotesProps;
 export function ProgressNotesSection(props: ProgressNotesSectionProps): React.ReactElement {
   const { resource, canCompose, actorNamesById, actorsPending } = props;
   const copy = COPY[resource.kind];
+  const sectionRef = React.useRef<HTMLDivElement>(null);
+  const resourceKey = `${resource.kind}:${resource.id}`;
+  const [offeredFor, setOfferedFor] = React.useState<string | null>(canCompose ? resourceKey : null);
+  if (canCompose && offeredFor !== resourceKey) {
+    setOfferedFor(resourceKey);
+  }
+  const showComposer = canCompose || offeredFor === resourceKey;
   const query = useProgressNotesList(resource);
 
   if (query.isPending) {
     return <div className="py-2 text-sm text-text-muted">{copy.loading}</div>;
   }
 
-  if (query.isError) {
+  if (query.isError && query.data === undefined) {
     // Backend gates Task comment reads behind finding.manage + elevated role,
     // so a plain User legitimately gets 403 here (#377 checklist: FE maps the
     // error, it does not hide the section).
@@ -82,6 +91,7 @@ export function ProgressNotesSection(props: ProgressNotesSectionProps): React.Re
   // Server pages are newest-first (created_at DESC); render chronologically so
   // fetching an older page prepends it above, under the control at the top.
   const entries = (query.data?.pages ?? []).flatMap((page) => page.items).reverse();
+  const reread = rereadFailure(query);
 
   // NOT a type-narrowing cast (astra medium review, PR #450): TS does not
   // narrow renderStatusBadge's type from resource.kind here. Safety instead
@@ -92,7 +102,8 @@ export function ProgressNotesSection(props: ProgressNotesSectionProps): React.Re
   const statusBadge = props.renderStatusBadge as RenderStatusBadge;
 
   return (
-    <div className="flex flex-col" data-testid="progress-notes-section">
+    <div ref={sectionRef} tabIndex={-1} className="relative flex flex-col" data-testid="progress-notes-section">
+      {reread ? <RereadFailedNotice failure={reread} detailRef={sectionRef} /> : null}
       {query.hasNextPage && (
         <div className="flex justify-center py-2">
           <Button
@@ -123,7 +134,7 @@ export function ProgressNotesSection(props: ProgressNotesSectionProps): React.Re
         ))
       )}
 
-      {canCompose && <ProgressNotesComposer resource={resource} />}
+      {showComposer && <ProgressNotesComposer resource={resource} />}
     </div>
   );
 }

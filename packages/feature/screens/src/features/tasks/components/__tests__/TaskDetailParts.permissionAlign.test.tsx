@@ -1,6 +1,6 @@
 import type { TaskDetailDto } from '@ap/feature-shared';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, configure, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,22 @@ vi.mock('@ap/ui', async (importActual) => {
     ...actual,
     RichContentRenderer: ({ doc }: { doc?: { content?: { content?: { text?: string }[] }[] } }) =>
       React.createElement('div', null, doc?.content?.[0]?.content?.[0]?.text ?? ''),
-    RichEditor: () => React.createElement('textarea', { 'data-testid': 'progress-note-editor' }),
+    RichEditor: ({
+      value,
+      onChange,
+    }: {
+      value?: { content?: { content?: { text?: string }[] }[] } | null;
+      onChange?: (doc: { type: 'doc'; content: { type: 'paragraph'; content: { type: 'text'; text: string }[] }[] }) => void;
+    }) =>
+      React.createElement('textarea', {
+        'data-testid': 'progress-note-editor',
+        value: value?.content?.[0]?.content?.[0]?.text ?? '',
+        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
+          onChange?.({
+            type: 'doc',
+            content: [{ type: 'paragraph', content: [{ type: 'text', text: event.target.value }] }],
+          }),
+      }),
   };
 });
 
@@ -171,18 +186,13 @@ describe('loaded values follow the current permission', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(screen.queryByText('진행 메모 본문')).not.toBeInTheDocument();
-    });
-    expect(client.getQueryData(progressNotesQueryKey({ kind: 'task', id: TASK_ID }))).toBeUndefined();
     await waitFor(() => expect(notesCalls).toBe(3));
+    expect(screen.getByText('진행 메모 본문')).toBeInTheDocument();
 
     await act(async () => {
       pendingOldNotes.resolve(json(NOTES_PAGE));
       await Promise.resolve();
     });
-    expect(screen.queryByText('진행 메모 본문')).not.toBeInTheDocument();
-    expect(client.getQueryData(progressNotesQueryKey({ kind: 'task', id: TASK_ID }))).toBeUndefined();
 
     await act(async () => {
       pendingFreshNotes.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
@@ -190,6 +200,7 @@ describe('loaded values follow the current permission', () => {
     });
     expect(await screen.findByRole('heading', { level: 4, name: '진행 메모' })).toBeInTheDocument();
     expect(screen.queryByText('진행 메모 본문')).not.toBeInTheDocument();
+    expect(client.getQueryData(progressNotesQueryKey({ kind: 'task', id: TASK_ID }))).toBeUndefined();
   });
 
   it('loaded values follow the current permission', async () => {
@@ -269,22 +280,12 @@ describe('loaded values follow the current permission', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(container.querySelector('[data-view="loading"]')).toBeTruthy();
-    });
-    expect(screen.queryByRole('heading', { level: 2, name: '권한 정렬 대상 Task' })).not.toBeInTheDocument();
-    expect(client.getQueryData(['task', TASK_ID])).toBeUndefined();
-    expect(client.getQueryData(progressNotesQueryKey({ kind: 'task', id: TASK_ID }))).toBeUndefined();
-    expect(client.getQueryData(['milestone', MILESTONE_ID])).toBeUndefined();
     await waitFor(() => expect(taskCalls).toBe(3));
 
     await act(async () => {
       pendingOldTask.resolve(json(taskWithMilestone));
       await Promise.resolve();
     });
-    expect(container.querySelector('[data-view="loading"]')).toBeTruthy();
-    expect(screen.queryByRole('heading', { level: 2, name: '권한 정렬 대상 Task' })).not.toBeInTheDocument();
-    expect(client.getQueryData(['task', TASK_ID])).toBeUndefined();
 
     await act(async () => {
       pendingFreshTask.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
@@ -293,6 +294,8 @@ describe('loaded values follow the current permission', () => {
     expect(await screen.findByText(PERMISSION_BLOCKED_REASONS.taskDetail)).toBeInTheDocument();
     expect(container.querySelector('[data-view="forbidden"]')).toBeTruthy();
     expect(client.getQueryData(['task', TASK_ID])).toBeUndefined();
+    expect(client.getQueryData(progressNotesQueryKey({ kind: 'task', id: TASK_ID }))).toBeUndefined();
+    expect(client.getQueryData(['milestone', MILESTONE_ID])).toBeUndefined();
     expect(taskCalls).toBe(3);
   });
 
@@ -330,7 +333,7 @@ describe('loaded values follow the current permission', () => {
     expect(await screen.findByRole('heading', { level: 2, name: '권한 정렬 대상 Task' })).toBeInTheDocument();
     expect(await screen.findByText(TASK_STATUS_CONTROL_COPY.permissionRequired)).toBeInTheDocument();
     expect(client.getQueryData(['task', TASK_ID])).toBeDefined();
-    expect(taskCalls).toBe(2);
+    expect(taskCalls).toBe(1);
   });
 
   it('loaded values follow the current permission', async () => {
@@ -404,4 +407,276 @@ describe('loaded values follow the current permission', () => {
     expect(client.getQueryData(['task', TASK_ID])).toBeDefined();
     expect(taskCalls).toBe(1);
   });
+
+  it.each(['prior-point', 'prior-scope'] as const)(
+    'readable record stays mounted across scope updates (%s)',
+    async (history) => {
+      const OTHER_MS = '33333333-3333-4333-8333-333333333331';
+      let scopeKind: 'all' | 'scoped-self' | 'scoped-other' =
+        history === 'prior-scope' ? 'scoped-self' : 'all';
+      const checkApproved = history !== 'prior-point';
+      let taskCalls = 0;
+      const pendingVerify = deferred<Response>();
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url = raw.replace(/^https?:\/\/[^/]+/, '').replace(/^\/api\/v1/, '');
+        if (url === '/me') {
+          return json(
+            history === 'prior-point'
+              ? { ...SESSION, actor: { ...SESSION.actor, role_level: 'admin' } }
+              : SESSION,
+          );
+        }
+        if (url.startsWith('/managed-systems')) return json({ items: [] });
+        if (url.startsWith('/entity-links')) return json({ items: [] });
+        if (url.startsWith('/me/permissions/check')) {
+          return checkApproved
+            ? json({ state: 'approved', decision: { allow: true, reason: 'grant' } })
+            : json({ state: 'request_access', decision: { allow: false, reason: 'no_grant' } });
+        }
+        if (url.startsWith('/me/permissions/scope')) {
+          if (scopeKind === 'all') return json({ scope: { kind: 'all' } });
+          if (scopeKind === 'scoped-self') {
+            return json({ scope: { kind: 'scoped', managed_system_ids: [MS_ID] } });
+          }
+          return json({ scope: { kind: 'scoped', managed_system_ids: [OTHER_MS] } });
+        }
+        if (url === `/tasks/${TASK_ID}`) {
+          taskCalls += 1;
+          if (taskCalls === 1) return json(TASK);
+          if (taskCalls === 2) return pendingVerify.promise;
+          return json(TASK);
+        }
+        if (url.startsWith(`/tasks/${TASK_ID}/comments`)) return json(NOTES_PAGE);
+        return json({ items: [] });
+      });
+
+      const client = createFeatureQueryClient();
+      const fetchScope = () =>
+        client.fetchQuery({
+          queryKey: ['permission-scope', 'finding.manage'] as const,
+          queryFn: async () => {
+            const res = await fetch('/api/v1/me/permissions/scope?capability=finding.manage');
+            return res.json();
+          },
+          staleTime: 0,
+        });
+
+      if (history === 'prior-point') {
+        await client.fetchQuery({
+          queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: MS_ID }),
+          queryFn: async () => {
+            const res = await fetch(`/api/v1/me/permissions/check?capability=finding.manage&managed_system_id=${MS_ID}`);
+            return res.json();
+          },
+          staleTime: 60_000,
+        });
+        await fetchScope();
+      } else {
+        await fetchScope();
+        scopeKind = 'all';
+        await fetchScope();
+      }
+
+      render(
+        <QueryClientProvider client={client}>
+          <HostSeamProvider value={HOST}>
+            <Harness />
+          </HostSeamProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByText('진행 메모 본문')).toBeInTheDocument();
+      const editor = await screen.findByTestId('progress-note-editor') as HTMLTextAreaElement;
+      editor.focus();
+      fireEvent.change(editor, { target: { value: '작성 중인 메모' } });
+      expect(document.activeElement).toBe(editor);
+      expect(editor.value).toBe('작성 중인 메모');
+
+      scopeKind = 'scoped-other';
+      await act(async () => {
+        await fetchScope();
+      });
+
+      await waitFor(() => expect(taskCalls).toBe(2));
+      expect(editor.isConnected).toBe(true);
+      expect(editor.value).toBe('작성 중인 메모');
+      expect(document.activeElement).toBe(editor);
+      expect(client.getQueryData(['task', TASK_ID])).toEqual(TASK);
+
+      await act(async () => {
+        pendingVerify.resolve(json(TASK));
+        await Promise.resolve();
+      });
+      expect(editor.isConnected).toBe(true);
+      expect(editor.value).toBe('작성 중인 메모');
+      expect(document.activeElement).toBe(editor);
+
+      for (let i = 0; i < 2; i += 1) {
+        await act(async () => {
+          await fetchScope();
+        });
+      }
+      expect(taskCalls).toBe(2);
+    },
+  );
+
+  it('keeps editor mounted when an older check reply arrives late', async () => {
+    let checkCalls = 0;
+    const pendingOldCheck = deferred<Response>();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = raw.replace(/^https?:\/\/[^/]+/, '').replace(/^\/api\/v1/, '');
+      if (url === '/me') return json(SESSION);
+      if (url.startsWith('/managed-systems')) return json({ items: [] });
+      if (url.startsWith('/entity-links')) return json({ items: [] });
+      if (url.startsWith('/me/permissions/check')) {
+        checkCalls += 1;
+        if (checkCalls <= 2) {
+          return json({ state: 'approved', decision: { allow: true, reason: 'grant' } });
+        }
+        return pendingOldCheck.promise;
+      }
+      if (url.startsWith('/me/permissions/scope')) {
+        return json({ scope: { kind: 'all' } });
+      }
+      if (url === `/tasks/${TASK_ID}`) return json(TASK);
+      if (url.startsWith(`/tasks/${TASK_ID}/comments`)) return json(NOTES_PAGE);
+      return json({ items: [] });
+    });
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={HOST}>
+          <Harness />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('진행 메모 본문')).toBeInTheDocument();
+    const editor = await screen.findByTestId('progress-note-editor') as HTMLTextAreaElement;
+    editor.focus();
+    fireEvent.change(editor, { target: { value: '초안 유지 확인' } });
+    expect(document.activeElement).toBe(editor);
+
+    act(() => {
+      void client.invalidateQueries({
+        queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: MS_ID }),
+        exact: true,
+      });
+    });
+    await waitFor(() => expect(checkCalls).toBeGreaterThanOrEqual(3));
+
+    await act(async () => {
+      await client.fetchQuery({
+        queryKey: ['permission-scope', 'finding.manage'] as const,
+        queryFn: async () => {
+          const res = await fetch('/api/v1/me/permissions/scope?capability=finding.manage');
+          return res.json();
+        },
+        staleTime: 0,
+      });
+    });
+
+    await act(async () => {
+      pendingOldCheck.resolve(
+        json({ state: 'request_access', decision: { allow: false, reason: 'grant_revoked' } }),
+      );
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByText('진행 메모 본문')).toBeInTheDocument());
+    expect(editor.isConnected).toBe(true);
+    expect(editor.value).toBe('초안 유지 확인');
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it.each(['task', 'notes', 'both'] as const)(
+    'keeps content and shows reread notice on transient failure (%s)',
+    async (failing) => {
+      const OTHER_MS = '33333333-3333-4333-8333-333333333331';
+      let scopeKind: 'all' | 'scoped-other' = 'all';
+      let taskCalls = 0;
+      let notesCalls = 0;
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url = raw.replace(/^https?:\/\/[^/]+/, '').replace(/^\/api\/v1/, '');
+        if (url === '/me') return json(SESSION);
+        if (url.startsWith('/managed-systems')) return json({ items: [] });
+        if (url.startsWith('/entity-links')) return json({ items: [] });
+        if (url.startsWith('/me/permissions/check')) {
+          return json({ state: 'approved', decision: { allow: true, reason: 'grant' } });
+        }
+        if (url.startsWith('/me/permissions/scope')) {
+          return scopeKind === 'all'
+            ? json({ scope: { kind: 'all' } })
+            : json({ scope: { kind: 'scoped', managed_system_ids: [OTHER_MS] } });
+        }
+        if (url === `/tasks/${TASK_ID}`) {
+          taskCalls += 1;
+          if (taskCalls > 1 && (failing === 'task' || failing === 'both')) {
+            return json({ code: 'internal.unexpected', message: 'unavailable' }, 503);
+          }
+          return json(TASK);
+        }
+        if (url.startsWith(`/tasks/${TASK_ID}/comments`)) {
+          notesCalls += 1;
+          if (notesCalls > 1 && (failing === 'notes' || failing === 'both')) {
+            return json({ code: 'internal.unexpected', message: 'unavailable' }, 503);
+          }
+          return json(NOTES_PAGE);
+        }
+        return json({ items: [] });
+      });
+
+      const client = createFeatureQueryClient();
+      client.setDefaultOptions({ queries: { retry: false } });
+
+      const fetchScope = () =>
+        client.fetchQuery({
+          queryKey: ['permission-scope', 'finding.manage'] as const,
+          queryFn: async () => {
+            const res = await fetch('/api/v1/me/permissions/scope?capability=finding.manage');
+            return res.json();
+          },
+          staleTime: 0,
+        });
+
+      await fetchScope();
+
+      render(
+        <QueryClientProvider client={client}>
+          <HostSeamProvider value={HOST}>
+            <Harness />
+          </HostSeamProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByText('진행 메모 본문')).toBeInTheDocument();
+      const editor = await screen.findByTestId('progress-note-editor') as HTMLTextAreaElement;
+      editor.focus();
+      fireEvent.change(editor, { target: { value: '실패 중 유지할 초안' } });
+
+      scopeKind = 'scoped-other';
+      await act(async () => {
+        await fetchScope();
+      });
+
+      const alerts = await screen.findAllByRole('alert');
+      expect(
+        alerts.some((el) =>
+          el.textContent?.includes('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'),
+        ),
+      ).toBe(true);
+      expect(screen.getByRole('heading', { level: 2, name: '권한 정렬 대상 Task' })).toBeInTheDocument();
+      expect(screen.getByText('진행 메모 본문')).toBeInTheDocument();
+      expect(editor.isConnected).toBe(true);
+      expect(editor.value).toBe('실패 중 유지할 초안');
+      expect(document.activeElement).toBe(editor);
+    },
+  );
 });

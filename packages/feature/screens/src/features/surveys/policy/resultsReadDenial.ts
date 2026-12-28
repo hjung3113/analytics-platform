@@ -3,13 +3,11 @@ import {
   matchQuery,
   useQuery,
   useQueryClient,
-  type Query,
   type QueryClient,
   type QueryFunctionContext,
   type UseQueryOptions,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { clearAnswer } from '../../../lib/query/refused-read';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 // Order starts and denials even when TanStack records them in the same millisecond.
@@ -135,18 +133,6 @@ function publishSurveyReadMarker(
   const current = queryClient.getQueryData<SurveyReadDenial>(key) ?? null;
   const merged = mergeSurveyReadDenial(current, next);
   if (merged !== current) queryClient.setQueryData(key, merged);
-}
-
-export function clearSurveyPermissionAnswer(client: QueryClient, query: Query): void {
-  const surveyId = query.queryKey[1];
-  if (typeof surveyId === 'string') {
-    const marker = client.getQueryData<SurveyReadDenial>(surveyResultsReadDenialKeys.bySurvey(surveyId));
-    const answer = query.state.data as SurveyRead<unknown> | undefined;
-    if (!marker?.blocked || !hasCurrentSurveyReadDenial(marker, answer?.readStartedAt)) {
-      publishSurveyReadMarker(client, surveyId, { at: nextSurveyReadOrder(), blocked: true });
-    }
-  }
-  clearAnswer(client, query);
 }
 
 export function recordSurveyReadDenialError(

@@ -4,7 +4,6 @@ import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { updateTaskStatus } from '../../../lib/api/tasks';
 import { ApiError } from '../../../lib/api/types';
 import { useHostSeam } from '../../../lib/host/host-seam';
-import { subscribePermissionLoss } from '../../../lib/query/permission-answers';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import type { ListTasksResponse, TaskDetailDto, TaskDto, TaskStatus } from '@ap/feature-shared';
 import {
@@ -41,8 +40,9 @@ type Delta = {
   taskId: string;
   scopeKey: string;
   token: number;
-  retired: boolean;
-  stopWatchingLoss?: () => void;
+  sourceHas?: boolean;
+  targetHas?: boolean;
+  ended?: boolean;
   isSessionCurrent: () => boolean;
   previous: TaskDto;
   target: TaskStatus;
@@ -238,6 +238,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
             client.setQueryData<ColumnPages>(delta.sourceKey, (old) => {
               if (!old) return old;
               const position = findPosition(old, delta.taskId);
+              delta.sourceHas = position !== null;
               const item = position ? old.pages[position.page]?.items[position.index] : undefined;
               if (item) delta.previous = item;
               delta.sourceRemovedAt = position;
@@ -249,11 +250,28 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
             client.setQueryData<ColumnPages>(delta.targetKey, (old) => {
               if (!old) return old;
               const alreadyHere = findPosition(old, delta.taskId) !== null;
+              delta.targetHas = alreadyHere;
+              if (!alreadyHere && delta.sourceHas === false) {
+                delta.targetInserted = false;
+                return old;
+              }
               delta.targetInserted = !alreadyHere;
               delta.targetTotalAdjusted = !alreadyHere && hasTotal(old);
               const next = withTaskAt(old, { ...delta.previous, status: delta.target }, null);
               return delta.targetTotalAdjusted ? withTotal(next, 1) : next;
             });
+          }
+          if (delta.sourceHas === false && delta.targetHas === false) {
+            if (delta.targetInserted && delta.targetKey) {
+              client.setQueryData<ColumnPages>(delta.targetKey, (old) =>
+                old
+                  ? withTotal(withoutTask(old, delta.taskId), delta.targetTotalAdjusted ? -1 : 0)
+                  : old,
+              );
+            }
+            delta.ended = true;
+            pendingDeltas.current.delete(delta);
+            continue;
           }
           if (delta.openKey && hashKey(delta.openKey) === key) {
             client.setQueryData<ListTasksResponse>(delta.openKey, (old) => {
@@ -308,7 +326,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
   }
 
   function rollback(delta: Delta) {
-    if (!delta.isSessionCurrent()) return;
+    if (!delta.isSessionCurrent() || delta.ended || (caches.mode !== 'detail' && !mounted.current)) return;
     if (delta.targetKey && delta.targetInserted) {
       client.setQueryData<ColumnPages>(delta.targetKey, (old) => {
         if (!old) return old;
@@ -354,7 +372,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       if (beforeCancel?.items.some((item) => item.id === task.id)) {
         await client.cancelQueries({ queryKey: caches.openKey, exact: true });
       }
-      if (!isSessionCurrent() || delta.retired) return;
+      if (!isSessionCurrent()) return;
       const open = client.getQueryData<ListTasksResponse>(caches.openKey);
       const index = open?.items.findIndex((item) => item.id === task.id) ?? -1;
       const item = open?.items[index];
@@ -370,14 +388,14 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
               ),
         });
       }
-      if (!delta.retired) pendingDeltas.current.add(delta);
+      pendingDeltas.current.add(delta);
       return;
     }
     if (caches.mode === 'detail') {
       if (client.getQueryData(caches.detailKey)) {
         await client.cancelQueries({ queryKey: caches.detailKey, exact: true });
       }
-      if (!isSessionCurrent() || delta.retired) return;
+      if (!isSessionCurrent()) return;
       const detail = client.getQueryData<TaskDetailDto>(caches.detailKey);
       if (detail) {
         delta.detailKey = caches.detailKey;
@@ -387,7 +405,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
           status,
         });
       }
-      if (!delta.retired) pendingDeltas.current.add(delta);
+      pendingDeltas.current.add(delta);
       return;
     }
     const sourceStatus = locate(client, caches, task);
@@ -399,12 +417,12 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     // A destination without data cannot render the moved card: load it before writing.
     if (!client.getQueryData(targetKey)) {
       await caches.ensureColumn(status);
-      if (!isSessionCurrent() || delta.retired) return;
+      if (!isSessionCurrent()) return;
     }
     await Promise.all([sourceKey, targetKey]
       .filter((key) => client.getQueryData(key) !== undefined)
       .map((queryKey) => client.cancelQueries({ queryKey, exact: true })));
-    if (!isSessionCurrent() || delta.retired) return;
+    if (!isSessionCurrent()) return;
     const source = client.getQueryData<ColumnPages>(sourceKey);
     const position = findPosition(source, task.id);
     const current = position ? source?.pages[position.page]?.items[position.index] : undefined;
@@ -425,7 +443,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         withTotal(withTaskAt(target, { ...delta.previous, status }, null), 1),
       );
     }
-    if (!delta.retired) pendingDeltas.current.add(delta);
+    pendingDeltas.current.add(delta);
   }
 
   const mutation = useMutation({
@@ -441,7 +459,6 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         taskId: task.id,
         scopeKey,
         token,
-        retired: false,
         isSessionCurrent,
         previous: stripDetail(task),
         target: status,
@@ -457,21 +474,8 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         readKeys: [['task', task.id]],
       };
       if (!isSessionCurrent()) return delta;
-      delta.stopWatchingLoss = subscribePermissionLoss(client, (capability, matches) => {
-        if (capability !== 'finding.manage' || !matches(delta.previous.primary_managed_system_id)) return;
-        delta.retired = true;
-        pendingDeltas.current.delete(delta);
-        delta.stopWatchingLoss?.();
-      });
-      try {
-        await project(task, status, delta);
-        return delta;
-      } catch (error) {
-        pendingDeltas.current.delete(delta);
-        delta.stopWatchingLoss();
-        if (delta.retired) return delta;
-        throw error;
-      }
+      await project(task, status, delta);
+      return delta;
     },
     onError: (error, _variables, context) => {
       if (!isSessionCurrent() || (context !== undefined && !context.isSessionCurrent())) {
@@ -480,7 +484,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       }
       if (context) pendingDeltas.current.delete(context);
       const latest = context && mutationTokens.current.get(context.taskId) === context.token;
-      if (context && latest && !context.retired) rollback(context);
+      if (context && latest) rollback(context);
       if (isStaleWrite(error)) queueReconciliation(context, { broad: true });
       if (caches.mode !== 'detail' || !mounted.current)
         notifyError(mapUnknownError(error).message);
@@ -491,13 +495,12 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         return;
       }
       if (context) pendingDeltas.current.delete(context);
-      if (context?.detailKey && !context.retired) {
+      if (context?.detailKey && !context.ended) {
         client.setQueryData<TaskDetailDto>(context.detailKey, (old) => (old ? data : old));
       }
       void invalidateRecovery(client);
     },
     onSettled: (_data, error, _variables, context) => {
-      context?.stopWatchingLoss?.();
       if (!isSessionCurrent() || (context !== undefined && !context.isSessionCurrent())) return;
       const staleWrite = isStaleWrite(error);
       if (!staleWrite || queued.current) {

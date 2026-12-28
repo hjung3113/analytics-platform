@@ -1,5 +1,8 @@
 import { ListStateMessage } from '../../../components/ListStateMessage';
+import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
 import { ProgressNotesSection } from '../../cross-system/progress-notes/ProgressNotesSection';
+import { progressNotesQueryKey } from '../../cross-system/progress-notes/useProgressNotes';
+import { rereadFailure } from '../../voc/components/detail/RereadFailedNotice';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { useMeBridge } from '../../../lib/api/me';
 import { getMilestone } from '../../../lib/api/milestones';
@@ -191,7 +194,18 @@ export function useTaskDetailParts({
     queryKey: ['task', taskId] as const,
     queryFn: ({ signal }) => getTask(taskId, signal),
     staleTime: 30 * 1000,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
+    behavior: withdrawOnRefusal<TaskDetailDto>(() => {
+      const cache = queryClient.getQueryCache();
+      const milestone = queryClient.getQueryData<TaskDetailDto>(['task', taskId])?.milestone_id;
+      const keys = [
+        progressNotesQueryKey({ kind: 'task', id: taskId }),
+        ...(milestone ? [['milestone', milestone] as const] : []),
+      ];
+      return keys.flatMap((queryKey) => {
+        const query = cache.find({ queryKey, exact: true });
+        return query ? [query] : [];
+      });
+    }),
   });
   const documentTitle =
     taskQuery.isSuccess && !taskQuery.isFetching && taskQuery.data?.id === taskId
@@ -207,8 +221,7 @@ export function useTaskDetailParts({
   const milestoneQuery = useQuery({
     queryKey: ['milestone', milestoneId] as const,
     queryFn: ({ signal }) => getMilestone(milestoneId as string, signal),
-    enabled: () => milestoneId !== null &&
-      queryClient.getQueryData<TaskDetailDto>(['task', taskId])?.milestone_id === milestoneId,
+    enabled: milestoneId !== null,
     staleTime: 30 * 1000,
   });
   const { data: me } = useMeBridge();
@@ -282,7 +295,7 @@ export function useTaskDetailParts({
       ),
     };
   }
-  if (taskQuery.error || !taskQuery.data) {
+  if (!taskQuery.data) {
     return {
       ...base,
       view: { kind: 'error' },
@@ -306,6 +319,7 @@ export function useTaskDetailParts({
   }
 
   const task: TaskDetailDto = taskQuery.data;
+  const taskRereadFailure = rereadFailure(taskQuery);
   const source = task.source;
   const sourceFinding = source?.finding;
   const sourceVoc = source?.voc;
@@ -362,7 +376,12 @@ export function useTaskDetailParts({
         <DetailPanelSectionNav sections={TASK_DETAIL_SECTIONS} scrollRef={scrollRef} />
         {/* #862: first-section top spacing mirrors the sibling detail panels
           (Milestone/VOC scroll bodies carry pt-7 under the section nav). */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pt-7">
+        <div ref={scrollRef} tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto pt-7">
+          {taskRereadFailure ? (
+            <div className="px-4">
+              <RereadFailedNotice failure={taskRereadFailure} detailRef={scrollRef} />
+            </div>
+          ) : null}
           <div data-anchor="overview">
             <PanelSectionTitle inset="panel">요약</PanelSectionTitle>
             {titleInHeader ? (
@@ -613,7 +632,7 @@ export function useTaskDetailParts({
             <div className="mt-2">
               <ProgressNotesSection
                 resource={{ kind: 'task', id: task.id }}
-                canCompose={canManageNotes}
+                canCompose
                 actorNamesById={actorNamesById}
                 actorsPending={actorsPending}
                 renderStatusBadge={(status: TaskStatus) => <InternalTaskBadge status={status} />}
