@@ -551,4 +551,58 @@ describe('chunks-state pure machine', () => {
     expect(store.view(binding2)).toBe(p2);
     store.unmount();
   });
+
+  it('finding O: decoder throwing chunk_version_changed, not_found, or http_404 is a retryable local failure, unlike real server answers', () => {
+    const three = fiveChunks.slice(0, 3);
+    const { state, started } = startChunks(openState(three, ['2026-09-25T08:00:00', '2026-09-25T09:00:00']), 1000);
+    const throwMsg = (msg: string) => (): Decoded => { throw msg; };
+
+    let s = stepChunks(state, {
+      type: 'answer', epoch: started[0]!.epoch, key: 'c0', readId: started[0]!.readId,
+      response: ok(['a']), now: 1100, decode: throwMsg('chunk_version_changed'), empty: emptyData,
+    });
+    s = stepChunks(s, {
+      type: 'answer', epoch: started[1]!.epoch, key: 'c1', readId: started[1]!.readId,
+      response: ok(['b']), now: 1100, decode: throwMsg('not_found'), empty: emptyData,
+    });
+    s = stepChunks(s, {
+      type: 'answer', epoch: started[2]!.epoch, key: 'c2', readId: started[2]!.readId,
+      response: ok(['c']), now: 1100, decode: throwMsg('http_404'), empty: emptyData,
+    });
+
+    expect(isChunksOutdated(s)).toBe(false);
+    expect(s.entries.get('c0')?.part.status).toBe('failed');
+    expect(s.entries.get('c1')?.part.status).toBe('failed');
+    expect(s.entries.get('c2')?.part.status).toBe('failed');
+
+    // Every local decoder failure is retryable (single-key and all-keys)
+    const retriedSingle = stepChunks(s, { type: 'retry', key: 'c0' });
+    expect(retriedSingle.entries.get('c0')?.part.status).toBe('waiting');
+    const retriedAll = stepChunks(s, { type: 'retry' });
+    expect(retriedAll.entries.get('c0')?.part.status).toBe('waiting');
+    expect(retriedAll.entries.get('c1')?.part.status).toBe('waiting');
+    expect(retriedAll.entries.get('c2')?.part.status).toBe('waiting');
+
+    // Now the same words as real server answers: chunk_version_changed is outdated and non-retryable
+    const step2 = startChunks(retriedAll, 1200);
+    let s2 = stepChunks(step2.state, {
+      type: 'answer', epoch: step2.started[0]!.epoch, key: 'c0', readId: step2.started[0]!.readId,
+      response: errResp('chunk_version_changed'), now: 1300, decode, empty: emptyData,
+    });
+    s2 = stepChunks(s2, {
+      type: 'answer', epoch: step2.started[1]!.epoch, key: 'c1', readId: step2.started[1]!.readId,
+      response: errResp('not_found'), now: 1300, decode, empty: emptyData,
+    });
+    s2 = stepChunks(s2, {
+      type: 'answer', epoch: step2.started[2]!.epoch, key: 'c2', readId: step2.started[2]!.readId,
+      response: errResp('http_404'), now: 1300, decode, empty: emptyData,
+    });
+
+    expect(isChunksOutdated(s2)).toBe(true);
+    expect(stepChunks(s2, { type: 'retry', key: 'c0' })).toBe(s2);
+    const retriedServer = stepChunks(s2, { type: 'retry' });
+    expect(retriedServer.entries.get('c0')?.part.status).toBe('failed');
+    expect(retriedServer.entries.get('c1')?.part.status).toBe('waiting');
+    expect(retriedServer.entries.get('c2')?.part.status).toBe('waiting');
+  });
 });

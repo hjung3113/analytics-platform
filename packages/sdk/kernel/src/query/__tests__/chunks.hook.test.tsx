@@ -1759,4 +1759,220 @@ describe('useProtectedChunks', () => {
     await h.flushFrame();
     expect(h.calls).toHaveLength(6);
   });
+
+  it('finding O: decoder throwing chunk_version_changed, not_found, or http_404 stays non-outdated, non-refusal, and retryable; real server answers keep their semantics', async () => {
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 3),
+      selectedRegistry: navTreeRegistry,
+      decode: (data, params) => {
+        if (data.rows[0] === 'throw-version') throw 'chunk_version_changed';
+        if (data.rows[0] === 'throw-not-found') throw 'not_found';
+        if (data.rows[0] === 'throw-404') throw 'http_404';
+        return { items: data.rows, version: params.version };
+      },
+    });
+    await act(async () => {
+      h.calls[0]!.resolve(ok(['throw-version']));
+      h.calls[1]!.resolve(ok(['throw-not-found']));
+      h.calls[2]!.resolve(ok(['throw-404']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    const st1 = h.state();
+    expect(st1.status).toBe('open');
+    if (st1.status === 'open') {
+      expect(st1.outdated).toBe(false);
+      expect(st1.parts.get('c0')?.status).toBe('failed');
+      expect(st1.parts.get('c1')?.status).toBe('failed');
+      expect(st1.parts.get('c2')?.status).toBe('failed');
+    }
+
+    // Retry single key ('c0') and then remaining failed keys ('c1', 'c2')
+    act(() => { h.state().retry('c0'); });
+    expect(h.calls).toHaveLength(4);
+    act(() => { h.state().retry(); });
+    expect(h.calls).toHaveLength(6);
+
+    // Same words as real server answers
+    await act(async () => {
+      h.calls[3]!.resolve(errResp('chunk_version_changed'));
+      h.calls[4]!.resolve(errResp('not_found'));
+      h.calls[5]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    const st2 = h.state();
+    expect(st2.status).toBe('open');
+    if (st2.status === 'open') {
+      expect(st2.outdated).toBe(true);
+      expect(st2.parts.get('c0')?.status).toBe('failed');
+      expect(st2.parts.get('c1')?.status).toBe('failed');
+      expect(st2.parts.get('c2')?.status).toBe('failed');
+    }
+
+    // Real server chunk_version_changed is not retryable; real server not_found/http_404 are retryable
+    act(() => { h.state().retry('c0'); });
+    expect(h.calls).toHaveLength(6);
+    act(() => { h.state().retry(); });
+    expect(h.calls).toHaveLength(8);
+  });
+
+  it('finding N (same screen): batched retry + replacement of a pending 404 part drops the obsolete marker without emitting a sidebar refusal', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 2), selectedRegistry: navTreeRegistry });
+    expect(h.calls).toHaveLength(2);
+
+    // c1 fails normally and is published
+    await act(async () => {
+      h.calls[1]!.resolve(errResp('temporary_error'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+
+    // c0 returns 404 before frame flush
+    await act(async () => {
+      h.calls[0]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+
+    // In one batched interaction: retry c1 (which flushes pending 404) and replace c0 with v2
+    const c0v2 = makeChunk(0, 'v2');
+    act(() => {
+      h.state().retry('c1');
+      h.update({ chunks: [c0v2, fiveChunks[1]!] });
+    });
+    await h.flushFrame();
+
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    const st = h.state();
+    expect(st.status).toBe('open');
+    if (st.status === 'open') {
+      expect(st.parts.get('c0')?.status).toBe('reading');
+    }
+  });
+
+  it('finding N (across routes): off-route 404 publication drops its notice so returning to the send route emits no refusal and keeps replacement ready', async () => {
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 1),
+      selectedRegistry: twoRouteRegistry,
+      url: BASE_URL,
+    });
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(1);
+
+    // Move to `other`, publish the old read's 404 there
+    act(() => {
+      h.platform().navigate('/other?v=1&from=2026-09-25T08:00:00&to=2026-09-25T20:00:00');
+    });
+    await act(async () => {
+      h.calls[0]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+
+    // Replace c0 on `other` and let the replacement become ready
+    const c0v2 = makeChunk(0, 'v2');
+    act(() => {
+      h.update({ chunks: [c0v2] });
+    });
+    expect(h.calls).toHaveLength(2);
+    await act(async () => {
+      h.calls[1]!.resolve(ok(['v2-ready']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.state()).toMatchObject({ status: 'open' });
+
+    // Return to `home`: no new request, no obsolete sidebar refusal, and c0 stays ready without flickering to reading
+    const commitsBeforeReturn = h.commits.length;
+    act(() => {
+      h.platform().navigate(BASE_URL);
+    });
+    await h.flushFrame();
+
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(2);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    const commitsAfterReturn = h.commits.slice(commitsBeforeReturn);
+    expect(commitsAfterReturn.length).toBeGreaterThan(0);
+    for (const commit of commitsAfterReturn) {
+      expect(commit.status).toBe('open');
+      if (commit.status === 'open') {
+        expect(commit.parts.get('c0')?.status).toBe('ready');
+      }
+    }
+  });
+
+  it('finding N (across routes, denial): off-route denial publication drops its notice while keeping the latched denial on return', async () => {
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 1),
+      selectedRegistry: twoRouteRegistry,
+      url: BASE_URL,
+    });
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(1);
+
+    // Move to `other`, publish the old read's forbidden denial there
+    act(() => {
+      h.platform().navigate('/other?v=1&from=2026-09-25T08:00:00&to=2026-09-25T20:00:00');
+    });
+    await act(async () => {
+      h.calls[0]!.resolve(forbidden);
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
+
+    // Return to `home`: denial stays latched, no obsolete sidebar refusal
+    act(() => {
+      h.platform().navigate(BASE_URL);
+    });
+    await h.flushFrame();
+
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
+  });
+
+  it('finding N (across routes, unreplaced 404): off-route 404 publication drops its notice even when the failed part remains on return', async () => {
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 1),
+      selectedRegistry: twoRouteRegistry,
+      url: BASE_URL,
+    });
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(1);
+
+    act(() => {
+      h.platform().navigate('/other?v=1&from=2026-09-25T08:00:00&to=2026-09-25T20:00:00');
+    });
+    await act(async () => {
+      h.calls[0]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+
+    // Return to `home` without replacing c0: failed part stays, no obsolete refusal fires
+    act(() => {
+      h.platform().navigate(BASE_URL);
+    });
+    await h.flushFrame();
+
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    const st = h.state();
+    expect(st.status).toBe('open');
+    if (st.status === 'open') {
+      expect(st.parts.get('c0')?.status).toBe('failed');
+    }
+  });
 });

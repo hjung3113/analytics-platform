@@ -44,6 +44,8 @@ export type RateLimitEpisode<T> = {
   readonly response: MenuQueryResponse<T>;
 };
 
+export type ChunkFailureKind = 'version_changed' | 'too_large' | 'not_found' | 'other';
+
 export type ChunkEntry<P extends ChunkTimeParams, D, T> = {
   readonly key: string;
   readonly params: P;
@@ -52,6 +54,7 @@ export type ChunkEntry<P extends ChunkTimeParams, D, T> = {
   readonly toMs: number;
   readonly part: ChunkPart<D, T>;
   readonly readId: number | null;
+  readonly failure: ChunkFailureKind | null;
 };
 
 export type ChunksMachineState<P extends ChunkTimeParams, D, T> = {
@@ -130,18 +133,17 @@ function parseFirstBounds(first: readonly [from: string, to: string]): readonly 
   return f0 <= f1 ? [f0, f1] : [f1, f0];
 }
 
-export function isChunkVersionChanged(response: ApiResponse<unknown>): boolean {
-  return response.outcome === 'error' && response.message === CHUNK_VERSION_CHANGED_MESSAGE;
+function classifyServerFailure(response: ApiResponse<unknown>): ChunkFailureKind {
+  if (response.outcome === 'too_large') return 'too_large';
+  if (response.outcome === 'error') {
+    if (response.message === CHUNK_VERSION_CHANGED_MESSAGE) return 'version_changed';
+    if (response.message === 'http_404' || response.message === 'not_found') return 'not_found';
+  }
+  return 'other';
 }
 
-export function isRetryableChunkFailure(response: ApiResponse<unknown>): boolean {
-  if (response.outcome === 'too_large') return false;
-  if (isChunkVersionChanged(response)) return false;
-  return true;
-}
-
-export function isNotFoundRefusal(response: ApiResponse<unknown>): boolean {
-  return response.outcome === 'error' && (response.message === 'http_404' || response.message === 'not_found');
+function isRetryableFailure(failure: ChunkFailureKind | null): boolean {
+  return failure !== 'too_large' && failure !== 'version_changed';
 }
 
 export function rateLimitDelayMs(response: MenuQueryResponse<unknown>): number {
@@ -155,7 +157,7 @@ export function rateLimitDelayMs(response: MenuQueryResponse<unknown>): number {
 export function isChunksOutdated<P extends ChunkTimeParams, D, T>(state: ChunksMachineState<P, D, T>): boolean {
   if (state.denial !== null) return false;
   for (const entry of state.entries.values()) {
-    if (entry.part.status === 'failed' && isChunkVersionChanged(entry.part.response)) return true;
+    if (entry.part.status === 'failed' && entry.failure === 'version_changed') return true;
   }
   return false;
 }
@@ -197,6 +199,7 @@ function makeWaitingEntry<P extends ChunkTimeParams, D, T>(chunk: ChunkInput<P>)
     toMs: parseTimeMs(chunk.params.to),
     part: { status: 'waiting' },
     readId: null,
+    failure: null,
   };
 }
 
@@ -244,7 +247,7 @@ function failWaitingEntries<P extends ChunkTimeParams, D, T>(
   for (const [key, entry] of entries) {
     if (entry.part.status === 'waiting') {
       changed = true;
-      next.set(key, { ...entry, part: { status: 'failed', response }, readId: null });
+      next.set(key, { ...entry, part: { status: 'failed', response }, readId: null, failure: 'other' });
     } else {
       next.set(key, entry);
     }
@@ -350,7 +353,7 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
         const delay = rateLimitDelayMs(response);
         const nextEntries = new Map(state.entries);
         if (existing === null) {
-          nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null });
+          nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null, failure: null });
           return {
             ...state,
             entries: nextEntries,
@@ -359,19 +362,19 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
         }
         const resumeAt = Math.max(existing.resumeAt, now + delay);
         if (event.readId !== existing.probe) {
-          nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null });
+          nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null, failure: null });
           return { ...state, entries: nextEntries, rateLimit: { ...existing, resumeAt } };
         }
         const refused = existing.refused + 1;
         if (refused >= RATE_LIMIT_MAX_REFUSALS) {
-          nextEntries.set(event.key, { ...entry, part: { status: 'failed', response }, readId: null });
+          nextEntries.set(event.key, { ...entry, part: { status: 'failed', response }, readId: null, failure: 'other' });
           return {
             ...state,
             entries: failWaitingEntries(nextEntries, response),
             rateLimit: { resumeAt, refused: 0, probe: null, response },
           };
         }
-        nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null });
+        nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null, failure: null });
         return {
           ...state,
           entries: nextEntries,
@@ -383,7 +386,7 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       if (classified.status === 'denied') {
         const reset = new Map<string, ChunkEntry<P, D, T>>();
         for (const [key, item] of state.entries) {
-          reset.set(key, { ...item, part: { status: 'waiting' }, readId: null });
+          reset.set(key, { ...item, part: { status: 'waiting' }, readId: null, failure: null });
         }
         return {
           ...state,
@@ -398,17 +401,22 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       if (classified.status === 'answered') {
         const rawData = classified.response.outcome === 'empty' ? (classified.data ?? event.empty) : classified.data;
         if (rawData === null || rawData === undefined) {
-          nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: classified.response }, readId: null });
+          nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: classified.response }, readId: null, failure: 'other' });
         } else {
           try {
             const decoded = event.decode(rawData, entry.params);
-            nextEntries.set(event.key, { ...entry, part: { status: 'ready', data: decoded, response: classified.response }, readId: null });
+            nextEntries.set(event.key, { ...entry, part: { status: 'ready', data: decoded, response: classified.response }, readId: null, failure: null });
           } catch (error) {
-            nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: errorEnvelope(error) }, readId: null });
+            nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: errorEnvelope(error) }, readId: null, failure: 'other' });
           }
         }
       } else {
-        nextEntries.set(event.key, { ...entry, part: { status: 'failed', response }, readId: null });
+        nextEntries.set(event.key, {
+          ...entry,
+          part: { status: 'failed', response },
+          readId: null,
+          failure: classifyServerFailure(response),
+        });
       }
 
       const nextRateLimit = state.rateLimit !== null && event.readId === state.rateLimit.probe
@@ -422,7 +430,7 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       const entry = state.entries.get(event.key);
       if (!entry || entry.part.status !== 'reading' || entry.readId !== event.readId) return state;
       const nextEntries = new Map(state.entries);
-      nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: errorEnvelope(event.error) }, readId: null });
+      nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: errorEnvelope(event.error) }, readId: null, failure: 'other' });
       const nextRateLimit = state.rateLimit !== null && event.readId === state.rateLimit.probe
         ? null
         : state.rateLimit;
@@ -434,23 +442,23 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
         if (event.key !== undefined) return state;
         const reset = new Map<string, ChunkEntry<P, D, T>>();
         for (const [key, item] of state.entries) {
-          reset.set(key, { ...item, part: { status: 'waiting' }, readId: null });
+          reset.set(key, { ...item, part: { status: 'waiting' }, readId: null, failure: null });
         }
         return { ...state, epoch: state.epoch + 1, denial: null, entries: reset, rateLimit: null };
       }
       if (event.key !== undefined) {
         const entry = state.entries.get(event.key);
-        if (!entry || entry.part.status !== 'failed' || !isRetryableChunkFailure(entry.part.response)) return state;
+        if (!entry || entry.part.status !== 'failed' || !isRetryableFailure(entry.failure)) return state;
         const nextEntries = new Map(state.entries);
-        nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null });
+        nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null, failure: null });
         return { ...state, entries: nextEntries };
       }
       let changed = false;
       const nextEntries = new Map<string, ChunkEntry<P, D, T>>();
       for (const [key, entry] of state.entries) {
-        if (entry.part.status === 'failed' && isRetryableChunkFailure(entry.part.response)) {
+        if (entry.part.status === 'failed' && isRetryableFailure(entry.failure)) {
           changed = true;
-          nextEntries.set(key, { ...entry, part: { status: 'waiting' }, readId: null });
+          nextEntries.set(key, { ...entry, part: { status: 'waiting' }, readId: null, failure: null });
         } else {
           nextEntries.set(key, entry);
         }
@@ -464,7 +472,7 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       for (const [key, entry] of state.entries) {
         if (entry.part.status === 'reading') {
           readingCount += 1;
-          nextEntries.set(key, { ...entry, part: { status: 'waiting' }, readId: null });
+          nextEntries.set(key, { ...entry, part: { status: 'waiting' }, readId: null, failure: null });
         } else {
           nextEntries.set(key, entry);
         }
@@ -506,7 +514,7 @@ export function startChunks<P extends ChunkTimeParams, D, T>(
     if (inFlight >= MAX_CONCURRENT_CHUNK_READS || firstWaiting === null) return { state, started: [] };
     const readId = state.nextReadId;
     const nextEntries = new Map(state.entries);
-    nextEntries.set(firstWaiting.key, { ...firstWaiting, part: { status: 'reading' }, readId });
+    nextEntries.set(firstWaiting.key, { ...firstWaiting, part: { status: 'reading' }, readId, failure: null });
     return {
       state: { ...state, nextReadId: readId + 1, entries: nextEntries, rateLimit: { ...episode, probe: readId } },
       started: [{ key: firstWaiting.key, params: firstWaiting.params, epoch: state.epoch, readId }],
@@ -530,7 +538,7 @@ export function startChunks<P extends ChunkTimeParams, D, T>(
   for (const entry of chosen) {
     const readId = nextReadId;
     nextReadId += 1;
-    nextEntries.set(entry.key, { ...entry, part: { status: 'reading' }, readId });
+    nextEntries.set(entry.key, { ...entry, part: { status: 'reading' }, readId, failure: null });
     started.push({ key: entry.key, params: entry.params, epoch: state.epoch, readId });
   }
   return { state: { ...state, nextReadId, entries: nextEntries }, started };

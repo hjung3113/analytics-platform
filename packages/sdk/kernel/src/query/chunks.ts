@@ -7,7 +7,6 @@ import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import {
   initialChunksState,
   isChunksOutdated,
-  isNotFoundRefusal,
   nextRateLimitWakeAt,
   startChunks,
   stepChunks,
@@ -55,7 +54,7 @@ export type ProtectedChunks<D, T> = {
 type PublicationRefusal<T> = {
   readonly response: ApiResponse<T>;
   readonly requestRoute: string | null;
-  readonly keys: ReadonlySet<string>;
+  readonly covered: ReadonlyMap<string, ApiResponse<T>> | null;
 };
 
 type PendingRefusal<T> = {
@@ -77,20 +76,38 @@ type LatestCallbacks<P extends ChunkTimeParams, T, D> = {
 
 const HIDDEN_PUBLISH_MS = 16;
 const RAF_FALLBACK_MS = 50;
-const EMPTY_KEYS: ReadonlySet<string> = new Set();
 const monotonicNow = () => performance.now();
 
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(() => listener());
 const getOnline = () => onlineManager.isOnline();
 const getServerOnline = () => true;
 
+function activeRefusal<P extends ChunkTimeParams, D, T>(
+  state: ChunksMachineState<P, D, T>,
+  refusal: PublicationRefusal<T> | null,
+): PublicationRefusal<T> | null {
+  if (refusal === null) return null;
+  if (state.denial !== null) {
+    return refusal.covered === null && state.denial === refusal.response ? refusal : null;
+  }
+  if (refusal.covered === null) return null;
+  for (const [key, response] of refusal.covered) {
+    const entry = state.entries.get(key);
+    if (entry?.part.status === 'failed' && entry.failure === 'not_found' && entry.part.response === response) {
+      return refusal;
+    }
+  }
+  return null;
+}
+
 function projectSnapshot<P extends ChunkTimeParams, D, T>(
   state: ChunksMachineState<P, D, T>,
   refusal: PublicationRefusal<T> | null,
 ): ViewSnapshot<D, T> {
+  const liveRefusal = activeRefusal(state, refusal);
   return state.denial !== null
-    ? { status: 'denied', response: state.denial, refusal }
-    : { status: 'open', parts: toPartsMap(state), outdated: isChunksOutdated(state), refusal };
+    ? { status: 'denied', response: state.denial, refusal: liveRefusal }
+    : { status: 'open', parts: toPartsMap(state), outdated: isChunksOutdated(state), refusal: liveRefusal };
 }
 
 export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: LatestCallbacks<P, T, D>) {
@@ -127,6 +144,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
 
   const setPublished = (next: ChunksMachineState<P, D, T>) => {
     publishedState = next;
+    currentRefusal = activeRefusal(next, currentRefusal);
     snapshot = projectSnapshot(next, currentRefusal);
     revision += 1;
   };
@@ -166,32 +184,27 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
 
   const publish = () => {
     if (state) {
+      const currentRoute = latest.requestRoute ?? null;
       if (state.denial !== null) {
         if (pendingDenial !== null) {
-          currentRefusal = { response: state.denial, requestRoute: pendingDenial.requestRoute, keys: EMPTY_KEYS };
+          currentRefusal = pendingDenial.requestRoute === currentRoute
+            ? { response: state.denial, requestRoute: pendingDenial.requestRoute, covered: null }
+            : null;
           clearPendingRefusal();
         }
       } else if (pendingRefusals.size > 0) {
-        const currentRoute = latest.requestRoute ?? null;
-        const live: Array<readonly [string, PendingRefusal<T>]> = [];
+        let firstResponse: ApiResponse<T> | null = null;
+        const covered = new Map<string, ApiResponse<T>>();
         for (const [key, item] of pendingRefusals) {
+          if (item.requestRoute !== currentRoute) continue;
           const entry = state.entries.get(key);
-          if (entry?.part.status === 'failed' && entry.part.response === item.response) {
-            live.push([key, item]);
+          if (entry?.part.status === 'failed' && entry.failure === 'not_found' && entry.part.response === item.response) {
+            if (firstResponse === null) firstResponse = item.response;
+            covered.set(key, item.response);
           }
         }
-        if (live.length > 0) {
-          const matching = live.filter(([, item]) => item.requestRoute === currentRoute);
-          const chosen = matching.length > 0 ? matching : live;
-          const first = chosen[0];
-          if (first) {
-            const chosenRoute = first[1].requestRoute;
-            const keys = new Set<string>();
-            for (const [key, item] of chosen) {
-              if (item.requestRoute === chosenRoute) keys.add(key);
-            }
-            currentRefusal = { response: first[1].response, requestRoute: chosenRoute, keys };
-          }
+        if (firstResponse !== null && covered.size > 0) {
+          currentRefusal = { response: firstResponse, requestRoute: currentRoute, covered };
         }
         clearPendingRefusal();
       }
@@ -259,8 +272,9 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       notifyNow();
       return;
     }
-    if (response.capacity?.reason !== 'rate_limit' && isNotFoundRefusal(response)) {
-      pendingRefusals.set(key, { response, requestRoute });
+    const entry = state.entries.get(key);
+    if (entry?.part.status === 'failed' && entry.failure === 'not_found') {
+      pendingRefusals.set(key, { response: entry.part.response, requestRoute });
     }
     startAvailableReads();
     schedulePublish();
@@ -328,12 +342,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       if (cached && cached.revision === revision) return cached.snapshot;
       const base = publishedState;
       const previewState = base ? stepChunks(base, { type: 'bind', ...binding }) : initialChunksState<P, D, T>(binding);
-      const keepRefusal = base !== null && (
-        previewState.denial !== null
-          ? base.denial === previewState.denial
-          : base.accessKey === previewState.accessKey && base.readIdentity === previewState.readIdentity && base.gateOpen === previewState.gateOpen
-      );
-      const preview = projectSnapshot(previewState, keepRefusal ? currentRefusal : null);
+      const preview = projectSnapshot(previewState, base !== null ? currentRefusal : null);
       previewCache.set(binding, { revision, snapshot: preview });
       return preview;
     },
@@ -444,10 +453,13 @@ export function useProtectedChunks<P extends ChunkTimeParams, T, D>(
   if (view.status === 'denied') {
     return refusalPending ? { status: 'loading', retry } : { status: 'denied', response: view.response, retry };
   }
-  if (refusalPending && refusal && refusal.keys.size > 0) {
+  if (refusalPending && refusal && refusal.covered !== null) {
     const heldParts = new Map(view.parts);
-    for (const key of refusal.keys) {
-      if (heldParts.has(key)) heldParts.set(key, { status: 'reading' });
+    for (const [key, response] of refusal.covered) {
+      const part = heldParts.get(key);
+      if (part?.status === 'failed' && part.response === response) {
+        heldParts.set(key, { status: 'reading' });
+      }
     }
     return { status: 'open', parts: heldParts, outdated: view.outdated, retry };
   }
