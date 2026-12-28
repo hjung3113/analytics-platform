@@ -164,7 +164,7 @@ describe('LinksScreen reads', () => {
 
   it('shows no row checkbox (#1368; row selection is still not wired)', async () => {
     await mount({});
-    await screen.findByRole('listitem');
+    await screen.findByRole('row', { name: /^출발 VOC/ });
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 });
@@ -225,7 +225,7 @@ describe('LinksScreen search box (#1374)', () => {
 
   it('a request without q sends no q', async () => {
     await mount({});
-    await screen.findByRole('listitem');
+    await screen.findByRole('row', { name: /^출발 VOC/ });
     expect(inventoryReads().every((url) => !url.searchParams.has('q'))).toBe(true);
   });
 });

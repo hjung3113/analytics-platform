@@ -55,7 +55,7 @@ already clears WCAG AA. For small text (under 18.66px bold / 24px regular) on a
 surface or tint where the base color fails 4.5:1, use its `-label` pair. The
 label keeps the base hue and saturation and lowers HLS lightness only until it
 clears 4.5:1 on the light surfaces and its own 14% tint over `--surface-card`.
-For success, warning, and danger, it also clears the 12% `LinkStatusBadge` tint
+For success, warning, and danger, it also clears the 12% `StatusBadgeFrame` `link` tint
 on canvas, hovered, and 60%-blocked rows; danger also clears the 12% blocked
 `MilestoneStatusBadge` tint on a selected row. The existing #525 reporter-status and
 severity `-label` pairs follow this same rule.
@@ -274,7 +274,7 @@ Elevation and the page-title role follow the [archetype design](../../../sdk/com
 - **Layout tokens:** see `Layout tokens` in `@ap/ui/styles/tokens.css` (sidebar, rail, topbar, toolbar, detail panel, row heights, badge height, icon sizes, entity link inventory).
 - **Panel footer height:** 101px (`--panel-footer-max`), the fixed TriageActions footer; the desktop toast offset adds a 16px gap above it (#867). Footers are not capped at this height: a wrapping footer (an unlinked Finding's actions, about 137px) is taller, and a toast can overlap its top row while it shows.
 - **Row minimum utilities:** `min-h-row-default` and `min-h-row-expanded` expose the 60px and 96px row-height tokens.
-- **Entity link inventory object rows:** headerless 4-column object-row grid (`--entity-link-object-row-grid`: checkbox, id, body, trailing), 64px id stem (`--entity-link-object-id-min-width`), and default 60px row rhythm (`--row-height-default`) to mirror the integration-links prototype density.
+- **Entity link inventory rows:** the shared `ListTable` in its `one-line` row size (`--row-height-compact`); `EntityLinksTable` declares its own columns. No screen uses `--entity-link-object-row-grid` or `--entity-link-object-id-min-width`.
 
 ## Survey
 
