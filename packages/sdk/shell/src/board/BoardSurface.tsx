@@ -140,7 +140,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   const sheetId = sheet.id;
   const layout = layoutOf(sheet);
   const paneScreens = screens(sheet);
-  const onLeave = (href: string) => { navigate(href, { focus: 'page', via: 'board' }); };
+  const onLeave = (href: string) => navigate(href, { focus: 'page', via: 'board' });
   const copySources = useRef(new Map<string, CopySource>());
   // The menus read the sources while rendering, so a pane that becomes verified has to render them again.
   const [, setSourcesVersion] = useState(0);

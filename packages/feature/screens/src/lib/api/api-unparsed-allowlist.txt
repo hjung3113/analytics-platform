@@ -25,11 +25,8 @@ features/voc/hooks/usePublicUpdateReviewCandidates.ts 3
 features/voc/hooks/useRequestTaskFromVoc.ts 2
 features/voc/hooks/useVocCreateMutation.ts 2
 features/voc/hooks/useVocEditDescriptionMutation.ts 2
-features/voc/hooks/useVocInternalCommentMutation.ts 2
 features/voc/hooks/useVocList.ts 2
-features/voc/hooks/useVocPublicUpdateMutation.ts 2
 features/voc/hooks/useVocRecommendations.ts 2
-features/voc/hooks/useVocReporterReplyMutation.ts 2
 features/voc/lib/triage-transport.ts 3
 lib/api/attachments.ts 3
 lib/api/client.ts 1

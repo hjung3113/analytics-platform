@@ -30,6 +30,7 @@ import { Button, EmptyState } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { useMemo } from 'react';
+import { VocInboxRow, VocInboxRowSkeleton, VocInboxTable } from './VocInboxTable';
 import { VocRow } from './VocRow';
 import { VocRowSkeleton } from './VocRowSkeleton';
 
@@ -79,6 +80,7 @@ function useAnalyticsAreaMap(): Record<string, string> {
 export interface VocListProps {
   items: VocListItem[];
   loading: boolean;
+  hasMore?: boolean;
   error: Error | null;
   selectedId?: string | null;
   onSelect: (id: string) => void;
@@ -128,6 +130,7 @@ export function VocList(props: VocListProps) {
 function VocListContent({
   items,
   loading,
+  hasMore,
   error,
   selectedId,
   onSelect,
@@ -149,6 +152,15 @@ function VocListContent({
 
   // 1. Loading with no items → skeletons
   if (loading && items.length === 0) {
+    if (view === 'inbox') {
+      return (
+        <VocInboxTable busy>
+          {Array.from({ length: SKELETON_COUNT }, (_, i) => (
+            <VocInboxRowSkeleton key={i} />
+          ))}
+        </VocInboxTable>
+      );
+    }
     return (
       <div role="rowgroup" aria-label="VOC 목록 로딩 중">
         {Array.from({ length: SKELETON_COUNT }, (_, i) => (
@@ -179,6 +191,8 @@ function VocListContent({
 
   // 3. Empty list
   if (!loading && items.length === 0) {
+    // Pages and cursor are kept: do not claim the list is empty while offering «더 불러오기».
+    if (hasMore) return null;
     if (view === 'inbox' && areaFiltered && areaLabel !== undefined) {
       return (
         <ListStateMessage
@@ -221,32 +235,33 @@ function VocListContent({
   }
 
   // 4. Rows
-  return (
-    <div role="rowgroup" aria-label="VOC 목록">
-      {items.map((voc) => {
-        const owner = voc.owner_user_id ? actorMap.get(voc.owner_user_id) : undefined;
-        const reporter = actorMap.get(voc.reporter_id);
-        const rowProps = {
-          voc,
-          selected: selectedId === voc.id,
-          onSelect: () => {
-            onSelect(voc.id);
-          },
-          managedSystem: msMap[voc.primary_managed_system_id] ?? null,
-          owner: owner ? { display_name: owner } : null,
-          actorsPending,
-          ownerTeamName: voc.owner_team_id != null ? (identity.teamName(voc.owner_team_id) ?? null) : null,
-          reporter: reporter ? { display_name: reporter } : null,
-          areaName: voc.analytics_area_id != null ? (areaMap[voc.analytics_area_id] ?? null) : null,
-          ...(unassignedBadgeTone !== undefined ? { unassignedBadgeTone } : {}),
-        };
+  const rows = items.map((voc) => {
+    const owner = voc.owner_user_id ? actorMap.get(voc.owner_user_id) : undefined;
+    const reporter = actorMap.get(voc.reporter_id);
+    const rowProps = {
+      voc,
+      selected: selectedId === voc.id,
+      onSelect: () => {
+        onSelect(voc.id);
+      },
+      managedSystem: msMap[voc.primary_managed_system_id] ?? null,
+      owner: owner ? { display_name: owner } : null,
+      actorsPending,
+      ownerTeamName: voc.owner_team_id != null ? (identity.teamName(voc.owner_team_id) ?? null) : null,
+      reporter: reporter ? { display_name: reporter } : null,
+      areaName: voc.analytics_area_id != null ? (areaMap[voc.analytics_area_id] ?? null) : null,
+    };
 
-        return view === 'my' ? (
-          <ReporterMyVocRow key={voc.id} {...rowProps} />
-        ) : (
-          <VocRow key={voc.id} {...rowProps} showIdentityColumns={view === 'inbox'} />
-        );
-      })}
+    if (view === 'inbox') {
+      return <VocInboxRow key={voc.id} {...rowProps} {...(unassignedBadgeTone !== undefined ? { unassignedBadgeTone } : {})} />;
+    }
+    return view === 'my' ? <ReporterMyVocRow key={voc.id} {...rowProps} /> : <VocRow key={voc.id} {...rowProps} />;
+  });
+  return view === 'inbox' ? (
+    <VocInboxTable>{rows}</VocInboxTable>
+  ) : (
+    <div role="rowgroup" aria-label="VOC 목록">
+      {rows}
     </div>
   );
 }

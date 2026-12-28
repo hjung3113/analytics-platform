@@ -16,6 +16,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { Controller, useForm } from 'react-hook-form';
+import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 
 import {
   type EditDescriptionRequest,
@@ -158,12 +159,12 @@ export function EditDescriptionModal({
   // purpose of the action.
   const handleReloadFromVoc = React.useCallback(async () => {
     try {
-      await queryClient.refetchQueries({ queryKey: ['voc', voc.id] });
+      await queryClient.refetchQueries({ queryKey: vocDetailQueryKey(voc.id) });
     } catch {
       // If refetch itself failed (offline, etc.), fall back to whatever
       // vocRef currently holds — still better than a stuck modal.
     }
-    const cached = queryClient.getQueryData<EditDescriptionModalVoc>(['voc', voc.id]);
+    const cached = queryClient.getQueryData<EditDescriptionModalVoc>(vocDetailQueryKey(voc.id));
     const fresh = cached ?? vocRef.current;
     form.reset({
       title: fresh.title,
@@ -246,7 +247,7 @@ export function EditDescriptionModal({
           form.reset();
           setAttachmentIds([]);
           mutation.reset();
-          void queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+          void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
           notifySuccess('설명이 수정되었습니다.');
           onClose();
         },
@@ -271,7 +272,7 @@ export function EditDescriptionModal({
           // clobbered. The user clicks the action when they're ready to
           // restart from the refreshed defaults.
           if (code === 'conflict.stale_write') {
-            void queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+            void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
             notify({
               tone: 'warning',
               message:

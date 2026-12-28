@@ -225,6 +225,13 @@ describe('saved-view command route (DB-free refusals)', () => {
       },
     });
     expect(big.statusCode).toBe(422);
+    const badKey = await post('/saved-views/commands', {
+      version: 1,
+      op: 'save',
+      draft: { schemaVersion: 1, kind: 'condition-set', name: 'n', context: {} },
+      idempotencyKey: 'not-a-uuid',
+    });
+    expect(badKey.statusCode).toBe(422);
     expect(queries).toEqual([]);
   });
 

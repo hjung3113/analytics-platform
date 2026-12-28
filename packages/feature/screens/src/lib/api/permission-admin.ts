@@ -8,13 +8,11 @@ import {
   directPermissionGrantBatchSchema,
   permissionGrantBatchResultSchema,
   type PermissionDecisionResult,
-  type PermissionGrantOptions,
   directPermissionGrantSchema,
   listPermissionDeniesResponseSchema,
   listPermissionGrantsResponseSchema,
   permissionDecisionResultSchema,
   permissionGrantAdminItemSchema,
-  permissionGrantOptionsSchema,
   permissionRequestAdminDetailSchema,
   revokePermissionBodySchema,
   revokePermissionResultSchema,
@@ -25,6 +23,7 @@ import { apiPath, segment } from './path';
 import { permissionRequestAdminDetailKey } from './permission-requests';
 
 export { permissionRequestAdminDetailKey };
+export { fetchPermissionGrantOptions, permissionGrantOptionsKey } from './permission-grant-options';
 
 export async function fetchPermissionGrants(signal?: AbortSignal) {
   const response = await apiRequest(
@@ -61,23 +60,6 @@ export async function revokePermission(
     path,
     revokePermissionResultSchema,
     { body, idempotencyKey, ...(signal ? { signal } : {}) },
-  );
-  return response.data;
-}
-
-export const permissionGrantOptionsKey = (actorId: string) =>
-  ['permission-grant-options', actorId] as const;
-
-export async function fetchPermissionGrantOptions(
-  actorId: string,
-  signal?: AbortSignal,
-): Promise<PermissionGrantOptions> {
-  const params = new URLSearchParams({ actor_id: actorId });
-  const response = await apiRequest(
-    'GET',
-    `/permissions/grant-options?${params.toString()}`,
-    permissionGrantOptionsSchema,
-    signal ? { signal } : {},
   );
   return response.data;
 }

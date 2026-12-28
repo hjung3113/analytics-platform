@@ -16,10 +16,19 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 //   - compensation restores the row only after the compensating PATCH
 //     resolves.
 
+import { captureApiSessionUser } from '../../../lib/api/client';
+import { withRequestedId } from '../../../lib/api/path';
 import { ApiError } from '../../../lib/api/types';
-import { useHostNotice } from '../../../lib/host/host-seam';
+import {
+  type VocDetailCommandSnapshot,
+  applyVocDetailCommandAnswer,
+  snapshotVocDetailForCommand,
+} from '../../../lib/cross-system/useVocDetail';
+import { vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
+import { getMountedHostNotice, useHostNotice } from '../../../lib/host/host-seam';
+import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
-import type { VocListItem } from '@ap/feature-shared';
+import type { VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { runTriageCompensation } from '../lib/triage-compensation';
@@ -38,18 +47,21 @@ import {
   isTriageFullOutput,
 } from '../lib/triage-types';
 import { refreshInboxPagesAfterOwnershipChange } from '../lib/voc-list-pages-cache';
-import type { TriageQueueOutcome } from './useTriageQueue';
+import type { TriageOwnWrites } from './useTriageOwnWrites';
 import { type CallToken, useUndoableMutation } from './useUndoableMutation';
 
 export interface UseTriageCommandArgs {
   voc: VocListItem;
-  serverReviewPostponedAt?: string | null;
+  ownWrites: TriageOwnWrites;
   onConfirmSuccess?: ((voc: VocListItem) => void) | undefined;
   onProcessed?: ((delta: 1 | -1) => void) | undefined;
   onMutationFailure?: ((vocId: string) => void) | undefined;
-  onQueueOutcome?: ((input: TriageInput, outcome: TriageQueueOutcome) => void) | undefined;
-  onOptimisticRollback?: ((vocId: string, input?: TriageInput) => void) | undefined;
-  onOptimisticRestore?: ((vocId: string, input?: TriageInput) => void) | undefined;
+  /** The server refused the command because the VOC is archived or gone. */
+  onArchived?: ((vocId: string) => void) | undefined;
+  onOptimisticRollback?: ((vocId: string) => void) | undefined;
+  onOptimisticRestore?: ((vocId: string) => void) | undefined;
+  onDraftRollback?: ((input: TriageInput) => void) | undefined;
+  onDraftDiscard?: ((input: TriageInput) => void) | undefined;
 }
 
 export interface UseTriageCommandResult {
@@ -59,13 +71,30 @@ export interface UseTriageCommandResult {
   undoLast: (token?: CallToken) => void;
 }
 
+type TriageCommandSnapshot = TriageSnapshot & {
+  input: TriageInput;
+  base: VocListItem;
+  isCommandUserActive: () => boolean;
+};
+
+function parseTriageSummary(vocId: string, output: TriageOutput): VocSummaryEnvelope | null {
+  try {
+    const parsed = withRequestedId(vocDetailResultSchema, vocId)(output);
+    return 'title' in parsed ? null : parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function useTriageCommand({
   voc,
-  serverReviewPostponedAt = null,
+  ownWrites,
   onConfirmSuccess,
   onOptimisticRestore,
   onOptimisticRollback,
-  onQueueOutcome,
+  onDraftRollback,
+  onDraftDiscard,
+  onArchived,
   onMutationFailure,
   onProcessed,
 }: UseTriageCommandArgs): UseTriageCommandResult {
@@ -76,6 +105,41 @@ export function useTriageCommand({
   const failuresRef = React.useRef(new WeakMap<TriageInput, () => void>());
   const invalidateTriageLists = () => {
     void queryClient.invalidateQueries({ queryKey: ['vocs', 'triage'] });
+  };
+  const settleAnswer = (
+    boundary: 'forward' | 'compensate',
+    input: TriageInput,
+    output: TriageOutput | null | undefined,
+    detailSnapshot?: VocDetailCommandSnapshot,
+  ): boolean => {
+    let summaryApplied = false;
+    let settledOutput = output;
+    if (output != null && !isTriageFullOutput(output)) {
+      const validatedSummary = parseTriageSummary(input.vocId, output);
+      settledOutput = validatedSummary;
+      if (validatedSummary !== null) {
+        summaryApplied = applyVocDetailCommandAnswer(
+          queryClient,
+          input.vocId,
+          validatedSummary,
+          detailSnapshot,
+        );
+      }
+      void queryClient.invalidateQueries({
+        queryKey: vocDetailQueryKey(input.vocId),
+        refetchType: 'active',
+      });
+    }
+    if (boundary === 'forward') ownWrites.answer(input, settledOutput);
+    else ownWrites.end(input, settledOutput);
+    return summaryApplied;
+  };
+  const recoverStaleWrite = (vocId: string, err: unknown): boolean => {
+    if (!(err instanceof ApiError && err.code === 'conflict.stale_write')) return false;
+    ownWrites.conflict(vocId, err.detail?.current_updated_at);
+    invalidateTriageLists();
+    void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vocId), exact: true });
+    return true;
   };
   const refreshInboxIfOwnerChanged = (
     input: TriageInput,
@@ -104,23 +168,34 @@ export function useTriageCommand({
   const onOptimisticRollbackRef = React.useRef(onOptimisticRollback);
   onOptimisticRollbackRef.current = onOptimisticRollback;
 
-  const onQueueOutcomeRef = React.useRef(onQueueOutcome);
-  onQueueOutcomeRef.current = onQueueOutcome;
+  const onArchivedRef = React.useRef(onArchived);
+  onArchivedRef.current = onArchived;
 
   const onOptimisticRestoreRef = React.useRef(onOptimisticRestore);
   onOptimisticRestoreRef.current = onOptimisticRestore;
+
+  const onDraftRollbackRef = React.useRef(onDraftRollback);
+  onDraftRollbackRef.current = onDraftRollback;
+
+  const onDraftDiscardRef = React.useRef(onDraftDiscard);
+  onDraftDiscardRef.current = onDraftDiscard;
 
   const {
     mutate: undoableMutate,
     undoLast,
     state: mutationState,
-  } = useUndoableMutation<TriageInput, TriageOutput, TriageSnapshot & { input: TriageInput }>({
+  } = useUndoableMutation<TriageInput, TriageOutput, TriageCommandSnapshot>({
+    isCommandUserActive: (snapshot) => snapshot.isCommandUserActive(),
     // No AbortSignal. An abort cannot un-send a forward PATCH the server may
     // already have committed (#857). The refetch and the compensating PATCH
     // are likewise not tied to the forward call's lifetime.
-    mutationFn: async (input: TriageInput): Promise<TriageOutput> => {
+    mutationFn: async (input, { isCommandUserActive }) => {
       try {
+        const detailSnapshot = snapshotVocDetailForCommand(queryClient, input.vocId);
         const output = await patchVocTriage(input);
+        if (!isCommandUserActive()) return output;
+        const summaryApplied = settleAnswer('forward', input, output, detailSnapshot);
+        onDraftDiscardRef.current?.(input);
         refreshInboxIfOwnerChanged(input, {
           ownerUserId: voc.owner_user_id ?? null,
           ownerTeamId: voc.owner_team_id ?? null,
@@ -132,23 +207,15 @@ export function useTriageCommand({
             onConfirmSuccess?.(voc);
           }
         }
-        if (output && !isTriageFullOutput(output)) {
-          void queryClient.invalidateQueries({
-            queryKey: ['voc', input.vocId],
-            refetchType: 'active',
-          });
-        }
         void invalidateRecovery(queryClient);
-        invalidateNavCounts(queryClient);
+        if (!summaryApplied) invalidateNavCounts(queryClient);
         invalidateTriageLists();
         return output;
       } catch (err) {
-        failuresRef.current.get(input)?.();
-        if (undoneRef.current.has(input)) {
-          onQueueOutcomeRef.current?.(input, 'late-failure');
-        }
-        if (err instanceof ApiError && err.code === 'conflict.stale_write') {
-          invalidateTriageLists();
+        if (isCommandUserActive()) {
+          failuresRef.current.get(input)?.();
+          ownWrites.end(input);
+          recoverStaleWrite(input.vocId, err);
         }
         throw err;
       } finally {
@@ -163,43 +230,48 @@ export function useTriageCommand({
     snapshot: (input: TriageInput) => ({
       ...buildTriageSnapshot(input, {
         triageState: voc.triage_state,
-        reviewPostponedAt: serverReviewPostponedAt,
+        reviewPostponedAt: voc.review_postponed_at,
         severity: voc.severity ?? null,
         ownerUserId: voc.owner_user_id ?? null,
         ownerTeamId: voc.owner_team_id ?? null,
         analyticsAreaId: voc.analytics_area_id ?? null,
       }),
       input,
+      base: voc,
+      isCommandUserActive: captureApiSessionUser(),
     }),
     compensateFn: async (snapshot, output: TriageOutput | null) => {
+      const { isCommandUserActive } = snapshot;
+      if (!isCommandUserActive()) return;
+      ownWrites.begin(snapshot.input, snapshot.base, true);
       try {
-        await runTriageCompensation({
+        let detailSnapshot: VocDetailCommandSnapshot | undefined;
+        const compensated = await runTriageCompensation({
           queryClient,
           snapshot,
           output,
-          restore: (vocId: string) => {
+          isCommandUserActive,
+          beforePatch: () => {
+            detailSnapshot = snapshotVocDetailForCommand(queryClient, snapshot.vocId);
+          },
+          restore: (vocId) => {
+            if (!isCommandUserActive()) return;
             refreshInboxIfOwnerChanged(snapshot.input, snapshot);
-            onOptimisticRestoreRef.current?.(
-              vocId,
-              ...(onQueueOutcomeRef.current ? [snapshot.input] : []),
-            );
-            onQueueOutcomeRef.current?.(snapshot.input, 'compensated');
+            onOptimisticRestoreRef.current?.(vocId);
             if (countedRef.current.delete(snapshot.input)) {
               onProcessedRef.current?.(-1);
             }
           },
         });
+        if (!isCommandUserActive()) return;
+        const summaryApplied = settleAnswer('compensate', snapshot.input, compensated, detailSnapshot);
         void invalidateRecovery(queryClient);
-        invalidateNavCounts(queryClient);
+        if (!summaryApplied) invalidateNavCounts(queryClient);
         invalidateTriageLists();
       } catch (err) {
-        onQueueOutcomeRef.current?.(snapshot.input, 'compensation-failure');
-        invalidateTriageLists();
-        // REV-4 case 1: the refetch-failure toast fires exactly once, here —
-        // BEFORE the rethrow; onCompensateError sees the __refetchFailure tag
-        // and skips so the user never sees the toast twice.
-        if (isRefetchFailure(err)) {
-          notify({ tone: 'error', message: REFETCH_FAILURE_TOAST });
+        if (isCommandUserActive()) {
+          ownWrites.end(snapshot.input);
+          if (!recoverStaleWrite(snapshot.input.vocId, err)) invalidateTriageLists();
         }
         throw err;
       }
@@ -211,19 +283,17 @@ export function useTriageCommand({
     // later, only if the forward PATCH succeeds.
     onAbort: (input: TriageInput) => {
       undoneRef.current.add(input);
-      onOptimisticRestoreRef.current?.(input.vocId, ...(onQueueOutcomeRef.current ? [input] : []));
+      ownWrites.undo(input);
+      onDraftDiscardRef.current?.(input);
+      onOptimisticRestoreRef.current?.(input.vocId);
       invalidateTriageLists();
     },
-    // REV-4: surface a toast when compensateFn rejects. Two paths land here:
-    //   a) Refetch failure — compensateFn already toasted and tagged the
-    //      error with __refetchFailure; skip toasting again here.
-    //   b) Compensating PATCH failure (e.g. 409) — toast the generic undo error.
-    onCompensateError: (err: unknown) => {
-      if (isRefetchFailure(err)) {
-        // Already toasted by the compensateFn catch block.
-        return;
-      }
-      notify({ tone: 'error', message: COMPENSATE_FAILURE_TOAST });
+    onCompensateError: (err, { isCommandUserActive }) => {
+      if (!isCommandUserActive()) return;
+      getMountedHostNotice(notify)({
+        tone: 'error',
+        message: isRefetchFailure(err) ? REFETCH_FAILURE_TOAST : COMPENSATE_FAILURE_TOAST,
+      });
     },
     // Error matrix (PLAN-21 §302-307): handle via onError so we get the actual error object.
     // REV-1 #5: use the original input.vocId (closure on the failing mutate call),
@@ -235,19 +305,18 @@ export function useTriageCommand({
         onMutationFailureRef.current?.(input.vocId);
       }
       if (decision.restore) {
-        (onOptimisticRollbackRef.current ?? onOptimisticRestoreRef.current)?.(
-          input.vocId,
-          ...(onQueueOutcomeRef.current ? [input] : []),
-        );
+        onDraftRollbackRef.current?.(input);
+        (onOptimisticRollbackRef.current ?? onOptimisticRestoreRef.current)?.(input.vocId);
       }
       if (!decision.restore) {
-        onQueueOutcomeRef.current?.(input, decision.lockPanel ? 'locked' : 'archived');
+        onDraftDiscardRef.current?.(input);
+        if (!decision.lockPanel) onArchivedRef.current?.(input.vocId);
         invalidateTriageLists();
       }
       if (decision.lockPanel) {
         setPanelLocked(true);
       }
-      notify({
+      getMountedHostNotice(notify)({
         tone: decision.toast.level === 'warning' ? 'warning' : 'error',
         message: decision.toast.message,
       });

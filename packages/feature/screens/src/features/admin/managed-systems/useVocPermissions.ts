@@ -13,6 +13,7 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
 import { BATCH_WRITE_UNCONFIRMED_COPY } from '../../../lib/copy/admin-permissions';
 import { useHostLang } from '../../../lib/host/host-seam';
+import { isOlderUpdatedAt } from '../../../lib/updated-at';
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
 import { permissionGrantsListKey, permissionGrantsListQuery, useRevokePermission } from '../permissions/useRevokePermission';
@@ -53,12 +54,6 @@ const provedUnappliedOnConfirm = (error: unknown) =>
     error.code === 'not_found.record'
     || error.code === 'validation.failed'
   ));
-function isOlderUpdatedAt(incoming: string | undefined, existing: string | undefined): boolean {
-  if (!incoming || !existing) return false;
-  const inMs = Date.parse(incoming);
-  const exMs = Date.parse(existing);
-  return Number.isFinite(inMs) && Number.isFinite(exMs) && inMs < exMs;
-}
 
 /** A system the server gives no mode for is open to everyone. */
 const modeIn = (list: readonly ManagedSystemDto[] | undefined, id: string): VocMode => list?.find(s => s.id === id)?.voc_create_mode ?? 'open';

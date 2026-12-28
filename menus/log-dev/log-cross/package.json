@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-log-cross",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "ap": {
-    "sdk": ">=0.68.0 <0.69.0"
+    "sdk": ">=0.69.0 <0.70.0"
   },
   "type": "module",
   "exports": {
@@ -20,7 +20,7 @@
   "dependencies": {
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
-    "lucide-react": "^1.95.0",
+    "lucide-react": "^1.96.0",
     "@ap/components": "workspace:*",
     "@ap/ui": "workspace:*",
     "@ap/mock-server": "workspace:*"

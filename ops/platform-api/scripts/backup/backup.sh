@@ -85,6 +85,7 @@ BACKEND_WAS_RUNNING=0
 BACKEND_STOPPED=0
 STOP_AT=0
 RESTART_FAILED=0
+NOTE_DUE=0 # 1 while a refusal can print a compose command; upgrade.sh writes the note for its nested backup
 restart_backend() {
   if [ "$BACKEND_STOPPED" -eq 1 ] && [ "$KEEP_STOPPED" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then
     # shellcheck disable=SC2046 # three plain words: bk_read_running_backend checked the name
@@ -98,18 +99,24 @@ restart_backend() {
   fi
 }
 cleanup() {
-  local rc=$?
+  local rc=$? lock_left=0
   # No second signal may cut the restart and the lock release short. No child is running here: bash runs a trap only
   # between commands, so an interrupt waits for the active docker call and this cleanup then restarts and releases.
   trap '' INT TERM HUP
   trap - EXIT
+  # A message that cannot be written (a full disk, a reader that has gone) must not skip the restart or the lock release.
+  trap '' PIPE XFSZ
+  set +e
+  { [ "$rc" -eq 0 ] || [ "$NOTE_DUE" -eq 0 ]; } || bk_shell_note
   restart_backend
-  bk_lock_release
+  bk_lock_release || lock_left=1
   if [ -d "$WORK" ]; then
-    [ "$rc" -eq 0 ] || bk_log "failed; partial files removed: $WORK"
-    rm -rf -- "${WORK:?}"
+    if ! rm -rf -- "${WORK:?}"; then bk_log "WARNING: could not remove the partial files $WORK"
+    elif [ "$rc" -ne 0 ]; then bk_log "failed; partial files removed: $WORK"; fi
   fi
   [ "$rc" -eq 0 ] || { [ "$KEEP_STOPPED" -eq 0 ] || [ "$BACKEND_STOPPED" -eq 0 ] || bk_log 'backend left stopped (--keep-stopped)'; }
+  # The next scheduled backup would be refused: only a failure of this run is mailed.
+  [ "$rc" -ne 0 ] || rc="$lock_left"
   exit "$rc"
 }
 trap 'exit 130' INT
@@ -118,10 +125,13 @@ trap 'exit 129' HUP
 trap cleanup EXIT
 bk_lock_acquire backup
 bk_require_mc_image
+# Under the lock of upgrade.sh: its printed commands name the data as it was when that run started.
+if [ "$BK_LOCK_HELD" -eq 0 ] && [ -n "${BK_PARENT_VALUES:-}" ]; then BK_HINT_VALUES="$BK_PARENT_VALUES"; else bk_read_hint_values; NOTE_DUE=1; fi
 
 # 1. Data services up (no dependencies started), identity check.
 bk_log "project $PROJECT: starting postgres and minio if needed"
 bk_data_services_up
+NOTE_DUE=0
 ident="$(bk_psql -d postgres -c "select (select count(*) from pg_database where datname='platform') || ' ' || (select count(*) from pg_database where datname='feedbackops') || ' ' || (select count(*) from pg_roles where rolname in ('platform_app','platform_migrate')) || ' ' || (select count(*) from pg_roles where rolname like 'fops\\_%')")"
 if [ "$ident" != '1 0 2 0' ]; then
   bk_die "unsupported identity (database platform / feedbackops / platform_* roles / fops_* roles = '$ident'). Backup supports installs on the platform identity (v0.24.0 and later). A pre-0076 or mixed install must finish the identity cutover first: ops/platform-api/docs/release/oidc-and-images.md and apps/platform-api/docs/04-database-and-migrations.md."

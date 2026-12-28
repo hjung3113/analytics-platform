@@ -68,6 +68,7 @@ shell structure and behavior remain owned by the platform UI contract.
 | `accent-neutral` / `accent-neutral-soft` | 미평가·보조 상태의 dot 및 배경 |
 | `scrim-modal` / `scrim-palette` | 대화상자·서랍 / Command Palette 뒤를 덮는 면. 투명도까지 든 색이라 `/80` 같은 투명도를 붙이지 않는다 |
 | `border-control` | 입력·select·checkbox 등 식별에 필요한 interactive 경계 |
+| `surface-pane-floor` / `border-pane` | 한 탭에 화면을 둘 이상 놓을 때의 바닥 / 화면 카드의 테두리([규칙](packages/sdk/shell/DESIGN.md#shell-visual-rules)) |
 | `surface-sunken` | 표 열 머리·검색 배경·progress track·recessed 보조 영역 |
 | `cat-purple` / `cat-teal` / `cat-amber` | 범주 tag·series 구분; 성공·실패 판정이나 CTA에 쓰지 않음 |
 
@@ -128,8 +129,9 @@ shell structure and behavior remain owned by the platform UI contract.
 | 공유 `text-text-warning-label` | card/warn-soft/canvas/sunken/hover/selected | 작은 경고 의미 글자 |
 | 공유 `text-text-danger-label` | card/danger-soft/canvas/sunken/hover/selected | 작은 오류 의미 글자 |
 | `text-secondary` (neutral label) | sunken/neutral-soft | 중립 배지·필수 미평가 설명 |
-| `border-control` | card/canvas/sunken/hover/selected/sidebar | interactive control 식별 경계로 모두 ≥3:1; text-muted와 독립된 중립 색 |
+| `border-control` | card/canvas/sunken/hover/selected/sidebar/pane-floor | interactive control 식별 경계로 모두 ≥3:1; text-muted와 독립된 중립 색 |
 | `border-subtle` | 구조 divider·card·행 구분 | 입력/checkbox의 유일한 식별 경계로 사용 금지 |
+| `border-pane` | 화면 카드의 테두리 | 바닥·카드와 3:1이 되지 않는다. 입력 경계, 손잡이나 상태 표시에 쓰지 않는다 |
 | 공유 `focus-ring` / 플랫폼 `accent-primary` | sidebar/hover/selected | opaque focus/current 막대; 색 외 형태 단서 동반 |
 
 [#193/#194/#210 대비 측정](docs/design/design-system-history.md#allowed-foregroundsurface-pairs)
@@ -157,6 +159,8 @@ v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styl
 `StatusBadge` vocabulary는 **success / warning / danger / neutral / info**다. 실제 데이터 판정은 [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 원천·관측 시각에 근거한다. success는 확인된 긍정, warning은 확인된 주의, danger는 확인된 실패, neutral은 미평가/보조, info는 정보 전달의 시각 역할이다. unknown·permission 제한·미수집을 화면 임의로 success/failure로 바꾸지 않는다. 업무 흐름 상태 배지(`StatusBadgeFrame`, 마일스톤·설문·군집·Finding)는 이 vocabulary에 `internal-*` tone을 더한 같은 tone 표에서 라벨·점 색을 받는다(`muted` = neutral); 배경은 배지마다 다르다(#3923).<a name="rule-status-vocabulary"></a><!-- cite: `StatusBadge` vocabulary는 --><a name="rule-status-unknown"></a><!-- cite: unknown·permission 제한·미수집을 화면 임의로 -->
 
 작은 badge text는 공유 `text-text-*-label`, neutral은 secondary이며 soft fill/dot은 별도 vivid accent를 쓴다. text+icon/shape로 의미를 함께 전달한다. 평범한 label에 새 상태 색을 만들지 않는다. 범주/제품 milestone label은 성공 판정과 다르다. 새로운 Tone은 플랫폼 디자인 결정으로 다룬다.<a name="rule-badge-category-tone"></a><!-- cite: 범주/제품 milestone label은 성공 판정과 다르다 --><a name="rule-badge-no-new-color"></a><!-- cite: 평범한 label에 새 상태 색을 만들지 않는다 --><a name="rule-status-text-and-shape"></a><!-- cite: text+icon/shape로 의미를 함께 전달한다 -->
+
+목록에서 평범한 상태는 점과 글자로 보인다. 바탕을 칠한 배지는 «다시 처리 중», «담당자 없음»처럼 살펴야 할 것에만 쓴다. 번호, 시스템, 시각 같은 평범한 사실은 글자로 적는다.
 
 `Badge`의 `secondary`는 `bg-surface-sunken` 바탕과 `border-border-subtle` 테두리를 쓴다. Hover는 `hover:bg-surface-sunken/80`으로 표시한다.
 

@@ -17,7 +17,7 @@ function checkpoint(mode: Layout['mode'], weight: number, height: number) {
     spec: {
       panelIds: ['p', 'a', 'b', 'c', 'edge', 'float'], primaryId: 'p', initialPreset: 'base', initialMode: mode,
       presets: [{ id: 'base', layout: group('p') }],
-      sharedRows: [{ id: 'bottom', panels: ['c'] }],
+      sharedRows: [{ id: 'bottom', panels: ['c'] }], preferredHeights: new Map([['p', height]]),
     },
     viewport: null,
   };

@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { readAdminList } from '../../../../lib/api/admin-read-denial';
 import { ApiError } from '../../../../lib/api/types';
 import { HeadTargetHost } from '../../../../test/primary-action-host';
+import { parseWith } from '../../../../test/parse-with';
 import { permissionGrantsListQuery } from '../useRevokePermission';
 import {
   directPermissionGrantSchema,
@@ -377,7 +378,7 @@ function installApi(
         if (!actorId) throw new Error('Grant options request did not include actor_id');
         if (options.deferGrantOptionsFor?.includes(actorId)) await grantOptionsWaiter;
         const grantOptions = options.grantOptionsByActor?.[actorId] ?? grantOptionsFor(actorId);
-        return { data: parser.parse(permissionGrantOptionsSchema.parse(grantOptions)) };
+        return { data: await parseWith(parser, permissionGrantOptionsSchema.parse(grantOptions)) };
       }
 
       const revokeMatch = path.match(/^\/permissions\/(grants|denies)\/([^/]+)\/revoke$/);

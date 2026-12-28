@@ -94,69 +94,121 @@ export function dockTrackBoxes(tracks: readonly number[]) {
   });
 }
 
+/** CSS and measured boxes use the same track edges, including the minimum-size overflow. */
+function splitEdges<T>({ weights, minimums, children }: Split, extent: T, minTotal: number, { px, add, subtract, proportional, min, max, store }: Lengths<T>) {
+  const count = children.length;
+  const total = sumWeights(weights);
+  let prefix = px(0);
+  let minimum = 0;
+  const edges = [px(0)];
+  for (let index = 0; index < count; index++) {
+    const floor = minimums[index] ?? 0;
+    minimum += floor;
+    if (index === count - 1) {
+      edges.push(store(max(extent, px(minTotal))));
+      break;
+    }
+    prefix = store(add(prefix, max(px(floor), proportional(extent, weights[index] ?? 0, total))));
+    const offset = max(px(minimum), min(prefix, subtract(extent, px(minTotal - minimum))));
+    edges.push(store(offset));
+  }
+  return edges;
+}
+
+/** The farthest drawn edge, including nested tracks that run past their allocated extent. */
+function contentExtent(node: NodeGeometry, axis: Axis, extent: number): number {
+  if ('group' in node) return extent;
+  if (node.axis !== axis) return Math.max(extent, ...node.children.map(child => contentExtent(child, axis, extent)));
+  const count = node.children.length;
+  const edges = splitEdges(node, extent, sumWeights(node.minimums), pixels);
+  return node.children.reduce((end, child, index) => {
+    const track = trackBox(edges[index] ?? 0, edges[index + 1] ?? extent, index, count, pixels);
+    return Math.max(end, track.offset + contentExtent(child, axis, track.extent));
+  }, extent);
+}
+
 function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handlers: {
   group: (node: Extract<NodeGeometry, { group: FreeGroup }>, box: Box<T>) => void;
-  split?: (split: Split, edges: T[]) => void;
+  split?: (split: Split, edges: T[], scrolls: boolean) => void;
   separator?: (split: Split, index: number, box: Box<T>) => void;
   /** On screen, each split owns a positioned containing block. */
   open?: (split: Split, box: Box<T>) => { box: Box<T>; close: () => void };
+  /** Called for the outermost horizontal split when its minimums exceed its width; returns adjusted child dimensions and horizontal scroll offset. */
+  scroll?: (split: Split, box: Box<T>, minTotal: number) => { width: T; height: T; x: T; y: T } | null;
 }) {
-  const { px, add, subtract, proportional, min, max, store } = ops;
-  function walk(node: NodeGeometry, box: Box<T>) {
+  const { px, add, subtract, store } = ops;
+  function walk(node: NodeGeometry, box: Box<T>, inHorizontalScroll: boolean) {
     if ('group' in node) {
       handlers.group(node, box);
       return;
     }
     const scope = handlers.open?.(node, box);
     if (scope) box = scope.box;
-    const { axis, children, weights, minimums } = node;
+    const { axis, children } = node;
     const start = axis === 'width' ? 'left' : 'top';
     const count = children.length;
     const extent = box[axis];
-    const total = sumWeights(weights);
-    const minTotal = sumWeights(minimums);
-    let prefix = px(0);
-    let minimum = 0;
-    const edges = [px(0)];
-    for (let index = 0; index < count; index++) {
-      const floor = minimums[index] ?? 0;
-      minimum += floor;
-      if (index === count - 1) {
-        edges.push(store(max(extent, px(minTotal))));
-        break;
-      }
-      prefix = store(add(prefix, max(px(floor), proportional(extent, weights[index] ?? 0, total))));
-      const offset = max(px(minimum), min(prefix, subtract(extent, px(minTotal - minimum))));
-      edges.push(store(offset));
-    }
-    handlers.split?.(node, edges);
+    const minTotal = sumWeights(node.minimums);
+    const scrolled = !inHorizontalScroll && axis === 'width'
+      ? handlers.scroll?.(node, box, minTotal) ?? null
+      : null;
+    const edges = splitEdges(node, scrolled?.width ?? extent, minTotal, ops);
+    const scrolls = scrolled !== null;
+    const childBox = scrolled
+      ? { ...box, left: subtract(box.left, scrolled.x), top: subtract(box.top, scrolled.y), width: scrolled.width, height: scrolled.height }
+      : box;
+    handlers.split?.(node, edges, scrolls);
     children.forEach((child, index) => {
       const { offset, extent: trackExtent, separator } = trackBox(edges[index] ?? px(0), edges[index + 1] ?? extent, index, count, ops);
       if (index > 0) {
-        handlers.separator?.(node, index - 1, { ...box, [start]: add(box[start], separator), [axis]: px(HIT) });
+        handlers.separator?.(node, index - 1, { ...childBox, [start]: add(childBox[start], separator), [axis]: px(HIT) });
       }
       walk(child, {
-        ...box,
-        [start]: store(add(box[start], offset)),
+        ...childBox,
+        [start]: store(add(childBox[start], offset)),
         [axis]: store(trackExtent),
-      });
+      }, inHorizontalScroll || scrolls);
     });
     scope?.close();
   }
   let top = 0;
   for (const { node, height } of rows) {
-    walk(node, { ...whole, top: px(top), height: height === undefined ? whole.height : px(height) });
+    walk(node, { ...whole, top: px(top), height: height === undefined ? whole.height : px(height) }, false);
     top += (height ?? 0) + DOCK_GAP;
   }
 }
 
-export function measureDock(rows: RowGeometry[], { width, height }: Dimensions) {
+export type DockScrollPosition = { left: number; top: number };
+
+export type MeasureDockOptions = {
+  /** False: a line too narrow for its minimums runs past the layout and does not scroll. */
+  scrolls?: boolean;
+  scrollbarHeight?: number;
+  scrollbarWidth?: number;
+  lineScroll?: ReadonlyMap<string, DockScrollPosition>;
+};
+
+export function measureDock(rows: RowGeometry[], { width, height }: Dimensions, options?: MeasureDockOptions) {
+  const scrollbarHeight = Math.max(0, options?.scrollbarHeight ?? 0);
+  const scrollbarWidth = Math.max(0, options?.scrollbarWidth ?? 0);
   const groups: { group: FreeGroup; box: { x: number; y: number; width: number; height: number } }[] = [];
-  const splits: { path: number[]; axis: Axis; tracks: number[]; minimums: number[] }[] = [];
+  const splits: { key: string; path: number[]; axis: Axis; tracks: number[]; minimums: number[]; scrolls: boolean }[] = [];
   project(rows, { left: 0, top: 0, width, height }, pixels, {
     group: ({ group }, { left: x, top: y, width, height }) => groups.push({ group, box: { x, y, width, height } }),
-    split: ({ path, axis, minimums }, edges) => {
-      splits.push({ path, axis, minimums, tracks: edges.slice(1).map((end, index) => end - (edges[index] ?? 0)) });
+    scroll: (split, box, minTotal) => {
+      if (options?.scrolls === false || minTotal <= box.width) return null;
+      const height = Math.max(0, box.height - scrollbarHeight);
+      const position = options?.lineScroll?.get(split.key);
+      const left = position?.left ?? 0;
+      const top = position?.top ?? 0;
+      const overflow = scrollbarWidth > 0 || top > 0 ? contentExtent(split, 'height', height) - height : 0;
+      const width = overflow > 0.5 ? Math.max(0, box.width - scrollbarWidth) : box.width;
+      const x = left > 0 ? Math.min(left, contentExtent(split, 'width', width) - width) : 0;
+      const y = Math.min(Math.max(0, top), overflow);
+      return { width, height, x, y };
+    },
+    split: ({ key, path, axis, minimums }, edges, scrolls) => {
+      splits.push({ key, path, axis, minimums, scrolls, tracks: edges.slice(1).map((end, index) => end - (edges[index] ?? 0)) });
     },
   });
   return { groups, splits };

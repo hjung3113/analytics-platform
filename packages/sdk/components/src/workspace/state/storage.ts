@@ -3,6 +3,8 @@ import type { Registry } from '@ap/kernel';
 import { legacyMenuPreferenceOwner } from '../../legacyMenuPreference';
 import { WORKSPACE_ID } from '../../dock/workspaceGeometry';
 import { hasDeletedPanelEntries } from './commands';
+import { recordOf } from './declared';
+export { sameRecord } from './declared';
 import { parseStoredWorkspace } from './read';
 import type { Ctx, WorkspaceState } from './types';
 
@@ -106,8 +108,8 @@ function readLegacy(storage: PanelWorkspaceStorage, legacy: LegacyWorkspace | un
 }
 
 export function serializePreference(state: WorkspaceState, persistMaximize = false): string {
-  const { maximized, ...preference } = state;
-  return JSON.stringify(persistMaximize && maximized ? state : preference);
+  const { maximized: _maximized, ...preference } = state;
+  return JSON.stringify(recordOf(persistMaximize ? state : preference));
 }
 
 export type RefusedWrites = { refusedBase?: string; refusedScopes: Map<string, string> };

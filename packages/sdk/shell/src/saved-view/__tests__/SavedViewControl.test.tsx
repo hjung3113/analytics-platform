@@ -4,7 +4,7 @@ import { House } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type GroupMember, type MenuViewPanels, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useTabWork, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
 import type { ViewSelectorProps } from '@ap/components';
@@ -676,7 +676,7 @@ describe('sharing keeps its input until the store answers ok (C1)', () => {
   // The conflict text says the latest version was loaded, so it shows only when the reread could read it.
   it.each([
     ['denied', (store: FakeViewStore, id: string) => { store.denied.add(id); }, '저장할 권한이 없습니다'],
-    ['throwing', (store: FakeViewStore) => { store.failGet = true; }, '지금은 저장할 수 없습니다'],
+    ['throwing', (store: FakeViewStore) => { store.failGet = true; }, '잠시 뒤 다시 시도하세요.'],
   ])('a share conflict whose reread is %s keeps the picker and says why, not that the latest version was loaded', async (_name, breakRead, text) => {
     const user = userEvent.setup();
     const store = createFakeViewStore([]);
@@ -3235,7 +3235,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         }, 15_000);
 
         it.each([
-          ['fails', (store: FakeViewStore, _id: string, broken: boolean) => { store.failGet = broken; }, '지금은 저장할 수 없습니다'],
+          ['fails', (store: FakeViewStore, _id: string, broken: boolean) => { store.failGet = broken; }, '잠시 뒤 다시 시도하세요.'],
           ['is denied', (store: FakeViewStore, id: string, broken: boolean) => { if (broken) store.denied.add(id); else store.denied.delete(id); }, '저장할 권한이 없습니다'],
         ] as const)('keeps the step open when the read for «나만» %s, and a retry that can read ends it', async (_name, breakRead, text) => {
           const { user, store } = await keptPrivate();
@@ -3412,7 +3412,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         }, 15_000);
 
         describe('what is said after a write comes from the store', () => {
-          const NOT_SAVED = '지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.';
+          const NOT_SAVED = '잠시 뒤 다시 시도하세요.';
           const CHANGED = '다른 곳에서 먼저 바뀌었습니다. 바뀐 저장본을 불러왔습니다. 내용을 확인하고 다시 저장하세요.';
           const FAILED = '«나만»으로 바꾸지 못했습니다.';
           const PERSON_FACT = `"${NAME}" 뷰는 지금 1명과 공유 중입니다.`;
@@ -3560,7 +3560,8 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           await screen.findByRole('dialog', { name: '공유 대상' });
         };
         const renameGroup = async (user: User, from: string, to: string) => {
-          await user.click(sharePicker().getByRole('button', { name: `${from} 편집` }));
+          // The groups are read when the picker opens.
+          await user.click(await sharePicker().findByRole('button', { name: `${from} 편집` }));
           const editor = within(await screen.findByRole('dialog', { name: '그룹 편집' }));
           await user.clear(editor.getByLabelText('그룹 이름'));
           await user.type(editor.getByLabelText('그룹 이름'), to);
@@ -3579,7 +3580,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
 
         it('names a group as the picker does after it was renamed there', async () => {
           const { user } = await lost(undefined, async user => {
-            await user.click(sharePicker().getByRole('button', { name: '야간조 편집' }));
+            await user.click(await sharePicker().findByRole('button', { name: '야간조 편집' }));
             const editor = within(await screen.findByRole('dialog', { name: '그룹 편집' }));
             await user.clear(editor.getByLabelText('그룹 이름'));
             await user.type(editor.getByLabelText('그룹 이름'), '심야조');
@@ -3826,6 +3827,73 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     expect(store.calls).toEqual([]);
   }, 15_000);
 
+  it('a switch question with unsaved panels kept in tab memory reports the reason while the body is away and saves once the body returns', async () => {
+    const user = userEvent.setup();
+    const C = viewOf({ ...L1, id: 'l3', name: '셋째 뷰' } as never);
+    const store = createFakeViewStore([L1, C]);
+    const lifetime = {};
+    const listeners = new Set<() => void>();
+    let scopeGate: ReturnType<typeof gateOf> | null = null;
+    let snap = session;
+    const adapter = testAdapter({
+      session: () => snap,
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      validateScope: async () => {
+        if (scopeGate) await scopeGate.promise;
+        return { status: 'valid', grantedRooms: ['R1'] };
+      },
+    });
+    function Body() {
+      const tabWork = useTabWork<MenuViewPanels>();
+      const [made, setMade] = useState(true);
+      useSavedViewPanels({
+        value: edited, lifetime, unsaved: made ? 'easy' : null, onOpen: () => {},
+        onViewIdChange: (_id, saved) => { if (saved) setMade(false); },
+      });
+      useLayoutEffect(() => {
+        tabWork?.keep(edited, made, undefined, { graph: edited, lifetime, heldBy: null, made: made ? 'easy' : null });
+      }, [tabWork, made]);
+      return null;
+    }
+    function Screen() {
+      const { scope } = useHostPlatform();
+      return <>{scope.status === 'valid' && <Body />}<GlobalContextBar /></>;
+    }
+    window.history.replaceState(null, '', `/?scopeId=MEM&${period}`);
+    render(<I18nProvider>
+      <PlatformProvider registry={registry} adapter={adapter} savedViews={store} mainTabs>
+        <Probe /><Screen /><ToastProbe />
+      </PlatformProvider>
+    </I18nProvider>);
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+
+    scopeGate = gateOf();
+    snap = { ...session };
+    act(() => { listeners.forEach(listener => listener()); });
+    await waitFor(() => expect(platform.scope.status).toBe('validating'));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', row(C.name)));
+    await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
+    await waitFor(() => expect(toasts()).toContain('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.'));
+    expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull();
+    expect(store.calls).toEqual([]);
+
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', row(C.name)));
+    await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' });
+    const release = scopeGate;
+    scopeGate = null;
+    act(() => { release.release(); });
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await user.click(screen.getByRole('button', { name: '새 뷰로 저장하고 이동' }));
+    const dialog = await screen.findByRole('dialog', { name: '뷰 저장' });
+    await user.type(within(dialog).getByLabelText('뷰 이름'), '돌아온 패널 뷰');
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${C.name}`));
+    expect(store.calls).toEqual(['save']);
+    expect([...store.rows.values()].find(v => v.name === '돌아온 패널 뷰')).toMatchObject({ kind: 'menu-view', panels: edited });
+  }, 15_000);
+
   it('a switch question opened while saving is blocked saves the screen of its press once the reason clears', async () => {
     const user = userEvent.setup();
     const C = viewOf({ ...L1, id: 'l3', name: '셋째 뷰' } as never);
@@ -3887,16 +3955,16 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     const calls = store.calls.length;
     const press = overwriteBy(user, 'menu');
     await press();
-    const ask = await screen.findByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
+    const ask = await screen.findByRole('alertdialog', { name: '이 뷰를 덮어쓸까요?' });
     expect([store.calls.length, store.rows.get(L1.id)]).toEqual([calls, L1]);
     await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 1, panels: edited }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: '이 뷰를 덮어쓸까요?' })).toBeNull());
     // Next direct save asks nothing and writes the next version.
     act(() => { platform.setGlobal({ from: '2026-09-02T00:00:00', to: '2026-09-03T00:00:00' }); });
     await waitFor(() => expect(document.body.style.pointerEvents).not.toBe('none'));
     await press();
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 2, panels: edited }));
-    expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull();
+    expect(screen.queryByRole('alertdialog', { name: '이 뷰를 덮어쓸까요?' })).toBeNull();
   }, 15_000);
 });

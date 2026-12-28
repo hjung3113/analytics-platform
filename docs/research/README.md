@@ -4,6 +4,8 @@
 
 ## 현행
 
+- MCC 전체 재설계: [화면과 사용 경험](2026-12-28-mcc-whole-ux.md) · [상태, 규칙, 성능 구조](2026-12-28-mcc-whole-structure.md) · [조건부 강조 검토](2026-12-28-conditional-highlight-review.md) — 고른 것은 [설계](../design/mcc-timeline-analysis.md)와 [조건부 강조](../design/conditional-highlight.md)가 소유한다.
+- 메뉴 기준 플랫폼 기능: [객체, 역할, 권한](2026-12-28-platform-by-menu-structure.md) · [화면과 사용 경험](2026-12-28-platform-by-menu-ux.md) · [분석 기록의 자리](2026-12-28-platform-by-menu-analysis-notes.md) — 고른 것은 [설계](../design/platform-functions-by-menu.md)가 소유한다.
 - [플랫폼 구축 리서치 종합](platform-build-2026-09-22/SYNTHESIS.md) — 폴링·계산 세대(#165)·서버(#155) 착수 때 설계 입력.
 - [반도체 도메인 외부 조사](semiconductor-domain-2026-09-24/README.md) — SEMI 표준·제품 자료를 우리 용어에 대 본 조사.
 - [생성형 카탈로그 미뤄둔 설계](2026-11-10-devkit-generated-catalog-deferred-design.md) — 생성형 SDK Catalog를 다시 열 때의 출발점([스킬 설계](../design/devkit-sdk-consumer-skill.md)가 소유).

@@ -12,6 +12,7 @@ import { AppShell } from '../../frame/AppShell';
 import { SHELL_MESSAGES } from '../../messages';
 import { SAVED_VIEW_MESSAGES } from '../text';
 import { OpenApprovalReview, type ApprovalReview, type ReviewHandle } from '../approvalReview';
+import { REVIEW_PARTS } from '../reviewParts';
 
 function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
 
@@ -398,7 +399,7 @@ describe('P14: openReview checks live required Scope', () => {
         proposal: { view: ctx.waiting, href: ctx.startUrl },
         requester: 'u9',
         origin,
-        frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+        parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
       });
     });
     expect(handle).toBeNull();
@@ -416,7 +417,7 @@ describe('P7, P8, P10, P18 & R5-1: single review slot store', () => {
         proposal: { view: ctx.waiting, href: ctx.startUrl },
         requester: 'u9',
         origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-        frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+        parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
       });
     });
     expect(await screen.findByRole('region', { name: '승인 검토' })).toBeVisible();
@@ -442,7 +443,7 @@ describe('P7, P8, P10, P18 & R5-1: single review slot store', () => {
           proposal: { view: ctx.waiting, href: ctx.startUrl },
           requester: 'u9',
           origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-          frame: {
+          parts: REVIEW_PARTS, frame: {
             scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false,
             onAction: async () => {
               await gate.promise;
@@ -542,7 +543,7 @@ describe('P7, P8, P10, P18 & R5-1: single review slot store', () => {
           proposal: { view: waiting, href: openUrl },
           requester: 'u1',
           origin: { visit: host.visit, entry: host.appliedUrl },
-          frame: { scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true, onAction: async () => ({ ok: true as const, value: null }) },
+          parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true, onAction: async () => ({ ok: true as const, value: null }) },
         });
       });
       expect(handle!.isOpen()).toBe(true);
@@ -575,7 +576,7 @@ describe('P7, P8, P10, P18 & R5-1: single review slot store', () => {
         proposal: { view: ctx.waiting, href: ctx.startUrl },
         requester: 'u9',
         origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-        frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+        parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
       });
     });
     expect(handle!.isOpen()).toBe(true);
@@ -615,7 +616,7 @@ describe('P7, P8, P10, P18 & R5-1: single review slot store', () => {
       approved: { view: ctx.approved, href: ctx.startUrl },
       requester: 'u9',
       origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-      frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+      parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
     });
     act(() => { ctx.open(makeReview('신청 A')); });
     const aside = await screen.findByRole('complementary', { name: '승인 검토' });
@@ -638,7 +639,7 @@ describe('P7, P8, P10, P18 & R5-1: single review slot store', () => {
       proposal: { view: { ...ctx.waiting, name }, href: ctx.startUrl },
       requester: 'u9',
       origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-      frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction },
+      parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction },
     });
     act(() => {
       ctx.open(makeReview('신청 A', async () => { await gateA.promise; settledA.resolve(); return { ok: false, reason: 'unavailable' }; }));
@@ -669,7 +670,7 @@ describe('P7, P8, P10, P18 & R5-1: single review slot store', () => {
         proposal: { view: ctx.waiting, href: ctx.startUrl },
         requester: 'u9',
         origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-        frame: {
+        parts: REVIEW_PARTS, frame: {
           scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false,
           onAction: async () => { await actionGate.promise; actionSettled.resolve(); return { ok: true as const, value: null }; },
         },
@@ -746,7 +747,7 @@ describe('P9 & P13: deferred focus, ReviewHandle, and completion toast', () => {
       proposal: { view: ctx.waiting, href: ctx.startUrl },
       requester: 'u9',
       origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-      frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+      parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
     };
     let h1: ReviewHandle | null = null;
     let h2: ReviewHandle | null = null;
@@ -863,7 +864,7 @@ describe('S1-S3: controlled PaneScreenProvider review slot under Activity (DESIG
         proposal: { view: ctx.waiting, href: ctx.startUrl },
         requester: 'u1',
         origin,
-        frame: {
+        parts: REVIEW_PARTS, frame: {
           scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true,
           onAction: async () => {
             await ctx.store.get(ctx.waiting.id);
@@ -904,7 +905,7 @@ describe('S1-S3: controlled PaneScreenProvider review slot under Activity (DESIG
         proposal: { view: ctx.waiting, href: ctx.startUrl },
         requester: 'u1',
         origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-        frame: { scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true, onAction: async () => ({ ok: true as const, value: null }) },
+        parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true, onAction: async () => ({ ok: true as const, value: null }) },
       });
     });
     expect(await screen.findByRole('region', { name: '승인 검토' })).toBeVisible();
@@ -924,7 +925,7 @@ describe('S1-S3: controlled PaneScreenProvider review slot under Activity (DESIG
         proposal: { view: ctx.waiting, href: ctx.startUrl },
         requester: 'u1',
         origin: { visit: ctx.getHost().visit, entry: ctx.getHost().appliedUrl },
-        frame: { scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true, onAction: async () => ({ ok: true as const, value: null }) },
+        parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: false, canWithdraw: true, onAction: async () => ({ ok: true as const, value: null }) },
       });
     });
     expect(await screen.findByRole('region', { name: '승인 검토' })).toBeVisible();
@@ -970,7 +971,7 @@ describe('D7: parity positives and P9 close-time check', () => {
         proposal: { view: ctx.waiting, href: ctx.startUrl },
         requester: 'u1',
         origin,
-        frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+        parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
       });
     });
     const region = await screen.findByRole('region', { name: '승인 검토' });

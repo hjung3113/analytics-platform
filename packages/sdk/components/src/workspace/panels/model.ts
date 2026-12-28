@@ -3,6 +3,7 @@ import {
   type AnalysisSelection, type MenuViewPanels, type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput,
 } from '@ap/contracts';
 import { followInput, followInstead, freePanelId, holdInput, holdsSelection, resolveHeldInputs, type HeldAnalysisSelection, type SavedViewPanelsOutcome, type UnsavedPanels } from '@ap/kernel';
+import type { SelectionConfirmation } from '@ap/kernel/host';
 import type { CapturedLayout } from '../layoutHandover';
 
 /**
@@ -88,6 +89,8 @@ export interface PanelNow {
   readonly hold?: Readonly<Record<string, AnalysisSelection | null>>;
   /** By stored panel name and input key, how the panel receives an input that does not say so itself. Left out: it filters. */
   readonly uses?: Readonly<Record<string, Readonly<Record<string, PanelInstanceInput['use']>>>>;
+  /** Whether the current session has confirmed a held equipment ID set. Absent: nobody asked and held values pass through. */
+  readonly confirm?: (ids: readonly string[]) => SelectionConfirmation;
 }
 interface InView { readonly panel: PanelInstance; readonly place: number }
 export interface PanelEntry {
@@ -132,11 +135,15 @@ export interface PanelState {
   /** The user's panels a drill or a query closed, whose place in the layout on screen goes. Empty once another layout is on screen. */
   readonly dropped: { readonly ids: readonly string[]; readonly seq: number };
 }
+export type KeptPanelWork = Omit<PanelState, 'reveal'> & { readonly awaits?: readonly string[] };
+
 export type PanelEvent =
   /** `pin` also writes the panel's pin, in the same address change. */
   | { readonly kind: 'add'; readonly panel: string; readonly mode?: 'follow'; readonly pin?: boolean }
   | { readonly kind: 'add'; readonly panel: string; readonly mode: 'hold'; readonly held: Held }
   | { readonly kind: 'hold'; readonly slot: string; readonly held: Held }
+  /** Leaves fewer values in what the panel holds, and changes nothing else of it: not where the value came from, nor whether the panel can draw now. */
+  | { readonly kind: 'narrow'; readonly slot: string; readonly held: Held }
   | { readonly kind: 'follow' | 'close' | 'pin' | 'unpin' | 'retain'; readonly slot: string }
   | { readonly kind: 'openItem'; readonly panel: string; readonly item: string; readonly linked?: boolean }
   | { readonly kind: 'select'; readonly panel: string; readonly item: string; readonly linked: boolean }
@@ -442,9 +449,24 @@ function keepEntries(rules: PanelSlotRules, entries: Entries, keep: Keep, now: P
 }
 const slotsOf = (rules: PanelSlotRules, entries: Entries) => entries.filter(entry => !isRecord(rules, entry)).map(({ instance }) => slotOf(rules, instance));
 
+const ownAddressPanels = (rules: PanelSlotRules) => rules.panels.filter(({ address }) => address && address.inherits === undefined);
+const addressItems = (panels: PanelSlotRules['panels'], now: PanelNow) =>
+  Object.fromEntries(panels.map(panel => [panel.key, itemOf(panel, now.page)]));
+
+/** A remount already shows its address. Only subsequent changes ask to bring a panel forward. */
+export function resumePanelWork(rules: PanelSlotRules, work: KeptPanelWork, now: PanelNow): PanelState {
+  const { awaits, ...state } = work;
+  const queue = (awaits ?? []).flatMap(slot => {
+    const panel = byKey(rules, slot);
+    const waits = panel && itemOf(panel, now.page);
+    return waits ? [{ slot, waits }] : [];
+  });
+  return { ...state, reveal: { seq: 0, queue, items: addressItems(ownAddressPanels(rules), now) } };
+}
+
 function settleReveal(rules: PanelSlotRules, { reveal, entries }: PanelState, now: PanelNow): PanelState['reveal'] {
-  const own = rules.panels.filter(({ address }) => address && address.inherits === undefined);
-  const items = Object.fromEntries(own.map(panel => [panel.key, itemOf(panel, now.page)]));
+  const own = ownAddressPanels(rules);
+  const items = addressItems(own, now);
   const moved = own.filter(({ key }) => items[key] !== (reveal.items[key] ?? null));
   const arrived = moved.find(panel => items[panel.key] !== null && !isRole(panel, now.depth));
   if (arrived) return { seq: reveal.seq + 1, queue: slotsOf(rules, familyOf(rules, entries, arrived)).slice(0, 1).map(slot => ({ slot })), items };
@@ -547,11 +569,22 @@ export function graphOf(rules: PanelSlotRules, { entries, notice }: PanelState, 
   const instances = list.map(({ instance }) => instance);
   return { version: 1, instances: record.always && !instances.some(({ id }) => id === record.id) ? [bare(record.id, record.panel), ...instances] : instances };
 }
+/** A held list can be long and is asked about several times a render. A stored value never changes in place, so each is read once. */
+const readable = new WeakMap<AnalysisSelection, boolean>();
+export function heldReads(value: AnalysisSelection): boolean {
+  const known = readable.get(value) ?? heldSelectionProblem(value) === null;
+  readable.set(value, known);
+  return known;
+}
+/** The wire check looks only at the shape of a list that reads, so it gets a short one for it. */
+const ANY_HELD_SET: AnalysisSelection = { shape: 'set', values: ['held'] };
+const withShortHolds = (graph: MenuViewPanels): MenuViewPanels => ({ ...graph, instances: graph.instances.map(instance => ({ ...instance,
+  inputs: instance.inputs.map(input => input.mode === 'hold' && input.value.shape === 'set' && heldReads(input.value) ? { ...input, value: ANY_HELD_SET } : input) })) });
 /** Why a graph cannot be saved. The only place that reads what the wire check says. */
 export function graphRefusal(graph: MenuViewPanels): 'instances' | 'inputs' | 'cycle' | 'invalid' | null {
   if (graph.instances.length > PANEL_INSTANCES_MAX) return 'instances';
   if (graph.instances.some(({ inputs }) => inputs.length > PANEL_INSTANCE_INPUTS_MAX)) return 'inputs';
-  const problem = invalidMenuViewPanels(graph);
+  const problem = invalidMenuViewPanels(withShortHolds(graph));
   return !problem ? null : problem === 'panels connections must not contain a filter cycle' ? 'cycle' : 'invalid';
 }
 /** A kept arrangement is checked at the role's depth too, where a following panel names the role itself. */
@@ -570,7 +603,7 @@ function limitOf(rules: PanelSlotRules, state: PanelState, now: PanelNow): Panel
  * What each gesture leaves on the panel it adds or changes (#4638), the only list of them: `costly` is hard to make again, `easy` takes one gesture.
  * The other gestures leave nothing: the address keeps what they did, or nothing is lost.
  */
-const UNSAVED: { readonly [kind in PanelEvent['kind']]?: UnsavedPanels } = { chart: 'costly', edit: 'costly', add: 'easy', hold: 'easy', follow: 'easy' };
+const UNSAVED: { readonly [kind in PanelEvent['kind']]?: UnsavedPanels } = { chart: 'costly', edit: 'costly', add: 'easy', hold: 'easy', narrow: 'easy', follow: 'easy' };
 /** The level goes up only: a value held in a changed panel does not make the change easy. */
 const marked = (entry: PanelEntry, unsaved: UnsavedPanels | undefined): PanelEntry =>
   !unsaved || entry.unsaved === unsaved || entry.unsaved === 'costly' ? entry : { ...entry, unsaved };
@@ -617,6 +650,8 @@ function released(entry: PanelEntry): PanelEntry {
   const { inView, ...rest } = entry;
   return inView ? { ...rest, unsaved: entry.unsaved ?? 'costly' } : entry;
 }
+/** The panels once no view holds them. */
+export const unheld = (state: PanelState): PanelState => ({ ...state, entries: state.entries.map(released), closed: [] });
 function inGraph(stored: MenuViewPanels | null, id: string): InView | undefined {
   const place = stored?.instances.findIndex(instance => instance.id === id) ?? -1, panel = stored?.instances[place];
   return panel && { panel, place };
@@ -719,7 +754,7 @@ function writeOf(page: PanelNow['page'], patch: Patch, replace?: true): PanelWri
   return changed.length ? { patch: Object.fromEntries(changed), ...(replace && { replace }) } : undefined;
 }
 const heldProblem = (inputs: Declared['inputs'] | undefined, held: Held) => Object.keys(held).length === 0
-  || Object.entries(held).some(([key, value]) => inputs?.[key]?.shape !== value.shape || heldSelectionProblem(value) !== null);
+  || Object.entries(held).some(([key, value]) => inputs?.[key]?.shape !== value.shape || !heldReads(value));
 export const notReady = (now: PanelNow, key: string) => now.status?.[key] === 'pending' || now.status?.[key] === 'denied';
 /** The declaration whose `beside` slot stands in for an unreadable graph (`unreadable: 'panel'`). */
 export const standIn = (rules: PanelSlotRules, { notice, entries }: PanelState, slot: string) =>
@@ -766,7 +801,19 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     case 'edit': {
       const edited = entries.find(entry => entry.instance.id === event.instance.id && !isRecord(rules, entry));
       if (!edited) return { refused: 'unknown' };
-      const { instance, connections } = event;
+      const { instance: rawInstance, connections } = event;
+      // Restore withheld held values from state so editing a title, use or another connection never overwrites them with [].
+      const instance: PanelInstance = {
+        ...rawInstance,
+        inputs: rawInstance.inputs.map(input => {
+          if (input.mode !== 'hold' || input.value.shape !== 'set' || input.value.values.length > 0) return input;
+          const kept = edited.instance.inputs.find(
+            (other): other is Extract<PanelInstanceInput, { mode: 'hold' }> =>
+              other.key === input.key && other.mode === 'hold' && other.value.shape === 'set' && other.value.values.length > 0,
+          );
+          return kept ? { ...input, value: kept.value } : input;
+        }),
+      };
       const value = (inputs: PanelInstance['inputs'], key: string) => JSON.stringify(inputs.flatMap(input => input.key === key && input.mode === 'hold' ? [input.value] : []));
       const taken = instance.inputs.filter(({ key, mode }) => mode === 'hold' && value(instance.inputs, key) !== value(edited.instance.inputs, key)).map(({ key }) => key);
       const from = takenFrom(rules, entries, edited, declOf(rules, instance)?.inputs ?? {}, taken, now);
@@ -815,7 +862,7 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     }
     case 'revealed':
       return reveal.queue[1] && reveal.queue[1].waits === undefined ? { state: { ...state, reveal: { ...reveal, seq: reveal.seq + 1, queue: reveal.queue.slice(1) } } } : { state };
-    case 'hold': case 'follow': case 'close': case 'pin': case 'unpin': case 'retain': return onSlot(event);
+    case 'hold': case 'narrow': case 'follow': case 'close': case 'pin': case 'unpin': case 'retain': return onSlot(event);
   }
 
   function add(event: Extract<PanelEvent, { kind: 'add' }>): PanelApplied {
@@ -894,6 +941,19 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
         if (notReady(now, panel.key)) return { refused: 'notReady' };
         const next = holdIn(rules, put(rules, entries, target), target.instance.id, panel.inputs, event.held, now, true);
         return done(next, { made: target.instance.id, patch: pinPatch(rules, next, panel, page) });
+      }
+      case 'narrow': {
+        const { instance } = target;
+        const left = (key: string, now: AnalysisSelection) => {
+          const next = Object.hasOwn(event.held, key) ? event.held[key] : undefined;
+          return next?.shape === 'set' && now.shape === 'set' && next.values.length > 0 && next.values.length < now.values.length && next.values.every(id => now.values.includes(id)) ? next : null;
+        };
+        const inputs = instance.inputs.map(input => {
+          const value = input.mode === 'hold' ? left(input.key, input.value) : null;
+          return input.mode === 'hold' && value ? { ...input, value } : input;
+        });
+        if (inputs.every((input, index) => input === instance.inputs[index])) return { refused: 'unchanged' };
+        return done(put(rules, entries, target, { ...target, by: 'user', instance: { ...instance, inputs } }), { made: instance.id });
       }
       case 'follow': return mode(target) === 'hold' ? done(followIn(rules, entries, target), { made: target.instance.id }) : { refused: 'unchanged' };
       case 'retain': return done(target.by === 'address' ? put(rules, entries, target) : entries);

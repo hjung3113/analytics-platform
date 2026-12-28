@@ -124,14 +124,15 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
       const url = typeof input === 'string' ? input : input.toString();
 
       if (method === 'GET') {
-        if (url.includes(`/vocs/${MOCK_VOC.id}`)) {
+        const pathname = new URL(url, 'http://localhost').pathname;
+        if (pathname.endsWith(`/vocs/${MOCK_VOC.id}`)) {
           vocDetailFetched += 1;
-          // Refetched envelope carries the post-PATCH fresh updated_at.
-          // Envelope is flat per packages/feature/shared/src/vocs/detail.ts.
+          // Distinct answers before and after the forward PATCH so a stale cache hit cannot pass.
+          const afterPatch = patchIfMatchHeaders.length > 0;
           return jsonResponse({
             ...MOCK_VOC,
-            triage_state: 'triaged',
-            updated_at: REFETCHED_UPDATED_AT,
+            triage_state: afterPatch ? 'triaged' : 'untriaged',
+            updated_at: afterPatch ? REFETCHED_UPDATED_AT : ORIGINAL_UPDATED_AT,
             description_rich_content: null,
             next_actions: [],
             next_reporter_states: { allowed: [], forbidden: {} },
@@ -141,6 +142,9 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
             permission_decisions: {},
             attachments: [],
           });
+        }
+        if (pathname.endsWith(`/vocs/${MOCK_VOC.id}/recommendations`)) {
+          return jsonResponse({ available: false, reason: 'provider_disabled', candidates: [] });
         }
         return jsonResponse({ actors: [] });
       }
@@ -174,6 +178,10 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
       </Wrapper>,
     );
 
+    // Settle the initial detail read before sending the forward PATCH so the cache is populated with ORIGINAL_UPDATED_AT.
+    await screen.findByText('본문 없음');
+    expect(vocDetailFetched).toBe(1);
+
     clickSeverity();
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /분류 확정/i })).not.toBeDisabled();
@@ -186,6 +194,7 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
     // First PATCH fired.
     await waitFor(() => expect(patchIfMatchHeaders.length).toBeGreaterThanOrEqual(1));
     expect(patchIfMatchHeaders[0]).toBe(ORIGINAL_UPDATED_AT);
+    const readsBeforeUndo = vocDetailFetched;
 
     // Render undo toast and click 실행 취소
     expect(capturedToastRenderer).not.toBeNull();
@@ -206,7 +215,7 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
     await waitFor(() => expect(patchIfMatchHeaders.length).toBeGreaterThanOrEqual(2), {
       timeout: 3000,
     });
-    expect(vocDetailFetched).toBeGreaterThanOrEqual(1);
+    expect(vocDetailFetched).toBeGreaterThan(readsBeforeUndo);
     expect(patchIfMatchHeaders[1]).toBe(REFETCHED_UPDATED_AT);
 
     // And — critically — the prior implementation would have thrown

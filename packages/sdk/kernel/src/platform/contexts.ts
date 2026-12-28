@@ -20,6 +20,7 @@ import type { createAnalysisSelectionAvailability } from '../context/analysisSel
 import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
 import type { PaneScreen } from './PaneProviders';
+import type { Place, SideEdit, SideScreen, SideScreenInput } from './tab-stamp';
 import type { RecentScreensStore, ScreenRecent } from '../context/recentScreens';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
@@ -94,35 +95,43 @@ export const AppContext = createContext<AppValue | null>(null);
 export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
+  keyOf: (tab: string) => string;
   /** The id of the live tab that is shown. */
   tab: () => string;
   /** The person has several tabs, as `setSeveral` said last, also before a reload. */
   several: () => boolean;
   setSeveral: (several: boolean) => void;
   /** `activate` and `open` take another tab than the shown one; for that one they write nothing, except `activate` at an address without a menu. */
-  activate: (tab: string, href: string, side?: readonly PaneScreen[], options?: TabWriteOptions) => boolean;
+  activate: (tab: string, href: string, side?: readonly SideScreenInput[], options?: TabWriteOptions) => boolean;
   open: (tab: string, href: string, options?: TabOpenOptions) => boolean;
   /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
   side: () => PaneScreen | null;
+  /** Every side screen of the shown entry, with its id. */
+  sides: () => readonly SideScreen[];
   /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
   sideOpenings: () => number;
-  /** The record of what was seen in the side screen of the tab of `screenKey`. */
-  sideRecent: (screenKey: string) => RecentScreensStore;
+  /** The record of what was seen in the side screen of `id` in the tab of `screenKey`. */
+  sideRecent: (screenKey: string, place: Place) => RecentScreensStore;
   /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it. */
   forget: (tab: string) => void;
   /** The tabs the person has, and the closed ones they can open again. */
-  holdTabs: (open: readonly string[], closed: readonly string[]) => void;
-  /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
-  writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
+  holdTabs: (open: readonly string[], closed: readonly string[], panes?: readonly { tab: string; side: string | null; screen: PaneScreen }[]) => void;
+  /** What a screen of the shown tab holds that its address does not. A store of its own, so only who reads it renders with it. */
+  unsavedWork: TabMemory['unsaved'];
+  /** Writes a side-screen edit while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
+  writeSide: (screenKey: string, write: SideWrite, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
 };
+/** A side-screen edit sent to `writeSide`; `open` gets its new id once before dispatch. */
+export type SideWrite = Extract<SideEdit, { do: 'edit' | 'close' }> | Omit<Extract<SideEdit, { do: 'open' }>, 'id'>;
 /** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
 export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
 export type TabWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
-export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly PaneScreen[] };
+export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly SideScreenInput[] };
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
-/** True inside the screen beside the main one, whose unsaved input is asked about like the main screen's. */
-export const SideScreenContext = createContext(false);
+/** The side screen's id inside `SideScreenProvider`, or null outside it. Never empty while mounted. */
+export const SideRecordContext = createContext<{ tab: string; place: Place } | null>(null);
+export const SideScreenContext = createContext<string | null>(null);
 /** True in what the analysis board itself draws; a menu screen inside it is false again (#4641). Read it through `useFailurePlace`. */
 export const BoardFailureContext = createContext(false);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */

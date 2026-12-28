@@ -6,9 +6,10 @@ import type { SplitBounds } from './layout';
  * Two-track splitter. Pixel bounds describe effective sizes; only explicit gestures save percentages. `final` is false for the moves of a
  * pointer drag (resize only) and true once it ends or for a key press, so a drag is saved once, not per move (#823). Escape during a drag
  * puts back `kept` as it was at the press and saves nothing. `kept` is the owner's own ratio; `value` is what the bounds of the present size leave of it.
+ * `grip` is the handle's fill class where the floor under it is not the canvas.
  */
-export function PaneSplitter({ horizontal, label, controls, value, kept, bounds, extent, placement, onChange }: {
-  horizontal?: boolean; label: string; controls: string; value: number; kept: readonly number[]; bounds: SplitBounds; extent: number; placement: { left: number; top: number; width: number; height: number | string };
+export function PaneSplitter({ horizontal, label, controls, value, kept, bounds, extent, placement, grip = 'bg-border-default', onChange }: {
+  horizontal?: boolean; label: string; controls: string; value: number; kept: readonly number[]; bounds: SplitBounds; extent: number; placement: { left: number; top: number; width: number; height: number | string }; grip?: string;
   onChange: (values: number[], final: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -83,7 +84,7 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     }}
     onPointerCancel={finish} onLostPointerCapture={finish}
-    className={cn('absolute left-(--split-left) top-(--split-top) h-(--split-height) w-(--split-width) z-20 flex touch-none select-none items-center justify-center rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', horizontal ? 'cursor-row-resize' : 'cursor-col-resize')}>
-    <span aria-hidden className={cn('rounded-full bg-border-default', horizontal ? 'h-0.5 w-8' : 'h-8 w-0.5')} />
+    className={cn('absolute left-(--split-left) top-(--split-top) h-(--split-height) w-(--split-width) z-20 flex touch-none select-none items-center justify-center rounded-xs forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring', horizontal ? 'cursor-row-resize' : 'cursor-col-resize')}>
+    <span aria-hidden className={cn('rounded-full', grip, horizontal ? 'h-0.5 w-8' : 'h-8 w-0.5')} />
   </div>;
 }
