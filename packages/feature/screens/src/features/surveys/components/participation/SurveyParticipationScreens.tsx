@@ -33,7 +33,7 @@ import { getVisibleRespondentQuestions } from '../respond/branching';
 import { countNonEmptyRespondentAnswers } from '../respond/progress';
 import { useSurveyManageAnySystemGate } from '../../routes/SurveyPermissionGate';
 import { RereadFailedNotice } from '../../../../components/RereadFailedNotice';
-import { rereadFailure } from '../../../voc/components/detail/RereadFailedNotice';
+import { rereadFailure } from '../../../../components/RereadFailedNotice';
 
 type Variant = 'page' | 'embedded';
 const MANAGEMENT_PATH = '/surveys';

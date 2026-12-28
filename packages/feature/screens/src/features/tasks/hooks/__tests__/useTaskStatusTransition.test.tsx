@@ -241,6 +241,153 @@ describe('useTaskStatusTransition board reconciliation', () => {
     await act(async () => finishReview({ items: [], page: { total: 9, has_more: false } }));
     await waitFor(() => expect(result.current.board.columns[3].total).toBe(9));
   });
+
+  it.each(['source-first', 'target-first'] as const)(
+    'keeps a newer card returned by the destination read while a move is pending (%s)',
+    async (order) => {
+      const client = createFeatureQueryClient();
+      const { source: _source, ...base } = linkedTask;
+      const moved = { ...base, title: 'Old title', status: 'backlog' } as const;
+      const updated = { ...moved, title: 'New title from server', status: 'todo' } as const;
+      const { result } = await setupBoard({ client, initialTasks: [moved] });
+      const point = ['permission-check', 'finding.manage', moved.primary_managed_system_id];
+      client.setQueryData(point, { state: 'approved', decision: { allow: true } });
+
+      let finishMove!: (value: TaskDto) => void;
+      updateTaskStatusMock.mockImplementationOnce(
+        () => new Promise((resolve) => (finishMove = resolve)),
+      );
+
+      act(() => {
+        result.current.mutation.mutate({ task: moved, status: 'todo' });
+      });
+      await waitFor(() => expect(result.current.board.loaded).toContainEqual({ ...moved, status: 'todo' }));
+
+      let resolveSource!: (page: ListTasksResponse) => void;
+      let resolveTarget!: (page: ListTasksResponse) => void;
+      listTasksMock.mockImplementation(({ status } = {}) => {
+        if (status === 'backlog') {
+          return new Promise((resolve) => {
+            resolveSource = resolve;
+          });
+        }
+        if (status === 'todo') {
+          return new Promise((resolve) => {
+            resolveTarget = resolve;
+          });
+        }
+        return Promise.resolve({ items: [], page: { total: 0, has_more: false } });
+      });
+
+      act(() => {
+        client.setQueryData(point, { state: 'request_access', decision: { allow: false } });
+      });
+      await waitFor(() => {
+        expect(resolveSource).toBeTypeOf('function');
+        expect(resolveTarget).toBeTypeOf('function');
+      });
+
+      const emptyPage = { items: [], page: { total: 0, has_more: false } };
+      const targetPage = { items: [updated], page: { total: 1, has_more: false } };
+      if (order === 'source-first') {
+        await act(async () => {
+          resolveSource(emptyPage);
+          await Promise.resolve();
+        });
+        await act(async () => {
+          resolveTarget(targetPage);
+          await Promise.resolve();
+        });
+      } else {
+        await act(async () => {
+          resolveTarget(targetPage);
+          await Promise.resolve();
+        });
+        await act(async () => {
+          resolveSource(emptyPage);
+          await Promise.resolve();
+        });
+      }
+
+      const destination = taskBoardColumnKey(boardScope, filters, 'todo');
+      await waitFor(() => {
+        expect(client.getQueryData<{ pages: ListTasksResponse[] }>(destination)?.pages[0]?.items).toEqual([updated]);
+        expect(result.current.board.loaded).toContainEqual(updated);
+      });
+
+      listTasksMock.mockImplementation(async ({ status } = {}) =>
+        status === 'todo' ? targetPage : emptyPage,
+      );
+      await act(async () => finishMove(updated));
+      await waitFor(() => expect(result.current.mutation.isSuccess).toBe(true));
+      expect(client.getQueryData<{ pages: ListTasksResponse[] }>(destination)?.pages[0]?.items).toEqual([updated]);
+    },
+  );
+
+  it('sends a move into an unloaded column even when a permission answer changes while that column loads', async () => {
+    const client = createFeatureQueryClient();
+    const { source: _source, ...base } = linkedTask;
+    const moved = { ...base, status: 'backlog' } as const;
+    const sourceKey = taskBoardColumnKey(boardScope, filters, 'backlog');
+    const targetKey = taskBoardColumnKey(boardScope, filters, 'done');
+    const point = ['permission-check', 'finding.manage', moved.primary_managed_system_id];
+
+    client.setQueryData(point, { state: 'approved', decision: { allow: true } });
+    client.setQueryData(sourceKey, {
+      pages: [{ items: [moved], page: { total: 1, has_more: false } }],
+      pageParams: [undefined],
+    });
+
+    let finishTargetLoad!: (page: ListTasksResponse) => void;
+    listTasksMock.mockImplementation(({ status } = {}) => {
+      if (status === 'done') {
+        return new Promise((resolve) => {
+          finishTargetLoad = resolve;
+        });
+      }
+      return Promise.resolve({ items: [], page: { total: 0, has_more: false } });
+    });
+
+    const hook = renderHook(
+      () =>
+        useTaskStatusTransition({
+          mode: 'status',
+          summaryScope: boardScope,
+          includesFallback: () => true,
+          columnKey: (status) => taskBoardColumnKey(boardScope, filters, status),
+          ensureColumn: (status) =>
+            client.ensureInfiniteQueryData(taskBoardColumnOptions(boardScope, filters, status)),
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+
+    let write!: Promise<unknown>;
+    act(() => {
+      write = hook.result.current.mutateAsync({ task: moved, status: 'done' });
+    });
+    await waitFor(() => expect(finishTargetLoad).toBeTypeOf('function'));
+
+    act(() => {
+      client.setQueryData(point, { state: 'request_access', decision: { allow: false } });
+    });
+
+    await act(async () => {
+      finishTargetLoad({ items: [], page: { total: 0, has_more: false } });
+      await write;
+    });
+
+    expect(updateTaskStatusMock).toHaveBeenCalledOnce();
+    expect(updateTaskStatusMock).toHaveBeenCalledWith(
+      moved.id,
+      'done',
+      expect.objectContaining({ ifMatch: moved.updated_at }),
+    );
+    expect(client.getQueryData(targetKey)).toBeUndefined();
+  });
 });
 
 function setup() {

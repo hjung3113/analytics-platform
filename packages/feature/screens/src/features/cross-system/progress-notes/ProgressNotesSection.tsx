@@ -11,9 +11,8 @@
 // permission; the timeline itself is a read surface (backend remains
 // authoritative — a denied read renders a permission-blocked panel).
 
-import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
+import { RereadFailedNotice, rereadFailure } from '../../../components/RereadFailedNotice';
 import { ApiError } from '../../../lib/api/types';
-import { rereadFailure } from '../../voc/components/detail/RereadFailedNotice';
 import { personFallbackLabel } from '@ap/ui';
 import type { FindingStatus, TaskStatus } from '@ap/feature-shared';
 import { Button, EmptyState, PermissionBlockedPanel } from '@ap/ui';

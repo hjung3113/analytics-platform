@@ -522,7 +522,7 @@ describe('loaded values follow the current permission', () => {
     },
   );
 
-  it('keeps editor mounted when an older check reply arrives late', async () => {
+  it('keeps editor mounted across a late response', async () => {
     let checkCalls = 0;
     const pendingOldCheck = deferred<Response>();
 

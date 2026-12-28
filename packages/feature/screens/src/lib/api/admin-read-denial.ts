@@ -64,7 +64,7 @@ function ensureAdminSession(client: QueryClient): AdminSession {
     lists: new Map(),
     seenNotifications: new Set(),
   };
-  client.setQueryDefaults(adminSessionKey, { gcTime: Infinity, structuralSharing: false });
+  client.setQueryDefaults(adminSessionKey, { gcTime: Infinity, structuralSharing: false, meta: { localState: true } });
   client.setQueryData(adminSessionKey, session);
   const marker = cache.find({ queryKey: adminSessionKey, exact: true });
   const stop = cache.subscribe(event => {

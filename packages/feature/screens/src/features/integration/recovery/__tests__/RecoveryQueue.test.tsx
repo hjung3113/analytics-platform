@@ -1,6 +1,7 @@
 import { useRecoveryQueue } from '../../../../test/host-adapters/features/integration/recovery/useRecoveryQueue';
 import { validateHomeSearch } from '../../../../test/screen-host/routes/_authed/home';
 import { validateIntegrationDashboardSearch } from '../../../../test/screen-host/routes/_authed/integration/index';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { registerTaggedTimeHost } from '../../../../test/fixtures/tagged-time';
 import { DetailPanelSlotProvider, PageShell, useDetailPanelSlotHost } from '@ap/ui';
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
@@ -52,6 +53,7 @@ function setup(
     list?: (url: URL) => Response | Promise<Response>;
     me?: () => Response | undefined;
     patch?: (body: unknown) => Response | Promise<Response>;
+    summary?: () => Response | Promise<Response>;
   } = {},
 ) {
   const requests: { url: URL; method: string; body: unknown }[] = [];
@@ -113,6 +115,8 @@ function setup(
             page: { has_more: false },
           })
         );
+      if (method === 'GET' && url.pathname === '/dashboard/summary' && options.summary)
+        return options.summary();
       if (
         method !== 'GET' ||
         ![ID, SECOND].some((id) => url.pathname === `/dashboard/recovery-items/${id}`)
@@ -142,8 +146,10 @@ function Queue({ view = 'operational' }: { view?: 'operational' | 'actionable' }
   const recovery = useRecoveryQueue(view);
   return <PageShell detailPanel={recovery.detailPanel}>{recovery.queue}</PageShell>;
 }
-async function mount(url = '/integration') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function mount(
+  url = '/integration',
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const root = createRootRoute({ component: Host });
   const integration = createRoute({
     getParentRoute: () => root,
@@ -932,4 +938,40 @@ it('labels the Permission Request panel header with its domain noun and requeste
   expect(
     await screen.findByRole('heading', { name: 'Permission Request · 요청자 이름' }),
   ).toBeVisible();
+});
+
+it('keeps the recovery page summary time across a permission change without fetching summary on mount', async () => {
+  const summaryTime = '2026-07-21T00:00:00.000Z';
+  const refreshedSummaryTime = '2026-07-22T00:00:00.000Z';
+  const summaryPayload = (computed_at: string) => ({
+    computed_at,
+    kpis: {},
+    action_queues: [],
+    coverage: [],
+    by_managed_system: [],
+  });
+  const requests = setup({
+    summary: () => response(summaryPayload(refreshedSummaryTime)),
+  });
+  const client = createFeatureQueryClient();
+  client.setQueryData(['dashboard-summary', undefined], summaryPayload(summaryTime));
+  client.setQueryData(['permission-scope', 'finding.read'], { scope: { kind: 'all' } });
+
+  await mount('/integration', client);
+  await screen.findByRole('button', { name: /VOC 담당자 배정이 필요/ });
+  expect(requests.filter((r) => r.url.pathname === '/dashboard/summary')).toHaveLength(0);
+
+  act(() => {
+    client.setQueryData(['permission-scope', 'finding.read'], {
+      scope: { kind: 'scoped', managed_system_ids: [SOURCE] },
+    });
+  });
+
+  await waitFor(() =>
+    expect(client.getQueryData<{ computed_at: string }>(['dashboard-summary', undefined])?.computed_at).toBe(
+      refreshedSummaryTime,
+    ),
+  );
+  expect(client.getQueryState(['dashboard-summary', undefined])?.error).toBeNull();
+  expect(requests.filter((r) => r.url.pathname === '/dashboard/summary')).toHaveLength(1);
 });

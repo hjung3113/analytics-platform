@@ -7,7 +7,7 @@ import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissio
 import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { useReadOutcome } from '../../../lib/query/useReadOutcome';
 import type { RereadFailure } from '../../../components/RereadFailedNotice';
-import { rereadFailure } from '../../voc/components/detail/RereadFailedNotice';
+import { rereadFailure } from '../../../components/RereadFailedNotice';
 
 /**
  * Capability decisions are authoritative; /me is only a fail-closed readiness gate. `shown` is the read of what the screen shows

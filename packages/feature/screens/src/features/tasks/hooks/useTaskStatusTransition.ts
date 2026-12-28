@@ -249,7 +249,8 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
           if (delta.targetKey && hashKey(delta.targetKey) === key) {
             client.setQueryData<ColumnPages>(delta.targetKey, (old) => {
               if (!old) return old;
-              const alreadyHere = findPosition(old, delta.taskId) !== null;
+              const position = findPosition(old, delta.taskId);
+              const alreadyHere = position !== null;
               delta.targetHas = alreadyHere;
               if (!alreadyHere && delta.sourceHas === false) {
                 delta.targetInserted = false;
@@ -257,6 +258,8 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
               }
               delta.targetInserted = !alreadyHere;
               delta.targetTotalAdjusted = !alreadyHere && hasTotal(old);
+              const current = position ? old.pages[position.page]?.items[position.index] : undefined;
+              if (current) return old;
               const next = withTaskAt(old, { ...delta.previous, status: delta.target }, null);
               return delta.targetTotalAdjusted ? withTotal(next, 1) : next;
             });

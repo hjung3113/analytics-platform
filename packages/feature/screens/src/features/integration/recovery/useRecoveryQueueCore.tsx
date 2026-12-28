@@ -2,6 +2,7 @@ import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
 import { ListLoadMore } from '../../../components/ListLoadMore';
 import { ListStateMessage } from '../../../components/ListStateMessage';
+import { fetchDashboardSummary } from '../../../lib/api/dashboard';
 import { useMeBridge } from '../../../lib/api/me';
 import { fetchRecoveryDetail, fetchRecoveryHistory, fetchRecoveryItems } from '../../../lib/api/recovery';
 import { ApiError } from '../../../lib/api/types';
@@ -171,12 +172,19 @@ export function useRecoveryQueueCore(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
+  const summaryManagedSystemId =
+    search.managedSystem === 'all' ? undefined : search.managedSystem;
   const pageSummary = useQuery<DashboardSummary>({
-    queryKey: [
-      'dashboard-summary',
-      search.managedSystem === 'all' ? undefined : search.managedSystem,
-    ],
+    queryKey: ['dashboard-summary', summaryManagedSystemId],
+    queryFn: ({ signal }) =>
+      fetchDashboardSummary({
+        signal,
+        ...(summaryManagedSystemId !== undefined
+          ? { managedSystemId: summaryManagedSystemId }
+          : {}),
+      }),
     enabled: false,
+    retry: false,
   });
   const current = search.history ? history : list;
   const cursorError =

@@ -165,6 +165,7 @@ export const surveyResultsReadDenialKeys = {
 export function registerSurveyQueryDefaults(queryClient: QueryClient): void {
   queryClient.setQueryDefaults(surveyResultsReadDenialKeys.prefix, {
     gcTime: Number.POSITIVE_INFINITY,
+    meta: { localState: true },
   });
 }
 

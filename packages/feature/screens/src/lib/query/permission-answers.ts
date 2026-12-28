@@ -10,13 +10,13 @@ export function permissionSignalEpoch(client: QueryClient): number {
   return signalEpochs.get(client) ?? 0;
 }
 
-function isUnprotectedQuery(query: Query): boolean {
-  const [family, second] = query.queryKey;
-  return (
-    family === 'me' ||
-    PERMISSION_READS.has(family) ||
-    (family === 'surveys' && second === 'results-read-denial')
-  );
+function isInput(query: Query): boolean {
+  const family = query.queryKey[0];
+  return family === 'me' || PERMISSION_READS.has(family);
+}
+
+function isProtected(query: Query): boolean {
+  return !isInput(query) && query.meta?.localState !== true;
 }
 
 const refuses = (error: unknown): boolean =>
@@ -32,19 +32,36 @@ function said(query: Query): string | undefined {
     : String(data.state === 'approved');
 }
 
+function askAgain(query: Query): void {
+  void query.cancel({ silent: true });
+  query.setState({ fetchStatus: 'idle' });
+  query.invalidate();
+  void query.fetch().catch(() => undefined);
+}
+
+function align(client: QueryClient, query: Query): void {
+  if (!isProtected(query)) return;
+  if (client.getQueryCache().get(query.queryHash) !== query) return;
+  const { data, fetchStatus, status } = query.state;
+  if (query.getObserversCount() > 0) {
+    if (data !== undefined || status === 'error' || fetchStatus !== 'idle' || query.isActive()) {
+      askAgain(query);
+    }
+    return;
+  }
+  if (fetchStatus === 'idle') {
+    clearAnswer(client, query);
+    return;
+  }
+  const again = () => align(client, query);
+  void query.promise?.then(again, again);
+}
+
 function readAgain(client: QueryClient): void {
   signalEpochs.set(client, (signalEpochs.get(client) ?? 0) + 1);
   notifyManager.batch(() => {
     for (const query of client.getQueryCache().getAll()) {
-      if (isUnprotectedQuery(query)) continue;
-      if (!query.isActive()) {
-        clearAnswer(client, query);
-        continue;
-      }
-      void query.cancel({ silent: true });
-      query.setState({ fetchStatus: 'idle' });
-      query.invalidate();
-      void query.fetch().catch(() => undefined);
+      align(client, query);
     }
   });
 }
@@ -56,7 +73,7 @@ export function watchPermissionAnswers(client: QueryClient): () => void {
     const { query, action } = event;
     if (action.type !== 'success' && action.type !== 'error' && action.type !== 'failed') return;
     if (action.type !== 'success') {
-      if (refuses(action.error) && query.state.data !== undefined && !isUnprotectedQuery(query)) {
+      if (refuses(action.error) && query.state.data !== undefined && isProtected(query)) {
         if (action.type === 'failed') settleRefused(query, action.error);
         else dropAnswer(query);
       }

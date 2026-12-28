@@ -100,7 +100,12 @@ export function useInboxReadState() {
   const client = useQueryClient();
   const cache = client.getQueryCache();
   const ownedRun = useRef<AbortController | null>(null);
-  const { data: state = idle } = useQuery<InboxReadState>({ queryKey: readStateKey, queryFn: skipToken, gcTime: Infinity });
+  const { data: state = idle } = useQuery<InboxReadState>({
+    queryKey: readStateKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+    meta: { localState: true },
+  });
   useLayoutEffect(() => () => ownedRun.current?.abort(), []);
 
   const currentState = () => client.getQueryData<InboxReadState>(readStateKey) ?? idle;

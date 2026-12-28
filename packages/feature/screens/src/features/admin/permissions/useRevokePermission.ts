@@ -40,7 +40,7 @@ function returnedGrantsOf(client: QueryClient): PermissionGrantAdminItem[] {
 /** Keeps a grant a write returned until the next accepted list read has run once. Dropped while reads are denied. */
 export function carryReturnedGrant(client: QueryClient, item: PermissionGrantAdminItem): void {
   if (!canReadAdminLists(client)) return;
-  client.setQueryDefaults(returnedGrantsKey, { gcTime: Infinity, structuralSharing: false });
+  client.setQueryDefaults(returnedGrantsKey, { gcTime: Infinity, structuralSharing: false, meta: { localState: true } });
   client.setQueryData<ReturnedGrants>(returnedGrantsKey, {
     boundary: adminDataBoundary(client),
     items: [...returnedGrantsOf(client).filter((grant) => grant.id !== item.id), item],

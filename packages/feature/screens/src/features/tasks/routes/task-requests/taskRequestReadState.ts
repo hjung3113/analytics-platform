@@ -22,12 +22,18 @@ export function taskRequestReadStateKey(id: string): string {
 export function useTaskRequestReadStates() {
   // This cache belongs to the feature session. Keep the denial and the winning
   // projection across filter changes and the ordinary queue/detail cache expiry.
-  return useQuery<TaskRequestReadStates>({ queryKey: readKey, queryFn: skipToken, gcTime: Infinity }).data;
+  return useQuery<TaskRequestReadStates>({
+    queryKey: readKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+    meta: { localState: true },
+  }).data;
 }
 
 export function recordTaskRequestDenial(client: QueryClient, id: string): void {
   const order = startTaskRequestRead();
   const key = taskRequestReadStateKey(id);
+  client.setQueryDefaults(readKey, { gcTime: Infinity, meta: { localState: true } });
   client.setQueryData<TaskRequestReadStates>(readKey, (states) => ({ ...states, [key]: { denied: true, order } }));
 }
 

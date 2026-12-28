@@ -260,11 +260,30 @@ describe('loaded values follow the current permission', () => {
       });
       expect(client.getQueryData(vocConversationQueryKey(VOC_ID, 'internal_comment'))).toBeUndefined();
 
+      const lateDetailEntry = makeEntry(
+        uid(9),
+        'reporter_reply',
+        OTHER_ACTOR_ID,
+        '늦게 온 상세 신고자 답글',
+        '2026-07-22T01:12:00.000Z',
+      );
+      const latePageEntry = makeEntry(
+        uid(10),
+        'reporter_reply',
+        OTHER_ACTOR_ID,
+        '늦게 온 페이지 신고자 답글',
+        '2026-07-22T01:13:00.000Z',
+      );
       await act(async () => {
-        pendingOldDetail.resolve(json(fullDetail));
-        pendingOldConv.resolve(json(fullPage));
+        pendingOldDetail.resolve(json(makeDetail(OTHER_ACTOR_ID, [lateDetailEntry, publicEntry])));
+        pendingOldConv.resolve(json({ items: [latePageEntry, publicEntry], page: { has_more: false } }));
         await Promise.resolve();
       });
+
+      expect(screen.queryByText('늦게 온 상세 신고자 답글')).not.toBeInTheDocument();
+      expect(screen.queryByText('늦게 온 페이지 신고자 답글')).not.toBeInTheDocument();
+      expect(screen.getByText('상세 신고자 답글')).toBeInTheDocument();
+      expect(screen.getByText('페이지 신고자 답글')).toBeInTheDocument();
 
       const reducedPublic = { ...publicEntry, skip_reason: null };
       const reducedDetail = {
@@ -553,7 +572,7 @@ describe('loaded values follow the current permission', () => {
     expect(uploads).toBe(1);
   });
 
-  it('loaded values follow the current permission (4)', async () => {
+  it('transitions the open review dialog to refusal on a 403 candidate response', async () => {
     const client = createFeatureQueryClient();
     const key = permissionCheckQueryKey({ capability: 'voc.triage', managedSystemId: MS_ID });
     const candidatesKey = ['voc-public-update-candidates', VOC_ID];
@@ -579,9 +598,9 @@ describe('loaded values follow the current permission', () => {
       </QueryClientProvider>,
     );
     const trigger = await screen.findByTestId('public-update-review-button');
-    trigger.focus();
     fireEvent.click(trigger);
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('배포된 Task 후보');
 
     allowed = false;
     act(() => { client.setQueryData(key, { state: 'request_access', decision: { allow: false } }); });
@@ -591,6 +610,45 @@ describe('loaded values follow the current permission', () => {
     });
     await waitFor(() => {
       expect(client.getQueryData(candidatesKey)).toBeUndefined();
+      expect(screen.queryByTestId('public-update-review-button')).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toHaveTextContent('후보 목록을 불러오지 못했습니다.');
+    });
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('배포된 Task 후보');
+  });
+
+  it('hands focus back to the conversation anchor when Escape closes the review dialog after its trigger leaves', async () => {
+    const client = createFeatureQueryClient();
+    const key = permissionCheckQueryKey({ capability: 'voc.triage', managedSystemId: MS_ID });
+    let allowed = true;
+    client.setQueryData(key, { state: 'approved', decision: { allow: true } });
+    installFetch((url) => {
+      if (url === '/me') return json(SESSION);
+      if (url === `/vocs/${VOC_ID}`) return json(makeDetail(OTHER_ACTOR_ID, []));
+      if (url.endsWith('/public-update-candidates')) {
+        return allowed
+          ? json({ items: [{
+              id: uid(1), source_type: 'task', source_id: uid(2), summary: '확인할 후보',
+              created_at: '2026-07-22T01:00:00.000Z',
+            }] })
+          : json({ code: 'permission.denied', message: 'denied' }, 403);
+      }
+      return json({ items: [], page: { has_more: false } });
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={HOST}>
+          <VocDetailPanel vocId={VOC_ID} onClose={() => undefined} />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+    const trigger = await screen.findByTestId('public-update-review-button');
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    allowed = false;
+    act(() => { client.setQueryData(key, { state: 'request_access', decision: { allow: false } }); });
+    await waitFor(() => {
       expect(screen.queryByTestId('public-update-review-button')).not.toBeInTheDocument();
     });
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });

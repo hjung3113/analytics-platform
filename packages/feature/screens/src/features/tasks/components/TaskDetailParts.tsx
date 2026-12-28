@@ -1,8 +1,7 @@
 import { ListStateMessage } from '../../../components/ListStateMessage';
-import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
+import { RereadFailedNotice, rereadFailure } from '../../../components/RereadFailedNotice';
 import { ProgressNotesSection } from '../../cross-system/progress-notes/ProgressNotesSection';
 import { progressNotesQueryKey } from '../../cross-system/progress-notes/useProgressNotes';
-import { rereadFailure } from '../../voc/components/detail/RereadFailedNotice';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { useMeBridge } from '../../../lib/api/me';
 import { getMilestone } from '../../../lib/api/milestones';
