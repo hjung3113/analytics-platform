@@ -490,7 +490,6 @@ const focusUnclaimed = (sources = {}) => ({
   ignores: [...TEST_ENTRY_FILES, '**/__tests__/**', ...Object.keys(sources)],
   rules: { 'ap/no-raw-focus-body': 'error' },
 });
-const OPEN_FOCUS_WORK = 'This file moves to isFocusUnclaimed() in the next PR of #4971.';
 
 /** @type {import('eslint').Linter.Config[]} */
 export const contracts = [
@@ -627,11 +626,7 @@ export const components = [
   ]),
   LANG_COPY,
   IME_ENTER_GUARD,
-  focusUnclaimed({
-    'src/dock/focusTab.ts': OPEN_FOCUS_WORK,
-    'src/filters/AnalysisSelectionChipZone.tsx': OPEN_FOCUS_WORK,
-    'src/state/pageFocus.ts': OPEN_FOCUS_WORK,
-  }),
+  focusUnclaimed(),
   // Shared components are assembled from ui primitives (06 §13) and may not restyle them; their own markup is not a
   // design-system component here (relative imports never match componentImports), so it styles freely with tokens.
   designSystem(),

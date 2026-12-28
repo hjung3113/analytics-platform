@@ -61,7 +61,7 @@ function focusRoundSection(section: HTMLElement, onFocus?: () => void) {
   // Focus in the commit of the new address, so no home of a part that left takes it in between. The scroll waits for the layout.
   section.focus({ preventScroll: true });
   const frame = requestAnimationFrame(() => {
-    if (section.ownerDocument.activeElement === section.ownerDocument.body) section.focus({ preventScroll: true });
+    if (isFocusUnclaimed(section.ownerDocument)) section.focus({ preventScroll: true });
     scroll();
     if (section.parentElement) observer?.observe(section.parentElement);
     onFocus?.();

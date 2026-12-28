@@ -431,6 +431,28 @@ describe('focus after a successful unlink', () => {
     await waitFor(() => expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(2), slow);
     expect(document.activeElement).toBe(softwarePicker);
   });
+
+  it('moves to the next 해제 button when the refresh finishes late and the user has not moved', async () => {
+    answer = () => linked({ links: three });
+    mount();
+    const unlinkButtons = await screen.findAllByRole('button', { name: '해제' }, slow);
+    unlinkButtons[1]!.focus();
+    fireEvent.click(unlinkButtons[1]!);
+    const dialog = await screen.findByRole('alertdialog');
+    let finishRefresh!: (data: ReturnType<typeof linked>) => void;
+    const refresh = new Promise<ReturnType<typeof linked>>(resolve => { finishRefresh = resolve; });
+    answer = () => refresh;
+    const confirm = within(dialog).getByRole('button', { name: '해제' });
+    confirm.focus();
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull(), slow);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('model-top-view')), slow);
+
+    finishRefresh(linked({ links: [three[0]!, three[2]!] }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(2), slow);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('button', { name: '해제' })[1]), slow);
+  });
 });
 
 

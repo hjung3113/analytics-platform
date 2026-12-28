@@ -1,5 +1,5 @@
 import { memo, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { TransientOverlayScope, useFocusHome } from '@ap/ui';
+import { isFocusUnclaimed, TransientOverlayScope, useFocusHome } from '@ap/ui';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import type { DockEdit, DockPanel } from './dockTypes';
 import { DockChartPaneEngaged, DockChartPaneId } from './DockChartHead';
@@ -101,7 +101,7 @@ export const PanelHost = memo(function PanelHost({
       deferDockPanelReveal(element, false);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [visible, parentVisible, geometry]);
+  }, [visible, parentVisible, geometry, host]);
   useLayoutEffect(() => {
     const element = content.current;
     if (!fitPeek || !element) return;
@@ -138,9 +138,9 @@ export const PanelHost = memo(function PanelHost({
       home.onFocus(event);
       rest.current?.focused(event.target);
       if (trackEngagement && event.currentTarget.contains(event.target)) setFocused(true);
-      // Focus moving into the panel from outside it is the user choosing the panel. Not: focus the dock itself moved, or an event of a nested
-      // layout (its panel belongs to that layout's edit channel).
-      if (isProgrammaticFocus()) return;
+      // Focus moving into the panel from outside it is the user choosing the panel. Not: focus the dock itself moved, a held recovery focus,
+      // or an event of a nested layout (its panel belongs to that layout's edit channel).
+      if (isProgrammaticFocus() || isFocusUnclaimed(event.currentTarget.ownerDocument)) return;
       const root = event.currentTarget.closest('[data-dock-layout]');
       if (event.target instanceof Element && event.target.closest('[data-dock-layout]') !== root) return;
       if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) onEdit({ kind: 'activate', panelId: id, user: true });

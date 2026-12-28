@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { keepFocusAfterPanelAdd } from '../focusTab';
 import type { DockNode } from '../schema';
 import { group, installResizeObserver, mountDock, resetMounts, row } from './harness';
 
@@ -69,4 +70,38 @@ it('leaves the focus the person moved to another panel', async () => {
   act(() => { refuse(); });
   await settle();
   await waitFor(() => { expect(screen.getByRole('button', { name: 'control b' })).toHaveFocus(); });
+});
+
+it('sends no activate edit when a panel holds lost focus', async () => {
+  const { calls } = await start();
+  act(() => { refuse(); });
+  await settle();
+  expect(document.activeElement === panel('a')).toBe(true);
+  expect(calls.activate).toEqual([]);
+});
+
+it('returns focus to a rebuilt trigger with the same data-focus-key after a panel addition', async () => {
+  let rebuild!: () => void;
+  function TriggerBody({ id }: { id: string }) {
+    const [gen, setGen] = useState(0);
+    if (id === 'a') rebuild = () => { setGen(g => g + 1); };
+    return <button key={gen} type="button" data-focus-key="add-panel">add {id}</button>;
+  }
+  const host = render(<div data-panel-workspace="" />);
+  const workspace = host.container.firstElementChild as HTMLElement;
+  const dock = mountDock({ layout: apart, ids: ['a', 'b'], inner: id => <TriggerBody id={id} /> });
+  workspace.append(dock.container);
+  const trigger = await screen.findByRole('button', { name: 'add a' });
+  act(() => { trigger.focus(); });
+  expect(trigger).toHaveFocus();
+  await settle();
+  act(() => {
+    keepFocusAfterPanelAdd(trigger, 'b');
+    rebuild();
+  });
+  await waitFor(() => {
+    const next = screen.getByRole('button', { name: 'add a' });
+    expect(next).not.toBe(trigger);
+    expect(document.activeElement === next).toBe(true);
+  });
 });

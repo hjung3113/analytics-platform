@@ -86,7 +86,9 @@ const WATCHED = [
   // #4819: jsdom keeps focus on controls a browser takes it from, so where focus goes is checked only in these two specs.
   { path: sdkSource('components/src/drawer'), specs: ['drawer-focus.spec.ts'] },
   { path: /^packages\/sdk\/(?:components\/src\/archetypes\/(?:PlatformPage|WorkspaceQueryBar)|components\/src\/state\/useDetachFocusFallback|shell\/src\/context\/(?:QueryBar|GlobalContextBar))\.tsx?$/, specs: ['conditions-line-focus.spec.ts'] },
-  { path: /^(?:packages\/sdk\/(?:ui\/src\/(?:useFocusHome|components\/shadcn\/select)|kernel\/src\/query\/cursor-paging)|packages\/feature\/screens\/src\/(?:components\/useFocusHandOver|features\/(?:log-lifecycle\/(?:RoundScreen|Discussion)|voc\/components\/triage\/(?:PanelContent|TriagePanel|VocTriageScreen)|voc\/components\/triage\/useVocTriageScreenController))|menus\/log-dev\/log-cross\/src\/pages\/DefectsPage)\.tsx?$/, specs: ['screen-focus.spec.ts'] },
+  { path: /^(?:packages\/sdk\/(?:ui\/src\/(?:useFocusHome|components\/shadcn\/select)|kernel\/src\/query\/cursor-paging)|packages\/feature\/screens\/src\/(?:components\/useFocusHandOver|features\/(?:log-lifecycle\/(?:RoundScreen|Discussion|VfReviewPanel)|voc\/components\/triage\/(?:PanelContent|TriagePanel|VocTriageScreen)|voc\/components\/triage\/useVocTriageScreenController))|menus\/log-dev\/(?:log-cross\/src\/pages\/DefectsPage|log-models\/src\/pages\/(?:WorkspaceMaterials|WorkspaceUpload|RegistrationAttachments)))\.tsx?$/, specs: ['screen-focus.spec.ts'] },
+  // #4971: the document-wide focus-home arbiter affects screen, drawer and dialog focus recovery alike.
+  { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
   // #4968: the shared modal dialogs, and the drawer that must not claim focus from them.
   { path: /^packages\/sdk\/(?:components\/src\/drawer\/DetailDrawer|ui\/src\/components\/(?:useDialogKeepsFocus|shadcn\/(?:dialog|alert-dialog|sheet)))\.tsx?$/, specs: ['dialog-focus.spec.ts'] },
   { path: /^apps\/platform-web\/src\/dev\/(?:fixtures\/field-rows\/|__tests__\/field-rows\.fixture\.tsx$)/, specs: ['contract-field-rows.spec.ts'] },
@@ -322,12 +324,16 @@ function selfTest() {
     sub(`conditions-line-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: the area that keeps focus → screen focus', pr(['packages/sdk/ui/src/useFocusHome.ts'], all),
     sub(`screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: the focus-home arbiter → dialog, drawer and screen focus', pr(['packages/sdk/ui/src/focusHome.ts'], all),
+    sub(`dialog-focus.spec.ts drawer-focus.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of ['packages/sdk/ui/src/components/shadcn/select.tsx', 'packages/sdk/kernel/src/query/cursor-paging.ts']) check(`watch: PR ${f} → screen focus`,
     [existsSync(join(repo, f)), pr([f], all).e2e.split(' ').includes('screen-focus.spec.ts')], [true, true]);
   for (const f of ['packages/feature/screens/src/components/useFocusHandOver.ts', 'packages/feature/screens/src/features/log-lifecycle/RoundScreen.tsx',
-    'packages/feature/screens/src/features/log-lifecycle/Discussion.tsx', 'packages/feature/screens/src/features/voc/components/triage/useVocTriageScreenController.ts',
+    'packages/feature/screens/src/features/log-lifecycle/Discussion.tsx', 'packages/feature/screens/src/features/log-lifecycle/VfReviewPanel.tsx',
+    'packages/feature/screens/src/features/voc/components/triage/useVocTriageScreenController.ts',
     ...['PanelContent', 'TriagePanel', 'VocTriageScreen'].map(name => `packages/feature/screens/src/features/voc/components/triage/${name}.tsx`),
-    'menus/log-dev/log-cross/src/pages/DefectsPage.tsx']) {
+    'menus/log-dev/log-cross/src/pages/DefectsPage.tsx',
+    ...['WorkspaceMaterials', 'WorkspaceUpload', 'RegistrationAttachments'].map(name => `menus/log-dev/log-models/src/pages/${name}.tsx`)]) {
     check(`watch: PR ${f} → screen focus`, [existsSync(join(repo, f)), pr([f], all)], [true, sub('screen-focus.spec.ts')]);
   }
   for (const f of ['useDialogKeepsFocus.ts', 'shadcn/dialog.tsx', 'shadcn/alert-dialog.tsx', 'shadcn/sheet.tsx']) check(`watch: PR ${f} → dialog focus`, pr([`packages/sdk/ui/src/components/${f}`], all),
