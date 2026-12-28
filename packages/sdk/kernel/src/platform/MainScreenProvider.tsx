@@ -24,7 +24,7 @@ import { readArrival, type MainCommitOptions, type OriginAddress } from './main-
 import type { PaneScreen } from './PaneProviders';
 import { narrowedGlobal } from '../query/condition-preset';
 import { screenName, type EntryPlace, type Place, type TabEntry } from './tab-memory';
-import { cellOf, newSideId, normalizeSides, sidePlace, type SideEdit, type TabStamp } from './tab-stamp';
+import { newSideId, normalizeSides, sidePlace, type SideEdit, type TabStamp } from './tab-stamp';
 import type { ScreenVisit } from './visit';
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
@@ -131,8 +131,6 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const screenKey = useCallback((entry?: Address) => (mainTabs ? mainAddress.screenKey(tabOwner, entry) : ''), [mainTabs, mainAddress, tabOwner]);
   const sideOpenings = useRef(0);
-  /** The last opening of this document. */
-  const sideOpened = useRef<{ id: string } | null>(null);
   // The accepted entry says which records of its tab are over, whichever way it was reached.
   useLayoutEffect(() => {
     if (!mainTabs) return;
@@ -157,7 +155,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       side: () => mainAddress.side(tabOwner),
       sides: () => mainAddress.sides(tabOwner),
       sideOpenings: () => sideOpenings.current,
-      sideOpened: () => sideOpened.current,
+      subscribeSides: mainAddress.subscribeSides,
       sideRecent: (key, place) => recents.of(place, key),
       forget: tab => { if (isCurrentGeneration()) tabMemory.close(tab, keyOf); },
       holdTabs: (open, closed) => {
@@ -171,13 +169,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         return commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
           ...options, opens, sideEdit, via: null,
           onWritten: () => {
-            if (opens && sideEdit.do === 'open') {
-              sideOpenings.current += 1;
-              // It stands in the cell it was opened over, or else in a new one at the end.
-              const { over } = sideEdit, now = mainAddress.sides(tabOwner);
-              const made = now.find(({ id }) => over !== null && cellOf(id) === cellOf(over)) ?? now.at(-1);
-              sideOpened.current = made ? { id: made.id } : null;
-            }
+            if (opens) sideOpenings.current += 1;
             onWritten?.();
           },
           authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),

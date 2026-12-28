@@ -359,23 +359,76 @@ describe('unsaved input in the side screen (#4523)', () => {
     expect([discarded.mock.calls, onWritten.mock.calls.length, shown.left!.draft]).toEqual([[['right']], 1, 'typed left']);
   });
 
-  it('names the screen of the last opening, in the cell of the one it was opened over', () => {
-    window.history.replaceState(null, '', '/mars/first?v=1');
-    load();
-    expect(tabs.sideOpened).toBeNull();
-    act(() => { tabs.setSide(third); });
-    const first = tabs.sides[0]!.id;
-    expect([tabs.sideOpened, cellOf(first)]).toEqual([{ id: first }, 'side']);
-    act(() => { tabs.setSide(second); });
-    const next = tabs.sides[0]!.id;
-    const opened = tabs.sideOpened;
-    expect([next === first, opened, cellOf(next)]).toEqual([false, { id: next }, 'side']);
-    // The same menu again stays in its place, and is an opening of its own.
-    act(() => { tabs.setSide({ ...second, query: '?v=1&q=one' }); });
-    expect([tabs.sideOpened, tabs.sideOpened === opened]).toEqual([{ id: next }, false]);
-    // A correction is no opening.
-    act(() => { tabs.setSide(third, { replace: true }); });
-    expect([tabs.sideOpened, tabs.sides[0]!.id === next, cellOf(tabs.sides[0]!.id)]).toEqual([{ id: next }, false, 'side']);
+  describe('what `subscribeSides` tells, once for each accepted address', () => {
+    type Told = Parameters<Parameters<typeof tabs.subscribeSides>[0]>[0];
+    let told: Told[], stop: () => void;
+    const listen = () => { told = []; stop = tabs.subscribeSides(sides => { told.push(sides); }); };
+    const ids = () => tabs.sides.map(({ id }) => id);
+    const take = () => told.splice(0);
+    afterEach(() => { stop(); });
+
+    it('names the opened screen by its exact id, and the one a correction, Back or Forward puts in a cell', async () => {
+      window.history.replaceState(null, '', '/mars/first?v=1');
+      load();
+      listen();
+      act(() => { tabs.setSide(third); });
+      const [first] = ids();
+      expect([take(), cellOf(first!)]).toEqual([[{ tab: tabs.tab, opened: first, replaced: [] }], 'side']);
+      act(() => { tabs.setSide(second); });
+      const [next] = ids();
+      expect([take(), next === first, cellOf(next!)]).toEqual([[{ tab: tabs.tab, opened: next, replaced: [next] }], false, 'side']);
+      // The same menu again stays in its place, and is an opening of its own.
+      act(() => { tabs.setSide({ ...second, query: '?v=1&q=one' }); });
+      expect(take()).toEqual([{ tab: tabs.tab, opened: next, replaced: [] }]);
+      await go(-2);
+      expect(take()).toEqual([{ tab: tabs.tab, opened: null, replaced: [first] }]);
+      await go(1);
+      expect(take()).toEqual([{ tab: tabs.tab, opened: null, replaced: [next] }]);
+      act(() => { tabs.setSide(third, { replace: true }); });
+      expect(take()).toEqual([{ tab: tabs.tab, opened: null, replaced: ids() }]);
+      act(() => { tabs.closeSide(ids()[0]!); });
+      expect(take()).toEqual([{ tab: tabs.tab, opened: null, replaced: [] }]);
+    });
+
+    it('tells a tab that is brought forward, under its own name and without a screen that came to a cell', () => {
+      open('/mars/first?v=1');
+      act(() => { tabs.setSide(third); });
+      listen();
+      act(() => { tabs.activate('b', '/mars/second?v=1', [{ id: 'side~other', screen: second }]); });
+      expect(take()).toEqual([{ tab: 'b', opened: null, replaced: [] }]);
+      act(() => { tabs.open('c', '/mars/first?v=1', { side: [third] }); });
+      expect(take()).toEqual([{ tab: 'c', opened: null, replaced: [] }]);
+    });
+
+    it('tells nothing for a write that is refused, dropped by the browser or waits for an answer, and once after the answer', async () => {
+      open('/mars/first?v=1');
+      act(() => { tabs.setSide(third); });
+      listen();
+      act(() => { tabs.closeSide('gone'); });
+      const push = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+      act(() => { tabs.setSide(second); });
+      push.mockRestore();
+      expect([take(), tabs.side]).toEqual([[], third]);
+      dirty('right');
+      act(() => { tabs.setSide(second); });
+      expect([take(), leave === null]).toEqual([[], false]);
+      await settle(() => leave!.cancel());
+      expect(take()).toEqual([]);
+      act(() => { tabs.setSide(second); });
+      await settle(() => leave!.confirm());
+      expect(take()).toEqual([{ tab: tabs.tab, opened: ids()[0], replaced: ids() }]);
+    });
+
+    it('names the opened screen also where the discard has put another one in the cell it was opened over', async () => {
+      window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?v=1');
+      guardOptions = { onDiscard: () => { flushSync(() => shown.right!.setDraft('')); tabs.setSide(second, { replace: true }); } };
+      load();
+      dirty('right');
+      act(() => { tabs.setSide({ menuId: 'hiding', params: {}, query: '' }); });
+      listen();
+      await settle(() => leave!.confirm());
+      expect([take().map(({ opened }) => opened), tabs.sides.map(({ screen }) => screen.menuId)]).toEqual([[null, ids()[1]], [second.menuId, 'hiding']]);
+    });
   });
 
   it('`onShown` runs for an accepted write and for the address that is shown already, and for no other', () => {

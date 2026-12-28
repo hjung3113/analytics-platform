@@ -2,7 +2,7 @@ import { Ban, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformSelector, type PaneScreen } from '@ap/kernel/host';
-import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, StateMessage } from '@ap/components';
+import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, programmaticFocus, StateMessage } from '@ap/components';
 import { Button, cn, TransientOverlayScope } from '@ap/ui';
 import { admitPaneScreen } from '../board/boardMenus';
 import { SHELL_MESSAGES } from '../messages';
@@ -35,17 +35,17 @@ export function SideScreenCard({ id, screen, tab, hidden, working, corner, class
   // Before React detaches the card, so focus is still inside it. A card that stays, as in StrictMode, takes it back.
   useLayoutEffect(() => {
     const card = root.current;
-    left.current?.focus({ preventScroll: true });
+    programmaticFocus(() => left.current?.focus({ preventScroll: true }));
     left.current = null;
     return () => {
       const at = document.activeElement;
       if (!(at instanceof HTMLElement) || !card?.contains(at)) return;
       left.current = at;
       const main = document.getElementById(paneElementId(MAIN_PANE));
-      main?.focus({ preventScroll: true });
+      programmaticFocus(() => main?.focus({ preventScroll: true }));
       // The first screen can stand behind another one, or come to the front only with the arrangement of this commit.
       if (document.activeElement !== main) queueMicrotask(() => {
-        if (document.activeElement === document.body || document.activeElement === null) shownCard(main)?.focus({ preventScroll: true });
+        if (document.activeElement === document.body || document.activeElement === null) programmaticFocus(() => shownCard(main)?.focus({ preventScroll: true }));
       });
     };
   }, []);

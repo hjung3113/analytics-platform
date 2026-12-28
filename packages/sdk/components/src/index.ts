@@ -167,3 +167,4 @@ export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchR
 export { useTableSelection } from './table/useTableSelection';
 export { useRowOrderMotion } from './table/useRowOrderMotion';
 export { preloadWorkspaceEngines } from './preloadWorkspaceEngines';
+export { isProgrammaticFocus, programmaticFocus } from './dock/programmaticFocus';

@@ -20,6 +20,14 @@ export type SideScreen = { id: string; screen: PaneScreen };
 export type SideChange = { id: string; from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
 /** A side screen passed to tab commands: a bare screen or one that already names its id. Pass ids read from `sides`; one of your own has no `~`, which separates its cell (`cellOf`). */
 export type SideScreenInput = PaneScreen | { id?: string; screen: PaneScreen };
+/** What an accepted address changed beside the first screen of `tab`. */
+export type SidesShown = {
+  tab: string;
+  /** The side screen that this write opened, also a new range of the menu there. */
+  opened: string | null;
+  /** The side screens that stand now in a cell (`cellOf`) where another screen or menu of this tab stood before. */
+  replaced: readonly string[];
+};
 /** One change to the list of side screens, carried as data and applied at each write preparation. */
 export type SideEdit =
   | { do: 'edit'; id: string; screen: PaneScreen }
@@ -105,6 +113,10 @@ export function withTabStamp(state: unknown, stamp: TabStamp | undefined): unkno
 }
 
 const withEnteredQuery = (screen: PaneScreen): PaneScreen => ({ ...screen, query: enterPane(screen.query) });
+
+/** What `after` changed of `before`, for `SidesShown`. */
+export const replacedSides = (before: readonly SideScreen[], after: readonly SideScreen[]): string[] => after.filter(({ id, screen }) =>
+  before.some(item => cellOf(item.id) === cellOf(id) && (item.id !== id || item.screen.menuId !== screen.menuId))).map(({ id }) => id);
 
 /** Applies one side-screen edit to the live list. Refuses `edit` and `close` when the named id is gone; `open` over a gone id appends at the end. */
 export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): SideScreen[] | 'refused' {

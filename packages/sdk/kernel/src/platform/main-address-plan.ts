@@ -207,6 +207,8 @@ export type Plan =
   | {
     kind: 'ready';
     calls: HistoryWrite[];
+    /** The id of the side screen that this write opens. */
+    opened?: string;
     /** The request's `onWritten`, run once the write is accepted. */
     onWritten?: () => void;
     focus?: Focus;
@@ -317,8 +319,10 @@ function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: W
     calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping), window, ...(window && step !== undefined && { over: { step }, paired: true }) });
   }
   const dropped = judgeWrite(stamping, browser, calls);
+  // An edit keeps the items it leaves alone, so the opened screen is the one that was not there.
+  const opened = request.options.opens ? stamp?.side.find(item => !entry.stamp?.side.includes(item))?.id : undefined;
   return {
-    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, dropped, scroll: false, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
+    kind: 'ready', calls, memos: [], opened, onWritten: request.options.onWritten, dropped, scroll: false, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
     // The number is the one of the entry the browser is on: a number ahead of it would make the next Forward look like no move, and no input would be asked about.
     nextEntry: written => ({
       entry: { ...entry, ...(dropped(written) ? { idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) } : position) }, memos: [], move: { kind: 'stamp' },

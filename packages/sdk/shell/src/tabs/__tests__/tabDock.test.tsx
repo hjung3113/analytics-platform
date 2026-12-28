@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useContext, useState, type ContextType } from 'react';
+import { Activity, useContext, useState, type ContextType } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUnsavedGuard } from '@ap/kernel';
 import { useHostPlatform, type PaneScreen } from '@ap/kernel/host';
@@ -8,7 +8,7 @@ import { testSavedView } from '@ap/kernel/testing';
 import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
 import { OpenApprovalReview } from '../../saved-view/approvalReview';
 import { REVIEW_PARTS } from '../../saved-view/reviewParts';
-import { beside, besideTwice, cards, click, eachTabsApp, go, host, inPage, main, mount, search, session, settle, start, title } from './test-support';
+import { app, beside, besideTwice, cards, click, eachTabsApp, go, host, inPage, main, mount, search, session, settle, start, title } from './test-support';
 
 /** A tab of three screens and more on the assembled shell (#4523): each screen stays the element it is while the dock moves its place. */
 eachTabsApp();
@@ -773,6 +773,65 @@ describe('a request for the focus', () => {
     fireEvent.pointerDown(note(last));
     await jump(-1);
     expect([main.sides.map(({ id }) => id), focused()]).toEqual([['p2', 'p3'], stays]);
+  });
+
+  // As a screen reader or a script of a menu moves it: no press, no key, after the address is taken and before its screens are drawn.
+  it.each<[string, () => HTMLElement]>([
+    ['a link of the shell', () => screen.getByRole('link', { name: '본문으로 건너뛰기' })], ['an input of the first screen', () => note('')],
+    ['the first screen itself', () => pane('')], ['the dock tab of a screen that stays', () => tabOf('p3')],
+  ])('L12: a focus that moves to %s before the screens are drawn stays there', async (_name, to) => {
+    const last = await replaceSecond(1);
+    act(() => { note(last).focus(); });
+    window.addEventListener('popstate', () => { to().focus(); }, { once: true });
+    await jump(-1);
+    expect([main.sides.map(({ id }) => id), document.activeElement === to()]).toEqual([['p2', 'p3'], true]);
+  });
+
+  it('L13: Back and Forward before the page is drawn leave the focus in the screen of the last address', async () => {
+    const last = await replaceSecond(3);
+    const popped = () => new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); });
+    act(() => { note(last).focus(); });
+    await act(async () => {
+      for (const steps of [-3, 1]) { const arrived = popped(); window.history.go(steps); await arrived; }
+    });
+    await settle();
+    const [{ id }] = main.sides;
+    expect([['p2', last].includes(id), focused()]).toEqual([false, id]);
+  });
+
+  it('L14: an opening in a tab that is left in the same event takes no focus in the shown one, whose screen has the same id', async () => {
+    await openLayout(COPIES);
+    const { tab: shown, sides } = main, { url } = host;
+    await act(async () => { main.activate('other', '/mars/a?v=1', sides); });
+    await settle();
+    const openThere = main.setSide;
+    await act(async () => { main.activate(shown!, url, sides); });
+    await settle();
+    act(() => { note('').focus(); });
+    let opened = false;
+    await act(async () => {
+      main.activate('other', '/mars/a?v=1', sides);
+      opened = openThere({ ...sides[0].screen, query: '?v=1&tag=x' });
+      main.activate(shown!, url, sides);
+    });
+    await settle();
+    expect([opened, main.tab, focused()]).toEqual([true, shown, '']);
+  });
+
+  it('L15: a shell that is hidden and shown again asks for no focus that it has given already', async () => {
+    window.history.replaceState(null, '', '/mars/a?v=1');
+    const shell = (mode: 'visible' | 'hidden') => <><button type="button">바깥</button><Activity mode={mode}>{app()}</Activity></>;
+    const view = render(shell('visible'));
+    await screen.findAllByRole('heading', { level: 1 });
+    await beside('b');
+    expect(focused()).toBe(newest());
+    const outside = screen.getByRole('button', { name: '바깥' });
+    act(() => { outside.focus(); });
+    view.rerender(shell('hidden'));
+    await settle();
+    view.rerender(shell('visible'));
+    await settle();
+    expect(document.activeElement).toBe(outside);
   });
 
   it.each([false, true])('L10: a closed screen that a jump back brings leaves the focus of the one opened later in a cell of its own (after a reload: %s)', async after => {
