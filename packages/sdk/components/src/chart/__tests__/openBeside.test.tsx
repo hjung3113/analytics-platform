@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
@@ -32,7 +33,24 @@ const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
 const address = '/home?v=1&from=2026-09-20T00%3A00%3A00&to=2026-09-30T00%3A00%3A00';
 let tabs: ReturnType<typeof useMainTab>;
-function Tabs() { tabs = useMainTab(); return null; }
+let takesFocus = false;
+/** A host whose opened screen takes the focus once it has its place, here between the end of the menu and the focus that the menu gives back. */
+function Tabs() {
+  tabs = useMainTab();
+  const { sideOpenings } = tabs;
+  const opened = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!takesFocus || sideOpenings === 0) return;
+    const gone = new MutationObserver(() => {
+      if (document.querySelector('[role="menu"]')) return;
+      gone.disconnect();
+      opened.current?.focus();
+    });
+    gone.observe(document.body, { childList: true, subtree: true });
+    return () => { gone.disconnect(); };
+  }, [sideOpenings]);
+  return <input ref={opened} aria-label="opened screen" />;
+}
 const time: Partial<AnalysisChartFrameProps> = { xType: 'time', series: [{ id: 'a', name: 'A', color: 'chart-blue', points: [['2026-09-24T07:00:00', 1], ['2026-09-24T22:00:00', 2]] }] };
 const days: Partial<AnalysisChartFrameProps> = { xType: 'category', analysisSelectionOutput: output, series: [{ id: 'a', name: 'A', color: 'chart-blue', kind: 'bar', points: [['09-24', 1], ['09-25', 2]] }] };
 const load = (props: Partial<AnalysisChartFrameProps>, { url = address, inPane = false } = {}) => {
@@ -56,7 +74,7 @@ const beside = () => screen.getAllByRole('button', { name: '옆에 열기' });
 const side = () => { const query = new URLSearchParams(tabs.side?.query); return [tabs.side?.menuId, query.get('from'), query.get('to'), query.get(output.key)]; };
 
 beforeAll(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); });
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
+beforeEach(() => { takesFocus = false; localStorage.clear(); sessionStorage.clear(); });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
 it('opens a menu beside with a time-axis range, naming the menus that do not use it, and leaves this screen as it was', async () => {
@@ -115,4 +133,40 @@ it('is absent without a selection, for a range that is no period, and inside a p
   await brush();
   expect(screen.getByRole('button', { name: /분석 구간/ })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '옆에 열기' })).toBeNull();
+});
+
+const settled = () => act(async () => { await new Promise(done => { setTimeout(done, 20); }); });
+/** Each opens its menu with the keyboard, and gives the button the menu belongs to. */
+const besideMenus = {
+  'the button of the chart': async () => {
+    load(time);
+    await brush();
+    const button = beside()[0]!;
+    act(() => { button.focus(); });
+    await userEvent.keyboard('{Enter}');
+    return button;
+  },
+  'the chip of the selection': async () => {
+    load({ ...days, nextAnalysis: true }, { url: `${address}&days=09-24%2F09-25` });
+    await drawn();
+    const button = screen.getByRole('button', { name: 'date 09-24 – 09-25 동작' });
+    act(() => { button.focus(); });
+    await userEvent.keyboard('{Enter}');
+    act(() => { screen.getByRole('menuitem', { name: '옆에 열기' }).focus(); });
+    await userEvent.keyboard('{ArrowRight}');
+    return button;
+  },
+};
+it.each(Object.entries(besideMenus))('%s: the menu that closes leaves the focus to the screen it opened, and else gives it back', async (_, openMenu) => {
+  takesFocus = true;
+  const button = await openMenu();
+  act(() => { screen.getByRole('menuitem', { name: 'home 화면' }).focus(); });
+  await userEvent.keyboard('{Enter}');
+  await settled();
+  expect([tabs.sideOpenings, document.activeElement?.getAttribute('aria-label')]).toEqual([1, 'opened screen']);
+  act(() => { button.focus(); });
+  await userEvent.keyboard('{Enter}');
+  await userEvent.keyboard('{Escape}');
+  await settled();
+  expect([screen.queryByRole('menu'), document.activeElement === button]).toEqual([null, true]);
 });

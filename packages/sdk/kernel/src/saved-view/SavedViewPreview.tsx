@@ -146,7 +146,7 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
       dropOtherView: ignore,
       endView: ignore,
       drop: ignore,
-      close: ignore,
+      dropTabs: ignore,
       edit: () => opening,
       seed: () => opening,
     };

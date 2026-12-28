@@ -1,7 +1,7 @@
 # ADR-0129 — 시안은 새 화면이거나 되돌리기 어려운 변경에만 만든다
 
 - 상태: Decided (2026-11-09, 사용자 결정, 되돌릴 수 있음)
-- 계약: [루트 AGENTS.md §UI](../../AGENTS.md#ui), [PROFILE §Review](../../.agents/conductor/PROFILE.md)
+- 계약: [루트 AGENTS.md §UI](../../AGENTS.md#ui), [steps/review-policy.md](../../.agents/conductor/steps/review-policy.md)
 
 ## 배경
 
