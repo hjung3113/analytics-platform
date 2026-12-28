@@ -318,6 +318,27 @@ describe('closing a side screen', () => {
   });
 });
 
+it.each<[string, Sheet, string, () => HTMLElement]>([
+  ['its own tab goes to the screen that takes its place', THREE, 'again', () => pane('p1')],
+  ['the tab of another screen stays', THREE, 'p2', () => tabOf('p2')],
+  ['its own tab in a group with another goes to the screen that takes its place', layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p1'), group('p2'))), 'again', () => pane('p1')],
+])('Back to an earlier opening of the same menu: focus on %s', async (_, saved, from, to) => {
+  await openLayout(saved);
+  const entry = window.history.state;
+  const sides = entry.apTab.side.map((one: { id: string }) => ({ ...one, id: one.id.replace('p1', 'again') }));
+  await act(async () => {
+    window.history.pushState({ ...entry, apIdx: entry.apIdx + 1, apTab: { ...entry.apTab, side: sides } }, '');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+  });
+  await settle();
+  await select(from);
+  act(() => { tabOf(from).focus(); });
+  await go(() => { window.history.back(); });
+  await settle();
+  expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p2']);
+  expect(document.activeElement).toBe(to());
+});
+
 describe('the keyboard', () => {
   const where = () => { const now = document.activeElement as HTMLElement; return now.dataset.tabPanelId ? `tab ${now.dataset.tabPanelId}` : now.getAttribute('aria-label') ?? now.tagName; };
   const tabKey = (shiftKey = false) => { const left = fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey }); return left ? 'browser' : where(); };
