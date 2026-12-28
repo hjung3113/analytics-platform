@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-topview-studio",
   "private": true,
-  "version": "0.4.11",
+  "version": "0.4.12",
   "ap": {
     "sdk": ">=0.69.0 <0.70.0"
   },

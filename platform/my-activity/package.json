@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-my-activity",
   "private": true,
-  "version": "0.4.4",
+  "version": "0.4.5",
   "ap": { "sdk": ">=0.69.0 <0.70.0" },
   "type": "module",
   "exports": {
