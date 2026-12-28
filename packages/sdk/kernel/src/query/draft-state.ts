@@ -22,7 +22,7 @@ import type { nextDerivation } from '../stable-derivation';
 export type DraftValues = QueryDraft['draft'];
 type Values = DraftValues;
 type RecordEvent = { port: QueryHistoryStore; key: QueryHistoryKey; entry: QueryHistoryEntry };
-type Snapshot = { identity: string; applied?: string; record?: DraftInputs['record']; session: Session; address: string; addressGeneration: number; appliedRevision?: number; draft: Values; editRevision: number; historyInitialized: boolean; pageBasis?: GlobalContext; lastRestoreRevision?: number; pending: { target: string; dispatching: boolean; editRevision: number; record?: RecordEvent } | null };
+type Snapshot = { identity: string; record?: DraftInputs['record']; session: Session; address: string; addressGeneration: number; appliedRevision?: number; draft: Values; editRevision: number; historyInitialized: boolean; pageBasis?: GlobalContext; lastRestoreRevision?: number; pending: { target: string; dispatching: boolean; editRevision: number; record?: RecordEvent } | null };
 export function createDraftStore() {
   let snapshot: Snapshot | null = null;
   const listeners = new Set<() => void>();
@@ -32,7 +32,7 @@ export function createDraftStore() {
     subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     put: (next: Snapshot) => { if (snapshot !== next) { snapshot = next; listeners.forEach(fn => fn()); } },
     /** Writes without a notice. Only for a state whose readers already draw the same content. */
-    settle: (next: Snapshot) => { snapshot = next; },
+    settle: (next: Snapshot | null) => { snapshot = next; },
   };
 }
 export type DraftStore = ReturnType<typeof createDraftStore>;
@@ -70,12 +70,14 @@ export function createTabDrafts() {
       subscribe: listener => listen(histories, listener),
     },
   });
-  return { of, view, keep(holds: (at: { tab: string; place: Place; screen: string; scopeId: string | null }) => boolean) {
+  return { of, view, keep(holds: (at: { tab: string; place: Place; screen: string; scopeId: string | null }) => boolean | 'reset') {
     for (const [key, store] of stores) {
       const state = store.get();
       if (!state?.record) continue;
       const [tab, place] = JSON.parse(key) as [string, Place];
-      if (!holds({ tab, place, ...state.record })) stores.delete(key);
+      const keep = holds({ tab, place, ...state.record });
+      if (keep === 'reset') store.settle(null);
+      else if (!keep) stores.delete(key);
     }
   } };
 }
@@ -83,7 +85,7 @@ export function createTabDrafts() {
 export type DraftInputs = {
   hiddenKeys: readonly string[];
   history?: QueryHistoryStore; revision: number; currentRevision: () => number; allowed: boolean;
-  record?: { screen: string; scopeId: string | null }; shared?: boolean; applied?: string;
+  record?: { screen: string; scopeId: string | null }; adopt?: Snapshot | null; authority?: () => boolean;
   store?: DraftStore; menu: MenuEntry | null; identity: string; session: Session; url: string;
   global: GlobalContext; page: Pair[]; extras: Pair[]; defaultRangeTo: string | null; scope: ScopeState;
   extraContextReset?: Pick<MenuEntry, 'contextResetKeys'>;
@@ -108,16 +110,16 @@ export function draftConditions({ global, page, menu }: Pick<DraftInputs, 'globa
 }
 
 function reconcile(state: Snapshot | null, input: DraftInputs): Snapshot {
-  const { applied } = input;
-  if (!state || state.identity !== input.identity || state.session !== input.session) return { identity: input.identity, applied, record: input.record, session: input.session, address: input.url, addressGeneration: (state?.addressGeneration ?? -1) + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, pending: null };
+  if (!state || state.identity !== input.identity || state.session !== input.session) return { identity: input.identity, record: input.record, session: input.session, address: input.url, addressGeneration: (state?.addressGeneration ?? -1) + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, pending: null };
   if (state.pending && state.pending.target === input.url) {
     if (state.address === input.url) return state;
     const restoredAfterClick = (state.lastRestoreRevision ?? -1) > state.pending.editRevision;
-    return { ...state, applied, address: input.url, addressGeneration: state.addressGeneration + 1, appliedRevision: state.addressGeneration + 1, pageBasis: restoredAfterClick ? state.pageBasis : input.global };
+    return { ...state, record: input.record, address: input.url, addressGeneration: state.addressGeneration + 1, appliedRevision: state.addressGeneration + 1, pageBasis: restoredAfterClick ? state.pageBasis : input.global };
   }
   if (state.address === input.url) return state;
-  if (input.shared && state.applied === applied) return { ...state, address: input.url, pending: null };
-  return { ...state, applied, address: input.url, addressGeneration: state.addressGeneration + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, lastRestoreRevision: undefined, pending: null };
+  // A new drawing can take an equivalent address with different spelling once.
+  if (state === input.adopt) return { ...state, record: input.record, address: input.url, pending: null };
+  return { ...state, record: input.record, address: input.url, addressGeneration: state.addressGeneration + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, lastRestoreRevision: undefined, pending: null };
 }
 const alternativeLabels = {
   ko: new Intl.ListFormat('ko', { type: 'disjunction' }),
@@ -229,7 +231,7 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
   // What this render draws. Once written down it reconciles to itself, so reading it back keeps the identity of `queryDraft`.
   const drawn = derive('draft-state/drawn', [snapshot, input], () => reconcile(snapshot, input));
   function reconcileAddress() {
-    if (mode !== 'apply') return;
+    if (mode !== 'apply' || input.authority?.() === false) return;
     // A store that still holds the state this render started from gets what was drawn, so no reader has anything new to hear.
     // A store that moved on since may reconcile to something else, and a cleared `pending` changes `canApply` and `applying`: both are announced.
     const held = store.get();
@@ -252,6 +254,7 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
     }
   }
   const replace = derive('draft-state/replace', [store, input], () => (values: Values) => {
+    if (input.authority && (!active.current || !input.authority())) return;
     const previous = reconcile(store.get(), input);
     const next = normalize(input, values);
     store.put({ ...previous, draft: next, pageBasis: next.global, lastRestoreRevision: previous.editRevision + 1, editRevision: previous.editRevision + 1, historyInitialized: true });
@@ -269,6 +272,7 @@ export function useScreenDraftEffects({ historyState, reconcileAddress }: Return
 function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active: { current: boolean }): QueryDraft {
   const mode = input.menu?.query?.mode ?? 'live';
   if (mode === 'live') return { mode, draft: { global: input.global, page: input.page }, dirty: [], setDraftGlobal: input.setGlobal, setDraftPage: input.setPage, apply() {}, revert() {}, reset() {}, missing: [], canApply: true, applying: false };
+  const writable = () => !input.authority || (active.current && input.authority());
   const current = () => reconcile(store.get(), input);
   const candidate = (values: Values, retained?: Values) => {
     const next = normalize(input, values, retained);
@@ -288,10 +292,12 @@ function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active
   return {
     mode, draft: state.draft, appliedRevision: state.appliedRevision, dirty: dirtyFields(initial(input), state.draft), missing, canApply, applying: state.pending?.dispatching === true,
     setDraftGlobal(patch) {
+      if (!writable()) return;
       if ('scopeId' in patch && patch.scopeId !== input.global.scopeId) { input.setGlobal({ scopeId: patch.scopeId }); return; }
       edit({ ...current().draft, global: { ...current().draft.global, ...patch } });
     },
     setDraftPage(patch) {
+      if (!writable()) return;
       for (const [key, value] of Object.entries(patch)) {
         if (!input.menu?.pageKeys.includes(key)) throw new RangeError(`Undeclared page key ${key}`);
         if (value !== null && typeof value !== 'string' && value.filter(item => item !== '').length > 1 && !input.menu.repeatedPageKeys?.includes(key)) throw new RangeError(`setDraftPage: "${key}" is not a repeated page key`);
@@ -300,6 +306,7 @@ function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active
       edit({ ...values, page: [...values.page.filter(([key]) => !Object.hasOwn(patch, key)), ...Object.entries(patch).flatMap(([key, value]): Pair[] => (value === null ? [] : (typeof value === 'string' ? [value] : value).filter(item => item !== '').map(item => [key, item])))] });
     },
     apply() {
+      if (!writable()) return;
       const previous = current();
       if (!active.current || previous.pending || input.invalid) return;
       let next: Values;
@@ -324,7 +331,7 @@ function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active
         if (latest?.pending === pending) store.put({ ...latest, pending: { ...pending, dispatching: false } });
       });
     },
-    revert() { const previous = current(); store.put({ ...previous, draft: initial(input), pageBasis: undefined, editRevision: previous.editRevision + 1 }); },
-    reset() { const previous = current(); store.put({ ...previous, draft: defaults(input), pageBasis: undefined, editRevision: previous.editRevision + 1 }); },
+    revert() { if (!writable()) return; const previous = current(); store.put({ ...previous, draft: initial(input), pageBasis: undefined, editRevision: previous.editRevision + 1 }); },
+    reset() { if (!writable()) return; const previous = current(); store.put({ ...previous, draft: defaults(input), pageBasis: undefined, editRevision: previous.editRevision + 1 }); },
   };
 }

@@ -52,7 +52,7 @@ const samePlace = (a: WorkPlace, b: WorkPlace) => a.tab === b.tab && a.place ===
 const sameScreen = (target: EntryPlace | string | null, at: WorkPlace): target is EntryPlace => target !== null && typeof target !== 'string' && target.screen === at.screen && target.scopeId === at.scopeId;
 type RecordPlace = Pick<WorkPlace, 'tab' | 'place'>;
 const sameRecord = (a: RecordPlace, b: RecordPlace) => a.tab === b.tab && a.place === b.place;
-const drawsFrom = (at: WorkPlace, holder: RecordPlace) => sameRecord(at.drawnAt ?? at, holder);
+const drawsFrom = (at: RecordPlace | WorkPlace, holder: RecordPlace) => sameRecord(('drawnAt' in at ? at.drawnAt : undefined) ?? at, holder);
 const displayKey = (at: WorkPlace, key: string) => JSON.stringify([at.tab, at.place, at.screen, at.scopeId, key]);
 
 /**
@@ -81,57 +81,65 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     const held = holder?.();
     return held !== undefined && held.viewId !== null && held.losesAlone && views.deleted.has(held.viewId);
   };
-  /** The shown entry owns its tab's answer; otherwise look in the open list before the closed list. */
-  function heldBy(at: RecordPlace, entry: TabEntry | null = shown, only?: string) {
-    if (entry && (only === undefined || only === entry.tab) && (entry.kind === 'menu' || entry.kind === 'short')) {
-      if (sameRecord(at, { tab: entry.tab, place: 'main' })) {
-        return { tab: entry.tab, place: 'main' as Place, open: tabs.panes !== undefined || !tabs.closed.has(entry.tab), target: entry.main, inEntry: true };
-      }
+  /** The entry is authoritative for its tab. A listed drawing only holds the screen and Scope it names. */
+  function heldBy(at: RecordPlace | WorkPlace, entry: TabEntry | null = shown, only?: string) {
+    const matches = (target: EntryPlace | string | null) => !('screen' in at)
+      || (typeof target === 'string' ? target === at.screen : sameScreen(target, at));
+    const answer = (tab: string, place: Place, open: boolean, target: EntryPlace | string | null, inEntry: boolean) => ({
+      tab, place, open, target, inEntry, matches: matches(target), draws: drawsFrom(at, { tab, place }),
+    });
+    const eligible = (tab: string) => only === undefined || only === tab;
+    if (entry && eligible(entry.tab) && (entry.kind === 'menu' || entry.kind === 'short')) {
+      const open = tabs.panes !== undefined || !tabs.closed.has(entry.tab);
+      if (sameRecord(at, { tab: entry.tab, place: 'main' })) return answer(entry.tab, 'main', open, entry.main, true);
       for (const [place, target] of entry.sides) {
         if (sameRecord(at, resolvePlace(entry.tab, place.slice(5), target))) {
-          return { tab: entry.tab, place, open: target.home !== undefined || tabs.panes !== undefined || !tabs.closed.has(entry.tab), target, inEntry: true };
+          return answer(entry.tab, place, open || target.home !== undefined, target, true);
         }
       }
     }
     for (const list of [tabs.open, tabs.closed]) {
+      let listed = false;
       for (const pane of tabs.panes ?? []) {
-        if ((only !== undefined && pane.tab !== only) || pane.tab === entry?.tab || !list.has(pane.tab)) continue;
-        const target = pane.screen;
-        if (sameRecord(at, resolvePlace(pane.tab, pane.side, target))) {
-          return { tab: pane.tab, place: resolvePlace(pane.tab, pane.side).place, open: list === tabs.open, target, inEntry: false };
-        }
+        if (!eligible(pane.tab) || pane.tab === entry?.tab || !list.has(pane.tab)) continue;
+        if (!sameRecord(at, resolvePlace(pane.tab, pane.side, pane.screen))) continue;
+        if (matches(pane.screen)) return answer(pane.tab, resolvePlace(pane.tab, pane.side).place, list === tabs.open, pane.screen, false);
+        listed ||= pane.tab === at.tab;
       }
-      if ((only === undefined || only === at.tab) && at.tab !== entry?.tab && list.has(at.tab)) {
-        return { tab: at.tab, place: at.place, open: list === tabs.open, target: null, inEntry: false };
+      if (!listed && (tabs.panes === undefined || at.place === 'main') && eligible(at.tab) && at.tab !== entry?.tab && list.has(at.tab)) {
+        return answer(at.tab, at.place, list === tabs.open, null, false);
       }
     }
-    if (only === at.tab && entry === null) return { ...at, open: !tabs.closed.has(at.tab), target: null, inEntry: false };
+    if (tabs.panes === undefined && only === at.tab && entry === null) return answer(at.tab, at.place, !tabs.closed.has(at.tab), null, false);
     return null;
   }
-  const stillDrawn = (entry: TabEntry, at: WorkPlace) => {
+
+  const keptBy = (at: WorkPlace, entry: TabEntry | null = shown) => {
     const holder = heldBy(at, entry);
-    return holder?.inEntry === true && drawsFrom(at, holder) && sameScreen(holder.target, at);
-  };
-  const entryTarget = (entry: TabEntry, at: RecordPlace) => {
-    const holder = heldBy(at, entry);
-    return holder?.inEntry ? holder.target : null;
-  };
-  const hits = (entry: TabEntry, at: RecordPlace) => {
-    const holder = heldBy(at, entry);
-    if (holder?.inEntry) return true;
-    const previous = heldBy(at, null, entry.tab);
-    return previous !== null && (previous.target === null || holder === null);
-  };
-  const changed = (entry: TabEntry, at: WorkPlace) => {
-    const target = entryTarget(entry, at);
-    return hits(entry, at) && (typeof target === 'string' ? target !== at.screen : !sameScreen(target, at));
+    return holder !== null && (tabs.panes === undefined || holder.matches || holder.target === null);
   };
 
+  /** Compare the destination once, using the former drawing only when the destination no longer names the record. */
+  const compare = (entry: TabEntry, at: RecordPlace | WorkPlace, before = shown) => {
+    const holder = heldBy(at, entry);
+    const target = holder?.inEntry ? holder.target : null;
+    const previous = holder?.inEntry ? null : heldBy(at, before, entry.tab);
+    const removed = previous?.inEntry === true && previous.place !== 'main'
+      && !sameRecord(previous, at) && entry.kind === 'menu' && !entry.sides.has(previous.place);
+    const left = tabs.panes === undefined ? heldBy(at, null, entry.tab) : previous ?? heldBy(at, null, entry.tab);
+    const affected = holder?.inEntry === true || (holder === null && left !== null);
+    return { holder, target, removed, ended: affected && !(holder?.inEntry && holder.matches), absent: affected && target === null };
+  };
+
+  // A drawing keeps its draft store through a Scope change. Discard the previous Scope's snapshot in place.
+  const draftRetention = (at: WorkPlace, result: ReturnType<typeof compare>, kept: boolean) =>
+    kept || (result.holder?.inEntry && typeof result.target === 'object' && result.target?.screen === at.screen ? 'reset' : false);
+
   /** A writer belongs to the drawing that entered, even when its record moves to another drawing. */
-  const retired = (at: WorkPlace) => {
-    if (!shown) return false;
-    const holder = heldBy(at);
-    return holder?.inEntry ? !drawsFrom(at, holder) || !sameScreen(holder.target, at) : !!at.drawnAt || changed(shown, at);
+  const retired = (at: WorkPlace, result = shown && compare(shown, at)) => {
+    if (!result) return false;
+    const { holder, ended } = result;
+    return holder?.inEntry ? !holder.draws || !holder.matches : !!at.drawnAt || ended;
   };
 
   /** A reload would lose open hidden tabs; a history move that loses work asks for closed tabs too. What is drawn asks by itself. */
@@ -141,7 +149,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
       const holder = heldBy(work);
       return work.drawn ? holder?.inEntry === true && !sameRecord(holder, work) : holder?.open ?? true;
     });
-    const any = open || (attached && works.some(work => !work.drawn && !work.givenUp && isUnsaved(work)));
+    const any = open || (attached && works.some(work => (!work.drawn || work.drawnAt) && !work.givenUp && isUnsaved(work)));
     guardMode = open ? 'both' : any ? 'nav' : 'none';
     // One registration while any work asks: an open question is about its own destination, so it outlives a change in other work.
     if (any) release ??= guard.register(() => (guardMode === 'both' ? {} : { unload: false }), 'away');
@@ -149,23 +157,14 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     guard.recheck();
     tell();
   };
-  /** Work whose screen or Scope `entry` leaves behind: removed on menu arrival. */
-  const endedBy = (entry: TabEntry): readonly Work[] => {
-    switch (entry.kind) {
-      case 'none': return [];
-      case 'share': return works.filter(work => hits(entry, work));
-      case 'short':
-      case 'menu': return works.filter(work => changed(entry, work));
-    }
+  /** Whether the destination ends the record or leaves it with fewer panels. */
+  const wouldEnd = (entry: TabEntry, work: Work) => {
+    if (entry.kind === 'none') return false;
+    const { ended, target, holder } = compare(entry, work);
+    if (ended) return true;
+    if (!holder?.inEntry || !holder.matches) return false;
+    return work.loses?.(typeof target === 'string' ? null : target?.destination ?? null) === true;
   };
-  /** Work of the same screen and Scope whose destination would lose a costly part: asks, but stays in memory so surviving panels come back. */
-  const hurtBy = (entry: TabEntry): readonly Work[] => works.filter(work => {
-    const target = entryTarget(entry, work);
-    if (typeof target === 'string') return target === work.screen && work.loses?.(null) === true;
-    return sameScreen(target, work) && work.loses?.(target.destination) === true;
-  });
-  /** The one place that decides which kept work `entry` would end or hurt (for asking and giving up). */
-  const wouldEnd = (entry: TabEntry): readonly Work[] => [...endedBy(entry), ...hurtBy(entry)];
 
   return {
     /** The committed generation. It runs before the layout effects of the screens it draws, where the guard may not be told yet; `attach` follows. */
@@ -247,7 +246,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           leave(at: WorkPlace, mount: object) {
             const kept = works.find(work => samePlace(work, at));
             if (!isCurrent() || kept?.mount !== mount) return;
-            const stays = !shown || !stillDrawn(shown, at);
+            const holder = heldBy(at);
+            const stays = !(holder?.inEntry && holder.draws && holder.matches)
+              && (!at.drawnAt || tabs.panes === undefined || keptBy(at));
             works = works.flatMap(work => (work !== kept ? [work] : stays ? [{ ...work, drawn: false }] : []));
             sync();
           },
@@ -288,7 +289,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           read: (place: Place, what: TabNote | 'made'): boolean => (what !== 'made' ? notes.has(`${place} ${what}`) : isCurrent() && shown !== null
             && works.some(work => {
               const holder = heldBy(work);
-              return holder?.inEntry && holder.place === place && typeof holder.target !== 'string' && sameScreen(holder.target, work) && isUnsaved(work);
+              return holder?.inEntry && holder.place === place && holder.matches && isUnsaved(work);
             })),
           note(place: Place, what: TabNote, on: boolean) {
             const key = `${place} ${what}`;
@@ -306,34 +307,37 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             return;
           }
           const before = shown;
-          const removedPane = (at: RecordPlace) => {
-            const previous = heldBy(at, before);
-            return previous?.inEntry === true && previous.tab === entry.tab
-              && previous.place !== 'main' && !sameRecord(previous, at) && !entry.sides.has(previous.place);
-          };
+          const arriving = (at: RecordPlace | WorkPlace) => compare(entry, at, before);
           shown = entry;
-          const gone = endedBy(entry);
-          works = works
-            .filter(work => !gone.includes(work))
-            .map(work => (sameScreen(entryTarget(entry, work), work) && work.givenUp
-              ? { ...work, givenUp: false } : work));
-          if (tabs.panes) drafts.keep(at => !changed(entry, at));
-          recents.keepSides(at => removedPane(at) || (hits(entry, at) && entryTarget(entry, at) === null));
+          works = works.flatMap(work => {
+            const { ended, holder } = arriving(work);
+            return ended ? [] : [holder?.inEntry && holder.matches && work.givenUp ? { ...work, givenUp: false } : work];
+          });
+          if (tabs.panes) drafts.keep(at => {
+            const result = arriving(at);
+            return draftRetention(at, result, !result.ended);
+          });
+          recents.keepSides(at => {
+            const { removed, absent } = arriving(at);
+            return removed || absent;
+          });
           for (const [id, item] of displayMap) {
-            if (removedPane(item) || changed(entry, item)) displayMap.delete(id);
+            const { removed, ended } = arriving(item);
+            if (removed || ended) displayMap.delete(id);
           }
           for (const [mount, at] of displayOwners) {
-            if (removedPane(at) || retired(at) && (heldBy(at)?.inEntry || changed(entry, at))) displayOwners.delete(mount);
+            const result = arriving(at);
+            if (result.removed || retired(at, result) && (result.holder?.inEntry || result.ended)) displayOwners.delete(mount);
           }
           sync();
         },
         /** Whether arriving at `entry` would end or hurt unsaved work the person does not see (open or recently closed). Drawn work asks for itself (and a Scope change on a shown screen does not). */
         loses: (entry: TabEntry): boolean => isCurrent()
-          && wouldEnd(entry).some(work => !work.drawn && !work.givenUp && isUnsaved(work)),
+          && works.some(work => (!work.drawn || work.drawnAt) && !work.givenUp && isUnsaved(work) && wouldEnd(entry, work)),
         /** Marks the work that `entry` would end as given up after an agreed question, so it does not ask again (including at reload). */
         giveUp(entry: TabEntry) {
           if (!isCurrent()) return;
-          const targets = wouldEnd(entry);
+          const targets = works.filter(work => wouldEnd(entry, work));
           if (!targets.length) return;
           works = works.map(work => (targets.includes(work) ? { ...work, givenUp: true } : work));
           sync();
@@ -342,7 +346,8 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         close(tab: string) {
           const closes = (at: RecordPlace) => {
             const holder = heldBy(at);
-            return heldBy(at, null, tab) !== null && (!holder?.open || holder.tab === tab);
+            const closing = heldBy(at, shown, tab) ?? heldBy(at, null, tab);
+            return closing !== null && (!holder?.open || sameRecord(holder, closing));
           };
           recents.close(closes);
           for (const [id, item] of displayMap) {
@@ -357,16 +362,21 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           if (!isCurrent()) return;
           const hadPanes = tabs.panes !== undefined;
           tabs = next;
-          works = works.filter(work => work.drawn || heldBy(work, next.panes ? shown : null) !== null);
+          works = works.filter(work => work.drawn || keptBy(work, next.panes ? shown : null));
           if (hadPanes || next.panes) {
-            drafts.keep(at => heldBy(at) !== null);
+            drafts.keep(at => {
+              if (!shown) return keptBy(at);
+              const result = compare(shown, at);
+              const holder = result.holder;
+              return draftRetention(at, result, holder !== null && (holder.matches || holder.target === null));
+            });
             recents.close(at => heldBy(at) === null);
           }
           for (const [id, item] of displayMap) {
-            if (heldBy(item) === null) displayMap.delete(id);
+            if (!keptBy(item)) displayMap.delete(id);
           }
           for (const [mount, at] of displayOwners) {
-            if (heldBy(at) === null) displayOwners.delete(mount);
+            if (!keptBy(at)) displayOwners.delete(mount);
           }
           sync();
         },

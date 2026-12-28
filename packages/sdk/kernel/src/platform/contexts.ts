@@ -209,7 +209,7 @@ export type ScreenSource = ScreenAddress & {
   origin?: OriginRecord;
   mintCarry?: (href: string, carried: CarriedSelection, scopeId: string | null) => CarryProof;
   draftStore?: DraftStore;
-  sharedDraft?: boolean;
+  adoptDraft?: ReturnType<DraftStore['get']>;
   /** Where the owner of the place keeps what was seen in it; absent (a board pane), nothing is kept. */
   recentStore?: RecentScreensStore;
   availability?: ScreenState['analysisSelectionAvailability'];

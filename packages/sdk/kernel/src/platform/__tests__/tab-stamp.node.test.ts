@@ -172,3 +172,8 @@ describe('an optional home in a history entry', () => {
     expect(applySideEdit(shown, { do: 'open', over: 'pane-edit', id: 'replacement', screen: edited })).toEqual([{ id: 'pane-edit', screen: edited }]);
   });
 });
+
+it('reuses a pane whose home fields were supplied in another order', () => {
+  const shown = [{ id: 'order-pane', screen: { ...first, home: { tab: 'order-source', side: null } } }];
+  expect(sameSide(shown, [{ id: 'order-pane', screen: { ...first, home: { side: null, tab: 'order-source' } } }])).toBe(true);
+});

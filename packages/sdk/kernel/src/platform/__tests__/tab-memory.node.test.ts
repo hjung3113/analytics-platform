@@ -552,18 +552,36 @@ describe('records held through a pane home', () => {
       recent.leave(OWNER, { id: 'chart', step: '', conditions: '', global: emptyGlobal, page: [] });
       const kept = () => [memory.work.read(at), memory.display.read(at, 'chart'), recent.read(OWNER).map(row => row.id)];
 
-      memory.arrive(shows(next));
-      hold([next], [host, source], [host, next]);
-      memory.arrive({ kind: 'none', tab: next });
-      hold([next], [host], [host]);
+      const inNext = { ...shows(next), sides: sideMap(['side:p2', shows(host).sides.get('side:p')!]) };
+      const hostPane = { tab: host, side: 'p', screen: shows(host).sides.get('side:p')! };
+      const nextPane = { ...hostPane, tab: next, side: 'p2' };
+      const sourceMain = { tab: source, side: null, screen: shows(source).main };
+      memory.arrive(inNext);
+      memory.hold({ open: new Set([next]), closed: new Set([host, source]), panes: [hostPane, nextPane, sourceMain] });
+      const p2 = { ...at, drawnAt: { tab: next, place: 'side:p2' } } satisfies WorkPlace;
+      const m2 = {};
+      expect(memory.work.read(p2)).toBe('panels');
+      expect(memory.work.put(p2, m2, 'panels', true, true)).toBe(true);
+      expect(memory.display.put(pane, mount, 'chart', 'late')).toBe(false);
+      const closeP2 = { ...inNext, sides: sideMap() };
+      expect(memory.loses(closeP2)).toBe(false);
+
+      memory.hold({ open: new Set([next]), closed: new Set([host]), panes: [hostPane, nextPane] });
+      expect(memory.unsaved.read('side:p2', 'made')).toBe(true);
+      expect(memory.loses(closeP2)).toBe(false);
       expect(kept()).toEqual(['panels', 'front', ['chart']]);
+
       memory.arrive(shows(host));
       hold([host, next], [], [host]);
+      expect(memory.work.put(p2, m2, 'late', true, true)).toBe(false);
       expect(memory.unsaved.read('side:p', 'made')).toBe(true);
+      expect(memory.loses({ ...shows(host), sides: sideMap() })).toBe(true);
       expect(kept()).toEqual(['panels', 'front', ['chart']]);
-      memory.arrive(shows(next));
-      hold([next], [host], [host, next]);
-      expect(memory.unsaved.read('side:p', 'made')).toBe(true);
+
+      memory.arrive(inNext);
+      memory.hold({ open: new Set([next, host]), closed: new Set(), panes: [nextPane] });
+      expect(memory.unsaved.read('side:p2', 'made')).toBe(true);
+      expect(memory.loses(closeP2)).toBe(true);
       expect(kept()).toEqual(['panels', 'front', ['chart']]);
     }],
     ['a closed source without a holder ends', 'unheld', ({ memory, put, at, source, host, hold }) => {
@@ -708,3 +726,19 @@ function besideCase(id: string) {
     memory.hold({ open: new Set(open), closed: new Set(closed), panes: holders.map(tab => ({ tab, side: 'p', screen: side })) });
   return { store, memory, source, host, next, at, mount, put, hold, shows, asks: () => [...asked].some(read => read().unload !== false) };
 }
+
+it.each(['another screen', 'another Scope', 'no side'] as const)('does not retain a hidden record listed with %s', kind => {
+  const { memory, source, host, shows } = besideCase(`inexact-${kind}`);
+  const at = { ...MAIN, tab: source, place: 'side:own' } satisfies WorkPlace;
+  const mount = {};
+  memory.arrive({ ...shows(source), sides: sideMap(['side:own', entryPlace(FIRST)]) });
+  expect(memory.work.put(at, mount, 'panels', true, true)).toBe(true);
+  memory.arrive({ ...shows(host), sides: sideMap() });
+  memory.work.leave(at, mount);
+  const screen = kind === 'another screen' ? entryPlace(SECOND) : entryPlace(FIRST, 'MEM2');
+  memory.hold({
+    open: new Set([host]), closed: new Set([source]),
+    panes: [{ tab: source, side: null, screen: entryPlace(FIRST) }, ...(kind === 'no side' ? [] : [{ tab: source, side: 'own', screen }])],
+  });
+  expect(memory.work.read(at)).toBeUndefined();
+});

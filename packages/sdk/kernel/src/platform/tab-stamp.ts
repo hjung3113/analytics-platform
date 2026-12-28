@@ -158,7 +158,7 @@ export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): Sid
 
 /** Which menu at which path values, whatever its conditions. */
 export const routeKey = ({ menuId, params }: PaneScreen) => JSON.stringify([menuId, Object.entries(params).sort(([a], [b]) => a.localeCompare(b))]);
-const itemKey = ({ id, screen }: SideScreen) => JSON.stringify([id, routeKey(screen), screen.query, screen.carried, screen.home]);
+const itemKey = ({ id, screen }: SideScreen) => JSON.stringify([id, routeKey(screen), screen.query, screen.carried, screen.home && [screen.home.tab, screen.home.side]]);
 const sameSideItem = (a: SideScreen, b: SideScreen) => itemKey(a) === itemKey(b);
 const sideKey = (side: readonly SideScreen[]) => JSON.stringify(side.map(itemKey));
 /** Reuses held items with the same id and equal content; reuses the array when every item is kept in the same order. */

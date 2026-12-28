@@ -16,7 +16,7 @@ import type { Recent } from './types';
 import { useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { MainScreenSavedViews } from '../saved-view/useSavedViews';
 import type { EntryKey } from '../saved-view/entry-decision';
-import { dropSelectionsOf } from '../saved-view/selection-storage';
+import { dropSelectionsOf, mainSelectionKey } from '../saved-view/selection-storage';
 import { createOriginProofs } from './return-origin';
 
 import { useMainAddress, type MainTraversal } from './main-address';
@@ -188,8 +188,19 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         const sideEdit: SideEdit = write.do === 'open'
           ? { ...write, id: mainAddress.sides(tabOwner).length === 0 ? 'side' : newSideId() }
           : write;
+        let closing: PaneScreen | undefined;
         return commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
-          ...options, opens, sideEdit, via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
+          ...options, opens, sideEdit, via: null,
+          onWritten: () => {
+            if (closing?.home?.side === null) openRecords.closePlace(mainSelectionKey(tabOwner.userId, closing.menuId, closing.home.tab));
+            if (opens) sideOpenings.current += 1;
+            onWritten?.();
+          },
+          authority: () => {
+            if (!isCurrentGeneration() || screenKey() !== key || (authority && !authority())) return false;
+            if (write.do === 'close') closing = mainAddress.sides(tabOwner).find(item => item.id === write.id)?.screen;
+            return true;
+          },
         });
       },
     };

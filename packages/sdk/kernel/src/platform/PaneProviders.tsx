@@ -115,13 +115,16 @@ export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, childre
   const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => (sideId === null ? false : tabs?.writeSide(screenKey, { do: 'edit', id: sideId, screen: keepCarried(next, readLive()) }, {
     replace: how === 'replace', kind, amends, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
   }) ?? false), [tabs, screenKey, sideId, readLive]);
+  const homeKey = homeTab === undefined ? undefined : tabs?.keyOf(homeTab);
+  const record = useMemo(() => homeKey !== undefined && homeSide !== undefined
+    ? resolvePlace(homeKey, homeSide) : null, [homeKey, homeSide]);
   if (!tabs) throw new Error('SideScreenProvider needs a PlatformProvider with mainTabs');
   if (!side || sideId === null) return null;
-  const record = resolvePlace(screenKey, sideId, side.home && { home: { ...side.home, tab: tabs.keyOf(side.home.tab) } });
+  const recentPlace = record ?? resolvePlace(screenKey, sideId);
   const paneId = sideId === 'side' ? `side:${screenKey}` : `side:${screenKey}:${sideId}`;
   return <SideScreenContext.Provider value={sideId}>
-    <SideRecordContext.Provider value={side.home ? record : null}>
-      <PaneScreenBody key={side.home ? JSON.stringify([paneId, record.tab, record.place]) : paneId} paneId={paneId} paneLabel={paneLabel} screen={side} record={side.home ? record : undefined} write={write} readLive={readLive} recentStore={tabs.sideRecent(record.tab, record.place)} onLeave={onLeave}>{children}</PaneScreenBody>
+    <SideRecordContext.Provider value={record}>
+      <PaneScreenBody key={record ? JSON.stringify([paneId, record.tab, record.place, route]) : paneId} paneId={paneId} paneLabel={paneLabel} screen={side} record={record ?? undefined} write={write} readLive={readLive} recentStore={tabs.sideRecent(recentPlace.tab, recentPlace.place)} onLeave={onLeave}>{children}</PaneScreenBody>
     </SideRecordContext.Provider>
   </SideScreenContext.Provider>;
 }
@@ -149,23 +152,32 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, record, re
   if (!app || !main) throw new Error('PaneScreenProvider outside PlatformProvider');
   const { registry, canOpen, isCurrentGeneration } = app.pub;
   const url = paneHref(registry, screen);
-  const homeDraft = useMemo(() => {
+  // This body is keyed by the drawing's route and home. Address edits stay in its chosen store.
+  const tabDrafts = app.internal.tabMemory.drafts;
+  const chooseDraft = () => {
     if (record?.place !== 'main') return undefined;
     const menu = registry.menuById(screen.menuId);
     if (menu.query?.mode !== 'apply') return undefined;
-    const store = app.internal.tabMemory.drafts.of(record.tab);
+    const store = tabDrafts.of(record.tab);
     const held = store.get();
-    if (!held) return store;
+    if (!held) return { store, adopt: null };
     try {
       const { global, page } = parseQuery(screen.query, menu.pageKeys, { repeated: menu.repeatedPageKeys });
       const path = url.split('?')[0];
+      const queryAt = held.address.indexOf('?');
+      const prior = parseQuery(queryAt === -1 ? '' : held.address.slice(queryAt), menu.pageKeys, { repeated: menu.repeatedPageKeys });
       return held.identity === `${menu.id}\0${path}` && held.session === app.pub.session
-        && held.applied === draftConditions({ global, page, menu }) ? store : undefined;
+        && draftConditions({ global, page, menu })
+          === draftConditions({ ...prior, menu }) ? { store, adopt: held } : undefined;
     } catch (error) {
       if (!(error instanceof ContractError)) throw error;
       return undefined;
     }
-  }, [app.internal.tabMemory.drafts, app.pub.session, record?.tab, record?.place, registry, screen.menuId, screen.query, url]);
+  };
+  const [draftBinding, setDraftBinding] = useState(() => ({ owner: tabDrafts, draft: chooseDraft() }));
+  const binding = record && draftBinding.owner !== tabDrafts ? { owner: tabDrafts, draft: chooseDraft() } : draftBinding;
+  if (binding !== draftBinding) setDraftBinding(binding);
+  const homeDraft = binding.draft;
   const entry = useControlledEntry(isCurrentGeneration, registry, paneId, url);
   const committedEntry = useRef<AddressEntry | null>(null);
   const onCommit = useCallback(() => { committedEntry.current = entry; }, [entry]);
@@ -255,7 +267,7 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, record, re
   }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry, write]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);
-  const source = useMemo<ScreenSource>(() => ({ draftStore: homeDraft ?? stores?.draft, sharedDraft: homeDraft !== undefined, recentStore, availability: stores?.availability, mode: 'pane', paneId, paneLabel, visitKey: entry.visitKey, readVisitKey, url,
+  const source = useMemo<ScreenSource>(() => ({ draftStore: homeDraft?.store ?? stores?.draft, adoptDraft: homeDraft?.adopt, recentStore, availability: stores?.availability, mode: 'pane', paneId, paneLabel, visitKey: entry.visitKey, readVisitKey, url,
     readAddress, readAccepted, navigation, commit, go, sidebarSpace: main.sidebarSpace, countsUsage: countUsage }),
   [stores, homeDraft, recentStore, paneId, paneLabel, entry.visitKey, readVisitKey, url, readAddress, readAccepted, navigation, commit, go, main.sidebarSpace, countUsage]);
   const { subscription, screen: rendered } = useControlledScreen(app, source, main, onCommit);
