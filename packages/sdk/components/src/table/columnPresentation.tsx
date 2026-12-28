@@ -57,7 +57,7 @@ export function TruncatedTableText({ text }: { text: string }) {
   const clipped = useIsTruncated(ref);
   // Keep the span and its focus when a resize crosses the truncation boundary.
   return <TooltipProvider><Tooltip>
-    <TooltipTrigger asChild>
+    <TooltipTrigger asChild onPointerMove={clipped ? undefined : event => event.preventDefault()}>
       <span ref={ref} tabIndex={clipped ? 0 : undefined} className="min-w-0 truncate">{text}</span>
     </TooltipTrigger>
     {clipped && <TooltipContent className="max-w-sm break-words">{text}</TooltipContent>}
