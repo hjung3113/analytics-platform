@@ -173,30 +173,33 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     return ctx;
   }
   const nextFrame = (): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: scroll.scrollTop, ratio: rowsRatio() });
+  function discardFrame() {
+    drawn = null; scene.drawnNothing();
+    if (lastHover !== null) dropHover();
+  }
   function frame() {
     if (destroyed) return;
     // Any redraw requested while preparing the box is served by this frame.
     const ready = scene.prepareFrame?.();
     raf = null;
     if (ready === false) {
-      drawn = null; scene.drawnNothing();
+      discardFrame();
       axisDirty = dataDirty = overlayDirty = true;
       return;
     }
     if (!dataDirty && !axisDirty && !overlayDirty) return;
     const next = dataDirty || !drawn ? nextFrame() : drawn;
-    if (dataDirty) {
-      dataDirty = overlayDirty = false;
-      const last = drawn, changed = drawData(next);
-      drawOverlay(next);
-      if (drawn === next) {
-        scene.onFrame?.();
-        if (drawn === next && hoverOfFrame && last) refreshHover(last, next, changed);
-      } else if (hoverOfFrame) dropHover();
-    } else {
+    if (!dataDirty) {
       if (axisDirty) drawAxis(next);
       if (overlayDirty) { overlayDirty = false; drawOverlay(next); }
+      return;
     }
+    dataDirty = overlayDirty = false;
+    const last = drawn, changed = drawData(next);
+    drawOverlay(next);
+    if (drawn !== next) return;
+    scene.onFrame?.();
+    if (drawn === next && hoverOfFrame && last) refreshHover(last, next, changed);
   }
   function drawAxis(next: TimelineFrame) {
     axisDirty = false; const header = setup(axis, HEADER_HEIGHT, sharp());
@@ -207,10 +210,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const ctx = setup(canvas, next.height, next.ratio, scene.ground);
     const style = getComputedStyle(root);
     if (axisDirty) drawAxis(next);
-    if (!ctx) {
-      drawn = null; scene.drawnNothing();
-      return false;
-    }
+    if (!ctx) { discardFrame(); return false; }
     let changed = false;
     inPlot(ctx, next, () => { changed = scene.drawRows(ctx, next, style); });
     drawn = next;
@@ -219,23 +219,16 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function refreshHover(last: TimelineFrame, next: TimelineFrame, changed: boolean) {
     const movedView = last.view[0] !== next.view[0] || last.view[1] !== next.view[1] || last.scroll !== next.scroll;
     const resized = last.plotWidth !== next.plotWidth || last.height !== next.height;
-    if (hoverOfFrame === true) {
-      if (changed || movedView || resized) dropHover();
-    } else if (movedView || tooltip.hidden) dropHover();
-    else if (changed || resized) {
-      if (!hoverPoint || drag) dropHover();
-      else {
-        const bounds = canvas.getBoundingClientRect(), x = hoverPoint.clientX - bounds.left, y = hoverPoint.clientY - bounds.top;
-        const hit = x >= gutter && x < next.width && y >= 0 && y < next.height ? scene.hoverAt(x, y) : null;
-        if (!hit || hit.text === null) dropHover();
-        else {
-          hoverOfFrame = hit.ofFrame;
-          const renewed = lastHover !== hit.text;
-          if (renewed) { lastHover = hit.text; scene.onHover(hit.text); }
-          if (renewed || resized) placeTooltip(hoverPoint.clientX, hoverPoint.clientY);
-        }
-      }
-    }
+    if (movedView || (hoverOfFrame === true ? changed || resized : tooltip.hidden)) { dropHover(); return; }
+    if (hoverOfFrame === true || (!changed && !resized)) return;
+    if (!hoverPoint || drag) { dropHover(); return; }
+    const bounds = canvas.getBoundingClientRect(), x = hoverPoint.clientX - bounds.left, y = hoverPoint.clientY - bounds.top;
+    const hit = x >= gutter && x < next.width && y >= 0 && y < next.height ? scene.hoverAt(x, y) : null;
+    if (!hit || hit.text === null) { dropHover(); return; }
+    hoverOfFrame = hit.ofFrame;
+    const renewed = lastHover !== hit.text;
+    if (renewed) { lastHover = hit.text; scene.onHover(hit.text); }
+    if (renewed || resized) placeTooltip(hoverPoint.clientX, hoverPoint.clientY);
   }
   function drawTicks(header: CanvasRenderingContext2D, next: TimelineFrame) {
     const { plotWidth } = next; const x = timelineX(next);
@@ -283,7 +276,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const least = scene.leastSpan?.() ?? 0, missing = Math.max(0, least - (to - from)) / 2;
     return clampView([from - missing, to + missing], whole());
   }
-  function setView(next: [number, number]) { view = inBounds(next); tooltip.hidden = true; moved(); schedule(); }
+  function setView(next: readonly [number, number] = view) {
+    const time = inBounds(next);
+    if (time[0] !== view[0] || time[1] !== view[1]) { view = time; tooltip.hidden = true; moved(); }
+    schedule();
+  }
   function zoom(factor: number, anchor = 0.5, from: readonly [number, number] = view) {
     const [start, end] = scene.domain(); const span = from[1] - from[0]; const next = Math.min(end - start, Math.max(Math.min(scene.leastSpan?.() ?? 1, end - start), span * factor));
     const at = from[0] + span * anchor - next * anchor; setView([at, at + next]);
@@ -441,8 +438,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     },
     /** Other data: shows all of it and ends every gesture. Hits stay closed until it is painted, so they never mix it with the old view. */
     restart(at = whole()) {
-      letDragGo(); view = inBounds(at); dropHover();
-      drawn = null; sizeKey = ''; resize();
+      letDragGo(); view = inBounds(at); discardFrame();
+      sizeKey = ''; resize();
     },
     /** Scrolls the least that shows a row of this height at this place, and centres the view on a time. */
     reveal(top: number, rowHeight: number, center: number) {

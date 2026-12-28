@@ -1828,16 +1828,100 @@ describe('kept Timeline row', () => {
     expect(ops(surface)).toHaveLength(painted);
   });
 
+  it('C31 resolves a folded keyboard row in the drawn layout after an input-only update', () => {
+    const rows: TimelineRows = {
+      rows: [{ id: 'r0', label: 'R0' }, { id: 'r1', label: 'R1', group: 'g' }],
+      groups: [{ id: 'g', label: 'Group' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 1) }]]),
+    };
+    const onBarMenu = vi.fn(), t = mount({ rows, onBarMenu });
+    fireEvent.keyDown(region(), { key: 'ArrowRight' });
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });
+    const collapsedGroups = new Set(['g']);
+    t.update({ collapsedGroups }); flush();
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 36 });
+    t.update({ rows: { ...rows, rows: rows.rows.map(row => ({ ...row })) } });
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 36 });
+    expect(onBarMenu).toHaveBeenCalledTimes(2);
+  });
+
+  it('C35 compares time after clamping a reveal to the domain', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('devicePixelRatio', 2);
+    const left = { ...chunk, carried: 1, start: Float64Array.of(-20 * S), end: Float64Array.of(300), barId: () => 'a' };
+    const t = mount({ data: { ...data, chunks: [left] } });
+    act(() => { t.view.set({ rowHeight: 'all', time: [0, 50 * S] }); });
+    flush();
+    act(() => { vi.advanceTimersByTime(120); }); flush();
+    const surface = canvas() as HTMLCanvasElement;
+    expect(surface.width).toBe(1200);
+    t.ask(); flush();
+    expect(t.view.get().time).toEqual([0, 50 * S]);
+    expect.soft(surface.width).toBe(1200);
+    const painted = ops(surface).length;
+    act(() => { vi.advanceTimersByTime(120); }); flush();
+    expect(ops(surface)).toHaveLength(painted);
+  });
+
+  it('C37 reopens at the last drawn user scroll after an earlier reveal', () => {
+    const t = mount();
+    t.ask(); flush();
+    expect(t.scroll().scrollTop).toBe(144);
+    t.scroll().scrollTop = 96; t.event(); flush();
+    t.hide(); flush(); t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(96);
+  });
+
+  it('C38 uses the selected copy’s previous geometry when every copy is covered', () => {
+    const overlap = { ...edgeChunk, start: Float64Array.of(0, 0), end: Float64Array.of(20 * S, 20 * S) };
+    const colors = {
+      palette: [itemAt(paint.palette, 0), { ...itemAt(paint.palette, 1), emphasis: true }],
+      colorOf: new Map([['k', Uint8Array.of(0, 1)]]),
+    };
+    const rows = (ids: string[]): TimelineRows => ({
+      rows: ids.map(id => ({ id, label: id })),
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1, 1), row: Uint32Array.of(0, 1, 0, 1) }]]),
+    });
+    const onBarMenu = vi.fn();
+    const t = mount({ rows: rows(['r0', 'r1']), data: { ...edgeData, chunks: [overlap] }, paint: colors, selectedBarId: 'a', onBarMenu });
+    act(() => { t.view.set({ rowHeight: 4, time: edgeTime }); }); flush();
+    t.update({ rows: rows(['r1', 'r0']) });
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 180, y: 6 });
+  });
+
+  it('C39 discards stale tooltip text when the panel’s picture is discarded', () => {
+    const t = mount({ rows: keptRows(undefined, 'r0') });
+    const pointer = () => fireEvent.pointerMove(canvas(), { clientX: 196, clientY: 12, pointerId: 1 });
+    pointer();
+    expect(screen.getByRole('tooltip').textContent).toMatch(/Rest$/);
+    t.hide(false); fireEvent(window, new Event('resize')); flush();
+    t.update({ paint: { ...paint, palette: [{ ...itemAt(paint.palette, 0), label: 'Replacement' }, itemAt(paint.palette, 1)] } });
+    t.show(); flush();
+    expect(screen.queryByRole('tooltip', { hidden: true })?.textContent ?? '').not.toMatch(/Rest$/);
+    pointer();
+    expect(screen.getByRole('tooltip').textContent).toMatch(/Replacement$/);
+  });
+
   it('matches the table across seeded orders and scroll delivery times', () => {
     let seed = 5002;
     const random = (max: number) => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return (seed >>> 8) % max;
     };
-    const t = mount();
     const initial = keptRows().rows.map(row => row.id);
-    let ids = initial, height = 72, rowHeight = 24, hidden = false, scroll = 0, revision = 0;
-    let anchor = { id: 'r0', part: 0 }, kept = false, pending = false;
+    const rowsFor = (ids: string[]) => {
+      const source = keptRows(ids, ids.includes('r8') ? 'r8' : 'r9');
+      return { ...source, rows: source.rows.map(row => ['r1', 'r2', 'r3'].includes(row.id) ? { ...row, group: 'g' } : row), groups: [{ id: 'g', label: 'Group' }] };
+    };
+    const onBarMenu = vi.fn(), t = mount({ rows: rowsFor(initial), selectedBarId: 'a', onBarMenu });
+    const tooltip = () => document.body.querySelector<HTMLElement>('[role="tooltip"]');
+    let sourceIds = initial, folded = false, timeEnd = 424 * S;
+    const shownIds = () => ['r0', 'group:g', ...sourceIds.slice(folded ? 4 : 1)];
+    let ids = shownIds(), height = 72, rowHeight = 24, hidden = false, scroll = 0, revision = 0;
+    let anchor = { id: 'r0', part: 0 }, kept = false, pending = false, scrolledAway = false;
     const anchorOffset = () => (ids.indexOf(anchor.id) + anchor.part) * rowHeight;
     const picture = () => {
       const start = ids.indexOf('r8') * rowHeight;
@@ -1858,19 +1942,25 @@ describe('kept Timeline row', () => {
       if (!hidden && kept && changed) bring(false);
       t.update({ height: 40 + height });
     };
-    const actions = ['hide/show', 'ask', 'top', 'rows', 'height', 'row height', 'scroll and resize', 'time', 'remount', 'revision'] as const;
+    const actions = ['hide/show', 'ask', 'top', 'rows', 'height', 'row height', 'scroll and resize', 'time', 'remount', 'revision', 'scroll', 'fold'] as const;
+    const first = ['ask', 'scroll', 'hide/show', 'hide/show', 'ask', 'fold', 'fold'] as const;
     for (let step = 0; step < 72; step++) {
-      const action = itemAt(actions, random(actions.length)), delivery = random(3);
+      const action = first[step] ?? itemAt(actions, random(actions.length)), delivery = random(3);
       const nextHeight = itemAt([24, 36, 48, 72], random(4));
       switch (action) {
         case 'hide/show':
           hidden = !hidden;
-          if (hidden) t.hide();
-          else { scroll = anchorOffset(); if (kept) bring(true); pending = false; t.show(delivery === 2); }
+          if (hidden) {
+            if (scrolledAway) kept = false;
+            t.hide(false); fireEvent(window, new Event('resize'));
+          } else {
+            scroll = anchorOffset(); if (kept) bring(pending);
+            pending = scrolledAway = false; t.show(delivery === 2);
+          }
           break;
         case 'ask':
           if (!ids.includes('r8')) break;
-          kept = true; pending = hidden; if (!hidden) bring(true);
+          kept = true; pending = hidden; scrolledAway = false; if (!hidden) bring(true);
           t.ask();
           break;
         case 'top':
@@ -1881,13 +1971,20 @@ describe('kept Timeline row', () => {
           break;
         case 'rows': {
           const shape = random(3);
-          ids = shape === 0 ? initial : shape === 1 ? [...initial.slice(0, 8), 'added', ...initial.slice(8)] : initial.filter(id => id !== 'r8');
+          sourceIds = shape === 0 ? initial : shape === 1 ? [...initial.slice(0, 8), 'added', ...initial.slice(8)] : initial.filter(id => id !== 'r8');
+          ids = shownIds();
           if (!ids.includes(anchor.id)) anchor = { id: 'r9', part: 0 };
           if (!ids.includes('r8')) kept = pending = false;
           if (!hidden) scroll = anchorOffset();
-          t.update({ rows: keptRows(ids, ids.includes('r8') ? 'r8' : 'r9') });
+          t.update({ rows: rowsFor(sourceIds) });
           break;
         }
+        case 'fold':
+          folded = !folded; ids = shownIds();
+          if (folded && ['r1', 'r2', 'r3'].includes(anchor.id)) anchor = { id: 'group:g', part: 0 };
+          if (!hidden) scroll = anchorOffset();
+          t.update({ collapsedGroups: new Set(folded ? ['g'] : []) });
+          break;
         case 'height': resize(nextHeight); break;
         case 'row height': {
           const next = random(2) ? 24 : 48;
@@ -1904,8 +2001,16 @@ describe('kept Timeline row', () => {
             resize(nextHeight === height ? height === 24 ? 72 : 24 : nextHeight);
           }
           break;
+        case 'scroll':
+          if (!hidden) {
+            scroll = step === 1 ? 96 : 48 + random(155);
+            scrolledAway = kept && picture().visible < Math.min(rowHeight, height) - 1;
+            t.scroll().scrollTop = scroll; t.event();
+          }
+          break;
         case 'time':
-          act(() => { t.view.set({ time: random(2) ? [0, 100 * S] : null }); });
+          timeEnd = random(2) ? 100 * S : 424 * S;
+          act(() => { t.view.set({ time: timeEnd === 424 * S ? null : [0, timeEnd] }); });
           break;
         case 'remount':
           anchor.part = 0;
@@ -1915,6 +2020,7 @@ describe('kept Timeline row', () => {
           break;
         case 'revision':
           kept = pending = false; rowHeight = 24; scroll = 0;
+          timeEnd = 424 * S;
           anchor = { id: 'r0', part: 0 };
           t.update({ data: { ...data, revision: `query-${++revision}` } });
           break;
@@ -1928,8 +2034,29 @@ describe('kept Timeline row', () => {
       if (!hidden) {
         const index = Math.floor(scroll / rowHeight);
         anchor = { id: itemAt(ids, index), part: scroll / rowHeight - index };
-      }
+        if (!kept || picture().visible >= Math.min(rowHeight, height) - 1) scrolledAway = false;
+        const target = ids.includes('r8') ? 'r8' : 'r9';
+        const rowTop = ids.indexOf(target) * rowHeight - scroll;
+        const inset = Math.round(rowHeight * CHART_MARKS.timelineRowGapRatio / 2);
+        const top = Math.max(0, Math.round(rowTop) + inset), bottom = Math.min(height, Math.round(rowTop + rowHeight) - inset);
+        const x = GUTTER + Math.round(10 * S * 424 / timeEnd) + 4;
+        const panel = t.scroll().closest('[role="region"]'), surface = t.scroll().querySelector('canvas[role="img"]');
+        if (!panel || !surface) throw new Error('Expected a timeline plot');
+        onBarMenu.mockClear(); fireEvent.contextMenu(panel);
+        if (top < bottom) {
+          const y = (top + bottom) / 2;
+          expect(onBarMenu, `step ${step}: menu`).toHaveBeenCalledExactlyOnceWith('a', { x, y });
+          fireEvent.pointerMove(surface, { clientX: x, clientY: y, pointerId: 1 });
+          const tip = tooltip();
+          expect(tip?.hidden).toBe(false);
+          expect(tip?.textContent).toMatch(new RegExp(`^${target} · .*Rest$`));
+        } else {
+          expect(onBarMenu, `step ${step}: menu`).not.toHaveBeenCalled();
+          fireEvent.pointerMove(surface, { clientX: x, clientY: 0, pointerId: 1 });
+          expect(tooltip()?.hidden).toBe(true);
+        }
+      } else expect(tooltip()?.textContent ?? '').toBe('');
     }
     t.unmount();
-  }, 2000);
+  }, 8000);
 });
