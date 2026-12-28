@@ -20,7 +20,6 @@ The canonical term is "Analytics Area" (per `docs/product/features/03-core-platf
 
 ## Rules
 
-- Analytics Area management uses a compact tree and detail panel.
 - Permission Request review shows requester, scope, reason, risk, expiration, and decision state.
 - Managed System defaults prefill responsibility; they do not remove explicit owner/reviewer fields from records.
 - Do not expose complex permission matrix builders in MVP.
