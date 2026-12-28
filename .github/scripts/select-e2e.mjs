@@ -86,7 +86,7 @@ const WATCHED = [
   // #4819: jsdom keeps focus on controls a browser takes it from, so where focus goes is checked only in these two specs.
   { path: sdkSource('components/src/drawer'), specs: ['drawer-focus.spec.ts'] },
   { path: /^packages\/sdk\/(?:components\/src\/archetypes\/(?:PlatformPage|WorkspaceQueryBar)|components\/src\/state\/useDetachFocusFallback|shell\/src\/context\/(?:QueryBar|GlobalContextBar))\.tsx?$/, specs: ['conditions-line-focus.spec.ts'] },
-  { path: /^(?:packages\/sdk\/(?:ui\/src\/(?:useFocusHome|components\/shadcn\/select)|kernel\/src\/query\/cursor-paging)|packages\/feature\/screens\/src\/(?:components\/useFocusHandOver|features\/(?:log-lifecycle\/(?:RoundScreen|Discussion|VfReviewPanel)|voc\/components\/triage\/(?:PanelContent|TriagePanel|VocTriageScreen)|voc\/components\/triage\/useVocTriageScreenController))|menus\/log-dev\/(?:log-cross\/src\/pages\/DefectsPage|log-models\/src\/pages\/(?:WorkspaceMaterials|WorkspaceUpload|RegistrationAttachments)))\.tsx?$/, specs: ['screen-focus.spec.ts'] },
+  { path: /^(?:packages\/sdk\/(?:ui\/src\/(?:useFocusHome|components\/shadcn\/select)|kernel\/src\/query\/cursor-paging|shell\/src\/tabs\/TabStrip|components\/src\/drawer\/DetailDrawer)|packages\/feature\/screens\/src\/(?:components\/useFocusHandOver|features\/(?:log-lifecycle\/(?:RoundScreen|Discussion|VfReviewPanel)|voc\/components\/triage\/(?:PanelContent|TriagePanel|VocTriageScreen)|voc\/components\/triage\/useVocTriageScreenController))|menus\/log-dev\/(?:log-cross\/src\/pages\/DefectsPage|log-models\/src\/pages\/(?:WorkspaceMaterials|WorkspaceUpload|RegistrationAttachments)))\.tsx?$/, specs: ['screen-focus.spec.ts'] },
   // #4971: the document-wide focus-home arbiter affects screen, drawer and dialog focus recovery alike.
   { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
   // #4968: the shared modal dialogs, and the drawer that must not claim focus from them.
@@ -319,7 +319,7 @@ function selfTest() {
   ]);
   for (const f of [`${C}chart/EChartImpl.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: the drawer also runs its focus spec', pr([`${C}drawer/DetailDrawer.tsx`], all),
-    sub(`contract-chart.spec.ts dialog-focus.spec.ts drawer-focus.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+    sub(`contract-chart.spec.ts dialog-focus.spec.ts drawer-focus.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${C}archetypes/PlatformPage.tsx`, `${C}archetypes/WorkspaceQueryBar.tsx`, `${C}state/useDetachFocusFallback.ts`]) check(`watch: PR ${f} → conditions line focus`, pr([f], all),
     sub(`conditions-line-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: the area that keeps focus → screen focus', pr(['packages/sdk/ui/src/useFocusHome.ts'], all),
@@ -340,6 +340,9 @@ function selfTest() {
     sub(`dialog-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of ['QueryBar.tsx', 'GlobalContextBar.tsx']) check(`watch: PR shell ${f} → conditions line focus`, pr([`packages/sdk/shell/src/context/${f}`], all),
     sub('conditions-line-focus.spec.ts', 'true'));
+  check('watch: PR shell TabStrip.tsx → screen focus',
+    [existsSync(join(repo, 'packages/sdk/shell/src/tabs/TabStrip.tsx')), pr(['packages/sdk/shell/src/tabs/TabStrip.tsx'], all)],
+    [true, sub('screen-focus.spec.ts', 'true')]);
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec and base-path`, pr([f], all), sub('contract-board.spec.ts', 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,

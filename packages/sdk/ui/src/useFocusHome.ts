@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, type FocusEvent } from 'react';
-import { blurFocusHome, leaveFocusHome, registerFocusHome } from './focusHome';
+import { useCallback, useRef, type FocusEvent } from 'react';
+import { blurFocusHome, registerFocusHome } from './focusHome';
 
 /**
  * Makes an element that stays on screen the home of keyboard focus for everything inside it: when the focused control goes away
@@ -12,14 +12,10 @@ import { blurFocusHome, leaveFocusHome, registerFocusHome } from './focusHome';
  * Spread the result last, so a prop of yours that it would replace is a type error.
  *
  * React reports focus through portals, so an open option list counts as inside. The innermost home that can take focus wins.
+ * A home serves only controls in its own document.
  */
 export function useFocusHome<T extends HTMLElement>() {
   const home = useRef<T>(null);
-  useEffect(() => {
-    const node = home.current;
-    return () => { leaveFocusHome(node); };
-  }, []);
-
   const onFocus = useCallback((event: FocusEvent<T>) => {
     registerFocusHome(event.currentTarget, event.target, event.nativeEvent);
   }, []);

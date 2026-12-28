@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { StrictMode, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from '../components/shadcn/alert-dialog';
 import { Dialog, DialogContent, DialogTitle } from '../components/shadcn/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/shadcn/dropdown-menu';
@@ -225,4 +225,134 @@ it('never moves focus behind an open dialog when a confirm dialog over it closes
   document.removeEventListener('focusin', note, true);
   expect(went).not.toContain(screen.getByTestId('home'));
   expect(screen.getByTestId('home').contains(document.activeElement)).toBe(false);
+});
+
+it('takes focus when an autoFocus control leaves in Strict Mode', async () => {
+  const page = (shown: boolean) => <StrictMode><Home name="home">{shown && <button type="button" autoFocus>control</button>}</Home></StrictMode>;
+  const view = render(page(true));
+  expect(hasFocus(button('control'))).toBe(true);
+  view.rerender(page(false));
+  await settle();
+  expect(hasFocus(screen.getByTestId('home'))).toBe(true);
+});
+
+it('leaves no document listeners after a key-remounted home holds and is removed', async () => {
+  function KeyedHome({ homeKey, shown, mounted }: { homeKey: number; shown: boolean; mounted: boolean }) {
+    const home = useFocusHome<HTMLDivElement>();
+    return mounted ? <div key={homeKey} {...home} data-testid={`home-${homeKey}`}>{shown && <button type="button">control</button>}</div> : null;
+  }
+  const view = render(<KeyedHome homeKey={1} shown mounted />);
+  view.rerender(<KeyedHome homeKey={2} shown mounted />);
+  const counts = { focusin: 0, pointerdown: 0, keydown: 0 };
+  const isTracked = (type: string): type is keyof typeof counts => type === 'focusin' || type === 'pointerdown' || type === 'keydown';
+  const origAdd = document.addEventListener.bind(document);
+  const origRemove = document.removeEventListener.bind(document);
+  const addSpy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+    if (isTracked(type)) counts[type] += 1;
+    return origAdd(type, listener, options);
+  });
+  const removeSpy = vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+    if (isTracked(type)) counts[type] -= 1;
+    return origRemove(type, listener, options);
+  });
+  try {
+    button('control').focus();
+    view.rerender(<KeyedHome homeKey={2} shown={false} mounted />);
+    await settle();
+    expect(hasFocus(screen.getByTestId('home-2'))).toBe(true);
+    expect(counts).toEqual({ focusin: 1, pointerdown: 1, keydown: 1 });
+    view.rerender(<KeyedHome homeKey={2} shown={false} mounted={false} />);
+    await settle();
+    expect(counts).toEqual({ focusin: 0, pointerdown: 0, keydown: 0 });
+  } finally {
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+  }
+});
+
+it('does not let the outer home take focus when the inner home hands it to a named button', async () => {
+  function HandOff({ shown }: { shown: boolean }) {
+    const named = useRef<HTMLButtonElement>(null);
+    const inner = useFocusHome<HTMLDivElement>();
+    return <>
+      <Home name="outer">
+        <div {...inner} data-testid="inner" onFocus={event => { inner.onFocus(event); if (event.target === event.currentTarget) named.current?.focus(); }}>
+          {shown && <button type="button">control</button>}
+        </div>
+      </Home>
+      <button ref={named} type="button">named</button>
+    </>;
+  }
+  const view = render(<HandOff shown />);
+  button('control').focus();
+  view.rerender(<HandOff shown={false} />);
+  await settle();
+  expect(hasFocus(button('named'))).toBe(true);
+  expect(isFocusUnclaimed()).toBe(false);
+});
+
+it('gives focus to the home when a Tab destination is removed with the control', async () => {
+  function Pair() {
+    const [shown, setShown] = useState(true);
+    return <Home name="home">
+      {shown && <>
+        <button type="button" onBlur={() => { flushSync(() => setShown(false)); }}>first</button>
+        <button type="button">second</button>
+      </>}
+    </Home>;
+  }
+  render(<Pair />);
+  button('first').focus();
+  act(() => { button('second').focus(); });
+  await settle();
+  expect(hasFocus(screen.getByTestId('home'))).toBe(true);
+});
+
+it('lets a Tab destination keep focus when only the leaving control is removed', async () => {
+  function Pair() {
+    const [firstShown, setFirstShown] = useState(true);
+    return <Home name="home">
+      {firstShown && <button type="button" onBlur={() => { flushSync(() => setFirstShown(false)); }}>first</button>}
+      <button type="button">second</button>
+    </Home>;
+  }
+  render(<Pair />);
+  button('first').focus();
+  act(() => { button('second').focus(); });
+  await settle();
+  expect(hasFocus(button('second'))).toBe(true);
+});
+
+it('hands focus to the outer home when a held inner home is removed', async () => {
+  const page = (inner: boolean, control: boolean) => <Home name="outer">{inner && <Home name="inner">{control && <button type="button">control</button>}</Home>}</Home>;
+  const view = render(page(true, true));
+  button('control').focus();
+  view.rerender(page(true, false));
+  await settle();
+  expect(hasFocus(screen.getByTestId('inner'))).toBe(true);
+  expect(isFocusUnclaimed()).toBe(true);
+  view.rerender(page(false, false));
+  await settle();
+  expect(hasFocus(screen.getByTestId('outer'))).toBe(true);
+  expect(isFocusUnclaimed()).toBe(true);
+});
+
+it('ignores controls portalled into another document', async () => {
+  const iframe = document.body.appendChild(document.createElement('iframe'));
+  const other = iframe.contentDocument!;
+  const page = (shown: boolean) => <Home name="home">{shown && createPortal(<button type="button">foreign</button>, other.body)}</Home>;
+  const addSpy = vi.spyOn(document, 'addEventListener');
+  const view = render(page(true));
+  try {
+    const foreign = other.querySelector('button')!;
+    foreign.focus();
+    expect(addSpy.mock.calls.some(([type]) => type === 'focusin')).toBe(false);
+    view.rerender(page(false));
+    await settle();
+    expect(hasFocus(screen.getByTestId('home'))).toBe(false);
+  } finally {
+    view.unmount();
+    addSpy.mockRestore();
+    iframe.remove();
+  }
 });

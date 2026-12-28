@@ -8,78 +8,97 @@ type DocFocusHome = {
   control: Element | null;
   /** Homes that saw `control` receive focus, inner to outer. */
   homes: HTMLElement[];
+  /** Another control a blur is moving focus to; while it stays connected the homes wait. */
+  movingTo: Node | null;
   /** The home currently holding lost focus: counts as unclaimed until a person acts or focus moves. */
   held: HTMLElement | null;
-  observer: MutationObserver;
-  watching: boolean;
-  listening: boolean;
-  onWatchFocus: (event: FocusEvent) => void;
-  onPointer: () => void;
-  onKey: (event: KeyboardEvent) => void;
-  onFocusIn: (event: FocusEvent) => void;
+  watch: (home: HTMLElement, target: Element, nativeEvent: Event) => void;
+  stopWatch: () => void;
+  endHold: () => void;
 };
 
 const docs = new WeakMap<Document, DocFocusHome>();
-
 const canTakeFocus = (home: HTMLElement) => home.isConnected && !home.closest('[inert], [aria-hidden="true"]');
-
-function stopWatch(doc: Document, state: DocFocusHome) {
-  state.observer.disconnect();
-  if (state.watching) {
-    state.watching = false;
-    doc.removeEventListener('focusin', state.onWatchFocus, true);
-  }
-  state.control = null;
-  state.homes = [];
-  state.event = null;
-}
-
-function endHold(doc: Document, state: DocFocusHome) {
-  state.held = null;
-  if (!state.listening) return;
-  state.listening = false;
-  doc.removeEventListener('pointerdown', state.onPointer, true);
-  doc.removeEventListener('keydown', state.onKey, true);
-  doc.removeEventListener('focusin', state.onFocusIn, true);
-}
-
-function startHold(doc: Document, state: DocFocusHome, home: HTMLElement) {
-  state.held = home;
-  if (state.listening) return;
-  state.listening = true;
-  doc.addEventListener('pointerdown', state.onPointer, true);
-  doc.addEventListener('keydown', state.onKey, true);
-  doc.addEventListener('focusin', state.onFocusIn, true);
-}
 
 function getState(doc: Document): DocFocusHome {
   const existing = docs.get(doc);
   if (existing) return existing;
-  const state: DocFocusHome = {
-    event: null,
-    control: null,
-    homes: [],
-    held: null,
-    watching: false,
-    listening: false,
-    onWatchFocus: (event: FocusEvent) => { if (state.control && event.target !== state.control) stopWatch(doc, state); },
-    onPointer: () => { endHold(doc, state); },
-    onKey: (event: KeyboardEvent) => { if (!MODIFIERS.has(event.key)) endHold(doc, state); },
-    onFocusIn: (event: FocusEvent) => { if (state.held && event.target !== state.held) endHold(doc, state); },
-    observer: new MutationObserver(() => {
-      const { control, homes } = state;
-      if (!control || control.isConnected) return;
-      stopWatch(doc, state);
-      if (state.held && !state.held.isConnected) endHold(doc, state);
+  let active = false;
+  let holding = false;
+  const sync = () => {
+    const needed = (state.control !== null || state.held !== null) && doc.body !== null;
+    if (needed === active) return;
+    active = needed;
+    if (needed) {
+      observer.observe(doc.body, { childList: true, subtree: true });
+      doc.addEventListener('focusin', onFocusIn, true);
+    } else {
+      observer.disconnect();
+      doc.removeEventListener('focusin', onFocusIn, true);
+    }
+  };
+  const stopWatch = () => {
+    state.control = null;
+    state.homes = [];
+    state.event = null;
+    state.movingTo = null;
+    sync();
+  };
+  const endHold = () => {
+    state.held = null;
+    if (holding) {
+      holding = false;
+      doc.removeEventListener('pointerdown', onPointer, true);
+      doc.removeEventListener('keydown', onKey, true);
+    }
+    sync();
+  };
+  const startHold = (home: HTMLElement) => {
+    state.held = home;
+    if (!holding) {
+      holding = true;
+      doc.addEventListener('pointerdown', onPointer, true);
+      doc.addEventListener('keydown', onKey, true);
+    }
+    sync();
+  };
+  const onPointer = () => { endHold(); };
+  const onKey = (event: KeyboardEvent) => { if (!MODIFIERS.has(event.key)) endHold(); };
+  const onFocusIn = (event: FocusEvent) => {
+    if (state.control && event.target !== state.control) stopWatch();
+    if (state.held && event.target !== state.held) endHold();
+  };
+  const observer = new MutationObserver(() => {
+    if (state.held && !state.held.isConnected) endHold();
+    const { control, homes, movingTo } = state;
+    if (!control || control.isConnected || movingTo?.isConnected) return;
+    stopWatch();
+    if (!isFocusUnclaimed(doc)) return;
+    for (const home of homes) {
+      if (!canTakeFocus(home)) continue;
+      startHold(home);
+      home.focus({ preventScroll: true });
+      if (doc.activeElement === home) return;
+      if (state.held === home) endHold();
       if (!isFocusUnclaimed(doc)) return;
-      for (const home of homes) {
-        if (!canTakeFocus(home)) continue;
-        startHold(doc, state, home);
-        home.focus({ preventScroll: true });
-        if (doc.activeElement === home) return;
-        endHold(doc, state);
+    }
+  });
+  const state: DocFocusHome = {
+    event: null, control: null, homes: [], movingTo: null, held: null,
+    watch: (home, target, nativeEvent) => {
+      if (state.held && state.held !== target) endHold();
+      if (state.event === nativeEvent && state.control === target) {
+        if (!state.homes.includes(home)) state.homes.push(home);
+        return;
       }
-    }),
+      stopWatch();
+      state.event = nativeEvent;
+      state.control = target;
+      state.homes = [home];
+      sync();
+    },
+    stopWatch,
+    endHold,
   };
   docs.set(doc, state);
   return state;
@@ -87,23 +106,9 @@ function getState(doc: Document): DocFocusHome {
 
 /** Registers `home` as a focus home for `target` during one React focus event (innermost first). */
 export function registerFocusHome(home: HTMLElement, target: Element, nativeEvent: Event): void {
-  if (target === home) return;
   const doc = home.ownerDocument;
-  const state = getState(doc);
-  if (state.held && state.held !== target) endHold(doc, state);
-  if (state.event === nativeEvent && state.control === target) {
-    if (!state.homes.includes(home)) state.homes.push(home);
-    return;
-  }
-  stopWatch(doc, state);
-  state.event = nativeEvent;
-  state.control = target;
-  state.homes = [home];
-  if (doc.body) {
-    state.observer.observe(doc.body, { childList: true, subtree: true });
-    state.watching = true;
-    doc.addEventListener('focusin', state.onWatchFocus, true);
-  }
+  if (target === home || target.ownerDocument !== doc || !doc.body) return;
+  getState(doc).watch(home, target, nativeEvent);
 }
 
 /** Stops watching `target` when focus moves elsewhere, without ending the watch on window blur or DOM removal. */
@@ -111,26 +116,16 @@ export function blurFocusHome(target: Element, relatedTarget: EventTarget | null
   const doc = target.ownerDocument;
   const state = docs.get(doc);
   if (!state || state.control !== target) return;
-  // The browser is on its way to another control: taking focus now would cancel that.
-  if (relatedTarget) { stopWatch(doc, state); return; }
+  // A blur with a destination is a move under way, not an arrival: keep watching until it arrives or both leave.
+  if (relatedTarget) {
+    if ('isConnected' in relatedTarget) state.movingTo = relatedTarget as Node;
+    else state.stopWatch();
+    return;
+  }
   // Blur also comes when the window loses focus and, in some browsers, when the control is removed. Neither ends the watch.
   queueMicrotask(() => {
-    if (state.control === target && target.isConnected && doc.activeElement !== target) stopWatch(doc, state);
+    if (state.control === target && target.isConnected && doc.activeElement !== target) state.stopWatch();
   });
-}
-
-/** Cleans up `home` when its hook unmounts. */
-export function leaveFocusHome(home: HTMLElement | null): void {
-  if (!home) return;
-  const doc = home.ownerDocument;
-  const state = docs.get(doc);
-  if (!state) return;
-  if (state.held === home) endHold(doc, state);
-  const at = state.homes.indexOf(home);
-  if (at !== -1) {
-    state.homes.splice(at, 1);
-    if (state.homes.length === 0) stopWatch(doc, state);
-  }
 }
 
 /**
@@ -143,6 +138,6 @@ export function isFocusUnclaimed(doc: Document = document): boolean {
   if (active === null || active === doc.body) return true;
   const state = docs.get(doc);
   if (!state?.held) return false;
-  if (!state.held.isConnected) { endHold(doc, state); return false; }
+  if (!state.held.isConnected) { state.endHold(); return false; }
   return active === state.held;
 }
