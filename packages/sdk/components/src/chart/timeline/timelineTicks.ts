@@ -27,3 +27,8 @@ export function timelineTicks(view: readonly [number, number], width: number, fo
 
 /** A time to the second, and to the millisecond where it is off one: two bars of the same second have other texts. */
 export const exactTime = (time: number) => new Date(time).getUTCMilliseconds() === 0 ? utcTick(time) : utcTick(time) + millis(time);
+/** From one time to another; the day of the second only where it is another one. */
+export function exactTimes(from: number, to: number) {
+  const start = exactTime(from), end = exactTime(to), [day = ''] = start.split(' ');
+  return `${start} – ${end.startsWith(`${day} `) ? end.slice(day.length + 1) : end}`;
+}

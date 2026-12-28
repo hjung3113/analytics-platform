@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { RotateCcw, Rows4, ZoomIn, ZoomOut } from 'lucide-react';
+import { RotateCcw, Rows4, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Assessment } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, InfoTip } from '@ap/ui';
@@ -11,7 +11,7 @@ import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisCh
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { formatDurationMs, IntervalTable } from './canvasChartTable';
 import { chartToolVariant } from './chartChrome';
-import { MINUTE_MS, utcTick } from './chartTimeLabels';
+import { MINUTE_MS } from './chartTimeLabels';
 import { ChartTableToggle } from './ChartInteractionToolbar';
 import { CHART_MARKS } from './chartMarks';
 import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
@@ -25,7 +25,7 @@ import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placesOf, rowsOf, type TimelineBar } from './timeline/timelineLayout';
 import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
-import { exactTime } from './timeline/timelineTicks';
+import { exactTime, exactTimes } from './timeline/timelineTicks';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
@@ -72,10 +72,12 @@ const noOverlays: TimelineOverlay[] = [];
 const startOf = (line: TimelineBar | EmptyTime) => 'kind' in line ? line.from : itemAt(line.chunk.start, line.bar);
 /** The legend of the times without bars, as they are drawn. */
 const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
-  gap: <span aria-hidden className="surface-hatched size-3" />,
+  gap: <svg aria-hidden width="12" height="12" className="bg-chart-no-data stroke-chart-remainder"><path d="M0 4L4 0M0 12L12 0M8 12L12 8" /></svg>,
   failed: <span aria-hidden className="size-3 border border-dashed border-text-muted bg-surface-sunken" />,
-  loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken text-text-muted">{[[1, 1], [9, 1], [5, 5], [3, 9], [11, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="2" height="2" fill="currentColor" />)}</svg>,
+  loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken fill-chart-remainder">{[[1, 1], [9, 1], [5, 5], [3, 9], [11, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="2" height="2" />)}</svg>,
 };
+/** A line may break beside a day, not at the hyphens in it. */
+const wholeDays = (text: string) => text.split(/(\d{4}-\d{2}-\d{2})/).map((part, i) => i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part);
 /** The shortest range the keyboard makes. */
 const LEAST_RANGE_MS = 1_000;
 /** A row name inside its padding. */
@@ -117,9 +119,9 @@ export function Timeline(props: TimelineProps) {
   useDockChartHead(summaryId, { acceptsHead: false });
 
   const timeText = (time: number) => props.formatTick?.(time) ?? exactTime(time);
-  const timesText = (from: number, to: number) => `${timeText(from)} – ${timeText(to)}`;
+  const timesText = (from: number, to: number) => props.formatTick ? `${timeText(from)} – ${timeText(to)}` : exactTimes(from, to);
   // A drag ends at any millisecond, which says something only where the range is short.
-  const rangeText = ([from, to]: AxisRange) => props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : `${utcTick(from)} – ${utcTick(to)}`;
+  const rangeText = ([from, to]: AxisRange) => props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : exactTimes(Math.floor(from / 1_000) * 1_000, Math.floor(to / 1_000) * 1_000);
   function describe({ chunk, bar }: TimelineBar, onRows: readonly number[]) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
     const line = [onRows.map(row => rows.rows[row]?.label).join(', '), timesText(start, end), formatDurationMs(end - start, lang), paint.palette[colorAt(paint, chunk, bar)]?.label].filter(Boolean).join(' · ');
@@ -240,16 +242,16 @@ export function Timeline(props: TimelineProps) {
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">
-        <span>{t('selectedRange')}: {rangeText(range)} · {formatDurationMs(range[1] - range[0], lang)}</span>
-        <Button type="button" size="toolbar" variant="ghost" onClick={() => engine.current?.showRange(range)}><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
-        <Button type="button" size="toolbar" variant="ghost" onClick={clearRange}><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
+        <span>{t('selectedRange')}: {wholeDays(rangeText(range))} · {formatDurationMs(range[1] - range[0], lang)}</span>
+        <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => engine.current?.showRange(range)}><ZoomIn className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
+        <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={clearRange}><X className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
       </span>}
-      {chosenText ? <span className="min-w-0 break-words">{chosenText}</span> : !range && m('chartNoSelection')}
+      {chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : !range && m('chartNoSelection')}
     </section>
     {table && <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows} page={pageOf.page} onPage={page => { setPageOf({ revision: data.revision, page }); }} />}
     {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
     <p id={summaryId} role="status" aria-live="polite" className="sr-only">{focusText}</p>
     <ChartTrustFooter trust={props.trust} assessments={props.assessments} />
-    <BodyTooltipPortal domRef={tooltip} hidden={!hover} className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hover}</BodyTooltipPortal>
+    <BodyTooltipPortal domRef={tooltip} hidden={!hover} className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-words rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg">{hover && wholeDays(hover)}</BodyTooltipPortal>
   </section>;
 }

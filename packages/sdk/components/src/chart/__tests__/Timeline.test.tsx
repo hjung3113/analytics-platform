@@ -387,3 +387,8 @@ it('shows the colours of the bars in the legend', () => {
   shown(); const samples = [...region().querySelectorAll('[data-legend-sample="rect"]')].map(sample => sample.getAttribute('style'));
   expect(samples).toHaveLength(2); expect(samples[1]).toContain('var(--chart-series-1)');
 });
+it('says the day of a bar and of the range once, and never breaks a day over two lines', () => {
+  shown({ selectedBarId: 'b', range: [100 * S, 300 * S] }); expect(summary()).toContain('1970-01-01 00:01:40 – 00:05:00'); expect(summary()).toContain('1970-01-01 00:00:50 – 00:01:30');
+  fireEvent.pointerMove(canvas(), point(60)); const days = [...screen.getByRole('tooltip').querySelectorAll('.whitespace-nowrap')].map(day => day.textContent);
+  expect(screen.getByRole('tooltip').textContent).toContain('1970-01-01 00:00:50 – 00:01:30'); expect(days).toEqual(['1970-01-01']);
+});

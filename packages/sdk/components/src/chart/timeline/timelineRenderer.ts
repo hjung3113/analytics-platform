@@ -19,13 +19,13 @@ export const NAME_GUTTER = 176;
 const NAME_PITCH = 16;
 /** A mark round a bar is at least this wide and high, so that it is seen on the lowest rows. */
 const LEAST_MARK = 6;
-/** Along x, as the lines of `surface-hatched` stand 8 px apart across themselves. */
+/** Along x, as the lines of `surface-hatched` stand 8 px apart across themselves. Its colours are for a cell; between bars stronger ones are needed to see it. */
 const HATCH = 8 * Math.SQRT2;
 const FAILED_DASH = [4, 3];
 /** Where the name of a time without bars stands in the plot. */
 const WORDS = { top: 6, height: 20, side: 8 };
 /** The dots of a time that is loading: `pitch` apart in a line, `step` from line to line, each line moved by its shift. Together the shifts put a dot in every px of the width, so the narrowest time has some. */
-const DOTS = { pitch: 8, step: 4, size: 2, shifts: [0, 4, 2, 6] };
+const DOTS = { pitch: 16, step: 4, size: 2, shifts: [0, 8, 4, 12, 2, 10, 6, 14] };
 /** How long the sharp strip is worked on at a time after the view came to rest. */
 const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';
@@ -129,17 +129,16 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const sheet = document.createElement('canvas'); sheet.width = wide; sheet.height = high; sheets.set(pattern, sheet);
     const ctx = sheet.getContext('2d', { alpha: false }); if (!ctx) return sheet;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(0, 0, width, height); ctx.beginPath();
+    ctx.fillStyle = host.color(pattern === 'lines' ? 'chart-no-data' : 'surface-sunken'); ctx.fillRect(0, 0, width, height); ctx.beginPath();
     if (pattern === 'lines') {
-      // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
-      ctx.strokeStyle = host.color('border-subtle'); ctx.lineWidth = 1;
+      ctx.strokeStyle = host.color('chart-remainder'); ctx.lineWidth = 1;
       for (let at = 0; at < width + height; at += HATCH) { ctx.moveTo(at, 0); ctx.lineTo(at - height, height); }
       ctx.stroke(); return sheet;
     }
     const { pitch, step, size, shifts } = DOTS;
     for (let line = 0; line * step < height; line++) for (let x = itemAt(shifts, line % shifts.length); x < width; x += pitch) ctx.rect(x, line * step, size, size);
-    // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
-    ctx.fillStyle = host.color('text-muted'); ctx.fill(); return sheet;
+    // Lighter than the bars: this time soon has some.
+    ctx.fillStyle = host.color('chart-remainder'); ctx.fill(); return sheet;
   }
   /** A pattern stands still while the edge of its time moves, and joins from row to row. */
   function fillWith(pattern: 'lines' | 'dots', ctx: CanvasRenderingContext2D, frame: TimelineFrame, x: number, y: number, width: number, height: number) {
