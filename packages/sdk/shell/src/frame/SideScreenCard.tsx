@@ -13,21 +13,28 @@ import { MAIN_PANE, paneElementId, SPLIT_CARD } from './sideSplit';
 const SCOPE_CHIP = <PageScopeChip />;
 const SideScreenBody = screenPart(() => import('./SideScreenBody'));
 
-/** Whether the focus is where the screen `gone` left it: in a screen, on that screen's own tab in the dock, or nowhere. Else a person took it to a control of the shell or to another tab. */
-function leftBy(gone: string): boolean {
+/** The openings of the same menu that a card takes the place of after Back or Forward, and the pane that was worked in until then. */
+export type Following = { left: readonly string[]; working: string };
+const DOCK_TAB = '[data-pane-dock] [data-tab-panel-id]';
+/**
+ * Whose the focus is as a card arrives: of the pane whose dock tab has it, else of the pane worked in, also when the focus went with that pane.
+ * Null on any other control, where a person put it. A tab can have the focus without being picked, so the tab counts before `working`.
+ */
+function focusedPane(working: string): string | null {
   const at = document.activeElement;
-  if (at === null || at === document.body || at.closest(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`)) return true;
-  return at.closest<HTMLElement>('[data-pane-dock] [data-tab-panel-id]')?.dataset.tabPanelId === gone;
+  const dockTab = at?.closest<HTMLElement>(DOCK_TAB);
+  if (dockTab) return dockTab.dataset.tabPanelId ?? null;
+  return at === null || at === document.body || at.closest(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`) ? working : null;
 }
 
 /**
  * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is. Focus moves in at each of
  * its openings (`openings`), also of a new range in the same menu, and back to a screen that stays when the card leaves with focus inside. Switching to a tab
- * is no opening, nor is a card that follows one of the same menu nobody worked in (`following` is null), or whose focus a person has taken elsewhere since (`following` is its id): `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
+ * is no opening, nor is a card that takes the place of one of the same menu (`following`) which did not have the focus: `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
  * mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
 export function SideScreenCard({ id, screen, tab, drawnTab, openings, following, hidden, working, corner, className, onWork, onClose }: {
-  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; following: string | null | undefined; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
+  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; following: Following | undefined; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
   onWork: (id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
@@ -46,7 +53,7 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, following,
     const card = root.current;
     const last = judged.current;
     // StrictMode runs this twice, and by the second time `drawnTab` is this tab.
-    const opens = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings ? last.opens : drawnTab.current === tab && following !== null && (following === undefined || leftBy(following));
+    const opens = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings ? last.opens : drawnTab.current === tab && (!following || following.left.some(gone => gone === focusedPane(following.working)));
     judged.current = { tab, menuId: screen.menuId, openings, opens };
     owed.current = null;
     if (!opens || !card || card.contains(document.activeElement)) return;
@@ -57,7 +64,7 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, following,
     if (hidden || !owed.current) return;
     const at = document.activeElement;
     // The dock gives the focus of a tab that goes away to another tab, before this card has its place.
-    const stayed = owed.current === at || (following != null && !owed.current.isConnected && (at === document.body || at?.closest('[data-pane-dock] [data-tab-panel-id]') != null));
+    const stayed = owed.current === at || (following && !owed.current.isConnected && (at === document.body || at?.closest(DOCK_TAB)));
     owed.current = null;
     if (stayed) root.current?.focus({ preventScroll: true });
   }, [hidden, following]);

@@ -318,11 +318,13 @@ describe('closing a side screen', () => {
   });
 });
 
-it.each<[string, Sheet, string, () => HTMLElement]>([
+it.each<[string, Sheet, string, () => HTMLElement, string?]>([
   ['its own tab goes to the screen that takes its place', THREE, 'again', () => pane('p1')],
   ['the tab of another screen stays', THREE, 'p2', () => tabOf('p2')],
   ['its own tab in a group with another goes to the screen that takes its place', layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p1'), group('p2'))), 'again', () => pane('p1')],
-])('Back to an earlier opening of the same menu: focus on %s', async (_, saved, from, to) => {
+  ['its own tab, reached with the keyboard from another screen, goes to the screen that takes its place', THREE, 'again', () => pane('p1'), ''],
+  ['the tab of another screen, reached with the keyboard from it, stays', THREE, 'p2', () => tabOf('p2'), 'again'],
+])('Back to an earlier opening of the same menu: focus on %s', async (_, saved, from, to, workedIn) => {
   await openLayout(saved);
   const entry = window.history.state;
   const sides = entry.apTab.side.map((one: { id: string }) => ({ ...one, id: one.id.replace('p1', 'again') }));
@@ -331,7 +333,8 @@ it.each<[string, Sheet, string, () => HTMLElement]>([
     window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
   });
   await settle();
-  await select(from);
+  if (workedIn === undefined) await select(from);
+  else act(() => { note(workedIn).focus(); });
   act(() => { tabOf(from).focus(); });
   await go(() => { window.history.back(); });
   await settle();
