@@ -1,11 +1,10 @@
 import { PlatformSubscriptionSource, useMainBound } from './subscriptions';
 import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
-import { ContractError, parseQuery } from '@ap/contracts';
 import { hasDotSegment, isAppPath } from '../context/location';
 import { createPageNavigation } from '../context/pageNavigation';
 import { paneHref } from '../context/paneContext';
-import { createDraftStore, draftConditions, type DraftStore } from '../query/draft-state';
+import { createDraftStore, type DraftStore } from '../query/draft-state';
 import type { RecentScreensStore } from '../context/recentScreens';
 import { enterPane } from '../links/detail-expansion';
 import { withPagePreset } from '../registry/registry';
@@ -25,7 +24,7 @@ export type PaneScreen = {
 };
 export type CarriedPeriod = { menuId: string; before: { from: string | null; to: string | null } };
 
-type PaneStores = { draft: DraftStore; draftVisitKey: symbol; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
+type PaneStores = { draft: DraftStore; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
 /** Navigation options that act only on the main screen: its history entry, address fragment, leave guard and usage trail. */
 type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden';
 /** Every other option has to be named where a pane writes its own route, so one that is dropped, or a new one, fails the typecheck. */
@@ -52,8 +51,6 @@ export function PaneQueryDraftProvider({ screens, children }: { screens: Readonl
       const retained = old?.[1] === route ? owned.stores.get(id) : undefined;
       return [id, {
         draft: (owned.session === session ? retained?.draft : undefined) ?? createDraftStore(),
-        // The pane and its editor draw one logical visit, even when the editor remounts.
-        draftVisitKey: (owned.session === session && old?.[2] === scope ? retained?.draftVisitKey : undefined) ?? Symbol(),
         availability: (sameGeneration && old?.[2] === scope ? retained?.availability : undefined) ?? createAnalysisSelectionAvailability(),
       }];
     }));
@@ -126,7 +123,7 @@ export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, childre
   const paneId = sideId === 'side' ? `side:${screenKey}` : `side:${screenKey}:${sideId}`;
   return <SideScreenContext.Provider value={sideId}>
     <SideRecordContext.Provider value={record}>
-      <PaneScreenBody key={record ? JSON.stringify([paneId, record.tab, record.place, route]) : paneId} paneId={paneId} paneLabel={paneLabel} screen={side} record={record ?? undefined} write={write} readLive={readLive} recentStore={tabs.sideRecent(recentPlace.tab, recentPlace.place)} onLeave={onLeave}>{children}</PaneScreenBody>
+      <PaneScreenBody key={record ? JSON.stringify([paneId, record.tab, record.place]) : paneId} paneId={paneId} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs.sideRecent(recentPlace.tab, recentPlace.place)} onLeave={onLeave}>{children}</PaneScreenBody>
     </SideRecordContext.Provider>
   </SideScreenContext.Provider>;
 }
@@ -139,7 +136,6 @@ type PaneProps = {
   paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => unknown;
   /** What is shown at the time of the call, null once this pane's screen is not. Absent, the pane keeps its unanswered proposals itself. */
   readLive?: () => PaneScreen | null;
-  record?: ReturnType<typeof resolvePlace>;
   /** The record of what was seen here; a board pane keeps none. */
   recentStore?: RecentScreensStore;
   /** Default true. Pass false when the host already counts this pane's stay. */
@@ -147,39 +143,13 @@ type PaneProps = {
   children: ReactNode;
 };
 
-function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, record, recentStore, onLeave, countUsage = true, children }: PaneProps) {
+function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStore, onLeave, countUsage = true, children }: PaneProps) {
   const app = useContext(AppContext);
   const main = useMainBound();
   const stores = useContext(PaneStoresContext)?.get(paneId);
   if (!app || !main) throw new Error('PaneScreenProvider outside PlatformProvider');
   const { registry, canOpen, isCurrentGeneration } = app.pub;
   const url = paneHref(registry, screen);
-  // This body is keyed by the drawing's route and home. Address edits stay in its chosen store.
-  const tabDrafts = app.internal.tabMemory.drafts;
-  const chooseDraft = () => {
-    if (record?.place !== 'main') return undefined;
-    const menu = registry.menuById(screen.menuId);
-    if (menu.query?.mode !== 'apply') return undefined;
-    const store = tabDrafts.of(record.tab);
-    const held = store.get();
-    if (!held) return { store, adopt: null };
-    try {
-      const { global, page } = parseQuery(screen.query, menu.pageKeys, { repeated: menu.repeatedPageKeys });
-      const path = url.split('?')[0];
-      const queryAt = held.address.indexOf('?');
-      const prior = parseQuery(queryAt === -1 ? '' : held.address.slice(queryAt), menu.pageKeys, { repeated: menu.repeatedPageKeys });
-      return held.identity === `${menu.id}\0${path}` && held.session === app.pub.session
-        && draftConditions({ global, page, menu })
-          === draftConditions({ ...prior, menu }) ? { store, adopt: held } : undefined;
-    } catch (error) {
-      if (!(error instanceof ContractError)) throw error;
-      return undefined;
-    }
-  };
-  const [draftBinding, setDraftBinding] = useState(() => ({ owner: tabDrafts, draft: chooseDraft() }));
-  const binding = record && draftBinding.owner !== tabDrafts ? { owner: tabDrafts, draft: chooseDraft() } : draftBinding;
-  if (binding !== draftBinding) setDraftBinding(binding);
-  const homeDraft = binding.draft;
   const entry = useControlledEntry(isCurrentGeneration, registry, paneId, url);
   const committedEntry = useRef<AddressEntry | null>(null);
   const onCommit = useCallback(() => { committedEntry.current = entry; }, [entry]);
@@ -269,9 +239,9 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, record, re
   }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry, write]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);
-  const source = useMemo<ScreenSource>(() => ({ draftStore: homeDraft?.store ?? stores?.draft, adoptDraft: homeDraft?.adopt, draftVisitKey: homeDraft ? undefined : stores?.draftVisitKey, recentStore, availability: stores?.availability, mode: 'pane', paneId, paneLabel, visitKey: entry.visitKey, readVisitKey, url,
+  const source = useMemo<ScreenSource>(() => ({ draftStore: stores?.draft, recentStore, availability: stores?.availability, mode: 'pane', paneId, paneLabel, visitKey: entry.visitKey, readVisitKey, url,
     readAddress, readAccepted, navigation, commit, go, sidebarSpace: main.sidebarSpace, countsUsage: countUsage }),
-  [stores, homeDraft, recentStore, paneId, paneLabel, entry.visitKey, readVisitKey, url, readAddress, readAccepted, navigation, commit, go, main.sidebarSpace, countUsage]);
+  [stores, recentStore, paneId, paneLabel, entry.visitKey, readVisitKey, url, readAddress, readAccepted, navigation, commit, go, main.sidebarSpace, countUsage]);
   const { subscription, screen: rendered } = useControlledScreen(app, source, main, onCommit);
   useLayoutEffect(() => {
     reportRef.current = rendered.reportError;

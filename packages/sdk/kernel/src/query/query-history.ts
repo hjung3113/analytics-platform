@@ -23,7 +23,7 @@ export function useQueryHistory(): QueryHistory { return useHostPlatform().query
 // Store ports remain swappable; an app-local bus refreshes screens after accepted mutations.
 const changes = new WeakMap<QueryHistoryStore, Set<(key: QueryHistoryKey) => void>>();
 export function historyChanged(port: QueryHistoryStore, key: QueryHistoryKey) { changes.get(port)?.forEach(listener => listener(key)); }
-type Tag = { drawing: symbol; port: QueryHistoryStore | undefined; session: Session; revision: number; identity: string; scope: string; axes: DraftInputs['axes']; allowed: boolean };
+type Tag = { port: QueryHistoryStore | undefined; session: Session; revision: number; identity: string; scope: string; axes: DraftInputs['axes']; allowed: boolean };
 type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly QueryHistoryEntry[]; rows: readonly QueryHistoryRow[]; opened: boolean; checking: boolean };
 export function createHistoryState() {
   let state: HistorySnapshot = { tag: null, status: 'disabled', raw: [], rows: [], opened: false, checking: false };
@@ -38,7 +38,7 @@ export function createHistoryState() {
   };
 }
 function sameTag(a: Tag | null, b: Tag) {
-  return a !== null && a.drawing === b.drawing && a.port === b.port && a.session === b.session && a.revision === b.revision && a.identity === b.identity && a.scope === b.scope && a.axes === b.axes && a.allowed === b.allowed;
+  return a !== null && a.port === b.port && a.session === b.session && a.revision === b.revision && a.identity === b.identity && a.scope === b.scope && a.axes === b.axes && a.allowed === b.allowed;
 }
 export function canonicalHistoryQuery(values: DraftValues, pageKeys: readonly string[], repeated: readonly string[] = []): string {
   const normalized = parseQuery(buildQuery(values.global, withoutReturnTo(values.page).filter(([key]) => pageKeys.includes(key))), pageKeys, { repeated });
@@ -69,16 +69,16 @@ function candidate(input: DraftInputs, entry: QueryHistoryEntry, normalize: (val
 }
 function base(entry: Pick<QueryHistoryEntry, 'id' | 'lastAppliedAt' | 'count'>) { return { id: entry.id, lastAppliedAt: entry.lastAppliedAt, count: entry.count }; }
 
-export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: DraftStore, drawing: symbol, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void, snapshot: ReturnType<DraftStore['history']['get']>) {
+export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: DraftStore, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void, snapshot: ReturnType<DraftStore['history']['get']>) {
   const history = store.history;
   const scopeKey = JSON.stringify(input.global.scopeId);
-  const tag = derive<Tag>('query-history/tag', [drawing, input.history, input.session, input.revision, input.identity, scopeKey, input.axes, input.allowed], () => ({ drawing, port: input.history, session: input.session, revision: input.revision, identity: input.identity, scope: scopeKey, axes: input.axes, allowed: input.allowed }));
+  const tag = derive<Tag>('query-history/tag', [input.history, input.session, input.revision, input.identity, scopeKey, input.axes, input.allowed], () => ({ port: input.history, session: input.session, revision: input.revision, identity: input.identity, scope: scopeKey, axes: input.axes, allowed: input.allowed }));
   const checks = derive('query-history/checks', [tag], () => new Set<AbortController>());
   const enabled = input.menu?.query?.mode === 'apply' && input.history !== undefined;
   const userId = input.session.user.id; const menuId = input.menu?.id ?? ''; const scopeId = input.global.scopeId;
   const key = derive('query-history/key', [userId, menuId, scopeId], (): QueryHistoryKey => ({ userId, menuId, scopeId }));
   // The history actions depend on the stable draft inputs (#824).
-  const historyCurrent = derive('query-history/historyCurrent', [history, tag, input, store], () => () => store.owns(drawing) && history.active() && sameTag(history.get().tag, tag) && input.adapter.session() === input.session && input.currentRevision() === input.revision && store.get()?.identity === input.identity && store.get()?.session === input.session);
+  const historyCurrent = derive('query-history/historyCurrent', [history, tag, input, store], () => () => history.active() && sameTag(history.get().tag, tag) && input.adapter.session() === input.session && input.currentRevision() === input.revision && store.get()?.identity === input.identity && store.get()?.session === input.session);
   const authorizedScope = derive('query-history/authorizedScope', [input, key], () => () => input.allowed && (!(input.menu?.requiresScope || key.scopeId !== null) || (input.scope.status === 'valid' && input.scope.scopeId === key.scopeId && input.scope.validatedFor === input.session)));
   const validate = derive('query-history/validate', [input, normalize, authorizedScope, checks, historyCurrent, key], () => async (entries: readonly QueryHistoryEntry[]): Promise<QueryHistoryRow[]> => {
     if (!entries.length) return [];
@@ -135,7 +135,7 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     }).catch(fail);
   });
   function refresh() {
-    if (!enabled || !store.owns(drawing)) return;
+    if (!enabled) return;
     const view = history.get();
     if (sameTag(view.tag, tag)) {
       if (view.status === 'ready' && !view.checking && view.rows[0]?.status === 'loading' && authorizedScope() && (view.opened || historyEmpty(input))) load();
@@ -158,7 +158,7 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     const state = store.get(); const view = history.get();
     if (!enabled || !historyCurrent() || !state || state.historyInitialized || view.status !== 'ready' || view.rows[0]?.status === 'loading' || !authorizedScope()) return;
     // No screen reads this mark. A restored row below is announced by `replace`.
-    store.settle(drawing, { ...state, historyInitialized: true });
+    store.settle({ ...state, historyInitialized: true });
     if (state.editRevision !== 0 || !historyEmpty(input) || !view.rows.length) return;
     const [row] = view.rows;
     if (row !== undefined && row.status === 'ready') replace(row.candidate);

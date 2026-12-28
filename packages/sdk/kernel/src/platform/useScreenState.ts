@@ -1,4 +1,3 @@
-import { screenName } from './tab-memory';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hiddenKeysOf } from '../context/hiddenState';
@@ -14,7 +13,7 @@ import { dropResetKeys } from '../context/paneContext';
 import { composePagePatch, drillLevelChanged, drillLevelKeys, drillBasisRejected, firstDrillProblem } from '../context/drillReset';
 import { drillValueLabel } from '../context/drillValueLabel';
 import { offeredScreens, recentScreenOf, recentScreenPatch, type RecentOwner, type ScreenRecent } from '../context/recentScreens';
-import { appliedQueryPolicy, createDraftStore, defaultQueryPeriod, deriveScreenDraft, useScreenDraftEffects, type DraftView } from '../query/draft-state';
+import { appliedQueryPolicy, createDraftStore, defaultQueryPeriod, deriveScreenDraft, useScreenDraftEffects } from '../query/draft-state';
 import { SITE_BOUND_FIELDS, withoutSiteBound } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner } from '../saved-view/entry-runner';
@@ -112,7 +111,7 @@ function tagVisitEvent(body: VisitEventBody, visit: ScreenVisit): TaggedVisitEve
     : { kind: 'basisNotice', url: body.url, notice: body.notice, visit, [visitToken]: true };
 }
 
-export function useScreenRuntime(app: AppValue, paneDraft?: DraftView) {
+export function useScreenRuntime(app: AppValue, paneDraft?: ReturnType<typeof createDraftStore>) {
   const i18n = useI18n();
   const [scopeCheck, setScopeCheckState] = useState<ScopeCheck | null>(null);
   const [scopeInput] = useState(() => {
@@ -150,8 +149,8 @@ export function useScreenRuntime(app: AppValue, paneDraft?: DraftView) {
   const draftStore = paneDraft ?? localDraft;
   const inputs = useMemo(() => [draftStore, draftStore.history, { get: entry.settled, subscribe: entry.subscribe }, scopeInput] as const, [draftStore, entry, scopeInput]);
   return useMemo(() => ({
-    i18n, setScopeCheck, entry, draftStore, localDraft, active, inputs,
-  }), [i18n, setScopeCheck, entry, draftStore, localDraft, active, inputs]);
+    i18n, setScopeCheck, entry, draftStore, active, inputs,
+  }), [i18n, setScopeCheck, entry, draftStore, active, inputs]);
 }
 
 type ScreenRuntime = ReturnType<typeof useScreenRuntime>;
@@ -592,13 +591,9 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const draftPage = derive('draftPage', [applyMode, page, chartChannels], () => applyMode && chartChannels ? page.filter(([key]) => !chartChannels.has(key)) : page);
   const draftExtras = applyMode ? declared.parsed?.extras ?? extras : extras;
   const hiddenKeys = hiddenKeysOf(routeMenu, { mode, addressStateMode });
-  const record = route && source.draftStore
-    ? derive('draftRecord', [route, global.scopeId], () => ({ screen: screenName(route.menu.id, route.params), scopeId: global.scopeId })) : undefined;
-  const draft = deriveScreenDraft(memo, {
-    hiddenKeys, store: source.draftStore, adopt: source.adoptDraft, record, menu: routeMenu,
-    identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
+  const draft = deriveScreenDraft(memo, { hiddenKeys, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
     global, page: draftPage, extras: draftExtras, extraContextReset: chartKeys, defaultRangeTo, scope: scopeView, adapter, axes: equipmentAxes, can, invalid: routeContractError !== null || rejectedLevel >= 0, badDrillFormat,
-    commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) }, runtime.localDraft, source.draftVisitKey ?? source.visitKey, runtime.active, draftInput, historyInput);
+    commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) }, runtime.draftStore, runtime.active, draftInput, historyInput);
   const { queryDraft, queryHistory } = draft;
   const materializeDefault = derive('materializeDefault', [commitState], () => (href: string) => commitState(href, 'replace', { kind: 'materialize' }));
 

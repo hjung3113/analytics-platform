@@ -131,10 +131,6 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     return { holder, target, removed, ended: affected && !(holder?.inEntry && holder.matches), absent: affected && target === null };
   };
 
-  // A drawing keeps its draft store through a Scope change. Discard the previous Scope's snapshot in place.
-  const draftRetention = (at: WorkPlace, result: ReturnType<typeof compare>, kept: boolean) =>
-    kept || (result.holder?.inEntry && typeof result.target === 'object' && result.target?.screen === at.screen ? 'reset' : false);
-
   /** A writer belongs to the drawing that entered, even when its record moves to another drawing. */
   const retired = (at: WorkPlace, result = shown && compare(shown, at)) => {
     if (!result) return false;
@@ -313,10 +309,6 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             const { ended, holder } = arriving(work);
             return ended ? [] : [holder?.inEntry && holder.matches && work.givenUp ? { ...work, givenUp: false } : work];
           });
-          if (tabs.panes) drafts.keep(at => {
-            const result = arriving(at);
-            return draftRetention(at, result, !result.ended);
-          });
           recents.drop(at => {
             const { removed, absent } = arriving(at);
             return removed || absent;
@@ -363,15 +355,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           const hadPanes = tabs.panes !== undefined;
           tabs = next;
           works = works.filter(work => work.drawn || keptBy(work, next.panes ? shown : null));
-          if (hadPanes || next.panes) {
-            drafts.keep(at => {
-              if (!shown) return keptBy(at);
-              const result = compare(shown, at);
-              const holder = result.holder;
-              return draftRetention(at, result, holder !== null && (holder.matches || holder.target === null));
-            });
-            recents.drop(at => heldBy(at) === null);
-          }
+          if (hadPanes || next.panes) recents.drop(at => heldBy(at) === null);
           for (const [id, item] of displayMap) {
             if (!keptBy(item)) displayMap.delete(id);
           }
