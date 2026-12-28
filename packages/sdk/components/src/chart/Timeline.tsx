@@ -59,7 +59,7 @@ export type TimelineProps = {
   /** Height of the axis and the rows. The default is 360 px. */
   height?: number;
   formatTick?: (time: number) => string;
-  /** The shortest time a zoom goes to, in ms: finer than the data there is nothing to see. 1 ms when omitted. */
+  /** The shortest time the view goes to, in ms: finer than the data there is nothing to see. A shorter one is widened around its middle. 1 ms when omitted. */
   leastSpan?: number;
   /** A further line about a bar, for the tooltip, the summary and the screen reader. */
   describeBar?: (barId: string) => string | undefined;
