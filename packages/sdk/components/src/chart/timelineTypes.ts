@@ -12,7 +12,8 @@ export const TIMELINE_NO_ROW = 4294967295;
 /**
  * One time-bounded chunk of bars in columnar typed arrays.
  * Bars in a chunk are ordered by `start`; the first `carried` bars started before `from` and extend into this chunk,
- * and the rest started in `[from, to)`. Every chunk that holds a bar gives it the same id, start and end. Every `end` is finite and not before its `start`.
+ * and the rest started in `[from, to)`. It holds every bar that runs in its window: one left out here and carried by a later chunk
+ * would come after bars that start later, and is not drawn everywhere. Every chunk that holds a bar gives it the same id, start and end. Every `end` is finite and not before its `start`.
  */
 export type TimelineChunk = {
   /** Stable chunk identifier used to pair placements and paint. */

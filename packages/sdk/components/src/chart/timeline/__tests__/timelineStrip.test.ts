@@ -88,6 +88,20 @@ describe('first-fit line placement', () => {
     }
   });
 
+  it('keeps the bars of a row in start order whichever chunks have arrived', () => {
+    const bars = Array.from({ length: 60 }, (_, i) => ({ id: `b${i}`, start: i * 7, end: i * 7 + (i * 53) % 260 }));
+    const chunks = [0, 100, 200, 300, 400].map((from): TimelineChunk => {
+      const here = bars.filter(({ start, end }) => start < from + 100 && end >= from);
+      return { key: `k${from}`, from, to: from + 100, carried: here.filter(({ start }) => start < from).length, start: Float64Array.from(here, b => b.start), end: Float64Array.from(here, b => b.end), barId: i => indexed.itemAt(here, i).id };
+    });
+    for (let arrived = 1; arrived < 2 ** chunks.length; arrived++) {
+      const some = chunks.filter((_, i) => arrived & (1 << i));
+      const layout = layoutTimeline({ revision: 'r', domain: [0, 500], chunks: some }, { rows: [{ id: 'r0', label: 'R0' }], placements: new Map(some.map(({ key, start }) => [key, { row: new Uint32Array(start.length) }])) });
+      const { start, count } = rowBars(layout, 0), starts = [...start.subarray(0, count)];
+      expect(starts, `chunks ${arrived.toString(2)}`).toEqual([...starts].sort((a, b) => a - b));
+    }
+  });
+
   it('bounds indexed work even when every bar takes a different line', () => {
     const count = 2_048;
     const { layout } = timeline(...Array.from({ length: count }, (_, i): Bar => [`b${i}`, 0, count - i]));
