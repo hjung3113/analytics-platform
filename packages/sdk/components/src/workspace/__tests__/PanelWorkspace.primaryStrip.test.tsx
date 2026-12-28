@@ -747,4 +747,41 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       expect(main.scrollTop).toBe(1000);
     });
   });
+
+  describe('bottom peek height cap', () => {
+    const BOTTOM_ROW = 36;
+    it('caps a bottom peek to clearRow - stripHeight in Stack, clearRow without a strip, and leaves Fit uncapped', async () => {
+      const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+      const baseImpl = spy.getMockImplementation()!;
+      spy.mockImplementation(function (this: HTMLElement) {
+        if (this.matches('[data-workspace-edge-row="bottom"]')) return box(0, 800 - BOTTOM_ROW, 1200, BOTTOM_ROW);
+        return baseImpl.call(this);
+      });
+      const edges: NonNullable<PanelWorkspaceProps['edges']> = ['left', 'top', 'right', 'bottom'];
+      const view = await mount({ primaryStrip: STRIP, edges });
+      // Collapse `extra` to the bottom edge and open its peek while the strip is not yet shown.
+      await userEvent.click(screen.getByRole('button', { name: '추가 동작' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: '아래로 접기' }));
+      const chip = () => document.querySelector<HTMLElement>('[data-workspace-edge-row="bottom"] [data-workspace-edge-panel="extra"]')!;
+      expect(chip()).not.toBeNull();
+      await userEvent.click(chip());
+      const peek = () => document.querySelector<HTMLElement>('[data-dock-floating="extra"]')!;
+      expect(peek()).toHaveAttribute('data-dock-float-anchor', 'bottom');
+      const clearRow = 800 - COVER - BOTTOM_ROW;
+      expect(peek().style.getPropertyValue('--dock-group-bottom')).toBe(`${BOTTOM_ROW}px`);
+      expect(peek().style.getPropertyValue('--dock-group-max-height')).toBe(`${clearRow - HEIGHT}px`);
+
+      // Without a strip in Stack, the cap is clearRow.
+      await view.restyle({ primaryStrip: undefined, edges });
+      expect(peek().style.getPropertyValue('--dock-group-max-height')).toBe(`${clearRow}px`);
+
+      // In Fit, no cap is set.
+      await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: '화면 맞춤' }));
+      await waitFor(() => expect(document.querySelector('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'fit'));
+      if (!peek()) await userEvent.click(chip());
+      expect(peek()).toHaveAttribute('data-dock-float-anchor', 'bottom');
+      expect(peek().style.getPropertyValue('--dock-group-max-height')).toBe('');
+    });
+  });
 });

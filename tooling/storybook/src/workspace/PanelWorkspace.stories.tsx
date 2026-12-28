@@ -51,10 +51,10 @@ export const FourEdges: Story = {
 const STRIP_ROWS: PanelWorkspacePreset[] = [{ id: 'balanced', label: { ko: '균형', en: 'Balanced' }, layout: { type: 'branch', dir: 'column', sizes: [25, 25, 25, 25],
   children: [one('util'), one('alarms'), one('cycle'), one('output')] } }];
 /** The block after the workspace lets it scroll off the top. */
-function StripWorkspace(args: PanelWorkspaceProps) {
+function StripWorkspace({ stripHeight = 40, ...args }: PanelWorkspaceProps & { stripHeight?: number }) {
   const [resets, setResets] = useState(0);
   return <>
-    <PanelWorkspace {...args} primaryStrip={{ label: { ko: '조회 구간', en: 'Query range' }, height: 40, render: () => <div className="flex h-full items-center gap-3 px-3 text-sm">
+    <PanelWorkspace {...args} primaryStrip={{ label: { ko: '조회 구간', en: 'Query range' }, height: stripHeight, render: () => <div className="flex h-full items-center gap-3 px-3 text-sm">
       <span className="tabular">08:00~20:00</span>
       <Button size="sm" variant="ghost" onClick={() => { setResets(count => count + 1); }}>전체 구간</Button>
       <span className="tabular">되돌림 {resets}회</span>
@@ -82,6 +82,15 @@ export const PrimaryStripInPane: Story = {
   render: args => <div data-strip-pane className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-card">
     <div data-pane-body data-strip-port className="min-h-0 flex-1 overflow-auto">
       <div data-platform-page className="flex flex-col"><StripWorkspace {...args} /></div>
+    </div>
+  </div>,
+};
+/** 낮은 보드 칸의 `primaryStrip`과 네 가장자리: 320px 스크롤 영역에 160px 띠가 붙어도 아래 칩의 펼쳐 보기는 띠 아래로 들어가고 «고정해서 펼치기»를 누를 수 있다. */
+export const PrimaryStripShortPane: Story = {
+  args: { ...STRIP_ARGS, edges: ['left', 'top', 'right', 'bottom'], persistKey: 'storybook.strip-short-pane' },
+  render: args => <div data-strip-pane className="relative flex h-[320px] min-w-0 shrink-0 flex-col overflow-hidden bg-surface-card">
+    <div data-pane-body data-strip-port className="min-h-0 flex-1 overflow-auto">
+      <div data-platform-page className="flex flex-col"><StripWorkspace {...args} stripHeight={160} /></div>
     </div>
   </div>,
 };

@@ -177,3 +177,34 @@ test('in a board pane it sticks to the top of the pane body and moves neither bo
     if (now.strip) expect(now.strip.bottom).toBeLessThanOrEqual(now.workspace.bottom + 0.5);
   }
 });
+
+test('in a short board pane the shown strip never covers a bottom peek, and Pin docks the panel back', async ({ page }, testInfo) => {
+  await open(page, 'primary-strip-short-pane');
+  await page.getByRole('button', { name: '설비별 알람 동작', exact: true }).click();
+  const collapseDown = page.getByRole('menuitem', { name: '아래로 접기', exact: true });
+  await expect(collapseDown).toBeVisible();
+  await collapseDown.click();
+  const chip = page.locator('[data-workspace-edge-row="bottom"] [data-workspace-edge-panel="alarms"]');
+  await expect(chip).toBeVisible();
+
+  const edge = await port(page).evaluate(element => {
+    const origin = element.getBoundingClientRect().top;
+    const primary = element.querySelector('[role="tab"][data-tab-panel-id="util"]')!.closest('[data-dock-group]')!;
+    return Math.ceil(element.scrollTop + primary.getBoundingClientRect().bottom - origin - 160);
+  });
+  await scrollTo(page, edge + 20);
+  await expect(strip(page)).toBeVisible();
+
+  await chip.click();
+  const peek = page.locator('[data-dock-floating="alarms"]');
+  await expect(peek).toBeVisible();
+  const stripBox = (await settledBox(strip(page)))!;
+  const peekBox = (await settledBox(peek))!;
+  await evidence(page, testInfo, 'strip-short-pane-bottom-peek');
+  expect(peekBox.y).toBeGreaterThanOrEqual(stripBox.y + stripBox.height - 0.5);
+
+  await peek.getByRole('button', { name: '고정해서 펼치기', exact: true }).click();
+  await expect(peek).toHaveCount(0);
+  await expect(chip).toHaveCount(0);
+  await expect(page.locator('[data-dock-group]:not([data-dock-floating]) [role="tab"][data-tab-panel-id="alarms"]')).toBeAttached();
+});

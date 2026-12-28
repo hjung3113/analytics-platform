@@ -1157,6 +1157,8 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     return alignment;
   };
 
+  // In a short board pane the strip would cover the rows it stands over: at least as much stays free as it takes.
+  const stripHeight = primaryStrip && isStripHeight(primaryStrip.height) && visible !== null && primaryStrip.height * 2 <= visible ? primaryStrip.height : 0;
   const display = stackActive ? layoutForDisplay(stored, { spec, viewport }, maxRow) : undefined;
   let rows: DockRows | undefined;
   if (display?.mode === 'stack') {
@@ -1172,12 +1174,11 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       heights, minimums, maximum: clearRow,
       dropBelowLabel: m('workspaceDropBelow'),
       bottomInset: bottomRoom,
+      bottomPeekMaxHeight: Math.max(0, clearRow - stripHeight),
       maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, clearRow - maximizeChrome) : undefined,
     };
   }
 
-  // In a short board pane the strip would cover the rows it stands over: at least as much stays free as it takes.
-  const stripHeight = primaryStrip && isStripHeight(primaryStrip.height) && visible !== null && primaryStrip.height * 2 <= visible ? primaryStrip.height : 0;
   const cancelPrimaryFocus = useRef<(() => void) | null>(null);
   const focusPrimaryInPlace = useCallback(() => {
     cancelPrimaryFocus.current?.();
