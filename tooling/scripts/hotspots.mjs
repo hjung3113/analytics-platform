@@ -5,7 +5,7 @@
 //     Writes `.agents/conductor/hotspots.json`: every source file at <ref> that at least MIN_FIXES fix or revert commits of the
 //     <days> before <ref>'s commit date touched, with that count and the titles of its RECENT_TITLES most recent fix commits.
 //     The window ends at <ref>'s commit date, so the same <ref> always gives the same file. A renamed file keeps the fixes made
-//     under its old path. Reviewers look a changed file up in it for earlier defects (.agents/conductor/steps/review.md); it
+//     under its old path. Reviewers look a changed file up in it for earlier defects (.agents/conductor/steps/review-policy.md); it
 //     sets no review tier.
 //
 //   node tooling/scripts/hotspots.mjs --report [--reports <dir>]... [--since <date>]

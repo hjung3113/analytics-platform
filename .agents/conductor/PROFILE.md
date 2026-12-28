@@ -26,11 +26,11 @@ Require `capacity.sh` `start=yes` and at most two workers per lane, including re
 
 ## Launch
 
-Feature work and its issue DB: [steps/verify.md](steps/verify.md#launch).
+Feature work, its issue DB and the shared verify container: [steps/launch-verify.md](steps/launch-verify.md#launch).
 
 ## Verify
 
-Checks before a push: [steps/verify.md](steps/verify.md#verify).
+Checks before a push and after a fix or rebase, public SDK checks, and which database a reset may use: [steps/launch-verify.md](steps/launch-verify.md#verify).
 
 ## Browser evidence
 
@@ -38,7 +38,7 @@ See the [UX lens](addenda/lens-ux.md#browser-evidence) for isolated previews and
 
 ## Review
 
-Reviewers, receipts and blockers: [steps/review.md](steps/review.md#review).
+Reviewers, receipts, blockers, a PR body edit after CI, and where a durable rule goes: [steps/review-policy.md](steps/review-policy.md#review).
 
 ## Pre-go-live
 

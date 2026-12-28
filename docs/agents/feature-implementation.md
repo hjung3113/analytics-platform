@@ -60,7 +60,7 @@ The shipped screen is the reference for an existing surface (FO ADR-0060). A new
 
 ## Verification
 
-What to run and when is in [steps/verify.md](../../.agents/conductor/steps/verify.md#verify). Feature-specific facts:
+What to run and when is in [steps/launch-verify.md](../../.agents/conductor/steps/launch-verify.md#verify). Feature-specific facts:
 
 - Root `pnpm test` is DB-free and skips integration tests, so it proves nothing about stored data. DB-backed behavior needs `test:integration` on the isolated issue DB; port 5434 is the shared development DB and is never a test target. Reset grant, variables and recovery: [Test database reset authorization](../../apps/platform-api/docs/04-database-and-migrations.md#test-database-reset-authorization-4382).
 - Feature gates belong to `@ap/platform-api-ops`: `pnpm --filter @ap/platform-api-ops <script>` (`check:boundaries`, `gate:*`, `feature:*`). Read `ops/platform-api/scripts/gates/AGENTS.md` before changing a baseline or allowlist.

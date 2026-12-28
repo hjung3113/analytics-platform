@@ -45,7 +45,7 @@
 //       --diff-only (the pre-push hook `.githooks/pre-push`; the PR body rows are CI's): the body rows (docs, sections, review,
 //       tests) and offline scope show «not checked»; rows a body line or an owner label can still answer (size, a CI budget raise) show
 //       «warn» and pass; only rows with no such escape fail (migration order, menu changelog, release notes, a deleted or invalid CI budget).
-//       Before the push (#3355, .agents/conductor/steps/verify.md): the same verdicts from git and the PR body you are about to send, so a guard failure
+//       Before the push (#3355, .agents/conductor/steps/launch-verify.md): the same verdicts from git and the PR body you are about to send, so a guard failure
 //       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main) and the title from the last commit unless given.
 //       Scope (GitHub issue milestones) and workflow run telemetry are CI-only; pass the labels you expect the PR to carry.
 //       Inputs CI has and git lacks: issue milestones and tags are read from GitHub in CI; the docs line rule, and the intent rows once INTENT_FROM_PR is set, are applied as to a PR opened now (an older PR may be exempt in CI), and the CI

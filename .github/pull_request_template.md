@@ -27,7 +27,7 @@ Closes #
 
 ## 검증
 
-<!-- 돌린 검사와 결과. CI로 확인할 수 없는 동작은 좁혀서 확인. 문서만 바꿨으면 `pnpm docs:links` (.agents/conductor/steps/verify.md). -->
+<!-- 돌린 검사와 결과. CI로 확인할 수 없는 동작은 좁혀서 확인. 문서만 바꿨으면 `pnpm docs:links` (.agents/conductor/steps/launch-verify.md). -->
 
 <!-- Review: <역할> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<리뷰한 커밋 sha> (현재 PR 변경을 검토한 통과 판정 필요. 여러 판정은 오래된 것부터. 수정 요구는 그 아래에 적힌, 현재 head를 덮는 통과 판정으로만 닫을 수 있음.) -->
 <!-- 바꾼 시험: <기존 시험 파일 — 바뀐 결정> -->

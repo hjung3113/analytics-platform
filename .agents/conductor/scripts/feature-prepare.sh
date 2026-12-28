@@ -5,7 +5,7 @@
 # The feature apps and packages live in apps/platform-api, packages/feature/screens, packages/feature/shared and its tools in ops/platform-api/ (@ap/platform-api-ops); both are
 # part of the root pnpm workspace (ADR-0066, #642, ADR-0090), so the launcher's root install already covers them. This hook seeds .env, then creates the issue's throwaway database
 # through the ops verify-db.sh (port 5439, never the 5434 dev DB). verify-db.sh writes $WAVE_STATE/env.verify.<issue>; the launcher copies it into the worktree.
-# Prerequisite: the verify container is up (see steps/verify.md §Launch, mode feature).
+# Prerequisite: the verify container is up (see .agents/conductor/steps/launch-verify.md §Launch, mode feature).
 set -euo pipefail
 
 issue=${1:?usage: feature-prepare.sh <issue> <worktree>}
