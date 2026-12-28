@@ -27,8 +27,9 @@ it('lists every production useTabWork consumer and its permitted domain IDs', ()
     const source = readFileSync(path.join(ROOT, file), 'utf8');
     if (!source.includes('useTabWork')) return false;
     // Parsed, not scanned: a bare scanner reads the code after a `${…}` template as text.
+    // A quoted name counts too: `import { 'useTabWork' as x }` and `kernel['useTabWork']` reach the same hook.
     const names = (node: ts.Node): boolean =>
-      (ts.isIdentifier(node) && node.text === 'useTabWork') || (ts.forEachChild(node, names) ?? false);
+      ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'useTabWork') || (ts.forEachChild(node, names) ?? false);
     return names(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
   });
   expect(users.sort()).toEqual(Object.keys(allowedIds).sort());
