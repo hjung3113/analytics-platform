@@ -72,8 +72,13 @@ export type TimelineRows = {
 
 /** Layer 3 (paint): color palette and per-chunk bar color indices keyed by `TimelineChunk.key`. */
 export type TimelinePaint = {
-  /** Palette entries, 255 at most; later entries win when bars overlap. */
-  palette: readonly { colorToken: ThemeColorToken; label: string }[];
+  /**
+   * Palette entries, 255 at most.
+   * Set `emphasis: true` for rare marks or highlight colours that must stay visible over denser bars (least width included);
+   * set `emphasis: false` for ordinary state/category colours, where the bar covering more of a pixel wins.
+   * Within emphasis colours, within least-width-only bars, and on equal cover, the higher palette index wins.
+   */
+  palette: readonly { colorToken: ThemeColorToken; label: string; emphasis: boolean }[];
   /** Color index per bar for each chunk key; a missing key paints with index 0. */
   colorOf: ReadonlyMap<string, Uint8Array>;
 };

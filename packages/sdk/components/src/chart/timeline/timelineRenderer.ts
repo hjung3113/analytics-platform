@@ -8,7 +8,7 @@ import { analysisGesture, type ScreenGestureOf } from './timelineGestures';
 import type { GroupHeading } from './timelineFold';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { bandsOf, barAt, barBox, drawStrip, enoughInView, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { bandsOf, barAt, barBox, drawStrip, enoughInView, LEAST_LINE, nearestBarColumns, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
 import { timelineTicks } from './timelineTicks';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
@@ -68,7 +68,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** What the frame on screen was drawn from: hits, texts, keyboard place and heading boxes read this, not later values. */
   type DrawnHeading = { top: number; bottom: number; whole: string; short: string };
   let drawn: {
-    layout: TimelineLayout; paint: TimelinePaint; strip: StripFrame;
+    layout: TimelineLayout; paint: TimelinePaint; strip: StripFrame; lines: Strip['lines'];
     describe: TimelineState['describe']; emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
     nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[]; focus: BarPlace | null;
   } | null = null;
@@ -107,7 +107,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return colors;
   }
   /** Stretches the px [from, to) of the strip to the rows; `empty` is the pixel where there is no bar. */
-  function stretch(ctx: CanvasRenderingContext2D, frame: TimelineFrame, { width, lines, pixels }: Strip, sheet: Sheet, empty: number, from: number, to: number) {
+  function stretch(ctx: CanvasRenderingContext2D, frame: TimelineFrame, { width, lines, pixels, scores }: Strip, sheet: Sheet, empty: number, from: number, to: number) {
     const { canvas: on, context } = sheet; if (!context || !lines.length || to <= from) return;
     const bands = bandsOf(lines);
     if (!sheet.image || sheet.image.width !== width || sheet.image.height < bands.length) {
@@ -118,12 +118,17 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     let at = 0;
     for (const { lines: [first = 0, ...others] } of bands) {
       const own = first * width;
-      // The higher number wins in a pixel here too, as it does for the pointer.
+      // Crossing lines merge by the same pixel score as drawStrip and barAt.
       if (!others.length) for (let x = from; x < to; x++) out[at + x] = pixel[pixels[own + x] ?? 0] ?? 0;
       else for (let x = from; x < to; x++) {
-        let value = pixels[own + x] ?? 0;
-        for (const line of others) value = Math.max(value, pixels[line * width + x] ?? 0);
-        out[at + x] = pixel[value] ?? 0;
+        let best = own + x, bestScore = pixels[best] ? scores[best] ?? 0 : 0;
+        for (const line of others) {
+          const idx = line * width + x;
+          if (!pixels[idx]) continue;
+          const score = scores[idx] ?? 0;
+          if (!pixels[best] || score > bestScore || (score === bestScore && (pixels[idx] ?? 0) > (pixels[best] ?? 0))) { best = idx; bestScore = score; }
+        }
+        out[at + x] = pixel[pixels[best] ?? 0] ?? 0;
       }
       at += width;
     }
@@ -236,7 +241,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     // After the texts: they make the browser work out the styles of the page there and then, also those of names written before them.
     drawNames(frame);
     drawn = {
-      layout: state.layout, paint: state.paint, strip: stripFrame(frame),
+      layout: state.layout, paint: state.paint, strip: strip.frame, lines: strip.lines,
       describe: state.describe, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
       nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings, focus,
     };
@@ -545,25 +550,53 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     pointOf(place: BarPlace) {
       const frame = drawn; if (!frame) return null;
       const id = place.chunk.barId(place.bar);
-      let places: readonly BarPlace[];
-      if (place === focus && frame.focus && frame.focus.chunk.barId(frame.focus.bar) === id) places = [frame.focus];
-      else if (frame.layout === state.layout) places = [place];
-      else {
-        const same = placesOf(frame.layout, id), asked = state.layout.rows[place.row], askedId = asked?.id;
-        const rank = (r: number) => frame.layout.rows[r]?.id === askedId ? 0 : asked?.heading?.rows.some(item => item.id === frame.layout.rows[r]?.id) ? 1 : askedId !== undefined && frame.layout.rows[r]?.heading?.rows.some(item => item.id === askedId) ? 2 : 3;
-        places = same ? [...same.rows].sort((a, b) => rank(a) - rank(b)).map(row => ({ chunk: same.chunk, bar: same.bar, row })) : [];
+      const { layout, paint, strip, lines } = frame, { dpr } = strip;
+      const rect = canvas.getBoundingClientRect();
+      const client = (x: number, y: number) => ({ x: rect.left + NAME_GUTTER + x, y: rect.top + y });
+      let fallback: ReturnType<typeof client> | null = null;
+      function anchor(on: BarPlace) {
+        const bar = barBox(layout, strip, on);
+        if (!bar) return null;
+        const left = Math.max(0, bar.x), right = Math.min(strip.width, bar.x + bar.width);
+        const top = Math.max(0, bar.y), bottom = Math.min(strip.height, bar.y + bar.height);
+        if (left >= right || top >= bottom) return null;
+        const x = right - left > 4 ? left + 4 : (left + right) / 2, y = (top + bottom) / 2;
+        const preferred = client(x, y);
+        const wins = (point: ReturnType<typeof client>) => {
+          const hit = barAt(layout, paint, strip, (point.x - rect.left) - NAME_GUTTER, point.y - rect.top);
+          return hit?.row === on.row && hit.chunk.barId(hit.bar) === id;
+        };
+        if (wins(preferred)) return preferred;
+        fallback ??= preferred;
+        const ys = [y];
+        for (const band of bandsOf(lines.filter(line => line.row === on.row))) {
+          const from = Math.max(top, band.top / dpr), to = Math.min(bottom, (band.top + band.height) / dpr);
+          if (from < to && (y < from || y >= to)) ys.push((from + to) / 2);
+        }
+        ys.sort((a, b) => Math.abs(a - y) - Math.abs(b - y));
+        const first = Math.round(left * dpr), last = Math.min(Math.round((bar.x + bar.width) * dpr), Math.ceil(right * dpr));
+        for (const px of nearestBarColumns(layout, strip, on.row, first, last, x)) {
+          const centre = (px / dpr + Math.min(right, (px + 1) / dpr)) / 2;
+          for (const sampleY of ys) {
+            const point = client(centre, sampleY);
+            if (wins(point)) return point;
+          }
+        }
+        return null;
       }
-      for (const on of places) {
-        const bar = barBox(frame.layout, frame.strip, on);
-        if (!bar) continue;
-        const left = Math.max(0, bar.x), right = Math.min(frame.strip.width, bar.x + bar.width);
-        const top = Math.max(0, bar.y), bottom = Math.min(frame.strip.height, bar.y + bar.height);
-        if (left >= right || top >= bottom) continue;
-        const box = canvas.getBoundingClientRect();
-        const x = right - left > 4 ? left + 4 : (left + right) / 2;
-        return { x: box.left + NAME_GUTTER + x, y: box.top + (top + bottom) / 2 };
+      const first = place === focus && frame.focus?.chunk.barId(frame.focus.bar) === id ? frame.focus : layout === state.layout ? place : null;
+      const nearby = first && anchor(first); if (nearby) return nearby;
+      const same = placesOf(layout, id);
+      if (same) {
+        const asked = state.layout.rows[place.row], askedId = asked?.id;
+        const rank = (r: number) => layout.rows[r]?.id === askedId ? 0 : asked?.heading?.rows.some(item => item.id === layout.rows[r]?.id) ? 1 : askedId !== undefined && layout.rows[r]?.heading?.rows.some(item => item.id === askedId) ? 2 : 3;
+        for (const row of [...same.rows].sort((a, b) => rank(a) - rank(b))) {
+          if (row === first?.row) continue;
+          const found = anchor({ chunk: same.chunk, bar: same.bar, row });
+          if (found) return found;
+        }
       }
-      return null;
+      return fallback;
     },
     nameAt(clientY: number) {
       if (!drawn) return null;

@@ -3,7 +3,10 @@ import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
+import { CHART_MARKS } from '../chartMarks';
 import { Timeline, type TimelineProps } from '../Timeline';
+import { layoutTimeline } from '../timeline/timelineLayout';
+import { barAt, barBox } from '../timeline/timelineStrip';
 import { TimelineViewStore } from '../timeline/timelineView';
 import * as strips from '../timeline/timelineStrip';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
@@ -34,7 +37,7 @@ const S = 1000, GUTTER = 176, chunk: TimelineChunk = {
   key: 'k', from: 0, to: 424 * S, carried: 0, start: Float64Array.of(10 * S, 50 * S, 60 * S, 200 * S), end: Float64Array.of(40 * S, 90 * S, 80 * S, 300 * S), barId: i => itemAt(['a', 'b', 'c', 'd'], i),
 };
 const data: TimelineData = { revision: 'one', domain: [0, 424 * S], chunks: [chunk] };
-const paint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest' }, { colorToken: 'chart-series-1', label: 'Late' }], colorOf: new Map([['k', Uint8Array.of(0, 1, 0, 0)]]) };
+const paint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest', emphasis: false }, { colorToken: 'chart-series-1', label: 'Late', emphasis: false }], colorOf: new Map([['k', Uint8Array.of(0, 1, 0, 0)]]) };
 // PM holds a on PM1, b on PM1 and PM2, c on PM2. LL holds b on LL1 and d on LL2.
 const plain: TimelineRows = {
   rows: [{ id: 'pm1', label: 'PM1', group: 'pm' }, { id: 'pm2', label: 'PM2', group: 'pm' }, { id: 'll1', label: 'LL1', group: 'll' }, { id: 'll2', label: 'LL2', group: 'll' }, { id: 'vtm1', label: 'VTM1' }],
@@ -405,7 +408,7 @@ describe('review fixes C1-C9', () => {
       start: Float64Array.of(50 * S, 50 * S), end: Float64Array.of(80 * S, 90 * S), barId: i => (i === 0 ? 'A' : 'B'),
     };
     const tiedData: TimelineData = { revision: 't', domain: [0, 424 * S], chunks: [tiedChunk] };
-    const tiedPaint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest' }], colorOf: new Map([['k', Uint8Array.of(0, 0)]]) };
+    const tiedPaint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest', emphasis: false }], colorOf: new Map([['k', Uint8Array.of(0, 0)]]) };
     // A (bar 0) is on PM2 (row 1), B (bar 1) is on PM1 (row 0).
     const tiedPlain: TimelineRows = {
       rows: [{ id: 'pm1', label: 'PM1', group: 'pm' }, { id: 'pm2', label: 'PM2', group: 'pm' }],
@@ -449,7 +452,7 @@ describe('review fixes C1-C9', () => {
       start: Float64Array.of(50 * S), end: Float64Array.of(90 * S), barId: () => 'only',
     };
     const singleData: TimelineData = { revision: 's', domain: [0, 424 * S], chunks: [singleChunk] };
-    const singlePaint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest' }], colorOf: new Map([['k', Uint8Array.of(0)]]) };
+    const singlePaint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest', emphasis: false }], colorOf: new Map([['k', Uint8Array.of(0)]]) };
     const singleRows: TimelineRows = {
       rows: [{ id: 'pm1', label: 'PM1', group: 'pm' }, { id: 'pm2', label: 'PM2', group: 'pm' }],
       groups: [{ id: 'pm', label: 'PM' }],
@@ -522,7 +525,7 @@ describe('review fixes C10, C11, C2, C6', () => {
       placements: new Map([...plain.placements, ['k2', { row: Uint32Array.of(4) }]]),
     };
     const paint2: TimelinePaint = {
-      palette: [{ colorToken: 'chart-remainder', label: 'Rest' }, { colorToken: 'chart-series-1', label: 'Late' }],
+      palette: [{ colorToken: 'chart-remainder', label: 'Rest', emphasis: false }, { colorToken: 'chart-series-1', label: 'Late', emphasis: false }],
       colorOf: new Map([['k', Uint8Array.of(0, 1, 0, 0)], ['k2', Uint8Array.of(0)]]),
     };
     rerender(tree({ data: data2, rows: rows2, paint: paint2 })); flush();
@@ -535,7 +538,7 @@ describe('review fixes C10, C11, C2, C6', () => {
 
     // New paint object with updated palette label renews the tooltip text in place.
     const paintRenamed: TimelinePaint = {
-      palette: [{ colorToken: 'chart-remainder', label: 'Idle' }, itemAt(paint2.palette, 1)],
+      palette: [{ colorToken: 'chart-remainder', label: 'Idle', emphasis: false }, itemAt(paint2.palette, 1)],
       colorOf: new Map(paint2.colorOf),
     };
     rerender(tree({ data: data2, rows: rows2, paint: paintRenamed })); flush();
@@ -769,6 +772,49 @@ describe('review fixes C12, C13, C14', () => {
     fireEvent.contextMenu(region());
     expect(onHiddenMenu).not.toHaveBeenCalled();
   });
+
+  it('C17: skips copies clipped out of the plot and places the menu inside the visible part of a clipped copy', () => {
+    const initial: TimelineRows = {
+      rows: [{ id: 'r0', label: 'R0' }, { id: 'r1', label: 'R1' }, { id: 'r2', label: 'R2' }, { id: 'r3', label: 'R3' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 3) }]]),
+    };
+    const reordered: TimelineRows = {
+      rows: [{ id: 'r3', label: 'R3' }, { id: 'r0', label: 'R0' }, { id: 'r1', label: 'R1' }, { id: 'r2', label: 'R2' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 1) }]]),
+    };
+
+    // 1. The carried copy on r0 ends before the view; the copy on r3 is below the plot.
+    const clippedChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 424 * S, carried: 1,
+      start: Float64Array.of(-10 * S), end: Float64Array.of(125), barId: () => 'a',
+    };
+    const clippedData: TimelineData = { revision: 'c17-left', domain: [0, 424 * S], chunks: [clippedChunk] };
+    const clippedPaint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest', emphasis: false }], colorOf: new Map([['k', Uint8Array.of(0)]]) };
+    const onClippedMenu = vi.fn();
+    // Component height 88 -> plot height 48 px (header is 40 px).
+    const clippedProps = { data: clippedData, paint: clippedPaint, selectedBarId: 'a', height: 88, view: new TimelineViewStore({ time: [S, 424 * S] }), onBarMenu: onClippedMenu };
+    const clippedView = shown({ ...clippedProps, rows: initial });
+    clippedView.rerender(tree({ ...clippedProps, rows: reordered }));
+    fireEvent.contextMenu(region());
+    expect(onClippedMenu).not.toHaveBeenCalled();
+    clippedView.unmount();
+
+    // 2. Copy on r1 partially visible at the bottom of a 28 px plot (height 68 -> y = 25..28 px): menu opens inside the plot.
+    const partialInitial: TimelineRows = {
+      rows: initial.rows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(1, 3) }]]),
+    };
+    const partialReordered: TimelineRows = {
+      rows: reordered.rows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 2) }]]),
+    };
+    const onPartialMenu = vi.fn();
+    const partialView = shown({ rows: partialInitial, selectedBarId: 'a', height: 68, onBarMenu: onPartialMenu });
+    partialView.rerender(tree({ rows: partialReordered, selectedBarId: 'a', height: 68, onBarMenu: onPartialMenu }));
+    fireEvent.contextMenu(region());
+    expect(onPartialMenu).toHaveBeenCalledTimes(1);
+    expect(onPartialMenu).toHaveBeenLastCalledWith('a', { x: GUTTER + 14, y: 26.5 });
+  });
 });
 
 it('starts keyboard focus at the first visible bar without moving the time view', () => {
@@ -800,7 +846,7 @@ it.each([
   { place: 'ends at the left edge and shows by its least width', start: 99.9, end: 100, focus: 'other' },
   { place: 'has no length at the left edge', start: 100, end: 100, focus: 'edge' },
   { place: 'has no length at the right edge', start: 150, end: 150, focus: 'edge' },
-  { place: 'ends less than half a px into the view and is not drawn', start: 40, end: 100.05, focus: 'other' },
+  { place: 'ends less than half a px into the view and is not far enough in', start: 40, end: 100.05, focus: 'other' },
 ])('begins at a bar the plot shows and leaves the time alone: one that $place', ({ start, end, focus }) => {
   const other = { start: start < 150 ? 120 : 160, end: start < 150 ? 130 : 170 };
   const one: TimelineChunk = {
@@ -815,6 +861,145 @@ it.each([
   expect.soft(view.get().time).toEqual(time);
   fireEvent.contextMenu(region());
   expect(onBarMenu).toHaveBeenCalledWith(focus, expect.any(Object));
+});
+
+const oneRow = (count: number): TimelineRows => ({
+  rows: [{ id: 'r0', label: 'R0' }],
+  placements: new Map([['k', { row: new Uint32Array(count) }]]),
+});
+const edgeTime = [0, 424 * S] as const;
+const edgeChunk: TimelineChunk = {
+  key: 'k', from: -20 * S, to: 500 * S, carried: 0,
+  start: Float64Array.of(-10 * S, 400), end: Float64Array.of(400, 490), barId: i => itemAt(['a', 'b'], i),
+};
+const edgeData: TimelineData = { revision: 'edge', domain: [edgeChunk.from, edgeChunk.to], chunks: [edgeChunk] };
+
+it('moves time to reveal a left-edge sliver and begins keyboard focus at the bar far enough in', () => {
+  const view = new TimelineViewStore({ time: edgeTime }), onSelectBar = vi.fn();
+  shown({ data: edgeData, rows: oneRow(2), view, onSelectBar });
+  expect(view.revealBar('a')).toBe(true);
+  flush();
+  expect.soft(view.get().time).toEqual([-20 * S, 404 * S]);
+  view.set({ time: edgeTime });
+  flush();
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  fireEvent.keyDown(region(), { key: 'Enter' });
+  expect(onSelectBar).toHaveBeenCalledWith('b');
+});
+
+it('opens the menu on the pixel the left-clipped bar wins inside its rounded span', () => {
+  const onBarMenu = vi.fn();
+  shown({ data: edgeData, rows: oneRow(2), view: new TimelineViewStore({ time: edgeTime }), selectedBarId: 'a', onBarMenu });
+  fireEvent.contextMenu(canvas(), point(0.5));
+  expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: GUTTER + 0.5, y: 12 });
+  onBarMenu.mockClear();
+  fireEvent.contextMenu(region());
+  expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 0.5, y: 12 });
+});
+
+it('outlines the left-clipped bar at its minimum rounded span', () => {
+  shown({ data: edgeData, rows: oneRow(2), view: new TimelineViewStore({ time: edgeTime }), selectedBarId: 'a' });
+  const stroke = overlayOps().filter(op => op[0] === 'strokeRect').at(-1);
+  expect(Number(stroke?.[1]) + Number(stroke?.[3]) + CHART_MARKS.rangeOutlineWidth / 2).toBeGreaterThanOrEqual(GUTTER + 1);
+});
+
+it('moves the menu to the nearest pixel of the focused bar when an emphasis covers its usual place', () => {
+  const overlap = { ...edgeChunk, start: Float64Array.of(0, 4 * S), end: Float64Array.of(20 * S, 5 * S) };
+  const overlapPaint = {
+    palette: [{ ...itemAt(paint.palette, 0), emphasis: true }, itemAt(paint.palette, 1)],
+    colorOf: new Map([['k', Uint8Array.of(1, 0)]]),
+  };
+  const onBarMenu = vi.fn<(id: string, at: { x: number; y: number }) => void>();
+  shown({ data: { ...edgeData, chunks: [overlap] }, rows: oneRow(2), paint: overlapPaint, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), onBarMenu });
+  fireEvent.contextMenu(canvas(), { clientX: GUTTER + 4, clientY: 2 });
+  expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('b', { x: GUTTER + 4, y: 2 });
+  onBarMenu.mockClear();
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  flush();
+  fireEvent.contextMenu(region());
+  expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 3.5, y: 2 });
+});
+
+it('begins focus at the bar far enough in even when an earlier bar touches the view', () => {
+  const onSelectBar = vi.fn();
+  const alone = { ...edgeChunk, start: Float64Array.of(-60 * S, 20 * S), end: Float64Array.of(50, 30 * S), from: -70 * S };
+  shown({ data: { ...edgeData, domain: [alone.from, alone.to], chunks: [alone] }, rows: oneRow(2), view: new TimelineViewStore({ time: edgeTime }), onSelectBar });
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  fireEvent.keyDown(region(), { key: 'Enter' });
+  expect(onSelectBar).toHaveBeenCalledWith('b');
+});
+
+it('opens the menu on a later copy that wins a pixel, with a fallback for a fully covered bar', () => {
+  const short = { ...edgeChunk, start: Float64Array.of(0, 100), end: Float64Array.of(100, 5 * S) };
+  const rows: TimelineRows = {
+    rows: [...oneRow(2).rows, { id: 'r1', label: 'R1' }],
+    placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1), row: Uint32Array.of(0, 1, 0) }]]),
+  };
+  const onBarMenu = vi.fn();
+  const props = { data: { ...edgeData, chunks: [short] }, rows, view: new TimelineViewStore({ time: edgeTime, rowHeight: 4 }), onBarMenu };
+  const { rerender } = shown(props);
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  flush();
+  fireEvent.contextMenu(region());
+  expect.soft(onBarMenu).toHaveBeenLastCalledWith('a', { x: GUTTER + 1, y: 6 });
+  onBarMenu.mockClear();
+  rerender(tree({ ...props, rows: oneRow(2) }));
+  flush();
+  fireEvent.contextMenu(region());
+  expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 1, y: 2 });
+});
+
+it('anchors each bar that wins a visible pixel at a point barAt gives to the same bar in seeded scenes', () => {
+  let seed = 0x4934c;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  for (const dpr of [1, 1.25, 2]) {
+    vi.stubGlobal('devicePixelRatio', dpr);
+    for (let trial = 0; trial < 4; trial++) {
+      const rowHeight = trial === 0 ? 4 : 4 + random() * 20;
+      const bars = Array.from({ length: 18 }, () => {
+        const start = (random() * 34 - 6) * S;
+        return { start, end: start + random() * (random() < 0.5 ? 800 : 18 * S), color: Math.floor(random() * 3) };
+      });
+      bars.push({ start: 423.9 * S, end: 430 * S, color: 0 }, { start: 424 * S, end: 430 * S, color: 2 });
+      bars.sort((a, b) => a.start - b.start);
+      const chunk = { ...edgeChunk, start: Float64Array.from(bars, b => b.start), end: Float64Array.from(bars, b => b.end), barId: (i: number) => `bar-${i}` };
+      const data = { ...edgeData, chunks: [chunk] }, rows = oneRow(bars.length), layout = layoutTimeline(data, rows);
+      const paint: TimelinePaint = {
+        palette: Array.from({ length: 3 }, (_, i) => ({ colorToken: 'chart-series-1', label: `Color ${i}`, emphasis: random() < 0.35 })),
+        colorOf: new Map([['k', Uint8Array.from(bars, b => b.color)]]),
+      };
+      const frame = { view: edgeTime, width: 424, height: 40, scroll: 0, rowHeight, dpr };
+      const winners = new Map<string, NonNullable<ReturnType<typeof barBox>>>();
+      const find = (x: number, y: number) => { const hit = barAt(layout, paint, frame, x, y); return hit?.chunk.barId(hit.bar); };
+      for (let y = 0.5; y / dpr < rowHeight + 1; y++) {
+        for (let x = 0.5; x / dpr < frame.width; x++) {
+          const hit = barAt(layout, paint, frame, x / dpr, y / dpr);
+          if (!hit) continue;
+          const box = barBox(layout, frame, hit);
+          if (box && x / dpr >= box.x && x / dpr < box.x + box.width && y / dpr >= box.y && y / dpr < box.y + box.height) {
+            winners.set(hit.chunk.barId(hit.bar), box);
+          }
+        }
+      }
+      expect(winners.size).toBeGreaterThan(0);
+      const onBarMenu = vi.fn<(id: string, at: { x: number; y: number }) => void>();
+      const props = { data, rows, paint, view: new TimelineViewStore({ time: edgeTime, rowHeight }), height: 80, onBarMenu };
+      const { rerender, unmount } = shown(props);
+      for (const [selectedBarId, box] of winners) {
+        rerender(tree({ ...props, selectedBarId }));
+        flush();
+        onBarMenu.mockClear();
+        fireEvent.contextMenu(region());
+        const anchor = onBarMenu.mock.lastCall?.[1];
+        expect(anchor && find(anchor.x - GUTTER, anchor.y), `DPR ${dpr}, scene ${trial}, ${selectedBarId}`).toBe(selectedBarId);
+        expect(anchor && anchor.x >= GUTTER + box.x && anchor.x < GUTTER + box.x + box.width && anchor.y >= box.y && anchor.y < box.y + box.height).toBe(true);
+      }
+      unmount();
+    }
+  }
 });
 
 it.each([
