@@ -435,7 +435,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
   });
 
-  it('D2: clears only sent values on successful Save and keeps text typed after pressing Save', async () => {
+  it('D2: disables inputs and other-row edit controls while Save is in flight, then renders the fresh server values', async () => {
     const initial = makeSettings();
     const afterFirstSave = makeSettings({
       coverage_thresholds: {
@@ -454,18 +454,8 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
         if (url.includes('/workspace/settings')) {
           if (init?.method === 'PATCH') {
             patches.push(JSON.parse(String(init.body)));
-            if (patches.length === 1) {
-              server = afterFirstSave;
-              return firstPatch.promise;
-            }
-            server = makeSettings({
-              coverage_thresholds: {
-                ...afterFirstSave.coverage_thresholds,
-                'voc-task': { good_min_percent: 85, warn_min_percent: 30 },
-              },
-              survey_anonymity_threshold: 12,
-            });
-            return jsonResponse(server);
+            server = afterFirstSave;
+            return firstPatch.promise;
           }
           return jsonResponse(server);
         }
@@ -494,37 +484,26 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
 
     await waitFor(() => expect(patches).toHaveLength(1));
 
-    // While Save #1 is in flight, type in warn and also edit anonymity threshold.
-    fireEvent.change(screen.getByLabelText('VOC → Task 연결 주의 기준'), {
-      target: { value: '30' },
-    });
-    clickEdit(1);
-    fireEvent.change(screen.getByLabelText('익명성 임계값'), {
-      target: { value: '12' },
-    });
+    // While Save #1 is in flight, inputs and row controls are disabled (no typing during Save).
+    expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toBeDisabled();
+    expect(screen.getByLabelText('VOC → Task 연결 주의 기준')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '완료' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '버리기' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeDisabled();
+    for (const editButton of screen.getAllByRole('button', { name: '편집' })) {
+      expect(editButton).toBeDisabled();
+    }
 
     await act(async () => {
       firstPatch.resolve(jsonResponse(afterFirstSave));
       await Promise.resolve();
     });
 
-    // Both edits typed after pressing Save must survive; the save bar stays up.
-    await waitFor(() =>
-      expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
-        '양호 ≥ 85% · 주의 ≥ 30%',
-      ),
+    // After Save + fresh GET, server values render cleanly with no save bar.
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
     );
-    expect(screen.getByLabelText('익명성 임계값')).toHaveValue(12);
-    expect(screen.getByTestId('workspace-settings-save-bar')).toBeInTheDocument();
-
-    // Next Save sends only the remaining unsaved edits (not good 85 again).
-    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
-    await waitFor(() =>
-      expect(patches[1]).toEqual({
-        survey_anonymity_threshold: 12,
-        coverage_thresholds: { 'voc-task': { warn_min_percent: 30 } },
-      }),
-    );
+    expect(screen.queryByTestId('workspace-settings-save-bar')).toBeNull();
   });
 
   it('re-reads settings on validation.failed, shows the server values, and keeps the user input', async () => {
@@ -851,7 +830,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     expect(reads).toBe(1);
   });
 
-  it('C2: typing the pre-save cutoff value while Save is pending keeps it as a newer edit and sends only that cutoff next', async () => {
+  it('C2: disables cutoff inputs while Save is pending so typing back the pre-save value is blocked', async () => {
     let server = makeSettings();
     const firstPatch = createDeferred<Response>();
     const patches: unknown[] = [];
@@ -877,8 +856,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
               };
             }
             server = { ...server, coverage_thresholds: nextCoverage };
-            if (patches.length === 1) return firstPatch.promise;
-            return jsonResponse(server);
+            return firstPatch.promise;
           }
           return jsonResponse(server);
         }
@@ -906,31 +884,24 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
     await waitFor(() => expect(patches).toHaveLength(1));
 
-    // While Save #1 (good 85) is pending, type the pre-save value 75 back.
-    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
-      target: { value: '75' },
-    });
+    // While Save #1 (good 85) is pending, cutoff inputs and Save are disabled.
+    const goodInput = screen.getByLabelText('VOC → Task 연결 양호 기준');
+    expect(goodInput).toBeDisabled();
+    expect(screen.getByLabelText('VOC → Task 연결 주의 기준')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeDisabled();
 
     await act(async () => {
       firstPatch.resolve(jsonResponse(server));
       await Promise.resolve();
     });
 
-    // Good 75 must remain editable and dirty against the resulting server value 85.
-    await waitFor(() => {
-      expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(75);
-      expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeEnabled();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
-    await waitFor(() =>
-      expect(patches[1]).toEqual({
-        coverage_thresholds: { 'voc-task': { good_min_percent: 75 } },
-      }),
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
     );
+    expect(screen.queryByTestId('workspace-settings-save-bar')).toBeNull();
   });
 
-  it('C2 sibling: returning survey anonymity threshold to its pre-save value while Save is pending keeps it as a newer edit', async () => {
+  it('C2 sibling: disables survey anonymity threshold input while Save is pending', async () => {
     let server = makeSettings({ survey_anonymity_threshold: 5 });
     const firstPatch = createDeferred<Response>();
     const patches: unknown[] = [];
@@ -948,8 +919,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
             if (body.survey_anonymity_threshold !== undefined) {
               server = { ...server, survey_anonymity_threshold: body.survey_anonymity_threshold };
             }
-            if (patches.length === 1) return firstPatch.promise;
-            return jsonResponse(server);
+            return firstPatch.promise;
           }
           return jsonResponse(server);
         }
@@ -973,21 +943,17 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
     await waitFor(() => expect(patches).toHaveLength(1));
 
-    // Type back the pre-save value 5 while Save #1 is pending.
-    fireEvent.change(screen.getByLabelText('익명성 임계값'), { target: { value: '5' } });
+    // While Save #1 is pending, the anonymity threshold input and Save are disabled.
+    expect(screen.getByLabelText('익명성 임계값')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeDisabled();
 
     await act(async () => {
       firstPatch.resolve(jsonResponse(server));
       await Promise.resolve();
     });
 
-    await waitFor(() => {
-      expect(screen.getByLabelText('익명성 임계값')).toHaveValue(5);
-      expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeEnabled();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
-    await waitFor(() => expect(patches[1]).toEqual({ survey_anonymity_threshold: 5 }));
+    expect(await screen.findByText('응답 12건')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-save-bar')).toBeNull();
   });
 
   it('C3: closed Coverage row with an out-of-range value names the row and the range rule', async () => {
@@ -1029,7 +995,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     expect(saveButton).not.toHaveAccessibleDescription(/주의 기준은 양호 기준보다 작아야 합니다/);
   });
 
-  it('D2 same-field: keeps a newer value typed into the same cutoff while Save is in flight', async () => {
+  it('D2 same-field: disables the edited cutoff input while Save is in flight and ignores synthetic changes', async () => {
     const initial = makeSettings();
     const afterFirstSave = makeSettings({
       coverage_thresholds: {
@@ -1048,17 +1014,8 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
         if (url.includes('/workspace/settings')) {
           if (init?.method === 'PATCH') {
             patches.push(JSON.parse(String(init.body)));
-            if (patches.length === 1) {
-              server = afterFirstSave;
-              return firstPatch.promise;
-            }
-            server = makeSettings({
-              coverage_thresholds: {
-                ...initial.coverage_thresholds,
-                'voc-task': { good_min_percent: 90, warn_min_percent: 40 },
-              },
-            });
-            return jsonResponse(server);
+            server = afterFirstSave;
+            return firstPatch.promise;
           }
           return jsonResponse(server);
         }
@@ -1086,26 +1043,21 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
     await waitFor(() => expect(patches).toHaveLength(1));
 
-    // Type 90 into the same good input before Save #1 settles.
-    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
-      target: { value: '90' },
-    });
+    // The input is disabled while Save #1 is in flight; even a synthetic change event is ignored.
+    const goodInput = screen.getByLabelText('VOC → Task 연결 양호 기준');
+    expect(goodInput).toBeDisabled();
+    fireEvent.change(goodInput, { target: { value: '90' } });
+    expect(goodInput).toHaveValue(85);
 
     await act(async () => {
       firstPatch.resolve(jsonResponse(afterFirstSave));
       await Promise.resolve();
     });
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeEnabled(),
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
     );
-    expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(90);
-    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
-    await waitFor(() =>
-      expect(patches[1]).toEqual({
-        coverage_thresholds: { 'voc-task': { good_min_percent: 90 } },
-      }),
-    );
+    expect(screen.queryByTestId('workspace-settings-save-bar')).toBeNull();
   });
 
   it('applies the same edit-only rule to non-coverage fields across refresh and revert', async () => {
@@ -1166,7 +1118,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     expect(screen.getByLabelText('익명성 임계값')).toHaveValue(9);
   });
 
-  it('FIX2-1: keeps every saved field showing the sent value while the post-PATCH GET is held, then shows the server answer on release', async () => {
+  it('FIX2-1: discards cached settings on Save success, shows loading + success notice while post-PATCH GET is held, then shows the server answer on release', async () => {
     const initial = makeSettings();
     const afterSave = makeSettings({
       coverage_thresholds: {
@@ -1228,13 +1180,14 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
       expect(reads).toBe(2);
     });
 
-    // While the post-PATCH GET is held: cache still holds initial snapshot,
-    // and every saved field keeps showing the sent value (no flash back to 75 / 5).
-    expect(client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)).toEqual(initial);
-    expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
-      '양호 ≥ 85% · 주의 ≥ 40%',
+    // While the post-PATCH GET is held: cached settings are discarded (never populated from PATCH),
+    // no settings form is on screen, and loading + save-success notice are shown.
+    expect(client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)).toBeUndefined();
+    expect(screen.getByTestId('workspace-settings-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(screen.getByTestId('workspace-settings-saved')).toHaveTextContent(
+      '플랫폼 설정을 저장했습니다.',
     );
-    expect(screen.getByText('응답 12건')).toBeInTheDocument();
 
     // Release the post-PATCH GET with the server's answer (including server warn 45).
     await act(async () => {
@@ -1252,7 +1205,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     expect(client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)).toEqual(afterSave);
   });
 
-  it('FIX2-2 (500): keeps sent values with re-read failure notice when post-PATCH GET fails, preserves newer edits, and shows server answer after retry', async () => {
+  it('FIX2-2 (500): shows load error with retry and independent save-success notice when post-PATCH GET fails, then shows server answer after retry', async () => {
     const initial = makeSettings();
     const afterSave = makeSettings({
       coverage_thresholds: {
@@ -1308,45 +1261,30 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
 
-    // Re-read after Save fails (500) -> notice appears.
-    expect(
-      await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'),
-    ).toBeInTheDocument();
-    expect(reads).toBe(2);
-
-    // Nothing written into the query cache from the PATCH response.
-    expect(client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)).toEqual(initial);
-
-    // Form must not flash back to old values (75 / 5); it keeps showing sent values (85 / 12).
-    expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
-      '양호 ≥ 85% · 주의 ≥ 40%',
+    // Post-PATCH GET fails (500) -> cached settings stay discarded, normal load error + retry
+    // and the independent save-success notice are shown, with no editable form.
+    expect(await screen.findByTestId('workspace-settings-error')).toHaveTextContent(
+      '플랫폼 설정을 불러오지 못했습니다.',
     );
-    expect(screen.getByText('응답 12건')).toBeInTheDocument();
-
-    // Type a newer edit meanwhile (on finding-execution good).
-    clickEdit(FINDING_EXECUTION_EDIT_INDEX);
-    fireEvent.change(screen.getByLabelText('실행 중인 Finding 양호 기준'), {
-      target: { value: '90' },
-    });
+    expect(reads).toBe(2);
+    expect(client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)).toBeUndefined();
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(screen.getByTestId('workspace-settings-saved')).toHaveTextContent(
+      '플랫폼 설정을 저장했습니다.',
+    );
 
     // Retry the failed re-read.
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
 
-    await waitFor(() =>
-      expect(
-        screen.queryByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'),
-      ).toBeNull(),
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 50%',
     );
     expect(reads).toBe(3);
 
-    // Server answer is now shown for saved/untouched fields, and the newer edit is kept.
+    // Server answer is now shown cleanly from the fresh GET.
     expect(client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)).toEqual(afterSave);
-    expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
-      '양호 ≥ 85% · 주의 ≥ 50%',
-    );
     expect(screen.getByText('응답 12건')).toBeInTheDocument();
-    expect(screen.getByLabelText('실행 중인 Finding 양호 기준')).toHaveValue(90);
-    expect(screen.getByTestId('workspace-settings-save-bar')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-save-bar')).toBeNull();
   });
 
   it('FIX2-2 (403): replaces the form when the post-PATCH GET is refused', async () => {
@@ -1403,4 +1341,419 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
     expect(client.getQueryData(workspaceSettingsQueryKey)).toBeUndefined();
   });
+
+  it('C2 (FIX3): disables all inputs and actions while Save is in flight so omitted fields cannot be edited before fresh read', async () => {
+    const initial = makeSettings();
+    const afterSave = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 50 },
+      },
+    });
+    const pendingPatch = createDeferred<Response>();
+    const postSaveRead = createDeferred<Response>();
+    const patches: unknown[] = [];
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            patches.push(JSON.parse(String(init.body)));
+            return pendingPatch.promise;
+          }
+          reads += 1;
+          if (reads === 1) return jsonResponse(initial);
+          return postSaveRead.promise;
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+    await waitFor(() => expect(patches).toEqual([{ coverage_thresholds: { 'voc-task': { good_min_percent: 85 } } }]));
+
+    // While PATCH is in flight, both the edited and omitted inputs, Done/Edit, Discard, and Save are disabled.
+    expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toBeDisabled();
+    expect(screen.getByLabelText('VOC → Task 연결 주의 기준')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '완료' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '버리기' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeDisabled();
+    for (const editButton of screen.getAllByRole('button', { name: '편집' })) {
+      expect(editButton).toBeDisabled();
+    }
+
+    // Release PATCH -> cached settings are discarded, form unmounts, loading and success notice appear.
+    await act(async () => {
+      pendingPatch.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByTestId('workspace-settings-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(client.getQueryData(workspaceSettingsQueryKey)).toBeUndefined();
+    expect(screen.getByRole('status')).toHaveTextContent('플랫폼 설정을 저장했습니다.');
+
+    // Release fresh GET -> renders server answer (Good 85 / Warn 50).
+    await act(async () => {
+      postSaveRead.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 50%',
+    );
+  });
+
+  it('C5 (FIX3): after Save + failed re-read, no settings form remains to start a second save until a fresh read succeeds', async () => {
+    const initial = makeSettings();
+    const afterFirstOtherAdmin = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 95, warn_min_percent: 50 },
+      },
+      survey_anonymity_threshold: 5,
+    });
+    const afterSecondSave = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 95, warn_min_percent: 50 },
+      },
+      survey_anonymity_threshold: 12,
+    });
+    const patches: unknown[] = [];
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            patches.push(JSON.parse(String(init.body)));
+            if (patches.length === 1) {
+              return jsonResponse(
+                makeSettings({
+                  coverage_thresholds: {
+                    ...initial.coverage_thresholds,
+                    'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+                  },
+                }),
+              );
+            }
+            return jsonResponse(afterSecondSave);
+          }
+          reads += 1;
+          if (reads === 1) return jsonResponse(initial);
+          if (reads === 2) {
+            return jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+          }
+          if (reads === 3) return jsonResponse(afterFirstOtherAdmin);
+          if (reads === 4) {
+            return jsonResponse({ code: 'internal.unexpected', message: 'boom2' }, 500);
+          }
+          return jsonResponse(afterSecondSave);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+    // Post-PATCH GET #2 fails (500): no editable settings remain, load error + retry + success notice are shown.
+    expect(await screen.findByTestId('workspace-settings-error')).toHaveTextContent(
+      '플랫폼 설정을 불러오지 못했습니다.',
+    );
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('플랫폼 설정을 저장했습니다.');
+
+    // Retry GET #3 succeeds with another admin's Good 95 / Warn 50 -> no stale Good 85 overlay.
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 95% · 주의 ≥ 50%',
+    );
+
+    // Second save (anonymity 12) whose post-PATCH GET #4 fails (500).
+    clickEdit(1);
+    fireEvent.change(screen.getByLabelText('익명성 임계값'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+    expect(await screen.findByTestId('workspace-settings-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('플랫폼 설정을 저장했습니다.');
+
+    // Retry GET #5 succeeds -> shows Good 95 / Warn 50 and anonymity 12.
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('응답 12건')).toBeInTheDocument();
+    expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 95% · 주의 ≥ 50%',
+    );
+  });
+
+  it('C6 (FIX3): leaving and reopening settings in the same session after Save + failed GET never shows pre-save values while the returning GET is held', async () => {
+    const initial = makeSettings();
+    const afterSave = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const returningRead = createDeferred<Response>();
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') return jsonResponse(afterSave);
+          reads += 1;
+          if (reads === 1) return jsonResponse(initial);
+          if (reads === 2) {
+            return jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+          }
+          return returningRead.promise;
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const firstMount = render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+    await waitFor(() => expect(reads).toBe(2));
+
+    // Switch to another menu (unmount) and return with the same feature QueryClient while GET #3 is held.
+    firstMount.unmount();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(reads).toBe(3));
+    expect(screen.getByTestId('workspace-settings-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expect(screen.queryByText('양호 ≥ 75% · 주의 ≥ 40%')).toBeNull();
+    expect(client.getQueryData(workspaceSettingsQueryKey)).toBeUndefined();
+
+    // Release returning GET #3 -> renders Good 85 / Warn 40.
+    await act(async () => {
+      returningRead.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
+    );
+  });
+
+  it('Focus handover (FIX3): keyboard focus does not drop to body after Save, failed re-read, or Retry recovery, and respects user-moved focus', async () => {
+    const initial = makeSettings();
+    const afterSave = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const postSaveRead = createDeferred<Response>();
+    const retryRead = createDeferred<Response>();
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') return jsonResponse(afterSave);
+          reads += 1;
+          if (reads === 1) return jsonResponse(initial);
+          if (reads === 2) return postSaveRead.promise;
+          return retryRead.promise;
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <div>
+          <button type="button" data-testid="outside-focus-target">
+            외부 버튼
+          </button>
+          <WorkspaceSettingsScreen />
+        </div>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+
+    const saveButton = screen.getByRole('button', { name: '변경사항 저장' });
+    saveButton.focus();
+    expect(document.activeElement).toBe(saveButton);
+    fireEvent.click(saveButton);
+
+    // During post-PATCH loading, focus must be on the settings screen container, never document.body.
+    expect(await screen.findByTestId('workspace-settings-loading')).toBeInTheDocument();
+    const container = screen.getByTestId('workspace-settings-container');
+    expect(document.activeElement).toBe(container);
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Post-PATCH GET fails (500) -> focus stays on container, not body.
+    await act(async () => {
+      postSaveRead.resolve(jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('workspace-settings-error')).toBeInTheDocument();
+    expect(document.activeElement).toBe(container);
+
+    // Focus Retry button and click it -> on recovery, focus hands over to container (not body).
+    const retryButton = screen.getByRole('button', { name: '다시 시도' });
+    retryButton.focus();
+    expect(document.activeElement).toBe(retryButton);
+    fireEvent.click(retryButton);
+
+    await act(async () => {
+      retryRead.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
+    );
+    expect(document.activeElement).toBe(container);
+    expect(document.activeElement).not.toBe(document.body);
+
+    // If user moves focus outside before Save settles, focus is never stolen back (COM-04).
+    const outside = screen.getByTestId('outside-focus-target');
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it.each([
+    {
+      label: 'network drop (TypeError)',
+      failPatch: () => Promise.reject(new TypeError('Failed to fetch')),
+    },
+    {
+      label: 'timeout (504)',
+      failPatch: () =>
+        Promise.resolve(jsonResponse({ code: 'internal.unexpected', message: 'gateway timeout' }, 504)),
+    },
+  ])(
+    'Unknown-result PATCH ($label) keeps typed input and re-reads settings',
+    async ({ failPatch }) => {
+      let server = makeSettings();
+      let reads = 0;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.includes('/workspace/settings')) {
+            if (init?.method === 'PATCH') {
+              // Another admin updated warn to 50 meanwhile.
+              server = makeSettings({
+                coverage_thresholds: {
+                  ...server.coverage_thresholds,
+                  'voc-task': { good_min_percent: 75, warn_min_percent: 50 },
+                },
+              });
+              return failPatch();
+            }
+            reads += 1;
+            return jsonResponse(server);
+          }
+          if (url.includes('/me')) return jsonResponse({ actor: null });
+          return jsonResponse({ items: [] });
+        }),
+      );
+
+      const client = createFeatureQueryClient();
+      render(
+        <QueryClientProvider client={client}>
+          <WorkspaceSettingsScreen />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+          VOC_TASK_EDIT_INDEX,
+        ),
+      );
+      clickEdit(VOC_TASK_EDIT_INDEX);
+      fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+        target: { value: '85' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+      // Re-read runs automatically, save failure alert appears, typed good 85 is kept, untouched warn refreshes to 50.
+      await waitFor(() => expect(reads).toBe(2));
+      expect(await screen.findByRole('alert')).toHaveTextContent('플랫폼 설정 저장에 실패했습니다.');
+      expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(85);
+      expect(screen.getByLabelText('VOC → Task 연결 주의 기준')).toHaveValue(50);
+    },
+  );
 });

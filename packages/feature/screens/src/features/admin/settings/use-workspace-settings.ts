@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CoverageThresholds, CoverageThresholdsPatch } from '@ap/feature-shared';
 
 import { apiClient, captureApiSession } from '../../../lib/api/client';
-import { ApiError } from '../../../lib/api/types';
+import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 
 export type PermissionSelfApproval = 'allowed' | 'forbidden';
@@ -45,11 +45,17 @@ export function useWorkspaceSettings() {
   });
 }
 
+function isUnknownWriteResult(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  if (error instanceof ApiParseError) return true;
+  return error.status === 408 || error.status === 502 || error.status === 504;
+}
+
 export function useUpdateWorkspaceSettings() {
   const queryClient = useQueryClient();
   return useMutation<
     WorkspaceSettings,
-    ApiError,
+    Error,
     UpdateWorkspaceSettings,
     { isSessionCurrent: () => boolean }
   >({
@@ -62,17 +68,25 @@ export function useUpdateWorkspaceSettings() {
     onSuccess: async (_settings, _variables, context) => {
       if (context && !context.isSessionCurrent()) return;
       // The settings query alone owns the server snapshot: never write the PATCH
-      // response into the cache. Cancel any in-flight read and trigger a fresh
-      // read under the current session.
+      // response into the cache. Cancel any in-flight read, discard cached
+      // settings for this one key so no stale values stay on screen, and start a
+      // fresh read under the current session.
       await queryClient.cancelQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
-      await queryClient.invalidateQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
+      if (queryClient.getQueryData(workspaceSettingsQueryKey) !== undefined) {
+        void queryClient.resetQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
+      }
       // FO ADR-0067 56-C: bands apply to every scope at once, so saving
       // invalidates the whole dashboard-summary family, not just one scope.
       void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
     },
     onError: (error, _variables, context) => {
       if (context && !context.isSessionCurrent()) return;
-      if (error instanceof ApiError && error.code === 'validation.failed') {
+      if (
+        (error instanceof ApiError && error.code === 'validation.failed') ||
+        isUnknownWriteResult(error)
+      ) {
         void queryClient.invalidateQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
       }
     },
