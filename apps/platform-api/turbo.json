@@ -49,6 +49,7 @@
 
         "$TURBO_ROOT$/packages/eqv/assets/observations/eqsynth02/windows/**",
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/__fixtures__/address-state-vectors.json",
+        "$TURBO_ROOT$/tooling/test-support/chunk-columns.json",
         "$TURBO_ROOT$/packages/eqv/assets/templates/**"
       ],
       "outputs": [
