@@ -15,7 +15,7 @@ App Shell (06 §8–9, screen design [07](../../../docs/design/app-shell.md)). R
 ## Frame
 
 - Read [App Shell](../../../docs/design/app-shell.md) before changing rail/sidebar placement, permission or keyboard behavior. Keep the Registry and shell space-entry judgments aligned. The denied route must mount neither the menu nor its slots.
-- A closing menu or dialog gives focus back (`onCloseAutoFocus`) after its picked command has run, so a focus call or navigation in it loses the focus again. Run the pick with `useRunOnClose`.
+- A menu or dialog gives focus back (`onCloseAutoFocus`) after its pick ran: a pick that focuses or navigates loses it. Run it with `useRunOnClose`; palette, switcher and bell stop the return themselves.
 - To focus a screen of the shown tab, use `sideFocus.ask` or the address that opens it. The person's press or key ends that request. A focus event does not (the late return is one too), except for a request that `follows` its cell, until it is drawn. The board's `focusSoon` ends at any focus move not marked as recovery: stop the menu's return there (`afterMenuClose`). Mark only the recovery of a lost place with `programmaticFocus`.
 - Both sidebars render the menu's `navTree` after fixed rows. When collapsed, unmount the sidebars, return focus to the rail and preserve state across expansion.
 - Use the access-request bridge for denial destinations and note text.
