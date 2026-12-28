@@ -12,6 +12,7 @@ import { TimelineViewStore } from '../timeline/timelineView';
 import * as strips from '../timeline/timelineStrip';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
+import { installTimelineScrollBox } from './timelineScrollBox.helpers';
 
 const logs = new Map<HTMLCanvasElement, Op[]>();
 type Blit = { image: ImageData; source: number[]; destination: number[] };
@@ -682,7 +683,7 @@ describe('review fixes C12, C13, C14', () => {
     expect(onBarMenu).toHaveBeenCalledTimes(callsBeforeMissing);
     unmount();
 
-    // 4. Selected bar without focus after its rows were reordered (LL1 moves ahead of PM1/PM2; drawn LL1 is row 2 -> y = 60).
+    // 4. Without keyboard focus, the menu follows the first visible copy in the drawn frame (PM1, y = 12).
     const onReorderMenu = vi.fn();
     const reorderedView = shown({ rows: plain, selectedBarId: 'b', onBarMenu: onReorderMenu });
     const reordered: TimelineRows = {
@@ -697,7 +698,7 @@ describe('review fixes C12, C13, C14', () => {
     };
     reorderedView.rerender(tree({ rows: reordered, selectedBarId: 'b', onBarMenu: onReorderMenu }));
     fireEvent.contextMenu(region());
-    expect(onReorderMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 60 }));
+    expect(onReorderMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 12 }));
   });
 
   it('C13: re-judges the resting pointer against the current canvas rect on resize, closing when moved off the bar and repositioning when still on it', () => {
@@ -1420,4 +1421,515 @@ describe.each([176, 424].flatMap(width => [false, true].flatMap(folded =>
       app.unmount();
     }
   });
+});
+
+const keptRows = (ids = Array.from({ length: 40 }, (_, i) => `r${i}`), target = 'r8'): TimelineRows => ({
+  rows: ids.map(id => ({ id, label: id })),
+  placements: new Map([['k', { bar: Uint32Array.of(0), row: Uint32Array.of(ids.indexOf(target)) }]]),
+});
+
+describe('kept Timeline row', () => {
+  let box: ReturnType<typeof installTimelineScrollBox>;
+  beforeEach(() => { box = installTimelineScrollBox(); });
+  afterEach(() => { box.restore(); vi.useRealTimers(); });
+
+  function mount(extra: Partial<TimelineProps> = {}, initialHidden = false) {
+    const view = new TimelineViewStore();
+    let props = { rows: keptRows(), height: 112, view, ...extra }, hidden = initialHidden, present = true;
+    const element = () => <div hidden={hidden}>{present && tree(props)}</div>;
+    const result = render(element());
+    const scroll = () => {
+      const node = result.container.querySelector<HTMLElement>('.overflow-y-auto');
+      if (!node) throw new Error('Expected timeline scroll box');
+      return node;
+    };
+    const update = (next: Partial<TimelineProps>) => { props = { ...props, ...next }; result.rerender(element()); };
+    const resize = (plot: number) => { update({ height: 40 + plot }); flush(); };
+    const hide = (notify = true) => { hidden = true; result.rerender(element()); if (notify) fireEvent.scroll(scroll()); };
+    const show = (notify = true) => { hidden = false; result.rerender(element()); if (notify) fireEvent(window, new Event('resize')); };
+    const leave = () => { present = false; result.rerender(element()); };
+    const remount = () => { present = true; result.rerender(element()); };
+    const event = () => { fireEvent.scroll(scroll()); };
+    const ask = () => { act(() => { expect(view.revealBar('a')).toBe(true); }); };
+    const top = (topRowId: string) => { act(() => { view.set({ topRowId }); }); };
+    flush();
+    return { view, scroll, update, resize, hide, show, leave, remount, event, ask, top, unmount: result.unmount };
+  }
+
+  it('P1 hidden frames do not read, write or report and retain the fractional drawn place', () => {
+    const t = mount();
+    t.scroll().scrollTop = 151; t.event(); flush();
+    const frames = vi.fn(); t.view.subscribe(frames, { when: 'frame' });
+    t.hide();
+    box.reads.mockClear(); box.writes.mockClear();
+    flush();
+    expect(box.reads.mock.contexts.includes(t.scroll())).toBe(false);
+    expect(box.writes.mock.contexts.includes(t.scroll())).toBe(false);
+    expect(frames).not.toHaveBeenCalled();
+    expect(t.view.get().topRowId).toBe('r6');
+    t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(151);
+  });
+
+  it('P1 hidden requests and geometry changes do not touch scrollTop', () => {
+    const t = mount({}, true);
+    box.reads.mockClear(); box.writes.mockClear();
+    t.top('r4'); t.ask();
+    act(() => { t.view.set({ rowHeight: 36 }); });
+    t.resize(48);
+    expect(box.reads.mock.contexts.includes(t.scroll())).toBe(false);
+    expect(box.writes.mock.contexts.includes(t.scroll())).toBe(false);
+    t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(276);
+  });
+
+  it.each(['visible', 'hidden'] as const)('sets a top row and ends the kept row while %s', mode => {
+    const t = mount(); t.ask(); flush();
+    if (mode === 'hidden') { t.hide(); flush(); }
+    t.top('r5');
+    if (mode === 'hidden') { flush(); t.show(); }
+    flush();
+    expect(t.scroll().scrollTop).toBe(120);
+    t.resize(24);
+    expect(t.scroll().scrollTop).toBe(120);
+  });
+
+  it.each(['reveal', 'ArrowRight', 'Home', 'End'])('keeps the row moved to with %s on resize', request => {
+    const t = mount();
+    if (request === 'reveal') t.ask(); else fireEvent.keyDown(region(), { key: request });
+    expect(t.scroll().scrollTop).toBe(144);
+    t.resize(48);
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it.each(['ArrowRight', 'Home', 'End'])('resolves a hidden %s request at opening', key => {
+    const t = mount({}, true);
+    const chart = t.scroll().closest('section');
+    if (!chart) throw new Error('Expected Timeline');
+    fireEvent.keyDown(chart, { key }); t.resize(48); t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it('P2/C26 write, hide, ask, show, event', () => {
+    const t = mount(); t.top('r4'); t.hide(); t.ask(); t.show(); t.event(); flush();
+    expect(t.scroll().scrollTop).toBe(144);
+    expect(t.view.get().topRowId).toBe('r6');
+  });
+
+  it('P2 show, event, frame restores the request before reading the box', () => {
+    const t = mount({}, true); t.top('r7'); flush();
+    box.reads.mockClear();
+    t.show(false); t.event(); flush();
+    expect(box.reads.mock.results[0]?.value).toBe(168);
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it('P2 draws the restored place on opening without a scroll event or a size change', () => {
+    const t = mount(); t.ask(); flush();
+    const ids = keptRows().rows.map(row => row.id); ids.splice(8, 0, 'added');
+    t.update({ rows: keptRows(ids) }); flush();
+    t.hide(false);
+    act(() => { expect(t.view.revealBar('missing')).toBe(false); });
+    t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(168);
+    expect(t.view.get().topRowId).toBe('r7');
+  });
+
+  it('P2/C25 ask, rows change, height change, show', () => {
+    const t = mount(); t.top('r6'); flush(); t.hide(); t.ask();
+    const ids = keptRows().rows.map(row => row.id); ids.splice(8, 0, 'added');
+    t.update({ rows: keptRows(ids) }); t.resize(48);
+    t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(192);
+  });
+
+  it('C25 resolves a hidden top request against opening height', () => {
+    const t = mount({ rows: keptRows(Array.from({ length: 12 }, (_, i) => `r${i}`)) });
+    t.hide(); t.top('r10'); flush(); t.resize(24); t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(240);
+  });
+
+  it('ask, leave, mount hidden, show resolves a request that never opened', () => {
+    const t = mount({}, true); t.ask(); t.leave(); t.remount(); flush(); t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(144);
+    t.resize(24);
+    expect(t.scroll().scrollTop).toBe(192);
+  });
+
+  it('clears an unopened request if its row was removed during the remount', () => {
+    const t = mount({}, true); t.ask(); t.leave();
+    t.update({ rows: keptRows(keptRows().rows.map(row => row.id).filter(id => id !== 'r8'), 'r9') });
+    t.remount(); t.update({ rows: keptRows() }); t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(0);
+  });
+
+  it('opening a detached box uses the drawn row and part after the browser loses the offset', () => {
+    const t = mount(); const scroll = t.scroll(), parent = scroll.parentElement;
+    if (!parent) throw new Error('Expected a parent');
+    scroll.scrollTop = 151; t.event(); flush();
+    scroll.remove(); box.detached(scroll); fireEvent.scroll(scroll); flush();
+    parent.append(scroll); t.event(); flush();
+    expect(scroll.scrollTop).toBe(151);
+  });
+
+  it('a remount after opening restores the top row and ends the kept row', () => {
+    const t = mount(); t.ask(); flush(); t.leave(); t.remount(); flush(); t.resize(24);
+    expect(t.scroll().scrollTop).toBe(144);
+  });
+
+  it.each(['early', 'late', 'none'])('P3/C26 foreign scroll, height change, event %s while the row still fits', delivery => {
+    const t = mount(); t.ask(); flush();
+    t.scroll().scrollTop = 156;
+    if (delivery === 'early') { t.event(); flush(); }
+    t.resize(48);
+    if (delivery === 'late') { t.event(); flush(); }
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it('P3/C26 foreign scroll, height change, event after cutting the row', () => {
+    const t = mount(); t.ask(); flush(); t.scroll().scrollTop = 72;
+    t.resize(48); t.event(); flush();
+    expect(t.scroll().scrollTop).toBe(72);
+    t.scroll().scrollTop = 168; t.resize(24);
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it.each(['reveal', 'keyboard', 'opening'])('P5 aligns a taller row at its top on %s', move => {
+    const t = mount({}, move === 'opening');
+    act(() => { t.view.set({ rowHeight: 48 }); }); t.resize(24);
+    if (move === 'keyboard') fireEvent.keyDown(region(), { key: 'End' }); else t.ask();
+    if (move === 'opening') t.show();
+    flush();
+    expect(t.scroll().scrollTop).toBe(384);
+  });
+
+  it('P5 clamps the old picture across a shrink and grows back to the whole row', () => {
+    const t = mount(); act(() => { t.view.set({ rowHeight: 48 }); });
+    t.ask(); flush();
+    expect(t.scroll().scrollTop).toBe(360);
+    t.resize(24);
+    expect(t.scroll().scrollTop).toBe(384);
+    t.scroll().scrollTop = 395; t.event(); flush();
+    t.resize(30);
+    expect(t.scroll().scrollTop).toBe(395);
+    t.resize(48);
+    expect(t.scroll().scrollTop).toBe(384);
+  });
+
+  it('P5 ends a taller kept row once the old picture no longer fills the box', () => {
+    const t = mount(); act(() => { t.view.set({ rowHeight: 48 }); }); t.resize(24); t.ask(); flush();
+    t.scroll().scrollTop = 420; t.resize(48);
+    expect(t.scroll().scrollTop).toBe(420);
+    t.scroll().scrollTop = 384; t.resize(72); t.scroll().scrollTop = 360; t.resize(48);
+    expect(t.scroll().scrollTop).toBe(360);
+  });
+
+  it('P5 tolerates a one-pixel shortfall before clamping to the new range', () => {
+    const t = mount(); t.ask(); flush(); t.scroll().scrollTop = 143;
+    t.resize(48);
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it('hidden row-height changes keep a request made there', () => {
+    const t = mount({}, true); t.ask();
+    act(() => { t.view.set({ rowHeight: 36 }); });
+    t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(252);
+  });
+
+  it('visible row-height changes preserve the top and end the kept row', () => {
+    const t = mount(); t.ask(); flush();
+    act(() => { t.view.set({ rowHeight: 36 }); }); t.resize(24);
+    expect(t.scroll().scrollTop).toBe(216);
+  });
+
+  it.each(['visible', 'hidden'])('keeps row IDs across removal of another row while %s', mode => {
+    const t = mount(); t.ask(); flush();
+    if (mode === 'hidden') { t.hide(); flush(); }
+    t.update({ rows: keptRows(keptRows().rows.map(row => row.id).slice(1)) });
+    if (mode === 'visible') { flush(); expect(t.scroll().scrollTop).toBe(120); }
+    t.resize(24);
+    if (mode === 'hidden') { t.show(); flush(); }
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it.each(['visible', 'hidden'])('ends the kept row when its ID goes away while %s', mode => {
+    const t = mount(); t.ask(); flush();
+    if (mode === 'hidden') { t.hide(); flush(); }
+    t.update({ rows: keptRows(keptRows().rows.map(row => row.id).filter(id => id !== 'r8'), 'r9') });
+    t.update({ rows: keptRows() }); t.resize(24);
+    if (mode === 'hidden') { t.show(); flush(); }
+    expect(t.scroll().scrollTop).toBe(144);
+  });
+
+  it.each(['visible', 'hidden'])('retains the kept ID when another group folds while %s', mode => {
+    const source = keptRows();
+    const rows = { ...source, rows: source.rows.map((row, i) => i < 3 ? { ...row, group: 'g' } : row), groups: [{ id: 'g', label: 'Group' }] };
+    const t = mount({ rows }); t.ask(); flush();
+    if (mode === 'hidden') { t.hide(); flush(); }
+    t.update({ collapsedGroups: new Set(['g']) }); t.resize(24);
+    if (mode === 'hidden') { t.show(); flush(); }
+    expect(t.scroll().scrollTop).toBe(144);
+  });
+
+  it.each(['visible', 'hidden'])('ends the kept ID when its own group folds while %s', mode => {
+    const source = keptRows();
+    const rows = { ...source, rows: source.rows.map((row, i) => i >= 8 && i <= 10 ? { ...row, group: 'g' } : row), groups: [{ id: 'g', label: 'Group' }] };
+    const t = mount({ rows }); t.ask(); flush();
+    if (mode === 'hidden') { t.hide(); flush(); }
+    t.update({ collapsedGroups: new Set(['g']) }); t.update({ collapsedGroups: new Set() }); t.resize(24);
+    if (mode === 'hidden') { t.show(); flush(); }
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it.each([false, true])('P6 tests the new rows at the old box height, separate updates %s', split => {
+    const t = mount(); t.ask(); flush();
+    const ids = keptRows().rows.map(row => row.id); ids.splice(8, 0, 'added');
+    const rows = keptRows(ids);
+    if (split) t.update({ rows });
+    t.update({ rows, height: 88 }); flush();
+    expect(t.scroll().scrollTop).toBe(144);
+    t.scroll().scrollTop = 168; t.resize(24);
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it('uses the old all-rows height to judge the old picture', () => {
+    const t = mount();
+    act(() => { t.view.set({ rowHeight: 'all' }); });
+    const ids = Array.from({ length: 40 }, (_, i) => `r${i}`);
+    t.update({ rows: keptRows(ids, 'r38') }); t.ask(); flush();
+    expect(t.scroll().scrollTop).toBe(0);
+    t.resize(48);
+    expect(t.scroll().scrollTop).toBe(10.5);
+    t.resize(72);
+    expect(t.scroll().scrollTop).toBe(0);
+  });
+
+  it.each(['time', 'zoom', 'pan', 'showAll', 'bars', 'paint', 'chunks'])('keeps the row through %s', change => {
+    const t = mount(); t.ask(); flush();
+    if (change === 'time') act(() => { t.view.set({ time: [0, 100 * S] }); });
+    if (change === 'zoom') fireEvent.keyDown(region(), { key: '+' });
+    if (change === 'pan') fireEvent.wheel(canvas(), { shiftKey: true, deltaY: 100, clientX: 210, clientY: 12 });
+    if (change === 'showAll') fireEvent.click(screen.getByRole('button', { name: '확대 초기화' }));
+    if (change === 'bars') t.update({ selectedBarId: 'a' });
+    if (change === 'paint') t.update({ paint: { ...paint, colorOf: new Map() } });
+    if (change === 'chunks') t.update({ data: { ...data, chunks: [{ ...chunk, end: Float64Array.of(41 * S, 90 * S, 80 * S, 300 * S) }] } });
+    t.resize(48);
+    expect(t.scroll().scrollTop).toBe(168);
+  });
+
+  it.each(['visible', 'hidden', 'unmounted'])('another revision clears keep while %s', mode => {
+    const t = mount({}, mode !== 'visible'); t.ask(); flush();
+    if (mode === 'unmounted') t.leave();
+    t.update({ data: { ...data, revision: 'two' } });
+    if (mode === 'unmounted') t.remount();
+    if (mode !== 'visible') t.show();
+    t.resize(24);
+    expect(t.scroll().scrollTop).toBe(0);
+  });
+
+  // With nothing mounted there is no frame to wait for: a request is what stands, and the listeners hear of it.
+  it.each([{ when: 'before', told: 'r2' }, { when: 'after', told: 'r7' }])('C27 settles $told with a row request $when leaving', ({ when, told }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const t = mount(), settled = vi.fn();
+    t.view.subscribe(settled, { when: 'settled' });
+    t.top('r2'); t.event(); flush();
+    if (when === 'before') t.top('r7');
+    t.leave();
+    if (when === 'after') t.top('r7');
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: told }));
+    t.remount(); flush();
+    expect(t.view.get().topRowId).toBe('r7');
+  });
+
+  it('C28 keyboard menu uses the visible copy or the keyboard row', () => {
+    const rows = { ...keptRows(), placements: new Map([['k', { bar: Uint32Array.of(0, 0, 0), row: Uint32Array.of(0, 8, 9) }]]) };
+    const onBarMenu = vi.fn(), t = mount({ rows, onBarMenu, selectedBarId: 'a' });
+    t.top('r7'); flush();
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', expect.objectContaining({ y: 36 }));
+    fireEvent.keyDown(region(), { key: 'ArrowRight' });
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });
+    flush(); fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', expect.objectContaining({ y: 60 }));
+    expect(onBarMenu).toHaveBeenCalledTimes(2);
+  });
+
+  it('C29 pointer uses the rounded top pixel of a fractional row', () => {
+    const rows = keptRows(undefined, 'r1'), onBarMenu = vi.fn(), t = mount({ rows, onBarMenu });
+    act(() => { t.view.set({ rowHeight: 4.2 }); }); flush();
+    fireEvent.contextMenu(canvas(), { clientX: GUTTER + 20, clientY: 4 });
+    expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 20, y: 4 });
+  });
+
+  it('C31 resolves the newly keyed row by ID before its first frame', () => {
+    const overlap = { ...edgeChunk, start: Float64Array.of(0, 4 * S), end: Float64Array.of(20 * S, 5 * S) };
+    const colors = {
+      palette: [itemAt(paint.palette, 0), { ...itemAt(paint.palette, 1), emphasis: true }],
+      colorOf: new Map([['k', Uint8Array.of(0, 1)]]),
+    };
+    const rows = (ids: string[], copies: number[]): TimelineRows => ({
+      rows: ids.map(id => ({ id, label: id })),
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0, 1), row: Uint32Array.from(copies) }]]),
+    });
+    const onBarMenu = vi.fn();
+    const t = mount({ rows: rows(['r0', 'r1'], [0, 1, 1]), data: { ...edgeData, chunks: [overlap] }, paint: colors, onBarMenu });
+    act(() => { t.view.set({ rowHeight: 4, time: edgeTime }); });
+    flush();
+    fireEvent.keyDown(region(), { key: 'ArrowRight' });
+    flush();
+    t.update({ rows: rows(['added', 'r0', 'r1'], [1, 2, 2]) });
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 3.5, y: 6 });
+  });
+
+  it('C33 draws selection at the sampled scroll before a frame subscriber hides the box', () => {
+    const t = mount({ selectedBarId: 'a' });
+    const scroll = t.scroll(), wrapper = scroll.closest('[role="region"]')?.parentElement;
+    if (!wrapper) throw new Error('Expected timeline wrapper');
+    const overlay = overlayOps();
+    overlay.length = 0;
+    let strokesAtNotice: number[] = [];
+    let readsAtNotice = 0;
+    const listener = vi.fn(() => {
+      strokesAtNotice = outlines();
+      readsAtNotice = box.reads.mock.contexts.filter(target => target === scroll).length;
+      wrapper.hidden = true;
+    });
+    t.view.subscribe(listener, { when: 'frame' });
+    scroll.scrollTop = 192;
+    box.reads.mockClear();
+    t.event();
+    flush();
+    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: 'r8' }));
+    expect.soft(strokesAtNotice).toEqual([0]);
+    expect.soft(readsAtNotice).toBe(1);
+    expect.soft(box.reads.mock.contexts.filter(target => target === scroll)).toHaveLength(readsAtNotice);
+  });
+
+  it('C35 redraws a bar already in time without dropping resolution or sharpening again', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('devicePixelRatio', 2);
+    const t = mount({ selectedBarId: 'a' });
+    act(() => { t.view.set({ rowHeight: 'all' }); });
+    flush();
+    const surface = canvas() as HTMLCanvasElement;
+    const time = t.view.get().time;
+    expect(surface.width).toBe(1200);
+    t.ask();
+    flush();
+    expect.soft(surface.width).toBe(1200);
+    expect(t.view.get().time).toEqual(time);
+    const painted = ops(surface).length;
+    act(() => { vi.advanceTimersByTime(120); });
+    flush();
+    expect(ops(surface)).toHaveLength(painted);
+  });
+
+  it('matches the table across seeded orders and scroll delivery times', () => {
+    let seed = 5002;
+    const random = (max: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed >>> 8) % max;
+    };
+    const t = mount();
+    const initial = keptRows().rows.map(row => row.id);
+    let ids = initial, height = 72, rowHeight = 24, hidden = false, scroll = 0, revision = 0;
+    let anchor = { id: 'r0', part: 0 }, kept = false, pending = false;
+    const anchorOffset = () => (ids.indexOf(anchor.id) + anchor.part) * rowHeight;
+    const picture = () => {
+      const start = ids.indexOf('r8') * rowHeight;
+      const visible = Math.min(scroll + height, start + rowHeight) - Math.max(scroll, start);
+      return { start, visible };
+    };
+    const bring = (openingOrMove: boolean) => {
+      const { start } = picture();
+      if (rowHeight > height) {
+        if (openingOrMove || scroll < start) scroll = start;
+        else if (scroll + height > start + rowHeight) scroll = start + rowHeight - height;
+      } else if (scroll > start) scroll = start;
+      else if (scroll + height < start + rowHeight) scroll = start + rowHeight - height;
+    };
+    const resize = (next: number) => {
+      if (!hidden && kept && next !== height) kept = picture().visible >= Math.min(rowHeight, height) - 1;
+      const changed = height !== next; height = next;
+      if (!hidden && kept && changed) bring(false);
+      t.update({ height: 40 + height });
+    };
+    const actions = ['hide/show', 'ask', 'top', 'rows', 'height', 'row height', 'scroll and resize', 'time', 'remount', 'revision'] as const;
+    for (let step = 0; step < 72; step++) {
+      const action = itemAt(actions, random(actions.length)), delivery = random(3);
+      const nextHeight = itemAt([24, 36, 48, 72], random(4));
+      switch (action) {
+        case 'hide/show':
+          hidden = !hidden;
+          if (hidden) t.hide();
+          else { scroll = anchorOffset(); if (kept) bring(true); pending = false; t.show(delivery === 2); }
+          break;
+        case 'ask':
+          if (!ids.includes('r8')) break;
+          kept = true; pending = hidden; if (!hidden) bring(true);
+          t.ask();
+          break;
+        case 'top':
+          anchor = { id: itemAt(['r4', 'r6', 'r9'], random(3)), part: 0 };
+          kept = pending = false;
+          if (!hidden) scroll = anchorOffset();
+          t.top(anchor.id);
+          break;
+        case 'rows': {
+          const shape = random(3);
+          ids = shape === 0 ? initial : shape === 1 ? [...initial.slice(0, 8), 'added', ...initial.slice(8)] : initial.filter(id => id !== 'r8');
+          if (!ids.includes(anchor.id)) anchor = { id: 'r9', part: 0 };
+          if (!ids.includes('r8')) kept = pending = false;
+          if (!hidden) scroll = anchorOffset();
+          t.update({ rows: keptRows(ids, ids.includes('r8') ? 'r8' : 'r9') });
+          break;
+        }
+        case 'height': resize(nextHeight); break;
+        case 'row height': {
+          const next = random(2) ? 24 : 48;
+          if (next !== rowHeight && (!hidden || !pending)) kept = pending = false;
+          rowHeight = next;
+          if (!hidden) scroll = anchorOffset();
+          act(() => { t.view.set({ rowHeight }); });
+          break;
+        }
+        case 'scroll and resize':
+          if (!hidden) {
+            scroll = 96 + random(140); t.scroll().scrollTop = scroll;
+            if (delivery === 0) t.event();
+            resize(nextHeight === height ? height === 24 ? 72 : 24 : nextHeight);
+          }
+          break;
+        case 'time':
+          act(() => { t.view.set({ time: random(2) ? [0, 100 * S] : null }); });
+          break;
+        case 'remount':
+          anchor.part = 0;
+          kept = pending;
+          if (!hidden) scroll = anchorOffset();
+          t.leave(); t.remount();
+          break;
+        case 'revision':
+          kept = pending = false; rowHeight = 24; scroll = 0;
+          anchor = { id: 'r0', part: 0 };
+          t.update({ data: { ...data, revision: `query-${++revision}` } });
+          break;
+      }
+      // A resize notification always accompanies a box opening, with or without a scroll event.
+      if (action === 'hide/show' && !hidden) fireEvent(window, new Event('resize'));
+      if (delivery === 0 && action !== 'scroll and resize') t.event();
+      flush();
+      if (delivery === 1) { t.event(); flush(); }
+      expect(t.scroll().scrollTop, `step ${step}: ${action} with delivery ${delivery}`).toBeCloseTo(hidden ? 0 : scroll);
+      if (!hidden) {
+        const index = Math.floor(scroll / rowHeight);
+        anchor = { id: itemAt(ids, index), part: scroll / rowHeight - index };
+      }
+    }
+    t.unmount();
+  }, 2000);
 });
