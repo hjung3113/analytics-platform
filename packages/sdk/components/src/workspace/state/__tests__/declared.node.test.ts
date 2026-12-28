@@ -88,6 +88,12 @@ describe('what «기본 배치» left for the other steps', () => {
     expect(state.declared).toBeUndefined();
     expect(go(state, two).state.panels?.tree?.place.at).toBe('hidden');
   });
+  it.each([['an edge that is none', 'two', { panels: { tree: { place: { at: 'free' }, edge: 'sideways' } } }], ['a height mode that is none', 'two-stack', { layout: { mode: 'tall' } }]])('is not read out of a record with %s, which is repaired as any other', (_, preset, broken) => {
+    const own = step('two', ids, column([60, 40], group('main'), group('tree', 'other')), { stackPreset: 'two-stack' });
+    own.spec.presets = [...own.spec.presets, { id: 'two-stack', layout: column([30, 70], group('main'), group('tree', 'other')) as never }];
+    const record = { version: 2, preset: 'elsewhere', layout: { mode: 'stack' }, ...broken }, { state } = restoreWorkspace(record, own, 'opened');
+    expect(state.declared).toBeUndefined(); expect(state.preset).toBe(preset);
+  });
   it('is not read out of a record in a workspace without steps', () => {
     const { awayIds: _away, ...spec } = one.spec;
     expect(restoreWorkspace({ version: 2, preset: 'one', layout: { mode: 'fit' } }, { ...one, spec }, 'opened').state.declared).toBeUndefined();

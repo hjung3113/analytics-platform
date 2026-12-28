@@ -9,7 +9,7 @@ import type { Box, DepartureRecord, CornerAlignment, Edge, Fraction, PanelIntent
 const positiveInteger = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const natural = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isString = (value: unknown): value is string => typeof value === 'string';
-const isEdge = (value: unknown): value is Edge => value === 'left' || value === 'right' || value === 'top' || value === 'bottom';
+export const isEdge = (value: unknown): value is Edge => value === 'left' || value === 'right' || value === 'top' || value === 'bottom';
 const enumerable = (raw: object, key: string): boolean => Object.prototype.propertyIsEnumerable.call(raw, key);
 
 function arrayOf<T>(value: unknown, read: (item: unknown) => item is T): value is T[] {

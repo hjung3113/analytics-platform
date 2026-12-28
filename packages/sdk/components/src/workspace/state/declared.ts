@@ -1,4 +1,5 @@
 import { isRecord } from '@ap/contracts';
+import { isEdge } from './migrate';
 import { sameStored, sameValue } from './sameState';
 import type { Command, WorkspaceSpec, WorkspaceState } from './types';
 
@@ -25,9 +26,9 @@ export type DeclaredRecord = Record<string, unknown> & { preset: string; layout:
 const KEYS = new Set(['version', 'preset', 'layout', 'panels', 'shell', 'maximized']);
 /** Whether `input` is what `recordOf` writes for a reset. One that lost its rows but still puts a panel away is repaired as any other. */
 export const isDeclaredRecord = (input: unknown): input is DeclaredRecord =>
-  isRecord(input) && Object.keys(input).every(key => KEYS.has(key)) && typeof input.preset === 'string' && isRecord(input.layout) && Object.keys(input.layout).join() === 'mode'
+  isRecord(input) && Object.keys(input).every(key => KEYS.has(key)) && typeof input.preset === 'string' && isRecord(input.layout) && Object.keys(input.layout).join() === 'mode' && (input.layout.mode === 'fit' || input.layout.mode === 'stack')
   && (input.panels === undefined || (isRecord(input.panels) && Object.values(input.panels).every(intent =>
-    isRecord(intent) && Object.keys(intent).length === 2 && typeof intent.edge === 'string' && isRecord(intent.place) && intent.place.at === 'free')));
+    isRecord(intent) && Object.keys(intent).length === 2 && isEdge(intent.edge) && isRecord(intent.place) && intent.place.at === 'free')));
 
 export function arrangedOnly({ declared: _declared, ...state }: WorkspaceState): WorkspaceState { return state; }
 

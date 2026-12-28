@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, useI18n } from '@ap/kernel';
@@ -283,6 +283,23 @@ describe('#3466 permanent panel removal clears kept dock places', () => {
     await waitFor(() => expect(screen.queryByRole('tab', { name: '분포' })).toBeNull());
     expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument();
     maxView.unmount();
+  });
+
+  it.each([['is still owed', false], ['was written', true]])('leaves another pane as it is when a panel goes after «기본 배치» that %s (#4748)', async (_, written) => {
+    const all = [basePanel('trend', '추세'), basePanel('chart', '차트'), basePanel('distribution', '분포')];
+    function Pane({ name, dropped }: { name: string; dropped: boolean }) {
+      const panels = dropped ? all.slice(0, 2) : all;
+      return <section aria-label={name}><PanelWorkspace {...workspaceProps('perm-two')} panels={panels} awayPanels={['later']} removedPanels={dropped ? { ids: ['distribution'], seq: 1 } : null} /></section>;
+    }
+    const panes = (dropped: boolean) => <I18nProvider><Pane name="A" dropped={dropped} /><Pane name="B" dropped={false} /></I18nProvider>;
+    const view = render(panes(false)); await ready();
+    const [a, b] = ['A', 'B'].map(name => within(screen.getByRole('region', { name })));
+    fireEvent.keyDown(a!.getAllByRole('separator')[0]!, { key: 'ArrowRight' }); fireEvent.click(a!.getByRole('button', { name: '기본 배치' }));
+    if (written) expect(preference()?.layout).toEqual({ mode: 'fit' });
+    fireEvent.click(b!.getByRole('button', { name: '분포 최대화' }));
+    view.rerender(panes(true)); await waitFor(() => { expect(a!.queryByRole('tab', { name: '분포' })).toBeNull(); });
+    expect(b!.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument();
+    expect(preference()).toEqual({ version: 2, preset: 'base', layout: { mode: 'fit' } });
   });
 
   it('clears collapsed peek when removedPanels deletes the peeking id', async () => {

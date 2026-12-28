@@ -4,6 +4,7 @@ import { legacyMenuPreferenceOwner } from '../../legacyMenuPreference';
 import { WORKSPACE_ID } from '../../dock/workspaceGeometry';
 import { hasDeletedPanelEntries } from './commands';
 import { recordOf } from './declared';
+export { sameRecord } from './declared';
 import { parseStoredWorkspace } from './read';
 import type { Ctx, WorkspaceState } from './types';
 

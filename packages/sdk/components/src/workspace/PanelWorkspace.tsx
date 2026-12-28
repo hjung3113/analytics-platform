@@ -30,7 +30,7 @@ import { WorkspaceQueryHeads } from './WorkspaceQueryHeads';
 import { WorkspaceEdgeFocus, WorkspaceEdges } from './WorkspaceEdges';
 import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
-import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
+import { sameRecord, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage } from './state/storage';
 import { applyCommand } from './state/commands';
 import { normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
@@ -578,9 +578,10 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     const current = { state: afterDeletes, opened: opening.opened };
     const reconciled = followDefault || declarationChanged
       ? reconcileWorkspaceDeclaration(current, { followsDefault: followDefault, stepChanged: step !== seenPanels.step, seen: before.layout, rowMinimum: before.rowMinimum, rowPlacement: seenPanels.rowPlacement }, ctx) : { ...current, stores: false };
-    const deletedChange = afterDeletes !== storedState;
+    const deletedChange = !sameRecord(storedState, afterDeletes);
     const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
-    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
+    // What «기본 배치» owes with steps names no panel, so it cleans the stored record already.
+    const storedDeleteWrite = !memoryDeleteWrite && !(edit !== null && afterDeletes.declared !== undefined) && deleteIds.length > 0 && writable
       && storedWorkspaceDeletesPanels(read().input, deleteIds, ctx);
     const shouldWrite = memoryDeleteWrite || storedDeleteWrite
       || (edit !== null && reconciled.stores);
