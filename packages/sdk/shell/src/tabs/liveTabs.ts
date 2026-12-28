@@ -5,7 +5,9 @@ import { addPane, boardVersionFor, cleanTree, closePane, MAX_GROUPS, MAX_SHEETS,
 import { fromDockTree, groupsOf, reconcileSelection, toDockTree } from '../board/boardDockTree';
 import { memoryOf, withGridMemory } from '../board/boardGrid';
 import { MAIN_PANE } from '../frame/sideSplit';
-import type { PanePlaces } from './menuPick';
+import { setKeyOf, type PanePlaces } from './menuPick';
+
+export { setKeyOf };
 
 /**
  * The live tabs of a window (ADR-0190), in the board's model: a tab is one sheet whose panes are exactly the history entry's screens in the
@@ -95,8 +97,6 @@ export const isPlainPair = ({ panes, tree }: Sheet): boolean => panes.length ===
 /** Two single panes side by side in a row, whichever of them is `panes[0]`. */
 const isRowPair = ({ panes, tree }: Sheet): boolean => panes.length === 2 && tree.type === 'branch' && tree.dir === 'row' && tree.children.length === 2
   && tree.children.every(child => child.type === 'group' && child.panes.length === 1);
-/** What names a set of screens shown together, whatever their order, keeping id boundaries intact. */
-export const setKeyOf = (ids: readonly string[]): string => JSON.stringify([...ids].sort());
 const treeKeyOf = (tree: LayoutNode): string => setKeyOf(groupsOf(tree).flatMap(group => group.panes));
 const rememberPairShare = (sheet: Sheet, share: number): Sheet =>
   withGridMemory(sheet, '1x2', { columns: [share, 100 - share], rows: [[100], [100]], collapsed: [] });
@@ -372,9 +372,9 @@ export function dockSheetOf(sheet: Sheet): Sheet | null {
 /** Where the tree of `sheet`, as the dock draws it, puts each pane: known before the dock is there. */
 export function placesOf(sheet: Sheet): PanePlaces {
   const first = sheet.panes[0]?.id;
-  return Object.fromEntries(groupsOf(sheet.tree).flatMap(({ panes, active }) => {
+  return Object.fromEntries(groupsOf(sheet.tree).flatMap(({ panes, active }, group) => {
     const front = panes.includes(sheet.selectedPaneId) ? sheet.selectedPaneId : active;
-    return panes.map(id => [id === first ? MAIN_PANE : id, { visible: id === front, lone: panes.length === 1 }]);
+    return panes.map(id => [id === first ? MAIN_PANE : id, { visible: id === front, lone: panes.length === 1, group }]);
   }));
 }
 

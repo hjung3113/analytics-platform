@@ -27,7 +27,9 @@ function focusedPane(working: string | null): string | null {
  * a dialog or a review that closes gives the focus back late, and no person did that. `usePanes` gives the focus. `drawn` is the tab whose screens are on the
  * page, null at an address without a menu: every tab has cells of its own.
  */
-export function useSideFocus({ mainTab, drawn, working }: { mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string }) {
+export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
+  mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string; /** With a press, a key or a move of the focus. */ onPersonActs: () => void;
+}) {
   const sideFocus = mainTab?.sideFocus;
   const page = useLatestRef({ drawn, working });
   const drawnRequest = useRef(mainTab?.focusRequest);
@@ -35,9 +37,9 @@ export function useSideFocus({ mainTab, drawn, working }: { mainTab: ReturnType<
   useLayoutEffect(() => {
     if (!sideFocus) return;
     const detach = sideFocus.attach({ focusedPane: (tab, orWorking) => (page.current.drawn === tab ? focusedPane(orWorking ? page.current.working : null) : null) });
-    const onPress = () => { sideFocus.end(); };
-    const onKey = ({ key, repeat }: KeyboardEvent) => { if (!repeat && !MODIFIERS.has(key)) sideFocus.end(); };
-    const onFocus = () => { const now = sideFocus.get(); if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now); };
+    const onPress = () => { sideFocus.end(); onPersonActs(); };
+    const onKey = ({ key, repeat }: KeyboardEvent) => { if (!repeat && !MODIFIERS.has(key)) onPress(); };
+    const onFocus = () => { onPersonActs(); const now = sideFocus.get(); if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now); };
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
@@ -47,5 +49,5 @@ export function useSideFocus({ mainTab, drawn, working }: { mainTab: ReturnType<
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocus, true);
     };
-  }, [sideFocus, page]);
+  }, [sideFocus, page, onPersonActs]);
 }

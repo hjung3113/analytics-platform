@@ -6,9 +6,9 @@ import { createDocumentSessions, type DocumentUpdate } from '../board/boardSessi
 import type { KeyValueStore } from '../board/boardStore';
 import { parsePane } from '../board/boardTypes';
 import { isPlainPair, linkOf, MAX_ARRANGEMENTS, MAX_CLOSED, MAX_SCREENS, pruneEmpty, setKeyOf, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
+import { liveTabsKey } from './liveTabsKey';
 
-/** `owner` names a person in one deployment: two deployments of one origin share the window's storage, not their menus. */
-export const liveTabsKey = (owner: string) => `platform:tabs:${owner}`;
+export { liveTabsKey };
 const VERSION = 1;
 
 /** A window's own storage: no other window writes it, and a duplicated one starts from a copy. Resolved on each call, because touching it can throw. */

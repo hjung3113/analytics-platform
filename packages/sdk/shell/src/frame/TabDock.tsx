@@ -163,7 +163,9 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
     if (fronted !== tree) arrange(fronted);
   });
 
+  const groupPanes = JSON.stringify(groupsOf(tree).map(({ panes }) => panes));
   const outside = useMemo<DockOutside>(() => {
+    const groups = JSON.parse(groupPanes) as string[][];
     const paneOf = (id: string) => (id === first ? MAIN_PANE : id);
     return {
       elementId: id => paneElementId(paneOf(id)),
@@ -177,10 +179,10 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
           const box = { left: left + GAP, top: top + GAP, width, height };
           for (const [name, px] of Object.entries(box)) card.style.setProperty(`--pane-${name}`, `${px}px`);
         }
-        onPlaces(token, Object.fromEntries(places.map(({ panelId, visible, lone }) => [paneOf(panelId), { visible, lone }])));
+        onPlaces(token, Object.fromEntries(places.map(({ panelId, visible, lone }) => [paneOf(panelId), { visible, lone, group: groups.findIndex(panes => panes.includes(panelId)) }])));
       },
     };
-  }, [first, hidden, token, onPlaces]);
+  }, [first, hidden, token, groupPanes, onPlaces]);
 
   const root = useRef<HTMLDivElement>(null);
   /** The pane that Delete on its tab has closed, from the write of its close until its focus is given on. A refused close never gets here. */

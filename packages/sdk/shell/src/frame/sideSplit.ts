@@ -5,9 +5,6 @@ import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH, useElementWidth } from '../boar
 export const MAIN_PANE = '';
 /** The element of a pane, which keeps its place in the page whatever the arrangement is. */
 export const paneElementId = (pane: string) => (pane === MAIN_PANE ? 'platform-main' : `platform-side-${pane}`);
-/** The first screen `main` if it is shown, else a screen beside it that is: where focus goes that would be lost otherwise. */
-export const shownCard = (main: HTMLElement | null) =>
-  [main, ...main?.parentElement?.querySelectorAll<HTMLElement>('[data-side-screen]') ?? []].find(card => card !== null && card.closest('[hidden]') === null);
 /** Nobody has the focus. The one question of #4971, whose shared `isFocusUnclaimed` takes the place of this line. */
 export const isFocusUnclaimed = () => document.activeElement === null || document.activeElement === document.body;
 /**

@@ -25,16 +25,18 @@ export type LiveTabsHandle = {
   openLayouts: () => void;
   focusLayouts: () => void;
 };
-/** What is known of a pane in a dock: whether it is in front, and whether it is alone in its group. */
-export type PanePlace = { visible: boolean; lone: boolean };
+/** What is known of a pane: whether it is in front, whether it is alone in its group, and which group of the arrangement that is. */
+export type PanePlace = { visible: boolean; lone: boolean; group: number };
 export type PanePlaces = Readonly<Record<string, PanePlace>>;
 /** Stands for one arrangement handed to the dock. Two of them can hold the same screens, so only this tells which one a report is of. */
 export type ArrangementToken = { readonly ids: string };
+/** What names a set of screens shown together, whatever their order, keeping id boundaries intact. */
+export const setKeyOf = (ids: readonly string[]): string => JSON.stringify([...ids].sort());
 /**
  * How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is
- * needed. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.
+ * needed. `sides` is `setKeyOf` of the side ids this report was made for, null before the list has reported. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.
  */
-export type Arranged = { tab: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
+export type Arranged = { tab: string | null; sides: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
 export type MenuTabs = {
   /** `onPicked` is told at once, or when the code of the tab list has come. A later pick takes the place of one that still waits for it. */
   pick: (pick: MenuPick, onPicked?: OnPicked) => void;

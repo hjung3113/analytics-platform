@@ -12,7 +12,7 @@ import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
 import { ScreenPartBody } from './screenPart';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
-import { MAIN_PANE, shownCard, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
+import { MAIN_PANE, paneElementId, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
 import { tabDockModule, usePanes } from './usePanes';
 import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
@@ -93,6 +93,7 @@ function createReviewSlotStore() {
   let seq = 0;
   let focusFrame: number | null = null;
   let main: HTMLElement | null = null;
+  let heir = MAIN_PANE;
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
   const cancelFocusFrame = () => {
@@ -118,6 +119,8 @@ function createReviewSlotStore() {
       if (!next) cancelFocusFrame();
     },
     bindMain(el: HTMLElement | null) { main = el; },
+    /** The pane that has the focus after a review that took it along. */
+    setHeir(pane: string) { heir = pane; },
     unbindMain(el: HTMLElement | null) { if (main === el) main = null; },
     open(review: ApprovalReview, readLiveScope: () => Pick<HostPlatform, 'route' | 'scope'>): ReviewHandle | null {
       if (!visible || !originLive(review.origin) || !reviewShowable(readLiveScope())) return null;
@@ -149,7 +152,7 @@ function createReviewSlotStore() {
         focusFrame = null;
         // Only a focus that the review took along: by now a screen that was asked for can have it, or a person moved it.
         const lost = document.activeElement === document.body || document.activeElement === null;
-        if (lost && visible && main === target && target.isConnected && originLive(current.review.origin)) shownCard(target)?.focus({ preventScroll: true });
+        if (lost && visible && main === target && target.isConnected && originLive(current.review.origin)) document.getElementById(paneElementId(heir))?.focus({ preventScroll: true });
       });
     },
   };
@@ -241,8 +244,9 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, dockable: route !== null });
-  useSideFocus({ mainTab, drawn, working });
+  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null });
+  useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs });
+  useLayoutEffect(() => { reviewStore.setHeir(panes.heir); }, [reviewStore, panes.heir]);
   const split = panes.kind === 'pair' && !review;
   const docked = panes.kind === 'dock' && !review;
   /** Several cards on one floor. */
@@ -301,7 +305,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
         {/* Before the cards, which stand over it. */}
-        {panes.dock && route && <ShellBoundary fallback={({ retry }) => <DockGone token={panes.token} onGone={panes.onDockFailed} onRetry={retry} />}><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested} token={panes.token}
+        {panes.dock && route && <ShellBoundary fallback={({ retry }) => <DockGone token={panes.token} onGone={panes.onDockBroke} onRetry={retry} />}><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested} token={panes.token}
           menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
           onPlaces={panes.dock.onPlaces} onCorner={panes.dock.onCorner} onArrange={menuTabs.arrange} onWork={setWorking} onClose={closePane} /></ShellBoundary>}
         <main id="platform-main" ref={bindMain} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}

@@ -9,8 +9,9 @@ import { SHELL_MESSAGES } from '../messages';
 import { useForPerson, useTabsOwner } from './forPerson';
 import type { ShownTab } from './liveTabs';
 import type { LayoutNode } from '../board/boardModel';
-import { usePickInPlace, type Arranged, type LiveTabsHandle, type MenuTabs } from './menuPick';
+import { setKeyOf, usePickInPlace, type Arranged, type LiveTabsHandle, type MenuTabs } from './menuPick';
 import { RAIL_BUTTON } from './railButton';
+import { readStoredPairArrangement } from './storedArrangement';
 import { useShownTab } from './useShownTab';
 
 // The start-up chunk carries no board code (ADR-0190): the list and its strip come with the first need of a second tab, or ahead of it.
@@ -19,7 +20,7 @@ const isReady = () => liveTabsModule.status().status === 'ready';
 /** Long enough to stay behind what the opened screen itself downloads. */
 const AHEAD_DELAY_MS = 2000;
 /** Before the list has told it of a tab. */
-const NOT_ARRANGED: Arranged = { tab: null, share: 50, dock: null };
+const NOT_ARRANGED: Arranged = { tab: null, sides: null, share: 50, dock: null };
 const STRIP_HEIGHT = 'h-10 shrink-0';
 
 /** What the tabs keep for one person between renders. Another person, or the same one back after another, starts with a new one. */
@@ -56,8 +57,17 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   const ready = useSyncExternalStore(liveTabsModule.subscribe, isReady);
   const [asked, setAsked] = useState(false);
   const [railHost, setRailHost] = useState<HTMLElement | null>(null);
-  const [told, setTold] = useState<{ owner: string; arranged: Arranged }>({ owner, arranged: NOT_ARRANGED });
-  const arranged = told.owner === owner ? told.arranged : NOT_ARRANGED;
+  const [told, setTold] = useState<{ owner: string; arranged: Arranged } | null>(null);
+  const fromList = told?.owner === owner ? told.arranged : null;
+  const hasList = fromList !== null;
+  const tab = main?.tab ?? null;
+  const onlySide = main?.sides.length === 1 ? main.sides[0]?.id ?? null : null;
+  /** What the list will say of a pair, where what is stored makes that certain: side by side, so nothing about the pair is still open. */
+  const foreseen = useMemo<Arranged>(() => {
+    const kind = hasList || tab === null || onlySide === null ? undefined : readStoredPairArrangement(owner, tab, onlySide)?.kind;
+    return onlySide !== null && (kind === 'pair' || kind === 'new') ? { ...NOT_ARRANGED, tab, sides: setKeyOf([onlySide]) } : NOT_ARRANGED;
+  }, [hasList, owner, tab, onlySide]);
+  const arranged = fromList ?? foreseen;
   const onArranged = useCallback((next: Arranged) => { setTold({ owner, arranged: next }); }, [owner]);
   const [gaveUp, setGaveUp] = useState(false);
   const handle = useRef<LiveTabsHandle | null>(null);

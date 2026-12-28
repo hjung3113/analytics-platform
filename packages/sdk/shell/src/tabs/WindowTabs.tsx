@@ -10,7 +10,7 @@ import { useForPerson } from './forPerson';
 import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
-import type { Arranged, LiveTabsHandle, MenuPick, PickOutcome } from './menuPick';
+import { setKeyOf, type Arranged, type LiveTabsHandle, type MenuPick, type PickOutcome } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
@@ -107,7 +107,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   useLayoutEffect(() => {
     if (!active) return;
     const sheet = dockSheetOf(active);
-    onArranged({ tab: active.id, share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
+    onArranged({ tab: active.id, sides: setKeyOf(active.panes.slice(1).map(({ id }) => id)), share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
   }, [active, onArranged]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;

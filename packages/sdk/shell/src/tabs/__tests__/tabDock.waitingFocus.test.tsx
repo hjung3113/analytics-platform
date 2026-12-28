@@ -358,11 +358,16 @@ it('L36: a focus put elsewhere meanwhile stays there', async () => {
   expect(focused()).toBe('본문으로 건너뛰기');
 });
 
-it.each([['a press beside every control leaves it on nothing', true], ['a key does not', false]])('L36: %s', async (_, press) => {
+it.each<[string, () => unknown, boolean]>([
+  ['a press beside every control', () => userEvent.click(document.body), true],
+  ['a key', () => fireEvent.keyDown(document.body, { key: 'ArrowDown' }), true],
+  ['the key that closed the screen, still held', () => fireEvent.keyDown(document.body, { key: 'Enter', repeat: true }), false],
+  ['a modifier alone', () => fireEvent.keyDown(document.body, { key: 'Shift' }), false],
+])('L36: %s, while nobody has the focus', async (_, act, ends) => {
   await leaves(...TWO);
-  if (press) await userEvent.click(document.body); else fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+  await act();
   await load();
-  expect([document.activeElement === document.body, main()]).toEqual([press, !press]);
+  expect([document.activeElement === document.body, main()]).toEqual([ends, !ends]);
 });
 
 it.each(['its code', 'the dock itself'])('L37: %s fails, and the first screen has the focus', async what => {

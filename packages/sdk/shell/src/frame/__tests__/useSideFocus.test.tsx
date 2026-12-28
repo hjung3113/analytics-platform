@@ -1,5 +1,5 @@
 import { StrictMode, type ComponentProps } from 'react';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { programmaticFocus } from '@ap/components';
 import type { useMainTab } from '@ap/kernel/host';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -10,10 +10,10 @@ type Reader = Parameters<MainTab['sideFocus']['attach']>[0];
 const FOLLOWS = { tab: 't', pane: 'x~1', follows: true, focus: 'give' as const }, OPENED = { ...FOLLOWS, follows: false };
 let request: typeof FOLLOWS | null;
 const readers = new Set<Reader>();
-const end = vi.fn();
+const end = vi.fn(), onPersonActs = vi.fn();
 const sideFocus = { get: () => request, end, attach: (reader: Reader) => { readers.add(reader); return () => { readers.delete(reader); }; } };
 function Host({ drawn = 't', drawnRequest = null }: { drawn?: string | null; drawnRequest?: typeof request }) {
-  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2' });
+  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2', onPersonActs });
   return null;
 }
 const mount = (props: ComponentProps<typeof Host> = {}) => render(<Host {...props} />, { wrapper: StrictMode });
@@ -74,4 +74,14 @@ it.each<[string, typeof request, typeof request, boolean, boolean]>([
   const move = () => { at('a').focus(); };
   if (marked) programmaticFocus(move); else move();
   expect(end.mock.calls).toEqual(ends ? [[asked]] : []);
+});
+
+it('tells that the person acts, by a press, a key or a move of the focus, not by a held key or a modifier', () => {
+  mount();
+  onPersonActs.mockClear();
+  const told = (act: () => void) => { act(); const count = onPersonActs.mock.calls.length; onPersonActs.mockClear(); return count; };
+  expect([
+    told(() => { fireEvent.pointerDown(document.body); }), told(() => { fireEvent.keyDown(document.body, { key: 'Tab' }); }), told(() => { fireEvent.focusIn(document.body); }),
+    told(() => { fireEvent.keyDown(document.body, { key: 'Enter', repeat: true }); }), told(() => { fireEvent.keyDown(document.body, { key: 'Shift' }); }),
+  ]).toEqual([1, 1, 1, 0, 0]);
 });

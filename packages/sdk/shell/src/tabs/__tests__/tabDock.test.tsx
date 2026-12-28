@@ -726,6 +726,34 @@ describe('a request for the focus', () => {
     expect([main.focusRequest, focused()]).toEqual([null, 'p1']);
   });
 
+  it.each(['its close button', 'Forward'])('L42: the screen with the focus goes by %s, and the one in front of the first screen has it, not one of another group that comes before it', async way => {
+    await openLayout(layout(['a', 'b', 'c', 'a'], row([30, 30, 40], group('p2', 'p0'), group('p1'), group('p3'))));
+    await click(closeOf('p3'));
+    await go(() => { window.history.back(); });
+    await settle();
+    await select('p0');
+    act(() => { closeOf('p3').focus(); });
+    if (way === 'Forward') await go(() => { window.history.forward(); });
+    else await click(closeOf('p3'));
+    await settle();
+    await waitFor(() => { expect(seen()).toEqual(['p1', 'p2']); });
+    expect(focused()).toBe('p2');
+  });
+
+  const ONE_GROUP = layout(['a', 'b'], group('p1', 'p0'));
+  it('L41: Back to a pair in one group, with the other in front, ends the request only with the first screen in front', async () => {
+    await openLayout(ONE_GROUP);
+    await click(closeOf('p1'));
+    act(() => { note('').focus(); });
+    const ends: unknown[] = [];
+    const stop = main.sideFocus.subscribe(() => { if (main.sideFocus.get() === null) ends.push([isOff(''), document.querySelector('[data-pane-dock]') !== null && tabOf('p0').getAttribute('aria-selected')]); });
+    await go(() => { window.history.back(); });
+    await ready(2);
+    await settle();
+    stop();
+    expect([ends, isOff(''), isOff('p1'), document.activeElement === note('')]).toEqual([[[[false, false], 'true']], [false, false], [true, true], true]);
+  });
+
   it('L31: where Back splits the maximized group, the maximize stays with the screen that has the focus', async () => {
     await openLayout(layout(['a', 'b', 'c', 'b'], row([50, 50], group('p0', 'p1'), group('p3', 'p2'))));
     await click(closeOf('p3'));
