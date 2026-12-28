@@ -280,11 +280,11 @@ test('CLI --report keeps a rule called wrong listed when a later commit adds a f
     writeFileSync(path.join(reports, 'W-1-REPORT.md'), 'Wrong rules: TST-01 points to an old check\n');
     utimesSync(path.join(reports, 'W-1-REPORT.md'), new Date('2026-12-10'), new Date('2026-12-10'));
     commit({
-      'packages/demo/rules.md': `# Demo\n\n${active}\n\`\`\`md\n- **TST-01** · \`packages/demo/a.ts\` · example text · check: \`pnpm test\`\n\`\`\`\n`,
+      'packages/demo/rules.md': `# Demo\n\n\`\`\`md\n- **TST-01** · \`packages/demo/a.ts\` · example text · check: \`pnpm test\`\n\`\`\`\n\n${active}`,
     }, '2026-12-20T00:00:00Z');
     const out = execFileSync('node', [HOTSPOTS_CLI, '--report', '--since', '2026-11-01', '--reports', reports], { cwd: repo, encoding: 'utf8' });
     const list = out.split('## Rules a review called wrong')[1];
-    assert.match(list, /\(1\)[^]*- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3` · `W-1-REPORT\.md` · TST-01 points to an old check\n/);
+    assert.match(list, /\(1\)[^]*- \*\*TST-01\*\* · `packages\/demo\/rules\.md:7` · `W-1-REPORT\.md` · TST-01 points to an old check\n/);
   } finally {
     for (const dir of [repo, reports]) rmSync(dir, { recursive: true, force: true });
   }
@@ -412,6 +412,108 @@ test('the report window starts at the second newest minor release, not at a patc
     execFileSync('git', ['tag', '-d', 'v0.8.0'], { cwd: repo });
     assert.throws(() => execFileSync('node', [HOTSPOTS_CLI, '--report', '--reports', path.join(repo, 'reports')], { cwd: repo, encoding: 'utf8', stdio: 'pipe' }),
       /no --since and fewer than two vX\.Y\.0 tags/, 'one release and a prerelease are not two releases');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('CLI --report reads a rule declared in the root commit even with log.showRoot=false and a bad diff.orderFile', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-root-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    mkdirSync(path.join(repo, '.agents/conductor'), { recursive: true });
+    mkdirSync(path.join(repo, 'packages/demo'), { recursive: true });
+    mkdirSync(path.join(repo, 'reports'), { recursive: true });
+    writeFileSync(path.join(repo, '.agents/conductor/hotspots.json'), JSON.stringify({ files: {} }));
+    writeFileSync(path.join(repo, 'packages/demo/a.ts'), 'export const a = 1;\n');
+    writeFileSync(path.join(repo, 'packages/demo/rules.md'), '# Demo\n\n- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`\n');
+    const env = { ...process.env, GIT_AUTHOR_DATE: '2026-10-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-10-01T00:00:00Z' };
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'root'], { cwd: repo, env });
+
+    const out = execFileSync('node', [
+      HOTSPOTS_CLI, '--report', '--since', '2026-12-01T00:00:00Z', '--reports', path.join(repo, 'reports'),
+    ], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_CONFIG_COUNT: '2',
+        GIT_CONFIG_KEY_0: 'log.showRoot',
+        GIT_CONFIG_VALUE_0: 'false',
+        GIT_CONFIG_KEY_1: 'diff.orderFile',
+        GIT_CONFIG_VALUE_1: 'missing-order-file',
+      },
+    });
+    assert.match(out, /\(1 of 1;.*0 newer rule\(s\) not judged\)/, out);
+    assert.match(out, /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('CLI ignores log.showSignature=true on a repository with SSH-signed commits', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hotspots-sig-'));
+  const repo = path.join(dir, 'repo');
+  const key = path.join(dir, 'signing_key');
+  try {
+    try {
+      execFileSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-q', '-f', key], { stdio: 'pipe' });
+    } catch (error) {
+      if (error.code === 'ENOENT') { t.skip('ssh-keygen is not installed'); return; }
+      throw error;
+    }
+    mkdirSync(path.join(repo, '.agents/conductor'), { recursive: true });
+    mkdirSync(path.join(repo, 'packages/demo'), { recursive: true });
+    mkdirSync(path.join(repo, 'reports'), { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    writeFileSync(path.join(repo, '.agents/conductor/hotspots.json'), JSON.stringify({ files: {} }));
+    writeFileSync(path.join(repo, 'packages/demo/a.ts'), 'export const a = 1;\n');
+    writeFileSync(path.join(repo, 'packages/demo/rules.md'), '# Demo\n\n- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`\n');
+    const env = { ...process.env, GIT_AUTHOR_DATE: '2026-10-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-10-01T00:00:00Z' };
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', [
+      '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+      '-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`,
+      'commit', '-q', '-S', '-m', 'signed root',
+    ], { cwd: repo, env });
+
+    const sigEnv = {
+      ...process.env,
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'log.showSignature',
+      GIT_CONFIG_VALUE_0: 'true',
+    };
+    const out = execFileSync('node', [
+      HOTSPOTS_CLI, '--report', '--since', '2026-12-01T00:00:00Z', '--reports', path.join(repo, 'reports'),
+    ], { cwd: repo, encoding: 'utf8', env: sigEnv });
+    assert.match(out, /\(1 of 1;.*0 newer rule\(s\) not judged\)/, out);
+    assert.match(out, /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/);
+
+    const written = path.join(dir, 'hotspots.json');
+    execFileSync('node', [HOTSPOTS_CLI, '--out', written], { cwd: repo, encoding: 'utf8', env: sigEnv });
+    assert.equal(JSON.parse(readFileSync(written, 'utf8')).until, '2026-10-01');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ruleDates keeps the first-parent added date even when a later commit has an earlier clock', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-clock-'));
+  const commit = (files, date) => {
+    for (const [file, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); writeFileSync(path.join(repo, file), text); }
+    const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', date], { cwd: repo, env });
+  };
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    const rule = '- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`\n';
+    commit({ 'packages/demo/rules.md': `# Demo\n\n${rule}` }, '2026-12-20T00:00:00Z');
+    commit({ 'packages/demo/rules.md': `# Demo\n\nExtra prose.\n\n${rule}` }, '2026-12-10T00:00:00Z');
+    const dates = ruleDates(repo);
+    assert.equal(dates.get('TST-01').added, '2026-12-20T00:00:00.000Z');
+    assert.equal(dates.get('TST-01').changed, '2026-12-20T00:00:00.000Z');
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

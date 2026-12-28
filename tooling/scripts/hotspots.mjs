@@ -45,6 +45,14 @@ const RULE_ID_LIST = new RegExp(`\\b${RULE_ID.source}(?:·\\d{2,})*`, 'g');
 const REASON_LENGTH = 200;
 const WRONG_RULES_LINE = /^[-* ]*Wrong rules:/i;
 const GUIDE_PATHSPECS = ['AGENTS.md', '*/AGENTS.md', 'rules.md', '*/rules.md', '.agents/rules/common.md'];
+const GIT_CONFIG = [
+  '-c', 'log.showSignature=false',
+  '-c', 'log.showRoot=true',
+  '-c', 'diff.orderFile=/dev/null',
+  '-c', 'color.ui=false',
+  '-c', 'color.diff=false',
+  '-c', 'core.quotePath=false',
+];
 
 export function isFixSubject(subject) {
   return FIX_SUBJECT.test(subject);
@@ -127,14 +135,14 @@ export function uncited(rules, reportTexts, { since, addedAt }) {
 
 function resolveRoot() {
   try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return git(['rev-parse', '--show-toplevel'], process.cwd(), { stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
     return ROOT;
   }
 }
 
-function git(args, root = ROOT) {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+function git(args, root = ROOT, options = {}) {
+  return execFileSync('git', [...GIT_CONFIG, ...args], { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, ...options });
 }
 
 /** The rules a report's `Wrong rules:` line names, ID → the line that names it (the reason), with its continuation up to a blank line, a heading or the next `Label:` line. A list may follow
@@ -164,11 +172,7 @@ export function wrongRules(text) {
 function readBlobs(oids, root) {
   const blobs = new Map();
   if (!oids.length) return blobs;
-  const raw = execFileSync('git', ['cat-file', '--batch'], {
-    cwd: root,
-    input: `${oids.join('\n')}\n`,
-    maxBuffer: 512 * 1024 * 1024,
-  });
+  const raw = git(['cat-file', '--batch'], root, { encoding: null, input: `${oids.join('\n')}\n` });
   let pos = 0;
   while (pos < raw.length) {
     const nl = raw.indexOf(10, pos);
@@ -188,7 +192,7 @@ function readBlobs(oids, root) {
  * and one written in the merge itself was. */
 export function ruleDates(root = ROOT) {
   const out = git([
-    'log', '--first-parent', '--diff-merges=first-parent', '--no-color', '--no-ext-diff',
+    'log', '--first-parent', '--diff-merges=first-parent', '--no-ext-diff',
     '--reverse', '--raw', '--no-abbrev', '--no-renames', '-z', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS,
   ], root);
   const commits = [];
@@ -241,10 +245,7 @@ export function ruleDates(root = ROOT) {
     for (const [id, line] of active) {
       const known = dates.get(id);
       if (!known) dates.set(id, { added: iso, changed: iso, text: line });
-      else {
-        if (iso < known.added) known.added = iso;
-        if (line !== known.text) Object.assign(known, { changed: iso, text: line });
-      }
+      else if (line !== known.text) Object.assign(known, { changed: iso, text: line });
     }
   }
   return dates;
@@ -275,7 +276,7 @@ function write({ ref, days, out }, root = resolveRoot()) {
   const since = new Date(Date.parse(until) - days * 86_400_000).toISOString();
   // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date. No
   // --until: a later-dated rename still has to carry older fixes to today's name, so tally() leaves it out of the counts only.
-  const log = git(['-c', 'core.quotePath=false', 'log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`], root);
+  const log = git(['log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`], root);
   const tracked = new Set(git(['ls-tree', '-r', '--name-only', '-z', sha], root).split('\0').filter(Boolean));
   const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file), until });
   writeFileSync(path.resolve(root, out), render({ ref: sha, until: untilDay, days, minFixes: MIN_FIXES, files }));
