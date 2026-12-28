@@ -7,241 +7,112 @@ import { TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
 
 export const TooltipProvider = TooltipPrimitive.Provider;
 
-const SYNTHETIC_POINTER_MOVE = { pointerType: 'mouse', defaultPrevented: false } as React.PointerEvent<HTMLButtonElement>;
-const SYNTHETIC_POINTER_LEAVE = { defaultPrevented: false } as React.PointerEvent<HTMLButtonElement>;
-const SYNTHETIC_FOCUS = { defaultPrevented: false } as React.FocusEvent<HTMLButtonElement>;
-const SYNTHETIC_BLUR = { defaultPrevented: false } as React.FocusEvent<HTMLButtonElement>;
+/** Stands in for the event when the gate itself calls a Radix handler. */
+const EVENT = { pointerType: 'mouse', defaultPrevented: false } as React.PointerEvent<HTMLButtonElement> & React.FocusEvent<HTMLButtonElement>;
+type TriggerProps = React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>;
+/** `hover` and `focus` hold the element a real interaction began on, until it ends, is dismissed or its scope changes. */
+type Gate = { contents: number; hover: Element | null; focus: Element | null; arrive: () => void };
+type GateContext = { gate: Gate; emptied: number; onEmpty: () => void };
 
-function hasVisibleFocus(trigger: HTMLElement | null): boolean {
-  if (!trigger?.isConnected) return false;
-  const active = trigger.ownerDocument.activeElement;
-  return active instanceof Element && trigger.contains(active) && active.matches(':focus-visible');
-}
-
-function assignRef<T>(ref: React.ForwardedRef<T>, value: T | null) {
-  if (typeof ref === 'function') ref(value);
-  else if (ref) ref.current = value;
-}
-
-type GateHandlers = {
-  onPointerMove: React.PointerEventHandler<HTMLButtonElement> | undefined;
-  onPointerLeave: React.PointerEventHandler<HTMLButtonElement> | undefined;
-  onFocus: React.FocusEventHandler<HTMLButtonElement> | undefined;
-  onBlur: React.FocusEventHandler<HTMLButtonElement> | undefined;
-  flush: (() => void) | null;
-};
-
-type TooltipChannel = {
-  count: number;
-  visible: boolean;
-  trigger: HTMLElement | null;
-  hovered: HTMLElement | null;
-  hoverSpent: boolean;
-  focusSpent: boolean;
-  closing: boolean;
-  closeSent: boolean;
-  handlers: GateHandlers | null;
-  register: () => () => void;
-};
-
-type TooltipPresenceValue = {
-  channel: TooltipChannel;
-  leaveTick: number;
-};
-
-const spend = (ch: TooltipChannel) => {
-  if (ch.hovered) ch.hoverSpent = true;
-  ch.focusSpent = true;
-};
-
-const TooltipPresence = React.createContext<TooltipPresenceValue | null>(null);
+const TooltipGateContext = React.createContext<GateContext | null>(null);
 const ScopedTooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
 
+const release = (gate: Gate) => { gate.hover = null; gate.focus = null; };
+
+/** Radix hears a hover or focus only while content is mounted; content that arrives resumes the interaction still held. */
 export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = props => {
   const visible = useOverlayVisible('tooltip');
-  const [leaveTick, setLeaveTick] = React.useState(0);
-  const [channel] = React.useState<TooltipChannel>(() => {
-    const ch: TooltipChannel = {
-      count: 0,
-      visible,
-      trigger: null,
-      hovered: null,
-      hoverSpent: false,
-      focusSpent: false,
-      closing: false,
-      closeSent: false,
-      handlers: null,
-      register: () => {
-        const wasAbsent = ch.count === 0;
-        ch.count += 1;
-        if (wasAbsent && ch.visible && ch.handlers && ch.trigger?.isConnected) {
-          if (!ch.focusSpent && hasVisibleFocus(ch.trigger)) {
-            ch.handlers.onFocus?.(SYNTHETIC_FOCUS);
-          } else if (!ch.hoverSpent && ch.hovered === ch.trigger) {
-            ch.handlers.onPointerMove?.(SYNTHETIC_POINTER_MOVE);
-          }
-        }
-        return () => {
-          ch.count -= 1;
-          if (ch.count === 0) setLeaveTick(tick => tick + 1);
-        };
-      },
-    };
-    return ch;
-  });
-  React.useInsertionEffect(() => {
-    channel.visible = visible;
-    if (!visible) {
-      channel.hovered = null;
-      channel.hoverSpent = false;
-      channel.focusSpent = false;
-    }
-  }, [channel, visible]);
-  const value = React.useMemo(() => ({ channel, leaveTick }), [channel, leaveTick]);
-
+  const [gate] = React.useState<Gate>(() => ({ contents: 0, hover: null, focus: null, arrive: () => {} }));
+  const [emptied, setEmptied] = React.useState(0);
+  // Before the content's layout effect, so a revealed scope starts with nothing held.
+  React.useInsertionEffect(() => release(gate), [gate, visible]);
+  const value = React.useMemo(() => ({ gate, emptied, onEmpty: () => setEmptied(n => n + 1) }), [gate, emptied]);
   return (
-    <TooltipPresence.Provider value={value}>
+    <TooltipGateContext.Provider value={value}>
       <ScopedTooltip
         {...props}
-        onOpenChange={next => {
-          if (!next && channel.closing) {
-            if (channel.closeSent) return;
-            channel.closeSent = true;
-          }
-          if (!next && channel.count > 0) spend(channel);
-          props.onOpenChange?.(next);
+        onOpenChange={open => {
+          if (!open && gate.contents > 0) release(gate);
+          props.onOpenChange?.(open);
         }}
       />
-    </TooltipPresence.Provider>
+    </TooltipGateContext.Provider>
   );
 };
 
-type TriggerProps = React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>;
-type OwnTriggerHandlers = Pick<TriggerProps, 'onPointerMove' | 'onPointerLeave' | 'onFocus' | 'onBlur'>;
-
-const TooltipGate = React.forwardRef<
-  HTMLButtonElement,
-  TriggerProps & { own: OwnTriggerHandlers; channel: TooltipChannel; leaveTick: number; flush: (() => void) | null }
->(({ own, channel, leaveTick, flush, asChild, onPointerMove, onPointerLeave, onFocus, onBlur, onClick, ...props }, ref) => {
-  const localTriggerRef = React.useRef<HTMLElement | null>(null);
-  const handlersRef = React.useRef<GateHandlers | null>(null);
-  const mergedRef = React.useCallback((node: HTMLButtonElement | null) => {
-    if (node) {
-      localTriggerRef.current = node;
-      channel.trigger = node;
-    } else {
-      const prev = localTriggerRef.current;
-      localTriggerRef.current = null;
-      if (channel.trigger === prev) channel.trigger = null;
-    }
-    assignRef(ref, node);
-  }, [channel, ref]);
-
+type OwnHandlers = Pick<TriggerProps, 'onPointerMove' | 'onPointerLeave' | 'onFocus' | 'onBlur'>;
+/** Sits under the Radix trigger, so the `on*` props here are Radix's own handlers and `own` holds the caller's. */
+const TriggerGate = React.forwardRef<HTMLButtonElement, TriggerProps & { own: OwnHandlers; context: GateContext }>((
+  { own, context: { gate, emptied }, asChild, onPointerEnter, onPointerMove, onPointerLeave, onFocus, onBlur, onClick, ...props }, ref,
+) => {
+  const flush = useTooltipDroppedClose();
   React.useLayoutEffect(() => {
-    const current: GateHandlers = { onPointerMove, onPointerLeave, onFocus, onBlur, flush };
-    handlersRef.current = current;
-    channel.handlers = current;
+    gate.arrive = () => {
+      if (gate.focus && gate.focus === gate.focus.ownerDocument.activeElement) onFocus?.(EVENT);
+      else if (gate.hover?.isConnected) {
+        onPointerLeave?.(EVENT); // Radix opens once per hover: end the last one first.
+        onPointerMove?.(EVENT);
+      }
+    };
   });
-  React.useLayoutEffect(() => () => {
-    if (channel.handlers === handlersRef.current) channel.handlers = null;
-    const prev = localTriggerRef.current;
-    if (prev && channel.trigger === prev) channel.trigger = null;
-    if (channel.hovered && (channel.hovered === prev || !channel.hovered.isConnected)) {
-      channel.hovered = null;
-      channel.hoverSpent = false;
-    }
-    channel.focusSpent = false;
-  }, [channel]);
   React.useLayoutEffect(() => {
-    if (leaveTick === 0 || channel.count > 0) return;
-    channel.closeSent = false;
-    channel.closing = true;
-    try {
-      onPointerLeave?.(SYNTHETIC_POINTER_LEAVE);
-      onBlur?.(SYNTHETIC_BLUR);
-      flush?.();
-    } finally {
-      channel.closing = false;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per content-removal commit using its fresh Radix handlers
-  }, [leaveTick]);
-
+    if (emptied === 0 || gate.contents > 0) return;
+    onBlur?.(EVENT);
+    flush?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per removal, with the handlers of that commit
+  }, [emptied]);
   const Comp = asChild ? Slot : 'button';
   return (
     <Comp
-      ref={mergedRef}
+      ref={ref}
       {...props}
+      onPointerEnter={(event: React.PointerEvent<HTMLButtonElement>) => {
+        onPointerEnter?.(event);
+        if (!event.defaultPrevented && event.pointerType !== 'touch') gate.hover = event.currentTarget;
+      }}
       onPointerMove={(event: React.PointerEvent<HTMLButtonElement>) => {
         own.onPointerMove?.(event);
-        if (event.defaultPrevented) return;
-        if (event.pointerType !== 'touch' && channel.visible) {
-          channel.hovered = event.currentTarget;
-        }
-        if (channel.count > 0) onPointerMove?.(event);
+        if (event.defaultPrevented) gate.hover = null;
+        else if (gate.contents > 0) onPointerMove?.(event);
       }}
       onPointerLeave={(event: React.PointerEvent<HTMLButtonElement>) => {
-        channel.hovered = null;
-        channel.hoverSpent = false;
+        gate.hover = null;
         own.onPointerLeave?.(event);
+        if (event.defaultPrevented) return;
         onPointerLeave?.(event);
-        if (!event.defaultPrevented) flush?.();
+        flush?.();
       }}
       onFocus={(event: React.FocusEvent<HTMLButtonElement>) => {
         own.onFocus?.(event);
-        if (event.defaultPrevented) {
-          channel.focusSpent = true;
-          return;
-        }
-        channel.focusSpent = false;
-        if (channel.count > 0) onFocus?.(event);
+        if (event.defaultPrevented) return;
+        gate.focus = event.target.matches(':focus-visible') ? event.target : null;
+        if (gate.contents > 0) onFocus?.(event);
       }}
       onBlur={(event: React.FocusEvent<HTMLButtonElement>) => {
-        channel.focusSpent = false;
+        gate.focus = null;
         own.onBlur?.(event);
+        if (event.defaultPrevented) return;
         onBlur?.(event);
-        if (!event.defaultPrevented) flush?.();
+        flush?.();
       }}
       onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
-        spend(channel);
+        release(gate);
         onClick?.(event);
       }}
     />
   );
 });
-TooltipGate.displayName = 'TooltipGate';
+TriggerGate.displayName = 'TriggerGate';
 
-export const TooltipTrigger = React.forwardRef<
-  React.ElementRef<typeof TooltipPrimitive.Trigger>,
-  TriggerProps
->(({ onPointerMove, onPointerLeave, onFocus, onBlur, asChild = false, children, ...props }, ref) => {
-  const flush = useTooltipDroppedClose();
-  const presence = React.useContext(TooltipPresence);
-  if (!presence) {
-    return (
-      <TooltipPrimitive.Trigger
-        ref={ref}
-        {...props}
-        asChild={asChild}
-        onPointerMove={onPointerMove}
-        onPointerLeave={onPointerLeave}
-        onFocus={onFocus}
-        onBlur={onBlur}
-      >
-        {children}
-      </TooltipPrimitive.Trigger>
-    );
-  }
+export const TooltipTrigger = React.forwardRef<React.ElementRef<typeof TooltipPrimitive.Trigger>, TriggerProps>((
+  { onPointerMove, onPointerLeave, onFocus, onBlur, asChild = false, children, ...props }, ref,
+) => {
+  const context = React.useContext(TooltipGateContext);
+  const own = { onPointerMove, onPointerLeave, onFocus, onBlur };
+  if (!context) return <TooltipPrimitive.Trigger ref={ref} {...props} {...own} asChild={asChild}>{children}</TooltipPrimitive.Trigger>;
   return (
     <TooltipPrimitive.Trigger ref={ref} {...props} asChild>
-      <TooltipGate
-        own={{ onPointerMove, onPointerLeave, onFocus, onBlur }}
-        channel={presence.channel}
-        leaveTick={presence.leaveTick}
-        flush={flush}
-        asChild={asChild}
-      >
-        {children}
-      </TooltipGate>
+      <TriggerGate own={own} context={context} asChild={asChild}>{children}</TriggerGate>
     </TooltipPrimitive.Trigger>
   );
 });
@@ -259,8 +130,15 @@ export const TooltipContent = React.forwardRef<
   TooltipContentProps
 >(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, ...props }, ref) => {
   const visible = useOverlayVisible('tooltip');
-  const register = React.useContext(TooltipPresence)?.channel.register;
-  React.useLayoutEffect(() => (visible ? register?.() : undefined), [register, visible]);
+  const context = React.useContext(TooltipGateContext);
+  const gate = context?.gate;
+  const onEmpty = context?.onEmpty;
+  React.useLayoutEffect(() => {
+    if (!visible || !gate) return;
+    if (gate.contents++ === 0) gate.arrive();
+    return () => { if (--gate.contents === 0) onEmpty?.(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `onEmpty` only bumps a counter
+  }, [gate, visible]);
   if (!visible) return null;
   const content = (
   <TooltipPrimitive.Content

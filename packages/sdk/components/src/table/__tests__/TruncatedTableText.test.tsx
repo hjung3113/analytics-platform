@@ -189,6 +189,7 @@ describe('TruncatedTableText', () => {
     render(<TruncatedTableText text={CUT_TEXT} />);
     const span = screen.getByText(CUT_TEXT);
 
+    fireEvent.pointerOver(span, { pointerType: 'mouse' });
     fireEvent.pointerMove(span, { pointerType: 'mouse' });
     act(() => { vi.advanceTimersByTime(1000); });
     expect(screen.queryByRole('tooltip')).toBeNull();

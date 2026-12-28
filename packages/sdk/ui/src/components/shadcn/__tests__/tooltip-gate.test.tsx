@@ -17,7 +17,7 @@ afterEach(() => {
 const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 const tips = () => [...document.querySelectorAll('[role=tooltip]')].map(n => n.textContent);
 
-function pointer(kind: 'pointerMove' | 'pointerLeave' | 'pointerOut' | 'pointerDown', target: Element, pointerType: 'mouse' | 'touch' = 'mouse') {
+function pointer(kind: 'pointerOver' | 'pointerMove' | 'pointerLeave' | 'pointerOut' | 'pointerDown', target: Element, pointerType: 'mouse' | 'touch' = 'mouse') {
   const event = createEvent[kind](target);
   Object.defineProperties(event, {
     pointerType: { value: pointerType },
@@ -27,7 +27,10 @@ function pointer(kind: 'pointerMove' | 'pointerLeave' | 'pointerOut' | 'pointerD
   fireEvent(target, event);
 }
 
-const hover = (target: Element) => pointer('pointerMove', target, 'mouse');
+const hover = (target: Element) => {
+  pointer('pointerOver', target, 'mouse');
+  pointer('pointerMove', target, 'mouse');
+};
 const leave = (target: Element) => {
   pointer('pointerLeave', target, 'mouse');
   pointer('pointerOut', target, 'mouse');
@@ -597,6 +600,111 @@ for (const scoped of [false, true]) {
       fireEvent.click(toggle);
       expect(tips()).toEqual([]);
     });
+
+    it.each(['button', 'asChild'] as const)('C9: runs React 19 callback ref cleanup on unmount (%s)', kind => {
+      const refCleanup = vi.fn();
+      const ref = vi.fn(() => refCleanup);
+
+      const view = render(
+        <Wrapper>
+          <TooltipProvider>
+            <Tooltip>
+              {kind === 'button' ? (
+                <TooltipTrigger ref={ref}>A</TooltipTrigger>
+              ) : (
+                <TooltipTrigger ref={ref} asChild>
+                  <button type="button">A</button>
+                </TooltipTrigger>
+              )}
+              <TooltipContent>Tip A</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        </Wrapper>,
+      );
+
+      const a = screen.getByRole('button', { name: 'A' });
+      expect(ref).toHaveBeenCalledWith(a);
+      expect(refCleanup).not.toHaveBeenCalled();
+
+      view.unmount();
+      expect(refCleanup).toHaveBeenCalledTimes(1);
+    });
+
+    it('C10: a replacement host under the same asChild trigger opens on its own fresh hover after Escape', () => {
+      function Harness() {
+        const [step, setStep] = useState<'first' | 'second'>('first');
+        const [show, setShow] = useState(true);
+        return (
+          <Wrapper>
+            <TooltipProvider>
+              <button type="button" onClick={() => { setStep('second'); setShow(false); }}>swap</button>
+              <button type="button" onClick={() => setShow(true)}>show</button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  {step === 'first' ? (
+                    <button type="button">A</button>
+                  ) : (
+                    <a href="#b">B</a>
+                  )}
+                </TooltipTrigger>
+                {show && <TooltipContent>Tip</TooltipContent>}
+              </Tooltip>
+            </TooltipProvider>
+          </Wrapper>
+        );
+      }
+
+      render(<Harness />);
+      hover(screen.getByRole('button', { name: 'A' }));
+      wait(1000);
+      expect(tips()).toEqual(['Tip']);
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(tips()).toEqual([]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'swap' }));
+      hover(screen.getByRole('link', { name: 'B' }));
+
+      fireEvent.click(screen.getByRole('button', { name: 'show' }));
+      wait(1000);
+      expect(tips()).toEqual(['Tip']);
+    });
+
+    it('C11: pointer move after Escape, content removal and return stays closed until pointer leaves', () => {
+      function Harness() {
+        const [showA, setShowA] = useState(true);
+        return (
+          <Wrapper>
+            <TooltipProvider>
+              <button type="button" onClick={() => setShowA(v => !v)}>toggle-a</button>
+              <ConditionalTooltip label="A" content="Tip A" show={showA} />
+            </TooltipProvider>
+          </Wrapper>
+        );
+      }
+
+      render(<Harness />);
+      const a = screen.getByRole('button', { name: 'A' });
+      const toggle = screen.getByRole('button', { name: 'toggle-a' });
+
+      hover(a);
+      wait(1000);
+      expect(tips()).toEqual(['Tip A']);
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(tips()).toEqual([]);
+
+      fireEvent.click(toggle); // remove
+      fireEvent.click(toggle); // return
+      pointer('pointerMove', a, 'mouse');
+      wait(1000);
+      expect(tips()).toEqual([]);
+
+      leave(a);
+      hover(a);
+      wait(1000);
+      expect(tips()).toEqual(['Tip A']);
+    });
   });
 }
 
@@ -632,5 +740,36 @@ describe('Tooltip content gate scope visibility', () => {
     fireEvent.click(screen.getByRole('button', { name: 'show-a' }));
     wait(1000);
     expect(tips()).toEqual(['Tip B']);
+  });
+
+  it('C8: a keyboard tooltip dismissed by Escape stays closed after a keepModals scope hides and shows', () => {
+    function Harness() {
+      const [active, setActive] = useState(true);
+      return (
+        <TooltipProvider>
+          <button type="button" onClick={() => setActive(v => !v)}>toggle-scope</button>
+          <TransientOverlayScope active={active} keepModals>
+            <ConditionalTooltip label="A" content="Tip A" show={true} />
+          </TransientOverlayScope>
+        </TooltipProvider>
+      );
+    }
+
+    render(<Harness />);
+    const a = screen.getByRole('button', { name: 'A' });
+    const toggle = screen.getByRole('button', { name: 'toggle-scope' });
+
+    act(() => { a.focus(); });
+    expect(tips()).toEqual(['Tip A']);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(tips()).toEqual([]);
+    expect(document.activeElement).toBe(a);
+
+    fireEvent.click(toggle); // conceal
+    expect(tips()).toEqual([]);
+
+    fireEvent.click(toggle); // reveal
+    expect(tips()).toEqual([]);
   });
 });
