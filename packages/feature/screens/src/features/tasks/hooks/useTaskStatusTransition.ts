@@ -4,6 +4,7 @@ import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { updateTaskStatus } from '../../../lib/api/tasks';
 import { ApiError } from '../../../lib/api/types';
 import { useHostSeam } from '../../../lib/host/host-seam';
+import { subscribePermissionLoss } from '../../../lib/query/permission-answers';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import type { ListTasksResponse, TaskDetailDto, TaskDto, TaskStatus } from '@ap/feature-shared';
 import {
@@ -40,6 +41,8 @@ type Delta = {
   taskId: string;
   scopeKey: string;
   token: number;
+  retired: boolean;
+  stopWatchingLoss?: () => void;
   isSessionCurrent: () => boolean;
   previous: TaskDto;
   target: TaskStatus;
@@ -343,6 +346,88 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
     }
   }
 
+  async function project(task: TaskDto, status: TaskStatus, delta: Delta) {
+    if (caches.mode !== 'detail') delta.readKeys.push(...summaryKeys(caches.summaryScope));
+    if (caches.mode === 'open') {
+      delta.readKeys.push(caches.openKey);
+      const beforeCancel = client.getQueryData<ListTasksResponse>(caches.openKey);
+      if (beforeCancel?.items.some((item) => item.id === task.id)) {
+        await client.cancelQueries({ queryKey: caches.openKey, exact: true });
+      }
+      if (!isSessionCurrent() || delta.retired) return;
+      const open = client.getQueryData<ListTasksResponse>(caches.openKey);
+      const index = open?.items.findIndex((item) => item.id === task.id) ?? -1;
+      const item = open?.items[index];
+      if (open && item) {
+        delta.openKey = caches.openKey;
+        delta.openPrevious = { item, index };
+        client.setQueryData<ListTasksResponse>(caches.openKey, {
+          ...open,
+          items: CLOSED.includes(status)
+            ? open.items.filter((candidate) => candidate.id !== task.id)
+            : open.items.map((candidate) =>
+                candidate.id === task.id ? { ...candidate, status } : candidate,
+              ),
+        });
+      }
+      if (!delta.retired) pendingDeltas.current.add(delta);
+      return;
+    }
+    if (caches.mode === 'detail') {
+      if (client.getQueryData(caches.detailKey)) {
+        await client.cancelQueries({ queryKey: caches.detailKey, exact: true });
+      }
+      if (!isSessionCurrent() || delta.retired) return;
+      const detail = client.getQueryData<TaskDetailDto>(caches.detailKey);
+      if (detail) {
+        delta.detailKey = caches.detailKey;
+        delta.previous = stripDetail(detail);
+        client.setQueryData<TaskDetailDto>(caches.detailKey, {
+          ...detail,
+          status,
+        });
+      }
+      if (!delta.retired) pendingDeltas.current.add(delta);
+      return;
+    }
+    const sourceStatus = locate(client, caches, task);
+    const sourceKey = caches.columnKey(sourceStatus);
+    const targetKey = caches.columnKey(status);
+    delta.readKeys.push(sourceKey, targetKey);
+    const sourceBeforeLoad = client.getQueryData<ColumnPages>(sourceKey);
+    if (sourceStatus === status || (!findPosition(sourceBeforeLoad, task.id) && !caches.includesFallback(task))) return;
+    // A destination without data cannot render the moved card: load it before writing.
+    if (!client.getQueryData(targetKey)) {
+      await caches.ensureColumn(status);
+      if (!isSessionCurrent() || delta.retired) return;
+    }
+    await Promise.all([sourceKey, targetKey]
+      .filter((key) => client.getQueryData(key) !== undefined)
+      .map((queryKey) => client.cancelQueries({ queryKey, exact: true })));
+    if (!isSessionCurrent() || delta.retired) return;
+    const source = client.getQueryData<ColumnPages>(sourceKey);
+    const position = findPosition(source, task.id);
+    const current = position ? source?.pages[position.page]?.items[position.index] : undefined;
+    delta.previous = stripDetail(current ?? task);
+    if (source) {
+      delta.sourceKey = sourceKey;
+      delta.sourceRemovedAt = position;
+      delta.sourceTotalAdjusted = hasTotal(source);
+      client.setQueryData<ColumnPages>(sourceKey, withTotal(withoutTask(source, task.id), -1));
+    }
+    const target = client.getQueryData<ColumnPages>(targetKey);
+    if (target) {
+      delta.targetKey = targetKey;
+      delta.targetInserted = true;
+      delta.targetTotalAdjusted = hasTotal(target);
+      client.setQueryData<ColumnPages>(
+        targetKey,
+        withTotal(withTaskAt(target, { ...delta.previous, status }, null), 1),
+      );
+    }
+    if (!delta.retired) pendingDeltas.current.add(delta);
+  }
+
   const mutation = useMutation({
     mutationKey: ['task-status-transition'],
     mutationFn: ({ task, status }: { task: TaskDto; status: TaskStatus }) => {
@@ -356,6 +441,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         taskId: task.id,
         scopeKey,
         token,
+        retired: false,
         isSessionCurrent,
         previous: stripDetail(task),
         target: status,
@@ -371,87 +457,21 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         readKeys: [['task', task.id]],
       };
       if (!isSessionCurrent()) return delta;
-      if (caches.mode !== 'detail') delta.readKeys.push(...summaryKeys(caches.summaryScope));
-      if (caches.mode === 'open') {
-        delta.readKeys.push(caches.openKey);
-        const beforeCancel = client.getQueryData<ListTasksResponse>(caches.openKey);
-        if (beforeCancel?.items.some((item) => item.id === task.id)) {
-          await client.cancelQueries({ queryKey: caches.openKey, exact: true });
-        }
-        if (!isSessionCurrent()) return delta;
-        const open = client.getQueryData<ListTasksResponse>(caches.openKey);
-        const index = open?.items.findIndex((item) => item.id === task.id) ?? -1;
-        const item = open?.items[index];
-        if (open && item) {
-          delta.openKey = caches.openKey;
-          delta.openPrevious = { item, index };
-          client.setQueryData<ListTasksResponse>(caches.openKey, {
-            ...open,
-            items: CLOSED.includes(status)
-              ? open.items.filter((candidate) => candidate.id !== task.id)
-              : open.items.map((candidate) =>
-                  candidate.id === task.id ? { ...candidate, status } : candidate,
-                ),
-          });
-        }
-        pendingDeltas.current.add(delta);
+      delta.stopWatchingLoss = subscribePermissionLoss(client, (capability, matches) => {
+        if (capability !== 'finding.manage' || !matches(delta.previous.primary_managed_system_id)) return;
+        delta.retired = true;
+        pendingDeltas.current.delete(delta);
+        delta.stopWatchingLoss?.();
+      });
+      try {
+        await project(task, status, delta);
         return delta;
+      } catch (error) {
+        pendingDeltas.current.delete(delta);
+        delta.stopWatchingLoss();
+        if (delta.retired) return delta;
+        throw error;
       }
-      if (caches.mode === 'detail') {
-        if (client.getQueryData(caches.detailKey)) {
-          await client.cancelQueries({ queryKey: caches.detailKey, exact: true });
-        }
-        if (!isSessionCurrent()) return delta;
-        const detail = client.getQueryData<TaskDetailDto>(caches.detailKey);
-        if (detail) {
-          delta.detailKey = caches.detailKey;
-          delta.previous = stripDetail(detail);
-          client.setQueryData<TaskDetailDto>(caches.detailKey, {
-            ...detail,
-            status,
-          });
-        }
-        pendingDeltas.current.add(delta);
-        return delta;
-      }
-      const sourceStatus = locate(client, caches, task);
-      const sourceKey = caches.columnKey(sourceStatus);
-      const targetKey = caches.columnKey(status);
-      delta.readKeys.push(sourceKey, targetKey);
-      if (sourceStatus === status) return delta;
-      const sourceBeforeLoad = client.getQueryData<ColumnPages>(sourceKey);
-      if (!findPosition(sourceBeforeLoad, task.id) && !caches.includesFallback(task)) return delta;
-      // A destination without data cannot render the moved card: load it before writing.
-      if (!client.getQueryData(targetKey)) {
-        await caches.ensureColumn(status);
-        if (!isSessionCurrent()) return delta;
-      }
-      await Promise.all([sourceKey, targetKey]
-        .filter((key) => client.getQueryData(key) !== undefined)
-        .map((queryKey) => client.cancelQueries({ queryKey, exact: true })));
-      if (!isSessionCurrent()) return delta;
-      const source = client.getQueryData<ColumnPages>(sourceKey);
-      const position = findPosition(source, task.id);
-      const current = position ? source?.pages[position.page]?.items[position.index] : undefined;
-      delta.previous = stripDetail(current ?? task);
-      if (source) {
-        delta.sourceKey = sourceKey;
-        delta.sourceRemovedAt = position;
-        delta.sourceTotalAdjusted = hasTotal(source);
-        client.setQueryData<ColumnPages>(sourceKey, withTotal(withoutTask(source, task.id), -1));
-      }
-      const target = client.getQueryData<ColumnPages>(targetKey);
-      if (target) {
-        delta.targetKey = targetKey;
-        delta.targetInserted = true;
-        delta.targetTotalAdjusted = hasTotal(target);
-        client.setQueryData<ColumnPages>(
-          targetKey,
-          withTotal(withTaskAt(target, { ...delta.previous, status }, null), 1),
-        );
-      }
-      pendingDeltas.current.add(delta);
-      return delta;
     },
     onError: (error, _variables, context) => {
       if (!isSessionCurrent() || (context !== undefined && !context.isSessionCurrent())) {
@@ -460,7 +480,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
       }
       if (context) pendingDeltas.current.delete(context);
       const latest = context && mutationTokens.current.get(context.taskId) === context.token;
-      if (context && latest) rollback(context);
+      if (context && latest && !context.retired) rollback(context);
       if (isStaleWrite(error)) queueReconciliation(context, { broad: true });
       if (caches.mode !== 'detail' || !mounted.current)
         notifyError(mapUnknownError(error).message);
@@ -471,12 +491,13 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         return;
       }
       if (context) pendingDeltas.current.delete(context);
-      if (context?.detailKey) {
+      if (context?.detailKey && !context.retired) {
         client.setQueryData<TaskDetailDto>(context.detailKey, (old) => (old ? data : old));
       }
       void invalidateRecovery(client);
     },
     onSettled: (_data, error, _variables, context) => {
+      context?.stopWatchingLoss?.();
       if (!isSessionCurrent() || (context !== undefined && !context.isSessionCurrent())) return;
       const staleWrite = isStaleWrite(error);
       if (!staleWrite || queued.current) {

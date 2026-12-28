@@ -11,8 +11,10 @@ import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { shortId } from '../../../../lib/identity';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
+import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import {
   type FindingDto,
+  type FindingOwnerCandidates,
   findingOwnerCandidatesSchema,
   patchFindingResponseSchema,
 } from '@ap/feature-shared';
@@ -108,6 +110,7 @@ export function FindingOwnerField({
     enabled: editing && canManage && !writeDenied,
     staleTime: 0,
     retry: false,
+    behavior: withdrawOnRefusal<FindingOwnerCandidates>(),
   });
   const candidatesLoading = candidates.fetchStatus !== 'idle' || candidates.isPending;
   const eligibleOwners = !writeDenied && !candidatesLoading && candidates.isSuccess

@@ -1,5 +1,7 @@
 # Task System
 
+Loaded values follow the current permission.
+
 ## Purpose
 
 Task manages execution work: Task Requests, Tasks, Boards, progress, assignees, and due dates.

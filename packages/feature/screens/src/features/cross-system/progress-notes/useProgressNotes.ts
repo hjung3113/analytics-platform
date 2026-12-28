@@ -13,6 +13,7 @@
 import { createFindingComment, listFindingComments } from '../../../lib/api/findings-comments';
 import { createTaskComment, listTaskComments } from '../../../lib/api/tasks-comments';
 import type { ApiError } from '../../../lib/api/types';
+import { withdrawAnswers } from '../../../lib/query/refused-read';
 import type { FindingCommentDto, TaskCommentDto } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -36,13 +37,23 @@ export function progressNotesQueryKey(resource: ProgressNotesResource) {
 }
 
 export function useProgressNotesList(resource: ProgressNotesResource) {
+  const queryClient = useQueryClient();
+  const queryKey = progressNotesQueryKey(resource);
   return useInfiniteQuery({
-    queryKey: progressNotesQueryKey(resource),
+    queryKey,
     queryFn: async ({ pageParam, signal }): Promise<ProgressNotesPage> => {
       const cursor = (pageParam as string) || undefined;
-      return resource.kind === 'finding'
-        ? listFindingComments(resource.id, { ...(cursor !== undefined ? { cursor } : {}), signal })
-        : listTaskComments(resource.id, { ...(cursor !== undefined ? { cursor } : {}), signal });
+      return withdrawAnswers<ProgressNotesPage>(
+        () =>
+          resource.kind === 'finding'
+            ? listFindingComments(resource.id, { ...(cursor !== undefined ? { cursor } : {}), signal })
+            : listTaskComments(resource.id, { ...(cursor !== undefined ? { cursor } : {}), signal }),
+        () => {
+          const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+          return query ? [query] : [];
+        },
+        signal,
+      );
     },
     initialPageParam: '',
     getNextPageParam: (lastPage) =>

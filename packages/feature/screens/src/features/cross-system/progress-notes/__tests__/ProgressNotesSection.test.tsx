@@ -107,6 +107,29 @@ describe('<ProgressNotesSection>', () => {
     },
   );
 
+  it('loaded values follow the current permission', async () => {
+    const resource = { kind: 'task', id: 't1' } as const;
+    vi.mocked(listTaskComments).mockResolvedValue({
+      items: [{
+        id: 'comment',
+        actor_id: 'actor',
+        task_id: resource.id,
+        kind: 'note',
+        from_status: null,
+        to_status: null,
+        body_rich_content: null,
+        created_at: '2026-09-01T10:00:00Z',
+      }],
+      page: { has_more: true, cursor: 'cursor' },
+    });
+    const { rerender } = render(<ProgressNotesSection resource={resource} canCompose={false} />, {
+      wrapper: makeQueryWrapper(),
+    });
+    expect(await screen.findByRole('button', { name: '이전 항목 더보기' })).toBeInTheDocument();
+    rerender(<ProgressNotesSection resource={resource} canCompose={false} readDenied />);
+    expect(screen.queryByRole('button', { name: '이전 항목 더보기' })).not.toBeInTheDocument();
+  });
+
   it('renders a status_change row with the kind badge and consumer status badges', async () => {
     vi.mocked(listFindingComments).mockResolvedValue({
       items: [

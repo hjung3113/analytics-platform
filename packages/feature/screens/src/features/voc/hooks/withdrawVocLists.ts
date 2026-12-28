@@ -7,19 +7,42 @@ import { clearAnswer, settleRefused } from '../../../lib/query/refused-read';
 export type VocListFamilyName = 'triage' | 'inbox';
 export type VocListFamily = readonly ['vocs', VocListFamilyName];
 
-/** How many refusals each family has seen. It counts and does not use the clock, which can be set back. */
-const refusalEpochs = new WeakMap<QueryClient, Map<VocListFamilyName, number>>();
-/** The epoch in which a list got its rows. A refusal empties every cached list, so an older epoch means a list the cache had already let go. */
+interface ListEpochs {
+  mixed: number;
+  fallback: number;
+  systems: ReadonlyMap<string, number>;
+}
+
+const refusalEpochs = new WeakMap<QueryClient, Map<VocListFamilyName, ListEpochs>>();
 const answeredIn = new WeakMap<object, number>();
 const refusalListeners = new WeakMap<QueryClient, Map<VocListFamilyName, Set<() => void>>>();
 
-function getVocListRefusalEpoch(client: QueryClient, family: VocListFamilyName): number {
-  return refusalEpochs.get(client)?.get(family) ?? 0;
+function normalizedSystem(system: unknown): string | undefined {
+  return typeof system === 'string' && system !== '' && system !== 'all' ? system.toLowerCase() : undefined;
 }
 
-/** Whether `query`, which may have left the cache, got its rows after the last refusal of its family. */
-export function isVocListAnswerAfterRefusal(client: QueryClient, family: VocListFamilyName | null, query: object): boolean {
-  return family === null || (answeredIn.get(query) ?? 0) === getVocListRefusalEpoch(client, family);
+export function vocListSystem(key: QueryKey): string | undefined {
+  const [, , scope, filters] = key;
+  if (scope === 'pages' || scope === 'more') {
+    return typeof filters === 'object' && filters !== null && 'managedSystemId' in filters
+      ? normalizedSystem(filters.managedSystemId) : undefined;
+  }
+  return normalizedSystem(scope);
+}
+
+function getVocListRefusalEpoch(client: QueryClient, family: VocListFamilyName, system: string | undefined): number {
+  const epochs = refusalEpochs.get(client)?.get(family);
+  if (!epochs) return 0;
+  return system === undefined ? epochs.mixed : epochs.systems.get(system) ?? epochs.fallback;
+}
+
+/** Returns whether the query holds an answer from the current list epoch. */
+export function isVocListAnswerAfterRefusal(
+  client: QueryClient,
+  family: VocListFamilyName | null,
+  query: Pick<Query, 'queryKey'>,
+): boolean {
+  return family === null || (answeredIn.get(query) ?? 0) === getVocListRefusalEpoch(client, family, vocListSystem(query.queryKey));
 }
 
 function subscribeVocListRefusal(
@@ -43,30 +66,45 @@ function subscribeVocListRefusal(
   };
 }
 
-function notifyVocListRefusal(client: QueryClient, family: VocListFamilyName): void {
+export function notifyVocListChange(
+  client: QueryClient,
+  family: VocListFamilyName,
+  systems: ReadonlySet<string>,
+  matches: (system: string | undefined) => boolean,
+): void {
   let byFamily = refusalEpochs.get(client);
   if (!byFamily) {
     byFamily = new Map();
     refusalEpochs.set(client, byFamily);
   }
-  byFamily.set(family, (byFamily.get(family) ?? 0) + 1);
-  const listeners = refusalListeners.get(client)?.get(family);
-  if (listeners) {
-    for (const listener of listeners) listener();
+  const previous = byFamily.get(family);
+  const mixed = (previous?.mixed ?? 0) + 1;
+  const fallback = matches(undefined) ? mixed : previous?.fallback ?? 0;
+  const specific = new Map<string, number>();
+  for (const system of new Set([...(previous?.systems.keys() ?? []), ...systems])) {
+    const epoch = matches(system) ? mixed : previous?.systems.get(system) ?? previous?.fallback ?? 0;
+    if (epoch !== fallback) specific.set(system, epoch);
   }
+  byFamily.set(family, { mixed, fallback, systems: specific });
+  for (const listener of refusalListeners.get(client)?.get(family) ?? []) listener();
 }
 
-/**
- * Notifies mounted list hooks in the same operator family when a 403 clears cached answers,
- * so retained pages, placeholder data and later-page requests reset immediately.
- */
-export function useVocListRefusalEpoch(client: QueryClient, family: VocListFamilyName | null): number {
+export function notifyVocListRefusal(client: QueryClient, family: VocListFamilyName): void {
+  notifyVocListChange(client, family, new Set(), () => true);
+}
+
+/** Returns the current epoch for a list context. */
+export function useVocListRefusalEpoch(
+  client: QueryClient,
+  family: VocListFamilyName | null,
+  managedSystemId: string | undefined,
+): number {
   return useSyncExternalStore(
     useCallback(
       (onStoreChange) => (family ? subscribeVocListRefusal(client, family, onStoreChange) : () => undefined),
       [client, family],
     ),
-    () => (family ? getVocListRefusalEpoch(client, family) : 0),
+    () => (family ? getVocListRefusalEpoch(client, family, normalizedSystem(managedSystemId)) : 0),
     () => 0,
   );
 }
@@ -131,7 +169,7 @@ export async function readVocList<T>(
     const query = issuing();
     if (!signal.aborted && query) {
       markVocListAnswer(client, query);
-      if (family !== null) answeredIn.set(query, getVocListRefusalEpoch(client, family));
+      if (family !== null) answeredIn.set(query, getVocListRefusalEpoch(client, family, vocListSystem(queryKey)));
     }
     return answer;
   } catch (error) {

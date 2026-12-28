@@ -1,4 +1,6 @@
 import type { listTasks } from '../../../../lib/api/tasks';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
+import { linkedTask } from '../../../../test/fixtures/finding-detail';
 import { ApiError } from '../../../../lib/api/types';
 import type { ListTasksResponse, TaskDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
@@ -41,8 +43,11 @@ const boardScope = { managedSystem: undefined, q: undefined, publicUpdate: undef
 const filters = {};
 const detailRead = vi.fn(async () => backlogTask);
 
-async function setupBoard({ holdReview = false } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function setupBoard({
+  holdReview = false,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  initialTasks = [backlogTask] as TaskDto[],
+} = {}) {
   let finishReview!: (page: ListTasksResponse) => void;
   let reviewSignal: AbortSignal | undefined;
   listTasksMock.mockImplementation(async ({ status, limit, cursor, signal } = {}) => {
@@ -51,8 +56,8 @@ async function setupBoard({ holdReview = false } = {}) {
       return new Promise((resolve) => (finishReview = resolve));
     }
     return {
-      items: status === 'backlog' && !cursor ? [backlogTask] : [],
-      page: { total: 1, cursor: 'next', has_more: limit === 50 && status === 'backlog' && !cursor },
+      items: status === 'backlog' && !cursor ? initialTasks : [],
+      page: { total: initialTasks.length, cursor: 'next', has_more: limit === 50 && status === 'backlog' && !cursor },
     };
   });
   const hook = renderHook(() => {
@@ -75,7 +80,7 @@ async function setupBoard({ holdReview = false } = {}) {
   });
   await waitFor(() => {
     expect(listTasksMock).toHaveBeenCalledTimes(10);
-    expect(hook.result.current.board.loaded).toContainEqual(backlogTask);
+    expect(hook.result.current.board.loaded).toContainEqual(initialTasks[0]);
   });
   await act(async () => { await hook.result.current.board.columns[0].query.fetchNextPage(); });
   listTasksMock.mockClear();
@@ -155,6 +160,78 @@ describe('useTaskStatusTransition board reconciliation', () => {
     await act(async () => { finishSecond(other); await second; });
     expect(reads).toHaveLength(7);
     expect(reads).toEqual(expect.arrayContaining([...moveReads, [50, 'doing', undefined, undefined]]));
+  });
+
+  it.each(['success', 'error'] as const)('keeps concurrent projections consistent with loaded values (%s)', async (outcome) => {
+    const client = createFeatureQueryClient();
+    const { source: _source, ...base } = linkedTask;
+    const moved = { ...base, status: 'backlog' } as const;
+    const other = { ...moved, id: task.id, primary_managed_system_id: task.id };
+    const { result } = await setupBoard({ client, initialTasks: [moved, other] });
+    const point = ['permission-check', 'finding.manage', moved.primary_managed_system_id];
+    client.setQueryData(point, { state: 'approved', decision: { allow: true } });
+    let finish!: () => void;
+    let finishOther!: (task: TaskDto) => void;
+    updateTaskStatusMock
+      .mockImplementationOnce(() => new Promise((resolve, reject) => {
+        finish = () => {
+          if (outcome === 'success') resolve({ ...moved, status: 'todo' });
+          else reject(writeError);
+        };
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishOther = resolve; }));
+    act(() => { result.current.mutation.mutate({ task: moved, status: 'todo' }); });
+    await waitFor(() => expect(result.current.board.loaded).toContainEqual({ ...moved, status: 'todo' }));
+    act(() => { result.current.mutation.mutate({ task: other, status: 'todo' }); });
+    await waitFor(() => expect(result.current.board.loaded).toContainEqual({ ...other, status: 'todo' }));
+
+    listTasksMock.mockImplementation(async ({ status } = {}) => ({
+      items: status === 'backlog' ? [other] : [],
+      page: { total: status === 'backlog' ? 1 : 0, has_more: false },
+    }));
+    act(() => { client.setQueryData(point, { state: 'request_access', decision: { allow: false } }); });
+    const projected = { ...other, status: 'todo' } as const;
+    await waitFor(() => expect(result.current.board.loaded).toEqual([projected]));
+    const expected = { pages: [{ items: [projected], page: { total: 1, has_more: false } }], pageParams: [undefined] };
+    const destination = taskBoardColumnKey(boardScope, filters, 'todo');
+    const source = taskBoardColumnKey(boardScope, filters, 'backlog');
+    expect(client.getQueryData(destination)).toEqual(expected);
+    expect(client.getQueryData(source)).toMatchObject({ pages: [{ items: [], page: { total: 0 } }] });
+    await act(async () => finish());
+    await waitFor(() => expect(client.isMutating({ mutationKey: ['task-status-transition'] })).toBe(1));
+    expect(result.current.board.loaded).toEqual([projected]);
+    expect(client.getQueryData(destination)).toEqual(expected);
+    expect(client.getQueryData(source)).toMatchObject({ pages: [{ items: [], page: { total: 0 } }] });
+    listTasksMock.mockImplementation(async ({ status } = {}) => ({
+      items: status === 'todo' ? [projected] : [],
+      page: { total: status === 'todo' ? 1 : 0, has_more: false },
+    }));
+    await act(async () => finishOther(projected));
+    await waitFor(() => expect(result.current.mutation.isSuccess).toBe(true));
+    expect(client.getQueryData(destination)).toEqual(expected);
+  });
+
+  it('retires a projection across observer lifetimes', async () => {
+    const client = createFeatureQueryClient();
+    const { source: _source, ...base } = linkedTask;
+    const moved = { ...base, status: 'backlog' } as const;
+    const { result, unmount } = await setupBoard({ client, initialTasks: [moved] });
+    const point = ['permission-check', 'finding.manage', moved.primary_managed_system_id];
+    client.setQueryData(point, { state: 'approved', decision: { allow: true } });
+    let finish!: (error: Error) => void;
+    updateTaskStatusMock.mockImplementationOnce(() => new Promise((_resolve, reject) => { finish = reject; }));
+    let write!: Promise<unknown>;
+    act(() => {
+      write = result.current.mutation.mutateAsync({ task: moved, status: 'todo' }).catch(() => undefined);
+    });
+    await waitFor(() => expect(result.current.board.loaded).toContainEqual({ ...moved, status: 'todo' }));
+    unmount();
+    client.setQueryData(point, { state: 'request_access', decision: { allow: false } });
+    const source = taskBoardColumnKey(boardScope, filters, 'backlog');
+    const page = { pages: [{ items: [], page: { total: 0, has_more: false } }], pageParams: [undefined] };
+    client.setQueryData(source, page);
+    await act(async () => { finish(writeError); await write; });
+    expect(client.getQueryData(source)).toEqual(page);
   });
 
   it('allows an unrelated first page to finish during a move', async () => {

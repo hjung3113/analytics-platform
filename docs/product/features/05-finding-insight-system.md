@@ -1,5 +1,7 @@
 # Finding / Insight System
 
+Loaded values follow the current permission.
+
 ## Purpose
 
 Finding is the bridge between evidence and execution.

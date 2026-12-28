@@ -119,6 +119,7 @@ interface EntryListState {
 interface Snapshot {
   /** The control that holds focus. */
   control: HTMLElement | undefined;
+  focusedEntry?: { element: Element; neighbors: Element[] };
   /** Visible entries (top to bottom) or the last entry when the whole list is above the view. */
   anchors: ScrollAnchor[];
 }
@@ -216,17 +217,30 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     const control = [this.loadMore.current, this.retryNextPage.current].find(
       (button) => button !== null && button.ownerDocument.activeElement === button,
     );
+    const list = this.list.current;
+    const active = list?.ownerDocument.activeElement;
+    const entries = active && list?.contains(active) ? Array.from(list.children) : [];
+    const focusedIndex = active ? entries.findIndex((entry) => entry.contains(active)) : -1;
+    const element = entries[focusedIndex];
+    const focusedEntry = element && {
+      element,
+      neighbors: entries
+        .map((entry, index) => ({ entry, distance: Math.abs(index - focusedIndex) }))
+        .filter(({ distance }) => distance > 0)
+        .sort((a, b) => a.distance - b.distance)
+        .map(({ entry }) => entry),
+    };
+    const focus = { control: control ?? undefined, ...(focusedEntry && { focusedEntry }) };
     if (!this.runsOldToNew) {
-      return { control: control ?? undefined, anchors: [] };
+      return { ...focus, anchors: [] };
     }
     const press = this.pendingPress;
     const position = press?.position;
     if (press && !press.moved && position) {
       press.moved = topInScrollView(position.element, position.scroller) !== position.top;
     }
-    const list = this.list.current;
     return {
-      control: control ?? undefined,
+      ...focus,
       anchors: this.anchorsFor(previousProps, previousState, list ? scrollerOf(list) : null),
     };
   }
@@ -234,7 +248,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   override componentDidUpdate(
     previousProps: EntryListProps<E>,
     previousState: EntryListState,
-    { control, anchors }: Snapshot,
+    { control, focusedEntry, anchors }: Snapshot,
   ): void {
     const { runsOldToNew } = this;
     const list = this.list.current;
@@ -279,6 +293,13 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
       }
     }
 
+    if (focusedEntry && !focusedEntry.element.isConnected) {
+      const doc = focusedEntry.element.ownerDocument;
+      if (doc.activeElement !== doc.body) return;
+      const target = focusedEntry.neighbors.find((entry) => entry.isConnected) ?? this.root.current;
+      if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+      return;
+    }
     if (control === undefined) return;
 
     // Ignore newly arrived entries above the first earlier visible entry still present; an older entry added between

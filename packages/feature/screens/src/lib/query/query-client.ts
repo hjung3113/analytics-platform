@@ -3,6 +3,7 @@ import { QueryClient, type Query } from '@tanstack/react-query';
 import { registerSurveyQueryDefaults } from '../../features/surveys/policy/resultsReadDenial';
 import { registerNotificationAdminRecheck } from '../api/notifications';
 import { ApiError, isRateLimited } from '../api/types';
+import { watchPermissionAnswers } from './permission-answers';
 import { queryRetryDelay, shouldRetryRateLimit } from './retry-policy';
 
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
@@ -28,8 +29,17 @@ export function shouldRefetchOnFocus(query: { state: Pick<Query['state'], 'isInv
   return query.state.isInvalidated || Date.now() - query.state.dataUpdatedAt >= FOCUS_REFETCH_AFTER_MS;
 }
 
+class FeatureQueryClient extends QueryClient {
+  private readonly clearPermissionAnswers = watchPermissionAnswers(this);
+
+  override clear(): void {
+    this.clearPermissionAnswers();
+    super.clear();
+  }
+}
+
 export function createFeatureQueryClient(): QueryClient {
-  const queryClient = new QueryClient({
+  const queryClient = new FeatureQueryClient({
     defaultOptions: { queries: { retry: shouldRetryQuery, retryDelay: queryRetryDelay } },
   });
   // Sticky Survey results-read denial markers must never be garbage-collected

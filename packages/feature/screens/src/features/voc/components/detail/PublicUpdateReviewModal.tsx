@@ -45,10 +45,12 @@ export function PublicUpdateReviewModal({
   voc,
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   voc: VocDetailEnvelope;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const candidates = usePublicUpdateReviewCandidates(voc.id, open);
   const resolve = useResolvePublicUpdateReviewCandidate(voc.id);
@@ -149,7 +151,7 @@ export function PublicUpdateReviewModal({
           }
         }}
       >
-      <DialogContent data-testid="public-update-review-modal">
+      <DialogContent data-testid="public-update-review-modal" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>담당자 답변 리뷰</DialogTitle>
           <DialogDescription>

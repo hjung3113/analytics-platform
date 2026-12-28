@@ -33,7 +33,7 @@ type Action =
   | { type: 'answer'; input: TriageInput; output: TriageOutput | null | undefined }
   | { type: 'end'; input: TriageInput; output?: TriageOutput | null | undefined }
   | { type: 'conflict'; vocId: string; currentUpdatedAt: unknown }
-  | { type: 'drop'; vocId?: string };
+  | { type: 'drop'; vocId?: string; matchesSystem?: (system: string) => boolean };
 
 function omit<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
   const { [key]: _removed, ...rest } = record;
@@ -113,6 +113,8 @@ function reducer(state: State, action: Action): State {
     const ids = action.vocId === undefined ? Object.keys({ ...state.saved, ...state.running }) : [action.vocId];
     return ids.reduce((next, id) => {
       const entries = next.running[id];
+      const system = next.saved[id]?.primary_managed_system_id ?? entries?.[0]?.base.primary_managed_system_id;
+      if (action.matchesSystem && system !== undefined && !action.matchesSystem(system)) return next;
       if (entries === undefined && !(id in next.saved)) return next;
       return {
         saved: omit(next.saved, id),
@@ -189,6 +191,7 @@ export interface TriageOwnWrites extends State {
   conflict: (vocId: string, currentUpdatedAt: unknown) => void;
   dropVoc: (vocId: string) => void;
   dropAll: () => void;
+  dropSystems: (matchesSystem: (system: string) => boolean) => void;
   isExcluded: (vocId: string) => boolean;
 }
 
@@ -210,6 +213,7 @@ export function useTriageOwnWrites(): TriageOwnWrites {
       conflict: (vocId: string, currentUpdatedAt: unknown) => update({ type: 'conflict', vocId, currentUpdatedAt }),
       dropVoc: (vocId: string) => update({ type: 'drop', vocId }),
       dropAll: () => update({ type: 'drop' }),
+      dropSystems: (matchesSystem: (system: string) => boolean) => update({ type: 'drop', matchesSystem }),
       isExcluded: (vocId: string) => stateRef.current.running[vocId]?.some((entry) => entry.excludes) ?? false,
     }),
     [update],

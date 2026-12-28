@@ -2,6 +2,7 @@
 
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
+import { alignVocConversationEntries } from '../../../../lib/cross-system/clearVocConversations';
 import { TabsList, TabsTrigger } from '../../../../ui/index';
 import { PanelSectionTitle, Tabs, TabsContent } from '@ap/ui';
 import * as React from 'react';
@@ -18,6 +19,7 @@ export interface ConversationTabSignal {
 export interface ConversationTimelineProps {
   voc: VocDetailEnvelope;
   canTriage: boolean;
+  triageDenied?: boolean;
   actorNamesById?: ReadonlyMap<string, string> | undefined;
   actorsById?: ReadonlyMap<string, TimelineActor> | undefined;
   actorDirectoryState?: ActorDirectoryState | undefined;
@@ -31,6 +33,7 @@ export interface ConversationTimelineProps {
 export function ConversationTimeline({
   voc,
   canTriage,
+  triageDenied = false,
   actorNamesById,
   actorsById,
   actorDirectoryState,
@@ -62,8 +65,9 @@ export function ConversationTimeline({
     previousCanTriageRef.current = canTriage;
   }, [canTriage]);
 
-  const publicEntries = voc.conversation_timeline.filter(
-    (e) => e.kind === 'public_update' || e.kind === 'reporter_reply',
+  const publicEntries = alignVocConversationEntries(
+    voc.conversation_timeline.filter((e) => e.kind === 'public_update' || e.kind === 'reporter_reply'),
+    { canTriage: !triageDenied, vocReporterId: voc.reporter_id, meActorId: meActor?.id ?? null },
   );
   const internalEntries = voc.conversation_timeline.filter((e) => e.kind === 'internal_comment');
 
@@ -115,6 +119,8 @@ export function ConversationTimeline({
             vocId={voc.id}
             inline={publicEntries}
             hasMore={voc.conversation_page.has_more}
+            triageDenied={triageDenied}
+            vocReporterId={voc.reporter_id}
             actorNamesById={actorNamesById}
             actorsById={actorsById}
             actorDirectoryState={actorDirectoryState}

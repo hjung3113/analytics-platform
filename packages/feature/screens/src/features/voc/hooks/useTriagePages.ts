@@ -9,14 +9,14 @@ export function useTriagePages(params: UseVocListParams) {
   const first = useVocList(params);
   const { managedSystemId, tab, filters } = params;
   const client = useQueryClient();
-  const refusalEpoch = useVocListRefusalEpoch(client, 'triage');
+  const refusalEpoch = useVocListRefusalEpoch(client, 'triage', managedSystemId);
   const scope = hashKey([managedSystemId, tab, filters]);
   const instance = useId();
   const [paging, setPaging] = useState<{ scope: string; requested: boolean; chain: number; refusalEpoch: number }>({
     scope, requested: false, chain: 0, refusalEpoch,
   });
   const cursor = first.data?.page?.cursor;
-  // A context return or family refusal starts a new chain with paging returned to not requested.
+  // Each cursor chain belongs to one context and list epoch.
   if (paging.scope !== scope || paging.refusalEpoch !== refusalEpoch) {
     setPaging({ scope, requested: false, chain: paging.chain + 1, refusalEpoch });
   }

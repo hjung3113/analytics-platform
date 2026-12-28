@@ -78,6 +78,7 @@ export function VocDetailBody({
     ownerTeamName,
     analyticsAreasById,
     canTriage,
+    triageDenied,
     noFollowUpScope,
     linkedTask,
     requestTaskIsPending,
@@ -114,6 +115,26 @@ export function VocDetailBody({
     tab: 'public',
     seq: 0,
   });
+
+  const conversationRef = React.useRef<HTMLDivElement>(null);
+  const reviewTrigger = React.useRef<HTMLButtonElement>(null);
+  const reviewButtonRef = React.useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    reviewTrigger.current = button;
+    return () => {
+      reviewTrigger.current = null;
+      if (button.ownerDocument.activeElement === button) {
+        conversationRef.current?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  const restoreReviewFocus = (event: Event) => {
+    const target = conversationRef.current;
+    if (!target || target.ownerDocument.activeElement !== target.ownerDocument.body) return;
+    if (reviewTrigger.current?.isConnected) return;
+    event.preventDefault();
+    target.focus({ preventScroll: true });
+  };
 
   const detailSections = isReporterArm
     ? VOC_DETAIL_SECTIONS.filter((section) => section.id !== 'triage')
@@ -216,10 +237,11 @@ export function VocDetailBody({
   );
   const activity = (
     <>
-      <div data-anchor="conversation">
+      <div ref={conversationRef} tabIndex={-1} data-anchor="conversation">
         <ConversationTimeline
           voc={voc}
           canTriage={canTriage}
+          triageDenied={triageDenied}
           actorNamesById={actorNamesById}
           actorsById={actorsById}
           actorDirectoryState={actorDirectoryState}
@@ -245,6 +267,7 @@ export function VocDetailBody({
             <Button
               variant="outline"
               size="sm"
+              ref={reviewButtonRef}
               onClick={() => setReviewOpen(true)}
               data-testid="public-update-review-button"
             >
@@ -300,7 +323,12 @@ export function VocDetailBody({
         open={createFindingOpen}
         onClose={() => setCreateFindingOpen(false)}
       />
-      <PublicUpdateReviewModal voc={voc} open={reviewOpen} onOpenChange={setReviewOpen} />
+      <PublicUpdateReviewModal
+        voc={voc}
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        onCloseAutoFocus={restoreReviewFocus}
+      />
     </>
   );
 

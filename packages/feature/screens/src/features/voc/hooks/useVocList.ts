@@ -105,7 +105,7 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
   const contextKey = view === 'triage' ? hashKey(queryKey.slice(0, -1)) : '';
   const client = useQueryClient();
   const family = view === 'triage' || view === 'inbox' ? view : null;
-  useVocListRefusalEpoch(client, family);
+  useVocListRefusalEpoch(client, family, managedSystemId);
   useVocListRemovalRevision(client, view);
   // The query and not its data, so that a refusal that drops the answer drops it here too.
   const retainedPage = useRef<{ contextKey: string; query: Query<VocListPage> } | null>(null);

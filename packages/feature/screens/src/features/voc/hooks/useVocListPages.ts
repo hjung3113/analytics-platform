@@ -63,7 +63,7 @@ export function useVocListPages(params: UseVocListPagesParams) {
   const { view, managedSystemId, tab, q, filters, sort } = params;
   const client = useQueryClient();
   const family = view === 'inbox' ? 'inbox' : null;
-  useVocListRefusalEpoch(client, family);
+  useVocListRefusalEpoch(client, family, managedSystemId);
   useVocListRemovalRevision(client, view);
   // q sits in a plain-object segment so placeholderDataForSearchOnly can drop it.
   const queryKey = [...vocListPagesKey(view), { managedSystemId, tab, q, filters, sort }] as const;

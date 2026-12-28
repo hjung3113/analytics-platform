@@ -602,6 +602,63 @@ describe('the queue is read again', () => {
     },
   );
 
+  it('keeps pages in the selected context', async () => {
+    queue = (search) => search.has('cursor')
+      ? Response.json({ items: [LATER_ROW], page: { has_more: false } })
+      : Response.json({ items: [ROW], page: { has_more: true, cursor: 'next' } });
+    await openQueue({ managedSystem: SYSTEM });
+    fireEvent.click(screen.getByRole('button', { name: /더 / }));
+    const laterRow = await screen.findByRole('button', { name: `${LATER_ROW.display_id} ${LATER_ROW.title}` });
+    laterRow.focus();
+    const later = client.getQueryCache().findAll({ queryKey: ['vocs', 'triage', 'more'] })
+      .find((query) => query.state.data !== undefined);
+    const first = client.getQueryCache().findAll({ queryKey: ['vocs', 'triage', SYSTEM] })
+      .find((query) => query.state.data !== undefined);
+    if (!first) throw new Error('Missing first page');
+    const cached = ['vocs', 'triage', OTHER_SYSTEM, ...first.queryKey.slice(3)];
+    client.setQueryData(cached, { items: [{ ...ROW, primary_managed_system_id: OTHER_SYSTEM }], page: { has_more: false } });
+    client.setQueryData(SCOPE_KEY, { scope: { kind: 'scoped', managed_system_ids: [SYSTEM, OTHER_SYSTEM] } });
+    await act(async () => {
+      client.setQueryData(SCOPE_KEY, { scope: { kind: 'scoped', managed_system_ids: [SYSTEM] } });
+    });
+    expect(client.getQueryData(cached)).toBeUndefined();
+    expect(laterRow).toHaveFocus();
+    expect(later?.state.data).toMatchObject({ pages: [{ items: [LATER_ROW] }] });
+  });
+
+  it('refreshes the cursor chain with the first page', async () => {
+    queue = (search) => search.has('cursor')
+      ? Response.json({ items: [LATER_ROW], page: { has_more: false } })
+      : Response.json({ items: [ROW], page: { has_more: true, cursor: 'next' } });
+    await openQueue();
+    fireEvent.click(screen.getByRole('button', { name: /더 / }));
+    await screen.findByText(LATER_ROW.title);
+    const later = client.getQueryCache().findAll({ queryKey: ['vocs', 'triage', 'more'] })
+      .find((query) => query.state.data !== undefined);
+    expect(later).toBeDefined();
+    queue = FIRST_PAGE;
+    client.setQueryData(SCOPE_KEY, { scope: { kind: 'scoped', managed_system_ids: [SYSTEM, OTHER_SYSTEM] } });
+    await act(async () => {
+      client.setQueryData(SCOPE_KEY, { scope: { kind: 'scoped', managed_system_ids: [OTHER_SYSTEM] } });
+    });
+    expect(screen.queryByText(LATER_ROW.title)).not.toBeInTheDocument();
+    expect(later?.state.data).toBeUndefined();
+  });
+
+  it('validates retained pages against their context', async () => {
+    await openQueue();
+    queue = failWith(503);
+    act(() => setSearch({ view: 'triage', tab: 'untriaged', selected: LATER_ROW.id }));
+    await wait(1500);
+    expect(rows()).not.toHaveLength(0);
+    client.removeQueries({ queryKey: ['vocs', 'triage'], type: 'inactive' });
+    client.setQueryData(SCOPE_KEY, { scope: { kind: 'scoped', managed_system_ids: [SYSTEM, OTHER_SYSTEM] } });
+    await act(async () => {
+      client.setQueryData(SCOPE_KEY, { scope: { kind: 'scoped', managed_system_ids: [OTHER_SYSTEM] } });
+    });
+    expect(rows()).toHaveLength(0);
+  });
+
   it('keeps the rows when only the cursor of a later page is not accepted', async () => {
     queue = (search) => search.has('cursor')
       ? failWith(400, 'validation.failed')()
@@ -634,4 +691,37 @@ it('announces a second identical failure, with the retry button and its focus in
   expect(alert).toHaveTextContent(SESSION_FAILED);
   expect(screen.getByRole('button', RETRY)).toBe(retry);
   expect(retry).toHaveFocus();
+});
+
+it('loaded values follow the current permission', async () => {
+  const fetchBefore = vi.mocked(fetch).getMockImplementation();
+  if (!fetchBefore) throw new Error('Missing fetch fixture');
+  let current = true;
+  let replacementCalls = 0;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const { pathname } = new URL(String(input), 'http://localhost');
+    if (!current && pathname === '/vocs') {
+      replacementCalls += 1;
+      return Response.json({ items: [], page: { has_more: false } });
+    }
+    return fetchBefore(input, init);
+  });
+  answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [SYSTEM, OTHER_SYSTEM] } });
+  mount();
+  await workbench();
+  const oldList = await waitFor(() => {
+    const list = client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] })
+      .find((query) => query.state.data !== undefined);
+    if (!list) throw new Error('Missing list answer');
+    expect(list.state.data).toMatchObject({ items: [ROW] });
+    return list;
+  });
+  const priorCheck = client.getQueryData(checkKey(null));
+  current = false;
+  answers.scope = ok({ scope: { kind: 'scoped', managed_system_ids: [OTHER_SYSTEM] } });
+  await reread(SCOPE_KEY);
+  await waitFor(() => expect(oldList.state.data).toMatchObject({ items: [] }));
+  expect(client.getQueryData(checkKey(null))).toBe(priorCheck);
+  expect(replacementCalls).toBe(1);
+  expect(queryWorkbench()).toBeInTheDocument();
 });
