@@ -256,6 +256,18 @@ export const CHART_MESSAGES = {
     ko: 'Ctrl/⌘ + 휠: 확대 · 끌기: 이동 · 구간 선택을 켠 뒤 끌기 / Shift+←→ · 방향키: 탐색 · Enter: 선택 · Escape: 해제',
     en: 'Ctrl/⌘ + wheel: Zoom · Drag: Pan · Turn on range selection, then drag / Shift+arrows · Arrows: Navigate · Enter: Select · Escape: Clear',
   },
+  timelineHelp: {
+    ko: '끌기: 구간 선택\nShift+끌기, Shift+휠: 좌우 이동\nCtrl+휠: 시간 확대\nCtrl+Shift+휠: 행 높이\n방향키: 막대 이동 · Enter: 막대 선택 · Shift+←→: 구간 끝 이동 · Alt+↑↓: 행 높이 · + −: 확대, 축소 · Escape: 막대 선택 해제',
+    en: 'Drag: select a range\nShift+drag, Shift+wheel: move sideways\nCtrl+wheel: zoom in time\nCtrl+Shift+wheel: row height\nArrows: move between bars · Enter: select a bar · Shift+←→: move the range end · Alt+↑↓: row height · + −: zoom · Escape: clear the selected bar',
+  },
+  timelineAllRows: { ko: '모든 행 보기', en: 'Show all rows' },
+  timelineClearRange: { ko: '구간 지우기', en: 'Clear range' },
+  /** A time whose data could not be read; the menu offers to read it again. */
+  timelineFailed: { ko: '읽지 못함', en: 'Could not be read' },
+  timelineEveryRow: { ko: '모든 행', en: 'All rows' },
+  timelineBars: { ko: '막대 목록', en: 'Bar list' },
+  timelineRow: { ko: '행', en: 'Row' },
+  timelineCategory: { ko: '구분', en: 'Category' },
   laneHowToInteract: { ko: '조작 방법', en: 'How to interact' },
   laneZoomIn: { ko: '확대', en: 'Zoom in' },
   laneZoomOut: { ko: '축소', en: 'Zoom out' },
