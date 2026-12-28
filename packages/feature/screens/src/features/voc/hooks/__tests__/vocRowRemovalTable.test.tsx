@@ -1,5 +1,5 @@
 // One VOC, or two, leave the lists: every state a list can be in, for every list kind, with real hooks and only the transport controlled.
-import { type QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider, notifyManager, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,7 +20,12 @@ const id = (n: number) => `10000000-0000-4000-8000-00000000010${n}`;
 const [A, B, C, D] = [id(1), id(2), id(3), id(4)] as const;
 
 type Answer = { status: number; ids?: string[]; next?: string };
-type Read = { cursor: string | null; signal: AbortSignal | null | undefined; answer: (value: Answer) => Promise<void> };
+type Read = {
+  cursor: string | null;
+  signal: AbortSignal | null | undefined;
+  /** `then`: what the answer leads to, the read's end unless it says the list asks again. */
+  answer: (value: Answer, then?: 'asks again') => Promise<void>;
+};
 
 let client: QueryClient;
 let reads: Read[];
@@ -35,6 +40,15 @@ const respond = ({ status, ids = [], next }: Answer) =>
     { status, headers: { 'content-type': 'application/json' } },
   );
 
+/** Inside `act`: until no list read runs, or read number `next` was asked, and what the cache announced up to then is delivered to the hooks. */
+const settle = async (next?: number) => {
+  await vi.waitFor(() => {
+    if (next === undefined) expect(client.isFetching({ queryKey: ['vocs'] })).toBe(0);
+    else expect(reads).toHaveLength(next);
+  }, { interval: 1 });
+  await new Promise<void>((done) => notifyManager.schedule(done));
+};
+
 beforeEach(() => {
   client = createFeatureQueryClient();
   client.setDefaultOptions({ queries: { retryDelay: 1 } });
@@ -47,7 +61,7 @@ beforeEach(() => {
       reads.push({
         cursor: url.searchParams.get('cursor'),
         signal: init?.signal,
-        answer: (value) => act(async () => { resolve(respond(value)); await new Promise((r) => setTimeout(r, 10)); }),
+        answer: (value, then) => act(async () => { const asked = reads.length; resolve(respond(value)); await settle(then && asked + 1); }),
       });
     });
   }));
@@ -105,12 +119,12 @@ describe.each(['inbox', 'my', 'triage'] as const)('a VOC leaves the %s list', (k
     expect(list.ids()).toEqual([C]);
     expect(reads).toHaveLength(2);
     expect(stale(kind)).toBe(true);
-    // The next ordinary read fails: the rows stay out.
+    // The next ordinary read fails, and so does its one retry: the rows stay out and the other stays drawn.
     await reread(kind);
-    await (await read(2)).answer({ status: 503 });
-    if (kind !== 'triage' || reads.length > 3) await (await read(3)).answer({ status: 503 });
-    expect(list.ids() ?? []).not.toContain(A);
-    expect(list.ids() ?? []).not.toContain(B);
+    await (await read(2)).answer({ status: 503 }, 'asks again');
+    await (await read(3)).answer({ status: 503 });
+    expect(reads).toHaveLength(4);
+    expect(list.ids()).toEqual([C]);
   });
 
   it('while a first read runs: it arrives without the row', async () => {
@@ -141,7 +155,7 @@ describe.each(['inbox', 'my', 'triage'] as const)('a VOC leaves the %s list', (k
     await reread(kind);
     await read(1);
     await remove(A);
-    await act(async () => { list.unmount(); await new Promise((r) => setTimeout(r, 10)); });
+    await act(async () => { list.unmount(); await settle(); });
     const again = mountList(kind);
     expect(again.ids() ?? []).not.toContain(A);
     await (await read(2)).answer({ status: 200, ids: [B, C] });
@@ -220,6 +234,7 @@ describe('the menu counts after a VOC is refused', () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(client.getQueryData(PUBLIC_VOC_PAGES_KEY)).toMatchObject({ pages: [{ items: [] }] });
+    expect(client.getQueryState([...NAV_COUNTS_QUERY_KEY, MS])?.isInvalidated).toBe(false);
     expect(badge.asked()).toBe(1);
     expect(badge.shown()).toBe(2);
   });
