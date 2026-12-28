@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { isFocusUnclaimed } from '@ap/ui';
 import { keepFocusAfterPanelAdd } from '../focusTab';
 import type { DockNode } from '../schema';
 import { group, installResizeObserver, mountDock, resetMounts, row } from './harness';
@@ -62,6 +63,29 @@ it('takes and gives nothing when the panel itself closes', async () => {
   // Whoever closed the panel decides where the focus goes: neither the closed panel nor the one that stays claims it.
   expect(document.activeElement === document.body).toBe(true);
   expect(calls.activate).toEqual([]);
+});
+
+it('leaves focus unclaimed when a panel holding lost focus is removed from the layout', async () => {
+  const outside = render(<button type="button">outside</button>);
+  const { controls, calls } = await start();
+  act(() => { refuse(); });
+  await settle();
+  expect(document.activeElement === panel('a')).toBe(true);
+  expect(isFocusUnclaimed()).toBe(true);
+
+  controls.setLayout(group(['b']));
+  await settle();
+  await act(async () => { await new Promise(resolve => { requestAnimationFrame(() => { resolve(undefined); }); }); });
+  expect(panel('a') === null).toBe(true);
+  expect(document.activeElement === document.body).toBe(true);
+  expect(isFocusUnclaimed()).toBe(true);
+  expect(calls.activate).toEqual([]);
+
+  const outsideButton = outside.getByRole('button', { name: 'outside' });
+  act(() => { outsideButton.focus(); });
+  await settle();
+  expect(document.activeElement === outsideButton).toBe(true);
+  expect(isFocusUnclaimed()).toBe(false);
 });
 
 it('leaves the focus the person moved to another panel', async () => {
