@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayoutBase } from '../DockLayout';
-import { RetainedPanel } from '../RetainedPanel';
+import { RetainedPanels } from '../RetainedPanel';
 import type { DockFloating } from '../dockTypes';
 import { column, fitFixture, group, installResizeObserver, row } from './harness';
 
@@ -37,14 +37,24 @@ function mount({ inner, ids = ['a', 'b'], ...options }: Partial<Draw> & { inner?
 type Draw = { tree: typeof wide; narrow: boolean; floating: DockFloating; maximizedPanelId: string | null; renderGroupActions: () => ReactNode; revise: boolean };
 
 let restoreObserver: () => void;
-beforeEach(() => { restoreObserver = installResizeObserver().restore; });
+beforeEach(() => {
+  restoreObserver = installResizeObserver().restore;
+  const rects = Element.prototype.getClientRects;
+  vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+    // jsdom has no layout. An inactive tab still has a box, unlike a group hidden by maximize.
+    if (this.matches('.dv-render-overlay') && this.isConnected && !this.closest('[hidden]')) {
+      return [new DOMRect()] as unknown as DOMRectList;
+    }
+    return rects.call(this);
+  });
+});
 afterEach(() => { cleanup(); restoreObserver(); vi.restoreAllMocks(); });
 
 type Move = { panel: string | undefined; destination: 'surface' | 'slot'; connected: boolean };
 
 /** Models the move contract at the DOM boundary. jsdom inserts synchronously but has no
  * state-preserving insertion, layout, focus preservation, frames or animations to model. */
-function simulateMoveBefore() {
+function simulateMoveBefore(onMove?: (destination: Move['destination']) => void) {
   const moves: Move[] = [];
   const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'moveBefore');
   Object.defineProperty(HTMLElement.prototype, 'moveBefore', {
@@ -62,6 +72,7 @@ function simulateMoveBefore() {
         element.scrollTop = 0;
         element.scrollLeft = 0;
       }
+      onMove?.(this.hasAttribute('data-dock-slot') ? 'slot' : 'surface');
     },
   });
   return { moves, restore: () => {
@@ -72,6 +83,33 @@ function simulateMoveBefore() {
 
 const panel = (id: string) => screen.getByTestId(id).closest<HTMLElement>('[data-dock-panel]')!;
 const parked = () => [...document.querySelectorAll('[data-dock-parking] > .dv-render-overlay')];
+
+it('reads all panel offsets before parking and places all panels before writing', async () => {
+  const ids = ['a', 'b', 'c', 'd'];
+  const trace: string[] = [];
+  const move = simulateMoveBefore(destination => trace.push(destination));
+  try {
+    const view = mount({ ids, tree: row([25, 25, 25, 25], ...ids.map(id => group([id]))) });
+    for (const id of ids) {
+      const body = await screen.findByTestId(id);
+      let top = 52;
+      Object.defineProperty(body, 'scrollTop', {
+        get() { trace.push('read'); return top; },
+        set(value: number) { if (value !== 0) trace.push('write'); top = value; },
+      });
+    }
+    view.draw({ tree: column([25, 25, 25, 25], ...ids.map(id => group([id]))) });
+    expect(trace.filter(step => step === 'surface')).toHaveLength(4);
+    expect(trace.filter(step => step === 'slot')).toHaveLength(4);
+    expect(trace.filter(step => step === 'write')).toHaveLength(4);
+    expect(trace.slice(0, trace.indexOf('surface'))).toEqual(ids.map(() => 'read'));
+    expect(trace.slice(trace.indexOf('surface'), trace.lastIndexOf('surface') + 1)).toEqual(ids.map(() => 'surface'));
+    expect(trace.slice(trace.indexOf('slot'), trace.lastIndexOf('slot') + 1)).toEqual(ids.map(() => 'slot'));
+    expect(trace.lastIndexOf('slot')).toBeLessThan(trace.indexOf('write'));
+  } finally {
+    move.restore();
+  }
+});
 
 it.each([
   { name: 'swap', from: { tree: wide }, to: { tree: swapped } },
@@ -111,9 +149,8 @@ it('parks an owner with no slot and attaches its same content when the slot regi
     return <>
       <div data-dock-parking ref={parking} />
       {hasSlot && <div data-dock-slot ref={slot} />}
-      <RetainedPanel structure={String(hasSlot)} visible parking={parking} slot={() => slot.current ?? undefined}>
-        <div data-testid="parked" />
-      </RetainedPanel>
+      <RetainedPanels structure={String(hasSlot)} parking={parking} slot={() => slot.current ?? undefined}
+        panels={new Map([['parked', { slot: 'test', body: <div data-testid="parked" /> }]])} />
     </>;
   }
   const view = render(<Draw hasSlot={false} />);
@@ -203,29 +240,6 @@ it('restores scroll before the body layout effect, including when the body choos
     expect(body.scrollTop).toBe(12);
     view.draw({ tree: wide });
     expect(body.scrollTop).toBe(12);
-  } finally {
-    move.restore();
-  }
-});
-
-it('keeps a scroll write made by the body between parking and attaching', async () => {
-  const move = simulateMoveBefore();
-  function WriteScroll() {
-    const revise = useContext(BodyRevision);
-    const box = useRef<HTMLDivElement>(null);
-    useLayoutEffect(() => {
-      const element = box.current!;
-      return () => { if (!revise) element.scrollTop = 14; };
-    }, [revise]);
-    return <div ref={box} data-testid="scroll-cleanup" />;
-  }
-  try {
-    const view = mount({ inner: id => id === 'a' && <WriteScroll /> });
-    const box = await screen.findByTestId('scroll-cleanup');
-    box.scrollTop = 52;
-    box.scrollLeft = 31;
-    view.draw({ tree: swapped, revise: true });
-    expect([box.scrollTop, box.scrollLeft]).toEqual([14, 31]);
   } finally {
     move.restore();
   }

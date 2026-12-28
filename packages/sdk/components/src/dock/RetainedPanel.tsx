@@ -1,22 +1,27 @@
-import { Component, useInsertionEffect, useLayoutEffect, type ReactNode, type RefObject } from 'react';
+import { Component, useContext, useInsertionEffect, useLayoutEffect, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { programmaticFocus } from './programmaticFocus';
 
-type Position = { top: number; left: number };
-type Offset = { element: Element; saved: Position; parked?: Position };
+type Offset = { element: Element; top: number; left: number };
+type Container = { node: HTMLElement; offsets?: Offset[] };
+type Props = {
+  structure: string;
+  parking: RefObject<HTMLDivElement | null>;
+  slot: (key: string) => HTMLElement | undefined;
+  panels: ReadonlyMap<string, { slot: string; body: ReactNode }>;
+};
+type State = { containers: Map<string, Container> };
 
-function position(element: Element): Position {
-  return { top: element.scrollTop, left: element.scrollLeft };
-}
-
-function scrolledElements(node: HTMLElement): Offset[] {
+function readOffsets(node: HTMLElement) {
   const offsets: Offset[] = [];
   for (const element of [node, ...node.querySelectorAll('*')]) {
-    const saved = position(element);
+    const top = element.scrollTop;
+    const left = element.scrollLeft;
     // A nested dock that is itself changing has already parked its own content.
-    if ((saved.top || saved.left) && !element.closest('[data-dock-parking]')) offsets.push({ element, saved });
+    if ((top || left) && !element.closest('[data-dock-parking]')) offsets.push({ element, top, left });
   }
-  return offsets;
+  return offsets.length ? offsets : undefined;
 }
 
 function supportsMoveBefore(target: HTMLElement): target is HTMLElement & { moveBefore(node: Node, before: Node | null): void } {
@@ -28,107 +33,91 @@ function move(node: HTMLElement, target: HTMLElement) {
   else target.append(node);
 }
 
-type Props = {
-  structure: string;
-  visible: boolean;
-  parking: RefObject<HTMLDivElement | null>;
-  slot: () => HTMLElement | undefined;
-  children: ReactNode;
-};
-
-/** A panel owns its portal container. The dock surface keeps it connected while React changes its slot. */
-export class RetainedPanel extends Component<Props> {
-  private readonly node = makeContainer();
-  private offsets: Offset[] = [];
+/** The dock owns its portals while the drawing replaces or moves their slots. */
+export class RetainedPanels extends Component<Props, State> {
+  state: State = { containers: new Map() };
   private focus: HTMLElement | undefined;
 
-  override getSnapshotBeforeUpdate(previous: Props) {
-    const { structure, visible, parking } = this.props;
-    const target = parking.current;
-    const node = this.node;
-    if (previous.structure === structure && previous.visible === visible) return null;
-    if (!target || !node.isConnected || node.parentElement === target) return null;
+  static getDerivedStateFromProps({ panels }: Props, { containers }: State): State | null {
+    if (containers.size === panels.size && [...panels.keys()].every(id => containers.has(id))) return null;
+    return { containers: new Map([...panels.keys()].map(id => {
+      const existing = containers.get(id);
+      if (existing) return [id, existing];
+      const node = document.createElement('div');
+      node.className = 'dv-render-overlay';
+      return [id, { node }];
+    })) };
+  }
 
-    if (previous.visible) this.offsets = scrolledElements(node);
-    if (!supportsMoveBefore(target)) this.rememberFocus();
-    move(node, target);
-    // A body can write scroll in mutation-phase cleanup, between parking and attaching.
-    if (previous.visible && visible) {
-      for (const offset of this.offsets) offset.parked = position(offset.element);
+  override getSnapshotBeforeUpdate(previous: Props) {
+    const parking = this.props.parking.current;
+    if (previous.structure === this.props.structure || !parking) return null;
+    const moving = [...this.state.containers.values()].filter(({ node }) => node.isConnected && node.parentElement !== parking);
+    const active = parking.ownerDocument.activeElement;
+    if (!supportsMoveBefore(parking) && active instanceof HTMLElement && moving.some(({ node }) => node.contains(active))) {
+      this.focus = active;
     }
+    for (const container of moving) {
+      if (container.node.getClientRects().length) container.offsets = readOffsets(container.node);
+    }
+    for (const { node } of moving) move(node, parking);
     return null;
   }
 
-  // Attach's layout effect runs before the portal body's layout effects.
+  // React pairs the snapshot with this lifecycle. The preceding portal sibling handles placement.
   override componentDidUpdate() {}
 
-  private rememberFocus() {
-    const active = this.node.ownerDocument.activeElement;
-    if (active instanceof HTMLElement && this.node.contains(active)) this.focus = active;
-  }
-
-  private attach = () => {
-    const { slot, parking, visible } = this.props;
-    const node = this.node;
-    const target = slot();
-    if (!target) {
-      const park = parking.current;
-      if (park && node.parentElement !== park) move(node, park);
-      node.hidden = true;
-      node.inert = true;
-      this.focus = undefined;
-      return;
-    }
-
-    if (node.parentElement !== target) {
-      if (!supportsMoveBefore(target)) this.rememberFocus();
-      for (const offset of this.offsets) {
-        if (!offset.parked) continue;
-        const now = position(offset.element);
-        if (now.top !== offset.parked.top) offset.saved.top = now.top;
-        if (now.left !== offset.parked.left) offset.saved.left = now.left;
-        offset.parked = undefined;
+  private place = () => {
+    const { parking, panels, slot } = this.props;
+    const { containers } = this.state;
+    for (const [id, container] of containers) {
+      const { node } = container;
+      const panel = panels.get(id);
+      const target = panel && slot(panel.slot);
+      const hidden = !target;
+      if (node.hidden !== hidden) {
+        node.hidden = hidden;
+        node.inert = hidden;
       }
-      node.hidden = false;
-      node.inert = false;
-      move(node, target);
+      const destination = target ?? parking.current;
+      if (destination && node.parentElement !== destination) move(node, destination);
     }
 
-    if (visible) {
-      for (const { element, saved } of this.offsets) {
-        if (!node.contains(element)) continue;
-        const current = position(element);
-        if (current.top === saved.top && current.left === saved.left) continue;
-        if (typeof element.scrollTo === 'function') element.scrollTo({ ...saved, behavior: 'instant' });
+    const ready = [...containers.values()].filter(({ node, offsets }) => offsets && !node.hidden && node.getClientRects().length);
+    for (const container of ready) {
+      for (const { element, top, left } of container.offsets ?? []) {
+        if (!container.node.contains(element)) continue;
+        if (typeof element.scrollTo === 'function') element.scrollTo({ top, left, behavior: 'instant' });
         else {
-          element.scrollTop = saved.top;
-          element.scrollLeft = saved.left;
+          element.scrollTop = top;
+          element.scrollLeft = left;
         }
       }
-      this.offsets = [];
+      container.offsets = undefined;
     }
     const focus = this.focus;
     this.focus = undefined;
-    const doc = node.ownerDocument;
-    if (focus?.isConnected && !focus.closest('[inert], [hidden]') && doc.activeElement === doc.body) {
+    if (focus?.isConnected && !focus.closest('[inert], [hidden]') && focus.ownerDocument.activeElement === focus.ownerDocument.body) {
       programmaticFocus(() => focus.focus({ preventScroll: true }), 'recovery');
     }
   };
 
   override render() {
-    return createPortal(<><Attach node={this.node} place={this.attach} />{this.props.children}</>, this.node);
+    return <><PlacePanels place={this.place} />{[...this.state.containers].map(([id, { node }]) =>
+      createPortal(<PortalBody node={node}>{this.props.panels.get(id)?.body}</PortalBody>, node, id))}</>;
   }
 }
 
-function makeContainer() {
-  const node = document.createElement('div');
-  node.className = 'dv-render-overlay';
-  return node;
-}
-
-function Attach({ node, place }: { node: HTMLElement; place: () => void }) {
-  // The portal is owned until deletion, including through StrictMode layout-effect replay.
-  useInsertionEffect(() => () => { node.remove(); }, [node]);
+function PlacePanels({ place }: { place: () => void }) {
+  // An enclosing panel can reveal held offsets without changing this dock's drawing.
+  useContext(WorkspacePanelVisibleContext);
+  // This sibling runs before the layout effects inside every portal.
   useLayoutEffect(place);
   return null;
+}
+
+function PortalBody({ node, children }: { node: HTMLElement; children: ReactNode }) {
+  // The container survives StrictMode layout-effect replay and goes with the portal on deletion.
+  useInsertionEffect(() => () => { node.remove(); }, [node]);
+  return children;
 }

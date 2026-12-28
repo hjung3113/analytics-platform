@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { cn } from '@ap/ui';
 import { flushSync } from 'react-dom';
 import { useMessages } from '@ap/kernel';
@@ -6,14 +6,13 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { DOCK_MESSAGES } from './messages';
 import { observe, observing } from '../observation';
 import { revealDockGroup } from '../visibleArea';
-import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
 import { DockSeparators } from './DockSeparators';
 import { DockSurface } from './DockSurface';
 import { useOutsidePlaces } from './outsideContent';
 import { PanelHost } from './PanelHost';
-import { RetainedPanel } from './RetainedPanel';
+import { RetainedPanels } from './RetainedPanel';
 import { DOCK_SURFACE_CLASS } from './dockPresentation';
 import { dockTabById, DOCK_MOVE_POSITIONS, movableDockTab, ownedDockElements, type MoveEdit } from './dockMoveGeometry';
 import { topLevelRows } from './displayModel';
@@ -87,7 +86,6 @@ export default function DockEngine(props: DockEngineProps) {
   const shared = useMessages(COMPONENTS_MESSAGES);
   const surface = useRef<HTMLDivElement>(null);
   const parking = useRef<HTMLDivElement>(null);
-  const parentVisible = useContext(WorkspacePanelVisibleContext);
   const size = useRef<{ width: number; height: number } | null>(null);
   const wasMaximized = useRef<string | null>(maximizedPanelId);
   const shownReveal = useRef<DockEngineProps['reveal']>(null);
@@ -295,6 +293,14 @@ export default function DockEngine(props: DockEngineProps) {
     const tab = targetId && dockTabById(root, targetId);
     if (tab) revealDockGroup(tab);
   };
+  const bodies = new Map<string, { slot: string; body: ReactNode }>();
+  if (!outside) for (const panel of panels) {
+    const owner = owners.get(panel.id);
+    if (!owner) continue;
+    bodies.set(panel.id, { slot: owner.key, body: <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)}
+      mergeChartHead={mergeChartHead} geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
+      fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} /> });
+  }
   return <DockSurface root={containerRef} surface={surface}><DockChartHeadProvider>
     <div ref={surface} data-panel-workspace-renderer data-dock-rows={rows ? '' : undefined}
       className={`${DOCK_SURFACE_CLASS} ${rows ? 'h-(--dock-rows-box)' : 'h-full'} w-full`}
@@ -317,16 +323,7 @@ export default function DockEngine(props: DockEngineProps) {
       {!outside && <div ref={parking} data-dock-parking aria-hidden="true" />}
       <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} maximizedPanelId={maximizedPanelId} separators={separators} geometry={geometry} render={renderTree} afterDraw={afterDraw} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
-      {!outside && panels.map(panel => {
-        const owner = owners.get(panel.id);
-        if (owner === undefined) return null;
-        const shown = visible.has(panel.id);
-        return <RetainedPanel key={panel.id} structure={structure} visible={parentVisible && shown} parking={parking} slot={() => slots.current.get(owner.key)}>
-          <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={shown} mergeChartHead={mergeChartHead}
-            geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
-            fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} />
-        </RetainedPanel>;
-      })}
+      {!outside && <RetainedPanels structure={structure} parking={parking} slot={key => slots.current.get(key)} panels={bodies} />}
       <div ref={native.preview} data-dock-native-target hidden />
     </div>
     {movable && native.tabDrag && rows?.dropBelowLabel && <div ref={native.strip} data-dock-drop-below style={rows.bottomInset ? { '--dock-drop-bottom': `${rows.bottomInset}px` } as CSSProperties : undefined}
