@@ -24,6 +24,7 @@ import {
   ReaderVocLoading,
   ReaderVocNotFound,
   type ReaderVocVariant,
+  useReaderDetailFocusFallback,
   useReadingOrder,
 } from '../detail/ReaderVocLayout';
 import { ReporterReplyComposer } from '../detail/ReporterReplyComposer';
@@ -62,37 +63,52 @@ export function ReporterVocDetail({
   const workspaceActors = useWorkspaceActors();
 
   const readAgain = useReadAgain(vocId, detail, me);
+  const watchDetail = useReaderDetailFocusFallback();
   const detailLoading = Boolean(vocId) && (isPending || isLoading);
   const actorLoading = Boolean(vocId) && (me.isPending || me.isLoading);
 
-  if (readAgain.retrying) return <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
-  if (detailLoading || (actorLoading && !detailLost)) return <ReaderVocLoading actions={actions} />;
-  if (detailLost || actorLost) {
-    return detailLost && (error as { code?: string } | null)?.code === 'not_found.record' ? (
+  let branchKey: string;
+  let content: React.ReactElement;
+  if (readAgain.retrying) {
+    branchKey = 'failed';
+    content = <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
+  } else if (detailLoading || (actorLoading && !detailLost)) {
+    branchKey = 'loading';
+    content = <ReaderVocLoading actions={actions} />;
+  } else if (detailLost || actorLost) {
+    const isNotFound = detailLost && (error as { code?: string } | null)?.code === 'not_found.record';
+    branchKey = isNotFound ? 'not-found' : 'failed';
+    content = isNotFound ? (
       <ReaderVocNotFound actions={unavailableActions} />
     ) : (
       <ReaderVocFailed actions={unavailableActions} failure={readAgain} />
     );
+  } else if (data === undefined || !('title' in data)) {
+    // A summary envelope (no title) is a VOC the actor may not read: say nothing more than "not found".
+    branchKey = 'not-found';
+    content = <ReaderVocNotFound actions={unavailableActions} />;
+  } else if (me.data === undefined || data.reporter_id !== me.data.id) {
+    // 내 VOC shows the signed-in user's own VOCs only. An operator may read any VOC (the server allows it), but not here:
+    // a foreign VOC is "not found", with nothing of it drawn.
+    branchKey = 'not-found';
+    content = <ReaderVocNotFound actions={unavailableActions} />;
+  } else {
+    branchKey = `own:${data.id}`;
+    content = (
+      <OwnVoc
+        key={data.id}
+        voc={data}
+        systemName={systemName}
+        me={me.data}
+        session={session.data}
+        workspaceActors={workspaceActors}
+        variant={variant}
+        actions={actions}
+        failure={rereadFailure(detail, me, ...(publicRead ? [publicRead] : []))}
+      />
+    );
   }
-  // A summary envelope (no title) is a VOC the actor may not read: say nothing more than "not found".
-  if (data === undefined || !('title' in data)) return <ReaderVocNotFound actions={unavailableActions} />;
-  // 내 VOC shows the signed-in user's own VOCs only. An operator may read any VOC (the server allows it), but not here:
-  // a foreign VOC is "not found", with nothing of it drawn.
-  if (me.data === undefined || data.reporter_id !== me.data.id) return <ReaderVocNotFound actions={unavailableActions} />;
-
-  return (
-    <OwnVoc
-      key={data.id}
-      voc={data}
-      systemName={systemName}
-      me={me.data}
-      session={session.data}
-      workspaceActors={workspaceActors}
-      variant={variant}
-      actions={actions}
-      failure={rereadFailure(detail, me, ...(publicRead ? [publicRead] : []))}
-    />
-  );
+  return <div key={branchKey} ref={watchDetail}>{content}</div>;
 }
 
 interface OwnVocProps {

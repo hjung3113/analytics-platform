@@ -15,6 +15,7 @@ export {
 } from '../features/voc/components/public/PublicVocListScreen';
 export { PublicVocDetail } from '../features/voc/components/public/PublicVocDetail';
 export { VocReadingPane } from '../features/voc/components/public/VocReadingPane';
+export { useReaderDetailFocusFallback } from '../features/voc/components/detail/ReaderVocLayout';
 export {
   PUBLIC_VOC_QUERY_MAX,
   type PublicVocQuery,

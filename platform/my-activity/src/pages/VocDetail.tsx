@@ -2,7 +2,7 @@ import { useMessages, usePlatform, type PageProps } from '@ap/kernel';
 import { MY_ACTIVITY_MESSAGES } from '../messages';
 import { SearchX } from 'lucide-react';
 import { PlatformPage, ReturnLink, StateMessage } from '@ap/components';
-import { VocReadingPane } from '@ap/feature-screens/global-screens';
+import { VocReadingPane, useReaderDetailFocusFallback } from '@ap/feature-screens/global-screens';
 import { FeatureBridge } from '@ap/feature-bridge';
 import { VOC_ID } from '../feature/voc-query';
 
@@ -13,6 +13,7 @@ import { VOC_ID } from '../feature/voc-query';
 export default function VocDetail({ params }: PageProps) {
   const m = useMessages(MY_ACTIVITY_MESSAGES);
   const { pageParam } = usePlatform();
+  const watchDetail = useReaderDetailFocusFallback();
   const vocId = params.vocId ?? '';
   if (!VOC_ID.test(vocId)) {
     return <PlatformPage>
@@ -22,6 +23,12 @@ export default function VocDetail({ params }: PageProps) {
     </PlatformPage>;
   }
   return <PlatformPage secondaryActions={pageParam('returnTo') !== null ? <ReturnLink /> : undefined}>
-    <FeatureBridge><VocReadingPane vocId={vocId} /></FeatureBridge>
+    <section tabIndex={-1} aria-label={m('myVocVOCDetails')}>
+      <FeatureBridge>
+        <div key={vocId} ref={watchDetail}>
+          <VocReadingPane vocId={vocId} />
+        </div>
+      </FeatureBridge>
+    </section>
   </PlatformPage>;
 }

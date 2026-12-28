@@ -2,7 +2,7 @@
 // header, body and the order of the parts, plus the states before there is a detail.
 
 import { isTipTapDocStructurallyEmpty, type LinkedAttachment } from '@ap/feature-shared';
-import { EmptyState, PanelSectionTitle, PanelTitleBlock, RichContentRenderer, SkeletonBlocks, type TipTapDoc } from '@ap/ui';
+import { EmptyState, PanelSectionTitle, PanelTitleBlock, RichContentRenderer, SkeletonBlocks, type TipTapDoc, useDetachFocusFallback } from '@ap/ui';
 import * as React from 'react';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { apiHref } from '../../../../lib/api/client';
@@ -17,6 +17,36 @@ import { VocStageLine } from './VocStageLine';
 
 /** `embedded` owns one pane inset and uses a flat body; `page` keeps its full-page frame and boxed body. */
 export type ReaderVocVariant = 'page' | 'embedded';
+
+const DETAIL_LAYER_SELECTOR = '[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+
+function openDetailOverlayLayers(): readonly HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(DETAIL_LAYER_SELECTOR));
+}
+
+function focusIfVisible(target: HTMLElement | null | undefined): void {
+  if (!target || !target.isConnected) return;
+  if (getComputedStyle(target).display === 'none') return;
+  target.focus({ preventScroll: true });
+}
+
+/**
+ * Watches one rendered state of a VOC reader detail (`VocReadingPane` or `ReporterVocDetail`) through `useDetachFocusFallback`.
+ * The page that swaps one VOC for another uses it too: only the component that renders in the removing commit can act.
+ * When that state unmounts while holding focus (or while a portaled layer it opened holds focus) and nothing else claims focus
+ * in the same commit, moves focus to the nearest visible focusable detail region (`[tabindex="-1"]`).
+ */
+export function useReaderDetailFocusFallback(): (node: HTMLElement | null) => void {
+  const regionRef = React.useRef<HTMLElement | null>(null);
+  const watch = useDetachFocusFallback(() => focusIfVisible(regionRef.current), openDetailOverlayLayers);
+  return React.useCallback(
+    (node: HTMLElement | null) => {
+      if (node) regionRef.current = node.parentElement?.closest<HTMLElement>('[tabindex="-1"]') ?? null;
+      watch(node);
+    },
+    [watch],
+  );
+}
 
 /**
  * The order of a reader's detail, decided from the entries it opens with and kept while it stays mounted: an answer

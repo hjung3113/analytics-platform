@@ -3,6 +3,7 @@ import type { PublicVocView } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPortal } from 'react-dom';
 import { VocReadingPane } from '../VocReadingPane';
 
 const ID = '22222222-2222-4222-8222-222222222222';
@@ -239,5 +240,56 @@ describe('the actions of the page', () => {
     if (status === 0) expect(await screen.findByLabelText(text)).toBeInTheDocument();
     else expect(await screen.findByText(text, {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '동작' })).toBeInTheDocument();
+  });
+});
+
+describe('detail focus fallback (#4993)', () => {
+  it('moves focus from a portaled layer that closes with the detail to the visible detail region, and keeps focus in a layer that stays open', async () => {
+    let notFound = false;
+    respond = () => (notFound ? json({ code: 'not_found.record', message: 'gone' }, 404) : json(view));
+    const DetailActionWithLayer = () => (
+      <>
+        <button type="button">열기</button>
+        {createPortal(
+          <div role="dialog" aria-label="상세 레이어">
+            <button type="button">레이어 버튼</button>
+          </div>,
+          document.body,
+        )}
+      </>
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <section tabIndex={-1} aria-label="VOC 상세">
+          <VocReadingPane vocId={ID} variant="embedded" actions={<DetailActionWithLayer />} unavailableActions={<button type="button">닫기</button>} />
+        </section>
+        {createPortal(
+          <div role="dialog" aria-label="바깥 레이어">
+            <button type="button">바깥 버튼</button>
+          </div>,
+          document.body,
+        )}
+      </QueryClientProvider>,
+    );
+    const region = screen.getByRole('region', { name: 'VOC 상세' });
+    await screen.findByTestId('public-voc-detail');
+
+    const layerBtn = screen.getByRole('button', { name: '레이어 버튼' });
+    layerBtn.focus();
+    expect(document.activeElement === layerBtn).toBe(true);
+
+    notFound = true;
+    await act(() => client.invalidateQueries({ queryKey: ['voc-public', ID] }));
+    await screen.findByText('VOC를 찾을 수 없습니다');
+    expect(document.activeElement === region).toBe(true);
+
+    // An unrelated portaled layer that stays mounted keeps focus when the detail transitions again.
+    const outsideBtn = screen.getByRole('button', { name: '바깥 버튼' });
+    outsideBtn.focus();
+    expect(document.activeElement === outsideBtn).toBe(true);
+    notFound = false;
+    await act(() => client.invalidateQueries({ queryKey: ['voc-public', ID] }));
+    await screen.findByTestId('public-voc-detail');
+    expect(document.activeElement === outsideBtn).toBe(true);
   });
 });

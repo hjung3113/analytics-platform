@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { TriangleAlert } from 'lucide-react';
 import { PlatformPage, StateMessage } from '@ap/components';
 import { Button } from '@ap/ui';
-import { PublicVocListScreen, VocReadingPane, type PublicVocInitialFocus, type PublicVocQuery } from '@ap/feature-screens/global-screens';
+import { PublicVocListScreen, VocReadingPane, useReaderDetailFocusFallback, type PublicVocInitialFocus, type PublicVocQuery } from '@ap/feature-screens/global-screens';
 import { FeatureBridge } from '@ap/feature-bridge';
 import { pagePatch, parseVocPage } from '../feature/voc-query';
 
@@ -13,9 +13,9 @@ const CLEARED_FOCUS: Record<string, PublicVocInitialFocus> = { q: 'q', status: '
 /**
  * The actions of the reading pane. They stand inside the detail, so each of its states (loading, loaded, failed) mounts them anew;
  * the one that held focus hands it to its successor, or focus would fall to `<body>` when the detail arrives.
- * A state may have no successor (no full page for a VOC that did not load): then the pane takes the focus.
+ * When a state has no successor (no full page for a VOC that did not load), `useReaderDetailFocusFallback` carries focus to the pane.
  */
-function PaneActions({ focusedIndex, paneRef, children }: { focusedIndex: RefObject<number>; paneRef: RefObject<HTMLElement | null>; children: ReactNode }) {
+function PaneActions({ focusedIndex, children }: { focusedIndex: RefObject<number>; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const actions = ref.current;
@@ -23,10 +23,10 @@ function PaneActions({ focusedIndex, paneRef, children }: { focusedIndex: RefObj
     focusedIndex.current = -1;
     if (held !== -1 && document.activeElement === document.body) {
       const successor = actions?.children[held];
-      (successor instanceof HTMLElement ? successor : paneRef.current)?.focus({ preventScroll: true });
+      if (successor instanceof HTMLElement) successor.focus({ preventScroll: true });
     }
     return () => { focusedIndex.current = Array.from(actions?.children ?? []).findIndex(action => action === document.activeElement); };
-  }, [focusedIndex, paneRef]);
+  }, [focusedIndex]);
   return <div ref={ref} className="flex flex-wrap justify-end gap-2">{children}</div>;
 }
 
@@ -44,6 +44,7 @@ export default function MyVoc() {
   const [clearedFocus, setClearedFocus] = useState<PublicVocInitialFocus | undefined>(undefined);
   const listPaneRef = useRef<HTMLDivElement>(null);
   const detailPaneRef = useRef<HTMLElement>(null);
+  const watchDetail = useReaderDetailFocusFallback();
   const listFocusRequested = useRef(false);
   const focusedAction = useRef(-1);
   // Set when a row is chosen: the list may be about to disappear under the user's focus.
@@ -85,7 +86,7 @@ export default function MyVoc() {
     </PlatformPage>;
   }
   const { query, focus } = parsed;
-  const paneActions = (vocId: string, fullPage: boolean) => <PaneActions focusedIndex={focusedAction} paneRef={detailPaneRef}>
+  const paneActions = (vocId: string, fullPage: boolean) => <PaneActions focusedIndex={focusedAction}>
     <Button size="sm" variant="secondary" className="@3xl/voc:hidden" onClick={() => { listFocusRequested.current = true; setPage({ focus: null }); }}>{m('myVocShowList')}</Button>
     {canOpen('inbox') && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('inbox', { page: { focus: vocId }, returnTo: true })}>{m('myVocHandleInWorkflow')}</PlatformLink></Button>}
     {fullPage && <Button asChild size="sm" variant="secondary"><PlatformLink href={linkTo('voc-detail', { params: { vocId }, returnTo: true })}>{m('myVocFullPage')}</PlatformLink></Button>}
@@ -104,7 +105,9 @@ export default function MyVoc() {
           <section ref={detailPaneRef} tabIndex={-1} aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto [--page-sticky-offset:0px] @3xl/voc:block ${focus === null ? 'hidden' : ''}`}>
             {focus === null
               ? <p className="p-6 text-sm text-text-muted">{m('myVocPickAVOCInTheListTo')}</p>
-              : <VocReadingPane key={focus} vocId={focus} variant="embedded" actions={paneActions(focus, true)} unavailableActions={paneActions(focus, false)} />}
+              : <div key={focus} ref={watchDetail}>
+                  <VocReadingPane vocId={focus} variant="embedded" actions={paneActions(focus, true)} unavailableActions={paneActions(focus, false)} />
+                </div>}
           </section>
         </div>
       </div>

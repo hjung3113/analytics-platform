@@ -10,7 +10,7 @@ import type { PublicVocView } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type * as React from 'react';
 import { removePublicVocFromPages } from '../../hooks/publicVocRefusal';
-import { ReaderVocFailed, ReaderVocLoading, ReaderVocNotFound, type ReaderVocVariant } from '../detail/ReaderVocLayout';
+import { ReaderVocFailed, ReaderVocLoading, ReaderVocNotFound, type ReaderVocVariant, useReaderDetailFocusFallback } from '../detail/ReaderVocLayout';
 import { rereadFailure, useReadAgain } from '../detail/RereadFailedNotice';
 import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
 import { PublicVocDetail } from './PublicVocDetail';
@@ -39,25 +39,38 @@ export function VocReadingPane({ vocId, variant = 'page', actions, unavailableAc
   });
   const { data, isLoading, error } = query;
   const readAgain = useReadAgain(vocId, query);
-  if (data === undefined && readAgain.retrying) return <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
-  if (isLoading) return <ReaderVocLoading actions={actions} />;
-  if (data === undefined) {
-    return error instanceof ApiError && (error.status === 404 || error.status === 403)
+  const watchDetail = useReaderDetailFocusFallback();
+  let branchKey: string;
+  let content: React.ReactElement;
+  if (data === undefined && readAgain.retrying) {
+    branchKey = 'failed';
+    content = <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
+  } else if (isLoading) {
+    branchKey = 'loading';
+    content = <ReaderVocLoading actions={actions} />;
+  } else if (data === undefined) {
+    const isNotFound = error instanceof ApiError && (error.status === 404 || error.status === 403);
+    branchKey = isNotFound ? 'not-found' : 'failed';
+    content = isNotFound
       ? <ReaderVocNotFound actions={unavailableActions} />
       : <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
+  } else if (data.mine) {
+    // The reporter detail reads the VOC itself, while the system name comes from this public read; pass the query so a
+    // transient failure here joins the detail's single re-read notice.
+    branchKey = `reporter:${data.id}`;
+    content = (
+      <ReporterVocDetail
+        vocId={vocId}
+        systemName={data.managed_system.name}
+        publicRead={query}
+        variant={variant}
+        actions={actions}
+        unavailableActions={unavailableActions}
+      />
+    );
+  } else {
+    branchKey = `public:${data.id}`;
+    content = <PublicVocDetail key={data.id} voc={data} variant={variant} actions={actions} failure={rereadFailure(query)} />;
   }
-  // The reporter detail reads the VOC itself, while the system name comes from this public read; pass the query so a
-  // transient failure here joins the detail's single re-read notice.
-  return data.mine
-    ? (
-        <ReporterVocDetail
-          vocId={vocId}
-          systemName={data.managed_system.name}
-          publicRead={query}
-          variant={variant}
-          actions={actions}
-          unavailableActions={unavailableActions}
-        />
-      )
-    : <PublicVocDetail key={data.id} voc={data} variant={variant} actions={actions} failure={rereadFailure(query)} />;
+  return <div key={branchKey} ref={watchDetail}>{content}</div>;
 }
