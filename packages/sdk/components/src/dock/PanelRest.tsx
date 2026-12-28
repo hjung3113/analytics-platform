@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { watchNearScreen } from '../workspace/onScreen';
 import { PanelRestContext } from '../workspace/panelContext';
 
@@ -21,9 +22,16 @@ export function PanelRest({ ref, host, shown, geometry, children }: {
   const [read, setRead] = useState(false);
   const [away, setAway] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
+  const [place, setPlace] = useState(geometry);
+  const [printing, setPrinting] = useState(false);
   const watching = read && shown;
   // What the observer said before the panel was put away says nothing about where it comes back.
   if (!watching && away) setAway(false);
+  // Nor about another place in the dock: a maximized or floating panel is in view in the commit that puts it there.
+  if (place !== geometry) {
+    setPlace(geometry);
+    setAway(false);
+  }
 
   // Focus is followed only while something reads and can rest.
   const follows = useCallback(() => readers.current > 0 && canRest(), []);
@@ -61,12 +69,30 @@ export function PanelRest({ ref, host, shown, geometry, children }: {
     if (!watching || !element || !canRest()) return;
     // Moving the panel in the document takes its focus without an event.
     checkFocus();
-    return watchNearScreen(element, element.closest<HTMLElement>('[data-dock-layout]') ?? element, near => {
-      setAway(!near);
-      // A focused element that was removed leaves no event, and the reader may not have drawn since.
-      checkFocus();
+    return watchNearScreen(element, element.closest<HTMLElement>('[data-dock-layout]') ?? element, (near, beforePaint) => {
+      const tell = () => {
+        setAway(!near);
+        // A focused element that was removed leaves no event, and the reader may not have drawn since.
+        checkFocus();
+      };
+      if (beforePaint) flushSync(tell);
+      else tell();
     });
   }, [watching, host, geometry, checkFocus]);
+
+  // Paper shows what is off the screen. The browser lays the page out for it right after `beforeprint`.
+  useEffect(() => {
+    if (!watching || !canRest()) return;
+    const before = () => { flushSync(() => { setPrinting(true); }); };
+    const after = () => { setPrinting(false); };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+      setPrinting(false);
+    };
+  }, [watching]);
 
   const joinParent = parent?.join;
   const join = useCallback(() => {
@@ -88,7 +114,7 @@ export function PanelRest({ ref, host, shown, geometry, children }: {
     recheckParent?.();
     if (inside.current) checkFocus();
   }, [recheckParent, checkFocus]);
-  const resting = canRest() && (parent?.resting === true || !shown || (away && !focusInside));
+  const resting = canRest() && (parent?.resting === true || !shown || (away && !focusInside && !printing));
   const state = useMemo(() => ({ resting, join, recheckFocus }), [resting, join, recheckFocus]);
   return <PanelRestContext.Provider value={state}>{children}</PanelRestContext.Provider>;
 }

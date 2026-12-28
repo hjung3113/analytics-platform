@@ -8,8 +8,8 @@ const sameOwner = (a: Owner | null, b: Owner | null) => a === b || (a !== null &
 
 /**
  * The latest `value` while the enclosing `PanelWorkspace` panel is awake, and the last one it had awake while the panel rests: a back tab, or further from
- * the visible area than a quarter of its height, without focus inside. What waits is the work that depends on the returned value: a memo, an effect, a query
- * key, a memoised child. A computation written straight into the render of the reader still runs on each of its renders. Build the
+ * the visible area than a quarter of its height, without focus inside. What waits is the work that a change of the returned value would start: a memo, an effect,
+ * a query key, a memoised child. A computation written straight into the render of the reader still runs on each of its renders. Build the
  * title and the body of a panel from the same held value. A change of adapter, session, platform revision or Scope passes the value of that render
  * at once and holds it from there: derive or clear a selection in that render, not in a later effect. Outside a panel it is always the latest.
  */

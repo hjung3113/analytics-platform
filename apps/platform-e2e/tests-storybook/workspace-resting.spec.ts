@@ -20,16 +20,17 @@ const change = async (page: Page, times: number) => {
   for (let press = 0; press < times; press += 1) await page.getByRole('button', { name: '입력 바꾸기' }).click();
 };
 
-test.beforeEach(async ({ page }) => {
-  await page.goto(`/iframe.html?id=${encodeURIComponent('페이지·작업-영역-panelworkspace--resting-panels')}&viewMode=story`);
+const open = async (page: Page, story: string, content: string) => {
+  await page.goto(`/iframe.html?id=${encodeURIComponent(`페이지·작업-영역-panelworkspace--${story}`)}&viewMode=story`);
   await expect(page.locator('[data-panel-workspace][data-workspace-mode="stack"]')).toBeVisible();
-  await expect(page.locator('[data-resting-panel]')).toHaveCount(8);
+  await expect(page.locator(content)).toHaveCount(8);
   await page.evaluate(() => document.fonts.ready);
   await settledBox(body(page, 'r1'));
   await nextFrames(page);
-});
+};
 
 test('only the panels near the screen compute, and the last one shows the newest input after one computation', async ({ page }, testInfo) => {
+  await open(page, 'resting-panels', '[data-resting-panel]');
   const before = await byId(page);
   await change(page, PRESSES);
   await expect(panel(page, 'r1')).toHaveAttribute('data-input', String(PRESSES));
@@ -52,6 +53,7 @@ test('only the panels near the screen compute, and the last one shows the newest
 });
 
 test('typed text and the inner scroll of a panel survive the trip', async ({ page }, testInfo) => {
+  await open(page, 'resting-panels', '[data-resting-panel]');
   const memo = page.getByRole('textbox', { name: '메모 r1' });
   await memo.fill('확인 필요');
   await body(page, 'r1').evaluate(element => { element.scrollTop = 120; });
@@ -70,4 +72,62 @@ test('typed text and the inner scroll of a panel survive the trip', async ({ pag
   await expect(memo).toHaveValue('확인 필요');
   expect(await body(page, 'r1').evaluate(element => element.scrollTop)).toBe(120);
   await evidence(page, testInfo, 'resting-return');
+});
+
+/** What the engine of a chart was last given, and whether the first bar is drawn up to its newest height. */
+type Drawn = { input: string; full: boolean; inView: boolean };
+
+test('a jump of the scroll offset never shows an older drawing of a chart, not for one frame', async ({ page }, testInfo) => {
+  await open(page, 'resting-charts', '[data-resting-chart] canvas');
+  const read = () => page.locator('[data-resting-port]').evaluate(async port => {
+    type Engine = { getOption: () => { series: { name: string }[] }; convertToPixel: (finder: string, value: number[]) => number[] };
+    const host = port.querySelector<HTMLElement & { chart?: Engine }>('[data-resting-chart="r8"]')!;
+    const draw = () => {
+      const chart = host.chart!;
+      const canvas = host.querySelector('canvas')!;
+      const scale = canvas.width / canvas.clientWidth;
+      const [x = 0, y = 0] = chart.convertToPixel('grid', [0, 7]);
+      const [, , , alpha = 0] = canvas.getContext('2d')!.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data;
+      const [view, box] = [port.getBoundingClientRect(), host.getBoundingClientRect()];
+      return { input: chart.getOption().series[0]!.name, full: alpha > 0, inView: box.top < view.bottom && box.bottom > view.top };
+    };
+    const before = draw();
+    port.scrollTop = port.scrollHeight;
+    const frames: ReturnType<typeof draw>[] = [];
+    // Longer than the update animation of a chart, so a later redraw would show too.
+    for (let frame = 0; frame < 60; frame += 1) {
+      await new Promise<void>(resolve => { requestAnimationFrame(() => { resolve(); }); });
+      frames.push(draw());
+    }
+    return { before, frames };
+  });
+  await change(page, PRESSES);
+  await nextFrames(page);
+  const { before, frames } = await read();
+  expect(before).toEqual({ input: '입력 0', full: false, inView: false } satisfies Drawn);
+  const newest: Drawn = { input: `입력 ${PRESSES}`, full: true, inView: true };
+  // The first callback runs before the frame that first shows the new offset is painted.
+  expect(frames[0]).toEqual(newest);
+  expect(frames.filter(frame => JSON.stringify(frame) !== JSON.stringify(newest))).toEqual([]);
+  await evidence(page, testInfo, 'resting-chart-jump');
+});
+
+test('a page that is printed has the newest drawing of a chart far away', async ({ page }) => {
+  await open(page, 'resting-charts', '[data-resting-chart] canvas');
+  await change(page, PRESSES);
+  await nextFrames(page);
+  const drawn = await page.locator('[data-resting-chart="r8"]').evaluate(element => {
+    const host = element as HTMLElement & { chart?: { getOption: () => { series: { name: string }[] }; convertToPixel: (finder: string, value: number[]) => number[] } };
+    const draw = () => {
+      const canvas = host.querySelector('canvas')!;
+      const scale = canvas.width / canvas.clientWidth;
+      const [x = 0, y = 0] = host.chart!.convertToPixel('grid', [0, 7]);
+      return { input: host.chart!.getOption().series[0]!.name, full: canvas.getContext('2d')!.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3]! > 0 };
+    };
+    const before = draw();
+    // The browser takes the page right after this event.
+    window.dispatchEvent(new Event('beforeprint'));
+    return { before, printed: draw() };
+  });
+  expect(drawn).toEqual({ before: { input: '입력 0', full: false }, printed: { input: `입력 ${PRESSES}`, full: true } });
 });

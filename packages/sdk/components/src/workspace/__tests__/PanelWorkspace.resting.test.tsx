@@ -380,6 +380,102 @@ describe('useRestingValue: panels rest while they are off the screen (#4934)', (
     });
   });
 
+  describe('it wakes before the browser paints', () => {
+    /** Where the panel is now, before the observer has said anything. */
+    const jump = (id: string, top: number, left = 0) => { place[id] = { top, left }; };
+    const scrolls = (target: Element | Document) => { act(() => { target.dispatchEvent(new Event('scroll')); }); };
+    const port = () => document.querySelector('main')!;
+
+    it.each([{ edge: 'above', top: 200 - QUARTER - HEIGHT }, { edge: 'below', top: 900 + QUARTER }])('a jump of the scroll offset brings it within the distance ($edge)', async ({ top }) => {
+      await mount();
+      await frame();
+      setInput(1);
+      jump('c', top + (top < 0 ? -1 : 1));
+      scrolls(port());
+      expect(shown('c')).toBe('0');
+      jump('c', top);
+      const before = drawn.c!;
+      scrolls(port());
+      expect(shown('c')).toBe('1');
+      expect(drawn.c! - before).toBe(1);
+    });
+
+    it('a jump of the row that scrolls sideways does too, and one inside another panel reads nothing', async () => {
+      const { container } = await mount();
+      await move('c', 400, 1300);
+      setInput(1);
+      jump('c', 400, 20);
+      const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+      reads.mockClear();
+      scrolls(container.querySelector('[data-dock-panel="a"]')!);
+      expect(reads).not.toHaveBeenCalled();
+      expect(shown('c')).toBe('0');
+      scrolls(container.querySelector('[data-panel-workspace-renderer]')!);
+      expect(shown('c')).toBe('1');
+    });
+
+    it('a change of the layout does too: a resize, or another place in the dock', async () => {
+      const { container } = await mount();
+      await frame();
+      setInput(1);
+      jump('c', 400);
+      // The dock alone: neither the scroll container nor the page head changed.
+      observer.touch(target => target.matches('[data-dock-layout]'), 1200);
+      expect(shown('c')).toBe('1');
+      await move('c', 3000);
+      setInput(2);
+      expect(shown('c')).toBe('1');
+      jump('c', 400);
+      await act(async () => { container.querySelector('[data-dock-panel="c"]')!.closest<HTMLElement>('[data-dock-group]')!.style.setProperty('--dock-group-top', '1px'); });
+      expect(shown('c')).toBe('2');
+    });
+
+    it('it rests again after a jump the observer never saw', async () => {
+      await mount();
+      await frame();
+      jump('c', 400);
+      scrolls(port());
+      await move('c', 3000);
+      setInput(1);
+      expect(shown('c')).toBe('0');
+    });
+
+    it('an awake panel reads no place on a scroll', async () => {
+      await mount(<PanelWorkspace {...workspaceOf('near', group('a'), { a: () => <Reader id="a" /> })} />);
+      await frame();
+      const reads = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+      reads.mockClear();
+      scrolls(port());
+      expect(reads).not.toHaveBeenCalled();
+    });
+
+    it('maximizing a panel that is far away shows the newest value in the commit that shows it, and so does restoring what it covered', async () => {
+      await mount();
+      await frame();
+      setInput(1);
+      expect(shown('c')).toBe('0');
+      // No focus: that alone would wake it.
+      fireEvent.click(screen.getByRole('button', { name: 'c 최대화' }));
+      expect(shown('c')).toBe('1');
+      setInput(2);
+      expect(shown('a')).toBe('1');
+      fireEvent.click(screen.getByRole('button', { name: '원래 크기로' }));
+      expect(shown('a')).toBe('2');
+    });
+
+    it('printing the page wakes every panel on it, and they rest again after it', async () => {
+      await mount();
+      await frame();
+      setInput(1);
+      expect(shown('c')).toBe('0');
+      act(() => { window.dispatchEvent(new Event('beforeprint')); });
+      expect(shown('c')).toBe('1');
+      act(() => { window.dispatchEvent(new Event('afterprint')); });
+      setInput(2);
+      expect(shown('c')).toBe('1');
+    });
+  });
+
   it('resting unmounts, hides and disables nothing: scroll offset, typed text and selection state stay', async () => {
     await mount();
     await move('b', 400);
@@ -406,7 +502,9 @@ describe('useRestingValue: panels rest while they are off the screen (#4934)', (
         { id: 'next', title: text('Next'), grain: 'run', queryInputs: { page: [{ key: 'equipment', selection: 'filter' }] }, displayInputs: {}, endpoints: [], outputs: [] },
       ] })] });
     const session = testSession(['platform:view']);
-    const adapter = testAdapter({ session: () => session });
+    const getEntity = vi.fn(async (): Promise<ApiResponse<unknown>> => ({ outcome: 'ok', data: 'rows', assessments: [], trust: null, correlationId: 'c' }));
+    const adapter = testAdapter({ session: () => session, getEntity });
+    beforeEach(() => { getEntity.mockClear(); });
     const hosted = (node: ReactNode) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><NextAnalysisBridge>{node}</NextAnalysisBridge></PlatformProvider></I18nProvider>;
     beforeEach(() => { window.history.replaceState(null, '', '/?v=1'); });
     afterEach(() => { window.history.replaceState(null, '', '/'); });
@@ -441,25 +539,25 @@ describe('useRestingValue: panels rest while they are off the screen (#4934)', (
     });
 
     it('a settled query is not read again by resting and waking', async () => {
-      const read = vi.fn(async (): Promise<ApiResponse<string>> => ({ outcome: 'ok', data: 'rows', assessments: [], trust: null, correlationId: 'c' }));
       const seen: number[] = [];
       function Query() {
         const input = useRestingValue(useInput());
         seen.push(input);
-        const { response } = usePlatformQuery(read);
-        return <p data-testid="query">{response?.data}</p>;
+        const { adapter: port } = usePlatform();
+        const { response } = usePlatformQuery(signal => port.getEntity({ type: 'lot', id: 'L1', scopeId: null }, signal));
+        return <p data-testid="query">{String(response?.data ?? '')}</p>;
       }
       await mount(<PanelWorkspace {...workspaceOf('query', rows(group('a'), group('b')), { a: () => <Reader id="a" />, b: () => <Query /> })} />, hosted);
       await frame();
       expect(await screen.findByText('rows')).toBeInTheDocument();
-      expect(read).toHaveBeenCalledTimes(1);
+      expect(getEntity).toHaveBeenCalledTimes(1);
       await move('b', 5000);
       setInput(1);
       expect(seen.at(-1)).toBe(0);
       await move('b', 400);
       expect(seen.at(-1)).toBe(1);
       expect(shown('query')).toBe('rows');
-      expect(read).toHaveBeenCalledTimes(1);
+      expect(getEntity).toHaveBeenCalledTimes(1);
     });
   });
 

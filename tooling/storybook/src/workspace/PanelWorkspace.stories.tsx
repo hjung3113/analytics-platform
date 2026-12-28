@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { PanelAddMenu, PanelWorkspace, useRestingValue, type PanelWorkspacePreset, type PanelWorkspaceProps } from '@ap/components';
+import { EChart, PanelAddMenu, PanelWorkspace, useRestingValue, type PanelWorkspacePreset, type PanelWorkspaceProps } from '@ap/components';
 import { Button } from '@ap/ui';
 import { guidedPage } from '../guidance';
 import { ADD_ITEMS } from './panels';
@@ -121,5 +121,25 @@ export const RestingPanels: Story = {
   args: { persistKey: 'storybook.resting', initialMode: 'stack',
     panels: RESTING_IDS.map((id, index) => ({ id, title: { ko: `패널 ${index + 1}`, en: `Panel ${index + 1}` }, primary: index === 0, render: () => <RestingPanel id={id} /> })),
     presets: [{ id: 'balanced', label: { ko: '균형', en: 'Balanced' }, layout: { type: 'branch', dir: 'column', sizes: RESTING_IDS.map(() => 12.5), children: RESTING_IDS.map(one) } }] },
+  render: args => <RestingWorkspace {...args} />,
+};
+/** The bars are full from the first change on, so a pixel above the first one tells an old drawing from a newer one. */
+function RestingChart({ id }: { id: string }) {
+  const input = useRestingValue(useContext(RestingInput));
+  const option = useMemo(() => ({
+    grid: { left: 40, right: 12, top: 12, bottom: 28 },
+    xAxis: { type: 'category', data: ['가', '나', '다', '라'] },
+    yAxis: { type: 'value', min: 0, max: 10, splitLine: { show: false } },
+    series: [{ id: 'values', name: `입력 ${input}`, type: 'bar', data: input === 0 ? [1, 1, 1, 1] : [10, 8, 9, 7] }],
+  }), [input]);
+  return <div data-resting-chart={id} className="p-3">
+    {/* The browser spec asks the engine itself what it shows. */}
+    <EChart option={option} height={240} ariaLabel={`차트 ${id}, 입력 ${input}`} onReady={chart => { const host = chart.getDom().closest('[data-resting-chart]'); if (host) Object.assign(host, { chart }); }} />
+  </div>;
+}
+/** 차트의 입력을 `useRestingValue`에 통과시킨 패널. 화면에서 멀리 벗어난 차트는 다시 그리지 않다가, 스크롤이 한 번에 뛰어도 보이는 첫 프레임에 최신 그림이다. */
+export const RestingCharts: Story = {
+  args: { ...RestingPanels.args, persistKey: 'storybook.resting-charts',
+    panels: RESTING_IDS.map((id, index) => ({ id, title: { ko: `차트 ${index + 1}`, en: `Chart ${index + 1}` }, primary: index === 0, render: () => <RestingChart id={id} /> })) },
   render: args => <RestingWorkspace {...args} />,
 };
