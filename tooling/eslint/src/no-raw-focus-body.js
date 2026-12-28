@@ -47,8 +47,8 @@ export default {
   create(context) {
     return {
       CallExpression(node) {
-        const { callee, arguments: [value] } = node;
-        if (callee.type !== 'MemberExpression' || callee.property.name !== 'includes' || callee.object.type !== 'ArrayExpression' || !value) return;
+        const { callee, arguments: [value, from] } = node;
+        if (callee.type !== 'MemberExpression' || callee.property.name !== 'includes' || callee.object.type !== 'ArrayExpression' || !value || from) return;
         const scope = context.sourceCode.getScope(node);
         if (reads(value, 'activeElement', scope) && callee.object.elements.some(item => item && item.type !== 'SpreadElement' && reads(item, 'body', scope))) context.report({ node, messageId: 'raw' });
       },

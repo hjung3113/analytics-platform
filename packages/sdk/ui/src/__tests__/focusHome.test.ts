@@ -21,8 +21,12 @@ it('answers for the document it is asked about', () => {
   expect(isFocusUnclaimed(other)).toBe(true);
 });
 
-it('says nobody holds the focus in a document without a body, where the active element is null', () => {
-  const bare = document.implementation.createDocument(null, 'root');
-  expect(bare.activeElement).toBeNull();
-  expect(isFocusUnclaimed(bare)).toBe(true);
+it('counts no active element as nobody', () => {
+  const from = document.body.appendChild(document.createElement('button')), to = document.body.appendChild(document.createElement('button'));
+  from.focus();
+  // jsdom answers `null` when the next control leaves during the move; a browser answers with the body.
+  from.addEventListener('blur', () => { to.remove(); });
+  to.focus();
+  expect(document.activeElement).toBeNull();
+  expect(isFocusUnclaimed()).toBe(true);
 });
