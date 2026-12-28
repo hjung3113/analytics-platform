@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
 import { Timeline, type TimelineProps } from '../Timeline';
 import { TimelineViewStore } from '../timeline/timelineView';
+import * as strips from '../timeline/timelineStrip';
 import type { TimelineChunk, TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 
@@ -796,7 +797,7 @@ it('starts keyboard focus at the first visible bar without moving the time view'
 });
 
 it.each([
-  { place: 'ends at the left edge and shows by its least width', start: 99.9, end: 100, focus: 'edge' },
+  { place: 'ends at the left edge and shows by its least width', start: 99.9, end: 100, focus: 'other' },
   { place: 'has no length at the left edge', start: 100, end: 100, focus: 'edge' },
   { place: 'has no length at the right edge', start: 150, end: 150, focus: 'edge' },
   { place: 'ends less than half a px into the view and is not drawn', start: 40, end: 100.05, focus: 'other' },
@@ -820,7 +821,7 @@ it.each([
   { place: 'only touches the view', start: 99.9, end: 100, moved: [74.95, 124.95] },
   { place: 'runs so little into the view that a narrow plot leaves it out', start: 80, end: 100.2, moved: [65.1, 115.1] },
   { place: 'runs into the view', start: 80, end: 110, moved: [100, 150] },
-  { place: 'starts in the view', start: 149.9, end: 180, moved: [100, 150] },
+  { place: 'starts in the view with a sliver', start: 149.9, end: 180, moved: [139.95, 189.95] },
 ])('brings a bar into sight on request also before the width is known: one that $place', ({ start, end, moved }) => {
   const one: TimelineChunk = { key: 'k', from: 0, to: 200 * S, carried: 0, start: Float64Array.of(start * S), end: Float64Array.of(end * S), barId: () => 'left' };
   const view = new TimelineViewStore({ time: [100 * S, 150 * S] });
@@ -835,10 +836,11 @@ describe('C18: keyboard menu anchor', () => {
   it.each([
     { clip: 'at the top', scroll: 34, from: 0, bar: 'a', visible: { left: 186, right: 215, top: 0, bottom: 1 } },
     { clip: 'at the bottom', scroll: 0, from: 0, bar: 'b', visible: { left: 194, right: 211, top: 36, bottom: 38 } },
-    { clip: 'at the left', scroll: 0, from: 38, bar: 'a', visible: { left: 176, right: 177, top: 24, bottom: 35 } },
+    { clip: 'at the left', scroll: 0, from: 38, bar: 'a', visible: { left: 176, right: 178, top: 24, bottom: 35 } },
     { clip: 'at the right', scroll: 0, from: -413, bar: 'a', visible: { left: 598, right: 600, top: 24, bottom: 35 } },
     { clip: 'fully above', scroll: 35, from: 0, bar: 'a', visible: null },
-    { clip: 'fully left', scroll: 0, from: 40, bar: 'a', visible: null },
+    { clip: 'at the left edge', scroll: 0, from: 40, bar: 'a', visible: { left: 176, right: 178, top: 24, bottom: 35 } },
+    { clip: 'fully left', scroll: 0, from: 41, bar: 'a', visible: null },
   ])('uses only the visible bar when it is clipped $clip', ({ scroll, from, bar, visible }) => {
     const onBarMenu = vi.fn<(id: string, point: { x: number; y: number }) => void>();
     const overlapping = { ...chunk, start: Float64Array.of(10 * S, 18 * S), end: Float64Array.of(40 * S, 36 * S) };
@@ -862,5 +864,102 @@ describe('C18: keyboard menu anchor', () => {
     expect(anchor.x).toBeLessThan(visible.right);
     expect(anchor.y).toBeGreaterThan(visible.top);
     expect(anchor.y).toBeLessThan(visible.bottom);
+  });
+});
+
+describe.each([176, 424].flatMap(width => [false, true].flatMap(folded =>
+  [false, true].map(measured => ({ width, folded, measured })),
+)))('bar sight at $width px (folded $folded, measured $measured)', ({ width, folded, measured }) => {
+  const cases = [
+    { bar: 'left of view', start: 60, end: 80, to: 95, px: [0, 0] },
+    { bar: 'long ending on left', start: 40, end: 100, to: 95, px: [2, 2] },
+    { bar: 'short ending on left', start: 99.9, end: 100, to: 124.95, px: [2, 2] },
+    { bar: 'less than 1/50 in on left', start: 40, end: 100.2, to: 95.1, px: [2, 2] },
+    { bar: 'at least 1/50 in on left', start: 40, end: 101, to: 150, px: [3, 7] },
+    { bar: 'point on left', start: 100, end: 100, to: 150, px: [2, 2] },
+    { bar: 'inside', start: 110, end: 120, to: 150, px: [34, 84] },
+    { bar: 'wider than view', start: 60, end: 200, to: 150, px: [176, 424] },
+    { bar: 'wider than domain', start: -20, end: 450, to: 150, px: [176, 424] },
+    { bar: 'sliver on right', start: 149.9, end: 180, to: 189.95, px: [2, 2] },
+    { bar: 'starts on right', start: 150, end: 180, to: 190, px: [2, 2] },
+    { bar: 'point on right', start: 150, end: 150, to: 150, px: [2, 2] },
+    { bar: 'right of view', start: 200, end: 220, to: 235, px: [0, 0] },
+    { bar: 'carried ends at domain start', start: -40, end: 0, to: 50, px: [0, 0], after: 2 },
+    { bar: 'carried ends 1 ms into domain', start: -40, end: 0.001, to: 50, px: [0, 0], after: 2 },
+    { bar: 'starts at domain end', start: 424, end: 440, to: 424, px: [0, 0], after: 2 },
+    { bar: 'runs past domain end', start: 423.999, end: 450, to: 424, px: [0, 0], after: 2 },
+  ];
+
+  it.each(cases)('$bar through reveal, first key and later key', ({ start, end, to, px, after }) => {
+    let known = measured;
+    let resize: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => known ? GUTTER + width : 0);
+    const strip = vi.spyOn(strips, 'drawStrip');
+    const initial = [100 * S, 150 * S] as const;
+    const expected = [Math.round((to - 50) * S), Math.round(to * S)];
+    const count = () => {
+      const last = strip.mock.results.at(-1)?.value as strips.Strip | undefined;
+      if (!last) throw new Error('No strip drawn');
+      return last.pixels.subarray(0, last.lines.length * last.width).filter(pixel => pixel === 1).length;
+    };
+    for (const move of ['reveal', 'first key', 'later key'] as const) {
+      known = measured;
+      const later = move === 'later key';
+      const own: TimelineChunk = {
+        key: 'own', from: 0, to: 425 * S, carried: Number(start < 0),
+        start: Float64Array.of(start * S), end: Float64Array.of(end * S), barId: () => 'target',
+      };
+      const seed: TimelineChunk = {
+        key: 'seed', from: 0, to: 424 * S, carried: 0,
+        start: Float64Array.of(120 * S), end: Float64Array.of(125 * S), barId: () => 'seed',
+      };
+      const rows: TimelineRows = {
+        rows: [{ id: 'seed', label: 'Seed' }, { id: 'target', label: 'Target', group: 'g' }],
+        groups: [{ id: 'g', label: 'Group' }],
+        placements: new Map([['own', { row: Uint32Array.of(1) }], ...(later ? [['seed', { row: Uint32Array.of(0) }] as const] : [])]),
+      };
+      const view = new TimelineViewStore({ time: initial });
+      const onBarMenu = vi.fn();
+      const app = render(tree({
+        data: { ...data, chunks: later ? [seed, own] : [own] }, rows, view, onBarMenu,
+        selectedBarId: move === 'reveal' ? 'target' : null,
+        paint: { ...paint, colorOf: new Map([['seed', Uint8Array.of(1)], ['own', Uint8Array.of(0)]]) },
+        collapsedGroups: new Set(folded ? ['g'] : []),
+      }));
+      if (measured) {
+        flush();
+        expect.soft(count(), move).toBe(px[width === 176 ? 0 : 1]);
+      }
+      if (later) {
+        fireEvent.keyDown(region(), { key: 'ArrowRight' });
+        flush();
+        fireEvent.contextMenu(region());
+        expect(onBarMenu).toHaveBeenLastCalledWith('seed', expect.any(Object));
+        expect(view.get().time).toEqual(initial);
+      }
+      if (move === 'reveal') {
+        act(() => { expect(view.revealBar('target')).toBe(true); });
+      } else fireEvent.keyDown(region(), { key: later ? 'ArrowDown' : 'ArrowRight' });
+      flush();
+      expect.soft(view.get().time?.map(Math.round), move).toEqual(expected);
+      known = true;
+      act(() => { resize?.([], {} as ResizeObserver); });
+      flush();
+      fireEvent.contextMenu(region());
+      expect.soft(onBarMenu, move).toHaveBeenLastCalledWith('target', { x: expect.any(Number), y: expect.any(Number) });
+      if (after === undefined) expect.soft(count(), move).toBeGreaterThanOrEqual(2);
+      else expect.soft(count(), move).toBe(after);
+      if (!measured) {
+        act(() => { view.set({ time: initial }); });
+        flush();
+        expect.soft(count(), move).toBe(px[width === 176 ? 0 : 1]);
+      }
+      app.unmount();
+    }
   });
 });

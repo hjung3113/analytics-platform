@@ -8,7 +8,7 @@ import { analysisGesture, type ScreenGestureOf } from './timelineGestures';
 import type { GroupHeading } from './timelineFold';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { bandsOf, barAt, barBox, drawStrip, inSight, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { bandsOf, barAt, barBox, drawStrip, enoughInView, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
 import { timelineTicks } from './timelineTicks';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
@@ -417,20 +417,16 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (next.topRowId !== undefined) { const row = next.topRowId === null ? 0 : rowNumber(next.topRowId); if (row !== undefined) { topPart = 0; scrollTo(row, 0); } shown = { ...shown, topRowId: next.topRowId }; }
     if (next.time === null) host.showAll(); else if (next.time) host.setView([next.time[0], next.time[1]]);
   }
-  /** Whether a bar shows at every width a plot can have: a screen may ask for one before the panel is measured. One that runs in from before shows by a fiftieth of the view. */
-  function showsAnyway(start: number, end: number) {
-    const [from, to] = host.view(); return start >= from ? start < to : end - from >= (to - from) / 50;
-  }
-  /** Moves the time only for a bar that is not `seen`. */
-  function revealPlace({ chunk, bar, row }: BarPlace, seen: (start: number, end: number) => boolean) {
+  /** Moves the time only for a bar with too little in view. */
+  function revealPlace({ chunk, bar, row }: BarPlace) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar), [from, to] = host.view();
-    host.reveal(row * rowHeight(), rowHeight(), seen(start, end) ? (from + to) / 2 : (start + end) / 2);
+    host.reveal(row * rowHeight(), rowHeight(), enoughInView(start, end, [from, to]) ? (from + to) / 2 : (start + end) / 2);
   }
   function revealBar(id: string) {
     const bar = placesOf(state.layout, id), top = scroll.scrollTop / rowHeight();
     const row = bar?.rows.reduce<number | undefined>((best, next) => best === undefined || Math.abs(next - top) < Math.abs(best - top) ? next : best, undefined);
     if (!bar || row === undefined) return false;
-    revealPlace({ ...bar, row }, showsAnyway); return true;
+    revealPlace({ ...bar, row }); return true;
   }
   function onFrame() {
     if (!drawn) return;
@@ -534,10 +530,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     /** The keyboard's place after a key, brought into sight. */
     moveFocus(key: FocusKey) {
       const prev = focus;
-      focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), stripFrame(host.frame()));
+      focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), { view: host.view() });
       if (focus) {
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) focusRowId = itemAt(state.layout.rows, focus.row).id;
-        revealPlace(focus, (start, end) => inSight(stripFrame(host.frame()), start, end)); host.schedule(false);
+        revealPlace(focus); host.schedule(false);
       }
       if (drawn?.layout === state.layout) drawn.focus = focus;
       sayFocus();

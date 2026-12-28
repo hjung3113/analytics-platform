@@ -128,16 +128,21 @@ function lineBox({ rowHeight, scroll, dpr }: StripFrame, row: number, line: numb
 export const isSplit = (rowHeight: number, lines: number) => lines > 1 && rowHeight / lines >= LEAST_LINE;
 
 /**
- * The device px a bar covers; `to` is not included. A short bar keeps the least width of a mark, also at the right edge, where it moves in as
- * far as that takes. One wide enough ends a px early so that the next is seen to begin.
+ * The device px a bar covers inside the plot; `to` is not included. At either edge a touching bar keeps the least width of a mark.
+ * One wide enough ends a px early so that the next is seen to begin.
  */
-function barSpan({ view, width, dpr }: StripFrame, start: number, end: number) {
+export function barSpan({ view, width, dpr }: StripFrame, start: number, end: number) {
+  if (start > view[1] || end < view[0]) return null;
   const plot = Math.round(width * dpr), scale = plot / (view[1] - view[0]), least = Math.round(1.5 * dpr), at = Math.round((start - view[0]) * scale), length = Math.round((end - view[0]) * scale) - at;
-  const from = Math.min(at, plot - least);
-  return { from, to: from + Math.max(least, length - pieceGapTrim(length / dpr) * dpr) };
+  const left = Math.min(at, plot - least);
+  const right = left + Math.max(least, length - pieceGapTrim(length / dpr) * dpr);
+  // The drawing loop visits integer columns below the bound, including the column before a fractional end.
+  return { from: Math.max(0, left), to: Math.min(plot, Math.max(least, Math.ceil(right))) };
 }
-/** Whether the plot shows a bar at that time: by its least width also one that only touches the view. */
-export const inSight = (frame: StripFrame, start: number, end: number) => start <= frame.view[1] && end >= frame.view[0] && barSpan(frame, start, end).to > 0;
+/** Enough of the bar is in view to leave the time alone on a move. */
+export function enoughInView(start: number, end: number, [from, to]: readonly [number, number]) {
+  return Math.min(end, to) - Math.max(start, from) >= Math.min(end - start, (to - from) / 50);
+}
 const visibleRows = ({ scroll, height, rowHeight }: StripFrame, count: number) => ({ first: Math.max(0, Math.floor(scroll / rowHeight)), last: Math.min(count, Math.ceil((scroll + height) / rowHeight)) });
 /** The colours of each chunk of the layout, looked up once and not per bar. */
 const colorsOf = (layout: TimelineLayout, paint: TimelinePaint) => layout.chunks.map(({ chunk }) => paint.colorOf.get(chunk.key));
@@ -182,7 +187,7 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
       const chunk = chunks[i] ?? 0; if (chunk !== chunkOfColor) { color = colors[chunk]; chunkOfColor = chunk; }
       const value = Math.min(MOST_COLORS - 1, color ? color[numbers[i] ?? 0] ?? 0 : 0) + 1;
       const at = Math.round((start - viewFrom) * scale), length = Math.round((end - viewFrom) * scale) - at, from = at < edge ? at : edge;
-      const to = Math.min(width, from + (length <= least ? least : Math.max(least, length - pieceGapTrim(length / dpr) * dpr))), left = Math.max(0, from);
+      const to = Math.min(width, Math.max(least, from + (length <= least ? least : Math.max(least, length - pieceGapTrim(length / dpr) * dpr)))), left = Math.max(0, from);
       let line = whole;
       if (splits && isSplit(frame.rowHeight, shares[i] ?? 1)) {
         const share = shares[i] ?? 1, key = share * 256 + itemAt(bars.line, i); split ??= new Map();
@@ -227,8 +232,7 @@ export function barAt(layout: TimelineLayout, paint: TimelinePaint, frame: Strip
   let found: BarPlace | null = null; let top = -1;
   for (let i = firstAt(bars, time - reach); i < bars.count; i++) {
     const start = itemAt(bars.start, i), end = itemAt(bars.end, i); if (start > time + reach || start > viewTo) break;
-    // The picture leaves out a bar beside the view, which its least width would bring in.
-    const { from, to } = barSpan(frame, start, end); if (end < viewFrom || px < from || px >= to) continue;
+    const span = barSpan(frame, start, end); if (!span || px < span.from || px >= span.to) continue;
     const count = itemAt(bars.lines, i);
     if (isSplit(frame.rowHeight, count)) { const box = lineBox(frame, row, itemAt(bars.line, i), count); if (py < box.top || py >= box.top + box.height) continue; }
     const chunk = itemAt(bars.chunk, i), bar = itemAt(bars.bar, i), color = colors[chunk] ? Math.min(MOST_COLORS - 1, itemAt(colors[chunk], bar)) : 0;
@@ -240,13 +244,13 @@ export function barAt(layout: TimelineLayout, paint: TimelinePaint, frame: Strip
 /** The box of a bar in one of its rows, in CSS px of the plot; null when it is out of sight. */
 export function barBox(layout: TimelineLayout, frame: StripFrame, { chunk, bar, row }: BarPlace) {
   const { dpr } = frame, start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
-  if (start > frame.view[1] || end < frame.view[0]) return null;
+  const span = barSpan(frame, start, end); if (!span) return null;
   const bars = rowBars(layout, row); let line = 0; let lines = 1;
   for (let i = firstAt(bars, start); i < bars.count && itemAt(bars.start, i) <= start; i++) {
     if (itemAt(bars.bar, i) === bar && itemAt(layout.chunks, itemAt(bars.chunk, i)).chunk === chunk) { line = itemAt(bars.line, i); lines = itemAt(bars.lines, i); break; }
   }
   const box = isSplit(frame.rowHeight, lines) ? lineBox(frame, row, line, lines) : lineBox(frame, row, 0, 1);
   if (box.top + box.height <= 0 || box.top >= frame.height * dpr) return null;
-  const { from, to } = barSpan(frame, start, end);
+  const { from, to } = span;
   return { x: from / dpr, y: box.top / dpr, width: (to - from) / dpr, height: box.height / dpr };
 }

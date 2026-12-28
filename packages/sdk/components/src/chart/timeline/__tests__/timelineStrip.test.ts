@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as indexed from '../../../itemAt';
-import { bandsOf, barAt, barBox, drawStrip, rowBars, type Strip, type StripFrame } from '../timelineStrip';
+import { bandsOf, barAt, barBox, barSpan, drawStrip, enoughInView, rowBars, type Strip, type StripFrame } from '../timelineStrip';
 import { layoutTimeline } from '../timelineLayout';
 import { firstFocus } from '../timelineFocus';
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
@@ -237,4 +237,47 @@ describe('the part of the time that is shown', () => {
     expect(barBox(two.layout, frame({ view: [50, 100] }), place)).toBeNull();
     expect(barBox(two.layout, frame({ scroll: 24 }), place)).toBeNull();
   });
+});
+
+it('keeps generated strip, hit, box and span equal before and after a move', () => {
+  let seed = 4934;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const view = [100, 150] as const;
+  for (let sample = 0; sample < 150; sample++) {
+    const width = 176 + random() * 1024;
+    const edge = [0, 100, 150, 424][sample % 4]!;
+    const start = edge - (sample % 5 === 0 ? 0 : random() * 60);
+    const end = Math.min(454, edge + (sample % 3 === 0 ? 0 : random() / 2));
+    const { layout, paint } = timeline(['bar', start, end]);
+    const place = { chunk: layout.chunks[0]!.chunk, bar: 0, row: 0 };
+    const overlap = Math.min(end, view[1]) - Math.max(start, view[0]);
+    const movedFrom = Math.max(0, Math.min(374, (start + end - 50) / 2));
+    const stays = overlap >= Math.min(end - start, 1);
+    expect(enoughInView(start, end, view)).toBe(stays);
+    const after: readonly [number, number] = stays ? view : [movedFrom, movedFrom + 50];
+    for (const dpr of [1, 1.25, 2]) {
+      for (const time of [view, after]) {
+        const at = frame({ view: time, width, dpr });
+        const strip = drawStrip(layout, paint, at);
+        const painted = strip.pixels.subarray(0, strip.width);
+        const from = painted.indexOf(1), to = painted.lastIndexOf(1) + 1;
+        const box = barBox(layout, at, place);
+        const hits = painted.map((_, x) => Number(barAt(layout, paint, at, (x + 0.5) / dpr, 12) !== null));
+        const label = `sample ${sample} at ${dpr} dpr, ${time.join('–')}`;
+        expect(hits.every((hit, x) => hit === painted[x]), label).toBe(true);
+        if (start <= time[1] && end >= time[0]) {
+          expect.soft(to - Math.max(0, from), label).toBeGreaterThanOrEqual(Math.round(1.5 * dpr));
+          expect.soft(barSpan(at, start, end), label).toEqual({ from, to });
+          expect.soft(box && [Math.round(box.x * dpr), Math.round((box.x + box.width) * dpr)], label).toEqual([from, to]);
+        } else {
+          expect(from, label).toBe(-1);
+          expect(box, label).toBeNull();
+          expect(barSpan(at, start, end), label).toBeNull();
+        }
+      }
+    }
+  }
 });

@@ -1,6 +1,6 @@
 import { itemAt } from '../../itemAt';
 import type { TimelineLayout } from './timelineLayout';
-import { firstAt, inSight, rowBars, type BarPlace, type StripFrame } from './timelineStrip';
+import { enoughInView, firstAt, rowBars, type BarPlace } from './timelineStrip';
 
 export type FocusKey = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
 export const isFocusKey = (key: string): key is FocusKey => ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key);
@@ -36,14 +36,16 @@ export function stepFocus(layout: TimelineLayout, from: BarPlace, key: FocusKey)
   }
   return from;
 }
-/** Where the keyboard begins: the first bar in sight, else the nearest one to it. */
-export function firstFocus(layout: TimelineLayout, topRow: number, frame: StripFrame): BarPlace | null {
+/** Where the keyboard begins: enough in view, touching it, or nearest by start. */
+export function firstFocus(layout: TimelineLayout, topRow: number, { view }: { view: readonly [number, number] }): BarPlace | null {
   const row = filledRow(layout, topRow, 1) ?? filledRow(layout, topRow, -1); if (row === null) return null;
-  const bars = rowBars(layout, row), [from, to] = frame.view;
+  const bars = rowBars(layout, row), [from, to] = view;
+  let touching: number | undefined;
   for (let i = firstAt(bars, from); i < bars.count; i++) {
-    const start = itemAt(bars.start, i);
+    const start = itemAt(bars.start, i), end = itemAt(bars.end, i);
     if (start > to) break;
-    if (inSight(frame, start, itemAt(bars.end, i))) return placeAt(layout, row, i);
+    if (enoughInView(start, end, view)) return placeAt(layout, row, i);
+    if (end >= from) touching ??= i;
   }
-  return nearest(layout, row, from);
+  return touching === undefined ? nearest(layout, row, from) : placeAt(layout, row, touching);
 }
