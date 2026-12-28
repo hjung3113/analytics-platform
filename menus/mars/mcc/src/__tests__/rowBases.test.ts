@@ -54,6 +54,7 @@ describe('mccRowBasis', () => {
     basisId: MccRowBasisId;
     expectedLabels: string[];
     expectedGroups: (string | undefined)[];
+    expectedGroupDefs?: { id: string; label: string }[];
     expectedPlacedLabels: string[];
   }>([
     {
@@ -66,7 +67,13 @@ describe('mccRowBasis', () => {
         'VTM Get (PM1 - LL1)',
         'VTM Get (LL1 - PM1)',
       ],
-      expectedGroups: ['PM1', 'PM1', 'PM2', 'LL1', 'VTM', 'VTM'],
+      expectedGroups: ['m-pm1', 'm-pm1', 'm-pm2', 'm-ll1', 'm-vtm', 'm-vtm'],
+      expectedGroupDefs: [
+        { id: 'm-pm1', label: 'PM1' },
+        { id: 'm-pm2', label: 'PM2' },
+        { id: 'm-ll1', label: 'LL1' },
+        { id: 'm-vtm', label: 'VTM' },
+      ],
       expectedPlacedLabels: [
         'PM1 Purge',
         'PM1 Process',
@@ -86,6 +93,11 @@ describe('mccRowBasis', () => {
         'VTM Get (LL - PM)',
       ],
       expectedGroups: ['PM', 'PM', 'LL', 'VTM', 'VTM'],
+      expectedGroupDefs: [
+        { id: 'PM', label: 'PM' },
+        { id: 'LL', label: 'LL' },
+        { id: 'VTM', label: 'VTM' },
+      ],
       expectedPlacedLabels: [
         'PM Purge',
         'PM Process',
@@ -117,17 +129,21 @@ describe('mccRowBasis', () => {
     },
   ])(
     'builds $basisId rows and places bars end to end through placeTimelineBars',
-    ({ basisId, expectedLabels, expectedGroups, expectedPlacedLabels }) => {
-      const { rows, basis } = mccRowBasis(basisId, {
+    ({ basisId, expectedLabels, expectedGroups, expectedGroupDefs, expectedPlacedLabels }) => {
+      const result = mccRowBasis(basisId, {
         modules: MODULES,
         kinds: KINDS,
         wafers: WAFERS,
       });
+      const { rows, basis } = result;
 
       expect(rows.map(r => r.label)).toEqual(expectedLabels);
       expect(rows.map(r => r.group)).toEqual(expectedGroups);
       if (basisId === 'module' || basisId === 'wafer') {
         expect(rows.every(r => !('group' in r))).toBe(true);
+        expect('groups' in result).toBe(false);
+      } else {
+        expect(result.groups).toEqual(expectedGroupDefs);
       }
 
       const { placement, unplaced } = placeTimelineBars(SAMPLE_COLUMNS, basis);
@@ -171,6 +187,77 @@ describe('mccRowBasis', () => {
     ]);
     expect(Array.from(tm.basis.rowOf)).toEqual([0, 0]);
   });
+
+  it.each<{
+    name: string;
+    modules: readonly MccModule[];
+    kinds: readonly MccKind[];
+    expectedGroups: { id: string; label: string }[];
+    expectedRowGroups: string[];
+  }>([
+    {
+      name: 'separated same-name modules (PM1 / LL1 / PM1)',
+      modules: [
+        { id: 'm-pm1-a', name: 'PM1', type: 'PM' },
+        { id: 'm-ll1', name: 'LL1', type: 'LL' },
+        { id: 'm-pm1-b', name: 'PM1', type: 'PM' },
+      ],
+      kinds: [
+        { moduleId: 'm-pm1-b', motion: 'Purge' },
+        { moduleId: 'm-pm1-a', motion: 'Purge' },
+        { moduleId: 'm-ll1', motion: 'Pumping' },
+        { moduleId: 'm-pm1-a', motion: 'Process' },
+        { moduleId: 'm-pm1-b', motion: 'Process' },
+      ],
+      expectedGroups: [
+        { id: 'm-pm1-a', label: 'PM1' },
+        { id: 'm-ll1', label: 'LL1' },
+        { id: 'm-pm1-b', label: 'PM1' },
+      ],
+      expectedRowGroups: ['m-pm1-a', 'm-pm1-a', 'm-ll1', 'm-pm1-b', 'm-pm1-b'],
+    },
+    {
+      name: 'adjacent same-name modules (PM1 / PM1)',
+      modules: [
+        { id: 'm-pm1-a', name: 'PM1', type: 'PM' },
+        { id: 'm-pm1-b', name: 'PM1', type: 'PM' },
+      ],
+      kinds: [
+        { moduleId: 'm-pm1-b', motion: 'Purge' },
+        { moduleId: 'm-pm1-a', motion: 'Purge' },
+        { moduleId: 'm-pm1-a', motion: 'Process' },
+        { moduleId: 'm-pm1-b', motion: 'Process' },
+      ],
+      expectedGroups: [
+        { id: 'm-pm1-a', label: 'PM1' },
+        { id: 'm-pm1-b', label: 'PM1' },
+      ],
+      expectedRowGroups: ['m-pm1-a', 'm-pm1-a', 'm-pm1-b', 'm-pm1-b'],
+    },
+  ])(
+    'names Module-Motion groups by module id with contiguous runs for $name',
+    ({ modules, kinds, expectedGroups, expectedRowGroups }) => {
+      const { rows, groups } = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
+
+      expect(groups).toEqual(expectedGroups);
+      expect(rows.map(r => r.group)).toEqual(expectedRowGroups);
+
+      const groupIds = (groups ?? []).map(g => g.id);
+      expect(new Set(groupIds).size).toBe(groupIds.length);
+      const groupSet = new Set(groupIds);
+      const met = new Set<string>();
+      let prev: string | undefined;
+      for (const row of rows) {
+        expect(row.group).toBeDefined();
+        expect(groupSet.has(row.group!)).toBe(true);
+        if (row.group !== prev) {
+          expect(met.has(row.group!)).toBe(false);
+          met.add(row.group!);
+          prev = row.group;
+        }
+      }
+    },
+  );
 
   it('keeps case and symbols distinct and orders non-route before route with numeric motion order', () => {
     const modules: MccModule[] = [

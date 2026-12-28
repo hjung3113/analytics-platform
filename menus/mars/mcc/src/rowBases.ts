@@ -10,7 +10,7 @@ type ModuleEntry = { mod: MccModule; order: number };
 type KindRowDraft = {
   id: string;
   label: string;
-  group?: string;
+  group?: { id: string; label: string };
   majorOrder: number;
   motion: string;
   hasRoute: 0 | 1;
@@ -70,7 +70,7 @@ function buildWaferBasis(wafers: readonly MccWafer[]): { rows: TimelineRows['row
 export function mccRowBasis(
   id: MccRowBasisId,
   source: { modules: readonly MccModule[]; kinds: readonly MccKind[]; wafers: readonly MccWafer[] },
-): { rows: TimelineRows['rows']; basis: TimelineRowBasis } {
+): { rows: TimelineRows['rows']; groups?: TimelineRows['groups']; basis: TimelineRowBasis } {
   const moduleById = new Map<string, ModuleEntry>();
   const typeOrder = new Map<string, number>();
 
@@ -120,7 +120,7 @@ export function mccRowBasis(
       draft = {
         id: rowId,
         label,
-        group: modEntry.mod.name,
+        group: { id: modEntry.mod.id, label: modEntry.mod.name },
         majorOrder: modEntry.order,
         motion: kind.motion,
         hasRoute: fromEntry && toEntry ? 1 : 0,
@@ -143,7 +143,7 @@ export function mccRowBasis(
       draft = {
         id: rowId,
         label,
-        group: modType,
+        group: { id: modType, label: modType },
         majorOrder: typeOrder.get(modType) ?? 0,
         motion: kind.motion,
         hasRoute,
@@ -172,16 +172,20 @@ export function mccRowBasis(
   const sorted = [...draftById.values()].sort(compareKindRow);
   const rowIndexById = new Map<string, number>();
   const rows: { id: string; label: string; group?: string }[] = [];
+  const groups: { id: string; label: string }[] = [];
 
   for (let i = 0; i < sorted.length; i++) {
     const entry = sorted[i];
     if (!entry) continue;
     rowIndexById.set(entry.id, i);
-    rows.push(
-      entry.group !== undefined
-        ? { id: entry.id, label: entry.label, group: entry.group }
-        : { id: entry.id, label: entry.label },
-    );
+    if (entry.group !== undefined) {
+      rows.push({ id: entry.id, label: entry.label, group: entry.group.id });
+      if (groups.at(-1)?.id !== entry.group.id) {
+        groups.push(entry.group);
+      }
+    } else {
+      rows.push({ id: entry.id, label: entry.label });
+    }
   }
 
   const rowOf = new Uint32Array(source.kinds.length);
@@ -190,8 +194,6 @@ export function mccRowBasis(
     rowOf[i] = rowId !== undefined ? (rowIndexById.get(rowId) ?? 0) : 0;
   }
 
-  return {
-    rows,
-    basis: { by: 'kind', rowOf, rowCount: rows.length },
-  };
+  const basis: TimelineRowBasis = { by: 'kind', rowOf, rowCount: rows.length };
+  return id === 'module' ? { rows, basis } : { rows, groups, basis };
 }
