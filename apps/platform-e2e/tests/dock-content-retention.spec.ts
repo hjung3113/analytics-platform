@@ -187,7 +187,7 @@ for (const native of [true, false]) {
   });
 }
 
-test('a board body reveal restores held scroll in its first painted frame', async ({ page }, testInfo) => {
+test('a board body reveal keeps the reader’s new scroll through a later dock move', async ({ page }, testInfo) => {
   // Force a plain DOM insertion so the browser cannot preserve a hidden box’s scroll on its own.
   await page.addInitScript(() => {
     Object.defineProperty(Element.prototype, 'moveBefore', { value: undefined, configurable: true });
@@ -204,6 +204,15 @@ test('a board body reveal restores held scroll in its first painted frame', asyn
     element.scrollTop = 81;
     return element;
   });
+  const snapshot = (reveal = false) => probe.evaluate(async ({ body, read }, { padded, reveal }) => {
+    if (reveal) await new Promise<void>(resolve => {
+      requestAnimationFrame(() => {
+        body.style.removeProperty('display');
+        requestAnimationFrame(() => resolve());
+      });
+    });
+    return { ...read(), padded: padded.scrollTop };
+  }, { padded, reveal });
   try {
     await group(1).getByRole('button', { name: '칸 1 최대화' }).click();
     await expect(group(1).getByRole('button', { name: '원래 크기로' })).toBeVisible();
@@ -211,24 +220,18 @@ test('a board body reveal restores held scroll in its first painted frame', asyn
     await group(1).getByRole('button', { name: '원래 크기로' }).click();
     await drop(tab(2), slot(1), 'left');
     expect((await group(2).boundingBox())!.x).toBeLessThan((await group(1).boundingBox())!.x);
-    expect(await probe.evaluate(({ read }) => read().scroll)).toEqual([0, 0]);
-
-    const firstFrame = await probe.evaluate(({ body, read }) => new Promise<ReturnType<typeof read>>(resolve => {
-      requestAnimationFrame(() => {
-        body.style.removeProperty('display');
-        // The reveal frame's layout and ResizeObserver delivery occur between these callbacks.
-        requestAnimationFrame(() => resolve(read()));
-      });
-    }));
-    expect(firstFrame).toMatchObject({ connected: true, scroll: [45, 90] });
-    expect(await padded.evaluate(element => element.scrollTop)).toBe(81);
+    expect(await snapshot()).toMatchObject({ scroll: [0, 0], padded: 0 });
+    expect(await snapshot(true)).toMatchObject({ connected: true, scroll: [0, 0], padded: 0 });
     await evidence(page, testInfo, 'dock-body-revealed');
-    await probe.evaluate(({ scroll }) => scroll(31, 72));
+    await probe.evaluate(({ scroll }, padded) => {
+      scroll(31, 72);
+      padded.scrollTop = 63;
+    }, padded);
+    expect(await snapshot()).toMatchObject({ scroll: [31, 72], padded: 63 });
     await padded.evaluate(element => { element.scrollTop = 0; });
     await drop(tab(2), slot(1), 'right');
     expect((await group(2).boundingBox())!.x).toBeGreaterThan((await group(1).boundingBox())!.x);
-    expect(await probe.evaluate(({ read }) => read().scroll)).toEqual([31, 72]);
-    expect(await padded.evaluate(element => element.scrollTop)).toBe(0);
+    expect(await snapshot()).toMatchObject({ connected: true, scroll: [31, 72], padded: 0 });
   } finally {
     await padded.dispose();
     await probe.dispose();
