@@ -4,7 +4,8 @@ import { cellOf, type SideScreen } from './tab-stamp';
 export type SideFocusRequest = { readonly tab: string; readonly pane: string; readonly follows: boolean };
 /** What the shell tells of its page. No value: the focus also changes without an event, so one kept here would be out of date when it is needed. */
 export type SideFocusReader = { focusedPane: (tab: string) => string | null };
-type Shown = { owner: string; tab: string; sides: readonly SideScreen[] };
+/** `first`: the address is of a menu, so the tab has its first screen. */
+type Shown = { owner: string; tab: string; first: boolean; sides: readonly SideScreen[] };
 
 /**
  * The one request for the focus, beside the accepted address. It changes only when an address is accepted or somebody acts, never by a render: what is not
@@ -12,19 +13,16 @@ type Shown = { owner: string; tab: string; sides: readonly SideScreen[] };
  */
 export function createSideFocus() {
   let request: SideFocusRequest | null = null;
-  /** Undefined until a shell listens for the first time, null once it is hidden or gone. */
+  /** Undefined until a shell listens, and as one is taken away that may be back in the same step; null once it has left. */
   let reader: SideFocusReader | null | undefined;
-  /** Who listened as the request was made. */
-  let heardBy: typeof reader;
   let shown: Shown | undefined;
   const listeners = new Set<() => void>();
   const set = (next: SideFocusRequest | null) => {
     if (next === request) return;
     request = next;
-    heardBy = reader;
     for (const listener of listeners) listener();
   };
-  const holds = ({ tab, sides }: Shown, now: SideFocusRequest) => now.tab === tab && (now.pane === '' || sides.some(({ id }) => id === now.pane));
+  const holds = ({ tab, first, sides }: Shown, now: SideFocusRequest) => now.tab === tab && (now.pane === '' ? first : sides.some(({ id }) => id === now.pane));
   /** The screen that stands now in the cell that has the focus, where another screen or menu stood before. The page still has the screens of before. */
   const follower = (before: Shown, now: Shown) => {
     const from = reader?.focusedPane(now.tab);
@@ -61,13 +59,20 @@ export function createSideFocus() {
     },
     /** With `which`, only while that is the one. */
     end(which?: SideFocusRequest) { if (which === undefined || which === request) set(null); },
-    /** Until the function it gives is called: then what this shell heard is over. */
+    /**
+     * Until the function it gives is called. A shell that is hidden or goes away ends the request. React also takes the effects of a shell away and repeats
+     * them inside one call (StrictMode): a microtask runs after that call, so by then the shell is back or it has left.
+     */
     attach(next: SideFocusReader) {
       reader = next;
       return () => {
         if (reader !== next) return;
-        reader = null;
-        if (heardBy === next) set(null);
+        reader = undefined;
+        queueMicrotask(() => {
+          if (reader !== undefined) return;
+          reader = null;
+          set(null);
+        });
       };
     },
   };

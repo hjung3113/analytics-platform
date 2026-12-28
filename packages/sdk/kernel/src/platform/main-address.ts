@@ -175,7 +175,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     }
   }
 
-  const sidesNow = (owner: TabOwner) => ({ owner: owner.id, tab: shownTab(owner), sides: sides(owner) });
+  const sidesNow = (owner: TabOwner, { menuFor }: AddressEnvironment) => ({ owner: owner.id, tab: shownTab(owner), first: menuFor(entry.arrival.url) !== undefined, sides: sides(owner) });
   function announce() {
     for (const listener of listeners) listener();
   }
@@ -184,7 +184,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (env) env.usageNav.current.via = via;
   }
 
-  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened, history = false }: { scroll?: boolean; giveUp?: boolean; opened?: string; history?: boolean } = {}) {
+  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false, opened }: { scroll?: boolean; giveUp?: boolean; opened?: string } = {}) {
     if (plan.move.kind === 'traversal') {
       requestFocus(env.pageNavigation, plan.move.focus);
       publishVia('history', env);
@@ -213,7 +213,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     keepTab();
     // Before `announce`, so the page still has the screens of the address before. The owner is asked anew: a session can have ended by now.
     const owner = ownerNow();
-    if (env.tabOwner) sideFocus.accept(owner && sidesNow(owner), { opened, history });
+    if (env.tabOwner) sideFocus.accept(owner && sidesNow(owner, env), { opened, history: plan.move.kind === 'traversal' || (plan.move.kind === 'stamp' && plan.move.by === 'history') });
     announce();
     if (scroll && plan.move.kind === 'write') scrollMain();
   }
@@ -434,7 +434,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           const call = planWindowMove(from, reached, arrived, state);
           if (call) correct(location, call, 'SettingsWindowHistoryError'); else holdStamp(state, window, true);
           countMove('another');
-          accept({ entry: { ...entry, idx, seg: reached.seg }, memos: [], move: { kind: 'stamp' } }, env, { history: true });
+          accept({ entry: { ...entry, idx, seg: reached.seg }, memos: [], move: { kind: 'stamp', by: 'history' } }, env);
           return false;
         }
         // Reached another way, the entry behind may show anything by now: this window closes in place (ADR-0191).
@@ -449,7 +449,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const record = idx === null || step === undefined ? undefined : memos.origin(step, { url: arrived.url, owner: env.originProofs });
         const arrival = planPopArrival(from, { idx, seg, stamp, window, over }, arrived, record, { ...env, generation: Symbol() });
         countMove('another');
-        accept(arrival, env, { giveUp: plan.giveUp, history: true });
+        accept(arrival, env, { giveUp: plan.giveUp });
         return false;
       }
       case 'compensate': {
@@ -618,7 +618,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       if (environment && environment.tabOwner?.id !== env.tabOwner?.id) entry = { ...entry, paired: false };
       environment = env;
       keepTab();
-      if (env.tabOwner) sideFocus.bind(sidesNow(env.tabOwner));
+      if (env.tabOwner) sideFocus.bind(sidesNow(env.tabOwner, env));
     },
     reportWith(next: (error: unknown) => string) {
       reporter = next;

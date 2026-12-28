@@ -8,6 +8,7 @@ let tidy: () => void;
 let load: (panes?: number) => Promise<void>;
 let narrow: () => void;
 let fail: () => Promise<void>;
+let settleDownload: (ok: boolean) => void;
 beforeEach(async () => {
   vi.resetModules();
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -32,6 +33,7 @@ beforeEach(async () => {
     await waitFor(() => { expect(document.querySelectorAll('[data-pane-dock] [role="tab"]')).toHaveLength(panes); });
     await shell.settle();
   };
+  settleDownload = ok => { answer(ok); };
   fail = async () => {
     await act(async () => { answer(false); });
     await screen.findByRole('button', { name: '다시 시도' });
@@ -254,4 +256,33 @@ it('an approval review that closes by itself gives the first screen the focus, a
   expect(document.activeElement?.id).toBe('platform-main');
   await load();
   expect(focused()).toBe('옆 화면 메뉴 b');
+});
+
+it.each<[string, () => Promise<void>, boolean]>([
+  ['a pair, as the dock of another layout fails', async () => { await show(beside('p1', 'b')); }, true],
+  ['a pair, and nothing fails', async () => { await show(beside('p1', 'b')); }, false],
+  ['a pair that stays while the dock for one screen more fails', async () => { await show(beside('p1', 'b')); await show(beside('p1', 'b'), beside('p2', 'c')); }, true],
+])('L26: a screen picked under a review takes the focus as the review closes: %s', async (_, shown, fails) => {
+  const { OpenApprovalReview } = await import('../../saved-view/approvalReview');
+  const { REVIEW_PARTS } = await import('../../saved-view/reviewParts');
+  const { testSavedView } = await import('@ap/kernel/testing');
+  const { useContext } = await import('react');
+  let openReview: import('react').ContextType<typeof OpenApprovalReview>;
+  const Reviewer = () => { openReview = useContext(OpenApprovalReview); return null; };
+  shell.inPage.draw = name => name === 'a' && <Reviewer />;
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'), beside('p2', 'c'));
+  await shown();
+  const view = testSavedView({ id: 'v1', kind: 'menu-view', menuId: 'a', page: [], chartOptions: {}, layout: null, panels: [], context: {} } as never) as never;
+  act(() => {
+    openReview!({
+      proposal: { view, reason: '열 수 없는 뷰' }, requester: 'u9', origin: { visit: shell.host.visit, entry: shell.host.appliedUrl },
+      parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+    });
+  });
+  const review = await screen.findByRole('region', { name: '승인 검토' });
+  await shell.search('b');
+  if (fails) { await act(async () => { settleDownload(false); }); await shell.settle(); }
+  fireEvent.click(within(review).getByRole('button', { name: /닫기/ }));
+  await waitFor(() => { expect(focused()).toBe('옆 화면 메뉴 b'); });
 });

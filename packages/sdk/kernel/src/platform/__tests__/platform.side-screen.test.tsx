@@ -473,10 +473,10 @@ describe('unsaved input in the side screen (#4523)', () => {
       expect([first === focused, tabs.sideFocus.get()]).toEqual([false, null]);
     });
 
-    it('E7: what a shell has heard ends as it is hidden, and nothing is asked until it is back', () => {
+    it('E7: a request ends as the shell is hidden, and nothing is asked until it is back', async () => {
       start();
       opened(third);
-      act(() => { leaveShell(); });
+      await settle(() => { leaveShell(); });
       expect(asked()).toBeNull();
       opened(second);
       expect(asked()).toBeNull();
@@ -485,14 +485,47 @@ describe('unsaved input in the side screen (#4523)', () => {
       expect(opened(third)).toBe(tabs.focusRequest?.pane);
     });
 
-    it('an opening before the first shell listens waits for it', () => {
+    it('L23: an opening before the first shell listens waits for it, stays as StrictMode repeats its effects, and ends as it is hidden', async () => {
+      focused = null;
       window.history.replaceState(null, '', '/mars/first?v=1');
       load();
       const first = opened(third);
       attach();
-      act(() => { leaveShell(); });
-      attach();
+      await settle(() => { leaveShell(); leaveShell = tabs.sideFocus.attach({ focusedPane: () => focused }); });
       expect(asked()).toEqual([true, first, false]);
+      await settle(() => { leaveShell(); });
+      expect(asked()).toBeNull();
+    });
+
+    it('E7: what is opened while StrictMode repeats the effects stays', async () => {
+      start();
+      await settle(() => { leaveShell(); tabs.setSide(third); leaveShell = tabs.sideFocus.attach({ focusedPane: () => focused }); });
+      expect(asked()).toEqual([true, ids()[0], false]);
+    });
+
+    it('L24: an address without a menu has no first screen, so a request for it ends there and none is made', () => {
+      start();
+      act(() => { tabs.sideFocus.ask(''); });
+      expect(asked()).toEqual([true, '', false]);
+      act(() => { left().navigate('/board'); });
+      expect(window.location.pathname).toBe('/board');
+      expect(tabs.sideFocus.get()).toBeNull();
+      act(() => { tabs.sideFocus.ask(''); });
+      expect(tabs.sideFocus.get()).toBeNull();
+    });
+
+    it('L25: a confirmed Back ends it also where the browser refuses the replay', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      open('/mars/selecting?v=1&q=A');
+      attach();
+      act(() => { tabs.setSide(second); });
+      dirty('right');
+      await go(-1);
+      act(() => { tabs.sideFocus.ask(''); });
+      expect(asked()).toEqual([true, '', false]);
+      vi.spyOn(window.history, 'go').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+      act(() => leave!.confirm());
+      expect([new URL(window.location.href).searchParams.get('q'), leave, asked()]).toEqual(['A', null, null]);
     });
 
     it('E8: only the very request that was given ends with it', () => {
