@@ -126,6 +126,18 @@ describe('the view', () => {
     rerender(tree({ view, data: { ...data, revision: 'two' } })); flush();
     expect(view.get().time).toEqual([0, 424 * S]);
   });
+  it('says who moved it, from where to where: a held key is one move, a scroll or another place of the keyboard none', () => {
+    const view = new TimelineViewStore(), moves: string[] = [], { rerender } = shown({ view });
+    view.onMove(({ phase, by, state: { time, rowHeight } }) => { moves.push(`${phase} ${by} ${time ? Math.round((time[1] - time[0]) / S) : 'all'} ${rowHeight === 'all' ? rowHeight : Math.round(rowHeight)}`); });
+    const said = () => moves.splice(0);
+    fireEvent.click(screen.getByRole('button', { name: '확대' })); expect(said()).toEqual(['start person 424 24', 'end person 339 24']); flush();
+    view.set({ time: [0, 100 * S] }); expect(said()).toEqual(['start code 339 24', 'end code 100 24']); flush();
+    view.set({ rowHeight: 12 }, { by: 'person' }); expect(said()).toEqual(['start person 100 24', 'end person 100 12']); flush();
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(region(), { key: 'ArrowUp', altKey: true }); expect(said()).toEqual(['start person 100 12']);
+    fireEvent.keyUp(region(), { key: 'ArrowUp' }); expect(said()).toEqual(['end person 100 18']); flush();
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); flush(); drag(20, 60); expect(said()).toEqual([]);
+    rerender(tree({ view, data: { ...data, revision: 'two' } })); expect(said()).toEqual(['start code 100 18', 'end code 424 24']);
+  });
   it('moves to another holder of the view', () => {
     const first = new TimelineViewStore(), second = new TimelineViewStore({ time: [100 * S, 200 * S] }), { rerender } = shown({ view: first });
     rerender(tree({ view: second })); flush();

@@ -51,6 +51,8 @@ export type TimelineProps = {
   /** Height of the axis and the rows. The default is 360 px. */
   height?: number;
   formatTick?: (time: number) => string;
+  /** The shortest time a zoom goes to, in ms: finer than the data there is nothing to see. 1 ms when omitted. */
+  leastSpan?: number;
   /** A further line about a bar, for the tooltip, the summary and the screen reader. */
   describeBar?: (barId: string) => string | undefined;
   description?: ReactNode;
@@ -107,7 +109,7 @@ export function Timeline(props: TimelineProps) {
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
   const state: TimelineState = {
-    data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.height,
+    data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.height, leastSpan: props.leastSpan,
     noData: m('chartNoData'), loading: m('intervalLoading'), failed: m('timelineFailed'),
     describe: place => describe(place, [place.row]), formatTick: time => props.formatTick?.(time), describeTimes: timesText,
     onSelect: id => { setFocusText(''); select(id); }, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover,
@@ -146,14 +148,14 @@ export function Timeline(props: TimelineProps) {
     }
     if (event.ctrlKey || event.metaKey) return;
     if (event.altKey) {
-      if (key === 'ArrowUp' || key === 'ArrowDown') { event.preventDefault(); at.resizeRows(key === 'ArrowUp' ? 1 : -1); }
+      if (key === 'ArrowUp' || key === 'ArrowDown') { event.preventDefault(); at.resizeRowsByKey(key === 'ArrowUp' ? 1 : -1); }
       return;
     }
     if (brush.keyDown(event, at.view())) return;
     if (isFocusKey(key)) { event.preventDefault(); const place = at.moveFocus(key); setFocusText(place ? describe(place, [place.row]) : ''); }
     else if (key === 'Enter') { const place = at.focus(); if (place) { event.preventDefault(); select(place.chunk.barId(place.bar)); } }
-    else if (key === '+' || key === '=') { event.preventDefault(); at.zoom(0.8); }
-    else if (key === '-') { event.preventDefault(); at.zoom(1.25); }
+    else if (key === '+' || key === '=') { event.preventDefault(); at.zoomByKey(0.8); }
+    else if (key === '-') { event.preventDefault(); at.zoomByKey(1.25); }
   }
   /** The menu key sends the same event as a right click, to the element that has the focus. */
   function onContextMenu(event: React.MouseEvent<HTMLElement>) {
@@ -175,7 +177,7 @@ export function Timeline(props: TimelineProps) {
   });
   const chosenText = chosen && describe(chosen, chosen.rows), { range } = brush;
 
-  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onContextMenu={onContextMenu}
+  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={() => { engine.current?.letGo(); }} onBlur={() => { engine.current?.letGo(); }} onContextMenu={onContextMenu}
     className="relative min-w-0 rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel">
     <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
       subtitle={props.description && <p className="text-xs text-text-muted">{props.description}</p>} actions={<>

@@ -14,8 +14,12 @@ export type TimelineViewState = {
   /** A height in px, or `all`: as low as it takes to see every row. */
   rowHeight: number | 'all';
 };
+/** Who moved the view: a person, by a gesture, a key or a button, or the code of the screen. */
+export type MovedBy = 'person' | 'code';
+/** One end of a move. Turns of the wheel that follow each other, a drag and a held key are one move each; scrolling the rows and walking the bars by arrow keys are none. */
+export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood at that moment. A cancelled drag ends as it started. */ state: TimelineViewState };
 /** What a mounted timeline does for its view. */
-export type ViewTarget = { apply: (next: Partial<TimelineViewState>) => void; revealBar: (barId: string) => boolean };
+export type ViewTarget = { apply: (next: Partial<TimelineViewState>, by: MovedBy) => void; revealBar: (barId: string, by: MovedBy) => boolean };
 type Listener = (state: TimelineViewState) => void;
 
 /** How long a view must rest to be settled. */
@@ -27,16 +31,20 @@ const SETTLED_MS = 150;
  */
 export type TimelineView = {
   get: () => TimelineViewState;
-  set: (next: Partial<TimelineViewState>) => void;
+  /** `by: 'person'` when a button of the screen asks for it; otherwise it counts as code. */
+  set: (next: Partial<TimelineViewState>, options?: { by?: MovedBy }) => void;
   /** Brings a bar into sight. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. */
-  revealBar: (barId: string) => boolean;
+  revealBar: (barId: string, options?: { by?: MovedBy }) => boolean;
   /** `frame`: with every drawn frame that moved. `settled`: once it has rested. Returns the way to stop. */
   subscribe: (listener: (state: TimelineViewState) => void, options: { when: 'frame' | 'settled' }) => () => void;
+  /** The start and the end of every move of the view, so that a screen can keep steps to go back to. Returns the way to stop. */
+  onMove: (listener: (move: TimelineMove) => void) => () => void;
 };
 /** The view and what its timeline alone uses. */
 export class TimelineViewStore implements TimelineView {
   #state: TimelineViewState; #target: ViewTarget | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
   #listeners = { frame: new Set<Listener>(), settled: new Set<Listener>() };
+  readonly #moves = new Set<(move: TimelineMove) => void>();
   /** The query this place belongs to; another one starts again from the initial view. */
   revision: string | null = null;
   readonly initial: TimelineViewState;
@@ -45,10 +53,16 @@ export class TimelineViewStore implements TimelineView {
     this.#state = this.initial;
   }
   get(): TimelineViewState { return this.#state; }
-  set(next: Partial<TimelineViewState>): void {
-    if (this.#target) this.#target.apply(next); else this.report({ ...this.#state, ...next });
+  set(next: Partial<TimelineViewState>, { by = 'code' }: { by?: MovedBy } = {}): void {
+    if (this.#target) { this.#target.apply(next, by); return; }
+    this.moving('start', by, this.#state); this.report({ ...this.#state, ...next }); this.moving('end', by, this.#state);
   }
-  revealBar(barId: string): boolean { return this.#target?.revealBar(barId) ?? false; }
+  revealBar(barId: string, { by = 'code' }: { by?: MovedBy } = {}): boolean { return this.#target?.revealBar(barId, by) ?? false; }
+  onMove(listener: (move: TimelineMove) => void): () => void {
+    const own = (move: TimelineMove) => { listener(move); };
+    this.#moves.add(own); return () => { this.#moves.delete(own); };
+  }
+  moving(phase: TimelineMove['phase'], by: MovedBy, state: TimelineViewState): void { for (const listener of [...this.#moves]) listener({ phase, by, state }); }
   subscribe(listener: Listener, { when }: { when: 'frame' | 'settled' }): () => void {
     const own: Listener = state => { listener(state); };
     this.#listeners[when].add(own);

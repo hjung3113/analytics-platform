@@ -159,6 +159,8 @@ const view = useTimelineView({ initial: { time: [from, to] } });
 
 - `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
 - 보이는 시간은 렌더링에 들어오지 않는다. 따라가야 하는 패널은 `view.subscribe(listener, { when: 'settled' })`로 듣는다.
+- `view.onMove(({ phase, by, state }) => …)`는 움직임 하나의 시작과 끝을 알린다. 화면의 단추가 사람 대신 `view.set`이나 `view.revealBar`를 부르면 `{ by: 'person' }`을 함께 준다. 주지 않으면 코드가 움직인 것이다.
+- `leastSpan`(ms)은 확대가 멈추는 가장 짧은 시간이다. 데이터보다 잘게 확대하면 빈 화면만 보이므로 데이터에 맞춰 준다. 기본은 1ms다.
 - `selectedBarId`와 `range`는 주지 않으면 시간선이 스스로 갖는다. `onRangeChange`는 끄는 동안에도 불린다.
 - 규칙은 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)이 맡는다.
 

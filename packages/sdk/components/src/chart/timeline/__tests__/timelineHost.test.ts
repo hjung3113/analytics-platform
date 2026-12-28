@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { analysisGesture, type GestureOf } from '../timelineGestures';
 import type { TimelineBrush, TimelineFrame, TimelineScene } from '../timelineHost';
 
 let color = 'rgb(1, 1, 1)';
@@ -100,4 +101,81 @@ it('reads the colours again and draws once when the theme changes', () => {
   color = 'rgb(2, 2, 2)'; const drawn = frames.length; themeChanged(); themeChanged();
   expect(host.color('text-secondary')).toBe('rgb(2, 2, 2)'); flush(); expect(frames).toHaveLength(drawn + 1);
   expect(new Set(written)).toEqual(new Set(['rgb(2, 2, 2)']));
+});
+
+/** An analysis timeline whose gestures can be given. Its rows are 24 px at first. */
+function analysisTimeline(gestureOf: GestureOf = analysisGesture, leastSpan?: number) {
+  const moves: string[] = [], ranges: unknown[] = []; let high = 24, held = 0;
+  const canvas = document.createElement('canvas'), axis = document.createElement('canvas');
+  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis, spacer: document.createElement('div'), tooltip: document.createElement('div') }, {
+    gutter: 112, gestureOf, leastSpan: () => leastSpan,
+    analysis: { onRange: range => { ranges.push(range); }, rowHeight: () => high, resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; }, onMoving: phase => { moves.push(phase); } },
+    domain: () => [0, 1000], contentHeight: () => 240, boxHeight: () => 200, tickSpacing: () => undefined, formatTick: time => String(time), restyle: () => {},
+    drawHeader: () => {}, drawRows: () => false, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {}, hoverAt: () => ({ text: null, ofFrame: false }), press: () => {}, onHover: () => {},
+  }, null);
+  flush();
+  const point = (type: string, x: number, y: number, init: PointerEventInit = {}, on = canvas) => { on.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, button: 0, ...init })); };
+  const wheel = (init: WheelEventInit) => { canvas.dispatchEvent(new WheelEvent('wheel', { cancelable: true, clientX: 300, ...init })); };
+  return { host, axis, moves, ranges, point, wheel, rowHeight: () => high, holds: () => held };
+}
+const span = ([from, to]: readonly [number, number]) => to - from;
+
+it('asks one function what an event does, with the part it starts on', () => {
+  const asked: string[] = [], { axis, point, wheel, host, rowHeight } = analysisTimeline((event, part) => {
+    asked.push(`${event.type} ${part}`); return event.type === 'wheel' ? 'both.zoom' : part === 'axis' ? 'time.zoom' : part === 'names' ? 'rows.zoom' : null;
+  });
+  wheel({ deltaY: -100 }); expect(span(host.view())).toBeLessThan(1000); expect(rowHeight()).toBeGreaterThan(24);
+  host.showAll(); flush();
+  // The time axis: pulled to the right it is longer, and the time under the pointer stays.
+  point('pointerdown', 300, 5, {}, axis); point('pointermove', 350, 5, {}, axis); point('pointerup', 350, 5, {}, axis); flush();
+  const [from, to] = host.view(), time = (300 - 112) / 488 * 1000; expect(to - from).toBeCloseTo(1000 * Math.exp(-0.5)); expect(from + (300 - 112) / 488 * (to - from)).toBeCloseTo(time);
+  // The names: pulled down the rows are higher, and the time stays.
+  const high = rowHeight(); point('pointerdown', 20, 50); point('pointermove', 20, 100); point('pointerup', 20, 100);
+  expect(rowHeight()).toBeCloseTo(high * Math.exp(0.5)); expect(host.view()).toEqual([from, to]);
+  point('pointerdown', 300, 50); point('pointermove', 400, 50); expect(host.view()).toEqual([from, to]);
+  expect(asked).toEqual(['wheel plot', 'pointerdown axis', 'pointerdown names', 'pointerdown plot']);
+});
+
+it('leaves the axis and the names alone without other gestures', () => {
+  const { axis, point, host, ranges, moves } = analysisTimeline();
+  for (const [x, on] of [[300, axis], [20, undefined]] as const) { point('pointerdown', x, 5, {}, on); point('pointermove', x + 80, 80, {}, on); point('pointerup', x + 80, 80, {}, on); }
+  expect(host.view()).toEqual([0, 1000]); expect(ranges).toEqual([]); expect(moves).toEqual([]);
+});
+
+it.each(['Escape', 'blur', 'pointercancel'])('goes back to what stood before a drag that ends by %s', how => {
+  const { host, point, moves, rowHeight } = analysisTimeline(event => event.type === 'wheel' ? null : 'both.zoom');
+  host.zoom(0.5); flush(); const before = host.view();
+  point('pointerdown', 300, 50); point('pointermove', 420, 90); expect(host.view()).not.toEqual(before); expect(rowHeight()).not.toBe(24);
+  if (how === 'Escape') host.dropDrag(); else if (how === 'blur') window.dispatchEvent(new Event('blur')); else point('pointercancel', 420, 90);
+  expect(host.view()).toEqual(before); expect(rowHeight()).toBe(24); expect(moves).toEqual(['start', 'end']);
+  point('pointermove', 500, 90); expect(host.view()).toEqual(before);
+});
+
+it('keeps a plain timeline where a cancelled drag left it', () => {
+  const { host, point } = timeline(); flush(); host.zoom(0.5); flush(); const before = host.view();
+  point('pointerdown', 300); point('pointermove', 200); const moved = host.view(); host.dropDrag();
+  expect(moved).not.toEqual(before); expect(host.view()).toEqual(moved);
+});
+
+it('takes turns of the wheel that follow each other as one move, and a drag as another', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const { moves, wheel, point, host } = analysisTimeline();
+    wheel({ deltaY: -100, ctrlKey: true }); vi.advanceTimersByTime(100); wheel({ deltaY: -100, ctrlKey: true }); vi.advanceTimersByTime(100); expect(moves).toEqual(['start']);
+    vi.advanceTimersByTime(60); expect(moves).toEqual(['start', 'end']);
+    wheel({ deltaY: 40, shiftKey: true }); point('pointerdown', 300, 50, { shiftKey: true }); point('pointermove', 260, 50); expect(moves.slice(2)).toEqual(['start', 'end', 'start']);
+    point('pointerup', 260, 50); vi.advanceTimersByTime(500); expect(moves.slice(2)).toEqual(['start', 'end', 'start', 'end']);
+    host.startMoving('key'); host.startMoving('key'); host.stopMoving(); expect(moves.slice(6)).toEqual(['start', 'end']);
+  } finally { vi.useRealTimers(); }
+});
+
+it('says nothing about moving while a range is picked', () => {
+  const { moves, ranges, point } = analysisTimeline(); point('pointerdown', 200, 50); point('pointermove', 300, 50); point('pointerup', 300, 50);
+  expect(moves).toEqual([]); expect(ranges).toHaveLength(2);
+});
+
+it('zooms no closer than the shortest time it is given', () => {
+  const { host } = analysisTimeline(undefined, 50); for (let i = 0; i < 40; i++) host.zoom(0.5);
+  expect(span(host.view())).toBeCloseTo(50);
+  const plain = timeline(); for (let i = 0; i < 40; i++) plain.host.zoom(0.5); expect(span(plain.host.view())).toBeCloseTo(1);
 });
