@@ -1,3 +1,4 @@
+import { screenName } from './tab-memory';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hiddenKeysOf } from '../context/hiddenState';
@@ -13,7 +14,7 @@ import { dropResetKeys } from '../context/paneContext';
 import { composePagePatch, drillLevelChanged, drillLevelKeys, drillBasisRejected, firstDrillProblem } from '../context/drillReset';
 import { drillValueLabel } from '../context/drillValueLabel';
 import { offeredScreens, recentScreenOf, recentScreenPatch, type RecentOwner, type ScreenRecent } from '../context/recentScreens';
-import { appliedQueryPolicy, createDraftStore, defaultQueryPeriod, deriveScreenDraft, useScreenDraftEffects } from '../query/draft-state';
+import { appliedQueryPolicy, createDraftStore, defaultQueryPeriod, deriveScreenDraft, draftConditions, useScreenDraftEffects } from '../query/draft-state';
 import { SITE_BOUND_FIELDS, withoutSiteBound } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner } from '../saved-view/entry-runner';
@@ -591,7 +592,13 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const draftPage = derive('draftPage', [applyMode, page, chartChannels], () => applyMode && chartChannels ? page.filter(([key]) => !chartChannels.has(key)) : page);
   const draftExtras = applyMode ? declared.parsed?.extras ?? extras : extras;
   const hiddenKeys = hiddenKeysOf(routeMenu, { mode, addressStateMode });
-  const draft = deriveScreenDraft(memo, { hiddenKeys, store: source.draftStore, menu: routeMenu, identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
+  const appliedDraft = applyMode && source.draftStore
+    ? derive('appliedDraft', [routeMenu, global, draftPage], () => draftConditions({ global, page: draftPage, menu: routeMenu })) : undefined;
+  const record = route && source.draftStore
+    ? derive('draftRecord', [route, global.scopeId], () => ({ screen: screenName(route.menu.id, route.params), scopeId: global.scopeId })) : undefined;
+  const draft = deriveScreenDraft(memo, {
+    hiddenKeys, store: source.draftStore, shared: source.sharedDraft, record, applied: appliedDraft, menu: routeMenu,
+    identity: `${routeMenu?.id ?? ''}\0${pathname}`, session, url: hidden && hidden.length > 0 && parsed ? pathname + buildQuery(global, draftPage, draftExtras) : appliedUrl,
     global, page: draftPage, extras: draftExtras, extraContextReset: chartKeys, defaultRangeTo, scope: scopeView, adapter, axes: equipmentAxes, can, invalid: routeContractError !== null || rejectedLevel >= 0, badDrillFormat,
     commit: commitState, setGlobal, setPage, history: app.pub.queryHistoryStore, revision: app.pub.revision, currentRevision: app.internal.currentRevision, allowed: route !== null && app.pub.canOpen(route.menu.id) }, runtime.draftStore, runtime.active, draftInput, historyInput);
   const { queryDraft, queryHistory } = draft;

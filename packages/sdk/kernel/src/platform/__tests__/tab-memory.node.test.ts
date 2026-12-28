@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyGlobal } from '@ap/contracts';
+import { readTabStamp } from '../tab-stamp';
 import type { NavigationGuard } from '../navigationGuard';
 import { createTabMemory, screenName, type EntryPlace, type Place, type PlaceDestination, type TabEntry, type TabGeneration, type WorkLoses, type WorkPlace } from '../tab-memory';
 
@@ -534,3 +535,176 @@ describe('tab display state (#4754)', () => {
     expect(navGuard()).toBe(false);
   });
 });
+
+describe('records held through a pane home', () => {
+  it.each<[string, string, (caseOf: ReturnType<typeof besideCase>) => void]>([
+    ['S beside H, H beside J, S evicted, H reopened, back to J', 'chain', (caseOf: ReturnType<typeof besideCase>) => {
+      const { memory, source, host, next, at, put, hold, shows } = caseOf;
+      put();
+      memory.arrive(shows(host));
+      hold([host], [source], [host]);
+      const pane = { ...at, drawnAt: { tab: host, place: 'side:p' } } satisfies WorkPlace;
+      const mount = {};
+      memory.display.enter(pane, mount);
+      expect(memory.display.put(pane, mount, 'chart', 'front')).toBe(true);
+      const recent = memory.recents.of(at.place, at.tab);
+      recent.own(OWNER);
+      recent.leave(OWNER, { id: 'chart', step: '', conditions: '', global: emptyGlobal, page: [] });
+      const kept = () => [memory.work.read(at), memory.display.read(at, 'chart'), recent.read(OWNER).map(row => row.id)];
+
+      memory.arrive(shows(next));
+      hold([next], [host, source], [host, next]);
+      memory.arrive({ kind: 'none', tab: next });
+      hold([next], [host], [host]);
+      expect(kept()).toEqual(['panels', 'front', ['chart']]);
+      memory.arrive(shows(host));
+      hold([host, next], [], [host]);
+      expect(memory.unsaved.read('side:p', 'made')).toBe(true);
+      expect(kept()).toEqual(['panels', 'front', ['chart']]);
+      memory.arrive(shows(next));
+      hold([next], [host], [host, next]);
+      expect(memory.unsaved.read('side:p', 'made')).toBe(true);
+      expect(kept()).toEqual(['panels', 'front', ['chart']]);
+    }],
+    ['a closed source without a holder ends', 'unheld', ({ memory, put, at, source, host, hold }) => {
+      put(false);
+      hold([host], [source], []);
+      expect(memory.work.read(at)).toBe('panels');
+      hold([host], [], []);
+      expect(memory.work.read(at)).toBe('panels');
+      memory.arrive({ kind: 'none', tab: host });
+      hold([host], [], []);
+      expect(memory.work.read(at)).toBeUndefined();
+    }],
+    ['an in-flight save reaches the receiver at the new drawing', 'save', ({ memory, at, put, host }) => {
+      put();
+      const pane = { ...at, drawnAt: { tab: host, place: 'side:p' } } satisfies WorkPlace;
+      const mount = {};
+      expect(memory.work.put(pane, mount, 'panels', true, true)).toBe(true);
+      memory.work.attach(pane, answer => memory.work.put(pane, mount, answer, false, true));
+      expect(memory.work.send(at, 'saved')).toBe(true);
+      expect(memory.work.read(pane)).toBe('saved');
+    }],
+    ['the drawing asks on reload even with a closed home tab', 'reload', ({ memory, at, put, host, source, hold, asks }) => {
+      put();
+      hold([host], [source], [host]);
+      expect(memory.work.put({ ...at, drawnAt: { tab: host, place: 'side:p' } }, {}, 'panels', true, true)).toBe(true);
+      expect(asks()).toBe(true);
+    }],
+    ['renewing retires work and changing people retires all records', 'renewal', ({ store, memory, at, put }) => {
+      put();
+      memory.display.enter(at, {});
+      const renewed = { ...NOW, renewal: 's1:2' };
+      store.enter(renewed);
+      expect(store.of(renewed).work.read(at)).toBeUndefined();
+      const another = { session: 's2', renewal: 's2:1' };
+      store.enter(another);
+      expect(store.of(another).work.read(at)).toBeUndefined();
+      expect(store.of(another).drafts).not.toBe(memory.drafts);
+      expect(store.of(another).recents).not.toBe(memory.recents);
+    }],
+    ['the shown entry takes priority over the list', 'entry', ({ memory, at, put, host, next, hold, shows }) => {
+      put();
+      hold([host, next], [], [next]);
+      expect(memory.unsaved.read('side:p', 'made')).toBe(true);
+      memory.arrive({ ...shows(host), sides: sideMap() });
+      hold([host], [], [host]);
+      expect(memory.unsaved.read('side:p', 'made')).toBe(false);
+    }],
+    ['a destination at a different Scope asks before ending hidden work', 'ends', ({ memory, at, put, host }) => {
+      put();
+      const destination = { kind: 'menu' as const, tab: host, main: entryPlace(OTHER), sides: sideMap(['side:p', { ...entryPlace(FIRST, 'MEM2'), home: { tab: at.tab, side: null } }]) };
+      expect(memory.loses(destination)).toBe(true);
+      expect(memory.work.read(at)).toBe('panels');
+      memory.giveUp(destination);
+      memory.arrive(destination);
+      expect(memory.work.read(at)).toBeUndefined();
+    }],
+    ['a destination whose conditions would lose hidden work asks before arrival', 'hurts', ({ memory, at, put, host, shows }) => {
+      put(true, losesOnCond);
+      const destination = { ...shows(host), sides: sideMap(['side:p', { ...entryPlace(FIRST, 'MEM', DEST_COND), home: { tab: at.tab, side: null } }]) };
+      expect(memory.loses(destination)).toBe(true);
+      expect(memory.work.read(at)).toBe('panels');
+    }],
+    ['a former drawing cannot publish over the drawing at its home', 'late', ({ memory, at, put, mount }) => {
+      put();
+      memory.display.enter(at, mount);
+      expect(memory.display.put(at, mount, 'chart', 'late')).toBe(false);
+      expect(memory.work.put(at, mount, 'late', true, true)).toBe(false);
+      expect(memory.work.read(at)).toBe('panels');
+    }],
+    ['taking down the drawing while its entry still shows it retires its work', 'leave', ({ memory, at, put, host }) => {
+      put();
+      const pane = { ...at, drawnAt: { tab: host, place: 'side:p' } } satisfies WorkPlace;
+      const mount = {};
+      expect(memory.work.put(pane, mount, 'panels', false, true)).toBe(true);
+      memory.work.leave(pane, mount);
+      expect(memory.work.read(at)).toBeUndefined();
+    }],
+    ['closing the tab with the drawing clears display and recent screens at its home', 'close', ({ memory, at, put, host, hold }) => {
+      put(false);
+      const pane = { ...at, drawnAt: { tab: host, place: 'side:p' } } satisfies WorkPlace;
+      const mount = {};
+      hold([host], [at.tab], [host]);
+      memory.display.enter(pane, mount);
+      expect(memory.display.put(pane, mount, 'chart', 'kept')).toBe(true);
+      const recent = memory.recents.of(at.place, at.tab);
+      recent.own(OWNER);
+      recent.leave(OWNER, { id: 'chart', step: '', conditions: '', global: emptyGlobal, page: [] });
+      memory.close(host);
+      expect(memory.display.read(pane, 'chart')).toBeUndefined();
+      expect(recent.read(OWNER)).toEqual([]);
+      expect(memory.work.read(at)).toBe('panels');
+    }],
+    ['a malformed pointer cannot claim another screen’s work', 'broken', ({ memory, at, put, host, shows }) => {
+      put();
+      const stored = { apTab: { v: 1, owner: 'owner', tab: host, side: [{ menuId: 'first', params: {}, query: '', id: 'p', home: { tab: at.tab, side: 0 } }] } };
+      const pane = readTabStamp(stored)?.side[0];
+      expect(pane?.id).toBe('p');
+      memory.arrive({ ...shows(host), sides: sideMap(['side:p', { ...entryPlace(FIRST), home: pane?.screen.home }]) });
+      expect(memory.unsaved.read('side:p', 'made')).toBe(false);
+    }],
+    ['closing a pane leaves its closed holder’s work and drops its recent screens', 'recents', ({ memory, at, put, host, hold, shows }) => {
+      put();
+      hold([host], [at.tab], [host]);
+      const recent = memory.recents.of(at.place, at.tab);
+      recent.own(OWNER);
+      recent.leave(OWNER, { id: 'chart', step: '', conditions: '', global: emptyGlobal, page: [] });
+      memory.arrive({ ...shows(host), sides: sideMap() });
+      expect(memory.work.read(at)).toBe('panels');
+      expect(recent.read(OWNER)).toEqual([]);
+    }],
+    ['the two-argument hold keeps closed work and does not ask at reload', 'legacy', ({ memory, put, host, source, at, asks, shows }) => {
+      put();
+      memory.arrive({ ...shows(host), sides: sideMap() });
+      memory.hold({ open: new Set([host]), closed: new Set([source]) });
+      expect(memory.work.read(at)).toBe('panels');
+      expect(asks()).toBe(false);
+    }],
+  ])('%s', (_name, id, exercise) => exercise(besideCase(id)));
+});
+
+function besideCase(id: string) {
+  const source = `${id}-s`, host = `${id}-h`, next = `${id}-j`;
+  const asked = new Set<Parameters<NavigationGuard['register']>[0]>();
+  const store = createTabMemory({ register: read => { asked.add(read); return () => { asked.delete(read); }; }, recheck: () => {} });
+  store.enter(NOW);
+  store.attach();
+  const memory = store.of(NOW);
+  const at: WorkPlace = { ...MAIN, tab: source };
+  const side = { ...entryPlace(FIRST), home: { tab: source, side: null } };
+  const shows = (tab: string): Extract<TabEntry, { kind: 'menu' }> => ({
+    kind: 'menu', tab, main: entryPlace(tab === source ? FIRST : OTHER),
+    sides: tab === source ? sideMap() : sideMap(['side:p', side]),
+  });
+  const mount = {};
+  const put = (unsaved = true, loses?: WorkLoses) => {
+    memory.arrive(shows(source));
+    memory.work.put(at, mount, 'panels', unsaved, true, loses);
+    memory.arrive(shows(host));
+    memory.work.leave(at, mount);
+  };
+  const hold = (open: string[], closed: string[], holders: string[]) =>
+    memory.hold({ open: new Set(open), closed: new Set(closed), panes: holders.map(tab => ({ tab, side: 'p', screen: side })) });
+  return { store, memory, source, host, next, at, mount, put, hold, shows, asks: () => [...asked].some(read => read().unload !== false) };
+}

@@ -16,12 +16,13 @@ import type { ScopeState } from '../platform/platform';
 import type { HostPlatform } from '../platform/types';
 import { QUERY_TARGET_LABEL } from '../i18n';
 import { shallowEqual } from '../stable';
+import type { Place } from '../platform/tab-stamp';
 import type { nextDerivation } from '../stable-derivation';
 
 export type DraftValues = QueryDraft['draft'];
 type Values = DraftValues;
 type RecordEvent = { port: QueryHistoryStore; key: QueryHistoryKey; entry: QueryHistoryEntry };
-type Snapshot = { identity: string; session: Session; address: string; addressGeneration: number; appliedRevision?: number; draft: Values; editRevision: number; historyInitialized: boolean; pageBasis?: GlobalContext; lastRestoreRevision?: number; pending: { target: string; dispatching: boolean; editRevision: number; record?: RecordEvent } | null };
+type Snapshot = { identity: string; applied?: string; record?: DraftInputs['record']; session: Session; address: string; addressGeneration: number; appliedRevision?: number; draft: Values; editRevision: number; historyInitialized: boolean; pageBasis?: GlobalContext; lastRestoreRevision?: number; pending: { target: string; dispatching: boolean; editRevision: number; record?: RecordEvent } | null };
 export function createDraftStore() {
   let snapshot: Snapshot | null = null;
   const listeners = new Set<() => void>();
@@ -44,11 +45,12 @@ export function createTabDrafts() {
   const stores = new Map<string, DraftStore>();
   const drafts = new Set<() => void>();
   const histories = new Set<() => void>();
-  const of = (tab: string): DraftStore => {
-    let store = stores.get(tab);
+  const of = (tab: string, place: Place = 'main'): DraftStore => {
+    const key = JSON.stringify([tab, place]);
+    let store = stores.get(key);
     if (!store) {
       store = createDraftStore();
-      stores.set(tab, store);
+      stores.set(key, store);
       store.subscribe(() => { for (const listener of drafts) listener(); });
       store.history.subscribe(() => { for (const listener of histories) listener(); });
     }
@@ -68,12 +70,20 @@ export function createTabDrafts() {
       subscribe: listener => listen(histories, listener),
     },
   });
-  return { of, view };
+  return { of, view, keep(holds: (at: { tab: string; place: Place; screen: string; scopeId: string | null }) => boolean) {
+    for (const [key, store] of stores) {
+      const state = store.get();
+      if (!state?.record) continue;
+      const [tab, place] = JSON.parse(key) as [string, Place];
+      if (!holds({ tab, place, ...state.record })) stores.delete(key);
+    }
+  } };
 }
 
 export type DraftInputs = {
   hiddenKeys: readonly string[];
   history?: QueryHistoryStore; revision: number; currentRevision: () => number; allowed: boolean;
+  record?: { screen: string; scopeId: string | null }; shared?: boolean; applied?: string;
   store?: DraftStore; menu: MenuEntry | null; identity: string; session: Session; url: string;
   global: GlobalContext; page: Pair[]; extras: Pair[]; defaultRangeTo: string | null; scope: ScopeState;
   extraContextReset?: Pick<MenuEntry, 'contextResetKeys'>;
@@ -93,15 +103,21 @@ function initial(input: DraftInputs): Values {
   const period = input.global.from === null && input.global.to === null && !input.invalid ? defaultQueryPeriod(input.menu, input.defaultRangeTo) : null;
   return { global: period ? { ...input.global, ...period } : input.global, page: input.page };
 }
+export function draftConditions({ global, page, menu }: Pick<DraftInputs, 'global' | 'page' | 'menu'>) {
+  return canonicalHistoryQuery({ global, page }, menu?.pageKeys ?? [], menu?.repeatedPageKeys);
+}
+
 function reconcile(state: Snapshot | null, input: DraftInputs): Snapshot {
-  if (!state || state.identity !== input.identity || state.session !== input.session) return { identity: input.identity, session: input.session, address: input.url, addressGeneration: (state?.addressGeneration ?? -1) + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, pending: null };
+  const { applied } = input;
+  if (!state || state.identity !== input.identity || state.session !== input.session) return { identity: input.identity, applied, record: input.record, session: input.session, address: input.url, addressGeneration: (state?.addressGeneration ?? -1) + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, pending: null };
   if (state.pending && state.pending.target === input.url) {
     if (state.address === input.url) return state;
     const restoredAfterClick = (state.lastRestoreRevision ?? -1) > state.pending.editRevision;
-    return { ...state, address: input.url, addressGeneration: state.addressGeneration + 1, appliedRevision: state.addressGeneration + 1, pageBasis: restoredAfterClick ? state.pageBasis : input.global };
+    return { ...state, applied, address: input.url, addressGeneration: state.addressGeneration + 1, appliedRevision: state.addressGeneration + 1, pageBasis: restoredAfterClick ? state.pageBasis : input.global };
   }
   if (state.address === input.url) return state;
-  return { ...state, address: input.url, addressGeneration: state.addressGeneration + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, lastRestoreRevision: undefined, pending: null };
+  if (input.shared && state.applied === applied) return { ...state, address: input.url, pending: null };
+  return { ...state, applied, address: input.url, addressGeneration: state.addressGeneration + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, lastRestoreRevision: undefined, pending: null };
 }
 const alternativeLabels = {
   ko: new Intl.ListFormat('ko', { type: 'disjunction' }),

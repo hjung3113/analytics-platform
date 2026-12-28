@@ -1,7 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import { followHeldSets, type MenuViewPanels } from '@ap/contracts';
 import type { Text } from '../i18n';
-import { AppContext, LentPanelPlatformContext, SideScreenContext } from '../platform/contexts';
+import { AppContext, LentPanelPlatformContext, SideRecordContext, SideScreenContext } from '../platform/contexts';
 import { useHostPlatformOptional, useLeaveGuard } from '../platform/hooks';
 import { screenName } from '../platform/tab-memory';
 import type { HostPlatform } from '../platform/types';
@@ -74,6 +74,7 @@ export function useSavedViewPanels(options: {
   const slots = menu?.features.savedView === true ? mainScreenSlots : undefined;
   const supports = app?.internal.savedViewSupports;
   // The main screen's controller asks for what the slot reports. A side screen has no slot, so its panels ask here (#4638).
+  const home = useContext(SideRecordContext);
   const beside = useContext(SideScreenContext) !== null && menu?.features.savedView === true;
   useLeaveGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly', { staysInTab: options.staysInTab });
   const tabWork = app?.internal.tabWork ?? null;
@@ -95,8 +96,9 @@ export function useSavedViewPanels(options: {
   }, []);
   // Attach the save receiver to the tab's kept work so a late save while hidden, closed, or returned updates the same PanelState (#4523).
   useLayoutEffect(() => {
-    if (!tabWork || !slots || !screen) return;
-    tabWork.attach({ tab: tabKey, place: 'main', screen, scopeId: scopeId ?? null }, raw => takeSave(raw as PanelAnswer), holder);
+    if (!tabWork || (!slots && !(beside && home)) || !screen) return;
+    tabWork.attach({ ...(home ?? { tab: tabKey, place: 'main' }), screen, scopeId: scopeId ?? null },
+      raw => takeSave(home ? { ...raw as PanelAnswer, opens: false } : raw as PanelAnswer), holder);
   });
   // Held sets belong to the Scope they were held in (#2862): on a Scope switch the screen's panels follow at once, before any view list or
   // selection answers, so nothing saved in the new Scope carries the previous Scope's members (R2862C-2 C1).

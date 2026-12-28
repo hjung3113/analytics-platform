@@ -655,3 +655,21 @@ it('keeps work per side screen id across board, tab return with ids, and ending 
   await settle(() => { tabs.activate('a', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }, { id: 'b', screen: beside('first') }]); });
   expect([perId.side!.made, perId.b!.made]).toEqual([null, 'chart-b']);
 });
+
+it('a pane draws and writes the work of the main place named by its entry', async () => {
+  await mount();
+  const origin = 'origin-work-home', host = 'host-work-home';
+  await show(origin);
+  await settle(() => { shown.main!.make('chart from the origin'); });
+  await show(host, [{ ...beside('first'), home: { tab: origin, side: null } }]);
+  await settle(() => {
+    tabs.holdTabs([host], [origin], [
+      { tab: host, side: 'side', screen: { ...beside('first'), home: { tab: origin, side: null } } },
+      { tab: origin, side: null, screen: beside('first') },
+    ]);
+  });
+  expect([shown.main!.made, shown.side!.made, leave, reloadAsks()]).toEqual([null, 'chart from the origin', null, true]);
+  await settle(() => { shown.side!.make('edited in the pane'); });
+  await show(origin);
+  expect([shown.main!.made, leave]).toEqual(['edited in the pane', null]);
+});

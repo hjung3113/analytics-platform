@@ -20,7 +20,7 @@ import type { createAnalysisSelectionAvailability } from '../context/analysisSel
 import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
 import type { PaneScreen } from './PaneProviders';
-import type { SideEdit, SideScreen, SideScreenInput } from './tab-stamp';
+import type { Place, SideEdit, SideScreen, SideScreenInput } from './tab-stamp';
 import type { RecentScreensStore, ScreenRecent } from '../context/recentScreens';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
@@ -95,6 +95,7 @@ export const AppContext = createContext<AppValue | null>(null);
 export type MainTabs = {
   subscribe: (listener: () => void) => () => void;
   screenKey: () => string;
+  keyOf: (tab: string) => string;
   /** The id of the live tab that is shown. */
   tab: () => string;
   /** The person has several tabs, as `setSeveral` said last, also before a reload. */
@@ -110,11 +111,11 @@ export type MainTabs = {
   /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
   sideOpenings: () => number;
   /** The record of what was seen in the side screen of `id` in the tab of `screenKey`. */
-  sideRecent: (screenKey: string, id: string) => RecentScreensStore;
+  sideRecent: (screenKey: string, place: Place) => RecentScreensStore;
   /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it. */
   forget: (tab: string) => void;
   /** The tabs the person has, and the closed ones they can open again. */
-  holdTabs: (open: readonly string[], closed: readonly string[]) => void;
+  holdTabs: (open: readonly string[], closed: readonly string[], panes?: readonly { tab: string; side: string | null; screen: PaneScreen }[]) => void;
   /** What a screen of the shown tab holds that its address does not. A store of its own, so only who reads it renders with it. */
   unsavedWork: TabMemory['unsaved'];
   /** Writes a side-screen edit while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
@@ -129,6 +130,7 @@ export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavig
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
 /** The side screen's id inside `SideScreenProvider`, or null outside it. Never empty while mounted. */
+export const SideRecordContext = createContext<{ tab: string; place: Place } | null>(null);
 export const SideScreenContext = createContext<string | null>(null);
 /** True in what the analysis board itself draws; a menu screen inside it is false again (#4641). Read it through `useFailurePlace`. */
 export const BoardFailureContext = createContext(false);
@@ -207,6 +209,7 @@ export type ScreenSource = ScreenAddress & {
   origin?: OriginRecord;
   mintCarry?: (href: string, carried: CarriedSelection, scopeId: string | null) => CarryProof;
   draftStore?: DraftStore;
+  sharedDraft?: boolean;
   /** Where the owner of the place keeps what was seen in it; absent (a board pane), nothing is kept. */
   recentStore?: RecentScreensStore;
   availability?: ScreenState['analysisSelectionAvailability'];

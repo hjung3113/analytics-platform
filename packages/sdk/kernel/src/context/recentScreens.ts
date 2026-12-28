@@ -59,6 +59,16 @@ export type RecentScreensStore = ReturnType<typeof createRecentScreens>;
 /** One record per place of a live tab, kept while it is not shown. `platform/tab-memory.ts` says when one ends. */
 export function createRecentPlaces() {
   const byTab = new Map<string, Map<Place, RecentScreensStore>>();
+  const drop = (ends: (at: { tab: string; place: Place }) => boolean) => {
+    for (const [tab, places] of byTab) {
+      for (const [place, store] of places) {
+        if (!ends({ tab, place })) continue;
+        store.clear();
+        places.delete(place);
+      }
+      if (places.size === 0) byTab.delete(tab);
+    }
+  };
   return {
     of(place: Place, tab: string): RecentScreensStore {
       let places = byTab.get(tab);
@@ -67,24 +77,8 @@ export function createRecentPlaces() {
       if (!held) { held = createRecentScreens(); places.set(place, held); }
       return held;
     },
-    /** Drops every side place of `tab` absent from `keep`, clearing each dropped store so a mounted reader sees an empty list. */
-    keepSides(tab: string, keep: ReadonlyMap<Place, unknown> | ReadonlySet<Place>) {
-      const places = byTab.get(tab);
-      if (!places) return;
-      for (const [place, store] of places) {
-        if (place === 'main' || keep.has(place)) continue;
-        store.clear();
-        places.delete(place);
-      }
-      if (places.size === 0) byTab.delete(tab);
-    },
-    /** Drops every place of `tab`, clearing each store so a mounted reader sees an empty list. */
-    close(tab: string) {
-      const places = byTab.get(tab);
-      if (!places) return;
-      for (const store of places.values()) store.clear();
-      byTab.delete(tab);
-    },
+    keepSides: drop,
+    close: drop,
   };
 }
 
