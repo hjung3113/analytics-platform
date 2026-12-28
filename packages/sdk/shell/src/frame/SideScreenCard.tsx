@@ -15,14 +15,13 @@ const SideScreenBody = screenPart(() => import('./SideScreenBody'));
 
 /** The openings of the same menu that a card takes the place of after Back or Forward, and the pane that was worked in until then. */
 export type Following = { left: readonly string[]; working: string };
-const DOCK_TAB = '[data-pane-dock] [data-tab-panel-id]';
 /**
  * Whose the focus is as a card arrives: of the pane whose dock tab has it, else of the pane worked in, also when the focus went with that pane.
  * Null on any other control, where a person put it. A tab can have the focus without being picked, so the tab counts before `working`.
  */
 function focusedPane(working: string): string | null {
   const at = document.activeElement;
-  const dockTab = at?.closest<HTMLElement>(DOCK_TAB);
+  const dockTab = at?.closest<HTMLElement>('[data-pane-dock] [data-tab-panel-id]');
   if (dockTab) return dockTab.dataset.tabPanelId ?? null;
   return at === null || at === document.body || at.closest(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`) ? working : null;
 }
@@ -30,12 +29,12 @@ function focusedPane(working: string): string | null {
 /**
  * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is. Focus moves in at each of
  * its openings (`openings`), also of a new range in the same menu, and back to a screen that stays when the card leaves with focus inside. Switching to a tab
- * is no opening, nor is a card that takes the place of one of the same menu (`following`) which did not have the focus: `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
+ * is no opening, nor is a card that takes the place of one of the same menu (`following`): it asks for the focus with `onTakeOver` if that one had it. `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
  * mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
-export function SideScreenCard({ id, screen, tab, drawnTab, openings, following, hidden, working, corner, className, onWork, onClose }: {
+export function SideScreenCard({ id, screen, tab, drawnTab, openings, following, hidden, working, corner, className, onWork, onTakeOver, onClose }: {
   id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; following: Following | undefined; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
-  onWork: (id: string) => void; onClose: (id: string) => void;
+  onWork: (id: string) => void; onTakeOver: (id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
   const { tx } = useI18n();
@@ -53,21 +52,22 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, following,
     const card = root.current;
     const last = judged.current;
     // StrictMode runs this twice, and by the second time `drawnTab` is this tab.
-    const opens = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings ? last.opens : drawnTab.current === tab && (!following || following.left.some(gone => gone === focusedPane(following.working)));
+    const again = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings;
+    const arrives = !again && drawnTab.current === tab;
+    const opens = again ? last.opens : arrives && !following;
+    if (arrives && following?.left.some(gone => gone === focusedPane(following.working))) onTakeOver(id);
     judged.current = { tab, menuId: screen.menuId, openings, opens };
     owed.current = null;
     if (!opens || !card || card.contains(document.activeElement)) return;
     if (card.hidden) owed.current = document.activeElement;
     else card.focus({ preventScroll: true });
-  }, [screen.menuId, openings, following, tab, drawnTab]);
+  }, [id, screen.menuId, openings, following, tab, drawnTab, onTakeOver]);
   useLayoutEffect(() => {
     if (hidden || !owed.current) return;
-    const at = document.activeElement;
-    // The dock gives the focus of a tab that goes away to another tab, before this card has its place.
-    const stayed = owed.current === at || (following && !owed.current.isConnected && (at === document.body || at?.closest(DOCK_TAB)));
+    const stayed = owed.current === document.activeElement;
     owed.current = null;
     if (stayed) root.current?.focus({ preventScroll: true });
-  }, [hidden, following]);
+  }, [hidden]);
   const left = useRef<HTMLElement>(null);
   // Before React detaches the card, so focus is still inside it. A card that stays, as in StrictMode, takes it back.
   useLayoutEffect(() => {

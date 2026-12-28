@@ -72,6 +72,21 @@ const arrange = async (tree: LayoutNode) => {
 };
 const groupsNow = () => [...document.querySelectorAll('[data-pane-dock] [role="tablist"]')].map(list => [...list.querySelectorAll<HTMLElement>('[data-tab-panel-id]')].map(tab => tab.dataset.tabPanelId));
 const select = async (id: string) => { await userEvent.click(tabOf(id)); await settle(); };
+/** Shows the menu of `p1` in another opening, one step further; `back` returns to the first one. */
+const again = async () => {
+  const entry = window.history.state;
+  const side = entry.apTab.side.map((one: { id: string }) => ({ ...one, id: one.id.replace('p1', 'again') }));
+  await act(async () => {
+    window.history.pushState({ ...entry, apIdx: entry.apIdx + 1, apTab: { ...entry.apTab, side } }, '');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+  });
+  await settle();
+};
+const back = async () => {
+  await go(() => { window.history.back(); });
+  await settle();
+  expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p2']);
+};
 const isOff = (id: string) => [pane(id).hidden, pane(id).hasAttribute('inert')];
 
 describe('opening', () => {
@@ -326,20 +341,35 @@ it.each<[string, Sheet, string, () => HTMLElement, string?]>([
   ['the tab of another screen, reached with the keyboard from it, stays', THREE, 'p2', () => tabOf('p2'), 'again'],
 ])('Back to an earlier opening of the same menu: focus on %s', async (_, saved, from, to, workedIn) => {
   await openLayout(saved);
-  const entry = window.history.state;
-  const sides = entry.apTab.side.map((one: { id: string }) => ({ ...one, id: one.id.replace('p1', 'again') }));
-  await act(async () => {
-    window.history.pushState({ ...entry, apIdx: entry.apIdx + 1, apTab: { ...entry.apTab, side: sides } }, '');
-    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
-  });
-  await settle();
+  await again();
   if (workedIn === undefined) await select(from);
   else act(() => { note(workedIn).focus(); });
   act(() => { tabOf(from).focus(); });
-  await go(() => { window.history.back(); });
-  await settle();
-  expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p2']);
+  await back();
   expect(document.activeElement).toBe(to());
+});
+
+it.each<[string, string, () => HTMLElement, string]>([
+  ['the dock tab of the screen that goes away', 'again', () => tabOf('again'), 'p1'],
+  ['the screen that goes away', 'again', () => note('again'), 'p1'],
+  ['the tab of another screen', 'p2', () => tabOf('p2'), 'p2'],
+])('Back to an earlier opening of the same menu in a narrow window, with the focus on %s, shows the screen that has it', async (_, picked, from, front) => {
+  width = 500;
+  await openLayout(THREE);
+  await again();
+  await select(picked);
+  act(() => { from().focus(); });
+  await back();
+  expect(seen()).toEqual([front]);
+  expect(document.activeElement).toBe(front === 'p1' ? pane('p1') : tabOf(front));
+  // It has arrived: a tab picked later keeps the focus also when the window gets wide and every screen is shown.
+  if (front === 'p2') return;
+  await select('p2');
+  act(() => { tabOf('p2').focus(); });
+  width = 1200;
+  act(() => { for (const { target } of [...observers]) notifyResize(target, width, 700); });
+  await settle();
+  expect([seen(), document.activeElement]).toEqual([['', 'p1', 'p2'], tabOf('p2')]);
 });
 
 describe('the keyboard', () => {
