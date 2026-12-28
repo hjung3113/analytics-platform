@@ -405,3 +405,125 @@ describe('only the chosen conversation tab moves the field', () => {
     expectComposer(INTERNAL);
   });
 });
+
+describe('a send holds the field until its outcome is known or its draft is discarded', () => {
+  const SURFACES = [
+    { from: PUBLIC, surface: 'public-update', submit: '답변 공개', receipt: makePublicUpdateReceipt(OWN_VOC) },
+    { from: REPLY, surface: 'reporter-reply', submit: '답글 보내기', receipt: makeReporterReplyReceipt(OWN_VOC) },
+    { from: INTERNAL, surface: 'internal-comment', submit: '내부 코멘트 추가', receipt: makeInternalCommentReceipt(OWN_VOC) },
+  ];
+  type Surface = (typeof SURFACES)[number];
+  const sides = (from: string) =>
+    from === INTERNAL
+      ? ({ home: '내부', away: '신고자 대화', moved: PUBLIC } as const)
+      : ({ home: '신고자 대화', away: '내부', moved: INTERNAL } as const);
+
+  /** Every POST waits; the test settles each one by its order. */
+  function holdPosts() {
+    const posts: { answer: (body: unknown, status: number) => void; lose: () => void }[] = [];
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') return Promise.resolve(jsonResponse({}));
+      return new Promise<Response>((resolve, reject) => {
+        posts.push({
+          answer: (answerBody, status) => resolve(jsonResponse(answerBody, status)),
+          lose: () => reject(new TypeError('Failed to fetch')),
+        });
+      });
+    }) as typeof globalThis.fetch;
+    return posts;
+  }
+
+  function open({ from }: Surface) {
+    mount(OWN_VOC);
+    if (from === INTERNAL) chooseConversation('내부');
+    chooseComposer(from);
+  }
+  /** Sends `text` as the post number `nth`, then empties the editor while the post is open. */
+  async function sendAndClear({ surface, submit }: Surface, posts: unknown[], nth: number, text = '보낸 글') {
+    type(surface, text);
+    await waitFor(() => expect(screen.getByRole('button', { name: submit })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: submit }));
+    await waitFor(() => expect(posts).toHaveLength(nth));
+    type(surface, '');
+  }
+  /** Settles a post and waits until the composer has processed it: `다시` can be sent again. */
+  async function settle({ surface, submit }: Surface, run: () => void) {
+    await act(async () => run());
+    type(surface, '다시');
+    await waitFor(() => expect(screen.getByRole('button', { name: submit })).toBeEnabled());
+    type(surface, '');
+  }
+  function chooseAway({ from }: Surface) {
+    chooseConversation(sides(from).home);
+    chooseConversation(sides(from).away);
+    expectConversation(sides(from).away);
+  }
+
+  let discardDrafts: (() => void) | null = null;
+  const originalRegister = guard.setDiscardHandler;
+  beforeEach(() => {
+    guard.setDiscardHandler = (handler) => {
+      discardDrafts = handler;
+    };
+  });
+  afterEach(() => {
+    guard.setDiscardHandler = originalRegister;
+    discardDrafts = null;
+  });
+  const discard = () => act(() => discardDrafts?.());
+
+  it.each(SURFACES)('stays on $from after a lost answer until a retry is answered', async (row) => {
+    const posts = holdPosts();
+    open(row);
+    await sendAndClear(row, posts, 1);
+    await settle(row, () => posts[0]?.lose());
+    chooseAway(row);
+    expectComposer(row.from);
+
+    // Being told to slow down says nothing about the first send.
+    await sendAndClear(row, posts, 2);
+    await settle(row, () => posts[1]?.answer({ code: 'rate_limit.exceeded', message: 'x' }, 429));
+    chooseAway(row);
+    expectComposer(row.from);
+
+    await sendAndClear(row, posts, 3);
+    await settle(row, () => posts[2]?.answer(row.receipt, 201));
+    chooseAway(row);
+    expectComposer(sides(row.from).moved);
+  });
+
+  it.each(SURFACES)('leaves an empty $from after a definite refusal', async (row) => {
+    const posts = holdPosts();
+    open(row);
+    await sendAndClear(row, posts, 1);
+    await settle(row, () => posts[0]?.answer({ code: 'validation.failed', message: 'x' }, 422));
+    chooseAway(row);
+    expectComposer(sides(row.from).moved);
+  });
+
+  it.each(SURFACES)('leaves $from once its draft is discarded, though the send is open', async (row) => {
+    const posts = holdPosts();
+    open(row);
+    await sendAndClear(row, posts, 1);
+    discard();
+    chooseAway(row);
+    expectComposer(sides(row.from).moved);
+
+    // The discarded send losing its answer later holds nothing either.
+    chooseComposer(row.from);
+    await settle(row, () => posts[0]?.lose());
+    chooseAway(row);
+    expectComposer(sides(row.from).moved);
+  });
+
+  it.each(SURFACES)('stays on $from for a send started after the discard', async (row) => {
+    const posts = holdPosts();
+    open(row);
+    await sendAndClear(row, posts, 1);
+    discard();
+    await settle(row, () => posts[0]?.lose());
+    await sendAndClear(row, posts, 2, '새로 쓴 글');
+    chooseAway(row);
+    expectComposer(row.from);
+  });
+});

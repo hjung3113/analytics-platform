@@ -61,6 +61,7 @@ import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
 import { ComposerReplyPreview } from './ComposerReplyPreview';
 import { ReporterReplyToolbar } from './rich-toolbars/ReporterReplyToolbar';
+import { useComposerHold } from './useComposerHold';
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
@@ -77,7 +78,7 @@ export interface ReporterReplyComposerProps {
   guardedByParent?: boolean;
   /** Reports non-body edits (attachments) to a parent composer guard. */
   onExtraDirtyChange?: (dirty: boolean) => void;
-  /** Reports a failed file or a send in flight. Must be stable (a state setter). */
+  /** Reports that the surface must stay shown (`useComposerHold`). Must be stable (a state setter). */
   onHeldChange?: (held: boolean) => void;
   /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
   discardGeneration?: number;
@@ -231,6 +232,7 @@ export function ReporterReplyComposer({
       onPosted?.('public');
     },
     onError: (error, vars) => {
+      draftRevision.markFailed(error);
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
         void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });
@@ -242,10 +244,7 @@ export function ReporterReplyComposer({
     },
   });
 
-  const held = failedAttachments > 0 || mutation.isPending;
-  useEffect(() => {
-    onHeldChange?.(held);
-  }, [held, onHeldChange]);
+  useComposerHold(draftRevision, mutation.isPending, failedAttachments, onHeldChange);
 
   function handleSubmit() {
     if (

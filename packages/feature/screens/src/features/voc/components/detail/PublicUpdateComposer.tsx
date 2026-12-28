@@ -71,7 +71,7 @@ import { useVocPublicUpdateMutation } from '../../hooks/useVocPublicUpdateMutati
 import { vocConversationPrefixKey, vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
-import { ApiError } from '../../../../lib/api/types';
+import type { ApiError } from '../../../../lib/api/types';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import {
@@ -90,6 +90,7 @@ import { ComposerFooter } from './ComposerFooter';
 import { ComposerPublicPreview } from './ComposerPublicPreview';
 import { ReporterStatusChangeBlock } from './ReporterStatusChangeBlock';
 import { PublicUpdateToolbar } from './rich-toolbars/PublicUpdateToolbar';
+import { useComposerHold } from './useComposerHold';
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
@@ -122,7 +123,7 @@ export interface PublicUpdateComposerProps {
   guardedByParent?: boolean;
   /** Reports non-body edits (status change, attachments) to a parent composer guard. */
   onExtraDirtyChange?: (dirty: boolean) => void;
-  /** Reports a failed file or a send in flight. Must be stable (a state setter). */
+  /** Reports that the surface must stay shown (`useComposerHold`). Must be stable (a state setter). */
   onHeldChange?: (held: boolean) => void;
   /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
   discardGeneration?: number;
@@ -142,11 +143,6 @@ function getComposerErrorTone(code: string): 'red' | 'amber' | null {
   if (code === 'reporter_facing_status.invalid_transition') return 'red';
   if (code === 'reporter_facing_status.gate_blocked') return 'amber';
   return null;
-}
-
-function isUnknownSendOutcome(error: unknown): boolean {
-  if (!(error instanceof ApiError)) return true;
-  return error.status < 400 || error.status === 408 || error.status >= 500;
 }
 
 function isDetailLaterThanAnswer(
@@ -400,11 +396,7 @@ export function PublicUpdateComposer({
     onError: (error, vars) => {
       submitInFlightRef.current = false;
       onSendingChange?.(false);
-      if (isUnknownSendOutcome(error)) {
-        draftRevision.markUnknownOutcome(vars.idempotencyKey);
-      } else if (!(error instanceof ApiError && error.status === 429)) {
-        draftRevision.clearUnknownOutcome(vars.idempotencyKey);
-      }
+      draftRevision.markFailed(error);
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
         void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });
@@ -416,10 +408,7 @@ export function PublicUpdateComposer({
     },
   });
 
-  const held = failedAttachments > 0 || mutation.isPending;
-  useEffect(() => {
-    onHeldChange?.(held);
-  }, [held, onHeldChange]);
+  useComposerHold(draftRevision, mutation.isPending, failedAttachments, onHeldChange);
 
   const mutationError = mutation.error as ApiError | null;
   const isIdempotencyLocked = draftRevision.isConflictLocked;

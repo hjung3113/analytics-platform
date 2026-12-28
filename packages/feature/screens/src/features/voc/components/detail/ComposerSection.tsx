@@ -107,7 +107,7 @@ export function ComposerSection({
   const [publicExtraDirty, setPublicExtraDirty] = React.useState(false);
   const [replyExtraDirty, setReplyExtraDirty] = React.useState(false);
   const [internalExtraDirty, setInternalExtraDirty] = React.useState(false);
-  // A failed file or a send in flight: holds the surface in place, but is no reason to ask before closing.
+  // What `useComposerHold` reports: holds the surface in place, but is no reason to ask before closing.
   const [publicHeld, setPublicHeld] = React.useState(false);
   const [replyHeld, setReplyHeld] = React.useState(false);
   const [internalHeld, setInternalHeld] = React.useState(false);

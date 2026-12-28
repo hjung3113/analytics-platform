@@ -3,6 +3,7 @@
 // real content (normalized body, status, attachment ids, and no upload running)
 // within the same discard generation and record.
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
+import { ApiError, isRateLimited } from '../../../lib/api/types';
 import type { TipTapDoc } from '@ap/ui';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
@@ -27,16 +28,21 @@ export interface DraftSendRevision {
   getIdempotencyKey: (snapshot?: DraftSnapshot) => string;
   /** End the idempotency key and retry state for the content that just succeeded. */
   markSucceeded: (idempotencyKey?: string) => void;
-  /** Record that the send outcome for this content is unknown (no answer, timeout, 5xx). */
-  markUnknownOutcome: (idempotencyKey?: string) => void;
-  /** Clear unknown-outcome state after a definite refusal (4xx). */
-  clearUnknownOutcome: (idempotencyKey?: string) => void;
+  /**
+   * Record that the latest send of this generation failed (a composer has one open at a time): no answer, a timeout or a 5xx leaves its outcome unknown, a definite refusal (4xx) ends
+   * that, and a 429 says nothing about an earlier send of the same content.
+   */
+  markFailed: (error: unknown) => void;
   /** Lock only the exact content that hit conflict.idempotency_key_reuse; editing unlocks. */
   markConflict: (idempotencyKey?: string) => void;
   /** True only while the current draft content matches the conflicted content. */
   isConflictLocked: boolean;
   /** True only while the current draft content matches an unchanged send whose outcome is unknown. */
   hasUnknownOutcome: boolean;
+  /** True while any send of this generation has an unknown outcome, whatever the draft holds now. */
+  hasUnresolvedSend: boolean;
+  /** True once `markSending()` ran in this generation; a discard or scope switch resets it. */
+  hasSentInGeneration: boolean;
   /**
    * True only when no discard/scope switch happened since `markSending()`,
    * no upload is running, and the current normalized content matches what was sent.
@@ -44,6 +50,11 @@ export interface DraftSendRevision {
   isSentCurrent: () => boolean;
   /** True only when no discard/scope switch happened since `markSending()`. */
   isSentGenerationCurrent: () => boolean;
+}
+
+function isUnknownSendOutcome(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status < 400 || error.status === 408 || error.status >= 500;
 }
 
 function canonicalize(value: unknown): unknown {
@@ -83,11 +94,13 @@ export function useDraftSendRevision(
   const [unknownFingerprints, setUnknownFingerprints] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [hasSentInGeneration, setHasSentInGeneration] = useState(false);
 
   if (seenScopeKey !== scopeKey) {
     setSeenScopeKey(scopeKey);
     setLockedFingerprint(null);
     setUnknownFingerprints(new Set());
+    setHasSentInGeneration(false);
   }
 
   useLayoutEffect(() => {
@@ -110,6 +123,7 @@ export function useDraftSendRevision(
     keysByFingerprintRef.current.clear();
     setLockedFingerprint(null);
     setUnknownFingerprints(new Set());
+    setHasSentInGeneration(false);
   }, []);
 
   const markSending = useCallback((snapshot?: DraftSnapshot): void => {
@@ -119,6 +133,7 @@ export function useDraftSendRevision(
       generation: generationRef.current,
       fingerprint,
     };
+    setHasSentInGeneration(true);
   }, []);
 
   const getIdempotencyKey = useCallback((snapshot?: DraftSnapshot): string => {
@@ -158,28 +173,17 @@ export function useDraftSendRevision(
     [findFingerprint],
   );
 
-  const markUnknownOutcome = useCallback(
-    (idempotencyKey?: string) => {
-      const fp = findFingerprint(idempotencyKey);
+  const markFailed = useCallback(
+    (error: unknown) => {
+      const unknown = isUnknownSendOutcome(error);
+      if (!unknown && isRateLimited(error)) return;
+      const fp = findFingerprint();
       if (fp === null) return;
       setUnknownFingerprints((prev) => {
-        if (prev.has(fp)) return prev;
+        if (prev.has(fp) === unknown) return prev;
         const next = new Set(prev);
-        next.add(fp);
-        return next;
-      });
-    },
-    [findFingerprint],
-  );
-
-  const clearUnknownOutcome = useCallback(
-    (idempotencyKey?: string) => {
-      const fp = findFingerprint(idempotencyKey);
-      if (fp === null) return;
-      setUnknownFingerprints((prev) => {
-        if (!prev.has(fp)) return prev;
-        const next = new Set(prev);
-        next.delete(fp);
+        if (unknown) next.add(fp);
+        else next.delete(fp);
         return next;
       });
     },
@@ -218,11 +222,12 @@ export function useDraftSendRevision(
     markSending,
     getIdempotencyKey,
     markSucceeded,
-    markUnknownOutcome,
-    clearUnknownOutcome,
+    markFailed,
     markConflict,
     isConflictLocked,
     hasUnknownOutcome,
+    hasUnresolvedSend: unknownFingerprints.size > 0,
+    hasSentInGeneration,
     isSentCurrent,
     isSentGenerationCurrent,
   };
