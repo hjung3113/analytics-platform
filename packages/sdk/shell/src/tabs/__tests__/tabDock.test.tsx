@@ -855,6 +855,16 @@ describe('a request for the focus', () => {
     expect([main.sides.length, document.activeElement === outside]).toEqual([1, true]);
   });
 
+  it('L22: a shell that has come back gives the focus to what is opened then', async () => {
+    window.history.replaceState(null, '', '/mars/a?v=1');
+    const view = render(hosted('visible'));
+    await screen.findAllByRole('heading', { level: 1 });
+    for (const mode of ['hidden', 'visible'] as const) { view.rerender(hosted(mode)); await settle(); }
+    act(() => { screen.getByRole('button', { name: '바깥' }).focus(); });
+    await beside('b');
+    expect([main.sides.length, focused()]).toEqual([1, newest()]);
+  });
+
   it('L20: a screen that a part of the host opens in its first layout effect has the focus', async () => {
     window.history.replaceState(null, '', '/mars/a?v=1');
     let opened = false;
