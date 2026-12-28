@@ -575,7 +575,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       const rect = drawsOlderOption(instance, option) ? undefined : chartGridRect(instance);
       if (!rect || instance.getWidth() <= 0) return;
       measuredWidth.current = instance.getWidth();
-      takeTopNSplit(instance, fittedSplit(rect.width));
+      takeTopNSplit(instance, rect.width, fittedSplit(rect.width));
       return;
     }
     if (spec.kind === 'heatmap' && isHeatmapSizedByEngine(instance)) return;

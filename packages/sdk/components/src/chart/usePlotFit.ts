@@ -1,6 +1,5 @@
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { useCallback, useState } from 'react';
-import { getChartFontGeneration } from './chartTextMeasure';
 
 const drawnOptions = new WeakMap<ECharts, EChartsCoreOption>();
 /** Names the option an engine is about to draw. */
@@ -13,24 +12,29 @@ export function drawsOlderOption(instance: ECharts, option: EChartsCoreOption) {
 
 /**
  * A setting of the option that is read off the drawn plot, after every drawing: whichever drawing is measured first, the last one decides.
- * The setting can itself change the plot, back and forth: `tried` are the values used for these data at this size of the engine in this font, and
- * none of them is taken twice, so the drawings end.
+ * The setting can itself change the plot, back and forth: `plots` holds the width that each setting drew for these data at this size of the engine,
+ * and none of them is taken twice, so the drawings end. A setting that now draws another width was measured in another font: the history starts anew.
  *
  * Two settings can each fit the plot they draw. `restart` begins new data at `initial`, so they end where a chart opened anew does, for one more
  * drawing. `carry` begins them at the last setting.
  */
 export function usePlotFit<T extends number | null>(initial: T, data: unknown, newData: 'restart' | 'carry') {
-  const [fit, setFit] = useState<{ value: T; data: unknown; drawnAs: string; tried: readonly T[] }>({ value: initial, data, drawnAs: '', tried: [] });
+  const [fit, setFit] = useState<{ value: T; data: unknown; size: string; plots: ReadonlyMap<T, number> }>({ value: initial, data, size: '', plots: new Map() });
   // While rendering, so the first drawing of the new data has it, and data that come back later find nothing left.
-  if (newData === 'restart' && fit.data !== data) setFit({ value: initial, data, drawnAs: '', tried: [] });
-  const take = useCallback((instance: ECharts, value: T) => {
-    const drawnAs = `${instance.getWidth()}x${instance.getHeight?.()}:${getChartFontGeneration()}`;
+  if (newData === 'restart' && fit.data !== data) setFit({ value: initial, data, size: '', plots: new Map() });
+  const drawn = fit.value;
+  /** Takes the setting that fits `plot`, the width drawn with the setting of this render. */
+  const take = useCallback((instance: ECharts, plot: number, value: T) => {
+    const size = `${instance.getWidth()}x${instance.getHeight?.()}`;
     setFit(old => {
-      const same = old.data === data && old.drawnAs === drawnAs;
-      const tried = same ? old.tried : [old.value];
-      if (!tried.includes(value)) return { value, data, drawnAs, tried: [...tried, value] };
-      return same ? old : { value: old.value, data, drawnAs, tried };
+      // Another setting is on its way: its own drawing is measured next.
+      if (old.value !== drawn) return old;
+      const history = old.data === data && old.size === size ? old.plots : undefined;
+      const known = history?.get(drawn);
+      const plots = history && (known === undefined || known === plot) ? history : new Map<T, number>();
+      const next = plots.has(value) ? drawn : value;
+      return known === plot && next === drawn ? old : { value: next, data, size, plots: new Map(plots).set(drawn, plot) };
     });
-  }, [data]);
-  return [fit.value, take] as const;
+  }, [data, drawn]);
+  return [drawn, take] as const;
 }
