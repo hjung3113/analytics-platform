@@ -8,7 +8,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { bindInlineEditorEscape, isInlineEditor, type PageExtension } from './usePageExtension';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { pageInsetX, useCompactPageDensity } from '../pageDensity';
-import { useCollapsePreference } from '../filters/useCollapsePreference';
+import { useCollapseControls } from '../filters/useCollapsePreference';
 
 /** Notes above the page-owned extension; the same stack on a flow page and in an expanded fill head. */
 export function PageHeadBody({ notes, extension }: { notes: readonly ReactNode[]; extension: ReactNode }) {
@@ -20,15 +20,13 @@ export function PageHeadBody({ notes, extension }: { notes: readonly ReactNode[]
 }
 
 export type PageContextHeadProps = {
-  /** Per-menu preference id: the head memory is `platform:page-head-collapsed:v1:<userId>:<menuId>`. */
-  menuId: string;
   notes: readonly ReactNode[];
   extension: PageExtension;
   /** Applied labels of the page conditions (never a draft label: the collapsed line sits above results). */
   summary: readonly PageFilterSummaryItem[];
   /** Any draft page key of this menu differs from the applied one. */
   pendingChanges: boolean;
-  /** Invalid page keys: the head starts expanded (the body message points at the reset inside it). */
+  /** Invalid page keys, named on the collapsed line. */
   issueCount: number;
 };
 
@@ -37,12 +35,12 @@ export type PageContextHeadProps = {
  * markers that must stay visible (pending, needs-attention, notes count). The content stays mounted with `hidden`, so the
  * consumer's state and the `aria-controls` target survive a toggle (06 §12.8).
  */
-export function PageContextHead({ menuId, notes, extension, summary, pendingChanges, issueCount }: PageContextHeadProps) {
+export function PageContextHead({ notes, extension, summary, pendingChanges, issueCount }: PageContextHeadProps) {
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const workspace = useContext(WorkspaceQueryBarContext);
   // Adopt one body host into either surface. Changing portal targets would remount the consumer's editor on every fold/open.
-  const { adopt, captureFocus, state, setState, overlayActive, recordOpen, watchHead } = extension;
+  const { adopt, captureFocus, state, shown, setState, storeCollapsed, overlayActive, watchHead } = extension;
   const { host: bodyHost, adopt: adoptBody } = useMovableHost({ enabled: true, restoreFocus: overlayActive, onRelease: captureFocus });
   const open = state === 'popover';
   const inlineOpen = isInlineEditor(state);
@@ -59,15 +57,15 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
   const compact = useCompactPageDensity();
   const chips = useRef<HTMLDivElement>(null);
   const overflowing = useIsTruncated(chips);
-  const { collapsed: savedCollapsed, toggle, expandRef, collapseRef, liveText } = useCollapsePreference(`platform:page-head-collapsed:${menuId}`, summaryText, { defaultCollapsed: true, expandOnMount: issueCount > 0 });
-  const collapsed = savedCollapsed && state === 'closed';
+  const collapsed = !shown;
+  const { focusAfter, expandRef, collapseRef, liveText } = useCollapseControls(extension.owner, collapsed, summaryText);
   const popoverTrigger = useRef<HTMLButtonElement>(null);
   const parameterTarget = workspace?.parameterTarget;
   const unpinnedState = parameterTarget ? 'popover' : 'retained';
   const closeInline = () => {
     setState('closed');
     if (parameterTarget) popoverTrigger.current?.focus({ preventScroll: true });
-    else toggle(true);
+    else focusAfter(true);
   };
   // The fade shows only while the chip list is cut off at the right edge.
 
@@ -84,7 +82,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
       {issueCount > 0 && <span data-page-head-issues className="shrink-0 whitespace-nowrap font-medium text-text-danger-label">{t('pageIssuesCount', { count: issueCount })}</span>}
       <ChevronDown className="size-3.5 shrink-0" aria-hidden />
     </Button></PopoverTrigger>
-    <PopoverContent align="start" aria-label={m('workspacePageConditions')} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto break-keep"
+    <PopoverContent ref={extension.watchPopover} align="start" aria-label={m('workspacePageConditions')} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto break-keep"
       onInteractOutside={event => { if (extension.ownedEvents.has(event.detail.originalEvent)) event.preventDefault(); }}>
       <div ref={adoptBody} />
     </PopoverContent>
@@ -107,7 +105,7 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
       {pendingChanges && <span data-page-head-pending className="shrink-0 whitespace-nowrap font-medium text-text-primary">{t('pageFilterPendingChanges')}</span>}
       {issueCount > 0 && <span data-page-head-issues className="shrink-0 whitespace-nowrap font-medium text-text-danger-label">{t('pageIssuesCount', { count: issueCount })}</span>}
       {notes.length > 0 && <span data-page-head-notes className="shrink-0 whitespace-nowrap text-text-muted">{t('pageNotesCount', { count: notes.length })}</span>}
-      <Button ref={expandRef} type="button" variant="secondary" size="toolbar" className="shrink-0" onClick={() => { toggle(false); recordOpen(); }}
+      <Button ref={expandRef} type="button" variant="secondary" size="toolbar" className="shrink-0" onClick={() => { setState('popover'); storeCollapsed(false); focusAfter(false); }}
         aria-expanded="false" aria-controls={contentId} aria-describedby={summaryId} aria-label={t('pageHeadExpand')}>
         <ChevronDown className="size-3.5" aria-hidden />{t('expandShort')}
       </Button>
@@ -116,11 +114,11 @@ export function PageContextHead({ menuId, notes, extension, summary, pendingChan
     <div id={contentId} hidden={collapsed} ref={inlineOpen ? node => bindInlineEditorEscape(node, closeInline) : undefined}>
       <div ref={adoptBody} />
       <div className="flex justify-end">
-        {inlineOpen && <Button type="button" variant="ghost" size="toolbar" title={pinLabel}
+        {inlineOpen && <Button ref={extension.headPin} type="button" variant="ghost" size="toolbar" title={pinLabel}
           onClick={() => setState(pinned ? unpinnedState : 'pinned')}>
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{pinLabel}
         </Button>}
-        <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={closeInline}
+        <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={() => { closeInline(); if (!parameterTarget) storeCollapsed(true); }}
           aria-expanded="true" aria-controls={contentId} aria-label={t('pageHeadCollapse')}>
           <ChevronUp className="size-3.5" aria-hidden />{t('collapseShort')}
         </Button>

@@ -212,6 +212,8 @@ function ContextLine(props: LineProps & {
   const pageMenu = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const hasNotes = page.notes.length > 0;
+  // The line of a live page outlives its notes; their popover ends with them.
+  if (!hasNotes && notesEditor.shown) notesEditor.setState('closed');
   const pageLabel = m('page');
   const pageState = [page.pending, page.issues].filter(Boolean).join(' · ');
   const [firstQuery] = query;
@@ -559,7 +561,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     setState('closed');
     focusOpener();
   };
-  const body = <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+  const body = <div ref={state === 'popover' ? extension?.watchPopover : undefined} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
     <div ref={extension?.adopt ?? adopt} className="min-w-0" />
     <div className="flex items-center gap-1">
       <FocusTooltip label={pinLabel} onEscapeKeyDown={event => {
