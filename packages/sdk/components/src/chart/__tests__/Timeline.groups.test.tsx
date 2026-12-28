@@ -816,6 +816,19 @@ it.each([
   expect(onBarMenu).toHaveBeenCalledWith(focus, expect.any(Object));
 });
 
+it.each([
+  { place: 'only touches the view', start: 99.9, end: 100, moved: [74.95, 124.95] },
+  { place: 'runs into the view', start: 80, end: 110, moved: [100, 150] },
+])('brings a bar into sight on request also before the width is known: one that $place', ({ start, end, moved }) => {
+  const one: TimelineChunk = { key: 'k', from: 0, to: 200 * S, carried: 0, start: Float64Array.of(start * S), end: Float64Array.of(end * S), barId: () => 'left' };
+  const view = new TimelineViewStore({ time: [100 * S, 150 * S] });
+  // jsdom has no layout: this is a panel that is hidden, or not measured yet.
+  shown({ data: { ...data, chunks: [one] }, rows: { ...grouped, placements: new Map([['k', { row: Uint32Array.of(0) }]]) }, view });
+  expect(view.revealBar('left')).toBe(true);
+  flush();
+  expect(view.get().time).toEqual(moved.map(second => second * S));
+});
+
 describe('C18: keyboard menu anchor', () => {
   it.each([
     { clip: 'at the top', scroll: 34, from: 0, bar: 'a', visible: { left: 186, right: 215, top: 0, bottom: 1 } },

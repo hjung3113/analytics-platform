@@ -417,15 +417,17 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (next.topRowId !== undefined) { const row = next.topRowId === null ? 0 : rowNumber(next.topRowId); if (row !== undefined) { topPart = 0; scrollTo(row, 0); } shown = { ...shown, topRowId: next.topRowId }; }
     if (next.time === null) host.showAll(); else if (next.time) host.setView([next.time[0], next.time[1]]);
   }
-  function revealPlace({ chunk, bar, row }: BarPlace) {
+  /** Moves the time only for a bar out of sight. The keyboard's bar may only touch the view, as the picture shows it; one asked for by id has to run into it, whatever the width. */
+  function revealPlace({ chunk, bar, row }: BarPlace, touching: boolean) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar), [from, to] = host.view();
-    host.reveal(row * rowHeight(), rowHeight(), inSight(stripFrame(host.frame()), start, end) ? (from + to) / 2 : (start + end) / 2);
+    const seen = inSight(stripFrame(host.frame()), start, end) && (touching || (start < to && end > from));
+    host.reveal(row * rowHeight(), rowHeight(), seen ? (from + to) / 2 : (start + end) / 2);
   }
   function revealBar(id: string) {
     const bar = placesOf(state.layout, id), top = scroll.scrollTop / rowHeight();
     const row = bar?.rows.reduce<number | undefined>((best, next) => best === undefined || Math.abs(next - top) < Math.abs(best - top) ? next : best, undefined);
     if (!bar || row === undefined) return false;
-    revealPlace({ ...bar, row }); return true;
+    revealPlace({ ...bar, row }, false); return true;
   }
   function onFrame() {
     if (!drawn) return;
@@ -532,7 +534,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), stripFrame(host.frame()));
       if (focus) {
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) focusRowId = itemAt(state.layout.rows, focus.row).id;
-        revealPlace(focus); host.schedule(false);
+        revealPlace(focus, true); host.schedule(false);
       }
       if (drawn?.layout === state.layout) drawn.focus = focus;
       sayFocus();
