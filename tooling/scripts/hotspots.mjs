@@ -174,14 +174,16 @@ export function parseArgs(argv) {
 function write({ ref, days, out }, root = resolveRoot()) {
   const sha = git(['rev-parse', '--verify', `${ref}^{commit}`], root).trim();
   const until = git(['log', '-1', '--format=%cI', sha], root).trim();
+  // In UTC, so lists made in different time zones keep their order; PR guard compares the dates.
+  const untilDay = new Date(until).toISOString().slice(0, 10);
   const since = new Date(Date.parse(until) - days * 86_400_000).toISOString();
   // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date. No
   // --until: a later-dated rename still has to carry older fixes to today's name, so tally() leaves it out of the counts only.
   const log = git(['-c', 'core.quotePath=false', 'log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`], root);
   const tracked = new Set(git(['ls-tree', '-r', '--name-only', '-z', sha], root).split('\0').filter(Boolean));
   const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file), until });
-  writeFileSync(path.resolve(root, out), render({ ref: sha, until: until.slice(0, 10), days, minFixes: MIN_FIXES, files }));
-  console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${until.slice(0, 10)} -> ${out}`);
+  writeFileSync(path.resolve(root, out), render({ ref: sha, until: untilDay, days, minFixes: MIN_FIXES, files }));
+  console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${untilDay} -> ${out}`);
 }
 
 /** Every `*REPORT*.md` under dir, in any case (lane reports are `W-…-REPORT.md`, slice-close reports `rq-report.md`). An unreadable folder throws: a missing report folder must not read as «no citation». */

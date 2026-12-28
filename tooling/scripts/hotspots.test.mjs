@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -233,6 +233,25 @@ test('CLI --report keeps a moved rule original declaration date, ignores prose m
     assert.match(out, /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/);
     assert.match(out, /- \*\*TST-03\*\* · `packages\/예시\/rules\.md:3`/);
     assert.doesNotMatch(out, /- \*\*TST-02\*\*/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the list names its commit date in UTC, so a commit in another time zone keeps the order', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-until-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    mkdirSync(path.join(repo, '.agents', 'conductor'), { recursive: true });
+    const untilAfter = (date) => {
+      const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', date], { cwd: repo, env });
+      execFileSync('node', [HOTSPOTS_CLI], { cwd: repo, stdio: 'pipe' });
+      return JSON.parse(readFileSync(path.join(repo, '.agents/conductor/hotspots.json'), 'utf8')).until;
+    };
+    // 15 minutes apart; the local dates run backwards.
+    assert.equal(untilAfter('2026-12-20T00:05:00+09:00'), '2026-12-19');
+    assert.equal(untilAfter('2026-12-19T08:20:00-07:00'), '2026-12-19');
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
