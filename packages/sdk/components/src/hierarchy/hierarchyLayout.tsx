@@ -15,6 +15,11 @@ export function ClippedLabel({ label, className = '' }: { label: string; classNa
     owner?.addEventListener('focus', focus); owner?.addEventListener('blur', blur);
     return () => { owner?.removeEventListener('focus', focus); owner?.removeEventListener('blur', blur); };
   }, [label]);
+  useLayoutEffect(() => {
+    if (clipped) return;
+    const owner = ref.current?.closest<HTMLElement>('[role=treeitem]') ?? ref.current?.closest<HTMLElement>('a, button');
+    setOpen(owner?.matches(':focus-visible') ?? false);
+  }, [clipped]);
   return <Tooltip open={clipped && open} onOpenChange={setOpen}><TooltipTrigger asChild><span ref={ref} className={`min-w-0 truncate break-keep ${className}`}>{label}</span></TooltipTrigger>{clipped && <TooltipContent side="right" className="pointer-events-none break-keep">{label}</TooltipContent>}</Tooltip>;
 }
 
