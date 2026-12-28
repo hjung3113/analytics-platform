@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Activity, useContext, useState, type ContextType } from 'react';
+import { Activity, useContext, useLayoutEffect, useState, type ContextType, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUnsavedGuard } from '@ap/kernel';
-import { useHostPlatform, type PaneScreen } from '@ap/kernel/host';
+import { useHostPlatform, useMainTab, type PaneScreen } from '@ap/kernel/host';
 import { testSavedView } from '@ap/kernel/testing';
 import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
 import { OpenApprovalReview } from '../../saved-view/approvalReview';
@@ -778,7 +778,7 @@ describe('a request for the focus', () => {
   // As a screen reader or a script of a menu moves it: no press, no key, after the address is taken and before its screens are drawn.
   it.each<[string, () => HTMLElement]>([
     ['a link of the shell', () => screen.getByRole('link', { name: '본문으로 건너뛰기' })], ['an input of the first screen', () => note('')],
-    ['the first screen itself', () => pane('')], ['the dock tab of a screen that stays', () => tabOf('p3')],
+    ['the first screen itself', () => pane('')], ['an input of another side screen', () => note('p3')], ['the dock tab of a screen that stays', () => tabOf('p3')],
   ])('L12: a focus that moves to %s before the screens are drawn stays there', async (_name, to) => {
     const last = await replaceSecond(1);
     act(() => { note(last).focus(); });
@@ -832,6 +832,41 @@ describe('a request for the focus', () => {
     view.rerender(shell('visible'));
     await settle();
     expect(document.activeElement).toBe(outside);
+  });
+
+  it('L17: an opening made as another one is accepted is the one that has the focus', async () => {
+    await start('/mars/a?v=1');
+    await act(async () => { main.setSide(at('b'), { onWritten: () => { main.setSide(at('c')); } }); });
+    await settle();
+    expect([main.sides.map(({ screen: { menuId } }) => menuId), focused()]).toEqual([['c'], newest()]);
+  });
+
+  /** The shell with a button of the host outside of it, and a part of the host drawn before it. */
+  const hosted = (mode: 'visible' | 'hidden', before?: ReactNode) => <><button type="button">바깥</button><Activity mode={mode}>{app(session, before)}</Activity></>;
+  it('L19: a shell that is hidden as it opens a screen does not take the focus when it is shown again', async () => {
+    window.history.replaceState(null, '', '/mars/a?v=1');
+    const view = render(hosted('visible'));
+    await screen.findAllByRole('heading', { level: 1 });
+    const outside = screen.getByRole('button', { name: '바깥' });
+    await act(async () => { main.setSide(at('b'), { onWritten: () => { view.rerender(hosted('hidden')); outside.focus(); } }); });
+    await settle();
+    view.rerender(hosted('visible'));
+    await settle();
+    expect([main.sides.length, document.activeElement === outside]).toEqual([1, true]);
+  });
+
+  it('L20: a screen that a part of the host opens in its first layout effect has the focus', async () => {
+    window.history.replaceState(null, '', '/mars/a?v=1');
+    let opened = false;
+    function Opener() {
+      const { setSide } = useMainTab();
+      useLayoutEffect(() => { if (!opened) opened = setSide(at('b')); }, [setSide]);
+      return null;
+    }
+    render(app(session, <Opener />));
+    await screen.findAllByRole('heading', { level: 1 });
+    await settle();
+    expect([opened, focused()]).toEqual([true, newest()]);
   });
 
   it.each([false, true])('L10: a closed screen that a jump back brings leaves the focus of the one opened later in a cell of its own (after a reload: %s)', async after => {

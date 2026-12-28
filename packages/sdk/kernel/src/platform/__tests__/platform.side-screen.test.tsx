@@ -359,75 +359,149 @@ describe('unsaved input in the side screen (#4523)', () => {
     expect([discarded.mock.calls, onWritten.mock.calls.length, shown.left!.draft]).toEqual([[['right']], 1, 'typed left']);
   });
 
-  describe('what `subscribeSides` tells, once for each accepted address', () => {
-    type Told = Parameters<Parameters<typeof tabs.subscribeSides>[0]>[0];
-    let told: Told[], stop: () => void;
-    const listen = () => { told = []; stop = tabs.subscribeSides(sides => { told.push(sides); }); };
+  describe('the one request for the focus, beside the accepted address', () => {
     const ids = () => tabs.sides.map(({ id }) => id);
-    const take = () => told.splice(0);
-    afterEach(() => { stop(); });
+    const asked = () => tabs.focusRequest && [tabs.focusRequest.tab === tabs.tab, tabs.focusRequest.pane, tabs.focusRequest.follows];
+    /** The pane that has the focus, as a shell tells it. */
+    let focused: string | null;
+    let leaveShell: () => void;
+    const attach = () => { act(() => { leaveShell = tabs.sideFocus.attach({ focusedPane: () => focused }); }); };
+    const start = () => { focused = null; window.history.replaceState(null, '', '/mars/first?v=1'); load(); attach(); };
+    const opened = (screen: PaneScreen) => { act(() => { tabs.setSide(screen); }); return ids()[0]!; };
+    const done = () => { act(() => { tabs.sideFocus.end(); }); };
 
-    it('names the opened screen by its exact id, and the one a correction, Back or Forward puts in a cell', async () => {
-      window.history.replaceState(null, '', '/mars/first?v=1');
-      load();
-      listen();
-      act(() => { tabs.setSide(third); });
-      const [first] = ids();
-      expect([take(), cellOf(first!)]).toEqual([[{ tab: tabs.tab, opened: first, replaced: [] }], 'side']);
-      act(() => { tabs.setSide(second); });
-      const [next] = ids();
-      expect([take(), next === first, cellOf(next!)]).toEqual([[{ tab: tabs.tab, opened: next, replaced: [next] }], false, 'side']);
-      // The same menu again stays in its place, and is an opening of its own.
-      act(() => { tabs.setSide({ ...second, query: '?v=1&q=one' }); });
-      expect(take()).toEqual([{ tab: tabs.tab, opened: next, replaced: [] }]);
-      await go(-2);
-      expect(take()).toEqual([{ tab: tabs.tab, opened: null, replaced: [first] }]);
-      await go(1);
-      expect(take()).toEqual([{ tab: tabs.tab, opened: null, replaced: [next] }]);
-      act(() => { tabs.setSide(third, { replace: true }); });
-      expect(take()).toEqual([{ tab: tabs.tab, opened: null, replaced: ids() }]);
-      act(() => { tabs.closeSide(ids()[0]!); });
-      expect(take()).toEqual([{ tab: tabs.tab, opened: null, replaced: [] }]);
+    it('S1: an opening asks for its screen by the exact id, also for a new range of the same menu', () => {
+      start();
+      const first = opened(third);
+      expect([asked(), cellOf(first)]).toEqual([[true, first, false], 'side']);
+      const next = opened(second);
+      expect([asked(), next === first, cellOf(next)]).toEqual([[true, next, false], false, 'side']);
+      done();
+      expect([opened({ ...second, query: '?v=1&q=one' }), asked()]).toEqual([next, [true, next, false]]);
     });
 
-    it('tells a tab that is brought forward, under its own name and without a screen that came to a cell', () => {
-      open('/mars/first?v=1');
-      act(() => { tabs.setSide(third); });
-      listen();
-      act(() => { tabs.activate('b', '/mars/second?v=1', [{ id: 'side~other', screen: second }]); });
-      expect(take()).toEqual([{ tab: 'b', opened: null, replaced: [] }]);
-      act(() => { tabs.open('c', '/mars/first?v=1', { side: [third] }); });
-      expect(take()).toEqual([{ tab: 'c', opened: null, replaced: [] }]);
-    });
-
-    it('tells nothing for a write that is refused, dropped by the browser or waits for an answer, and once after the answer', async () => {
-      open('/mars/first?v=1');
-      act(() => { tabs.setSide(third); });
-      listen();
-      act(() => { tabs.closeSide('gone'); });
-      const push = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
-      act(() => { tabs.setSide(second); });
-      push.mockRestore();
-      expect([take(), tabs.side]).toEqual([[], third]);
-      dirty('right');
-      act(() => { tabs.setSide(second); });
-      expect([take(), leave === null]).toEqual([[], false]);
-      await settle(() => leave!.cancel());
-      expect(take()).toEqual([]);
-      act(() => { tabs.setSide(second); });
-      await settle(() => leave!.confirm());
-      expect(take()).toEqual([{ tab: tabs.tab, opened: ids()[0], replaced: ids() }]);
-    });
-
-    it('names the opened screen also where the discard has put another one in the cell it was opened over', async () => {
+    it('S1: also where the discard has put another screen in the cell it was opened over', async () => {
       window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?v=1');
       guardOptions = { onDiscard: () => { flushSync(() => shown.right!.setDraft('')); tabs.setSide(second, { replace: true }); } };
       load();
       dirty('right');
       act(() => { tabs.setSide({ menuId: 'hiding', params: {}, query: '' }); });
-      listen();
+      expect(asked()).toBeNull();
       await settle(() => leave!.confirm());
-      expect([take().map(({ opened }) => opened), tabs.sides.map(({ screen }) => screen.menuId)]).toEqual([[null, ids()[1]], [second.menuId, 'hiding']]);
+      expect([asked(), tabs.sides.map(({ screen }) => screen.menuId)]).toEqual([[true, ids()[1], false], ['second', 'hiding']]);
+    });
+
+    it('S2: Back, Forward and a correction ask for the screen that comes to the cell with the focus, and only there', async () => {
+      start();
+      const first = opened(third), next = opened(second);
+      done();
+      await go(-1);
+      expect(asked()).toBeNull();
+      focused = first;
+      await go(1);
+      expect(asked()).toEqual([true, next, true]);
+      focused = next;
+      await go(-1);
+      expect(asked()).toEqual([true, first, true]);
+      focused = first;
+      act(() => { tabs.setSide(second, { replace: true }); });
+      expect(asked()).toEqual([true, ids()[0], true]);
+    });
+
+    it('S3: `ask` is for a screen that is there, and for the first one', () => {
+      start();
+      const first = opened(third);
+      act(() => { tabs.sideFocus.ask(''); });
+      expect(asked()).toEqual([true, '', false]);
+      act(() => { tabs.sideFocus.ask('gone'); });
+      expect(asked()).toEqual([true, '', false]);
+      act(() => { tabs.sideFocus.ask(first); });
+      expect(asked()).toEqual([true, first, false]);
+    });
+
+    it('E1: a closed screen and another tab end it, and an edit in the page does not', () => {
+      start();
+      const first = opened(third);
+      act(() => { left().setPage({ q: 'x' }); });
+      expect(asked()).toEqual([true, first, false]);
+      act(() => { tabs.closeSide(first); });
+      expect(asked()).toBeNull();
+      opened(third);
+      act(() => { tabs.activate('b', '/mars/second?v=1'); });
+      expect(tabs.focusRequest).toBeNull();
+    });
+
+    it('E2: Back and Forward that ask for nothing end it, also where the screen stays', async () => {
+      start();
+      act(() => { left().navigate('/mars/first?v=1&q=x'); });
+      const first = opened(third);
+      act(() => { left().setPage({ q: 'y' }); });
+      act(() => { tabs.sideFocus.ask(first); });
+      await go(-1);
+      expect([ids(), asked()]).toEqual([[first], null]);
+    });
+
+    it('a write that is refused, dropped by the browser or waits for an answer leaves it, and the answer sets it', async () => {
+      start();
+      opened(third);
+      done();
+      act(() => { tabs.closeSide('gone'); });
+      const push = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+      act(() => { tabs.setSide(second); });
+      push.mockRestore();
+      expect([asked(), tabs.side]).toEqual([null, third]);
+      dirty('right');
+      act(() => { tabs.setSide(second); });
+      expect([asked(), leave === null]).toEqual([null, false]);
+      await settle(() => leave!.confirm());
+      expect(asked()).toEqual([true, ids()[0], false]);
+    });
+
+    it('E3, L21: Back after another person is reported asks for no screen of the one before', async () => {
+      let now = session;
+      focused = null;
+      window.history.replaceState(null, '', '/mars/first?v=1');
+      load({ adapter: testAdapter({ session: () => now }) });
+      attach();
+      const first = opened(third);
+      focused = opened(second);
+      done();
+      now = { ...session, user: { ...session.user, id: 'another-person' } };
+      const popped = new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); });
+      window.history.go(-1);
+      await popped;
+      expect([first === focused, tabs.sideFocus.get()]).toEqual([false, null]);
+    });
+
+    it('E7: what a shell has heard ends as it is hidden, and nothing is asked until it is back', () => {
+      start();
+      opened(third);
+      act(() => { leaveShell(); });
+      expect(asked()).toBeNull();
+      opened(second);
+      expect(asked()).toBeNull();
+      attach();
+      expect(asked()).toBeNull();
+      expect(opened(third)).toBe(tabs.focusRequest?.pane);
+    });
+
+    it('an opening before the first shell listens waits for it', () => {
+      window.history.replaceState(null, '', '/mars/first?v=1');
+      load();
+      const first = opened(third);
+      attach();
+      act(() => { leaveShell(); });
+      attach();
+      expect(asked()).toEqual([true, first, false]);
+    });
+
+    it('E8: only the very request that was given ends with it', () => {
+      start();
+      opened(third);
+      const given = tabs.focusRequest!;
+      const next = opened(second);
+      act(() => { tabs.sideFocus.end(given); });
+      expect(asked()).toEqual([true, next, false]);
     });
   });
 

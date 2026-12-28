@@ -34,7 +34,7 @@ function KeepLastScreens({ last }: { last: RefObject<ShownTab | null> }) {
  * `arranged`. A tab with side screens needs the code of the list for that; `gaveUp` says that it could not be loaded. `strip` takes whether two screens stand over each other and the panes in front. It draws nothing while the person has one tab, and an empty row of its
  * height while its code is on the way.
  */
-export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane: string) => void }) {
+export function useMenuTabs({ hidden }: { hidden: boolean }) {
   const main = useMainTabOptional();
   const enabled = main !== null;
   const several = main?.several ?? false;
@@ -120,7 +120,7 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
       className={RAIL_BUTTON}><PanelsTopLeft className="size-4" aria-hidden /></button>, railHost)}
     {(several || beside || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={giveUp} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
-      {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} onArranged={onArranged} onSide={onSide} />}
+      {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} onArranged={onArranged} />}
     </ScreenPartBody>
   </ShellBoundary>}</>;
   return { value, strip, arranged, resize, arrange, gaveUp };

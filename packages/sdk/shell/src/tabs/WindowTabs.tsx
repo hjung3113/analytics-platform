@@ -36,12 +36,10 @@ type Props = {
   inFront: readonly string[];
   railHost: HTMLElement | null;
   onArranged: (arranged: Arranged) => void;
-  /** Brings the person to the screen with this pane id. */
-  onSide: (pane: string) => void;
 };
 
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
-export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged, onSide }: Props) {
+export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged }: Props) {
   const main = useMainTab();
   const { tabs, update } = useLiveTabs(owner);
   const shown = useShownTab();
@@ -54,7 +52,13 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const [flash, setFlash] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [copies] = useState(() => new Map<string, number>());
-  const [landing, setLanding] = useState<FocusSpot>(null);
+  const [landing, setLanding] = useState<Exclude<FocusSpot, { side: string }>>(null);
+  /** A pane is asked for as the write lands; the title and the tabs take the focus once they are drawn. */
+  const landOn = (spot: FocusSpot) => {
+    const pane = typeof spot === 'object' && spot !== null && 'side' in spot;
+    if (pane) main.sideFocus.ask(spot.side);
+    setLanding(pane ? null : spot);
+  };
   const strip = useRef<{ focus: (id: string) => boolean }>(null);
   const layoutMenu = useRef<{ focus: () => void }>(null);
 
@@ -83,12 +87,11 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   useEffect(() => {
     if (!landing) return;
     setLanding(null);
-    if (typeof landing === 'object' && 'side' in landing) { onSide(landing.side); return; }
     if (landing !== 'title' && strip.current?.focus(landing.card)) return;
     pageNavigation.requestPage();
     // A share address has no title that takes it.
     if (document.activeElement === document.body) document.getElementById('platform-main')?.focus({ preventScroll: true });
-  }, [landing, onSide, pageNavigation]);
+  }, [landing, pageNavigation]);
   const onScreen = shown.screens.length > 0;
   useLayoutEffect(() => {
     if (flash === null) return;
@@ -136,7 +139,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     const land = (tab: string) => {
       update(held => {
         const landed = landMove({ write, ...move }, held, tab, gone);
-        setLanding(landed.focus);
+        landOn(landed.focus);
         outcome = landed.focus || write.do === 'open' ? 'arrives' : 'stays';
         return landed.tabs;
       });
@@ -150,7 +153,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
         if (!focus) return inPlace(picked);
         // The screen comes to the front once its address is the one shown, also later, after a question. The focus is then not for who asked.
         let isShown = false;
-        inPlace(picked, () => { isShown = true; setLanding(focus); });
+        inPlace(picked, () => { isShown = true; landOn(focus); });
         return isShown ? 'arrives' : 'refused';
       }
       case 'open': {

@@ -14,7 +14,7 @@ import { ScreenPartBody } from './screenPart';
 import { ShellBoundary } from './ShellBoundary';
 import { MAIN_PANE, shownCard, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
 import { tabDockModule, usePanes } from './usePanes';
-import { useSideArrivals } from './useSideArrivals';
+import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { PaneSplitter } from '../board/PaneSplitter';
 import { AppRail } from './AppRail';
@@ -209,9 +209,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const drawn = route !== null && platformScreen === null ? tab : null;
   const drawnTab = useRef(tab);
   useLayoutEffect(() => { drawnTab.current = drawn; }, [drawn]);
-  const focusPaneRef = useRef<(pane: string) => void>(() => {});
-  const focusSide = useCallback((pane: string) => { focusPaneRef.current(pane); }, []);
-  const menuTabs = useMenuTabs({ hidden: review !== null, onSide: focusSide });
+  const menuTabs = useMenuTabs({ hidden: review !== null });
   const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   const { toggle: storeCollapsed } = stored;
   const collapsed = beside ? !splitSidebar : stored.collapsed;
@@ -239,8 +237,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
   const panes = usePanes({ mainTab, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp });
-  useSideArrivals({ subscribeSides: mainTab?.subscribeSides, drawn, working, request: panes.request });
-  useLayoutEffect(() => { focusPaneRef.current = panes.focusPane; }, [panes.focusPane]);
+  useSideFocus({ mainTab, drawn, working });
   const split = panes.kind === 'pair' && !review;
   const docked = panes.kind === 'dock' && !review;
   /** Several cards on one floor. */
@@ -299,7 +296,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
         {/* Before the cards, which stand over it. */}
-        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} wanted={panes.dock.wanted}
+        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested}
           menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
           onPlaces={panes.dock.onPlaces} onCorner={panes.dock.onCorner} onArrange={menuTabs.arrange} onWork={setWorking} onClose={closePane} /></ShellBoundary>}
         <main id="platform-main" ref={bindMain} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}

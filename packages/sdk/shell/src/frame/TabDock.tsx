@@ -72,7 +72,7 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
  * follows the place that this gives its pane. `sheet` is null without a tab list, and the arrangement then lasts as long as this is drawn.
  */
-export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wanted, onPlaces, onCorner, onArrange, onWork, onClose }: {
+export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, requested, onPlaces, onCorner, onArrange, onWork, onClose }: {
   /** The tab this draws, for as long as it is mounted, and the one that the page has shown since its last commit. */
   tab: string | null; shownTab: RefObject<string | null>;
   /** The box that the panes share. */
@@ -82,7 +82,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   menus: readonly { pane: string; menuId: string }[];
   working: string; hidden: boolean;
   /** A pane that is asked for (`usePanes`): in front from now on, until it has the focus or the request ends. */
-  wanted: string | null;
+  requested: string | null;
   onPlaces: (places: PanePlaces) => void;
   /** Tells what draws the maximize button at the end of a page's head, null while no pane can be maximized. */
   onCorner: (corner: ((pane: string) => ReactNode) | null) => void;
@@ -149,9 +149,9 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   }, [maximized, canMaximize, first]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ids`, `idOf` and `tree` are new on every render, and neither call is made again once the pane is in front
   useLayoutEffect(() => {
-    if (wanted === null || !ids.includes(idOf(wanted))) return;
-    if (enlarged && !enlarged.includes(cellOf(idOf(wanted)))) setEnlarged(null);
-    const fronted = activateInTree(tree, idOf(wanted));
+    if (requested === null || !ids.includes(idOf(requested))) return;
+    if (enlarged && !enlarged.includes(cellOf(idOf(requested)))) setEnlarged(null);
+    const fronted = activateInTree(tree, idOf(requested));
     if (fronted !== tree) arrange(fronted);
   });
 
@@ -234,7 +234,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
         </span>;
       }}
       separatorLabel={({ before, after }) => text.between(nameOf(before), nameOf(after))}
-      currentPanelId={idOf(wanted !== null && ids.includes(idOf(wanted)) ? wanted : working)} tabA11y={id => (id === first ? undefined : { keyShortcuts: 'Delete' })}
+      currentPanelId={idOf(requested !== null && ids.includes(idOf(requested)) ? requested : working)} tabA11y={id => (id === first ? undefined : { keyShortcuts: 'Delete' })}
       canDropAt={({ panelId, position }) => !splitExceedsCap(tree, panelId, position)}
       minPanelSize={MIN_PANEL_SIZE} stackBelow={STACK_BELOW} />
   </div>;

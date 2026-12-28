@@ -179,6 +179,25 @@ it('a closed screen takes its request along', async () => {
   expect(focused()).toBe('본문으로 건너뛰기');
 });
 
+it('L18: a screen that Back closes takes its request along, also where Forward brings it back before the page is drawn', async () => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'), beside('p2', 'b'));
+  const before = window.history.state;
+  await opening('c');
+  const opened = window.history.state;
+  act(() => { link().focus(); });
+  act(() => {
+    for (const state of [before, opened]) {
+      window.history.replaceState(state, '');
+      window.dispatchEvent(new PopStateEvent('popstate', { state }));
+    }
+  });
+  await shell.settle();
+  expect(shell.main.sides).toHaveLength(3);
+  await load();
+  expect(focused()).toBe('본문으로 건너뛰기');
+});
+
 it('another tab takes the request along, and it does not come back with its tab', async () => {
   await shell.start('/mars/a?v=1');
   await show(beside('p1', 'b'), beside('p2', 'c'));

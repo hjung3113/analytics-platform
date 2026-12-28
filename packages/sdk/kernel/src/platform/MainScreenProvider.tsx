@@ -155,7 +155,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       side: () => mainAddress.side(tabOwner),
       sides: () => mainAddress.sides(tabOwner),
       sideOpenings: () => sideOpenings.current,
-      subscribeSides: mainAddress.subscribeSides,
+      sideFocus: mainAddress.sideFocus,
       sideRecent: (key, place) => recents.of(place, key),
       forget: tab => { if (isCurrentGeneration()) tabMemory.close(tab, keyOf); },
       holdTabs: (open, closed) => {

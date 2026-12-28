@@ -10,6 +10,7 @@ const noSubscribe = () => () => {};
 const noTab = () => '';
 const noSide = () => null;
 const noSides = () => NO_SIDES;
+const noRequest = () => null;
 const noOpenings = () => 0;
 const notSeveral = () => false;
 export type { SideWriteOptions, TabOpenOptions, TabWriteOptions };
@@ -53,9 +54,10 @@ export function useMainTabIdentity(paneId: string | null): { key: string; id: st
  * `setSide` opens, replaces or (null) closes it as one Back step at the same address. False when nothing was written, also while the
  * person is asked about unsaved input in the side screen; `replace` never asks. It belongs to the tab it was drawn for: kept past that
  * tab, it writes nothing. `sideOpenings` grows with each opening or replacement by `setSide` or `useOpenBeside`, so a host can bring
- * the person there; a `replace` write, an edit in the side screen and Back leave it. `subscribeSides` tells each accepted
- * address once (`SidesShown`), before React draws it, so a listener can read who has the focus in the screens that go. A refused, waiting or dropped
- * move tells nothing.
+ * the person there; a `replace` write, an edit in the side screen and Back leave it. `focusRequest` is the screen
+ * that is to have the focus now: one that was opened, or that Back, Forward or a link put in the cell that had it. An accepted address sets it, and
+ * so does `sideFocus.ask(pane)` for a screen that is there already. The host reads it, gives the focus and calls `sideFocus.end(request)`; it also
+ * calls `end` where the person goes on. `sideFocus.attach` takes what tells the pane that has the focus, until the host's page is hidden or gone.
  * `forget` says that a tab was closed: what the person saw in it is gone, also when it is opened again. `holdTabs` tells the tabs of the
  * list, open and closed: what the person made in a tab (`useTabWork`) stays while it is one of them, and a reload asks for the open ones.
  * A tab told before and now in neither ends at once, also while its board is shown. The one that shows a menu
@@ -89,6 +91,7 @@ export function useMainTabOptional() {
   const side = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.side ?? noSide);
   const sides = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sides ?? noSides);
   const sideOpenings = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sideOpenings ?? noOpenings);
+  const focusRequest = useSyncExternalStore(tabs?.sideFocus.subscribe ?? noSubscribe, tabs?.sideFocus.get ?? noRequest);
   const tab = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
   const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
   const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => {
@@ -104,5 +107,5 @@ export function useMainTabOptional() {
     if (!tabs) return false;
     return tabs.writeSide(screenKey, { do: 'close', id }, { kind: 'navigate', replace, onWritten, opens: false });
   }, [tabs, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, subscribeSides: tabs.subscribeSides, setSide, closeSide };
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, sideFocus: tabs.sideFocus, focusRequest, setSide, closeSide };
 }

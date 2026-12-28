@@ -15,7 +15,7 @@ const SideScreenBody = screenPart(() => import('./SideScreenBody'));
 
 /**
  * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is, and gives the focus back
- * to a screen that stays when it leaves with focus inside. What brings the focus in is a request of the shell (`useSideArrivals`, `usePanes`). `hidden` keeps
+ * to a screen that stays when it leaves with focus inside. What brings the focus in is the request that the kernel holds (`useSideFocus`, `usePanes`). `hidden` keeps
  * the screen, and what is being written in it, mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
 export function SideScreenCard({ id, screen, tab, hidden, working, corner, className, onWork, onClose }: {

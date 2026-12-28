@@ -1,11 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { isProgrammaticFocus } from '@ap/components';
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { Arranged, PanePlace, PanePlaces } from '../tabs/menuPick';
 import { MAIN_PANE, paneElementId } from './sideSplit';
-
-/** Keys that do nothing alone: the modifier keys of UI Events, the locks among them. */
-const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
 
 /** The dock and what places the cards over it. A tab of one screen, or of two side by side, never asks for it, so the start-up chunk has none of it. */
 export const tabDockModule = createScreenModule(async () => {
@@ -67,54 +63,28 @@ export function usePanes({ mainTab, arranged, covered, gaveUp }: {
 
   const dockFailed = needsDock && snapshot.status === 'failed';
 
-  // The one request for the focus, of an opening, a menu pick and Back alike: the pane may have no place yet, or stand behind another. The dock brings it to
-  // the front. It ends once the pane has the focus, with a later request, without its pane, tab or the dock's code, when the shell is hidden, and by the
-  // person's next press or key. One that follows the focus in its cell (`follows`) ends also with any other move of it until its screen is drawn. Else a focus
-  // event does not count: a menu, a dialog or a review that closes gives the focus back late, and no person did that.
-  const [wanted, setWanted] = useState<{ tab: string | null; pane: string; follows?: boolean } | null>(null);
-  const wantedVisible = wanted ? placeOf(wanted.pane)?.visible === true : false;
-  const wantedHere = wanted && wanted.tab === tab && (wanted.pane === MAIN_PANE || ids.includes(wanted.pane)) && (wantedVisible || !dockFailed) ? wanted : null;
-  if (wanted && !wantedHere) setWanted(null);
-  const focusPane = useCallback((pane: string) => { setWanted({ tab, pane }); }, [tab]);
-  /** What an accepted address asks for in `tab`; with nothing to ask it only ends the request of another tab. */
-  const request = useCallback((tab: string, pane: string | null, opened: boolean) => {
-    setWanted(now => (pane !== null ? { tab, pane, follows: !opened } : now?.tab === tab ? now : null));
-  }, []);
-  const drawnRequest = useRef(wantedHere);
-  useLayoutEffect(() => { drawnRequest.current = wantedHere; }, [wantedHere]);
-  useLayoutEffect(() => {
-    const end = () => { setWanted(null); };
-    const onFocus = () => {
-      const drawn = drawnRequest.current;
-      if (!isProgrammaticFocus()) setWanted(now => (now?.follows && now !== drawn ? null : now));
-    };
-    const onKey = ({ key, repeat }: KeyboardEvent) => { if (!repeat && !MODIFIERS.has(key)) end(); };
-    document.addEventListener('pointerdown', end, true);
-    document.addEventListener('keydown', onKey, true);
-    document.addEventListener('focusin', onFocus, true);
-    return () => {
-      end();
-      document.removeEventListener('focusin', onFocus, true);
-      document.removeEventListener('pointerdown', end, true);
-      document.removeEventListener('keydown', onKey, true);
-    };
-  }, []);
+  // The one request for the focus is the kernel's (`focusRequest`): the pane may have no place yet, or stand behind another, and the dock brings it to the front.
+  // It is read here and given; nothing here ends it but the giving, and the code of the dock that does not come.
+  const sideFocus = mainTab?.sideFocus;
+  const request = mainTab?.focusRequest?.tab === tab ? mainTab.focusRequest : null;
+  const requestVisible = request !== null && placeOf(request.pane)?.visible === true;
+  useLayoutEffect(() => sideFocus && tabDockModule.subscribe(() => { if (tabDockModule.status().status === 'failed') sideFocus.end(); }), [sideFocus]);
   // An effect, not a layout effect: a menu or a search that closes with the choice holds the focus until the clean-up of its effects, which runs before.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- each render tries again, as what held the focus back before may be gone; it ends with the request
+  // Each render tries again, as what held the focus back before may be gone.
   useEffect(() => {
-    if (!wantedHere || !wantedVisible || covered) return;
-    const card = document.getElementById(paneElementId(wantedHere.pane));
+    if (!request || !requestVisible || covered) return;
+    const card = document.getElementById(paneElementId(request.pane));
     if (!card || card.hidden) return;
     if (!card.contains(document.activeElement)) card.focus({ preventScroll: true });
-    if (card.contains(document.activeElement)) setWanted(now => (now === wantedHere ? null : now));
+    if (card.contains(document.activeElement)) sideFocus?.end(request);
   });
 
   // The list can be a step behind the address: the dock hears of a pane once it has a place for it.
-  const dockWanted = wantedHere && (!dock || wantedHere.pane === MAIN_PANE || dock.sheet.panes.some(({ id }) => id === wantedHere.pane)) ? wantedHere.pane : null;
+  const requested = request && (!dock || request.pane === MAIN_PANE || dock.sheet.panes.some(({ id }) => id === request.pane)) ? request.pane : null;
 
   return {
-    kind: view?.kind ?? 'one', placeOf, inFront, focusPane, request,
-    dock: part && dock !== undefined ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, wanted: dockWanted, onPlaces, onCorner } : null,
+    kind: view?.kind ?? 'one', placeOf, inFront,
+    dock: part && dock !== undefined ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, requested, onPlaces, onCorner } : null,
     /** Of the card of a pane that the dock places. */
     cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner,
     loading: view === null && snapshot.status !== 'failed',
