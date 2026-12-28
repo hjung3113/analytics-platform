@@ -663,6 +663,20 @@ describe('a request for the focus', () => {
     expect([main.sides.length, seen(), focused(), maximized()]).toEqual([3, [''], '본문으로 건너뛰기', [true]]);
   });
 
+  it.each<[string, Sheet, string, string]>([
+    ['a side screen', layout(['a', 'b', 'a', 'c'], row([50, 50], group('p0'), group('p1', 'p2', 'p3'))), 'p1', 'p3'],
+    ['the first screen', layout(['a', 'b', 'c'], row([50, 50], group('p1', 'p0'), group('p2'))), 'p1', ''],
+  ])('L29: Back to an arrangement that has another tab in front keeps %s with the focus in sight', async (_, saved, closed, at) => {
+    await openLayout(saved);
+    await click(closeOf(closed));
+    if (at !== '') await select(at);
+    act(() => { note(at).focus(); });
+    await go(() => { window.history.back(); });
+    await settle();
+    await waitFor(() => { expect(main.sides.some(({ id }) => id === closed)).toBe(true); });
+    expect([isOff(at), document.activeElement === note(at), isOff(closed), main.focusRequest]).toEqual([[false, false], true, [true, true], null]);
+  });
+
   it('N3: a link in a side screen to another menu keeps the focus in that card, and the maximize', async () => {
     const Link = () => { const { navigate } = useHostPlatform(); return <button type="button" onClick={() => { navigate('/mars/c?v=1'); }}>go to c</button>; };
     inPage.draw = name => name === 'b' && <Link />;

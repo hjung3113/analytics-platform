@@ -13,6 +13,7 @@ import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
 import { GAP, MAIN_PANE, paneElementId } from './sideSplit';
+import { focusedPane } from './useSideFocus';
 
 /** The dock's engine, without which a first drawing would have no places to tell. */
 export const ready = preloadDockEngine;
@@ -149,11 +150,17 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
     const card = document.getElementById(paneElementId(before === first ? MAIN_PANE : before));
     ((byPerson && canMaximize && card?.querySelector<HTMLElement>('[data-pane-maximize]')) || card)?.focus({ preventScroll: true });
   }, [maximized, canMaximize, first]);
+  /** The screens of the last arrangement drawn. */
+  const drawnSet = useRef<string | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ids`, `idOf` and `tree` are new on every render, and neither call is made again once the pane is in front
   useLayoutEffect(() => {
-    if (requested === null || !ids.includes(idOf(requested))) return;
-    if (enlarged && !enlarged.includes(cellOf(idOf(requested)))) setEnlarged(null);
-    const fronted = activateInTree(tree, idOf(requested));
+    // Other screens bring an arrangement of their own, which can have another tab in front of the screen that a person is in: that one stays in sight.
+    const set = JSON.stringify(groupsOf(tree).flatMap(({ panes }) => panes).sort());
+    const pane = requested ?? (set === drawnSet.current ? null : focusedPane(null));
+    drawnSet.current = set;
+    if (pane === null || !ids.includes(idOf(pane))) return;
+    if (requested !== null && enlarged && !enlarged.includes(cellOf(idOf(pane)))) setEnlarged(null);
+    const fronted = activateInTree(tree, idOf(pane));
     if (fronted !== tree) arrange(fronted);
   });
 
