@@ -7,7 +7,6 @@ import { chartAxisTextStyle, rowAxisFont } from './chartMarks';
 import { wrapText } from './chartTextFit';
 import { chartTextLineHeight } from './chartTextMeasure';
 import { chartTheme } from './EChart';
-import { look as lookLaneScroll } from './laneTimelineRenderer';
 import type { TimelineFrame } from './timeline/timelineHost';
 
 export type ImageCopyOutcome = 'copied' | 'downloaded' | 'failed';
@@ -151,15 +150,15 @@ const canvasBlob = (canvas: HTMLCanvasElement) => new Promise<Blob>((resolve, re
 
 /**
  * Layer the visible canvases on the surface colour, then paint the fitted names in the gutter.
- * A mounted timeline supplies the frame that painted the bars. Standalone canvas composition
- * can supply its own matching scroll element.
+ * `frame` is the one that painted the bars, so each name stands beside its own row.
  */
 export function laneImageBlob(parts: {
   axis: HTMLCanvasElement | null; plot: HTMLCanvasElement | null; overlay?: HTMLCanvasElement | null;
   labels: HTMLElement | null; names: readonly string[];
-} & ({ frame: Pick<TimelineFrame, 'scroll' | 'height' | 'ratio'> | undefined } | { scroll: HTMLElement | null })): Promise<Blob> {
-  const { axis, plot, overlay, labels, names } = parts;
-  if (!axis || !plot || ('frame' in parts && !parts.frame)) return Promise.reject(new Error('timeline is not ready'));
+  frame: Pick<TimelineFrame, 'scroll' | 'height' | 'ratio'> | undefined;
+}): Promise<Blob> {
+  const { axis, plot, overlay, labels, names, frame } = parts;
+  if (!axis || !plot || !frame) return Promise.reject(new Error('timeline is not ready'));
   const out = document.createElement('canvas');
   out.width = Math.max(axis.width, plot.width); out.height = axis.height + plot.height;
   const ctx = out.getContext('2d');
@@ -167,12 +166,8 @@ export function laneImageBlob(parts: {
   ctx.fillStyle = readColorToken('surface-card'); ctx.fillRect(0, 0, out.width, out.height);
   ctx.drawImage(axis, 0, 0); ctx.drawImage(plot, 0, axis.height);
   if (overlay) ctx.drawImage(overlay, 0, axis.height); // selection layer; transient hover is never drawn on a canvas
-  const viewport = 'frame' in parts ? parts.frame : parts.scroll && {
-    scroll: lookLaneScroll(parts.scroll), height: parts.scroll.clientHeight,
-    ratio: plot.clientWidth ? plot.width / plot.clientWidth : 1,
-  };
-  if (labels && viewport) {
-    const { scroll: offset, height, ratio } = viewport;
+  if (labels) {
+    const { scroll: offset, height, ratio } = frame;
     const style = getComputedStyle(labels);
     // The scroller clips a partly visible row on screen; the copy must not spill it into the axis strip.
     ctx.save(); ctx.beginPath(); ctx.rect(0, axis.height, out.width, Math.min(plot.height, height * ratio)); ctx.clip();

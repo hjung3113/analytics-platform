@@ -1957,9 +1957,12 @@ describe('kept Timeline row', () => {
       wrapper.hidden = true;
     });
     t.view.subscribe(listener, { when: 'frame' });
+    const readsOfScroll = () => box.reads.mock.contexts.filter(target => target === scroll).length;
     scroll.scrollTop = 192;
+    box.reads.mockClear();
     t.event();
     // The notice of the scroll reads it once itself; the frame has one read for all its layers.
+    expect.soft(readsOfScroll()).toBe(1);
     box.reads.mockClear();
     flush();
     expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topRowId: 'r8' }));
