@@ -81,6 +81,9 @@ const ANY_SAVE: SaveChoices = { units: ['menu-view', 'condition-set'], update: t
  * stake, and a view the screen has yet to take again refuses the update.
  */
 const switchChoices = (views: SavedViews): SaveChoices => views.unsavedPanels !== null ? { units: ['menu-view'], update: false } : { ...ANY_SAVE, update: !views.awaitsReopening() };
+/** Whether `start` cannot store any of the offered units (refused outright, or only a menu view is offered and `menuViewBlocked` is set). */
+const startBlocked = (start: SaveStart, offered: SaveChoices): boolean =>
+  start.refused !== null || (start.menuViewBlocked !== undefined && offered.units.every(unit => unit === 'menu-view'));
 type SaveRefusal = Extract<Awaited<ReturnType<SavedViews['saveToSelected']>>, { code: string }>['code'];
 
 function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople' | 'listMyMenus'>; support: SavedViewSupport }) {
@@ -164,6 +167,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     reasons: reasons.join('\n'),
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
+  const menuViewBlockText = saving?.menuViewBlocked ? tx(saving.menuViewBlocked) : undefined;
+  const newMenuViewBlock = menuViewBlockText ? { summary: menuViewBlockText, reasons: menuViewBlockText } : undefined;
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
   const refusal = (code: SaveRefusal): string => {
     switch (code) {
@@ -433,7 +438,11 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const openSave = (start = views.startSave(), offered = ANY_SAVE) => {
     if (!alive.current || latestSaveShare.current.kind !== 'idle') return Promise.resolve(false);
-    if (start.refused) return Promise.resolve(report(start.refused, ''));
+    if (startBlocked(start, offered)) {
+      if (start.refused) return Promise.resolve(report(start.refused, ''));
+      if (start.menuViewBlocked) toast(tx(start.menuViewBlocked), { tone: 'warning' });
+      return Promise.resolve(false);
+    }
     const attempt = Symbol();
     setSaving(start);
     setChoices(offered);
@@ -444,7 +453,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     const begin = (shown: SavedViews) => ({ start: views.startSave(), offered: switchChoices(shown) });
     // What the question is about was read from this render. A waiting pick asks before `latestViews` has it.
     const now = begin(views);
-    const started = now.start.refused ? undefined : now;
+    const started = startBlocked(now.start, now.offered) ? undefined : now;
     // Panels made while the save was on its way are not in it: the pick that waited is given up, and they stay on screen (#4638).
     const then = (save: (start: SaveStart, offered: SaveChoices) => Promise<boolean>) => async () => {
       const { start, offered } = started ?? begin(latestViews.current);
@@ -457,6 +466,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     const done = { ok: true, value: null } as const;
     if (attempt === null || !saving || !isCurrentAttempt(attempt)) return done;
     if (saveBlock) return { ok: false, reason: 'invalid', detail: blockedMessage };
+    if (input.mode === 'new' && input.unit === 'menu-view' && newMenuViewBlock) return { ok: false, reason: 'invalid', detail: newMenuViewBlock.reasons };
     let result: Awaited<ReturnType<SavedViews['saveAs']>>;
     if (input.mode === 'update') {
       const outcome = await runOverwrite(saving, { fromDialog: true, attempt });
@@ -746,6 +756,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       showMyMenus={store.listMyMenus !== undefined}
       onSubmit={input => submit(dialogAttempt, input)}
       saveBlock={saveBlock}
+      newMenuViewBlock={newMenuViewBlock}
     />
     <ShareTargetPicker
       lang={lang}

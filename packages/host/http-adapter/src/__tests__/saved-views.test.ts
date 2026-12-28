@@ -333,7 +333,7 @@ describe('HTTP saved-view store (#1105)', () => {
     const unavailable = { status: 'fulfilled', value: { ok: false, reason: 'unavailable' } };
     const expiredReplies = [
       { status: 'rejected', reason: expect.objectContaining({ code: 'session_expired' }) },
-      unavailable,
+      event === 'revision change' || event === 'CSRF rotation' ? { status: 'fulfilled', value: ok(entry) } : unavailable,
       unavailable,
     ];
 
@@ -373,6 +373,55 @@ describe('HTTP saved-view store (#1105)', () => {
     const body = bootstrapBody('v2');
     return json({ ...body, session: { ...body.session, user: { ...body.session.user, id: 'u2' } } });
   };
+
+  it.each(['save', 'update'] as const)('discards a successful %s while identity is being rechecked', async op => {
+    const remote = gated(() => json(ok(entry)), () => json(bootstrapBody('v2')));
+    const saved = op === 'save' ? remote.store.save(menuDraft as never) : remote.store.update('v1', { name: 'n' }, v1);
+    const rechecked = remote.sessionStore.recheck();
+    try {
+      remote.releaseCommand();
+      expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
+    } finally {
+      remote.releaseBootstrap();
+      await rechecked;
+    }
+  });
+
+  it.each(['another person', 'another person and back', 'confirmed loss', 'recheck retry due'] as const)(
+    'discards a successful update after %s', async event => {
+      let returned = false;
+      const remote = gated(() => json(ok(entry)), () => {
+        if (returned) return json(bootstrapBody('v3'));
+        if (event === 'confirmed loss') return new Response(null, { status: 401 });
+        if (event === 'recheck retry due') return new Response(null, { status: 503 });
+        return actorChange();
+      });
+      const saved = remote.store.update('v1', { name: 'n' }, v1);
+      remote.releaseBootstrap();
+      await remote.sessionStore.recheck();
+      if (event === 'another person and back') {
+        returned = true;
+        const reopened = await bootstrapHttpAdapter({ fetch: remote.fetch });
+        expect(reopened.kind === 'ready' && reopened.adapter.session().user.id).toBe('u1');
+        await remote.sessionStore.recheck();
+        expect(remote.calls.filter(call => call.path === BOOTSTRAP_PATH)).toHaveLength(2);
+      }
+      remote.releaseCommand();
+      expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
+    },
+  );
+
+  it.each(['remove', 'setDefault', 'refused save'] as const)('discards %s after a same-person renewal', async op => {
+    const response = op === 'remove' ? ok({ id: 'v1', version: 2 }) : op === 'setDefault' ? ok(null) : { ok: false, reason: 'forbidden' };
+    const remote = gated(() => json(response), () => json(bootstrapBody('v2')));
+    const pending = op === 'remove' ? remote.store.remove('v1')
+      : op === 'setDefault' ? remote.store.setDefault(key, 'v1') : remote.store.save(menuDraft as never);
+    expect(remote.sent()).toEqual([expect.objectContaining({ body: expect.objectContaining({ op: op === 'refused save' ? 'save' : op }) })]);
+    remote.releaseBootstrap();
+    await remote.sessionStore.recheck();
+    remote.releaseCommand();
+    expect(await pending).toEqual({ ok: false, reason: 'unavailable' });
+  });
 
   // Round 1 checked the generation inside the command helper, so a bootstrap that committed while the public
   // promise was still resolving returned the previous actor's list. This tick count hits that window.
