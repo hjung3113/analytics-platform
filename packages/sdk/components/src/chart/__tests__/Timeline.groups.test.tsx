@@ -908,6 +908,45 @@ it('C1: anchors the keyboard menu on the only pixel the bar owns outside its rou
   expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 195.5, y: 2 });
 });
 
+it.each([
+  { scroll: 12, y: 6 },
+  { scroll: 16, y: 4 },
+])('C1: searches the visible part of a row when scroll $scroll cuts away the bar box', ({ scroll, y }) => {
+  vi.stubGlobal('devicePixelRatio', 1);
+  const draw = vi.spyOn(strips, 'drawStrip');
+  const rows: TimelineRows = {
+    rows: [{ id: 'r0', label: 'R0' }, { id: 'r1', label: 'R1' }, { id: 'r2', label: 'R2' }],
+    placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 0) }]]),
+  };
+  const onBarMenu = vi.fn();
+  shown({ rows, height: 78, view: new TimelineViewStore({ time: edgeTime, rowHeight: 24 }), selectedBarId: 'a', onBarMenu });
+  scrollTo(scroll);
+  const picture = draw.mock.results.at(-1)?.value;
+  expect(barBox(picture.layout, picture.frame, { chunk, bar: 0, row: 0 })).toBeNull();
+  fireEvent.contextMenu(canvas(), { clientX: 186.5, clientY: 2 });
+  expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 186.5, y: 2 });
+
+  onBarMenu.mockClear();
+  fireEvent.contextMenu(region());
+  expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 186.5, y });
+});
+
+it.each([
+  { copy: 'in sight', row: 1, anchor: { x: 190, y: 12 } },
+  { copy: 'out of sight', row: 4, anchor: null },
+])('C1: checks the next copy $copy after the requested row scrolls out of sight', ({ row, anchor }) => {
+  const rows: TimelineRows = {
+    rows: Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, label: `R${i}` })),
+    placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, row) }]]),
+  };
+  const onBarMenu = vi.fn();
+  shown({ rows, height: 78, view: new TimelineViewStore({ time: edgeTime, rowHeight: 24 }), selectedBarId: 'a', onBarMenu });
+  scrollTo(24);
+  fireEvent.contextMenu(region());
+  if (anchor) expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', anchor);
+  else expect(onBarMenu).not.toHaveBeenCalled();
+});
+
 it('C36: updates the tooltip under a resting pointer when the frame sharpens', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('devicePixelRatio', 2);

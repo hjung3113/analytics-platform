@@ -548,18 +548,30 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const first = place === focus && frame.focus?.chunk.barId(frame.focus.bar) === id ? frame.focus : layout === state.layout ? place : null;
       function anchor(on: BarPlace) {
         const bar = barBox(layout, strip, on);
-        if (!bar) return null;
-        const left = Math.max(0, bar.x), right = Math.min(strip.width, bar.x + bar.width);
-        const top = Math.max(0, bar.y), bottom = Math.min(strip.height, bar.y + bar.height);
-        if (left >= right || top >= bottom) return null;
-        const x = right - left > 4 ? left + 4 : (left + right) / 2, y = (top + bottom) / 2;
-        const preferred = client(x, y);
-        // The preferred anchor can land on an edge after translation into client coordinates.
-        const shownY = preferred.y - rect.top;
-        const hit = barAt(picture, preferred.x - rect.left - NAME_GUTTER, shownY);
-        if (hit?.row === on.row && hit.chunk.barId(hit.bar) === id) return preferred;
-        if (!first || on === first) fallback ??= preferred;
-        const owned = nearestOwnedPoint(picture, on, x, shownY);
+        let origin: { x: number; y: number } | undefined;
+        if (bar) {
+          const left = Math.max(0, bar.x), right = Math.min(strip.width, bar.x + bar.width);
+          const top = Math.max(0, bar.y), bottom = Math.min(strip.height, bar.y + bar.height);
+          if (left < right && top < bottom) {
+            const x = right - left > 4 ? left + 4 : (left + right) / 2, y = (top + bottom) / 2;
+            const preferred = client(x, y);
+            // The preferred anchor can land on an edge after translation into client coordinates.
+            const shownY = preferred.y - rect.top;
+            const hit = barAt(picture, preferred.x - rect.left - NAME_GUTTER, shownY);
+            if (hit?.row === on.row && hit.chunk.barId(hit.bar) === id) return preferred;
+            if (!first || on === first) fallback ??= preferred;
+            origin = { x, y: shownY };
+          }
+        }
+        if (!origin) {
+          const [from, to] = strip.view, start = itemAt(on.chunk.start, on.bar);
+          const top = on.row * strip.rowHeight - strip.scroll;
+          origin = {
+            x: Math.max(0, Math.min(strip.width, (start - from) / (to - from) * strip.width)),
+            y: (Math.max(0, top) + Math.min(strip.height, top + strip.rowHeight)) / 2,
+          };
+        }
+        const owned = nearestOwnedPoint(picture, on, origin.x, origin.y);
         return owned && client(owned.x, owned.y);
       }
       const nearby = first && anchor(first); if (nearby) return nearby;
