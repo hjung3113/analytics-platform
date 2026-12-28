@@ -95,8 +95,8 @@ export type WorkspaceSpec = {
     returnTo?: 'slot';
   };
   rowMinimum?: (node: import('../../dock/engine/tree').FreeNode) => number;
-  rowPreferred?: (node: import('../../dock/engine/tree').FreeNode) => number | undefined;
-  preferredHeights?: ReadonlyMap<string, number>;
+  rowPreferred?: (node: FreeNode) => StoredPx | undefined;
+  preferredHeights?: ReadonlyMap<string, StoredPx>;
   preserveStackRowHeight?: ReadonlySet<string>;
 };
 
@@ -121,7 +121,7 @@ export type Command =
   | { type: 'float' | 'moveFloat'; panelId: string; box: Box }
   | { type: 'move' | 'split'; panelId: string; target: import('../../dock/engine/edit').Target; added?: true }
   | { type: 'engineEdit'; edit: import('../../dock/dockTypes').DockEdit }
-  | { type: 'resizeRow'; index: number; px: number }
+  | { type: 'resizeRow'; index: number; px: StoredPx }
   | { type: 'preset'; id: string }
   | { type: 'mode'; mode: Layout['mode'] }
   | { type: 'resizeEdge'; edge: Edge; px: number }

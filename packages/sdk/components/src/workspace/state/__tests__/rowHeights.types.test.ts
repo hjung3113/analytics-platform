@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { heightAt, LIMIT } from '../../../dock/engine/rowLimit';
 import type { FreeGroup, StackRow } from '../../../dock/engine/tree';
 import { answerRow, clampRow, drawnPx, drawnRows, fitFromStack, keepRowPx, layoutForDisplay, raiseRow } from '../rows';
-import type { Ctx, WorkspaceSpec, WorkspaceState } from '../types';
+import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 
 const node: FreeGroup = { type: 'group', panels: ['a'], active: 'a' };
 const spec: WorkspaceSpec = {
@@ -63,7 +63,17 @@ export function _rowHeightTypeContract(row: StackRow, state: WorkspaceState) {
   // @ts-expect-error drawnRows returns DrawnRow[], which cannot be stored as StackRow[]
   const badRows: StackRow[] = displayRows;
 
+  // @ts-expect-error a drawn height is not the height a resize asks for
+  const badResize: Command = { type: 'resizeRow', index: 0, px: height };
+  // @ts-expect-error a drawn height is not the height a resize in the dock asks for
+  const badDockResize: Command = { type: 'engineEdit', edit: { kind: 'resizeRow', index: 0, heights: [height] } };
+  // @ts-expect-error a drawn height is no declared preference of a row
+  const badPreferred: WorkspaceSpec = { ...spec, rowPreferred: () => height };
+  // @ts-expect-error a drawn height is no declared preference of a panel
+  const badPreferredHeights: WorkspaceSpec = { ...spec, preferredHeights: new Map([['a', height]]) };
+
   // Accepted: plain numbers and another row's stored px.
+  const resize: Command = { type: 'resizeRow', index: 0, px: 500 };
   const plainRow: StackRow = { node, px: 500 };
   const copiedRow: StackRow = { node, px: row.px };
   answerRow(row, 500, ctx);
@@ -87,7 +97,7 @@ export function _rowHeightTypeContract(row: StackRow, state: WorkspaceState) {
   fitFromStack(displayRows);
   fitFromStack([row]);
 
-  void [badHeightRow, badSharedFromHeight, badSeenFromHeight, badLayoutState, badWholeState, badRows, plainRow, copiedRow];
+  void [badHeightRow, badSharedFromHeight, badSeenFromHeight, badLayoutState, badWholeState, badRows, badResize, badDockResize, badPreferred, badPreferredHeights, resize, plainRow, copiedRow];
 }
 
 describe('row height types', () => {

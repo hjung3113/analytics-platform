@@ -1,5 +1,6 @@
 import { itemAt } from '../../itemAt';
 import { activate, flattenOf, insert, removePanels, resizeBranchBoundary, resizeLayout, type Share } from '../../dock/engine/edit';
+import type { StoredPx } from '../../dock/engine/rowLimit';
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { canMoveBelow, dockRoot } from '../../dock/workspaceGeometry';
@@ -277,7 +278,7 @@ function switchWholeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx):
   return { ...switched, otherMode: { preset: state.preset, layout: wholeOf(carryWhole(state, state, spec)), entered: storedRows(wholeOf(switched)) } };
 }
 
-function resizeRow(state: WorkspaceState, index: number, px: number, ctx: Ctx): WorkspaceState {
+function resizeRow(state: WorkspaceState, index: number, px: StoredPx, ctx: Ctx): WorkspaceState {
   const layout = layoutWithRowPx(state, ctx);
   if (layout.mode !== 'stack' || !Number.isInteger(px)) return state;
   const original = layout.rows[index];

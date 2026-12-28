@@ -178,7 +178,7 @@ const rowMinimum = (node: FreeNode, spec: WorkspaceSpec): number => leastOf(node
 const leastOf = (node: FreeNode, minimum: WorkspaceSpec['rowMinimum']): number =>
   Math.min(MAX_STORED_ROW_PX, Math.max(ROW_MIN_HEIGHT, roundDockInput(minimum?.(node) ?? ROW_MIN_HEIGHT)));
 
-export function rowPreferred(node: FreeNode, spec: WorkspaceSpec): number | undefined {
+export function rowPreferred(node: FreeNode, spec: WorkspaceSpec): StoredPx | undefined {
   const preferred = spec.rowPreferred?.(node);
   return validPreferred(preferred) ? roundDockInput(preferred) : undefined;
 }
