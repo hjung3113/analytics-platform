@@ -1,16 +1,11 @@
 # @ap/components `src/dock/` — the dock engine
 
-Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds the dock rules; `PanelWorkspace` and `workspace/` have their own guide, [workspace/AGENTS.md](../workspace/AGENTS.md). The two are one area and change together.
-
 ## Dock
 ### `dock/` — host-only entry `@ap/components/dock`
 
 - Derive group and separator positions from the tree in the first commit. Use observer sizes for keyboard limits and gesture calculations.
 - Keep panel hosts keyed by panel ID and move their portal containers between group slots. Maximize and restore use the same stored tree.
 - Scope gestures and focus to the nearest dock. Test layout edits and mounted identities in jsdom, and check the resulting pixels in Chromium.
-
-### `workspace/`
-- `PanelWorkspace` and its state: [workspace/AGENTS.md](../workspace/AGENTS.md).
 
 ## Invariants
 

@@ -17,7 +17,7 @@ Holds only business-system menu Consumer packages: `menus/<system>/<group>/` (tw
 
 Set `ISSUE_DB_ENV` per [API verification](../apps/platform-api/AGENTS.md#verification).
 
-- A behaviour or screen change adds `changes/<issue>.md` in that package (first line `bump: patch` or `bump: minor`, then `- ` bullets in the CHANGELOG voice without `(#n)`) and leaves `version` and `CHANGELOG.md` alone. Reason: two open PRs would pick the same next version; the release-docs PR folds the fragments once.
+- A behaviour or screen change adds `changes/<issue>.md` in that package (a second PR of the same issue adds its own `changes/<issue>-<name>.md`, because two PRs that edit one file conflict; first line `bump: patch` or `bump: minor`, then `- ` bullets in the CHANGELOG voice without `(#n)`) and leaves `version` and `CHANGELOG.md` alone. Reason: two open PRs would pick the same next version; the release-docs PR folds the fragments once.
 - `src/index.ts` exports only `manifests: MenuEntry[]`. Do not re-export pages or aggregates (`METRICS`, `resolveMetric`, …): the app must be able to import `manifests` alone without breaking route lazy-loading.
   - Config the app must inject into a menu goes through a separate subpath, not the index (for example `@ap/menu-<g>/mock`).
 - Cross-menu navigation goes through the Kernel link API only (06 §22): `linkTo(menuId)` for a destination the package owns or declares in `linkTargets.required`.
@@ -35,7 +35,7 @@ Set `ISSUE_DB_ENV` per [API verification](../apps/platform-api/AGENTS.md#verific
 
 1. A human first adds the `GROUPS` row (`apps/platform-web/src/menus.ts`, id via `groupId('…')`). Do not edit the contracts package (ADR-0072).
    - The package writes its group and permissions in one place: `const GROUP = groupId('…')` and `menuPermission('…')`. Declare a new permission in the app's `PERMISSIONS` too.
-2. Run `pnpm gen:menu <group> --label-ko … --label-en …`, then `pnpm install` (outputs and wiring: [tooling/AGENTS.md](../tooling/AGENTS.md)).
+2. Run `pnpm gen:menu <group> --label-ko … --label-en …`, then `pnpm install` (outputs and wiring: [tooling/gen-menu/AGENTS.md](../tooling/gen-menu/AGENTS.md)).
    - The generator writes the package's `.github/CODEOWNERS` and `tooling/architecture/owners.json` rows and `--remove` deletes them; no hand edit is needed.
    - `platform/` does not set a space by folder name. The `SPACES` list is managed at the app assembly point; a new space follows the app checklist [«Adding a space»](../apps/platform-web/AGENTS.md#adding-a-space).
 3. The result is a skeleton, not Domain Done. Do not generate several menus at once. `overview` is owned by `platform/home`.

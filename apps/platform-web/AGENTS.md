@@ -58,6 +58,4 @@ For a new space, also follow `menus/AGENTS.md` for `GROUPS`, `PERMISSIONS`, CODE
 
 ## Verification
 
-Check screens on `pnpm dev` (http://127.0.0.1:5173) with the role switch and scenario simulator.
-
 - Production assembly and module graph: [ADR-0009](../../docs/adr/0009-production-assembly-injection.md), [checklist §1](../../docs/integration/real-server-checklist.md).

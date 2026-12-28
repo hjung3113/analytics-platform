@@ -9,11 +9,12 @@ import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
 import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
-import { SideScreenCard, type Following } from './SideScreenCard';
+import { SideScreenCard } from './SideScreenCard';
 import { ScreenPartBody } from './screenPart';
 import { ShellBoundary } from './ShellBoundary';
-import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
+import { MAIN_PANE, shownCard, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
 import { tabDockModule, usePanes } from './usePanes';
+import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { PaneSplitter } from '../board/PaneSplitter';
 import { AppRail } from './AppRail';
@@ -141,9 +142,9 @@ function createReviewSlotStore() {
       if (!visible || !target || !originLive(current.review.origin)) return;
       focusFrame = requestAnimationFrame(() => {
         focusFrame = null;
-        if (visible && main === target && target.isConnected && originLive(current.review.origin)) {
-          target.focus({ preventScroll: true });
-        }
+        // Only a focus that the review took along: by now a screen that was asked for can have it, or a person moved it.
+        const lost = document.activeElement === document.body || document.activeElement === null;
+        if (lost && visible && main === target && target.isConnected && originLive(current.review.origin)) shownCard(target)?.focus({ preventScroll: true });
       });
     },
   };
@@ -204,36 +205,11 @@ function ShellLayout({ children }: { children: ReactNode }) {
   if (working !== MAIN_PANE && !sides.some(({ id }) => id === working)) setWorking(MAIN_PANE);
   // Back to a tab at the same address keeps the side card and the focus in it, and no focus event says so.
   useLayoutEffect(() => { setWorking(now => document.activeElement?.closest<HTMLElement>('[data-side-screen]')?.dataset.sideScreen ?? now); }, [tab]);
-  // The kernel counts the openings of a tab, and each card needs its own: the one that is new, or shows another address than before.
-  const opened = mainTab?.sideOpenings ?? 0;
-  const [openings, setOpenings] = useState<{ counted: number; sides: typeof sides; of: ReadonlyMap<string, number>; following: ReadonlyMap<string, Following> }>({ counted: opened, sides, of: new Map(), following: new Map() });
-  if (openings.counted !== opened || openings.sides !== sides) {
-    const before = (id: string) => openings.sides.find(one => one.id === id)?.screen;
-    const next = openings.counted === opened ? undefined
-      : sides.find(({ id, screen }) => JSON.stringify(before(id)) !== JSON.stringify(screen))?.id;
-    const left = openings.sides.filter(({ id }) => !sides.some(one => one.id === id));
-    // Back or Forward between two openings of one menu: its card is another one, and it takes the focus only from the card it follows.
-    const followingOf = ({ id, screen }: typeof sides[number]): Following | undefined => {
-      if (id === next) return undefined;
-      if (before(id)) return before(id)?.menuId === screen.menuId ? openings.following.get(id) : undefined;
-      const same = left.filter(one => one.screen.menuId === screen.menuId);
-      return same.length > 0 ? { left: same.map(one => one.id), working } : undefined;
-    };
-    const following = new Map<string, Following>();
-    for (const one of sides) {
-      const how = followingOf(one);
-      if (how) following.set(one.id, how);
-    }
-    // Only the shown sides: an opened side has an id of its own, and its card starts anew when it comes back.
-    setOpenings({ counted: opened, sides, of: new Map(sides.map(({ id }) => [id, (openings.of.get(id) ?? 0) + (id === next ? 1 : 0)])), following });
-  }
   // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
   const drawn = route !== null && platformScreen === null ? tab : null;
   const drawnTab = useRef(tab);
   useLayoutEffect(() => { drawnTab.current = drawn; }, [drawn]);
-  const focusPaneRef = useRef<(pane: string) => void>(() => {});
-  const focusSide = useCallback((pane: string) => { focusPaneRef.current(pane); }, []);
-  const menuTabs = useMenuTabs({ hidden: review !== null, onSide: focusSide });
+  const menuTabs = useMenuTabs({ hidden: review !== null });
   const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   const { toggle: storeCollapsed } = stored;
   const collapsed = beside ? !splitSidebar : stored.collapsed;
@@ -260,8 +236,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, onWork: setWorking, gaveUp: menuTabs.gaveUp });
-  useLayoutEffect(() => { focusPaneRef.current = panes.focusPane; }, [panes.focusPane]);
+  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp });
+  useSideFocus({ mainTab, drawn, working });
   const split = panes.kind === 'pair' && !review;
   const docked = panes.kind === 'dock' && !review;
   /** Several cards on one floor. */
@@ -320,7 +296,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
         {/* Before the cards, which stand over it. */}
-        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} wanted={panes.dock.wanted}
+        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested}
           menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
           onPlaces={panes.dock.onPlaces} onCorner={panes.dock.onCorner} onArrange={menuTabs.arrange} onWork={setWorking} onClose={closePane} /></ShellBoundary>}
         <main id="platform-main" ref={bindMain} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
@@ -343,8 +319,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...halves.splitter} />}
         {mainTab && sides.map(({ id, screen }) => {
           const place = several ? panes.placeOf(id) : undefined;
-          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} drawnTab={drawnTab} openings={openings.of.get(id) ?? 0} following={openings.following.get(id)} hidden={!place?.visible} dockFailed={panes.dockFailed} working={working === id} corner={cornerOf(id)}
-            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onTakeOver={focusSide} onClose={closePane} />;
+          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
+            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} />;
         })}
         {panes.loading && !review && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}
       </div>

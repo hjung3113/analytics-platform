@@ -60,7 +60,7 @@ it.each(PRESSED)('drops %s that waited when the person changed and came back whi
   const { rerender } = await shell.start('/mars/a?v=1');
   await shell.click(pressed());
   for (const [person, mode] of [[shell.session, 'hidden'], [shell.otherPerson, 'hidden'], [shell.session, 'hidden'], [shell.session, 'visible']] as const) {
-    rerender(shell.app(person, mode));
+    rerender(shell.app(person, { mode }));
     await shell.settle();
   }
   await arrive();
@@ -70,7 +70,7 @@ it.each(PRESSED)('drops %s that waited when the person changed and came back whi
 /** The host hides the shell of one person and shows it again. */
 const hideAndShow = async (rerender: (app: ReactNode) => void) => {
   for (const mode of ['hidden', 'visible'] as const) {
-    rerender(shell.app(shell.session, mode));
+    rerender(shell.app(shell.session, { mode }));
     await shell.settle();
   }
 };

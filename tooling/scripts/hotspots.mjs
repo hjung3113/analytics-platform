@@ -5,15 +5,16 @@
 //     Writes `.agents/conductor/hotspots.json`: every source file at <ref> that at least MIN_FIXES fix or revert commits of the
 //     <days> before <ref>'s commit date touched, with that count and the titles of its RECENT_TITLES most recent fix commits.
 //     The window ends at <ref>'s commit date, so the same <ref> always gives the same file. A renamed file keeps the fixes made
-//     under its old path. The engine's review-plan.py reads it (conductor.json `review_plan.hotspots`): a change that touches a
-//     hotspot never goes below tier `small`, and the review task lists the file's recent fix titles.
+//     under its old path. Reviewers look a changed file up in it for earlier defects (.agents/conductor/PROFILE.md §Review); it
+//     sets no review tier.
 //
 //   node tooling/scripts/hotspots.mjs --report [--reports <dir>]... [--since <date>]
 //     Slice-close lists for the lead (.agents/conductor/lead.md §Slice close): hotspot files that no rule of a folder guide
 //     (`AGENTS.md`), folder `rules.md` or `.agents/rules/common.md` covers (a rule covers its path and every file under it),
 //     and rules that no review report (`*REPORT*.md` under each <dir>, default `$AP_MAIN/.review` or `.review`, modified since
-//     <date>) cites. <date> defaults to the commit date of the second newest `v*` tag, so the list holds rules uncited for two
-//     releases; rules added after <date> are not judged yet. A rule's added date is the first commit that brought its declaration
+//     <date>) cites. <date> defaults to the commit date of the second newest `vX.Y.0` tag, so the list holds rules uncited for
+//     two minor releases (two patches can come out on one day). Prereleases do not count; with fewer than two such tags --since is
+//     needed. Rules added after <date> are not judged yet. A rule's added date is the first commit that brought its declaration
 //     (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date.
 //     Nothing is deleted: the lead adds rules from the first list and prunes from the second.
 //
@@ -173,14 +174,16 @@ export function parseArgs(argv) {
 function write({ ref, days, out }, root = resolveRoot()) {
   const sha = git(['rev-parse', '--verify', `${ref}^{commit}`], root).trim();
   const until = git(['log', '-1', '--format=%cI', sha], root).trim();
+  // In UTC, so lists made in different time zones keep their order; PR guard compares the dates.
+  const untilDay = new Date(until).toISOString().slice(0, 10);
   const since = new Date(Date.parse(until) - days * 86_400_000).toISOString();
   // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date. No
   // --until: a later-dated rename still has to carry older fixes to today's name, so tally() leaves it out of the counts only.
   const log = git(['-c', 'core.quotePath=false', 'log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`], root);
   const tracked = new Set(git(['ls-tree', '-r', '--name-only', '-z', sha], root).split('\0').filter(Boolean));
   const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file), until });
-  writeFileSync(path.resolve(root, out), render({ ref: sha, until: until.slice(0, 10), days, minFixes: MIN_FIXES, files }));
-  console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${until.slice(0, 10)} -> ${out}`);
+  writeFileSync(path.resolve(root, out), render({ ref: sha, until: untilDay, days, minFixes: MIN_FIXES, files }));
+  console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${untilDay} -> ${out}`);
 }
 
 /** Every `*REPORT*.md` under dir, in any case (lane reports are `W-…-REPORT.md`, slice-close reports `rq-report.md`). An unreadable folder throws: a missing report folder must not read as «no citation». */
@@ -208,9 +211,9 @@ function report({ out, reports, since }, root = resolveRoot()) {
   console.log(`## Hotspot files without a covering rule (${missing.length} of ${Object.keys(hot).length})\n`);
   for (const [file, entry] of missing) console.log(`- \`${file}\` · ${entry.fixes} fixes · last: ${entry.titles[0]}`);
 
-  const tags = git(['tag', '-l', 'v[0-9]*', '--sort=-creatordate'], root).split('\n').filter(Boolean);
+  const tags = git(['tag', '-l', 'v[0-9]*.0', '--sort=-creatordate'], root).split('\n').filter((tag) => /^v\d+\.\d+\.0$/.test(tag));
   const tagged = tags[1] ? git(['log', '-1', '--format=%cI', tags[1]], root).trim() : null;
-  if (!since && !tagged) throw new Error('no --since and fewer than two v* tags');
+  if (!since && !tagged) throw new Error('no --since and fewer than two vX.Y.0 tags');
   const from = since ?? new Date(tagged).toISOString();
   const dirs = reports.length ? reports : [process.env.AP_MAIN ? path.join(process.env.AP_MAIN, '.review') : path.join(root, '.review')];
   const start = Date.parse(from);

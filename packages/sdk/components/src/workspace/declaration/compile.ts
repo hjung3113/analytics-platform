@@ -108,6 +108,10 @@ export type WorkspaceSettings<F extends OptionsRender = () => ReactNode> = {
   /** Panels whose ids come from data, after `roles` in `panels`. They open where a tree says `'*'`. */
   readonly added?: readonly WorkspaceAddedRole<F>[];
   readonly mode?: WorkspaceMode;
+  /** Edges a panel can be collapsed to. Default left and top. */
+  readonly edges?: PanelWorkspaceProps['edges'];
+  /** What stays under the page head once no more than its own height of the primary panel's group is left, in Stack only (`PanelWorkspaceProps.primaryStrip`). */
+  readonly strip?: PanelWorkspaceProps['primaryStrip'];
   /** Names this declaration among several on one `key`. An untouched layout follows a change of it or of `mode`; compiles to `defaultLayoutRevision`. */
   readonly form?: string;
   readonly reveal?: PanelWorkspaceProps['revealRequest'];
@@ -263,6 +267,8 @@ export function compileWorkspace(value: WorkspaceSettings & CheckedWorkspaceRole
     ...defined({
       stackPreset,
       initialMode: value.mode,
+      edges: value.edges,
+      primaryStrip: value.strip,
       defaultLayoutRevision: value.form === undefined ? undefined : `${value.form}:${value.mode ?? 'stack'}`,
       compactBelow: value.compact?.below,
       compactLayout: value.compact?.layout && compileTree(value.compact.layout, 'compact.layout', false),

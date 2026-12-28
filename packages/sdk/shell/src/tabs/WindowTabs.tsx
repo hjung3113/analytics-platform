@@ -5,6 +5,7 @@ import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
+import { MAIN_PANE } from '../frame/sideSplit';
 import { useForPerson } from './forPerson';
 import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
@@ -27,7 +28,7 @@ type Props = {
   /** The menu screens shown last. */
   last: RefObject<ShownTab | null>;
   attach: (handle: LiveTabsHandle | null) => void;
-  inPlace: (pick: MenuPick) => PickOutcome;
+  inPlace: (pick: MenuPick, onShown?: () => void) => PickOutcome;
   hidden: boolean;
   /** The two screens stand over each other and scroll together. */
   stacked: boolean;
@@ -35,12 +36,10 @@ type Props = {
   inFront: readonly string[];
   railHost: HTMLElement | null;
   onArranged: (arranged: Arranged) => void;
-  /** Brings the person to the side screen with this pane id. */
-  onSide: (pane: string) => void;
 };
 
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
-export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged, onSide }: Props) {
+export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged }: Props) {
   const main = useMainTab();
   const { tabs, update } = useLiveTabs(owner);
   const shown = useShownTab();
@@ -53,7 +52,13 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const [flash, setFlash] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [copies] = useState(() => new Map<string, number>());
-  const [landing, setLanding] = useState<FocusSpot>(null);
+  const [landing, setLanding] = useState<Exclude<FocusSpot, { side: string }>>(null);
+  /** A pane is asked for as the write lands; the title and the tabs take the focus once they are drawn. */
+  const landOn = (spot: FocusSpot) => {
+    const pane = typeof spot === 'object' && spot !== null && 'side' in spot;
+    if (pane) main.sideFocus.ask(spot.side);
+    setLanding(pane ? null : spot);
+  };
   const strip = useRef<{ focus: (id: string) => boolean }>(null);
   const layoutMenu = useRef<{ focus: () => void }>(null);
 
@@ -82,12 +87,11 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   useEffect(() => {
     if (!landing) return;
     setLanding(null);
-    if (typeof landing === 'object' && 'side' in landing) { onSide(landing.side); return; }
     if (landing !== 'title' && strip.current?.focus(landing.card)) return;
     pageNavigation.requestPage();
     // A share address has no title that takes it.
     if (document.activeElement === document.body) document.getElementById('platform-main')?.focus({ preventScroll: true });
-  }, [landing, onSide, pageNavigation]);
+  }, [landing, pageNavigation]);
   const onScreen = shown.screens.length > 0;
   useLayoutEffect(() => {
     if (flash === null) return;
@@ -127,7 +131,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
 
   /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */
   const act = (action: TabAction, { picked, callerGone = false, onDone }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void } = {}): PickOutcome => {
-    const { write, ...move } = planMove({ tabs, shown, last: last.current }, action, facts);
+    const { write, ...move } = planMove({ tabs, shown, last: last.current, firstBehind: !hidden && inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
     if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
     if (move.removed) toast(text.layouts.noneOpens, { tone: 'warning' });
     let gone = callerGone;
@@ -135,7 +139,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     const land = (tab: string) => {
       update(held => {
         const landed = landMove({ write, ...move }, held, tab, gone);
-        setLanding(landed.focus);
+        landOn(landed.focus);
         outcome = landed.focus || write.do === 'open' ? 'arrives' : 'stays';
         return landed.tabs;
       });
@@ -143,7 +147,15 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       onDone?.();
     };
     switch (write.do) {
-      case 'here': return picked ? inPlace(picked) : outcome;
+      case 'here': {
+        if (!picked) return outcome;
+        const { focus } = landMove({ write, ...move }, tabs, shown.tab, gone);
+        if (!focus) return inPlace(picked);
+        // The screen comes to the front once its address is the one shown, also later, after a question. The focus is then not for who asked.
+        let isShown = false;
+        inPlace(picked, () => { isShown = true; landOn(focus); });
+        return isShown ? 'arrives' : 'refused';
+      }
       case 'open': {
         const id = newSheet('', new Set()).id;
         if (picked) main.open(id, picked.href, { via: picked.via, onWritten: () => { land(id); } });

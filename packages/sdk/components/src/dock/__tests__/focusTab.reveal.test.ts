@@ -25,6 +25,16 @@ describe('focusTabSoon reveals the tab in the page scroll container in stack mod
     expect(main.scrollTop).toBe(1240 - 800);
   });
 
+  it('stack: the tab is revealed above the chips stuck to the bottom (#4934)', () => {
+    vi.useFakeTimers();
+    const { main, root } = mount('stack');
+    root.insertAdjacentHTML('beforeend', '<div data-workspace-sticky-row></div>');
+    vi.spyOn(root.lastElementChild!, 'getBoundingClientRect').mockReturnValue({ top: 764, bottom: 800, height: 36 } as DOMRect);
+    focusTabSoon(() => root, 'p');
+    vi.advanceTimersByTime(5);
+    expect(main.scrollTop).toBe(1240 - 764);
+  });
+
   it('fit: the tab is focused and the container is left alone', () => {
     vi.useFakeTimers();
     const { main, root } = mount('fit');

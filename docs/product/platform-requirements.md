@@ -178,7 +178,7 @@
 | R8.3 | 서버 조회는 선언하고 플랫폼이 지킨다 | 화면마다 권한·조회 한도·조건 적용을 따로 구현하고 빠뜨린다 | 화면이 조회 엔드포인트(입력·권한·조회 범위·한도)를 선언하면, 요청 모양 검사와 상태 분류를 플랫폼이 하고 서버는 자기 선언 사본으로 판정한다 | 동작(mock 서버) | [ADR-0019](../adr/0019-menu-query-endpoint-declaration.md), [실서버 체크리스트](../integration/real-server-checklist.md) |
 | R8.4 | 계약을 자동으로 검사한다 | 새 화면이 주소·권한·상태 규칙을 어겨도 사용자가 발견한다 | 플랫폼 계약 E2E가 새 화면에도 같은 기준을 건다. 서버 적합성 묶음이 실서버가 같은 계약을 지키는지 검사한다 | 동작 | [platform-e2e](../../apps/platform-e2e/AGENTS.md), [server-conformance](../../packages/host/server-conformance/AGENTS.md) |
 | R8.5 | 구조와 디자인 규칙을 기계가 지킨다 | 리뷰어가 매번 같은 지적을 한다 | 의존 방향 경계 lint, 디자인 시스템 lint(대신 쓸 토큰·부품을 알려 준다), 운영 빌드에 mock이 섞이지 않았는지 CI 확인 | 동작 | [tooling](../../tooling/AGENTS.md), [ADR-0009](../adr/0009-production-assembly-injection.md) |
-| R8.6 | 서버 없이 화면을 끝까지 만든다 | 백엔드가 준비될 때까지 화면 개발이 멈춘다 | mock 서버와 응답 시나리오 도구(정상·느림·0건·권한 거부·과대·시간 초과·오류 등)로 상태 화면까지 만든다. 메뉴 생성기(`pnpm gen:menu`)가 뼈대를 만든다 | 동작 | [사내 적용 가이드](../integration/in-house-rollout.md), [tooling](../../tooling/AGENTS.md) |
+| R8.6 | 서버 없이 화면을 끝까지 만든다 | 백엔드가 준비될 때까지 화면 개발이 멈춘다 | mock 서버와 응답 시나리오 도구(정상·느림·0건·권한 거부·과대·시간 초과·오류 등)로 상태 화면까지 만든다. 메뉴 생성기(`pnpm gen:menu`)가 뼈대를 만든다 | 동작 | [사내 적용 가이드](../integration/in-house-rollout.md), [메뉴 생성기](../../tooling/gen-menu/AGENTS.md) |
 | R8.7 | 하위 경로·다른 주소에 배포한다 | 배포 경로가 바뀌면 링크가 깨진다 | 위치 어댑터 주입, 앱 안 주소 계약은 그대로 | 동작 | [ADR-0030](../adr/0030-location-adapter-base-path.md) |
 | R8.8 | 저장 안 한 편집을 잃지 않는다 | 편집 중 다른 메뉴로 가면 입력이 말없이 사라진다 | 화면이 미저장 변경 보호를 선택하면 이동·뒤로가기 전에 머무르기 또는 이동을 묻는다. Scope·세션 변경은 보류하지 않는다 | 동작 | [ADR-0115](../adr/0115-kernel-navigation-guard-for-unsaved-edits.md) |
 

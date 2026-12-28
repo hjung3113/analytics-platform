@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import type { PaneScreen } from '@ap/kernel/host';
+import { cellOf, type PaneScreen } from '@ap/kernel/host';
 import { memoryStorage } from '@ap/kernel/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupsOf } from '../../board/boardDockTree';
@@ -87,9 +87,9 @@ describe('one arrangement per set of screens (#4523)', () => {
   it('A/B at 70, B replaced by D: D has B cell and share; D set to 40; Back to A/B: 70', () => {
     let doc = withShare(start([['b', 'mb']]), 't', 70);
     const p0 = tabOf(doc).panes[0].id;
-    doc = show(doc, [['d', 'md']]);
+    doc = show(doc, [['b~d', 'md']]);
     expect(shareOf(tabOf(doc))).toBe(70);
-    expect(tabOf(doc).tree).toEqual(branch('row', [70, 30], group(p0), group('d')));
+    expect(tabOf(doc).tree).toEqual(branch('row', [70, 30], group(p0), group('b~d')));
 
     doc = withShare(doc, 't', 40);
     expect(shareOf(tabOf(doc))).toBe(40);
@@ -97,6 +97,27 @@ describe('one arrangement per set of screens (#4523)', () => {
     doc = show(doc, [['b', 'mb']]);
     expect(shareOf(tabOf(doc))).toBe(70);
     expect(tabOf(doc).tree).toEqual(branch('row', [70, 30], group(p0), group('b')));
+  });
+
+  it('two screens replaced in one move stand in their own cells, and one that closes in that move leaves the others there', () => {
+    let doc = start([['b', 'mb'], ['c', 'mc'], ['e', 'me']]);
+    const p0 = tabOf(doc).panes[0].id;
+    doc = withTree(doc, 't', branch('row', [20, 30, 50], group('b'), branch('column', [35, 65], group(p0), group('e')), group('c')));
+
+    doc = show(doc, [['c~2', 'mc'], ['b~2', 'mb']]);
+    expect(groupsOf(tabOf(doc).tree).map(({ panes }) => panes)).toEqual([['b~2'], [p0], ['c~2']]);
+  });
+
+  it('keeps the remembered arrangements when the id of the first pane gives way to a side screen', () => {
+    let doc = withShare(start([['b', 'mb']]), 't', 70);
+    // A saved layout can give the first screen the id of a side screen.
+    doc = JSON.parse(JSON.stringify(doc).replaceAll(`"${tabOf(doc).panes[0].id}"`, '"side"')) as LiveTabs;
+    // One screen in between, so that the pair is only remembered as the id gives way.
+    doc = withShare(show(show(doc, []), [['side~y', 'my']]), 't', 40);
+    expect([tabOf(doc).panes[0].id, shareOf(tabOf(doc))]).toEqual(['first', 40]);
+
+    doc = show(doc, [['b', 'mb']]);
+    expect(tabOf(doc).tree).toEqual(branch('row', [70, 30], group('first'), group('b')));
   });
 
   it('A/B/C rearranged and resized; C closed; A/B set; Back restores A/B/C shape, sizes and front tab, Forward keeps A/B', () => {
@@ -129,8 +150,8 @@ describe('one arrangement per set of screens (#4523)', () => {
     const stacked = branch('column', [35, 65], group(p0), group('b'));
     doc = withTree(doc, 't', stacked);
 
-    doc = show(doc, [['d', 'md']]);
-    expect(tabOf(doc).tree).toEqual(branch('column', [35, 65], group(p0), group('d')));
+    doc = show(doc, [['b~d', 'md']]);
+    expect(tabOf(doc).tree).toEqual(branch('column', [35, 65], group(p0), group('b~d')));
 
     // Same set in another order: same tree, panes in the entry's order
     let three = start([['b', 'mb'], ['c', 'mc']]);
@@ -461,9 +482,9 @@ describe('one arrangement per set of screens (#4523)', () => {
       const pickInt = (max: number) => Math.floor(rand() * max);
 
       let nextId = 1;
-      const newSide = (): [string, string] => {
+      const newSide = (over?: string): [string, string] => {
         const n = nextId++;
-        return [`s${n}`, `m${n}`];
+        return [over === undefined ? `s${n}` : `${cellOf(over)}~${n}`, `m${n}`];
       };
 
       let history: ShownTab[] = [entry([])];
@@ -542,11 +563,13 @@ describe('one arrangement per set of screens (#4523)', () => {
         } else if (action === 2 && currentSides.length > 0) {
           // Replace a random side
           const at = pickInt(currentSides.length);
-          const nextSides = currentSides.map((pair, i) => (i === at ? newSide() : pair));
+          const nextSides = currentSides.map((pair, i) => (i === at ? newSide(pair[0]) : pair));
           const next = entry(nextSides);
+          const expected: unknown = JSON.parse(JSON.stringify(tabOf(doc).tree).replaceAll(`"${currentSides[at][0]}"`, `"${nextSides[at][0]}"`));
           history = [...history.slice(0, cursor + 1), next];
           cursor += 1;
           doc = showTab(doc, next);
+          expect(tabOf(doc).tree, `step ${step} replaced in its cell`).toEqual(expected);
           recordModel(tabOf(doc));
           assertInvariants(next, `step ${step} replace`);
         } else if (action === 3 && currentSides.length >= 2) {

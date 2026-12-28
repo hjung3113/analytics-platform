@@ -620,3 +620,16 @@ it('returns focus on Escape and pins the editor in flow outside the sticky heade
   expect(pinned).not.toBeInTheDocument();
   expect(opener).toHaveFocus();
 });
+
+for (const strict of [false, true]) it(`moves focus from a chip of a live line that another Scope replaces to the new line's conditions button${strict ? ' in Strict Mode' : ''} (#4819)`, async () => {
+  mount({ scopeId: 'S1', strict });
+  const old = bar();
+  within(old).getByRole('button', { name: '집계 단위 시간' }).focus();
+  expect(old).toContainElement(document.activeElement as HTMLElement);
+  act(() => {
+    window.history.pushState(null, '', window.location.href.replace('scopeId=S1', 'scopeId=S2'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await waitFor(() => { expect(old.isConnected).toBe(false); });
+  expect(within(bar()).getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+});

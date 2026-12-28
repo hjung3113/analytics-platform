@@ -155,6 +155,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       side: () => mainAddress.side(tabOwner),
       sides: () => mainAddress.sides(tabOwner),
       sideOpenings: () => sideOpenings.current,
+      sideFocus: mainAddress.sideFocus,
       sideRecent: (key, place) => recents.of(place, key),
       forget: tab => { if (isCurrentGeneration()) tabMemory.close(tab, keyOf); },
       holdTabs: (open, closed) => {
@@ -288,7 +289,8 @@ function writersOfTab({ commit, screenKey, readAddress, app, mainAddress }: Main
     },
     go: (next, options) => write(next, options?.replace ? 'replace' : 'push', {
       focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
-      keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
+      keepFragment: options?.keepFragment, via: options?.via, onSame: options?.onShown,
+      onWritten: options?.onShown ? () => { options.onWritten?.(); options.onShown?.(); } : options?.onWritten,
     }),
   };
 }

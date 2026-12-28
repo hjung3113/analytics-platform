@@ -272,7 +272,7 @@ jobs:
           node --test tooling/scripts/test-count.test.mjs
           # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
           node --test tooling/scripts/show-and-pick.test.mjs
-          # #3747: fix hotspots for review tiers (unit test only; the lead regenerates the file at slice close).
+          # #3747: fix hotspots for reviewers (unit test only; release-close.sh regenerates the file at slice close).
           node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs
           # #4451: the Vitest node-project runtime trap (a browser-global read from workspace source throws); its self-test runs a fixture under it.
           node --test tooling/test-support/node-project-setup.test.mjs
@@ -322,7 +322,7 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' }}
         run: |
           # #3489: PR runs only report drift. Main push and workflow_dispatch compare strictly, but a snapshot passes when a pending
-          # packages/sdk/changes/<issue>.md fragment names its package; the baseline must match again once the release folds them.
+          # packages/sdk/changes/<issue>.md (or <issue>-<name>.md) fragment names its package; the baseline must match again once the release folds them.
           if [ "${{ github.event_name == 'pull_request' && 'true' || '' }}" = "true" ]; then
             pnpm sdk:api --report
           else
@@ -804,6 +804,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      issues: read
       actions: read
     steps:
       - uses: actions/checkout@v7

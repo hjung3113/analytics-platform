@@ -82,6 +82,12 @@ export function capturePageFocusReturn(opener: HTMLElement, source: HTMLElement 
   };
 }
 
+/** For the `onCloseAutoFocus` of a menu whose items may open a screen: the menu gives the focus back only when nothing else has taken it. */
+export function keepMovedFocus(event: Event) {
+  const focused = document.activeElement;
+  if (focused && focused !== document.body) event.preventDefault();
+}
+
 // ReturnLink calls this after its synchronous Kernel navigation, before the destination commits.
 export function requestReturnFocus(navigation: PageNavigation, href: string) {
   navigation.requestReturn(href);

@@ -5,7 +5,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, useUnsavedGuard } from '../../index';
-import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
+import { cellOf, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { withPersonalSettings } from '../../links/detail-expansion';
 import { MainTabContext, type MainTabs } from '../contexts';
@@ -488,12 +488,13 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     const modelSides = model.shown().sides;
     const kernelSides = tabs?.sides ?? [];
     if (modelSides.length !== kernelSides.length) return;
+    expect(new Set(kernelSides.map(({ id }) => cellOf(id))).size, 'No two side screens stand in one cell').toBe(kernelSides.length);
     const taken = new Set(modelSides.filter(slot => !model.isPendingId(slot.id)).map(slot => slot.id));
     for (let i = 0; i < modelSides.length; i++) {
       const mId = modelSides[i]!.id;
       const kId = kernelSides[i]!.id;
       if (!model.isPendingId(mId)) continue;
-      expect(kId, 'Kernel-minted side id is distinct from legacy positional ids').toMatch(/^s[a-z0-9]+$/);
+      expect(kId, 'Kernel-minted side id is distinct from legacy positional ids').toMatch(/^([^~]+~)?s[a-z0-9]+$/);
       expect(taken.has(kId), `Kernel-minted side id ${kId} is not already in the entry`).toBe(false);
       taken.add(kId);
       model.bindSideId(mId, kId);

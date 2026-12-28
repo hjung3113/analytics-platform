@@ -101,9 +101,9 @@ describe('splitter drag and focus across Back/Forward in the real Shell and Kern
     expect(readSplitShare()).toBe(40);
   });
 
-  it('keeps the splitter mounted and keeps keyboard focus on it across Back when the frame does not move focus to a new card', async () => {
+  it('keeps the splitter mounted and keeps keyboard focus on it across Back, whatever screen comes', async () => {
     await start('/mars/a?v=1');
-    // Two different path values of the same menu 'item' get distinct side ids, and Back between them is quiet for card focus.
+    // Two different path values of the same menu 'item' get distinct side ids.
     await act(async () => { main.setSide({ menuId: 'item', params: { itemId: '1' }, query: '?v=1' }); });
     await settle();
     const splitter = await screen.findByRole('separator', { name: '두 화면 너비 조절' });
@@ -119,21 +119,22 @@ describe('splitter drag and focus across Back/Forward in the real Shell and Kern
     await settle();
     expect(readSplitShare()).toBe(30);
 
-    // Focus the splitter by keyboard (with working on main so returning item/1 is quiet), then go Back.
-    act(() => { document.getElementById('platform-main')!.focus(); splitter.focus(); });
+    // Focus the splitter by keyboard, then go Back.
+    act(() => { splitter.focus(); });
     expect(document.activeElement).toBe(splitter);
     await go(() => { window.history.back(); });
     expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toBe(splitter);
     expect(document.activeElement).toBe(splitter);
     expect(readSplitShare()).toBe(70);
 
-    // Switching to a different menu 'c' and going Back keeps the splitter mounted while the frame moves focus to the returning card by its present rule.
+    // The same with a different menu 'c': the splitter is in no cell, so no returning screen asks for the focus.
     await act(async () => { main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
     await settle();
     act(() => { splitter.focus(); });
     await go(() => { window.history.back(); });
     expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toBe(splitter);
-    expect(document.activeElement).toBe(document.getElementById(`platform-side-${side1}`));
+    expect(main.sides[0].id).toBe(side1);
+    expect(document.activeElement).toBe(splitter);
   });
 
   it('draws a single side with newline id x\\ny instead of loading after a set with side ids x and y', async () => {
@@ -198,7 +199,7 @@ describe('TabDock reports nothing on its own when given another sheet (rule 5)',
       const menus = sheet.panes.map((p, i) => ({ pane: i === 0 ? MAIN_PANE : p.id, menuId: p.screen!.menuId }));
       return <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
         <div ref={area}>
-          <TabDock tab={sheet.id} shownTab={shownTab} area={area} sheet={sheet} menus={menus} working={MAIN_PANE} hidden={false} wanted={null}
+          <TabDock tab={sheet.id} shownTab={shownTab} area={area} sheet={sheet} menus={menus} working={MAIN_PANE} hidden={false} requested={null}
             onPlaces={noop} onCorner={noop} onArrange={onArrange} onWork={noop} onClose={noop} />
         </div>
       </PlatformProvider></I18nProvider></StrictMode>;

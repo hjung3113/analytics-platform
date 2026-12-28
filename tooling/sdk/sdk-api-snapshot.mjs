@@ -643,7 +643,7 @@ export function snapshotPackage(name) {
   return '@ap/' + name.slice(0, name.indexOf('.'));
 }
 
-// Packages the pending fragments declare (`packages/sdk/changes/<issue>.md`, second cell). The cell is free text in practice
+// Packages the pending fragments declare (`packages/sdk/changes/<issue>.md` or `<issue>-<name>.md`, second cell). The cell is free text in practice
 // (`@ap/kernel`, `@ap/components`; kernel · components · shell; contracts, kernel), so each name-like token counts with or
 // without `@ap/`, as a whole name: `@ap/component` does not declare `@ap/components`. A subpath (`@ap/kernel/host`) declares its
 // package. Other text in the cell declares nothing and is not an error: no PR check reads the cell, so an error here would turn main red.
@@ -689,10 +689,10 @@ export function checkSnapshots(snapshots, { directory = snapshotDirectory, repor
   if (undeclared.length > 0) {
     emit(`sdk:api ${report ? 'report' : 'FAILED'}: ${undeclared.length} snapshot(s) differ from the released baseline\n`);
     if (declared) {
-      emit('No pending fragment in packages/sdk/changes/<issue>.md names these package(s). Name the package in a fragment, or restore the baseline:\n');
+      emit('No pending fragment in packages/sdk/changes/ (<issue>.md or <issue>-<name>.md) names these package(s). Name the package in a fragment, or restore the baseline:\n');
       for (const name of undeclared) emit(`- ${snapshotPackage(name)}: ${name}\n`);
     }
-    emit('Record intended changes in packages/sdk/changes/<issue>.md; the release lead refreshes the baseline with pnpm sdk:api --update.\n');
+    emit('Record intended changes in packages/sdk/changes/<issue>.md (or <issue>-<name>.md for a second PR of the same issue); the release lead refreshes the baseline with pnpm sdk:api --update.\n');
   } else if (differing.length > 0) {
     emit(`sdk:api passed: ${differing.length} snapshot(s) differ from the released baseline, each in a package a pending fragment declares. The baseline must match again after the release.\n`);
   } else {

@@ -2,8 +2,6 @@
 
 [Table design](DESIGN.md)
 
-Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds the table rules only.
-
 ## Table
 
 ### `table/PlatformDataTable.tsx` — server-paged table

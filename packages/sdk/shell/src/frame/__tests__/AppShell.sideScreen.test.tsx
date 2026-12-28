@@ -108,11 +108,12 @@ it('marks the side screen that keeps the focus when Back goes to another tab', a
   expect(working()).toEqual(['true', 'false']);
 });
 
-it('moves the focus to the first screen when Back goes to a tab with another side screen', async () => {
+// Every tab has a cell `side`.
+it.each(['elsewhere', 'side~other'])('moves the focus to the first screen when Back goes to a tab with another side screen: %s', async id => {
   mount();
   await open();
   const first = tab.tab!;
-  await act(async () => { tab.activate('other', '/mars/first?v=1', [{ id: 'elsewhere', screen: beside('second') }]); });
+  await act(async () => { tab.activate('other', '/mars/first?v=1', [{ id, screen: beside('second') }]); });
   act(() => { side()!.focus(); });
   await act(async () => { window.history.back(); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
   expect([tab.tab, document.activeElement === main(), working()]).toEqual([first, true, ['true', 'false']]);

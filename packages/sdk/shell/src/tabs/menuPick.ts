@@ -45,13 +45,13 @@ export type MenuTabs = {
 const MenuTabsContext = createContext<MenuTabs | null>(null);
 export const MenuTabsProvider = MenuTabsContext.Provider;
 
-/** Opens a picked menu in the shown tab, as in a host without live tabs. */
+/** Opens a picked menu in the shown tab, as in a host without live tabs. `onShown` as of `navigate`. */
 export function usePickInPlace() {
   const readPlatform = useReadHostPlatform();
-  return useCallback(({ href, via }: MenuPick): PickOutcome => {
+  return useCallback(({ href, via }: MenuPick, onShown?: () => void): PickOutcome => {
     const { pathname, navigate } = readPlatform();
     const arrives = href.split('?')[0] !== pathname;
-    if (!navigate(href, arrives ? { focus: 'page', via } : { via })) return 'refused';
+    if (!navigate(href, { ...(arrives && { focus: 'page' as const }), onShown, via })) return 'refused';
     return arrives ? 'arrives' : 'stays';
   }, [readPlatform]);
 }
