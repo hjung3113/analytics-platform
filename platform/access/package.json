@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-access",
   "private": true,
-  "version": "0.3.3",
+  "version": "0.3.4",
   "ap": { "sdk": ">=0.69.0 <0.70.0" },
   "type": "module",
   "exports": {
