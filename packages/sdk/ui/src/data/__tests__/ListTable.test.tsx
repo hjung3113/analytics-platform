@@ -1,5 +1,7 @@
 import * as React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { createPortal } from 'react-dom';
+import { createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
   Fact,
@@ -121,7 +123,8 @@ describe('ListTable', () => {
     expect(group.parentElement?.parentElement).toHaveClass('inline', '@2xl/list-table:overflow-x-clip', '@4xl/list-table:contents');
   });
 
-  it('leaves a plain row out of the press behavior while forwarding refs and test IDs', () => {
+  it('leaves a plain row out of the press behavior while allowing programmatic focus and forwarding refs and test IDs', async () => {
+    const user = userEvent.setup();
     const ref = React.createRef<HTMLDivElement>();
     const onSelect = vi.fn();
     const shortColumns = [{ id: 'key', label: 'Key' }, { id: 'value', label: 'Value' }];
@@ -139,16 +142,24 @@ describe('ListTable', () => {
     );
     const plain = screen.getByTestId('plain');
     expect(plain === ref.current).toBe(true);
-    expect(plain).toHaveClass('min-h-row-compact', 'grid-cols-[5rem_1fr]');
-    expect(plain).not.toHaveClass('cursor-pointer', 'hover:bg-surface-row-hover');
-    expect(plain).not.toHaveAttribute('tabindex');
+    expect(plain).toHaveClass('min-h-row-compact', 'grid-cols-[5rem_1fr]', 'focus-visible:-outline-offset-2');
+    expect(plain).not.toHaveClass('cursor-pointer');
+    expect(plain).not.toHaveClass('hover:bg-surface-row-hover');
+    expect(plain).toHaveAttribute('tabindex', '-1');
     expect(plain).not.toHaveAttribute('aria-selected');
+
+    await user.tab();
+    const pressable = screen.getByTestId('pressable');
+    expect(pressable).toHaveFocus();
+
+    ref.current?.focus();
+    expect(plain).toHaveFocus();
+
     fireEvent.click(plain);
     expect(fireEvent.keyDown(plain, { key: 'Enter' })).toBe(true);
     expect(fireEvent.keyDown(plain, { key: ' ' })).toBe(true);
     expect(onSelect).not.toHaveBeenCalled();
 
-    const pressable = screen.getByTestId('pressable');
     pressable.focus();
     expect(pressable).toHaveFocus();
     expect(pressable).toHaveAttribute('aria-selected', 'true');
@@ -158,6 +169,87 @@ describe('ListTable', () => {
     expect(fireEvent.keyDown(pressable, { key: 'Enter' })).toBe(false);
     expect(fireEvent.keyDown(pressable, { key: ' ' })).toBe(false);
     expect(onSelect).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores clicks from portals, nested controls, handled events, modifiers and text selection', () => {
+    const onSelect = vi.fn();
+    const shortColumns = [{ id: 'key', label: 'Key' }, { id: 'value', label: 'Value' }];
+    render(
+      <ListTable label="Pairs" columns={shortColumns} gridClassName="grid-cols-[5rem_1fr]">
+        <ListTableRow onSelect={onSelect}>
+          <ListTableCell column="key">
+            <span>Alpha</span>
+            <button type="button">Inline action</button>
+            {createPortal(<button type="button">Portal action</button>, document.body)}
+          </ListTableCell>
+          <ListTableCell column="value">
+            <span onClick={(event) => event.preventDefault()}>Handled text</span>
+          </ListTableCell>
+        </ListTableRow>
+      </ListTable>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Inline action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Portal action' }));
+    const handled = screen.getByText('Handled text');
+    fireEvent(handled, createEvent.click(handled));
+
+    const alpha = screen.getByText('Alpha');
+    for (const modifier of ['ctrlKey', 'shiftKey', 'metaKey', 'altKey'] as const) {
+      fireEvent.click(alpha, { [modifier]: true });
+    }
+
+    window.getSelection()?.selectAllChildren(alpha);
+    fireEvent.click(alpha);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    window.getSelection()?.removeAllRanges();
+    fireEvent.click(alpha);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves row names for arbitrary unique column keys including spaces and rejects invalid compositions', () => {
+    const spacedColumns = [
+      { id: 'item name', label: 'Item name' },
+      { id: 'team group', label: 'Team group' },
+    ];
+    render(
+      <ListTable label="Spaced" columns={spacedColumns} gridClassName="grid-cols-[1fr_1fr]">
+        <ListTableRow>
+          <ListTableCell column="item name">Maple</ListTableCell>
+          <ListTableCell column="team group">North</ListTableCell>
+        </ListTableRow>
+      </ListTable>,
+    );
+    const table = screen.getByRole('table', { name: 'Spaced' });
+    const row = within(table).getByRole('row', { name: 'Item name Maple Team group North' });
+    const ids = row.getAttribute('aria-labelledby')?.split(' ') ?? [];
+    expect(ids).toHaveLength(4);
+    expect(ids.map((id) => table.querySelector(`[id="${id}"]`)?.textContent))
+      .toEqual(['Item name', 'Maple', 'Team group', 'North']);
+
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() => render(
+        <ListTable label="Dup" columns={[{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }]} gridClassName="grid-cols-2">
+          <ListTableRow>
+            <ListTableCell column="a">1</ListTableCell>
+          </ListTableRow>
+        </ListTable>,
+      )).toThrow(/duplicate/i);
+
+      expect(() => render(
+        <ListTable label="Missing" columns={[{ id: 'a', label: 'A' }]} gridClassName="grid-cols-1">
+          <ListTableRow>
+            <ListTableCell column="b">1</ListTableCell>
+          </ListTableRow>
+        </ListTable>,
+      )).toThrow(/undeclared/i);
+
+      expect(() => render(<ListTableCell column="a">1</ListTableCell>)).toThrow(/ListTable/);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('uses the same grid and row height while loading', () => {

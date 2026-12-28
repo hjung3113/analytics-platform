@@ -1,17 +1,17 @@
 import * as React from 'react';
 import { cn } from '../utils/cn.js';
 import { FACT, FACT_LINE_CLIP, FACT_LINE_PULL } from './FactLine.js';
-import { isNestedInteractiveTarget } from './row-interaction.js';
+import { isRowPress } from './row-interaction.js';
 import { RowSelectionBar } from './RowSelectionBar.js';
 
-export type ListTableBreakpoint = '2xl' | '4xl';
+type ListTableBreakpoint = '2xl' | '4xl';
 
 export interface ListTableColumn {
   id: string;
   label: string;
   /** Static grid placement classes for the heading and its cells. */
   placement?: string;
-  /** When the heading and column-only cells become visible. Use 'never' for a fact group with no visible heading. */
+  /** When the heading and column-only cells become visible. Use 'never' for a fact group with no visible heading. A column-only cell hidden below this width is for read-only text; place controls in a cell visible at every width or on the lower line. */
   columnAt?: ListTableBreakpoint | 'never';
 }
 
@@ -41,6 +41,7 @@ function columnVisibility(at: ListTableColumn['columnAt']) {
 interface TableLayout {
   id: string;
   columns: readonly ListTableColumn[];
+  columnIndex: ReadonlyMap<string, number>;
   grid: string;
   rowBox: string;
 }
@@ -72,26 +73,34 @@ export function ListTable({
   label, busyLabel, columns, gridClassName, rowSize = 'two-line', 'data-testid': testId, children,
 }: ListTableProps) {
   const id = React.useId();
-  const layout = React.useMemo<TableLayout>(() => ({
-    id,
-    columns,
-    grid: cn('grid w-full items-center gap-x-3 px-5', gridClassName),
-    rowBox: cn(
-      'relative content-center gap-y-0.5 border-b border-border-row',
-      rowSize === 'one-line' ? 'min-h-row-compact py-1.5' : 'min-h-row-default py-2.5',
-    ),
-  }), [id, columns, gridClassName, rowSize]);
+  const layout = React.useMemo<TableLayout>(() => {
+    const columnIndex = new Map<string, number>();
+    columns.forEach(({ id: key }, index) => {
+      if (columnIndex.has(key)) throw new Error(`ListTable has a duplicate column id: ${key}`);
+      columnIndex.set(key, index);
+    });
+    return {
+      id,
+      columns,
+      columnIndex,
+      grid: cn('grid w-full items-center gap-x-3 px-5', gridClassName),
+      rowBox: cn(
+        'relative content-center gap-y-0.5 border-b border-border-row',
+        rowSize === 'one-line' ? 'min-h-row-compact py-1.5' : 'min-h-row-default py-2.5',
+      ),
+    };
+  }, [id, columns, gridClassName, rowSize]);
 
   return (
     <TableContext.Provider value={layout}>
       <div role="table" aria-label={label} className="@container/list-table bg-surface-card" data-testid={testId}>
         <div role="rowgroup">
           <div role="row" className={cn(layout.grid, 'relative border-b border-border-subtle bg-surface-sunken py-2 text-xs font-semibold text-text-secondary')}>
-            {columns.map(({ id: column, label: heading, placement, columnAt }) => (
+            {columns.map(({ id: column, label: heading, placement, columnAt }, index) => (
               <span
                 key={column}
                 role="columnheader"
-                id={`${id}-${column}`}
+                id={`${id}-${index}`}
                 className={cn(columnVisibility(columnAt), columnAt !== 'never' && placement) || undefined}
               >
                 {heading}
@@ -122,20 +131,21 @@ interface ListTableRowProps {
 export const ListTableRow = React.forwardRef<HTMLDivElement, ListTableRowProps>(function ListTableRow({
   onSelect, selected = false, name, selectionBarTestId, className, 'data-testid': testId, children,
 }, ref) {
-  const { id: tableId, columns, grid, rowBox } = useTableLayout();
+  const { id: tableId, columns, columnIndex, grid, rowBox } = useTableLayout();
   const id = React.useId();
   const nameParts = name ?? columns.map((column) => ({ column: column.id, includeLabel: true }));
-  const labelledBy = nameParts.flatMap(({ column, includeLabel = true }) => (
-    includeLabel ? [`${tableId}-${column}`, `${id}-${column}`] : [`${id}-${column}`]
-  )).join(' ');
+  const labelledBy = nameParts.flatMap(({ column, includeLabel = true }) => {
+    const index = columnIndex.get(column);
+    if (index === undefined) throw new Error(`ListTable row name uses an undeclared column: ${column}`);
+    return includeLabel ? [`${tableId}-${index}`, `${id}-${index}`] : [`${id}-${index}`];
+  }).join(' ');
   const pressable = onSelect !== undefined;
   const pressProps = pressable ? {
-    tabIndex: 0,
     onClick(event: React.MouseEvent<HTMLDivElement>) {
-      if (!isNestedInteractiveTarget(event.target, event.currentTarget)) onSelect();
+      if (isRowPress(event, { plainClickOnly: true })) onSelect();
     },
     onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-      if (event.target !== event.currentTarget || (event.key !== ' ' && event.key !== 'Enter')) return;
+      if (event.defaultPrevented || event.target !== event.currentTarget || (event.key !== ' ' && event.key !== 'Enter')) return;
       event.preventDefault();
       onSelect();
     },
@@ -151,10 +161,12 @@ export const ListTableRow = React.forwardRef<HTMLDivElement, ListTableRowProps>(
         data-list-row=""
         data-selected={pressable && selected ? '' : undefined}
         data-testid={testId}
+        tabIndex={pressable ? 0 : -1}
         {...pressProps}
         className={cn(
           grid, rowBox,
-          pressable && 'cursor-pointer text-left focus-visible:-outline-offset-2',
+          'focus-visible:-outline-offset-2',
+          pressable && 'cursor-pointer text-left',
           pressable && (selected ? 'bg-surface-row-selected' : 'hover:bg-surface-row-hover'),
           className,
         )}
@@ -190,7 +202,7 @@ export function ListTableLowerLine({
 
 interface ListTableCellProps {
   column: string;
-  /** A column-only cell, a single fact that becomes a column, or a group of Fact elements. */
+  /** A column-only cell, a single fact that becomes a column, or a group of Fact elements. Column-only cells hidden at a narrower width are for read-only text; place controls in an always-visible cell or on the lower line. */
   layout?: 'column' | 'fact' | 'facts';
   textSize?: 'inherit' | 'small';
   className?: string;
@@ -198,12 +210,12 @@ interface ListTableCellProps {
 }
 
 export function ListTableCell({ column, layout = 'column', textSize = 'inherit', className, children }: ListTableCellProps) {
-  const { columns } = useTableLayout();
+  const { columns, columnIndex } = useTableLayout();
   const rowId = React.useContext(RowIdContext);
   const lowerLine = React.useContext(LowerLineContext);
-  const declaration = columns.find(({ id }) => id === column);
+  const index = columnIndex.get(column);
+  const declaration = index === undefined ? undefined : columns[index];
   if (declaration === undefined) throw new Error(`ListTable cell uses an undeclared column: ${column}`);
-
   const { placement, columnAt } = declaration;
   let content = children;
   let classes: string;
@@ -224,7 +236,7 @@ export function ListTableCell({ column, layout = 'column', textSize = 'inherit',
     }
   }
   return (
-    <div role="cell" id={rowId === undefined ? undefined : `${rowId}-${column}`} className={cn(textSize === 'small' && 'text-xs', classes) || undefined}>
+    <div role="cell" id={rowId === undefined ? undefined : `${rowId}-${index}`} className={cn(textSize === 'small' && 'text-xs', classes) || undefined}>
       {content}
     </div>
   );

@@ -58,7 +58,9 @@ function capture(width: number, busy: boolean) {
     }
     const ids = [...copy.querySelectorAll('[id]')].map((element) => element.id);
     const seeds = [...new Set(ids.map((id) => id.slice(0, id.lastIndexOf('-'))))];
+    const columnNames = ['title', 'severity', 'status', 'facts', 'owner'];
     return seeds.reduce((html, seed, index) => html.replaceAll(seed, `scope-${index}`), copy.outerHTML)
+      .replaceAll(/\b(scope-\d+)-(\d+)\b/g, (_, scope: string, col: string) => `${scope}-${columnNames[Number(col)] ?? col}`)
       .replaceAll(/class="([^"]*)"/g, (_, classes: string) => (
         `class="${classes.replaceAll('/list-table', '/voc-inbox').split(' ').sort().join(' ')}"`
       ))

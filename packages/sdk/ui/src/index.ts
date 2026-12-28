@@ -115,7 +115,6 @@ export {
   ListTableLoadingRow,
   ListTableLowerLine,
   ListTableRow,
-  type ListTableBreakpoint,
   type ListTableColumn,
 } from './data/ListTable';
 export { ShortHash, type ShortHashProps } from './data/ShortHash';
