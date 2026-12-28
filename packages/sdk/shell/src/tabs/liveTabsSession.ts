@@ -1,10 +1,11 @@
 import { isRecord } from '@ap/contracts';
 import { readPaneScreen } from '@ap/kernel/host';
-import { boardVersionFor, parseBoard, parseSheet, type Sheet } from '../board/boardModel';
+import { groupsOf } from '../board/boardDockTree';
+import { boardVersionFor, cleanTree, MAX_GROUPS, parseBoard, parseSheet, type LayoutNode, type Sheet } from '../board/boardModel';
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
 import type { KeyValueStore } from '../board/boardStore';
 import { parsePane } from '../board/boardTypes';
-import { isPlainPair, linkOf, MAX_CLOSED, MAX_SCREENS, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
+import { isPlainPair, linkOf, MAX_ARRANGEMENTS, MAX_CLOSED, MAX_SCREENS, pruneEmpty, setKeyOf, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
 
 /** `owner` names a person in one deployment: two deployments of one origin share the window's storage, not their menus. */
 export const liveTabsKey = (owner: string) => `platform:tabs:${owner}`;
@@ -14,8 +15,44 @@ const VERSION = 1;
 const windowStorage: KeyValueStore = { getItem: key => sessionStorage.getItem(key), setItem: (key, value) => { sessionStorage.setItem(key, value); } };
 
 const readPane = (value: unknown) => (value === null ? null : readPaneScreen(value));
-/** A tab shows its first screen. Its other panes may be empty, where a side screen that was closed keeps its place; two side by side keep none. */
+/** A tab shows its first screen (a blank tab has one empty pane). Legacy stored sheets with parked empty side panes are accepted here and pruned on read; a two-pane plain pair missing a screen is invalid. */
 const isWhole = (sheet: Sheet) => sheet.panes.length === 1 || (sheet.panes[0].screen !== null && (sheet.panes[1].screen !== null || !isPlainPair(sheet)));
+
+/** Valid remembered arrangements for `sheet`: each holds 2..MAX_SCREENS panes including the first pane, at most MAX_GROUPS groups, no duplicate set and not the shown set. Unreadable entries are dropped individually. */
+function parseArrangements(raw: unknown, sheet: Sheet): LayoutNode[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const firstId = sheet.panes[0].id;
+  const seenSets = new Set<string>([setKeyOf(sheet.panes.map(pane => pane.id))]);
+  const kept: LayoutNode[] = [];
+  for (const item of raw) {
+    const ids = new Set<string>();
+    const tree = cleanTree(item, null, ids);
+    if (!tree || ids.size < 2 || ids.size > MAX_SCREENS || !ids.has(firstId) || groupsOf(tree).length > MAX_GROUPS) continue;
+    const key = setKeyOf([...ids]);
+    if (seenSets.has(key)) continue;
+    seenSets.add(key);
+    kept.push(tree);
+  }
+  const limit = sheet.panes.length > 1 ? MAX_ARRANGEMENTS - 1 : MAX_ARRANGEMENTS;
+  const trimmed = kept.slice(-limit);
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/** Normalizes a stored tab sheet: drops any legacy parked empty panes (keeping the remembered pair share when a plain pair remains) and parses `arrangements`. */
+function readTabSheet(raw: unknown, sheet: Sheet): Sheet | null {
+  if (!isWhole(sheet)) return null;
+  let next = sheet;
+  if (sheet.panes.length > 1 && sheet.panes.some(pane => pane.screen === null)) {
+    const pruned = pruneEmpty(sheet);
+    if (!pruned) return null;
+    const remembered = isPlainPair(pruned) ? sheet.gridMemory?.['1x2']?.columns[0] : undefined;
+    next = remembered !== undefined && pruned.tree.type === 'branch'
+      ? { ...pruned, tree: { ...pruned.tree, sizes: [remembered, 100 - remembered] } }
+      : pruned;
+  }
+  const arrangements = parseArrangements(isRecord(raw) ? raw.arrangements : undefined, next);
+  return arrangements ? { ...next, arrangements } : next;
+}
 
 function parseProjectionTree(node: unknown, count: number, seen: Set<number>): ProjectionTree | null {
   if (!isRecord(node)) return null;
@@ -50,8 +87,9 @@ function parseProjectionTree(node: unknown, count: number, seen: Set<number>): P
 
 function parseClosedTab(value: unknown): ClosedTab | null {
   if (!isRecord(value) || typeof value.index !== 'number' || !Number.isInteger(value.index) || value.index < 0) return null;
-  const sheet = parseSheet(value.sheet, MAX_SCREENS, readPane);
-  return sheet && isWhole(sheet) ? { sheet, index: value.index } : null;
+  const parsed = parseSheet(value.sheet, MAX_SCREENS, readPane);
+  const sheet = parsed && readTabSheet(value.sheet, parsed);
+  return sheet ? { sheet, index: value.index } : null;
 }
 /** The closed tabs that can be read, the newest of each id; an id is open or closed, never both. */
 function parseClosed(value: unknown, open: readonly { id: string }[]): ClosedTab[] {
@@ -84,7 +122,15 @@ function parseLiveTabs(raw: string | null): LiveTabs | null {
   try { value = JSON.parse(raw); } catch { return null; }
   if (!isRecord(value) || value.v !== VERSION) return null;
   const board = parseBoard(value.board, { maxSheets: Infinity, maxPanes: MAX_SCREENS, readPane });
-  return board?.sheets.every(isWhole) ? withLinks({ board, closed: parseClosed(value.closed, board.sheets) }, value.links) : null;
+  if (!board) return null;
+  const rawSheets = isRecord(value.board) && Array.isArray(value.board.sheets) ? value.board.sheets : [];
+  const sheets: Sheet[] = [];
+  for (let i = 0; i < board.sheets.length; i += 1) {
+    const sheet = readTabSheet(rawSheets[i], board.sheets[i]);
+    if (!sheet) return null;
+    sheets.push(sheet);
+  }
+  return withLinks({ board: { ...board, v: boardVersionFor(sheets), sheets }, closed: parseClosed(value.closed, sheets) }, value.links);
 }
 
 const sessions = createDocumentSessions<LiveTabs | null>({

@@ -58,13 +58,13 @@ export const previousAt = (sheet: Sheet, index: number): PaneScreen | null => sh
 const mapSlot = (sheet: Sheet, index: number, change: (slot: PaneSlot) => PaneSlot): Sheet =>
   (index < 0 || index >= sheet.panes.length ? sheet : { ...sheet, panes: sheet.panes.map((p, i) => (i === index ? change(p) : p)) });
 
-/** Every pane id appears in exactly one group exactly once; `active` is in its group; sizes are finite positives summing to 100, one per child. Returns a clean copy. */
-function cleanTree(node: unknown, ids: ReadonlySet<string>, seen: Set<string>): LayoutNode | null {
+/** Every pane id appears in exactly one group exactly once; `active` is in its group; sizes are finite positives summing to 100, one per child. Returns a clean copy. `ids` are the panes there are; null takes any, and `seen` then tells them. */
+export function cleanTree(node: unknown, ids: ReadonlySet<string> | null, seen: Set<string>): LayoutNode | null {
   if (!isRecord(node)) return null;
   if (node.type === 'group') {
     if (!Array.isArray(node.panes) || node.panes.length === 0 || typeof node.active !== 'string' || !node.panes.includes(node.active)) return null;
     for (const id of node.panes) {
-      if (typeof id !== 'string' || !ids.has(id) || seen.has(id)) return null;
+      if (typeof id !== 'string' || id === '' || (ids && !ids.has(id)) || seen.has(id)) return null;
       seen.add(id);
     }
     return { type: 'group', panes: [...node.panes as string[]], active: node.active };

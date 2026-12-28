@@ -1,0 +1,506 @@
+import { act, renderHook } from '@testing-library/react';
+import type { PaneScreen } from '@ap/kernel/host';
+import { memoryStorage } from '@ap/kernel/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { groupsOf } from '../../board/boardDockTree';
+import { MAX_GROUPS, type Board, type LayoutNode, type Sheet } from '../../board/boardModel';
+import { resetBoardSessionsForTests } from '../../board/boardSession';
+import {
+  closeTab,
+  dockSheetOf,
+  isPlainPair,
+  projectionOf,
+  returnTab,
+  screensOf,
+  shareOf,
+  sheetFromLayout,
+  showTab,
+  sideIdsOf,
+  startTabs,
+  withLink,
+  withShare,
+  withTree,
+  type LiveTabs,
+  type ShownTab,
+} from '../liveTabs';
+import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
+import { changeLayouts, layoutOfTab } from '../savedLayouts';
+import { planMove, type MenuFacts } from '../tabMoves';
+
+/** Per-set arrangements of a live tab (#4523 PR 2): one arrangement per set of pane ids, no parked empty panes. */
+const OWNER = 'https://site.example/ u1';
+const BOARD_KEY = 'platform:board:v2:u1';
+const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
+const group = (active: string, ...others: string[]): LayoutNode => ({ type: 'group', panes: [active, ...others], active });
+const branch = (dir: 'row' | 'column', sizes: number[], ...children: LayoutNode[]): LayoutNode => ({ type: 'branch', dir, sizes, children });
+const tabOf = (tabs: LiveTabs, id = 't') => tabs.board.sheets.find(sheet => sheet.id === id)!;
+const entry = (sides: [id: string, menu: string][], first = 'a', tab = 't'): ShownTab => ({
+  tab,
+  screens: [screen(first), ...sides.map(([, menu]) => screen(menu))],
+  ...(sides.length > 0 ? { sideIds: sides.map(([id]) => id) } : {}),
+});
+const show = (tabs: LiveTabs, sides: [id: string, menu: string][], first = 'a', tab = 't') => showTab(tabs, entry(sides, first, tab));
+const start = (sides: [id: string, menu: string][] = [], first = 'a', tab = 't') => startTabs(null, entry(sides, first, tab));
+const roundTrip = (tabs: LiveTabs): LiveTabs => {
+  const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+  act(() => { result.current.update(() => tabs); });
+  unmount();
+  resetLiveTabsForTests();
+  const reloaded = renderHook(() => useLiveTabs(OWNER));
+  const next = reloaded.result.current.tabs!;
+  reloaded.unmount();
+  return next;
+};
+const storeRaw = (value: object): LiveTabs | null => {
+  sessionStorage.setItem(liveTabsKey(OWNER), JSON.stringify({ v: 1, ...value }));
+  resetLiveTabsForTests();
+  const { result, unmount } = renderHook(() => useLiveTabs(OWNER));
+  const loaded = result.current.tabs;
+  unmount();
+  return loaded;
+};
+const treeIds = (tree: LayoutNode) => groupsOf(tree).flatMap(g => g.panes);
+const setKeyOf = (ids: readonly string[]) => [...ids].sort().join('\n');
+
+beforeEach(() => { vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('localStorage', memoryStorage()); });
+afterEach(() => { resetLiveTabsForTests(); resetBoardSessionsForTests(); vi.unstubAllGlobals(); });
+
+describe('one arrangement per set of screens (#4523)', () => {
+  it('A/B at 70, B closed, C opened and set to 30, Back twice to A/B: 70; Forward again to A/C: 30', () => {
+    let doc = start([['b', 'mb']]);
+    doc = withShare(doc, 't', 70);
+    doc = show(doc, []);
+    doc = show(doc, [['c', 'mc']]);
+    doc = withShare(doc, 't', 30);
+
+    // Back twice: A/C -> A -> A/B
+    doc = show(doc, []);
+    doc = show(doc, [['b', 'mb']]);
+    expect(shareOf(tabOf(doc))).toBe(70);
+
+    // Forward twice: A/B -> A -> A/C
+    doc = show(doc, []);
+    doc = show(doc, [['c', 'mc']]);
+    expect(shareOf(tabOf(doc))).toBe(30);
+  });
+
+  it('A/B at 70, B replaced by D: D has B cell and share; D set to 40; Back to A/B: 70', () => {
+    let doc = withShare(start([['b', 'mb']]), 't', 70);
+    const p0 = tabOf(doc).panes[0].id;
+    doc = show(doc, [['d', 'md']]);
+    expect(shareOf(tabOf(doc))).toBe(70);
+    expect(tabOf(doc).tree).toEqual(branch('row', [70, 30], group(p0), group('d')));
+
+    doc = withShare(doc, 't', 40);
+    expect(shareOf(tabOf(doc))).toBe(40);
+
+    doc = show(doc, [['b', 'mb']]);
+    expect(shareOf(tabOf(doc))).toBe(70);
+    expect(tabOf(doc).tree).toEqual(branch('row', [70, 30], group(p0), group('b')));
+  });
+
+  it('A/B/C rearranged and resized; C closed; A/B set; Back restores A/B/C shape, sizes and front tab, Forward keeps A/B', () => {
+    let doc = start([['b', 'mb'], ['c', 'mc']]);
+    const p0 = tabOf(doc).panes[0].id;
+    const customThree: LayoutNode = branch('row', [35, 65], { type: 'group', panes: [p0, 'b'], active: 'b' }, group('c'));
+    doc = withTree(doc, 't', customThree);
+    expect(tabOf(doc).tree).toEqual(customThree);
+
+    // Close C -> A/B, then set A/B to 62/38
+    doc = show(doc, [['b', 'mb']]);
+    expect(tabOf(doc).panes.map(p => p.id)).toEqual([p0, 'b']);
+    doc = withTree(doc, 't', branch('row', [62, 38], group(p0), group('b')));
+    expect(shareOf(tabOf(doc))).toBe(62);
+
+    // Back to A/B/C: own shape, sizes and front tab ('b')
+    doc = show(doc, [['b', 'mb'], ['c', 'mc']]);
+    expect(tabOf(doc).tree).toEqual(customThree);
+    expect(tabOf(doc).selectedPaneId).toBe('b');
+
+    // Forward to A/B: keeps its own 62/38
+    doc = show(doc, [['b', 'mb']]);
+    expect(shareOf(tabOf(doc))).toBe(62);
+    expect(tabOf(doc).tree).toEqual(branch('row', [62, 38], group(p0), group('b')));
+  });
+
+  it('keeps two stacked screens stacked on replacement, and keeps the tree when sides arrive in another order', () => {
+    let doc = start([['b', 'mb']]);
+    const p0 = tabOf(doc).panes[0].id;
+    const stacked = branch('column', [35, 65], group(p0), group('b'));
+    doc = withTree(doc, 't', stacked);
+
+    doc = show(doc, [['d', 'md']]);
+    expect(tabOf(doc).tree).toEqual(branch('column', [35, 65], group(p0), group('d')));
+
+    // Same set in another order: same tree, panes in the entry's order
+    let three = start([['b', 'mb'], ['c', 'mc']]);
+    const p0Three = tabOf(three).panes[0].id;
+    const treeBefore = tabOf(three).tree;
+    three = show(three, [['c', 'mc'], ['b', 'mb']]);
+    expect(tabOf(three).tree).toEqual(treeBefore);
+    expect(tabOf(three).panes.map(p => p.id)).toEqual([p0Three, 'c', 'b']);
+    expect(screensOf(tabOf(three)).map(s => s.menuId)).toEqual(['a', 'mc', 'mb']);
+  });
+
+  it('opens a new side on the right after three closed sides (defect 3.4)', () => {
+    let doc = start([['s1', 'm1'], ['s2', 'm2'], ['s3', 'm3']]);
+    const p0 = tabOf(doc).panes[0].id;
+    doc = show(doc, [['s2', 'm2'], ['s3', 'm3']]);
+    doc = show(doc, [['s3', 'm3']]);
+    doc = show(doc, []);
+    doc = show(doc, [['s4', 'm4']]);
+    const sheet = tabOf(doc);
+    expect(sheet.panes.map(p => p.id)).toEqual([p0, 's4']);
+    expect(isPlainPair(sheet)).toBe(true);
+    expect(dockSheetOf(sheet)).toBeNull();
+    expect(sheet.tree).toEqual(branch('row', [50, 50], group(p0), group('s4')));
+  });
+
+  it('keeps the last pair ratio across close and reopen with a new id, and across a reload', () => {
+    let doc = withShare(start([['s1', 'm1']]), 't', 68);
+    doc = show(doc, []);
+    doc = show(doc, [['s2', 'm2']]);
+    expect(shareOf(tabOf(doc))).toBe(68);
+
+    // Resize A/s2 to 34 while gridMemory still has 68 -> reload must keep 34, not 68
+    doc = withShare(doc, 't', 34);
+    doc = roundTrip(doc);
+    expect(shareOf(tabOf(doc))).toBe(34);
+
+    // Close s2, reload, open s3 -> inherits 34
+    doc = show(doc, []);
+    doc = roundTrip(doc);
+    doc = show(doc, [['s3', 'm3']]);
+    expect(shareOf(tabOf(doc))).toBe(34);
+  });
+
+  it('keeps at most 10 sets with the shown one: on the eleventh set the oldest is gone and the shown one is kept', () => {
+    let doc = start([]);
+    for (let i = 1; i <= 11; i += 1) {
+      doc = show(doc, [[`s${i}`, `m${i}`]]);
+      doc = withShare(doc, 't', 20 + i * 5); // s1: 25, s2: 30, ..., s11: 75
+    }
+    const sheet = tabOf(doc);
+    expect(shareOf(sheet)).toBe(75);
+    expect(sheet.arrangements).toHaveLength(9);
+
+    // s2 is still remembered (30); check before evicting it
+    const toS2 = show(doc, [['s2', 'm2']]);
+    expect(shareOf(tabOf(toS2))).toBe(30);
+
+    // s1 was evicted: going from 1 screen to s1 gets the last pair ratio (75), not s1's old 25
+    const toS1 = show(show(doc, []), [['s1', 'm1']]);
+    expect(shareOf(tabOf(toS1))).toBe(75);
+  });
+
+  describe('stored lists (legacy parked panes and unreadable arrangements)', () => {
+    it('drops parked empty panes on read for a plain pair (preserving its share), a dock sheet, and a closed tab', () => {
+      const legacyPlainPair: Sheet = {
+        id: 'pair',
+        name: '',
+        panes: [
+          { id: 'p0', screen: screen('a'), previous: null },
+          { id: 's1', screen: screen('b'), previous: null },
+          { id: 's2', screen: null, previous: null },
+        ],
+        selectedPaneId: 'p0',
+        tree: branch('row', [50, 50], group('p0'), branch('column', [50, 50], group('s1'), group('s2'))),
+        gridMemory: { '1x2': { columns: [66, 34], rows: [[100], [100]], collapsed: [] } },
+      };
+      const legacyDock: Sheet = {
+        id: 'dock',
+        name: '',
+        panes: [
+          { id: 'p0', screen: screen('a'), previous: null },
+          { id: 's1', screen: screen('b'), previous: null },
+          { id: 's2', screen: screen('c'), previous: null },
+          { id: 's3', screen: null, previous: null },
+        ],
+        selectedPaneId: 'p0',
+        tree: branch('row', [40, 60], group('p0'), branch('column', [30, 30, 40], group('s1'), group('s2'), group('s3'))),
+      };
+      const legacyClosed: Sheet = {
+        id: 'gone',
+        name: 'Old',
+        panes: [
+          { id: 'p0', screen: screen('a'), previous: null },
+          { id: 's1', screen: screen('b'), previous: null },
+          { id: 's2', screen: null, previous: null },
+        ],
+        selectedPaneId: 'p0',
+        tree: branch('row', [50, 50], group('p0'), branch('column', [50, 50], group('s1'), group('s2'))),
+        gridMemory: { '1x2': { columns: [72, 28], rows: [[100], [100]], collapsed: [] } },
+      };
+      const loaded = storeRaw({
+        board: { v: 2, activeSheetId: 'pair', sheets: [legacyPlainPair, legacyDock] },
+        closed: [{ sheet: legacyClosed, index: 1 }],
+      });
+      expect(loaded).not.toBeNull();
+
+      const pair = tabOf(loaded!, 'pair');
+      expect(pair.panes.map(p => p.id)).toEqual(['p0', 's1']);
+      expect(isPlainPair(pair)).toBe(true);
+      expect(shareOf(pair)).toBe(66);
+
+      const dock = tabOf(loaded!, 'dock');
+      expect(dock.panes.map(p => p.id)).toEqual(['p0', 's1', 's2']);
+      expect(treeIds(dock.tree).sort()).toEqual(['p0', 's1', 's2']);
+
+      const closed = loaded!.closed[0].sheet;
+      expect(closed.panes.map(p => p.id)).toEqual(['p0', 's1']);
+      expect(isPlainPair(closed)).toBe(true);
+      expect(shareOf(closed)).toBe(72);
+    });
+
+    it('drops only unreadable entries of arrangements and keeps the tab and valid entries', () => {
+      const valid = branch('row', [70, 30], group('p0'), group('s2'));
+      const shownTree = branch('row', [50, 50], group('p0'), group('s1'));
+      const badTree = { type: 'branch', dir: 'row', sizes: [60, 60], children: [group('p0'), group('bad')] };
+      const noFirst = branch('row', [50, 50], group('s3'), group('s4'));
+      const tooManyGroups = branch('row', [20, 20, 20, 20, 20], group('p0'), group('g1'), group('g2'), group('g3'), group('g4'));
+      const singlePane = group('p0');
+      const duplicateSet = branch('row', [40, 60], group('p0'), group('s2'));
+      const sheet = {
+        id: 't',
+        name: '',
+        panes: [
+          { id: 'p0', screen: screen('a'), previous: null },
+          { id: 's1', screen: screen('b'), previous: null },
+        ],
+        selectedPaneId: 'p0',
+        tree: shownTree,
+        arrangements: [badTree, noFirst, tooManyGroups, singlePane, shownTree, valid, duplicateSet],
+      };
+      const loaded = storeRaw({ board: { v: 2, activeSheetId: 't', sheets: [sheet] }, closed: [] });
+      expect(loaded).not.toBeNull();
+      const kept = tabOf(loaded!, 't').arrangements;
+      expect(kept).toEqual([valid]);
+    });
+  });
+
+  describe('duplicate, close/reopen, and saved layouts (item 8)', () => {
+    const facts: MenuFacts = { startMenuId: 'home', rowOf: () => undefined, addressOf: s => `/${s.menuId}` };
+    const hasMenu = () => true;
+
+    it('copies arrangements on duplicate and keeps them across close and reopen (and reload)', () => {
+      let doc = withShare(start([['b', 'mb']]), 't', 72);
+      doc = show(doc, [['c', 'mc']]);
+      doc = withShare(doc, 't', 33);
+      // Add a second tab so 't' can be closed too
+      doc = showTab(doc, { tab: 'other', screens: [screen('other')] });
+
+      const move = planMove({ tabs: doc, shown: entry([['c', 'mc']]), last: null }, { do: 'duplicate', id: 't', newId: 'dup' }, facts);
+      const duplicated = move.list(doc)!;
+      expect(tabOf(duplicated, 'dup').arrangements).toEqual(tabOf(doc, 't').arrangements);
+      const dupBack = show(duplicated, [['b', 'mb']], 'a', 'dup');
+      expect(shareOf(tabOf(dupBack, 'dup'))).toBe(72);
+
+      // Close 't', reload, reopen -> keeps arrangements
+      const closed = roundTrip(closeTab(duplicated, 't')!.tabs);
+      const reopened = returnTab(closed, 't');
+      const tBack = show(reopened, [['b', 'mb']], 'a', 't');
+      expect(shareOf(tabOf(tBack, 't'))).toBe(72);
+    });
+
+    it('neither stores nor compares arrangements in a saved layout, and opens from a layout without any', () => {
+      let doc = withShare(start([['b', 'mb']]), 't', 70);
+      doc = show(doc, [['c', 'mc']]);
+      doc = withShare(doc, 't', 40);
+      const shown = entry([['c', 'mc']]);
+      const saved = changeLayouts({ userId: 'u1', prefix: 'Sheet', hasMenu }, { tabs: doc, shown, last: shown }, { do: 'save-as', name: 'My Layout' });
+      expect(saved.answer).toBe('saved');
+      const board = JSON.parse(localStorage.getItem(BOARD_KEY)!) as Board;
+      const storedSheet = board.sheets.at(-1)!;
+      expect(storedSheet.arrangements).toBeUndefined();
+
+      // Linked tab is not marked changed even though it holds arrangements
+      const linked = saved.list(doc)!;
+      expect(layoutOfTab(linked, 't', board)?.changed).toBe(false);
+
+      // Leaving to another set, resizing it, and coming back to A/C at 40 still reports unchanged
+      let visited = show(linked, [['d', 'md']]);
+      visited = withShare(visited, 't', 65);
+      visited = show(visited, [['c', 'mc']]);
+      expect(layoutOfTab(visited, 't', board)?.changed).toBe(false);
+
+      // Opening a tab from the saved layout starts without arrangements
+      const fromLayout = sheetFromLayout(storedSheet, 'fresh', hasMenu)!;
+      expect(fromLayout.arrangements).toBeUndefined();
+      // Even if a layout object somehow carried arrangements, sheetFromLayout drops them
+      const tainted = { ...storedSheet, arrangements: tabOf(doc).arrangements };
+      expect(sheetFromLayout(tainted, 'fresh2', hasMenu)!.arrangements).toBeUndefined();
+    });
+  });
+
+  describe('seeded generated model test', () => {
+    function mulberry32(seed: number) {
+      let a = seed >>> 0;
+      return () => {
+        a |= 0; a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    it('matches the plain set -> last arrangement model across random history, edits and reloads', () => {
+      const rand = mulberry32(45232026);
+      const pickInt = (max: number) => Math.floor(rand() * max);
+
+      let nextId = 1;
+      const newSide = (): [string, string] => {
+        const n = nextId++;
+        return [`s${n}`, `m${n}`];
+      };
+
+      let history: ShownTab[] = [entry([])];
+      let cursor = 0;
+      let doc = startTabs(null, history[0]);
+      const p0 = tabOf(doc).panes[0].id;
+
+      // Plain model: ordered map from setKey -> last arrangement left in (oldest first, max 10 including shown)
+      const model = new Map<string, LayoutNode>();
+      const recordModel = (sheet: Sheet) => {
+        if (sheet.panes.length <= 1) return;
+        const key = setKeyOf(sheet.panes.map(p => p.id));
+        model.delete(key);
+        model.set(key, structuredClone(sheet.tree));
+        while (model.size > 10) {
+          const oldest = model.keys().next().value!;
+          model.delete(oldest);
+        }
+      };
+
+      const assertInvariants = (currentEntry: ShownTab, stepName: string) => {
+        const sheet = tabOf(doc);
+        const expectedSideIds = currentEntry.sideIds ?? [];
+        expect(sheet.panes.map(p => p.id), `${stepName}: panes ids`).toEqual([p0, ...expectedSideIds]);
+        expect(screensOf(sheet), `${stepName}: screens`).toEqual(currentEntry.screens);
+        expect(treeIds(sheet.tree).sort(), `${stepName}: tree ids`).toEqual([p0, ...expectedSideIds].sort());
+        expect(groupsOf(sheet.tree).length, `${stepName}: groups <= MAX_GROUPS`).toBeLessThanOrEqual(MAX_GROUPS);
+        const shownKey = setKeyOf(sheet.panes.map(p => p.id));
+        const arr = sheet.arrangements ?? [];
+        const seen = new Set<string>();
+        for (const tree of arr) {
+          const key = setKeyOf(treeIds(tree));
+          expect(key, `${stepName}: shown set not in arrangements`).not.toBe(shownKey);
+          expect(seen.has(key), `${stepName}: no duplicate set`).toBe(false);
+          seen.add(key);
+        }
+        expect(arr.length, `${stepName}: arrangements cap`).toBeLessThanOrEqual(sheet.panes.length > 1 ? 9 : 10);
+      };
+
+      let backToChangedSet = 0;
+      let storeAndRead = 0;
+
+      for (let step = 0; step < 180; step += 1) {
+        const currentEntry = history[cursor];
+        const currentSides = (currentEntry.sideIds ?? []).map((id, i): [string, string] => [id, currentEntry.screens[i + 1].menuId]);
+        const currentKey = setKeyOf([p0, ...currentSides.map(([id]) => id)]);
+        const action = pickInt(9);
+
+        if (action === 0 && currentSides.length < 7) {
+          // Open new side
+          const next = entry([...currentSides, newSide()]);
+          history = [...history.slice(0, cursor + 1), next];
+          cursor += 1;
+          doc = showTab(doc, next);
+          recordModel(tabOf(doc));
+          assertInvariants(next, `step ${step} open`);
+        } else if (action === 1 && currentSides.length > 0) {
+          // Close a random side
+          const drop = pickInt(currentSides.length);
+          const next = entry(currentSides.filter((_, i) => i !== drop));
+          const nextKey = setKeyOf([p0, ...(next.sideIds ?? [])]);
+          const expected = next.screens.length > 1 ? model.get(nextKey) : undefined;
+          history = [...history.slice(0, cursor + 1), next];
+          cursor += 1;
+          doc = showTab(doc, next);
+          if (expected) expect(tabOf(doc).tree, `step ${step} close->known`).toEqual(expected);
+          recordModel(tabOf(doc));
+          assertInvariants(next, `step ${step} close`);
+        } else if (action === 2 && currentSides.length > 0) {
+          // Replace a random side
+          const at = pickInt(currentSides.length);
+          const nextSides = currentSides.map((pair, i) => (i === at ? newSide() : pair));
+          const next = entry(nextSides);
+          history = [...history.slice(0, cursor + 1), next];
+          cursor += 1;
+          doc = showTab(doc, next);
+          recordModel(tabOf(doc));
+          assertInvariants(next, `step ${step} replace`);
+        } else if (action === 3 && currentSides.length >= 2) {
+          // Reorder sides (same set)
+          const rotated = [...currentSides.slice(1), currentSides[0]];
+          const next = entry(rotated);
+          const beforeTree = structuredClone(tabOf(doc).tree);
+          history = [...history.slice(0, cursor + 1), next];
+          cursor += 1;
+          doc = showTab(doc, next);
+          expect(tabOf(doc).tree, `step ${step} reorder keeps tree`).toEqual(beforeTree);
+          recordModel(tabOf(doc));
+          assertInvariants(next, `step ${step} reorder`);
+        } else if (action === 4 && cursor > 0) {
+          // Back
+          cursor -= 1;
+          const next = history[cursor];
+          const nextKey = setKeyOf([p0, ...(next.sideIds ?? [])]);
+          const expected = next.screens.length > 1 ? model.get(nextKey) : undefined;
+          doc = showTab(doc, next);
+          if (expected && nextKey !== currentKey) {
+            backToChangedSet += 1;
+            expect(tabOf(doc).tree, `step ${step} back`).toEqual(expected);
+          }
+          recordModel(tabOf(doc));
+          assertInvariants(next, `step ${step} back`);
+        } else if (action === 5 && cursor < history.length - 1) {
+          // Forward
+          cursor += 1;
+          const next = history[cursor];
+          const nextKey = setKeyOf([p0, ...(next.sideIds ?? [])]);
+          const expected = next.screens.length > 1 ? model.get(nextKey) : undefined;
+          doc = showTab(doc, next);
+          if (expected) expect(tabOf(doc).tree, `step ${step} forward`).toEqual(expected);
+          recordModel(tabOf(doc));
+          assertInvariants(next, `step ${step} forward`);
+        } else if (action === 6 && currentSides.length >= 1) {
+          // Resize
+          const sheet = tabOf(doc);
+          const share = 20 + pickInt(60);
+          if (isPlainPair(sheet)) {
+            doc = withShare(doc, 't', share);
+          } else if (sheet.tree.type === 'branch' && sheet.tree.children.length === 2) {
+            doc = withTree(doc, 't', { ...sheet.tree, sizes: [share, 100 - share] });
+          }
+          recordModel(tabOf(doc));
+          assertInvariants(currentEntry, `step ${step} resize`);
+        } else if (action === 7 && currentSides.length >= 1) {
+          // Rearrange (stack, group with non-default front tab, or row split)
+          const ids = [p0, ...currentSides.map(([id]) => id)];
+          const mode = pickInt(3);
+          const share = 25 + pickInt(50);
+          let nextTree: LayoutNode;
+          if (mode === 0) {
+            const active = ids[pickInt(ids.length)];
+            nextTree = { type: 'group', panes: ids, active };
+          } else if (mode === 1) {
+            nextTree = branch('column', [share, 100 - share], group(ids[0]), { type: 'group', panes: ids.slice(1), active: ids.at(-1)! });
+          } else {
+            nextTree = branch('row', [share, 100 - share], { type: 'group', panes: ids.slice(1), active: ids[1] }, group(ids[0]));
+          }
+          doc = withTree(doc, 't', nextTree);
+          recordModel(tabOf(doc));
+          assertInvariants(currentEntry, `step ${step} rearrange`);
+        } else if (action === 8) {
+          // Store and read back
+          doc = roundTrip(doc);
+          storeAndRead += 1;
+          assertInvariants(currentEntry, `step ${step} reload`);
+        }
+      }
+
+      expect(backToChangedSet).toBeGreaterThan(0);
+      expect(storeAndRead).toBeGreaterThan(0);
+    });
+  });
+});

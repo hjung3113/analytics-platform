@@ -75,10 +75,10 @@ describe('two screens that are no plain pair', () => {
 
 describe('a plain pair', () => {
   const pair = (share: number) => branch('row', [share, 100 - share], group('p0'), group('p1'));
-  it('needs no dock, also beside the empty place of a screen that was closed', () => {
+  it('needs no dock after a third screen closes', () => {
     const three = show(opened(sheet(['a', 'b'], pair(30))), ['p1', 'b'], ['new', 'c']);
     const back = show(three, ['p1', 'b']);
-    expect([dockSheetOf(tabOf(three)) === null, tabOf(back).panes.length, dockSheetOf(tabOf(back))]).toEqual([false, 3, null]);
+    expect([dockSheetOf(tabOf(three)) === null, tabOf(back).panes.length, dockSheetOf(tabOf(back))]).toEqual([false, 2, null]);
   });
   it('keeps its width share over a third screen that comes and goes', () => {
     const two = opened(sheet(['a', 'b'], pair(30)));
@@ -93,25 +93,22 @@ describe('a plain pair', () => {
 describe('the arrangement that the dock gives', () => {
   const tree = branch('row', [40, 60], group('p0'), branch('column', [50, 50], group('p1'), group('p2')));
   const three = () => opened(sheet(['a', 'b', 'c'], tree));
-  it('keeps the place of a closed screen while only sizes change, so Back brings it there', () => {
+  it('keeps each set own arrangement when a screen closes and sizes change, so Back restores the three-screen arrangement', () => {
     const closed = show(three(), ['p2', 'c']);
     const resized = withTree(closed, 't', branch('row', [70, 30], group('p0'), group('p2')));
     const back = tabOf(show(resized, ['p1', 'b'], ['p2', 'c']));
-    expect(back.tree).toEqual(branch('row', [70, 30], group('p0'), branch('column', [50, 50], group('p1'), group('p2'))));
+    expect(back.tree).toEqual(tree);
   });
-  it('keeps the place of a closed screen near its neighbour across a regroup, and Forward hides it again', () => {
+  it('restores the four-screen arrangement on Back after a regroup of three, and Forward restores the regrouped three', () => {
     const four = opened(sheet(['a', 'b', 'c', 'd'], branch('row', [25, 25, 25, 25], group('p0'), group('p1'), group('p2'), group('p3'))));
     const closed = show(four, ['p2', 'c'], ['p3', 'd']);
     const regrouped = withTree(closed, 't', branch('row', [50, 50], group('p0', 'p2'), group('p3')));
     const back = show(regrouped, ['p1', 'b'], ['p2', 'c'], ['p3', 'd']);
-    // p1 returns as a sibling column in the row, not stacked underneath group(p0, p2).
-    const backTree = tabOf(back).tree;
-    expect(backTree.type === 'branch' && backTree.dir === 'row' && backTree.children.map(c => (c.type === 'group' ? c.panes : c.dir)))
-      .toEqual([['p0', 'p2'], ['p1'], ['p3']]);
+    expect(groupsOf(tabOf(back).tree).map(({ panes }) => panes)).toEqual([['p0'], ['p1'], ['p2'], ['p3']]);
     const forward = show(back, ['p2', 'c'], ['p3', 'd']);
     expect(groupsOf(dockSheetOf(tabOf(forward))!.tree).map(({ panes }) => panes)).toEqual([['p0', 'p2'], ['p3']]);
   });
-  it('keeps an empty slot anchored across a move at eight panes, and evicts it when a new eighth screen opens', () => {
+  it('restores an eight-pane set on Back after a move of seven, and adds a new eighth screen without parking the closed one', () => {
     const eight = opened(sheet(
       ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'],
       branch('row', [50, 50],
@@ -126,11 +123,11 @@ describe('the arrangement that the dock gives', () => {
       branch('column', [50, 50], group('p1'), group('p3', 'p7')),
     ));
     const back = show(moved, ['p1', 'b'], ['p2', 'c'], ['p3', 'd'], ['p4', 'e'], ['p5', 'f'], ['p6', 'g'], ['p7', 'h']);
-    expect(groupsOf(tabOf(back).tree).map(({ panes }) => panes)).toEqual([['p0'], ['p2', 'p6', 'p4'], ['p1', 'p5'], ['p3', 'p7']]);
-    const evicted = show(moved, ...sevenSides, ['p8', 'i']);
-    expect(tabOf(evicted).panes).toHaveLength(8);
-    expect(tabOf(evicted).panes.some(({ id }) => id === 'p5')).toBe(false);
-    expect(tabOf(evicted).panes.some(({ id }) => id === 'p8')).toBe(true);
+    expect(groupsOf(tabOf(back).tree).map(({ panes }) => panes)).toEqual([['p0', 'p4'], ['p2', 'p6'], ['p1', 'p5'], ['p3', 'p7']]);
+    const added = show(moved, ...sevenSides, ['p8', 'i']);
+    expect(tabOf(added).panes).toHaveLength(8);
+    expect(tabOf(added).panes.some(({ id }) => id === 'p5')).toBe(false);
+    expect(tabOf(added).panes.some(({ id }) => id === 'p8')).toBe(true);
   });
   it('that names a pane the tab has not is dropped', () => {
     const tabs = three();
