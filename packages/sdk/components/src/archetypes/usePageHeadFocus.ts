@@ -46,7 +46,8 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
     const pin = active === controls.headPin.current || active === controls.linePin.current;
     const note: Left = { active, from, kind: pin ? 'pin' : active === controls.lineMenu.current ? 'menu' : 'control' };
     left.current = note;
-    // The commits of a move follow one another without a break. A layer that closed or a button that folded leaves the head where it is,
+    // The commits of a move follow one another in one task, because every surface registers in a layout effect: one that registers in a
+    // passive effect would come too late for this note. A layer that closed or a button that folded leaves the head where it is,
     // and its own part of the page may be all that is drawn, so the note ends here and not at the next `settle`.
     queueMicrotask(() => { if (left.current === note && placeNow.current === from) left.current = null; });
   }, [controls]);
