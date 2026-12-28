@@ -671,6 +671,7 @@ export const appHost = [
   layerConfig({ restriction: APP_HOST_RESTRICTION }),
   testEntryOverride(APP_HOST_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),
+  focusUnclaimed(),
   NON_NULL,
   switchExhaustiveness,
 ];

@@ -17,5 +17,12 @@ it('answers for the document it is asked about', () => {
   const button = other.body.appendChild(other.createElement('button'));
   button.focus();
   expect(isFocusUnclaimed(other)).toBe(false);
-  expect(isFocusUnclaimed(document.implementation.createHTMLDocument())).toBe(true);
+  button.blur();
+  expect(isFocusUnclaimed(other)).toBe(true);
+});
+
+it('says nobody holds the focus in a document without a body, where the active element is null', () => {
+  const bare = document.implementation.createDocument(null, 'root');
+  expect(bare.activeElement).toBeNull();
+  expect(isFocusUnclaimed(bare)).toBe(true);
 });

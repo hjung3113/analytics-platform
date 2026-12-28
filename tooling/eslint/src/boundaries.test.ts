@@ -1208,6 +1208,11 @@ rows.push(
   { file: 'menus/bravo/metrics/src/x.ts', code: `export const a = () => { const held = document.activeElement; const last = held; return last === document.body; };`, rule: RAW_FOCUS },
   { file: 'packages/feature/bridge/src/x.ts', code: `export const a = (e?: Element) => e?.ownerDocument.activeElement === e?.ownerDocument.body;`, rule: RAW_FOCUS },
   { file: 'apps/platform-web/src/x.ts', code: `export const a = () => document['activeElement'] == document.body;`, rule: RAW_FOCUS },
+  { file: 'menus/mars/hw-time/src/x.ts', code: `export const a = (e: Element) => [e, document.body].includes(document.activeElement as HTMLElement);`, rule: RAW_FOCUS },
+  { file: 'platform/voc/src/x.ts', code: `export const a = () => (document.activeElement ?? document.body) === document.body;`, rule: RAW_FOCUS },
+  { file: 'packages/host/app-host/src/x.ts', code: `export const a = () => document.activeElement === document.body;`, rule: RAW_FOCUS },
+  // A variable that is set again may hold any element.
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element) => { let held = document.activeElement; held = e; return held === document.body; };`, rule: '' },
   // Another element, `null`, a request body and tests pass; so does the definition.
   { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element, r: { body: unknown }) => document.activeElement === e || document.activeElement === null || r.body === e;`, rule: '' },
   { file: 'packages/sdk/components/src/__tests__/support.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },

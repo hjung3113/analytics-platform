@@ -328,7 +328,7 @@ type FocusReturn = { opener: HTMLElement; surfaces: readonly HTMLElement[] };
 
 /** Read while the opener is attached: once removed, it no longer knows what it was in. Nearest surface first, the page last. */
 function captureFocusReturn(opener: Element | null): FocusReturn | null {
-  if (!(opener instanceof HTMLElement) || opener === opener.ownerDocument.body) return null;
+  if (!(opener instanceof HTMLElement)) return null;
   const surfaces: HTMLElement[] = [];
   const selector = '[role="region"][tabindex], [role="tabpanel"][tabindex], [role="dialog"][tabindex]';
   for (let node = opener.closest<HTMLElement>(selector); node; node = node.parentElement?.closest<HTMLElement>(selector) ?? null) {
@@ -358,7 +358,7 @@ export function FilePreview({ open, onOpenChange, initialRange, ...preview }: Fi
   return <Dialog open={open} onOpenChange={onOpenChange}>
     {open && <DialogContent ref={setDialog} closeLabel={m('close')} className="flex max-h-[80vh] max-w-5xl flex-col gap-3"
       onOpenAutoFocus={event => {
-        focusReturn.current = captureFocusReturn(document.activeElement);
+        focusReturn.current = isFocusUnclaimed() ? null : captureFocusReturn(document.activeElement);
         if (event.target instanceof HTMLElement) {
           event.preventDefault();
           event.target.focus({ preventScroll: true });
