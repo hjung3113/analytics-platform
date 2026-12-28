@@ -347,25 +347,26 @@ export function barAt(strip: Strip, x: number, y: number): BarPlace | null {
   return at < 0 ? null : placeOf(strip, band.row, at);
 }
 
-/** The closest owned column in the visible box, then the closest band in that column. */
-export function nearestOwnedPoint(strip: Strip, place: BarPlace, box: { left: number; right: number; top: number; bottom: number }, x: number, y: number) {
-  const { dpr, height } = strip.frame, { left, right, top } = box, bottom = Math.min(box.bottom * dpr, Math.round(height * dpr));
+/** The closest owned column in the visible row, then the closest band in that column. */
+export function nearestOwnedPoint(strip: Strip, place: BarPlace, x: number, y: number) {
+  const { dpr, width, height } = strip.frame, bottom = Math.min(height * dpr, Math.round(height * dpr));
+  const { top } = rowBox(strip.frame, place.row);
   const bars = rowBars(strip.layout, place.row);
-  const first = Math.round(left * dpr), last = Math.min(strip.width, Math.ceil(right * dpr));
   let best: { x: number; y: number } | null = null, dx = Infinity, dy = Infinity;
-  for (let i = firstBand(strip, top * dpr); i < strip.bands.length; i++) {
+  for (let i = firstBand(strip, Math.max(0, top)); i < strip.bands.length; i++) {
     const band = itemAt(strip.bands, i);
     if (band.top >= bottom || band.row > place.row) break;
     if (band.row !== place.row) continue;
-    const fromY = Math.max(top * dpr, band.top), toY = Math.min(bottom, band.top + band.height);
+    const fromY = Math.max(0, band.top), toY = Math.min(bottom, band.top + band.height);
     const sampleY = y * dpr >= fromY && y * dpr < toY ? y : (fromY + toY) / (2 * dpr);
     const distanceY = Math.abs(sampleY - y);
-    for (let px = first; px < last; px++) {
+    for (let px = 0; px < strip.width; px++) {
       const at = winningPixel(strip, band, px);
       if (at < 0) continue;
       const owner = itemAt(strip.owners, at);
       if (bars.bar[owner] !== place.bar || strip.layout.chunks[bars.chunk[owner] ?? -1]?.chunk !== place.chunk) continue;
-      const centreX = (px / dpr + Math.min(right, (px + 1) / dpr)) / 2, distanceX = Math.abs(px + 0.5 - x * dpr);
+      const centre = (px + Math.min(width * dpr, px + 1)) / 2;
+      const centreX = centre / dpr, distanceX = Math.abs(centre - x * dpr);
       if (distanceX < dx || (distanceX === dx && (best === null || centreX < best.x || (centreX === best.x && distanceY < dy)))) {
         best = { x: centreX, y: sampleY }; dx = distanceX; dy = distanceY;
       }

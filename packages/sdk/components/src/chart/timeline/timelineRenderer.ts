@@ -234,7 +234,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       describe: state.describe, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
       nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings, focus,
     };
-    return last !== null && (last.strip.layout !== strip.layout || last.strip.paint !== strip.paint || last.strip.frame.rowHeight !== strip.frame.rowHeight || last.emptyTimes !== drawn.emptyTimes);
+    return last !== null && (last.strip.layout !== strip.layout || last.strip.paint !== strip.paint
+      || last.strip.frame.rowHeight !== strip.frame.rowHeight || last.strip.frame.dpr !== strip.frame.dpr || last.emptyTimes !== drawn.emptyTimes);
   }
 
   /** A line over the first row of each group, while the rows are high enough to spare it. */
@@ -558,7 +559,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         const hit = barAt(picture, preferred.x - rect.left - NAME_GUTTER, shownY);
         if (hit?.row === on.row && hit.chunk.barId(hit.bar) === id) return preferred;
         if (!first || on === first) fallback ??= preferred;
-        const owned = nearestOwnedPoint(picture, on, { left, right, top, bottom }, x, shownY);
+        const owned = nearestOwnedPoint(picture, on, x, shownY);
         return owned && client(owned.x, owned.y);
       }
       const nearby = first && anchor(first); if (nearby) return nearby;
