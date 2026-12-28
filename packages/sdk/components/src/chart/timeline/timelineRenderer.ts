@@ -80,7 +80,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   const stripFrame = ({ view: time, plotWidth, height, scroll: top, ratio }: TimelineFrame): StripFrame => ({ view: time, width: plotWidth, height, scroll: top, rowHeight: rowHeight(), dpr: ratio });
 
-  // The bars as one line of pixels a row, on a sheet that is stretched to the rows. An opaque sheet takes the browser less time, so only
+  // The bars as pixel lines on a sheet that is stretched to the rows. An opaque sheet takes the browser less time, so only
   // the times with a mark under the bars are drawn from one that can be seen through.
   type Sheet = { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D | null; image: ImageData | null };
   const newSheet = (alpha: boolean): Sheet => { const on = document.createElement('canvas'); return { canvas: on, context: on.getContext('2d', { alpha }), image: null }; };

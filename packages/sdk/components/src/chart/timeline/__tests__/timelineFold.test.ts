@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type RowFold } from '../timelineFold';
 import { barsIn, layoutTimeline } from '../timelineLayout';
-import { barAt, barBox, drawStrip, rowBars, type StripFrame } from '../timelineStrip';
+import { bandsOf, barAt, barBox, drawStrip, rowBars, type StripFrame } from '../timelineStrip';
 import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelinePlacement, type TimelineRows } from '../../timelineTypes';
 
 const row = (id: string, group?: string) => ({ id, label: id.toUpperCase(), ...(group && { group }) });
@@ -39,16 +39,31 @@ describe('the bars of a folded group', () => {
     const by = fold('pm'), one = list([0, 1]), first = foldPlacements(by, new Map([['k', one]])), second = foldPlacements(by, new Map([['l', list([0, 2])], ['k', one]]));
     expect(second.get('k')).toBe(first.get('k'));
   });
-  it('share one line in the picture, the hit and the box, the higher colour on top', () => {
+  it.each([
+    { rowHeight: 24, lineCount: 3, samples: [[28, 0, 0], [44, 1, null]], boxes: [[25, 10], [36, 11]] },
+    { rowHeight: 7, lineCount: 1, samples: [[8, 1, 0], [12, 1, 0]], boxes: [[7, 7], [7, 7]] },
+  ] as const)('use the same lines for the picture, hits and boxes at $rowHeight px', ({ rowHeight, lineCount, samples, boxes }) => {
     const chunk: TimelineChunk = { key: 'k', from: 0, to: 100, carried: 0, start: Float64Array.of(0, 10), end: Float64Array.of(40, 20), barId: i => `b${i}` };
     const data: TimelineData = { revision: 'r', domain: [0, 100], chunks: [chunk] }, paint: TimelinePaint = { palette: [], colorOf: new Map([['k', Uint8Array.of(1, 2)]]) };
     const frame: StripFrame = { view: [0, 100], width: 100, height: 240, scroll: 0, rowHeight: 24, dpr: 1 };
     const of = (by: RowFold) => layoutTimeline(data, { rows: by.rows, placements: foldPlacements(by, new Map([['k', list([0, 1], [1, 1], [1, 2])]])) });
-    const open = of(fold()), shut = of(fold('pm')), lines = (layout: typeof open, at: number) => drawStrip(layout, paint, frame).lines.filter(line => line.row === at).length;
-    expect(rowBars(open, 1).count).toBe(0); expect(lines(open, 2)).toBe(3);
-    expect(rowBars(shut, 1).count).toBe(2); expect(lines(shut, 1)).toBe(1); expect(barsIn(shut, 0, 100)).toHaveLength(2);
-    for (const y of [28, 44]) expect([barAt(shut, paint, frame, 15, y)?.bar, barAt(shut, paint, frame, 5, y)?.bar]).toEqual([1, 0]);
-    const [upper, lower] = [0, 1].map(bar => barBox(shut, frame, { chunk, bar, row: 1 })); expect(upper?.y).toBe(lower?.y); expect(upper?.height).toBe(lower?.height);
+    const open = of(fold()), shut = of(fold('pm')), at = { ...frame, rowHeight };
+    expect(rowBars(open, 1).count).toBe(0); expect(drawStrip(open, paint, frame).lines.filter(line => line.row === 2)).toHaveLength(3);
+    expect(rowBars(shut, 1).count).toBe(2); expect(barsIn(shut, 0, 100)).toHaveLength(2);
+    const { lines, pixels, width } = drawStrip(shut, paint, at), bands = bandsOf(lines);
+    expect(lines.filter(line => line.row === 1)).toHaveLength(lineCount);
+    for (const [y, overlap, outside] of samples) {
+      const band = bands.find(band => y >= band.top && y < band.top + band.height);
+      for (const [x, bar] of [[15, overlap], [5, outside]] as const) {
+        const pixel = Math.max(0, ...band?.lines.map(line => pixels[line * width + x] ?? 0) ?? []);
+        expect(pixel).toBe(bar === null ? 0 : bar + 2);
+        expect(barAt(shut, paint, at, x, y)?.bar ?? null).toBe(bar);
+      }
+    }
+    expect([0, 1].map(bar => {
+      const box = barBox(shut, at, { chunk, bar, row: 1 });
+      return [box?.y, box?.height];
+    })).toEqual(boxes);
   });
 });
 

@@ -61,7 +61,7 @@ export function rowBars(layout: TimelineLayout, row: number): RowBars {
     }
   }
   const bars: RowBars = { count, start, end, latest, chunk, bar, line: new Uint8Array(count), lines: new Uint8Array(count) };
-  if (layout.rows[row]?.heading) bars.lines.fill(1); else takeLines(bars);
+  takeLines(bars);
   return rows[row] = bars;
 }
 /** The first bar of a row that can still run at `time`. */

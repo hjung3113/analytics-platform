@@ -1,1 +1,1 @@
-| 다음 릴리스 (#4934) | `@ap/components` | `Timeline`의 행을 묶고 접을 수 있다. `TimelineRows.groups`를 주면 묶음마다 이름과 행 수, 접는 단추가 있는 머리 줄이 생긴다. 접은 묶음은 `collapsedGroups`와 `onCollapsedGroupsChange`로 화면이 가질 수도 있다. | `groups`를 주지 않으면 그대로다. |
+| 다음 릴리스 (#4934) | `@ap/components` | `Timeline`의 행을 묶고 접을 수 있다. `TimelineRows.groups`를 주면 묶음마다 이름과 행 수, 접는 단추가 있는 머리 줄이 생긴다. 접으면 머리 줄에 모인 막대도 다른 행과 같은 규칙으로 줄을 나눈다. 접은 묶음은 `collapsedGroups`와 `onCollapsedGroupsChange`로 화면이 가질 수도 있다. | `groups`를 주지 않으면 그대로다. |

@@ -108,7 +108,7 @@ describe('the texts of a folded group', () => {
     const before = rowsOf(), summary = screen.getByRole('region', { name: '선택 요약' }).textContent; press('PM');
     expect(rowsOf()).toEqual(before); expect(before).toEqual(['PM1', 'PM1, PM2, LL1', 'PM2', 'LL2']);
     expect(screen.getByRole('region', { name: '선택 요약' }).textContent).toBe(summary); expect(summary).toContain('PM1, PM2, LL1 · ');
-    fireEvent.pointerMove(canvas(), point(55, 0)); expect(screen.getByRole('tooltip').textContent).toContain('PM1, PM2 · ');
+    fireEvent.pointerMove(canvas(), { ...point(55, 0), clientY: 6 }); expect(screen.getByRole('tooltip').textContent).toContain('PM1, PM2 · ');
     fireEvent.pointerMove(canvas(), point(55, 2)); expect(screen.getByRole('tooltip').textContent).toMatch(/^LL1 · /);
     fireEvent.keyDown(region(), { key: 'End' }); fireEvent.keyDown(region(), { key: 'ArrowRight' }); expect(status()).toMatch(/^PM/); expect(status()).not.toContain('그룹');
   });
@@ -581,10 +581,10 @@ describe('review fixes C10, C11, C2, C6', () => {
     fireEvent.contextMenu(region());
     expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 54 }));
 
-    // After flushing the folded frame: menu opens on the PM heading (row 0 -> y = 12).
+    // After flushing the folded frame: b overlaps c on the PM heading and takes the upper line (y = 6).
     flush();
     fireEvent.contextMenu(region());
-    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 12 }));
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 6 }));
   });
 
   it('C6: hovering a heading name before the next frame is drawn reads the name written at that box', () => {
