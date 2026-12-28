@@ -226,15 +226,23 @@ export function WorkspaceSettingsForm({
     suggestionsQuery.isSuccess && suggestionsQuery.data?.available === true;
   const [saved, setSaved] = useState(initialSettings);
   const [draft, setDraft] = useState(initialSettings);
+  const [seenSettings, setSeenSettings] = useState(initialSettings);
   const [editing, setEditing] = useState<EditableKey | CoverageMetricId | null>(null);
   // Raw input strings for the band row being edited; parsed on validate/save
   // (#1087 UX) so an emptied field blocks saving instead of writing 0.
   const [bandRaw, setBandRaw] = useState({ good: '', warn: '' });
 
-  useEffect(() => {
+  // A re-read moves the base; the fields this admin changed stay.
+  if (seenSettings !== initialSettings) {
+    setSeenSettings(initialSettings);
     setSaved(initialSettings);
-    setDraft(initialSettings);
-  }, [initialSettings]);
+    const { coverage_thresholds: pairs, ...changed } = changedFields(saved, draft);
+    setDraft({
+      ...initialSettings,
+      ...changed,
+      coverage_thresholds: { ...initialSettings.coverage_thresholds, ...pairs },
+    });
+  }
 
   // #1087 UX: 커버리지 기준 편집 links to /admin/settings#coverage; scroll the
   // section into view after the settings data renders it.

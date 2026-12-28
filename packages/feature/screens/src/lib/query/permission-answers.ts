@@ -32,29 +32,31 @@ function said(query: Query): string | undefined {
     : String(data.state === 'approved');
 }
 
-function askAgain(query: Query): void {
-  void query.cancel({ silent: true });
-  query.setState({ fetchStatus: 'idle' });
-  query.invalidate();
-  void query.fetch().catch(() => undefined);
-}
+/** Reads that already have their one follow-up. */
+const followed = new WeakSet<Promise<unknown>>();
 
 function align(client: QueryClient, query: Query): void {
   if (!isProtected(query)) return;
   if (client.getQueryCache().get(query.queryHash) !== query) return;
   const { data, fetchStatus, status } = query.state;
-  if (query.getObserversCount() > 0) {
-    if (data !== undefined || status === 'error' || fetchStatus !== 'idle' || query.isActive()) {
-      askAgain(query);
-    }
+  const running = fetchStatus === 'idle' ? undefined : query.promise;
+  if (running !== undefined) {
+    if (followed.has(running)) return;
+    followed.add(running);
+    const again = () => {
+      if (query.promise === running) align(client, query);
+    };
+    void running.then(again, again);
     return;
   }
-  if (fetchStatus === 'idle') {
+  if (query.getObserversCount() === 0) {
     clearAnswer(client, query);
     return;
   }
-  const again = () => align(client, query);
-  void query.promise?.then(again, again);
+  if (data !== undefined || status === 'error' || query.isActive()) {
+    query.invalidate();
+    void query.fetch().catch(() => undefined);
+  }
 }
 
 function readAgain(client: QueryClient): void {

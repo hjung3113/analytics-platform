@@ -196,8 +196,10 @@ export function CreateSurveyDialog({
     // for an unchanged pending/uncertain attempt).
     if (definition && !pinnedStart.current) {
       setType(definition.type);
-      setOutcomeTask(null);
-      setTaskSearch('');
+      if (definition.type !== 'outcome') {
+        setOutcomeTask(null);
+        setTaskSearch('');
+      }
       if (!titleEdited) setTitle(definition.title);
     }
   }, [definition, titleEdited, setTaskSearch]);

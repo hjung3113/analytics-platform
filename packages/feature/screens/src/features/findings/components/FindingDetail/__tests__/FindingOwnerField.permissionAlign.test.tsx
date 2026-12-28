@@ -139,12 +139,13 @@ describe('loaded values follow the current permission', () => {
       });
     });
 
-    await waitFor(() => expect(candidateCalls).toBe(3));
+    expect(candidateCalls).toBe(2);
 
     await act(async () => {
       pendingOldCandidates.resolve(json({ actors: [{ id: CANDIDATE_ID, display_name: '후보 담당자' }] }));
       await Promise.resolve();
     });
+    await waitFor(() => expect(candidateCalls).toBe(3));
 
     await act(async () => {
       pendingFreshCandidates.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));

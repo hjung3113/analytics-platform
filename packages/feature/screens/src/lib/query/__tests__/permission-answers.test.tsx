@@ -70,7 +70,7 @@ function mount(
 
 describe('permission answers watcher', () => {
   it.each([403, 404] as const)(
-    'removes a value on its own refusal (%i), ignores a late old answer, and restores on gain',
+    'removes a value on its follow-up refusal (%i) after a running read finishes, and restores on gain',
     async (status) => {
       const key = ['record', 'r1'] as const;
       const value = { id: 'r1', title: 'Record' };
@@ -97,13 +97,14 @@ describe('permission answers watcher', () => {
       act(() => {
         client.setQueryData(pointKey('finding.read', A), denied);
       });
-      await waitFor(() => expect(calls).toBe(3));
+      expect(calls).toBe(2);
       expect(client.getQueryData(key)).toEqual(value);
 
       await act(async () => {
         lateOld.resolve(value);
         await Promise.resolve();
       });
+      await waitFor(() => expect(calls).toBe(3));
 
       await act(async () => {
         refusedRead.reject(
@@ -124,7 +125,7 @@ describe('permission answers watcher', () => {
     },
   );
 
-  it('restarts a first read in flight when a permission answer changes', async () => {
+  it('follows up on a first read in flight after it finishes when a permission answer changes', async () => {
     const key = ['record', 'in-flight'] as const;
     const first = deferred<{ id: string }>();
     let firstAborted = false;
@@ -147,14 +148,14 @@ describe('permission answers watcher', () => {
       client.setQueryData(scopeKey('finding.read'), scopeA);
     });
 
-    await waitFor(() => expect(calls).toBe(2));
-    expect(firstAborted).toBe(true);
-    await waitFor(() => expect(client.getQueryData(key)).toEqual({ id: 'fresh' }));
-
+    expect(calls).toBe(1);
+    expect(firstAborted).toBe(false);
     await act(async () => {
       first.resolve({ id: 'stale' });
       await Promise.resolve();
     });
+    await waitFor(() => expect(calls).toBe(2));
+    await waitFor(() => expect(client.getQueryData(key)).toEqual({ id: 'fresh' }));
     expect(client.getQueryData(key)).toEqual({ id: 'fresh' });
   });
 
@@ -290,8 +291,10 @@ describe('permission answers watcher', () => {
       client.setQueryData(scopeKey('finding.read'), scopeA);
     });
 
+    expect(runningCalls).toBe(1);
+    expect(firstAborted).toBe(false);
+    first.resolve({ value: 'old' });
     await waitFor(() => expect(runningCalls).toBe(2));
-    expect(firstAborted).toBe(true);
     await waitFor(() => expect(client.getQueryData(runningKey)).toEqual({ value: 'fresh-preview' }));
     expect(idleCalls).toBe(0);
     expect(client.getQueryData(idleKey)).toBeUndefined();

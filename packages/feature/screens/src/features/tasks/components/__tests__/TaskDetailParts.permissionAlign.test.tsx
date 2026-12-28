@@ -186,13 +186,14 @@ describe('loaded values follow the current permission', () => {
       });
     });
 
-    await waitFor(() => expect(notesCalls).toBe(3));
+    expect(notesCalls).toBe(2);
     expect(screen.getByText('진행 메모 본문')).toBeInTheDocument();
 
     await act(async () => {
       pendingOldNotes.resolve(json(NOTES_PAGE));
       await Promise.resolve();
     });
+    await waitFor(() => expect(notesCalls).toBe(3));
 
     await act(async () => {
       pendingFreshNotes.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
@@ -280,12 +281,13 @@ describe('loaded values follow the current permission', () => {
       });
     });
 
-    await waitFor(() => expect(taskCalls).toBe(3));
+    expect(taskCalls).toBe(2);
 
     await act(async () => {
       pendingOldTask.resolve(json(taskWithMilestone));
       await Promise.resolve();
     });
+    await waitFor(() => expect(taskCalls).toBe(3));
 
     await act(async () => {
       pendingFreshTask.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));

@@ -68,15 +68,16 @@ export function PublicUpdateReviewModal({
     setDismissalReason('');
   };
 
+  const items = candidates.data?.items;
+  const chosenIsListed = open && items?.some((item) => item.id === candidateId) === true;
+  // The draft belongs to this opening and the chosen candidate. A re-read that still lists the candidate keeps it.
   useEffect(() => {
-    setCandidateId('');
+    if (chosenIsListed) return;
+    setCandidateId(open ? (items?.[0]?.id ?? '') : '');
     setStatus('');
     setMessage('');
     setDismissalReason('');
-    if (open) {
-      setCandidateId(candidates.data?.items[0]?.id ?? '');
-    }
-  }, [open, candidates.data?.items]);
+  }, [open, items, chosenIsListed]);
 
   const close = () => {
     if (!resolve.isPending) {

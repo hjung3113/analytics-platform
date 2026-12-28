@@ -255,8 +255,8 @@ describe('loaded values follow the current permission', () => {
 
       await waitFor(() => {
         expect(screen.queryByRole('tab', { name: '내부' })).not.toBeInTheDocument();
-        expect(detailCalls).toBe(3);
-        expect(convCalls).toBe(3);
+        expect(detailCalls).toBe(2);
+        expect(convCalls).toBe(2);
       });
       expect(client.getQueryData(vocConversationQueryKey(VOC_ID, 'internal_comment'))).toBeUndefined();
 
@@ -280,10 +280,10 @@ describe('loaded values follow the current permission', () => {
         await Promise.resolve();
       });
 
-      expect(screen.queryByText('늦게 온 상세 신고자 답글')).not.toBeInTheDocument();
-      expect(screen.queryByText('늦게 온 페이지 신고자 답글')).not.toBeInTheDocument();
-      expect(screen.getByText('상세 신고자 답글')).toBeInTheDocument();
-      expect(screen.getByText('페이지 신고자 답글')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(detailCalls).toBe(3);
+        expect(convCalls).toBe(3);
+      });
 
       const reducedPublic = { ...publicEntry, skip_reason: null };
       const reducedDetail = {
@@ -302,6 +302,8 @@ describe('loaded values follow the current permission', () => {
       await waitFor(() => {
         expect(screen.queryByText('상세 신고자 답글')).not.toBeInTheDocument();
         expect(screen.queryByText('페이지 신고자 답글')).not.toBeInTheDocument();
+        expect(screen.queryByText('늦게 온 상세 신고자 답글')).not.toBeInTheDocument();
+        expect(screen.queryByText('늦게 온 페이지 신고자 답글')).not.toBeInTheDocument();
       });
       expect(screen.getByText('공개 안내 문구')).toBeInTheDocument();
       const cachedDetail = client.getQueryData<VocDetailEnvelope>(vocDetailQueryKey(VOC_ID));
