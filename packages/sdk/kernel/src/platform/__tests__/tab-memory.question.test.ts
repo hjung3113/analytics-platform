@@ -9,15 +9,16 @@ const entry = (tab: string, menu = 'first'): TabEntry => ({ kind: 'menu', tab, m
 
 /** Hidden tabs `a`, whose work the view `v` holds, and `b`, whose work no view holds. `c` is shown. */
 function hidden() {
-  const guard = createNavigationGuard(), tabs = createTabMemory(guard), generation = { session: 's', renewal: 's:0' }, memory = tabs.of(generation);
+  const guard = createNavigationGuard(), tabs = createTabMemory(guard), generation = { user: 'u1', session: 's', renewal: 's:0' }, memory = tabs.of(generation);
   tabs.enter(generation);
   tabs.serve(STORE);
   onTestFinished(tabs.attach());
   for (const [tab, unsaved] of [['a', false], ['b', true]] as const) {
     const at: WorkPlace = { tab, place: 'main', screen: place('first').screen, scopeId: 'MEM' }, mount = {};
     memory.arrive(entry(tab));
-    memory.work.put(at, mount, 'work', unsaved, true);
-    if (!unsaved) memory.work.attach(at, () => {}, () => ({ viewId: 'v', losesAlone: true }));
+    const alone = { made: 'costly' as const, heldBy: null, graph: null, lifetime: {} };
+    const facts = unsaved ? alone : { ...alone, made: null, heldBy: 'v', alone: { value: 'work', unsaved: true, facts: alone } };
+    memory.work.put(at, mount, 'work', unsaved, true, undefined, facts);
     memory.arrive(entry('c'));
     memory.work.leave(at, mount);
   }
@@ -29,7 +30,7 @@ function hidden() {
 
 it('an open question goes once the deleted view it asked about is back, though other work still asks (#4854)', () => {
   const { guard, memory, ask, reloadAsks } = hidden();
-  memory.work.viewDeleted(STORE, 'v', 3);
+  memory.work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
   expect(ask('a')).not.toBeNull();
   memory.work.viewRead(STORE, 'unrelated', 9);
   expect(guard.pending()).toBe(true);
@@ -41,7 +42,7 @@ it('an open question goes once the deleted view it asked about is back, though o
 
 it('an open question about other work stays when a deleted view is back, and when a tab closes (#4854)', () => {
   const { guard, memory, ask, reloadAsks } = hidden();
-  memory.work.viewDeleted(STORE, 'v', 3);
+  memory.work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
   const question = ask('b');
   expect(question).not.toBeNull();
   memory.work.viewRead(STORE, 'v', 4);
@@ -56,7 +57,7 @@ it('an open question about other work stays when a deleted view is back, and whe
 
 it('another store forgets the deletes at once, and the open question follows only when the host reconciles (#4854)', () => {
   const { guard, tabs, memory, ask } = hidden();
-  memory.work.viewDeleted(STORE, 'v', 3);
+  memory.work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
   expect(ask('a')).not.toBeNull();
   // The host serves a store from an insertion effect, where the question's subscribers may not draw.
   tabs.serve({});

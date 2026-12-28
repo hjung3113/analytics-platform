@@ -5,7 +5,7 @@ import { createTabMemory, screenName, type EntryPlace, type Place, type PlaceDes
 
 // The transitions of what a live tab remembers (#4523). Each row starts from two tabs that both keep work and a «최근 본 화면» row.
 const FIRST = screenName('first', {}), SECOND = screenName('second', {}), OTHER = screenName('second', { id: '1' });
-const NOW: TabGeneration = { session: 's1', renewal: 's1:0' };
+const NOW: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:0' };
 const DEST_A: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }, page: [['step', '1']] };
 const DEST_COND: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-02T00:00:00', to: '2026-09-03T00:00:00' }, page: [['step', '1']] };
 const DEST_PAGE: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }, page: [['step', '2']] };
@@ -31,8 +31,9 @@ function left(unsaved = true, loses: { main?: WorkLoses; side?: WorkLoses } = {}
   const detach = store.attach();
   const memory = store.of(NOW), main = {}, side = {};
   memory.arrive(LEFT_WITH);
-  memory.work.put(MAIN, main, 'main work', unsaved, true, loses.main);
-  memory.work.put(SIDE, side, 'side work', unsaved, true, loses.side);
+  const facts = { made: unsaved ? 'costly' as const : null, heldBy: null, graph: null, lifetime: {} };
+  memory.work.put(MAIN, main, 'main work', unsaved, true, loses.main, facts);
+  memory.work.put(SIDE, side, 'side work', unsaved, true, loses.side, facts);
   for (const place of ['main', 'side:side'] as const) {
     const rows = memory.recents.of(place, 'a');
     rows.own(OWNER);
@@ -151,22 +152,54 @@ it('a host that is taken down asks about nothing, also when a screen leaves afte
   expect(asks()).toBe(false);
 });
 
-it.each<[string, TabGeneration, seen: boolean[]]>([
-  ['the same session renewed', { session: 's1', renewal: 's1:1' }, ALL],
-  ['another adapter, person or session snapshot', { session: 's2', renewal: 's2:0' }, NONE],
-])('%s: a read of the new generation finds nothing before it is committed', (_name, next, seen) => {
+it.each<[string, TabGeneration, work: boolean[], seen: boolean[]]>([
+  ['the same session renewed (permission revision)', { user: 'u1', session: 's1', renewal: 's1:1' }, ALL, ALL],
+  ['the same person on a new session snapshot', { user: 'u1', session: 's2', renewal: 's2:0' }, ALL, NONE],
+  ['another adapter or person', { user: 'u2', session: 's2', renewal: 's2:0' }, NONE, NONE],
+])('%s: reads and writes follow the three lifetimes', (_name, next, work, seen) => {
   const { store, memory, kept, main, asks } = left();
   const drafts = memory.drafts.of('a');
   const later = store.of(next);
-  expect(kept(later)).toEqual({ work: NONE, seen });
+  expect(kept(later)).toEqual({ work, seen });
   expect(later.drafts.of('a') === drafts).toBe(seen === ALL);
   store.enter(next);
   store.attach();
-  expect(asks()).toBe(false);
-  // What belonged to the one before writes nothing any more.
-  memory.work.put(MAIN, main, 'late', true, false);
-  memory.work.put(MAIN, {}, 'late', true, true);
-  expect([kept().work, kept(later).work, asks()]).toEqual([NONE, NONE, false]);
+  expect(asks()).toBe(work === ALL);
+  // A drawn write from the old generation is always refused; a late non-drawn write of the same user/adapter still reaches the work it left.
+  expect(memory.work.put(MAIN, {}, 'late-drawn', true, true)).toBe(false);
+  expect(memory.work.put(MAIN, main, 'late', true, false)).toBe(work === ALL);
+  expect([kept().work, kept(later).work, asks()]).toEqual([work, work, work === ALL]);
+});
+
+it('enter on a renewal marks drawn work as not drawn so the next mount takes it and old leave does not drop it', () => {
+  const { store, memory, asks } = left();
+  const m1 = {};
+  memory.arrive(LEFT_WITH);
+  memory.work.put(MAIN, m1, 'mine', true, true);
+  const renewed: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:1' };
+  const next = store.of(renewed);
+  // Before enter: same user already reads the kept work on first render.
+  expect(next.work.read(MAIN)).toBe('mine');
+  store.enter(renewed);
+  // Old mount's cleanup leave runs after enter: must not drop kept work.
+  memory.work.leave(MAIN, m1);
+  expect(next.work.read(MAIN)).toBe('mine');
+  // Because it is marked not drawn, it asks via the guard until the new mount draws it.
+  expect(asks()).toBe(true);
+});
+
+it('a late send of an earlier person or adapter never reaches the next person\'s work at the same place', () => {
+  const { store, memory } = left();
+  const nextGen: TabGeneration = { user: 'u2', session: 's2', renewal: 's2:0' };
+  const pending = memory.work.capture(MAIN);
+  store.enter(nextGen);
+  const next = store.of(nextGen);
+  let received = 0;
+  next.arrive(LEFT_WITH);
+  next.work.put(MAIN, {}, 'u2 work', true, true);
+  next.work.attach(MAIN, () => { received += 1; return true; });
+  expect(pending?.send('late-from-u1')).toBe(false);
+  expect(received).toBe(0);
 });
 
 describe('the work of one mount', () => {
@@ -198,70 +231,239 @@ describe('the work of one mount', () => {
 
 describe('kept work whose view was deleted (#4854)', () => {
   const STORE = {}, NEXT = {};
+  const factsOf = (heldBy: string | null, losesAlone = true) => {
+    const alone = { made: losesAlone ? 'costly' as const : null, heldBy: null, graph: null, lifetime: {} };
+    return { ...alone, made: null, heldBy, alone: { value: 'main work', unsaved: losesAlone, facts: alone } };
+  };
   function held(by: string | null = 'v', losesAlone = true) {
     const tabs = left(false);
     tabs.store.serve(STORE);
-    tabs.memory.work.attach(MAIN, () => {}, () => ({ viewId: by, losesAlone }));
+    tabs.memory.work.put(MAIN, tabs.main, 'main work', false, true, undefined, factsOf(by, losesAlone));
+    tabs.memory.work.leave(MAIN, tabs.main);
     return { ...tabs, work: tabs.memory.work };
   }
   it('asks until an answer newer than the delete has the view, and again once that one is deleted', () => {
     const { work, asks } = held();
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(true);
     work.viewRead(STORE, 'v', 3);
     expect(asks()).toBe(true);
     work.viewRead(STORE, 'v', 4);
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 5);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 5 } });
     expect(asks()).toBe(true);
   });
   it('an older delete that is answered late changes nothing', () => {
     const { work, asks } = held();
     work.viewRead(STORE, 'v', 3);
-    work.viewDeleted(STORE, 'v', 2);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 2 } });
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 4);
-    work.viewDeleted(STORE, 'v', 2);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 4 } });
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 2 } });
     work.viewRead(STORE, 'v', 3);
     expect(asks()).toBe(true);
   });
   it('asks no more once a late save moved the work to another view', () => {
-    const { store, memory, asks } = left(false);
-    let by = 'v';
-    store.serve(STORE);
-    memory.work.attach(MAIN, () => { by = 'w'; return true; }, () => ({ viewId: by, losesAlone: true }));
-    memory.work.viewDeleted(STORE, 'v', 3);
+    const { memory, asks, main } = held();
+    memory.work.attach(MAIN, () => memory.work.put(MAIN, main, 'main work', false, false, undefined, factsOf('w')));
+    memory.work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(true);
     memory.work.capture(MAIN)?.send('saved');
     expect(asks()).toBe(false);
   });
   it.each<[string, string | null, boolean]>([['another view holds it', 'w', true], ['no view holds it', null, true], ['nothing costly goes with the view', 'v', false]])('asks nothing where %s', (_name, by, losesAlone) => {
     const { work, asks } = held(by, losesAlone);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(false);
   });
   it('a delete in a store the host no longer reads from says nothing, and a new store starts without deletes', () => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     store.serve(NEXT);
     store.reconcile();
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(false);
   });
   it('a renewed session starts without deletes', () => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     const renewed = { ...NOW, renewal: 's1:1' };
     store.enter(renewed);
     const next = store.of(renewed), mount = {};
     next.arrive(LEFT_WITH);
-    next.work.put(MAIN, mount, 'again', false, true);
-    next.work.attach(MAIN, () => {}, () => ({ viewId: 'v', losesAlone: true }));
+    next.work.put(MAIN, mount, 'again', false, true, undefined, factsOf('v'));
     next.arrive(IN_B);
     next.work.leave(MAIN, mount);
     expect(asks()).toBe(false);
+  });
+  it('hidden work whose view this window deleted keeps the leave warning and its value across a renewal, while untouched work does not (#4746)', () => {
+    const { work, asks, store } = held();
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
+    expect(asks()).toBe(true);
+    const renewed: TabGeneration = { ...NOW, renewal: 's1:1' };
+    const next = store.of(renewed);
+    // Even before enter commits, the renewed generation reads the lost-holder work and drops untouched SIDE.
+    expect(next.work.read(MAIN)).toBe('main work');
+    const sideBeforeCommit = next.work.read(SIDE);
+    store.enter(renewed);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    expect(sideBeforeCommit).toBeUndefined();
+    expect(next.work.read(MAIN)).toBe('main work');
+    expect(next.work.read(SIDE)).toBeUndefined();
+    expect(next.work.isDeleted('v')).toBe(false);
+    // Earlier generation messages cannot undo the warning.
+    work.viewRead(STORE, 'v', 4);
+    expect(asks()).toBe(true);
+    // Another renewal still keeps it. Another owner clears it.
+    const renewed2: TabGeneration = { ...NOW, renewal: 's1:2' };
+    store.enter(renewed2);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    expect(store.of(renewed2).work.read(MAIN)).toBe('main work');
+    const otherPerson: TabGeneration = { user: 'u2', session: 's2', renewal: 's2:0' };
+    store.enter(otherPerson);
+    store.reconcile();
+    expect(asks()).toBe(false);
+    expect(store.of(otherPerson).work.read(MAIN)).toBeUndefined();
+  });
+  it.each(['restore', 'store replacement'])('settled work stays Mine after: %s', end => {
+    const { work, asks, store } = held();
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    const next = store.of(renewed);
+    next.work.viewRead(STORE, 'v', 3);
+    expect(asks()).toBe(true);
+    if (end === 'restore') next.work.viewRead(STORE, 'v', 4);
+    else {
+      store.serve(NEXT);
+      store.reconcile();
+    }
+    expect(asks()).toBe(true);
+    expect(next.work.read(MAIN)).toBe('main work');
+    store.enter({ ...renewed, renewal: 's1:2' });
+    expect(store.of({ ...renewed, renewal: 's1:2' }).work.read(MAIN)).toBe('main work');
+  });
+
+  it('clears an unanswered delete only on a read started after the delete ended', () => {
+    const { work, asks, store } = held();
+    work.viewRead(STORE, 'v', 1);
+    const end = work.startDelete(STORE, 'v');
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    store.reconcile();
+    const next = store.of(renewed).work;
+    const early = next.readStarted(STORE);
+    expect(end({ ok: false, reason: 'unavailable' })).toBe(true);
+    next.viewRead(STORE, 'v', 1, early);
+    expect(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 1, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  function overlapping() {
+    const { work, store, asks } = held();
+    work.viewRead(STORE, 'v', 1);
+    const first = work.startDelete(STORE, 'v');
+    const generation = { ...NOW, renewal: 's1:1' };
+    store.enter(generation);
+    store.reconcile();
+    const next = store.of(generation).work;
+    const second = next.startDelete(STORE, 'v');
+    return { first, second, next, asks };
+  }
+  const refused = { ok: false, reason: 'forbidden' } as const;
+  const lost = { ok: false, reason: 'unavailable' } as const;
+  const succeeded = { ok: true, value: { version: 3 } } as const;
+
+  it.each(['success', 'refusal'] as const)('the second delete can answer %s before the first one', outcome => {
+    const { first, second, next, asks } = overlapping();
+    second(outcome === 'success' ? succeeded : refused);
+    expect(asks()).toBe(true);
+    expect(next.isDeleted('v')).toBe(outcome === 'success');
+    first(outcome === 'success' ? refused : succeeded);
+    expect(next.isDeleted('v')).toBe(true);
+    expect(asks()).toBe(true);
+  });
+
+  it('a read started between a lost first reply and a refused second reply cannot clear the warning', () => {
+    const { first, second, next, asks } = overlapping();
+    first(lost);
+    const early = next.readStarted(STORE);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    second(refused);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 2, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  it('a newer rename counts only if the readable list started after the unanswered delete ended', () => {
+    const { work, store, asks } = held();
+    work.viewRead(STORE, 'v', 1);
+    const end = work.startDelete(STORE, 'v');
+    const generation = { ...NOW, renewal: 's1:1' };
+    store.enter(generation);
+    store.reconcile();
+    const next = store.of(generation).work;
+    const early = next.readStarted(STORE);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    end(lost);
+    next.viewRead(STORE, 'v', 3, early);
+    expect.soft(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 3, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  it.each([
+    ['older than the restored view', { ok: true, value: { version: 3 } }, false],
+    ['without a version', { ok: true, value: null }, false],
+    ['newer than the restored view', { ok: true, value: { version: 5 } }, true],
+  ] as const)('after the undo of one delete, the other request’s success %s', (_, answer, deleted) => {
+    const { first, second, next, asks } = overlapping();
+    first(succeeded);
+    expect.soft(next.isDeleted('v')).toBe(true);
+    next.viewRead(STORE, 'v', 4);
+    expect.soft(asks()).toBe(false);
+    const third = next.startDelete(STORE, 'v');
+    second(answer);
+    expect(next.isDeleted('v')).toBe(deleted);
+    third(refused);
+    expect(next.isDeleted('v')).toBe(deleted);
+    expect(asks()).toBe(deleted);
+  });
+
+  it('late deletes cannot affect another person’s or another store’s arrangements', () => {
+    const { work, asks, store } = held();
+    const end = work.startDelete(STORE, 'v');
+    store.serve(NEXT);
+    expect(end({ ok: true, value: { version: 2 } })).toBeNull();
+    const endNext = work.startDelete(NEXT, 'v');
+    const firstUserAgain = { ...NOW, session: 's3', renewal: 's3:0' };
+    store.enter({ user: 'u2', session: 's2', renewal: 's2:0' });
+    store.enter(firstUserAgain);
+    expect(endNext({ ok: true, value: { version: 2 } })).toBeNull();
+    const next = store.of(firstUserAgain).work;
+    expect(next.isDeleted('v')).toBe(false);
+    expect(next.read(MAIN)).toBeUndefined();
+    expect(asks()).toBe(false);
+  });
+
+  it('an undone delete before a renewal leaves the work held by the view', () => {
+    const { work, asks, store } = held();
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
+    work.viewRead(STORE, 'v', 4);
+    expect(asks()).toBe(false);
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    expect(store.of(renewed).work.read(MAIN)).toBeUndefined();
   });
 });
 
@@ -297,7 +499,7 @@ describe('whether the shown tab has unsaved work in a place', () => {
   it('is false for a generation that is over', () => {
     const one = left();
     one.memory.arrive(LEFT_WITH);
-    one.store.enter({ session: 's1', renewal: 's1:1' });
+    one.store.enter({ user: 'u1', session: 's1', renewal: 's1:1' });
     expect(both(one)).toEqual([false, false]);
   });
 });
@@ -502,13 +704,13 @@ describe('tab display state (#4754)', () => {
     memory.display.enter(MAIN, mount);
     memory.display.put(MAIN, mount, 'ws-1', 'kept');
 
-    const renewed: TabGeneration = { session: 's1', renewal: 's1:1' };
+    const renewed: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:1' };
     const renewedMem = store.of(renewed);
     expect(renewedMem.display.read(MAIN, 'ws-1')).toBe('kept');
     store.enter(renewed);
     expect(renewedMem.display.read(MAIN, 'ws-1')).toBe('kept');
 
-    const otherSession: TabGeneration = { session: 's2', renewal: 's2:0' };
+    const otherSession: TabGeneration = { user: 'u1', session: 's2', renewal: 's2:0' };
     const otherMem = store.of(otherSession);
     expect(otherMem.display.read(MAIN, 'ws-1')).toBeUndefined();
     store.enter(otherSession);
@@ -554,4 +756,75 @@ it('a one-tab jump over the board ends work in an unnamed side', () => {
   memory.arrive(earlier);
   expect(memory.work.read(SIDE)).toBeUndefined();
   expect(memory.recents.of(SIDE.place, SIDE.tab).read(OWNER)).toEqual([]);
+});
+
+const RENEWED = { ...NOW, renewal: 's1:1' };
+const MAIN_ENTRY = { ...LEFT_WITH, sides: sideMap() };
+
+it('an overwrite sent before renewal marks the kept work stored after the next drawing takes it', () => {
+  const { memory, store, asks } = left();
+  const before = {};
+  memory.arrive(LEFT_WITH);
+  memory.work.put(MAIN, before, 'unsaved', true, true);
+  const pending = memory.work.capture(MAIN);
+
+  store.enter(RENEWED);
+  const next = store.of(RENEWED);
+  next.arrive(MAIN_ENTRY);
+  const after = {};
+  expect(next.work.read(MAIN)).toBe('unsaved');
+  expect(next.work.put(MAIN, after, 'unsaved', true, true)).toBe(true);
+  next.work.attach(MAIN, answer => next.work.put(MAIN, after, answer, false, true));
+
+  memory.work.leave(MAIN, before);
+  expect(memory.work.put(MAIN, before, 'stale', true, false)).toBe(false);
+  expect(asks()).toBe(false);
+  expect(pending?.send('stored')).toBe(true);
+  expect(next.work.read(MAIN)).toBe('stored');
+  expect(next.unsaved.read('main', 'made')).toBe(false);
+});
+
+it('work of a closed tab stays quiet at a reload after the session of the same person changes', () => {
+  const { memory, store, asks } = left();
+  memory.hold({ open: new Set(['b']), closed: new Set(['a']) });
+  expect(asks()).toBe(false);
+  const renewed = { ...NOW, session: 's2', renewal: 's2:0' };
+  store.enter(renewed);
+  store.reconcile();
+  expect(store.of(renewed).work.read(MAIN)).toBe('main work');
+  expect(asks()).toBe(false);
+});
+
+it('an omitted place ends after renewal and its pending overwrite cannot reach replacement work', () => {
+  const { memory, store } = left();
+  memory.work.attach(SIDE, () => { throw new Error('the retired receiver ran'); });
+  const pending = memory.work.capture(SIDE);
+  store.enter(RENEWED);
+  const next = store.of(RENEWED);
+  expect(next.work.read(SIDE)).toBe('side work');
+
+  next.arrive(MAIN_ENTRY);
+  expect(next.work.read(SIDE)).toBeUndefined();
+  expect(pending?.live()).toBe(false);
+  expect(pending?.send('stored')).toBe(false);
+
+  next.arrive(LEFT_WITH);
+  const mount = {};
+  next.work.put(SIDE, mount, 'new work', true, true);
+  next.work.attach(SIDE, answer => next.work.put(SIDE, mount, answer, false, true));
+  expect(pending?.live()).toBe(false);
+  expect(pending?.send('stored')).toBe(false);
+  expect(next.work.read(SIDE)).toBe('new work');
+});
+
+it('a named place keeps its work through renewal and re-arrival', () => {
+  const { memory, store } = left();
+  const pending = memory.work.capture(MAIN);
+  store.enter(RENEWED);
+  const next = store.of(RENEWED);
+  expect(next.work.read(MAIN)).toBe('main work');
+  next.arrive(MAIN_ENTRY);
+  expect(next.work.read(MAIN)).toBe('main work');
+  expect(next.unsaved.read('main', 'made')).toBe(true);
+  expect(pending?.live()).toBe(true);
 });

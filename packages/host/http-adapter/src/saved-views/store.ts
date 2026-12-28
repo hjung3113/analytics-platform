@@ -56,8 +56,8 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
 
   /**
    * #3290: an outcome (reply or failure, a 422 included) that crossed a session change — confirmed loss, session
-   * revision or CSRF rotation — belongs to the old session and becomes `session_expired`. Synchronous, so the caller
-   * checks right after its last await and the public promise settles with no gap a bootstrap could slip into.
+   * revision or CSRF rotation — belongs to the old session and becomes `session_expired`. Successful saves have
+   * a separate receipt path. Check at the last await so the public promise settles against the current session.
    */
   function sameSession(generation: number, outcome: Settled): unknown {
     if (context.store.generation() !== generation) {
@@ -78,7 +78,8 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
 
   /** Mutations never reject. 422 (the server refused the body) is `invalid`, except an initial keyed `save` non-schema 422 which is `unavailable`; every other failure leaves the effect unknown: `unavailable`. */
   async function write<T>(op: SavedViewOp, fields: Record<string, unknown>, key: SavedViewKey | null = null, presentation?: { personPresentation: true }): Promise<Result<T>> {
-    if (key && key.userId !== actor()) return { ok: false, reason: 'forbidden' };
+    const sender = actor();
+    if (key && key.userId !== sender) return { ok: false, reason: 'forbidden' };
     const generation = context.store.generation();
     if (generation === null) return unavailable;
     const keyedSave = op === 'save' && fields['idempotencyKey'] !== undefined;
@@ -93,6 +94,11 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
         && outcome.error.code === 'command_schema_rejected' && context.store.generation() === generation) {
         resent = true;
         outcome = await settle(post(op, fallback, undefined, presentation));
+      }
+      if ((op === 'save' || op === 'update') && outcome.ok) {
+        // The command-specific guard in post has already validated this result.
+        const result = outcome.sent.value as Result<T>;
+        if (result.ok) return context.store.confirmsActor(sender) ? result : unavailable;
       }
       return sameSession(generation, outcome) as Result<T>;
     } catch (error) {

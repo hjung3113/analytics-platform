@@ -221,7 +221,9 @@ it.each(cases)('reset and the preset in use keep the default arrangement as it i
     const settled = applyCommand(initial, command, ctx);
     expect(settled.layout, command.type).toEqual(initial.layout);
     expect(applyCommand(settled, command, ctx), command.type).toBe(settled);
-    expect(settled, `${command.type} of the opened state`).toBe(initial);
+    // With steps, a reset also says so for the other steps (#4748).
+    if (command.type === 'reset' && ctx.spec.awayIds) expect(settled).toStrictEqual({ ...initial, declared: initial.preset });
+    else expect(settled, `${command.type} of the opened state`).toBe(initial);
   }
 });
 

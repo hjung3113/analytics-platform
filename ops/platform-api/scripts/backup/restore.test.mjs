@@ -960,6 +960,26 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     ],
     ['the data path of postgres on no volume', { STUB_TARGET_PGDATA: '/srv/pgdata' }],
     [
+      'the data path of postgres, with a real quote at its end, on no volume (#4914)',
+      { STUB_TARGET_PGDATA: "/var/lib/postgresql/data'" },
+    ],
+    [
+      'the data path of minio, relative to its working directory, on no known volume (#4914)',
+      { STUB_TARGET_MINIO_PATH: './objects', STUB_TARGET_MINIO_AT: '/data' },
+    ],
+    [
+      'the second data path of minio, relative without a dot, on no known volume (#4914)',
+      { STUB_TARGET_MINIO_LINES: '      - objects' },
+    ],
+    [
+      'the data path of minio, with // at its end, on an unclear place (#4914)',
+      { STUB_TARGET_MINIO_PATH: '/data//', STUB_TARGET_MINIO_AT: '/data' },
+    ],
+    [
+      'a tmpfs, with // at its end, on an unclear place (#4914)',
+      { STUB_TARGET_MINIO_LINES: '    tmpfs:\n      - /tmp//:size=1g' },
+    ],
+    [
       'the volumes of another service into postgres',
       { STUB_TARGET_LINES: '    volumes_from:\n      - other' },
     ],
@@ -979,6 +999,19 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
         );
       }
     });
+
+  test('a data path in quotes, with one / at its end or after an option with a value is accepted (#4914)', () => {
+    for (const env of [
+      { STUB_TARGET_PGDATA: "'/var/lib/postgresql/data/pg: data/'" },
+      { STUB_TARGET_PGDATA: '"/var/lib/postgresql/data/"' },
+      { STUB_TARGET_MINIO_PATH: "'/data/'" },
+      { STUB_TARGET_MINIO_LINES: "      - --console-address\n      - ':9001'" },
+      { STUB_TARGET_MINIO_LINES: '      - --address=:9000\n      - /data/two' },
+    ]) {
+      const r = restoreRun(env);
+      assert.equal(r.code, 0, JSON.stringify(env) + r.err);
+    }
+  });
 
   for (const [name, env, code] of [
     ['fails', { STUB_STOP_RC: '1' }, 1],
