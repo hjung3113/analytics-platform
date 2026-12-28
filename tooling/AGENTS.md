@@ -1,7 +1,5 @@
 # tooling/ — shared development tool configuration
 
-Configuration packages shared by workspace packages. No runtime code. Architecture gates: [architecture/](architecture/AGENTS.md).
-
 ## Invariants
 
 - **MSP-03** · `tooling/eslint/src/index.js` · A rule that guards a kind of code is declared once as a named block (`IME_ENTER_GUARD`, `BUILD_OUTPUT`) and listed in every preset that covers that code, SDK and consumer presets alike · a rule enabled preset by preset leaves one surface unguarded · check: `tooling/eslint/src/boundaries.test.ts`
@@ -21,10 +19,6 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 - Do not mix feature source presets with other presets. Mapping from the old Biome rules: [package boundary §6](../docs/integration/platform-packages.md#6-경계-강제와-도구).
   - The theme is read from the root `components.json` `tailwind.css` (the app `style.css`; packages have no Tailwind entry CSS, so without it platform utilities such as `t-mono` are unknown). Components are recognised by `@ap/ui` / `@ap/components` imports.
   - The platform contracts that features lack are the four accessibility floors (ADR-0023 amendment).
-
-## gen-menu/ (`@ap/gen-menu`, `pnpm gen:menu`)
-
-Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 ## sdk/ tools
 
