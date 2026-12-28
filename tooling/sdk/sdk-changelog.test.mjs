@@ -62,8 +62,14 @@ test('release folds several files of one issue in stable order and deletes all o
   writeFileSync(join(root, 'changes/4934-panel.md'), row(4934, 'panel') + '\n');
   writeFileSync(join(root, 'changes/4934.md'), row(4934, 'base') + '\n');
   const output = releaseChangelog(root, '1.2.3');
-  assert.ok(output.indexOf('panel') < output.indexOf('strip'));
-  assert.ok(output.indexOf('strip') < output.indexOf('base'));
+  const tag = '[`sdk-v1.2.3`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v1.2.3)';
+  const released = output.split('\n').filter(line => line.startsWith(`| ${tag}`));
+  assert.deepEqual(released, [
+    `| ${tag} (#20) | kernel | change | 없음 |`,
+    `| ${tag} (#4934) | kernel | panel | 없음 |`,
+    `| ${tag} (#4934) | kernel | strip | 없음 |`,
+    `| ${tag} (#4934) | kernel | base | 없음 |`,
+  ]);
   assert.deepEqual(readdirSync(join(root, 'changes')), ['README.md']);
 }));
 

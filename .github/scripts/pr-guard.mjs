@@ -227,50 +227,58 @@ export function closingIssues(title, body) {
 }
 
 /** Scope from GitHub issue milestones: each closed issue needs an OPEN `v<major>.<minor>.<patch>` milestone with no existing tag. */
-export function scopeVerdict({ closes, issues = {}, tags = [], prCreatedAt } = {}) {
-  if (closes.length === 0) return { ok: true, closes: [], entries: [] };
+export function scopeVerdict({ closes, issues = new Map(), tags = [], prCreatedAt } = {}) {
+  if (closes.length === 0) return { ok: true, empty: true, details: [] };
   const tagged = new Set(tags);
-  const entries = [];
+  let ok = true;
+  const details = [];
   for (const n of closes) {
-    const entry = issues instanceof Map ? issues.get(n) : issues?.[n];
+    const entry = issues.get(n);
     if (!entry || entry.notFound) {
-      entries.push({ number: n, ok: false, reason: 'not-found', detail: `#${n} is not an issue (404 not found)` });
+      ok = false;
+      details.push(`#${n} is not an issue (404 not found)`);
       continue;
     }
     if (entry.isPullRequest) {
-      entries.push({ number: n, ok: false, reason: 'pull-request', detail: `#${n} is a pull request, not an issue` });
+      ok = false;
+      details.push(`#${n} is a pull request, not an issue`);
       continue;
     }
     const ms = entry.milestone;
     if (!ms) {
-      entries.push({ number: n, ok: false, reason: 'no-milestone', detail: `#${n} has no milestone (the lead sets the release milestone)` });
+      ok = false;
+      details.push(`#${n} has no milestone (the lead sets the release milestone)`);
       continue;
     }
     if (!RELEASE_MILESTONE.test(ms.title)) {
-      entries.push({ number: n, ok: false, reason: 'non-release-milestone', detail: `#${n} milestone \`${ms.title}\` is not a release milestone \`v<major>.<minor>.<patch>\` (the lead sets the release milestone)` });
+      ok = false;
+      details.push(`#${n} milestone \`${ms.title}\` is not a release milestone \`v<major>.<minor>.<patch>\` (the lead sets the release milestone)`);
       continue;
     }
     if (ms.state !== 'open') {
-      entries.push({ number: n, ok: false, reason: 'closed-milestone', detail: `#${n} milestone \`${ms.title}\` is closed (the lead sets the release milestone)` });
+      ok = false;
+      details.push(`#${n} milestone \`${ms.title}\` is closed (the lead sets the release milestone)`);
       continue;
     }
     if (tagged.has(ms.title)) {
-      entries.push({ number: n, ok: false, reason: 'tagged-milestone', detail: `#${n} milestone \`${ms.title}\` is already tagged (the lead sets the release milestone)` });
+      ok = false;
+      details.push(`#${n} milestone \`${ms.title}\` is already tagged (the lead sets the release milestone)`);
       continue;
     }
     let latest = null;
     for (const e of entry.events ?? []) {
       if (e?.event === 'milestoned' && e.milestone?.title === ms.title && typeof e.created_at === 'string') {
-        if (!latest || Date.parse(e.created_at) >= Date.parse(latest.created_at)) latest = e;
+        const time = Date.parse(e.created_at);
+        if (Number.isFinite(time) && (!latest || time >= latest.time)) latest = { event: e, time };
       }
     }
-    const setBy = latest ? (latest.actor?.login || 'unknown') : null;
-    const setAt = latest ? latest.created_at : null;
-    const afterOpen = Boolean(setAt && prCreatedAt && Date.parse(setAt) > Date.parse(prCreatedAt));
+    const setBy = latest ? (latest.event.actor?.login || 'unknown') : null;
+    const setAt = latest ? latest.event.created_at : null;
+    const afterOpen = Boolean(latest && prCreatedAt && latest.time > Date.parse(prCreatedAt));
     const who = latest ? `set by ${setBy} at ${setAt}${afterOpen ? ', after the PR was opened' : ''}` : 'set by unknown';
-    entries.push({ number: n, ok: true, milestone: ms.title, setBy, setAt, afterOpen, detail: `#${n} (${ms.title}, ${who})` });
+    details.push(`#${n} (${ms.title}, ${who})`);
   }
-  return { ok: entries.every((e) => e.ok), closes, entries };
+  return { ok, empty: false, details };
 }
 
 function labelsNote(size) {
@@ -477,7 +485,7 @@ export function summarize({ size, workflowRuns, scope, budget, migration, labelE
   const warned = (v) => (v.warn ? `; warn: ${v.warn}` : '');
   const scopeRow = scope.notChecked
     ? `| scope | not checked | ${scope.reason ?? 'offline (--diff-only)'} |`
-    : `| scope | ${markOf(scope)} | ${scope.closes.length === 0 ? 'closes nothing' : cell(scope.entries.map((e) => e.detail).join('; '))}${warned(scope)} |`;
+    : `| scope | ${mark(scope.ok)} | ${scope.empty ? 'closes nothing' : cell(scope.details.join('; '))} |`;
   const rows = [
     `| size | ${markOf(size)} | ${size.lines} lines, ${size.files} files (cap ${MAX_LINES}/${MAX_FILES}; ${size.excluded} generated/snapshot/lockfile/release-mechanical excluded)${size.waived ? (labelsNote(size)) : ''}${warned(size)} |`,
     scopeRow,
@@ -592,48 +600,66 @@ async function selfTest() {
   const guardBase = { size: sizeVerdict([], []), scope: scopeVerdict({ closes: [] }), labelEvents: [] };
   const msIssue = (title, state = 'open', events = []) => ({ milestone: title === null ? null : { title, state }, events });
   const msEvent = (title, login, created_at) => ({ event: 'milestoned', milestone: { title }, actor: { login }, created_at });
-  assert.equal(scopeVerdict({ closes: [] }).ok, true, 'closes nothing passes');
+  const issueMap = (...pairs) => new Map(pairs);
+  assert.deepEqual(scopeVerdict({ closes: [] }), { ok: true, empty: true, details: [] }, 'closes nothing passes');
   assert.match(summarize({ ...guardBase, scope: scopeVerdict({ closes: [] }) }), /\| scope \| ok \| closes nothing \|/);
   {
     const ev = [msEvent('v0.69.0', 'oldlead', '2026-12-20T00:00:00Z'), msEvent('v0.70.0', 'lead1', '2026-12-27T00:00:00Z'), msEvent('v0.70.0', 'lead2', '2026-12-28T00:00:00Z')];
-    const inScope = scopeVerdict({ closes: [5004], issues: { 5004: msIssue('v0.70.0', 'open', ev) }, tags: ['v0.69.0'], prCreatedAt: '2026-12-29T00:00:00Z' });
-    assert.equal(inScope.ok, true, 'open untagged semver milestone is in scope');
+    const inScope = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'open', ev)]), tags: ['v0.69.0', 'v0.70.0-rc.1', 'sdk-v0.70.0'], prCreatedAt: '2026-12-29T00:00:00Z' });
+    assert.equal(inScope.ok, true, 'open untagged semver milestone is in scope; prerelease and sdk tags do not close it');
     const rowText = summarize({ ...guardBase, scope: inScope });
     assert.match(rowText, /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead2 at 2026-12-28T00:00:00Z\) \|/);
     assert.doesNotMatch(rowText, /after the PR was opened/);
   }
   {
-    const afterPr = scopeVerdict({ closes: [5004], issues: { 5004: msIssue('v0.70.0', 'open', [msEvent('v0.70.0', 'lead2', '2026-12-29T01:00:00Z')]) }, tags: [], prCreatedAt: '2026-12-29T00:00:00Z' });
+    const afterPr = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'open', [msEvent('v0.70.0', 'lead2', '2026-12-29T01:00:00Z')])]), tags: [], prCreatedAt: '2026-12-29T00:00:00Z' });
     assert.equal(afterPr.ok, true, 'milestone set after PR opened still passes');
     assert.match(summarize({ ...guardBase, scope: afterPr }), /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead2 at 2026-12-29T01:00:00Z, after the PR was opened\) \|/);
   }
   {
-    const noEvent = scopeVerdict({ closes: [5004], issues: { 5004: msIssue('v0.70.0', 'open', [msEvent('v0.69.0', 'oldlead', '2026-12-20T00:00:00Z')]) }, tags: [] });
-    assert.equal(noEvent.ok, true, 'missing milestoned event for current milestone stays ok');
+    const noEvent = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'open', [msEvent('v0.69.0', 'oldlead', '2026-12-20T00:00:00Z'), msEvent('v0.70.0', 'badtime', 'not-a-date')])]), tags: [] });
+    assert.equal(noEvent.ok, true, 'missing or unusable milestoned event for current milestone stays ok');
     assert.match(summarize({ ...guardBase, scope: noEvent }), /\| scope \| ok \| #5004 \(v0\.70\.0, set by unknown\) \|/);
   }
   {
-    const noMs = scopeVerdict({ closes: [5004], issues: { 5004: msIssue(null) }, tags: [] });
+    const twoOpen = scopeVerdict({
+      closes: [5004, 5005],
+      issues: issueMap([5004, msIssue('v0.70.0', 'open', [msEvent('v0.70.0', 'lead1', '2026-12-28T00:00:00Z')])], [5005, msIssue('v0.71.0', 'open', [msEvent('v0.71.0', 'lead2', '2026-12-28T01:00:00Z')])]),
+      tags: ['v0.70.0-rc.1', 'sdk-v0.70.0'],
+      prCreatedAt: '2026-12-29T00:00:00Z',
+    });
+    assert.equal(twoOpen.ok, true, 'two issues of two open releases pass');
+    assert.match(summarize({ ...guardBase, scope: twoOpen }), /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead1 at 2026-12-28T00:00:00Z\); #5005 \(v0\.71\.0, set by lead2 at 2026-12-28T01:00:00Z\) \|/);
+    const oneTagged = scopeVerdict({
+      closes: [5004, 5005],
+      issues: issueMap([5004, msIssue('v0.70.0', 'open')], [5005, msIssue('v0.71.0', 'open')]),
+      tags: ['v0.70.0'],
+    });
+    assert.equal(oneTagged.ok, false, 'two issues with one in a tagged release fails');
+    assert.match(summarize({ ...guardBase, scope: oneTagged }), /\| scope \| FAIL \| #5004 milestone `v0\.70\.0` is already tagged.*#5005 \(v0\.71\.0/);
+  }
+  {
+    const noMs = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue(null)]), tags: [] });
     assert.equal(noMs.ok, false, 'no milestone fails');
     assert.match(summarize({ ...guardBase, scope: noMs }), /\| scope \| FAIL \| #5004 has no milestone \(the lead sets the release milestone\) \|/);
-    const nonSemver = scopeVerdict({ closes: [5004], issues: { 5004: msIssue('M7 backlog') }, tags: [] });
+    const nonSemver = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('M7 backlog')]), tags: [] });
     assert.equal(nonSemver.ok, false, 'non-semver milestone title fails');
     assert.match(summarize({ ...guardBase, scope: nonSemver }), /\| scope \| FAIL \| #5004 milestone `M7 backlog` is not a release milestone `v<major>\.<minor>\.<patch>` \(the lead sets the release milestone\) \|/);
-    const closedMs = scopeVerdict({ closes: [5004], issues: { 5004: msIssue('v0.70.0', 'closed') }, tags: [] });
+    const closedMs = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'closed')]), tags: [] });
     assert.equal(closedMs.ok, false, 'closed milestone fails');
     assert.match(summarize({ ...guardBase, scope: closedMs }), /\| scope \| FAIL \| #5004 milestone `v0\.70\.0` is closed \(the lead sets the release milestone\) \|/);
-    const taggedMs = scopeVerdict({ closes: [5004], issues: { 5004: msIssue('v0.70.0', 'open') }, tags: ['v0.70.0'] });
+    const taggedMs = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'open')]), tags: ['v0.70.0'] });
     assert.equal(taggedMs.ok, false, 'tagged milestone fails');
     assert.match(summarize({ ...guardBase, scope: taggedMs }), /\| scope \| FAIL \| #5004 milestone `v0\.70\.0` is already tagged \(the lead sets the release milestone\) \|/);
-    const notFound = scopeVerdict({ closes: [9999], issues: { 9999: { notFound: true } }, tags: [] });
+    const notFound = scopeVerdict({ closes: [9999], issues: issueMap([9999, { notFound: true }]), tags: [] });
     assert.equal(notFound.ok, false, '404 issue fails');
     assert.match(summarize({ ...guardBase, scope: notFound }), /\| scope \| FAIL \| #9999 is not an issue/);
-    const isPr = scopeVerdict({ closes: [9998], issues: { 9998: { isPullRequest: true } }, tags: [] });
+    const isPr = scopeVerdict({ closes: [9998], issues: issueMap([9998, { isPullRequest: true }]), tags: [] });
     assert.equal(isPr.ok, false, 'PR number fails');
     assert.match(summarize({ ...guardBase, scope: isPr }), /\| scope \| FAIL \| #9998 is a pull request, not an issue/);
   }
   // summary renders every row
-  const text = summarize({ size: sizeVerdict([f('a.ts', 401, 0)], []), workflowRuns: 4, scope: scopeVerdict({ closes: [1], issues: { 1: msIssue(null) }, tags: [] }), labelEvents: [] });
+  const text = summarize({ size: sizeVerdict([f('a.ts', 401, 0)], []), workflowRuns: 4, scope: scopeVerdict({ closes: [1], issues: issueMap([1, msIssue(null)]), tags: [] }), labelEvents: [] });
   assert.match(text, /\| size \| FAIL \| 401 lines/);
   assert.match(summarize({ size: sizeVerdict([f('a.ts', 401, 0)], [], 'Size: lead — simple'), scope: scopeVerdict({ closes: [] }), labelEvents: [] }), /\| size \| ok \| 401 lines.*Size: lead — simple \|/);
   assert.match(text, /\| PR workflow runs \| telemetry \| 4 /);
@@ -965,15 +991,21 @@ function localSelfTest() {
         const statuses = ${JSON.stringify(statuses)};
         routes['/commits/${unknownReview}'] = null;
         globalThis.fetch = async (url) => {
-          const key = new URL(url).pathname.replace('/repos/fake/repo', '');
-          if (key in statuses) {
-            const spec = typeof statuses[key] === 'number'
-              ? { status: statuses[key], body: statuses[key] === 422 ? 'No commit found for SHA: ${unknownReview}' : 'error' }
-              : statuses[key];
+          const parsed = new URL(url);
+          const path = parsed.pathname.replace('/repos/fake/repo', '');
+          const page = parsed.searchParams.get('page');
+          const pagedKey = page ? path + '?page=' + page : null;
+          const statusKey = pagedKey && pagedKey in statuses ? pagedKey : path;
+          if (statusKey in statuses) {
+            const spec = typeof statuses[statusKey] === 'number'
+              ? { status: statuses[statusKey], body: statuses[statusKey] === 422 ? 'No commit found for SHA: ${unknownReview}' : 'error' }
+              : statuses[statusKey];
+            if (spec.throw) throw new Error(spec.throw);
             return new Response(spec.body, { status: spec.status });
           }
-          if (!(key in routes)) throw new Error('Unexpected API call: ' + key);
-          return routes[key] === null ? new Response(null, { status: 404 }) : Response.json(routes[key]);
+          const routeKey = pagedKey && pagedKey in routes ? pagedKey : path;
+          if (!(routeKey in routes)) throw new Error('Unexpected API call: ' + routeKey);
+          return routes[routeKey] === null ? new Response(null, { status: 404 }) : Response.json(routes[routeKey]);
         };`;
       return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, fileURLToPath(import.meta.url)],
         { cwd: runCwd, env: { ...env, REPO: 'fake/repo', GITHUB_TOKEN: 'fake', PR_NUMBER: '1', PR_HEAD_SHA: head, GITHUB_STEP_SUMMARY: '', ...extraEnv }, encoding: 'utf8' });
@@ -1013,7 +1045,9 @@ function localSelfTest() {
       assert.equal(res.status, 1, `${label}: must fail`);
       assert.match(res.stdout, new RegExp(`\\| scope \\| FAIL \\| .*${pattern.source}`), `${label}: ${res.stdout}`);
     }
-    const issue403 = scopeCi('Closes #5004', {}, { '/issues/5004': 403 });
+    const issue403 = scopeCi('Closes #5004', {
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    }, { '/issues/5004': 403 });
     assert.equal(issue403.status, 1, '403 on issue stops the guard');
     assert.match(issue403.stderr, /\/issues\/5004.*HTTP 403/);
     assert.doesNotMatch(issue403.stdout, /## PR guard/);
@@ -1027,6 +1061,76 @@ function localSelfTest() {
     assert.equal(badIssueBody.status, 1, 'malformed issue body stops the guard');
     assert.match(badIssueBody.stderr, /\/issues\/5004/);
     assert.doesNotMatch(badIssueBody.stdout, /## PR guard/);
+    const pagedEventsCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' }, repository_url: 'https://api.github.com/repos/Fake/Repo' },
+      '/issues/5004/events?page=1': Array.from({ length: 100 }, () => ({ event: 'labeled', created_at: '2025-12-01T00:00:00Z' })),
+      '/issues/5004/events?page=2': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'page2lead' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(pagedEventsCi.status, 0, pagedEventsCi.stderr || pagedEventsCi.stdout);
+    assert.match(pagedEventsCi.stdout, /\| scope \| ok \| #5004 \(v0\.70\.0, set by page2lead at 2025-12-28T00:00:00Z\) \|/);
+    const twoOpenCi = scopeCi('Closes #5004, #5005', {
+      '/git/matching-refs/tags/v': [{ ref: 'refs/tags/v0.70.0-rc.1' }, { ref: 'refs/tags/sdk-v0.70.0' }],
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead1' }, created_at: '2025-12-27T00:00:00Z' }],
+      '/issues/5005': { number: 5005, state: 'open', milestone: { title: 'v0.71.0', state: 'open' } },
+      '/issues/5005/events': [{ event: 'milestoned', milestone: { title: 'v0.71.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(twoOpenCi.status, 0, twoOpenCi.stderr || twoOpenCi.stdout);
+    assert.match(twoOpenCi.stdout, /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead1 at 2025-12-27T00:00:00Z\); #5005 \(v0\.71\.0, set by lead2 at 2025-12-28T00:00:00Z\) \|/);
+    const twoOneTaggedCi = scopeCi('Closes #5004, #5005', {
+      '/git/matching-refs/tags/v': [{ ref: 'refs/tags/v0.70.0' }],
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5005': { number: 5005, state: 'open', milestone: { title: 'v0.71.0', state: 'open' } },
+      '/issues/5005/events': [{ event: 'milestoned', milestone: { title: 'v0.71.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(twoOneTaggedCi.status, 1, 'two issues with one in a tagged release fails');
+    assert.match(twoOneTaggedCi.stdout, /\| scope \| FAIL \| #5004 milestone `v0\.70\.0` is already tagged.*#5005 \(v0\.71\.0/);
+    const fetchThrowCi = scopeCi('Closes #5004', {}, { '/issues/5004': { throw: 'socket hang up' } });
+    assert.equal(fetchThrowCi.status, 1, 'thrown fetch stops the guard');
+    assert.match(fetchThrowCi.stderr, /\/issues\/5004.*socket hang up/);
+    assert.doesNotMatch(fetchThrowCi.stdout, /## PR guard/);
+    const nonJsonCi = scopeCi('Closes #5004', {}, { '/issues/5004': { status: 200, body: 'not-json' } });
+    assert.equal(nonJsonCi.status, 1, 'non-JSON body stops the guard');
+    assert.match(nonJsonCi.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(nonJsonCi.stdout, /## PR guard/);
+    const nullIssue200Ci = scopeCi('Closes #5004', {}, { '/issues/5004': { status: 200, body: 'null' } });
+    assert.equal(nullIssue200Ci.status, 1, 'HTTP 200 null issue body stops the guard and is not 404');
+    assert.match(nullIssue200Ci.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(nullIssue200Ci.stdout, /## PR guard/);
+    const redirectedNumberCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5005, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(redirectedNumberCi.status, 1, 'redirected issue with another number stops the guard');
+    assert.match(redirectedNumberCi.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(redirectedNumberCi.stdout, /## PR guard/);
+    const redirectedRepoCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' }, repository_url: 'https://api.github.com/repos/other/repo' },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(redirectedRepoCi.status, 1, 'redirected issue from another repo stops the guard');
+    assert.match(redirectedRepoCi.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(redirectedRepoCi.stdout, /## PR guard/);
+    const envelopeTagsCi = scopeCi('Closes #5004', {
+      '/git/matching-refs/tags/v': { jobs: [] },
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(envelopeTagsCi.status, 1, 'non-array tag response stops the guard');
+    assert.match(envelopeTagsCi.stderr, /\/git\/matching-refs\/tags\/v/);
+    const badTagRefCi = scopeCi('Closes #5004', {
+      '/git/matching-refs/tags/v': [{ ref: 'refs/heads/v0.70.0' }],
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(badTagRefCi.status, 1, 'tag ref without refs/tags/ prefix stops the guard');
+    assert.match(badTagRefCi.stderr, /\/git\/matching-refs\/tags\/v/);
+    const envelopeEventsCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': { jobs: [] },
+    });
+    assert.equal(envelopeEventsCi.status, 1, 'non-array events response stops the guard');
+    assert.match(envelopeEventsCi.stderr, /\/issues\/5004\/events/);
     const round2Ci = mockedCi(fix, goodBody);
     assert.equal(round2Ci.status, 1, round2Ci.stderr);
     assert.match(round2Ci.stdout, /stale review/);
@@ -1290,16 +1394,28 @@ function localSelfTest() {
   }
 }
 
-async function api(path, { raw = false, missing = raw, isMissing = null, signal } = {}) {
+const NOT_FOUND = Symbol('not-found');
+
+async function api(path, { raw = false, missing = raw, missingValue = null, isMissing = null, signal } = {}) {
   const url = path.startsWith('https://') ? path : `https://api.github.com${path}`;
-  const res = await fetch(url, { signal, headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
-  if (missing && res.status === 404) return null;
+  let res;
+  try {
+    res = await fetch(url, { signal, headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
+  } catch (e) {
+    throw new Error(`${path}: ${e?.message ?? e}`, { cause: e });
+  }
+  if (missing && res.status === 404) return missingValue;
   if (!res.ok) {
     const body = await res.text();
-    if (isMissing?.(res.status, body)) return null;
+    if (isMissing?.(res.status, body)) return missingValue;
     throw new Error(`${path}: HTTP ${res.status} ${body}`);
   }
-  return raw ? res.text() : res.json();
+  if (raw) return res.text();
+  try {
+    return await res.json();
+  } catch (e) {
+    throw new Error(`${path}: invalid JSON (${e?.message ?? e})`, { cause: e });
+  }
 }
 
 async function resolveReviewRefs(repo, body) {
@@ -1336,11 +1452,12 @@ async function resolveReviewRefs(repo, body) {
   return settled;
 }
 
-async function paged(path, options) {
+async function paged(path, options = {}) {
+  const { arrayOnly = false, ...apiOptions } = options;
   const out = [];
   for (let page = 1; page <= 50; page++) {
-    const chunk = await api(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, options);
-    const items = Array.isArray(chunk) ? chunk : chunk?.workflow_runs ?? chunk?.jobs;
+    const chunk = await api(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, apiOptions);
+    const items = Array.isArray(chunk) ? chunk : arrayOnly ? null : chunk?.workflow_runs ?? chunk?.jobs;
     if (!Array.isArray(items)) throw new Error(`${path}: unexpected paged response body`);
     out.push(...items);
     if (items.length < 100) break;
@@ -1350,17 +1467,25 @@ async function paged(path, options) {
 
 async function readScopeInputs(repo, closes) {
   if (closes.length === 0) return { issues: new Map(), tags: [] };
-  const tags = (await paged(`/repos/${repo}/git/matching-refs/tags/v`)).map((r) => {
-    if (!r || typeof r.ref !== 'string') throw new Error(`/repos/${repo}/git/matching-refs/tags/v: unexpected tag ref`);
-    return r.ref.replace(/^refs\/tags\//, '');
+  const tagsPath = `/repos/${repo}/git/matching-refs/tags/v`;
+  const tags = (await paged(tagsPath, { arrayOnly: true })).map((r) => {
+    if (!r || typeof r.ref !== 'string' || !r.ref.startsWith('refs/tags/')) throw new Error(`${tagsPath}: unexpected tag ref`);
+    return r.ref.slice('refs/tags/'.length);
   });
   const tagged = new Set(tags);
+  const expectedRepoSuffix = `/repos/${repo.toLowerCase()}`;
   const pairs = await Promise.all(closes.map(async (issueNumber) => {
     const path = `/repos/${repo}/issues/${issueNumber}`;
-    const issue = await api(path, { missing: true });
-    if (issue === null) return [issueNumber, { notFound: true }];
+    const issue = await api(path, { missing: true, missingValue: NOT_FOUND });
+    if (issue === NOT_FOUND) return [issueNumber, { notFound: true }];
     if (!issue || typeof issue !== 'object' || Array.isArray(issue) || typeof issue.number !== 'number' || typeof issue.state !== 'string' || !Object.hasOwn(issue, 'milestone')) {
       throw new Error(`${path}: unexpected issue response body`);
+    }
+    if (issue.number !== issueNumber) {
+      throw new Error(`${path}: unexpected issue number ${issue.number}`);
+    }
+    if (typeof issue.repository_url === 'string' && !issue.repository_url.toLowerCase().endsWith(expectedRepoSuffix)) {
+      throw new Error(`${path}: unexpected issue repository ${issue.repository_url}`);
     }
     if (issue.pull_request) return [issueNumber, { isPullRequest: true }];
     if (issue.milestone !== null) {
@@ -1370,7 +1495,7 @@ async function readScopeInputs(repo, closes) {
     }
     let events = [];
     if (issue.milestone && RELEASE_MILESTONE.test(issue.milestone.title) && issue.milestone.state === 'open' && !tagged.has(issue.milestone.title)) {
-      events = await paged(`/repos/${repo}/issues/${issueNumber}/events`);
+      events = await paged(`/repos/${repo}/issues/${issueNumber}/events`, { arrayOnly: true });
     }
     return [issueNumber, { milestone: issue.milestone, events }];
   }));
