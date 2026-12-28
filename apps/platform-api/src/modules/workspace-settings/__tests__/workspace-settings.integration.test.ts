@@ -267,7 +267,7 @@ describe.skipIf(!runIntegration)('workspace settings (#195)', () => {
     });
 
     const audit = await migrateHandle.pool.query<{ detail: unknown }>(
-      "select detail from core.audit_log where workspace_id = $1 and event_type = 'workspace_settings_updated' order by occurred_at asc, id asc",
+      "select detail from core.audit_log where workspace_id = $1 and event_type = 'workspace_settings_updated' order by created_at asc, id asc",
       [WORKSPACE_ID],
     );
     expect(audit.rows).toEqual([
