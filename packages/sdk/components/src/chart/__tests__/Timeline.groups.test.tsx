@@ -609,3 +609,125 @@ describe('review fixes C10, C11, C2, C6', () => {
     expect(canvas().title).toBe('Group 2');
   });
 });
+
+describe('review fixes C12, C13, C14', () => {
+  it('C12: sends one bar id and its own drawn place to the keyboard menu across keys, folds, missing bars, and reordered rows', () => {
+    const onBarMenu = vi.fn();
+    const { rerender, unmount } = shown({ rows: grouped, collapsedGroups: new Set(), onBarMenu });
+
+    // 1. Menu right after a key in an unchanged layout (before any frame).
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1 a (x = 176 + 10 + 4 = 190, y = 24 + 12 = 36)
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 36 });
+
+    // 2. Same bar (copy on two rows) before and after a fold is drawn.
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1 b
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });  // PM2 b (y = 54)
+    flush();
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', { x: 230, y: 54 });
+
+    // Fold PM without flushing: same bar still opens at PM2's drawn copy.
+    rerender(tree({ rows: grouped, collapsedGroups: new Set(['pm']), onBarMenu }));
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', { x: 230, y: 54 });
+
+    // 3. Fold, then Home, then menu key before the frame: id and place both belong to bar a (190, 36).
+    fireEvent.keyDown(region(), { key: 'Home' });
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 36 });
+
+    // After flushing the folded frame, bar a is drawn on the PM heading (row 0 -> y = 12).
+    flush();
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 12 });
+
+    // Bar not present in the drawn frame opens no menu.
+    const chunk2: TimelineChunk = {
+      key: 'k2', from: 0, to: 424 * S, carried: 0,
+      start: Float64Array.of(320 * S), end: Float64Array.of(360 * S), barId: () => 'e',
+    };
+    const withNewBar: TimelineRows = {
+      ...grouped,
+      placements: new Map([...grouped.placements, ['k2', { row: Uint32Array.of(4) }]]),
+    };
+    fireEvent.keyDown(region(), { key: 'Escape' });
+    rerender(tree({ data: { ...data, chunks: [chunk, chunk2] }, rows: withNewBar, collapsedGroups: new Set(['pm']), selectedBarId: 'e', onBarMenu }));
+    const callsBeforeMissing = onBarMenu.mock.calls.length;
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenCalledTimes(callsBeforeMissing);
+    unmount();
+
+    // 4. Selected bar without focus after its rows were reordered (LL1 moves ahead of PM1/PM2; drawn LL1 is row 2 -> y = 60).
+    const onReorderMenu = vi.fn();
+    const reorderedView = shown({ rows: plain, selectedBarId: 'b', onBarMenu: onReorderMenu });
+    const reordered: TimelineRows = {
+      rows: [
+        { id: 'll1', label: 'LL1', group: 'll' },
+        { id: 'll2', label: 'LL2', group: 'll' },
+        { id: 'pm1', label: 'PM1', group: 'pm' },
+        { id: 'pm2', label: 'PM2', group: 'pm' },
+        { id: 'vtm1', label: 'VTM1' },
+      ],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 1, 1, 1, 2, 3), row: Uint32Array.of(2, 2, 3, 0, 3, 1) }]]),
+    };
+    reorderedView.rerender(tree({ rows: reordered, selectedBarId: 'b', onBarMenu: onReorderMenu }));
+    fireEvent.contextMenu(region());
+    expect(onReorderMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 60 }));
+  });
+
+  it('C13: re-judges the resting pointer against the current canvas rect on resize, closing when moved off the bar and repositioning when still on it', () => {
+    const { rerender } = shown({ rows: plain });
+    let top = 100;
+    vi.spyOn(canvas(), 'getBoundingClientRect').mockImplementation(() => ({
+      left: 0, top, right: 600, bottom: top + 332, width: 600, height: 332, x: 0, y: top, toJSON: () => ({}),
+    }));
+
+    // Pointer at (196, 112) hits row 0 (y = 12, PM1 bar a).
+    fireEvent.pointerMove(canvas(), { clientX: 196, clientY: 112, pointerId: 1, button: 0 });
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · .*Rest$/);
+
+    // Resize to height 200 while the canvas also moves up to top = 76 (y = 36 -> empty on PM2). No new pointer event.
+    top = 76;
+    rerender(tree({ rows: plain, height: 200 })); flush();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // The remembered pointer ended, so a later redraw does not reopen the tooltip.
+    rerender(tree({ rows: plain, height: 200, paint: { ...paint } })); flush();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // Now hover PM1 bar a again at top = 76 (clientY = 88 -> y = 12), then resize with the bar still under the pointer and a narrower viewport.
+    const innerWidth = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1000);
+    fireEvent.pointerMove(canvas(), { clientX: 196, clientY: 88, pointerId: 1, button: 0 });
+    const tip = screen.getByRole('tooltip');
+    expect(tip.textContent).toMatch(/^PM1 · .*Rest$/);
+    expect(parseFloat(tip.style.left)).toBe(208);
+
+    // Viewport shrinks to 400px while canvas moves slightly (top = 80 -> y = 8, still on PM1 bar a).
+    innerWidth.mockReturnValue(400);
+    top = 80;
+    rerender(tree({ rows: plain, height: 240 })); flush();
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · .*Rest$/);
+    expect(parseFloat(screen.getByRole('tooltip').style.left)).toBeLessThan(208);
+  });
+
+  it('C14: reads the live scroll position for gutter names before the next frame while keeping drawn scroll for bar hits', () => {
+    const ungrouped60: TimelineRows = {
+      rows: Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, label: `Row ${i}` })),
+      placements: new Map([['k', { row: Uint32Array.of(0, 1, 2, 3) }]]),
+    };
+    shown({ rows: ungrouped60 });
+
+    // Scroll from 0 to 24 without flushing the next frame.
+    scroller().scrollTop = 24;
+    fireEvent.scroll(scroller());
+
+    // Gutter name reads live scrollTop -> Row 1 is at y = 12.
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 12 });
+    expect(canvas().title).toBe('Row 1');
+
+    // Bar hit still reads the drawn frame (scroll 0 -> Row 0 bar a is at y = 12).
+    fireEvent.pointerMove(canvas(), { clientX: 196, clientY: 12, pointerId: 1, button: 0 });
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^Row 0 · /);
+  });
+});

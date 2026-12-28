@@ -108,7 +108,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   /** The frame on screen; null until the current rows have been painted, which closes every hit and gesture. */
   let drawn: TimelineFrame | null = null;
   let hoverOfFrame: TimelineHover['ofFrame'] = false;
-  let hoverPoint: { x: number; y: number; clientX: number; clientY: number } | null = null;
+  let hoverPoint: { clientX: number; clientY: number } | null = null;
   type Drag = {
     pointer: number; /** The buttons it was pressed with. */ buttons: number; /** The canvas that holds the pointer. */ on: HTMLCanvasElement; part: TimelinePart; /** Decided when the pointer went down, by its keys. */ gesture: TimelineGesture;
     x: number; y: number; time: number; view: [number, number]; plotWidth: number; moved: boolean;
@@ -205,11 +205,14 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       else if (changed || resized) {
         if (!hoverPoint || drag) dropHover();
         else {
-          const hit = scene.hoverAt(hoverPoint.x, hoverPoint.y);
-          if (hit.text === null) dropHover();
+          const bounds = canvas.getBoundingClientRect(), x = hoverPoint.clientX - bounds.left, y = hoverPoint.clientY - bounds.top;
+          const hit = x >= gutter && x < next.width && y >= 0 && y < next.height ? scene.hoverAt(x, y) : null;
+          if (!hit || hit.text === null) dropHover();
           else {
             hoverOfFrame = hit.ofFrame;
-            if (lastHover !== hit.text) { lastHover = hit.text; scene.onHover(hit.text); placeTooltip(hoverPoint.clientX, hoverPoint.clientY); }
+            const renewed = lastHover !== hit.text;
+            if (renewed) { lastHover = hit.text; scene.onHover(hit.text); }
+            if (renewed || resized) placeTooltip(hoverPoint.clientX, hoverPoint.clientY);
           }
         }
       }
@@ -348,7 +351,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (event.currentTarget !== canvas) return;
     const bounds = canvas.getBoundingClientRect();
     const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
-    hoverPoint = drawn && x >= gutter ? { x, y, clientX: event.clientX, clientY: event.clientY } : null;
+    hoverPoint = drawn && x >= gutter && x < drawn.width && y >= 0 && y < drawn.height ? { clientX: event.clientX, clientY: event.clientY } : null;
     const { text, ofFrame } = drawn ? scene.hoverAt(x, y) : { text: null, ofFrame: false };
     hoverOfFrame = ofFrame;
     if (lastHover !== text) { lastHover = text; scene.onHover(text); }

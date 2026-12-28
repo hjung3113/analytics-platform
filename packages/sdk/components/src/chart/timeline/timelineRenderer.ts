@@ -542,19 +542,27 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     /** The bar under a place of the page, and the place of the page a bar is at. */
     barAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placeAt(clientX - box.left, clientY - box.top); },
     pointOf(place: BarPlace) {
-      if (!drawn) return null;
-      const on = place === focus
-        ? drawn.focus
-        : drawn.layout === state.layout
-          ? place
-          : (() => { const same = placesOf(drawn.layout, place.chunk.barId(place.bar)); return same?.rows.length ? { chunk: same.chunk, bar: same.bar, row: itemAt(same.rows, 0) } : null; })();
-      if (!on) return null;
-      const box = canvas.getBoundingClientRect(), bar = barBox(drawn.layout, drawn.strip, on);
+      const frame = drawn; if (!frame) return null;
+      const id = place.chunk.barId(place.bar);
+      let on: BarPlace;
+      if (place === focus && frame.focus && frame.focus.chunk.barId(frame.focus.bar) === id) on = frame.focus;
+      else if (frame.layout === state.layout) on = place;
+      else {
+        const same = placesOf(frame.layout, id);
+        if (!same?.rows.length) return null;
+        const asked = state.layout.rows[place.row], askedId = asked?.id;
+        const row = same.rows.find(r => frame.layout.rows[r]?.id === askedId)
+          ?? (asked?.heading ? same.rows.find(r => asked.heading?.rows.some(item => item.id === frame.layout.rows[r]?.id)) : undefined)
+          ?? (askedId !== undefined ? same.rows.find(r => frame.layout.rows[r]?.heading?.rows.some(item => item.id === askedId)) : undefined)
+          ?? itemAt(same.rows, 0);
+        on = { chunk: same.chunk, bar: same.bar, row };
+      }
+      const box = canvas.getBoundingClientRect(), bar = barBox(frame.layout, frame.strip, on);
       return bar ? { x: box.left + NAME_GUTTER + Math.max(0, bar.x) + 4, y: box.top + Math.max(0, bar.y + bar.height / 2) } : null;
     },
     nameAt(clientY: number) {
       if (!drawn) return null;
-      const y = clientY - canvas.getBoundingClientRect().top + drawn.strip.scroll;
+      const y = clientY - canvas.getBoundingClientRect().top + scroll.scrollTop;
       let low = 0, high = drawn.headings.length;
       while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
       const heading = drawn.headings[low];

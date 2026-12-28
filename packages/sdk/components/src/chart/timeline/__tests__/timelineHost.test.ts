@@ -251,3 +251,51 @@ it('re-judges the resting pointer on a changed frame without flicker, and skips 
   expect(hoverAt).toHaveBeenCalledTimes(6);
   expect(onHover).toHaveBeenLastCalledWith(null);
 });
+
+it('re-judges with the current canvas rect on resize, closes when outside the plot, and skips rect reads without a remembered pointer', () => {
+  let boxHeight = 200, top = 100, changed = false;
+  const hoverAt = vi.fn((x: number, y: number) => ({
+    text: x >= 112 && y >= 0 && y < 24 ? 'Top bar' : null,
+    ofFrame: (x >= 112 && y >= 0 && y < 24 ? 'recheck' : false) as boolean | 'recheck',
+  }));
+  const onHover = vi.fn();
+  const canvas = document.createElement('canvas'), tooltip = document.createElement('div');
+  const getRect = vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => ({
+    left: 0, top, right: 600, bottom: top + (boxHeight - 28), width: 600, height: boxHeight - 28, x: 0, y: top, toJSON: () => ({}),
+  }));
+  const host = createTimelineHost(
+    { root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis: document.createElement('canvas'), spacer: document.createElement('div'), tooltip },
+    {
+      gutter: 112, domain: () => [0, 1000], contentHeight: () => 240, boxHeight: () => boxHeight, ticks: () => [{ time: 0, text: '0' }], restyle: () => {},
+      drawHeader: () => {}, drawRows: () => changed, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {}, hoverAt, press: () => {}, onHover,
+    },
+    null,
+  );
+  flush();
+
+  // No remembered pointer: redraws and resizes do not read the canvas rect.
+  getRect.mockClear();
+  changed = true; host.schedule(); flush();
+  boxHeight = 240; host.resize(); flush();
+  expect(getRect).not.toHaveBeenCalled();
+
+  // Hover over top bar at (200, 112) -> canvas (200, 12).
+  canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: 200, clientY: 112, pointerId: 1, button: 0 }));
+  expect(onHover).toHaveBeenLastCalledWith('Top bar');
+  expect(hoverAt).toHaveBeenLastCalledWith(200, 12);
+
+  // Canvas moves up to top = 120 on resize so clientY 112 is now y = -8 (outside the plot).
+  top = 120; boxHeight = 200; changed = false;
+  getRect.mockClear();
+  hoverAt.mockClear();
+  host.resize(); flush();
+  expect(getRect).toHaveBeenCalledTimes(1);
+  expect(hoverAt).not.toHaveBeenCalled();
+  expect(onHover).toHaveBeenLastCalledWith(null);
+  expect(tooltip.hidden).toBe(true);
+
+  // Remembered pointer was cleared: further redraws do not read the rect.
+  getRect.mockClear();
+  changed = true; host.schedule(); flush();
+  expect(getRect).not.toHaveBeenCalled();
+});
