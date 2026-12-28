@@ -24,11 +24,11 @@ export type PanelReceipt = {
 };
 
 export type PanelAnswer = {
-  readonly lifetime: object | undefined;
+  readonly lifetime?: object | undefined;
   readonly viewId: string | null;
-  readonly stored: MenuViewPanels | null;
+  readonly stored?: MenuViewPanels | null;
   /** The new view is opened with these panels. */
-  readonly opens: boolean;
+  readonly opens?: boolean;
 };
 
 // Two rules stay separate on purpose: `isNewest` orders versions of one view, while this send number orders saves of one arrangement (`lifetime`).

@@ -468,7 +468,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   }
   const extensionKey = useScreenIdentity();
   const renderExtension = headVisible && contextExtension != null && typeof contextExtension !== 'boolean';
-  const pageExtension = usePageExtension(extensionSurface, extensionKey, renderExtension, workspacePage);
+  const pageExtension = usePageExtension({
+    surface: extensionSurface, pageKey: extensionKey, enabled: renderExtension, workspacePage, menuId: menu.id,
+    issues: queryBarExtension?.issues?.map(({ key }) => key),
+  });
   const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
   const failedKey = queryResult?.failed && errorGuidance(queryResult.message).blocked ? 'sharedOutcomeBlocked' : 'stateError';
@@ -616,7 +619,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     </section>}
     {!gate && conditionTrigger && <PageConditionTriggerSlot>{conditionTrigger}</PageConditionTriggerSlot>}
     {!contextLineReady && headVisible && (layout === 'fill'
-      ? <PageContextHead key={menu.id} menuId={menu.id} notes={notes} extension={pageExtension}
+      ? <PageContextHead key={menu.id} notes={notes} extension={pageExtension}
           summary={headSummary}
           pendingChanges={pending} issueCount={issueCount} />
       : <div className={cn(pageInsetX(density === 'compact'), 'pt-3')}><PageHeadBody notes={notes} extension={renderExtension && <div ref={pageExtension.adopt} />} /></div>)}

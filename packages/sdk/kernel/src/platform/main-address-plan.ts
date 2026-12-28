@@ -11,7 +11,7 @@ import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } fr
 import { originPosition, recordOrigin, type createOriginProofs, type OriginRecord } from './return-origin';
 import { applySideEdit, newStep, readTabStamp, sameSide, sidesChange, stepOf, withTabStamp, type SideEdit, type TabStamp } from './tab-stamp';
 import { continuesVisit } from './visit';
-import { canHoldWindow, splitWindow, windowHref, type ScreenOver } from './window-stamp';
+import { canHoldWindow, readOver, saysBack, splitWindow, windowHref, withOver, type ScreenOver } from './window-stamp';
 
 export type OriginProofs = ReturnType<typeof createOriginProofs>;
 export type OriginAddress = ReturnType<OriginProofs['address']>;
@@ -46,7 +46,7 @@ const SHOWS: Record<WriteKind, Shows> = {
   navigate: 'another', 'scope-change': 'another', 'address-open': 'another', 'confirmed-leave': 'another', 'failed-pop': 'another',
   materialize: 'same', redirect: 'same',
 };
-export type BrowserEntry = { url: string | null; state: unknown };
+export type BrowserEntry = { url: string | null; state: unknown; window?: boolean };
 /** `paired`: what the entry's own `paired` is after the write; absent, the write ends it. */
 type EntryWrite = { url: string; keepFragment?: boolean; state?: unknown; window?: boolean; over?: ScreenOver; paired?: boolean };
 /** `names`: the step that gets the name in `over`. */
@@ -214,9 +214,9 @@ export type Plan =
     scroll: boolean;
     /** Whether this write is a confirmed leave whose accepted destination gives up hidden tab work. */
     giveUp?: boolean;
-    /** Asked once the calls are done: a push that the browser dropped wrote nothing, so there is no `onWritten`. */
+    /** Asked once the calls are done: a write that the browser dropped wrote nothing, so there is no `onWritten`. */
     dropped?: (written: BrowserEntry) => boolean;
-    /** Asked once the calls are done: `same` also for a push that the browser dropped. */
+    /** Asked once the calls are done: `same` also for a write that the browser dropped. */
     shows: (written: BrowserEntry) => Shows;
     nextEntry: (written: BrowserEntry, env: WrittenEnvironment) => Acceptance;
   }
@@ -245,12 +245,15 @@ export function planWrite(entry: MainAddressEntry, asked: WriteRequest, admissio
   const giveUp = request.options.kind === 'confirmed-leave' || request.options.kind === 'failed-pop';
   if (target.changes === 'side' || target.changes === 'window') return planSideWrite(entry, request, target, admission, giveUp);
   const history = planHistory(entry, request, target, browser, admission);
+  const dropped = judgeWrite(stamping, browser, history.calls);
   return {
-    kind: 'ready', calls: history.calls, memos: history.memos, onWritten: request.options.onWritten,
+    kind: 'ready', calls: history.calls, memos: history.memos, onWritten: request.options.onWritten, dropped,
     focus: request.options.kind === 'failed-pop' ? undefined : target.focus,
-    scroll: request.how === 'push' && !target.changes && !request.options.keepsScroll, ...(giveUp && { giveUp }), shows: showsAfter(request, history),
+    scroll: request.how === 'push' && !target.changes && !request.options.keepsScroll, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
     // The location adapter may normalize the written URL or state.
-    nextEntry: (written, env) => planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
+    nextEntry: (written, env) => dropped(written)
+      ? { entry: { ...entry, idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) }, memos: [], move: { kind: 'stamp' } }
+      : planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
   };
 }
 
@@ -263,10 +266,33 @@ function planPosition(entry: MainAddressEntry, { browser, stamping, here, hereSe
     before: { kind: 'replace', url: browser.url, keepFragment: true, window: entry.window, over: entry.over, state: withHistoryIdx(withTabStamp(browser.state, entry.stamp), 0, newSegment) },
   }) };
 }
-/** A write of the first screen and one of the side screen are judged alike. Only the entry's number tells a dropped push: a boundary without entry state numbers none, so each push counts there. */
-const isDropped = ({ how }: WriteRequest, { idx }: PushedPosition, { state }: BrowserEntry) => how === 'push' && readHistoryIdx(state) !== idx;
-function showsAfter(request: WriteRequest, position: PushedPosition) {
-  return (written: BrowserEntry): Shows => (isDropped(request, position, written) ? 'same' : SHOWS[request.options.kind]);
+/** The parts of browser state that an address write owns. Foreign history state does not acknowledge a Kernel write. */
+function sameEntry(a: BrowserEntry, b: BrowserEntry): boolean {
+  if (a.url !== b.url || !!a.window !== !!b.window) return false;
+  const left = a.state;
+  const right = b.state;
+  if (left === right) return true;
+  const tab = readTabStamp(left);
+  const other = readTabStamp(right);
+  return tab?.owner === other?.owner && tab?.tab === other?.tab && tab?.step === other?.step
+    && sameSide(tab?.side ?? [], other?.side ?? [])
+    && readHistoryIdx(left) === readHistoryIdx(right) && readHistorySeg(left) === readHistorySeg(right)
+    && sameHidden(readHiddenState(left), readHiddenState(right))
+    && readOver(left)?.step === readOver(right)?.step && saysBack(left) === saysBack(right);
+}
+
+/** A numbered push must land at its assigned index. Otherwise an unchanged readback can only acknowledge an unchanged request. */
+export function isDropped(kind: HistoryWrite['kind'], before: BrowserEntry, asked: BrowserEntry, written: BrowserEntry): boolean {
+  const idx = readHistoryIdx(asked.state);
+  if (kind === 'push' && idx !== null) return readHistoryIdx(written.state) !== idx;
+  return sameEntry(before, written) && !sameEntry(before, asked);
+}
+
+function judgeWrite(stamping: boolean, before: BrowserEntry, calls: HistoryWrite[]) {
+  const call = calls.at(-1);
+  if (!call) throw new Error('A write makes at least one history call');
+  const asked = { ...call, state: withOver(call.state, call.over, call.paired === true && call.window === true) };
+  return (written: BrowserEntry) => stamping && isDropped(call.kind, before, asked, written);
 }
 const numbered = (state: unknown, { idx, seg }: PushedPosition, stamping: boolean) => (stamping && idx !== null ? withHistoryIdx(state, idx, seg) : state);
 
@@ -290,9 +316,9 @@ function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: W
     const state = withTabStamp(declaresHidden ? withHiddenState(null, hidden) : undefined, stamp && { ...stamp, ...(step !== undefined && { step }) });
     calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping), window, ...(window && step !== undefined && { over: { step }, paired: true }) });
   }
-  const dropped = (written: BrowserEntry) => stamping && isDropped(request, position, written);
+  const dropped = judgeWrite(stamping, browser, calls);
   return {
-    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, dropped, scroll: false, ...(giveUp && { giveUp }), shows: showsAfter(request, position),
+    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, dropped, scroll: false, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
     // The number is the one of the entry the browser is on: a number ahead of it would make the next Forward look like no move, and no input would be asked about.
     nextEntry: written => ({
       entry: { ...entry, ...(dropped(written) ? { idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) } : position) }, memos: [], move: { kind: 'stamp' },

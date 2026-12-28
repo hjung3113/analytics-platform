@@ -72,7 +72,11 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     // The list as it is by now: the effects above can have changed it since this render, and a tab told here and missing later counts as closed.
     let now = tabs;
     update(held => (now = held), { save: false });
-    if (now) holdTabs(now.board.sheets.map(({ id }) => id), now.closed.map(({ sheet }) => sheet.id));
+    if (!now) return;
+    const open = now.board.sheets;
+    const closed = now.closed.map(({ sheet }) => sheet);
+    holdTabs(open.map(({ id }) => id), closed.map(({ id }) => id), [...open, ...closed].flatMap(({ id: tab, panes }) =>
+      panes.flatMap(({ id, screen }, i) => screen ? [{ tab, side: i === 0 ? null : id, screen }] : [])));
   }, [tabs, update, holdTabs]);
 
   // An effect, not a layout effect: a menu search that closes with the pick lets go of focus in the clean-up of its effects, which runs before.

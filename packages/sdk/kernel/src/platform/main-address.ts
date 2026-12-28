@@ -7,7 +7,7 @@ import type { AppValue, SavedViewTraversal } from './contexts';
 import { createEntryMemos } from './entry-memos';
 import {
   isCurrentRewrite, isSameWrite, isWindowMove, namesShownTab, planPop, planPopArrival, planRewrite, planWindowMove, planWrite, popChange, prepareWrite, readArrival, settlePop, trackTraversal, writeHref,
-  type Acceptance, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
+  type Acceptance, type BrowserEntry, type Focus, type HistoryWrite, type MainCommitOptions, type MemoChange, type OriginAddress,
   type OriginProofs, type Plan, type RewriteOperation, type Shows, type Traversal, type WriteAdmission, type WriteEnvironment, type WriteRequest,
 } from './main-address-plan';
 import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigationGuard';
@@ -228,19 +228,36 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (idx !== null) memos.holdStamp(readHistorySeg(state), idx, entry.stamp, entry.over);
   }
 
-  /** Every history write of the main screen. It leaves in memory the stamp the browser's entry has after it, and gives that entry. */
-  function executeHistory(location: PlatformLocation, call: HistoryWrite) {
+  /** Numbers or names the entry that the next push leaves. Its address is not written, so it is neither shortened nor stored. */
+  function prepareDeparture(location: PlatformLocation, call: HistoryWrite & { kind: 'replace' }) {
+    if (decorator?.location !== location) return executeHistory(location, call);
+    const state = withOver(call.state, call.over, false);
+    decorator.restamp(state);
+    const { url, window } = readEntry(location);
+    return { url, state: location.readState?.(), window, requestedState: state };
+  }
+
+  /** Read back what the browser took before publishing the entry or committing its short address. */
+  function executeHistory(location: PlatformLocation, call: HistoryWrite, dropped?: (written: BrowserEntry) => boolean) {
     const url = windowHref(call.url, call.window);
     const state = withOver(call.state, call.over, call.paired === true && call.window === true);
-    if (call.kind === 'replace') location.replace(url, { keepFragment: call.keepFragment, state });
+    const short = dropped && decorator?.location === location ? decorator : undefined;
+    let publish: (() => void) | undefined;
+    if (short) publish = short.writeWithDeferredStore(call.kind, url, { keepFragment: call.keepFragment, state });
+    else if (call.kind === 'replace') location.replace(url, { keepFragment: call.keepFragment, state });
     else if (call.keepFragment) location.push(url, state, { keepFragment: true });
     else if (state !== undefined) location.push(url, state);
     else location.push(url);
     const { url: read, window } = readEntry(location);
-    const written = { url: read, state: location.readState?.() };
-    // A push that the browser dropped shows no window, and makes no pair.
-    holdStamp(location.readState ? written.state : state, window, call.paired && (window === true) === (call.window === true));
-    return written;
+    const written = { url: read, state: location.readState?.(), window };
+    const accepted = !dropped?.(written);
+    if (accepted) publish?.();
+    return { ...written, accepted, requestedState: state };
+  }
+
+  function holdWritten(location: PlatformLocation, call: HistoryWrite, written: ReturnType<typeof prepareDeparture>) {
+    holdStamp(location.readState ? written.state : written.requestedState, written.window,
+      call.paired && (written.window === true) === (call.window === true));
   }
 
   /**
@@ -248,7 +265,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
    * The next write of the main screen in that entry says it; one of the side screen only, or a push that leaves the entry, does not (ADR-0191).
    */
   function correct(location: PlatformLocation, call: HistoryWrite, refusal: 'SettingsWindowHistoryError' | 'ArrivalRewriteError'): unknown {
-    try { return executeHistory(location, call).state; } catch {
+    try {
+      const written = executeHistory(location, call);
+      holdWritten(location, call, written);
+      return written.state;
+    } catch {
       report(refusal);
       const state = withOver(call.state, call.over, false);
       holdStamp(state, call.window, call.paired);
@@ -320,7 +341,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       : null;
     const left = stepOf({ seg: hereSeg, idx: here, stamp: seenTab(entry.stamp), over: entry.over });
     return {
-      kind: 'admitted', target, browser: { url: departure, state }, here, hereSeg, stamping, newSegment,
+      kind: 'admitted', target, browser: { url: departure, state, window: entry.window }, here, hereSeg, stamping, newSegment,
       selection: here === null || left === undefined ? undefined : memos.selection(left),
     };
   }
@@ -358,25 +379,34 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         if (plan.request.options.sideEdit === undefined) pageNavigation.cancel();
         return false;
       case 'ready': {
+        const call = plan.calls.at(-1);
+        if (!call) throw new Error('A write makes at least one history call');
+        for (const preliminary of plan.calls.slice(0, -1)) {
+          if (preliminary.kind !== 'replace') throw new Error('Only the last history call can push');
+          const written = prepareDeparture(location, preliminary);
+          const { names } = preliminary;
+          if (names !== undefined && readOver(written.state)?.step !== preliminary.over?.step) return false;
+          // Accepted preparation still describes the departure if the following push is dropped.
+          holdWritten(location, preliminary, written);
+          if (names !== undefined && preliminary.over) memos.rename(names, preliminary.over.step);
+        }
+        const written = executeHistory(location, call, plan.dropped);
+        if (!written.accepted) {
+          const idx = readHistoryIdx(written.state);
+          const seg = readHistorySeg(written.state);
+          entry = { ...entry, idx, seg };
+          return false;
+        }
+        holdWritten(location, call, written);
         if (plan.focus) {
           guard.dropRequest(); // changing the accepted address retires a pending request (F3)
           requestFocus(pageNavigation, plan.focus);
         }
         applyMemos(plan.memos, env.originProofs);
-        let written: ReturnType<typeof executeHistory> | undefined;
-        for (const call of plan.calls) {
-          written = executeHistory(location, call);
-          if (call.kind === 'push' || call.names === undefined || !call.over) continue;
-          // The memos follow the name the entry has now. One the browser did not take leaves everything as it was.
-          if (entry.over?.step !== call.over.step) return false;
-          memos.rename(call.names, call.over.step);
-        }
-        if (!written) throw new Error('A write makes at least one history call');
         countMove(plan.shows(written));
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
         }), env, { scroll: plan.scroll, giveUp: plan.giveUp });
-        if (plan.dropped?.(written)) return false;
         plan.onWritten?.();
         return true;
       }
@@ -453,7 +483,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return true;
       case 'rewrite':
         if (plan.redirect !== undefined) pageNavigation.redirect(plan.redirect);
-        executeHistory(location, plan.call);
+        holdWritten(location, plan.call, executeHistory(location, plan.call));
         countMove(plan.shows);
         return false;
     }

@@ -11,8 +11,8 @@
 // 5 A preference is recorded when the row, the shared memory and the whole layout hold it, and then only. One rule stands beside it: a height that the
 //   person's own action sets or restores comes before a preference declared earlier.
 // 6 A dragged row is drawn at the height of the drag until it is divided, takes an answer or is opened again, and a declaration changes no shared row whose
-//   own members stayed. With steps such a row is taken from the whole layout again when the step shows other panels of it. Without steps, a panel that
-//   leaves gives every shared row its remembered height again, if no ordinary tab comes with it (#3647).
+//   own members stayed. With steps such a row is taken from the whole layout again when the step shows other panels of it. Without steps, a shared row
+//   whose own members change takes its remembered height if it can use the declaration's memory (#3647).
 //
 // Each sequence of events runs twice, with two histories of the visible height. Law 1 compares every stored height of the two: one may differ only in the
 // row and the holder where it was worked out from the screen, or that took its number from there. Law 2 compares the drawing with `rowHeightLimits`, which
@@ -23,14 +23,13 @@
 // law 6 and the literal heights of `rowHeights.sequences` («what the expectation reads from the engine») own those.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { flattenOf, removePanels, type Slot } from '../../../dock/engine/edit';
+import type { Slot } from '../../../dock/engine/edit';
 import { locatePanel, type Layout } from '../../../dock/engine/tree';
-import { matchesPlacement } from '../placement';
 import type { Command, WorkspaceState } from '../types';
 import { carryWhole, wholeOf } from '../wholeLayout';
 import { declare, declaredIds, dispatch, drawnHeights, enter, followsDefault, group, isAutomatic, minimumOf, MEMBERS, observe, open, panelsOf, preferenceOf, rowsIn, specOf, split, UNIVERSE,
   type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
-import { anewAt, askedAnew, drawnAt, enteredAt, expectedWaitingPx, follow, observedAt, observedHeight, settleHistory, sharesOf, type Gesture, type History } from './rowHeightLimits';
+import { anewAt, askedAnew, drawnAt, enteredAt, expectedWaitingPx, follow, isSharedRow, observedAt, observedHeight, rememberedAnswer, settleHistory, sharedTracksStayed, sharesOf, type Gesture, type History } from './rowHeightLimits';
 
 const only = (process.env.HEIGHT_LAWS ?? '').split(',').filter(Boolean);
 const law = (id: number) => only.length === 0 || only.includes(String(id));
@@ -299,39 +298,28 @@ function checkRecorded(before: Session, after: Session, d: Declared, label: stri
   }
 }
 
-/** The panels that came to the screen with no valid record of a place, and with no declared row or a mark that they once had another: they become tabs. */
-function ordinaryArrivals(before: Session, after: Session): string[] {
-  const { memory, layout } = before.state;
-  const now = panelsOf(after);
-  const rest = removePanels(layout, new Set(panelsOf(before).filter(id => !now.includes(id)))).layout;
-  return now.filter(id => !panelsOf(before).includes(id)).filter(id => {
-    const record = memory?.departures?.find(({ panelId }) => panelId === id);
-    const group = locatePanel(after.state.layout, id)?.group.panels;
-    const followedSlot = record && ('tab' in record.slot || group?.length === 1);
-    if (followedSlot && rest && !flattenOf(record.slot) && matchesPlacement(rest, record)) return false;
-    return id === 'extra' || !!record || !!memory?.marked?.includes(id);
-  });
-}
-/** #3647, without steps: when a panel leaves and no ordinary tab comes, every shared row takes its remembered height again. */
-const remembersAgain = (before: Session, after: Session, d: Declared) => !d.steps && before.state.sharedRows?.details?.height !== undefined
-  && panelsOf(before).some(id => !panelsOf(after).includes(id)) && ordinaryArrivals(before, after).length === 0;
-
 /** With steps, a step whose panels of the whole layout are not those on screen takes its rows from the whole layout again. */
 function stepsAnew(before: Session, after: Session): boolean {
   const [was, now] = [panelsOf(before), panelsOf(after)];
   const shown = rowsIn(wholeOf(before.state)).flatMap(({ panels }) => panels).filter(id => now.includes(id));
   return was.length !== shown.length || was.some(id => !shown.includes(id));
 }
-function checkDeclared(before: Session, after: Session, d: Declared, label: string): void {
-  if (!law(6) || before.state.layout.mode === 'fit' || isAutomatic(after, d)) return;
-  const [again, anew] = [remembersAgain(before, after, d), d.steps && stepsAnew(before, after)];
+function checkDeclared(before: Session, after: Session, was: Declared, d: Declared, label: string): void {
+  const oldLayout = before.state.layout;
+  const layout = after.state.layout;
+  if (!law(6) || oldLayout.mode !== 'stack' || layout.mode !== 'stack' || isAutomatic(after, d)) return;
+  const anew = d.steps && stepsAnew(before, after);
   const remembered = before.state.sharedRows?.details?.height;
   const whole = anew ? sharesOf(wholeOf(before.state), panelsOf(after), after.state, d) : [];
-  for (const row of rowsOf(after)) {
-    const old = rowsOf(before).find(other => samePanels(other, row));
-    if (!old || old.px === undefined || !row.apart || !row.panels.every(isMember)) continue;
+  for (const [index, row] of rowsOf(after).entries()) {
+    const node = layout.rows[index]!.node;
+    if (!isSharedRow(node, d)) continue;
+    const [old, ...others] = oldLayout.rows.filter(other => sharedTracksStayed(other.node, node, was, d));
+    if (old?.px === undefined || others.length) continue;
+    // A returning step can join or divide the old row. Its height comes from the whole layout.
+    if (d.steps && !rowsOf(before).some(other => samePanels(other, row))) continue;
     // A row without a height of its own in the whole layout opens there as for the first time.
-    const own = anew ? whole.find(other => meets(other, row))?.px ?? remembered ?? preferenceOf(d, row.panels) ?? 360 : again ? remembered ?? 0 : old.px;
+    const own = anew ? whole.find(other => meets(other, row))?.px ?? remembered ?? preferenceOf(d, row.panels) ?? 360 : old.px;
     expect(row.px, `law 6, ${label}: ${row.panels.join('+')} kept its members`).toBe(Math.max(own, minimumOf(d, row.panels), askedAnew(before, d, row.panels) ?? 0));
   }
 }
@@ -345,7 +333,7 @@ const besideOf = (row: { panels: string[] }, s: Session) => rowsIn(wholeOf(s.sta
  * The drag of a row after an event: it goes on with the row, also when another panel comes into it, until the row is divided, takes an answer or is opened again.
  * With steps, the parts of one row of the whole layout share its height, so a part is divided anew when another part leaves or returns.
  */
-function followDrag({ panels, px, beside }: Drag, before: Session, after: Session, d: Declared, { command, moved, asGroup }: Gesture, undo: History['undo']): Drag[] {
+function followDrag({ panels, px, beside }: Drag, before: Session, after: Session, d: Declared, { command, moved, asGroup }: Gesture, undo: History['undo'], wasDeclared = d): Drag[] {
   const [was, now] = [panelsOf(before), panelsOf(after)];
   // A group that keeps a row to itself moves with its height. In another row it takes the height of that row.
   const own = asGroup && rowsOf(after).some(row => samePanels(row, { panels: moved }) && samePanels(row, { panels })) ? panels : panels.filter(id => !moved.includes(id));
@@ -359,8 +347,7 @@ function followDrag({ panels, px, beside }: Drag, before: Session, after: Sessio
   const whole = rowsIn(wholeOf(before.state)).filter(other => meets(other, { panels: own }));
   const divided = d.steps && moved.length === 0 && besideOf(row, after).join() !== beside.join();
   const unplaced = d.steps && changed && whole.length === 0;
-  const memberCame = row.panels.some(id => isMember(id) && !was.includes(id)) && row.panels.every(isMember);
-  const remembered = !d.steps && before.state.sharedRows?.details?.height !== undefined && row.panels.every(isMember) && (memberCame || remembersAgain(before, after, d));
+  const remembered = !d.steps && !command && rememberedAnswer(before, after, row.panels, wasDeclared, d) !== undefined;
   const answered = Math.max(minimumOf(d, row.panels), askedAnew(before, d, row.panels) ?? 0) > px;
   return divided || unplaced || remembered || answered ? [] : [{ panels: row.panels, px, beside: besideOf(row, after) }];
 }
@@ -599,10 +586,10 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
           }
         }
         if (e.areas && side.area !== null) side.history = settleHistory(side.history, side.area);
-        if (!anewDefault) { checkDeclared(s0, side.s, d, label); checkRecorded(s0, side.s, d, label); }
+        if (!anewDefault) { checkDeclared(s0, side.s, dBefore, d, label); checkRecorded(s0, side.s, d, label); }
       }
       checkDrawn(side.s, side.history, d, side.area, label);
-      side.drags = anewDefault || e.on === 'open' ? [] : side.drags.flatMap(old => followDrag(old, s0, side.s, d, declared, side.history.undo));
+      side.drags = anewDefault || e.on === 'open' ? [] : side.drags.flatMap(old => followDrag(old, s0, side.s, d, declared, side.history.undo, dBefore));
       checkDragged(side.drags, side.s, d, side.area, label);
     });
     if (e.on === 'declare' && before.every(s => followsDefault(s, dBefore, d))) frozenAuto[sides[0].s.scope]?.clear();
@@ -844,6 +831,20 @@ it('C13: resumes comparing preferredSeen once a later common declaration is answ
     { on: 'declare', shown: {}, prefs: { third: 900 }, revise: false },
     { on: 'act', acts: [{ do: 'mode', mode: 'fit' }] },
   ], true);
+});
+
+it('900001: a declared panel returning as a tab keeps the track height', () => {
+  run(
+    { rows: 'detail', main: 200, lower: 200, memory: 250, seen: {}, hidden: false },
+    { steps: false, shown: { third: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'act', acts: [{ do: 'resize', row: 0, px: 250 }, { do: 'dropBelow', id: 'third', row: 0 }] },
+      { on: 'declare', shown: { third: false }, prefs: {}, revise: true },
+      { on: 'act', acts: [{ do: 'dropBelow', id: 'tab', row: 0 }] },
+      { on: 'declare', shown: { third: true }, prefs: {}, revise: true },
+    ],
+  );
 });
 
 describe.each([['without steps', false], ['with steps', true]])('row heights %s', (name, steps) => {

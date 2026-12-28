@@ -4,10 +4,13 @@ import { act, useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, spaceId, type AnalysisSelection, type MenuViewPanels, type PanelInstance } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { useMainTabOptional } from '@ap/kernel/host';
+import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, spaceId, type AnalysisSelection, type MenuViewPanels, type PanelInstance, type Session } from '@ap/contracts';
+import * as kernel from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useTabWork, useUnsavedGuard } from '@ap/kernel';
+import { useMainTabOptional, useScreenSessionGeneration } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useLeaveRequest, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
+import { installResizeObserver } from '../../../dock/__tests__/harness';
+import { PanelWorkspace } from '../../PanelWorkspace';
 import { panelSlots, type PanelSlotRules } from '../model';
 import type { OpenPanel } from '../projection';
 import { useWorkspacePanels, type PanelStatus, type WorkspacePanels } from '../useWorkspacePanels';
@@ -49,7 +52,7 @@ const registry = createRegistry({
   menus: [menu, testMenu({ id: 'other', path: '/other', group: groupId('demo'), permission, primary: false })],
 });
 
-interface Props { rules?: PanelSlotRules; status?: PanelStatus; hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; saveBlocked?: { ko: string; en: string } | undefined; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
+interface Props { renderWorkspace?: boolean; inspectKept?: (value: unknown) => void; rules?: PanelSlotRules; status?: PanelStatus | (() => PanelStatus); hold?: Record<string, AnalysisSelection | null>; dirty?: boolean; depth?: number; away?: readonly string[]; saveBlocked?: { ko: string; en: string } | undefined; workspace?: boolean; onClosed?: (panel: OpenPanel, cleared: readonly string[]) => void }
 let host: HTMLDivElement;
 let root: Root;
 let panels: WorkspacePanels<PanelStatus>;
@@ -59,7 +62,7 @@ let toasts: ReturnType<typeof useToastsForTest>;
 let leave: ReturnType<typeof useLeaveRequest>;
 let focusReturn: ReturnType<typeof vi.fn<() => void>>;
 
-function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth, away, saveBlocked, onClosed, workspace = true }: Props) {
+function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dirty = false, depth, away, saveBlocked, onClosed, workspace = true, inspectKept, renderWorkspace }: Props) {
   platform = usePlatform();
   views = useSavedViews();
   leave = useLeaveRequest();
@@ -67,29 +70,51 @@ function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dir
   useUnsavedGuard(dirty, { leaves: 'address' });
   panels = useWorkspacePanels(rules, {
     hold, depth, focusReturn, away, saveBlocked, onClosed, titles: { orig: { ko: '원본', en: 'Original' } },
-    useFacts: () => ({ facts: status, status: { orig: status } }),
+    useFacts: () => {
+      const current = typeof status === 'function' ? status() : status;
+      return { facts: current, status: { orig: current } };
+    },
   });
   // Stands for a mounted `PanelWorkspace`, which takes every request it is given.
   const { reveal } = panels.workspace;
-  useEffect(() => { if (workspace) reveal?.onHandled?.(); }, [workspace, reveal]);
+  useEffect(() => { if (workspace && !renderWorkspace) reveal?.onHandled?.(); }, [workspace, renderWorkspace, reveal]);
+  if (renderWorkspace) return <PanelWorkspace
+    panels={panels.open.filter(panel => panel.slot === 'trend' || panel.slot === 'orig').map(panel => ({
+      id: panel.slot, title: { ko: panel.slot, en: panel.slot }, render: () => <span>{panel.slot}</span>,
+    }))}
+    presets={[{ id: 'default', label: { ko: '기본', en: 'Default' }, layout: { type: 'group', panels: ['trend', 'orig'] } }]}
+    initialPreset="default" initialMode="fit" compactBelow={0} label={{ ko: '패널', en: 'Panels' }} persistKey="reveal"
+    revealRequest={reveal}
+  />;
+  return inspectKept ? <KeptWorkProbe inspect={inspectKept} /> : null;
+}
+function KeptWorkProbe({ inspect }: { inspect: (value: unknown) => void }) {
+  const work = useTabWork<unknown>();
+  useEffect(() => { inspect(work?.left); }, [inspect, work]);
   return null;
 }
 let tabs: ReturnType<typeof useMainTabOptional>;
-/** Another live tab is another screen, as in an outlet. */
+/** Another live tab or renewed session is another screen, as in `RouteOutlet`. */
 function Tabbed(props: Props) {
   tabs = useMainTabOptional();
+  const sessionGen = useScreenSessionGeneration();
   const menuId = usePlatform().route?.menu.id;
-  return menuId === 'other' ? null : <Harness key={tabs?.screenKey} {...props} />;
+  return menuId === 'other' ? null : <Harness key={`${tabs?.screenKey ?? ''}|${sessionGen}`} {...props} />;
 }
 const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
 /** The server renews the session: the same user, at another revision. */
-let renew: () => Promise<void>;
+let renew: (next?: Session) => Promise<void>;
+let replaceAdapter: () => Promise<void>;
 async function mount(query: string, given: Props = {}, savedViews = createFakeSavedViewStore(), mainTabs = false) {
   window.history.replaceState(null, '', BASE + query);
-  const session = testSession(['analytics:view']);
+  let session = testSession(['analytics:view']);
   const listeners = new Set<() => void>();
-  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
-  renew = () => act(async () => { listeners.forEach(listener => listener()); });
+  const createAdapter = () => testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  let adapter = createAdapter();
+  renew = next => act(async () => {
+    if (next) session = next;
+    listeners.forEach(listener => listener());
+  });
   let props = given;
   const render = (next: Props = {}) => {
     props = { ...props, ...next };
@@ -97,6 +122,7 @@ async function mount(query: string, given: Props = {}, savedViews = createFakeSa
       <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={savedViews} mainTabs={mainTabs}><Tabbed {...props} /></PlatformProvider></I18nProvider>,
     ));
   };
+  replaceAdapter = () => { adapter = createAdapter(); return render(); };
   await render();
   return render;
 }
@@ -876,6 +902,144 @@ describe('live tabs (#4523)', () => {
     store.rows.set('view', { ...row, version: row.version + 1, panels } as typeof row);
   };
 
+  it.each(['tab return', 'renewal'] as const)('keeps a pending reveal by panel key without the result row on %s', async event => {
+    const row = 'synthetic-result-row-701';
+    const inspectKept = vi.fn<(value: unknown) => void>();
+    const render = await mount('', { status: 'pending', inspectKept }, createFakeSavedViewStore(), true);
+    await act(async () => { panels.addChart(madeChart('mine')); });
+    await act(async () => { panels.openItem('trend', row); });
+    expect(panels.item('trend')).toBe(row);
+    expect(panels.item('orig')).toBe(row);
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'trend' });
+
+    if (event === 'tab return') await leaveAndReturn();
+    else await renew();
+
+    const kept = inspectKept.mock.lastCall?.[0];
+    expect(kept).toMatchObject({ entries: expect.arrayContaining([expect.objectContaining({ instance: expect.objectContaining({ id: 'mine' }) })]) });
+    expect.soft(JSON.stringify(kept)).not.toContain(row);
+    expect.soft(kept).not.toHaveProperty('reveal');
+    expect.soft(panels.workspace.reveal).toBeNull();
+    expect(panels.item('trend')).toBe(row);
+    await render({ status: 'ready' });
+    expect.soft(panels.workspace.reveal).toMatchObject({ panelId: 'orig' });
+
+    await act(async () => { platform.setPage({ local: 'synthetic-result-row-702' }); });
+    expect(panels.item('trend')).toBe('synthetic-result-row-702');
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'trend' });
+  });
+
+  it.each(['tab return', 'renewal'] as const)('takes an immediately ready wait exactly once and leaves its spent reveal behind on %s', async event => {
+    const render = await mount('', { status: 'pending' }, createFakeSavedViewStore(), true);
+    await act(async () => { panels.addChart(madeChart('mine')); });
+    await act(async () => { panels.openItem('trend', 'synthetic-result-row-701'); });
+    const from = window.location.pathname + window.location.search;
+    await act(async () => { tabs!.activate('b', '/mars/other', []); });
+    await render({ status: 'ready', workspace: false });
+    await act(async () => { tabs!.activate('a', from, []); });
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'orig', restoreHidden: true, onHandled: expect.any(Function) });
+    await render({ workspace: true });
+    expect(panels.workspace.reveal?.onHandled).toBeUndefined();
+
+    if (event === 'tab return') await leaveAndReturn();
+    else await renew();
+    expect(panels.workspace.reveal).toBeNull();
+  });
+
+  it('reveals a pending panel ready on the first render of the renewed screen', async () => {
+    let status: PanelStatus = 'pending';
+    const render = await mount('', { status: () => status, workspace: false }, createFakeSavedViewStore(), true);
+    await act(async () => { panels.addChart(madeChart('mine')); });
+    await act(async () => { panels.openItem('trend', 'synthetic-result-row-701'); });
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'trend' });
+
+    const tab = tabs!.tab;
+    status = 'ready';
+    await renew();
+    expect(tabs!.tab).toBe(tab);
+    expect(panels.workspace.reveal).toMatchObject({ panelId: 'orig', restoreHidden: true, onHandled: expect.any(Function) });
+    await render({ workspace: true });
+    expect(panels.workspace.reveal?.onHandled).toBeUndefined();
+    await renew();
+    expect(panels.workspace.reveal).toBeNull();
+  });
+
+  it.each(['tab return', 'renewal'] as const)('row 51: the rendered workspace leaves focus and scroll alone after a spent reveal on %s', async event => {
+    const observer = installResizeObserver();
+    observer.resize(1200, 600);
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    const tab = () => host.querySelector<HTMLElement>('[data-tab-panel-id="orig"]');
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    try {
+      const render = await mount('', { status: 'pending', renderWorkspace: true }, createFakeSavedViewStore(), true);
+      await act(async () => { panels.addChart(madeChart('mine')); });
+      await act(async () => { panels.openItem('trend', 'synthetic-result-row-701'); });
+      await render({ status: 'ready' });
+      await vi.waitFor(() => expect(tab()?.getAttribute('aria-selected')).toBe('true'));
+      expect(panels.workspace.reveal?.onHandled).toBeUndefined();
+
+      outside.focus();
+      scroll.mockClear();
+      if (event === 'tab return') await leaveAndReturn();
+      else await renew();
+      await vi.waitFor(() => expect(tab()).not.toBeNull());
+      expect(panels.workspace.reveal).toBeNull();
+      expect(document.activeElement).toBe(outside);
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      observer.restore();
+      outside.remove();
+    }
+  });
+
+  it.each(['person', 'adapter', 'logout'] as const)('keeps only the tab address and equipment in each value, and retires it on %s', async boundary => {
+    const group = 'synthetic-group-701';
+    const chart = 'synthetic-memory-chart-701';
+    const writeStorage = vi.spyOn(Storage.prototype, 'setItem');
+    const row = 'synthetic-result-row-701';
+    type ResumeValue = { settled: { query: string }; awaits?: string[] };
+    const inspect = vi.fn<(value: unknown, facts: kernel.WorkFacts | undefined) => void>();
+    const original = kernel.useTabWork;
+    vi.spyOn(kernel, 'useTabWork').mockImplementation(<T,>() => {
+      const work = original<T>();
+      if (!work) return work;
+      return {
+        ...work,
+        keep(...args: Parameters<typeof work.keep>) {
+          inspect(args[0], args[3]);
+          return work.keep(...args);
+        },
+      };
+    });
+    const scan = vi.fn<(value: unknown) => void>();
+    const store = createFakeSavedViewStore([viewOf(graphOf(madeChart('mine')), { page: [] })]);
+    const saved = structuredClone([...store.rows.values()]);
+    await mount('', { status: 'pending', inspectKept: scan }, store, true);
+    await open('view');
+    await act(async () => { platform.setGlobal({ condition: { customGroup: [group] } }); });
+    await act(async () => { panels.addChart(madeChart(chart)); });
+    await act(async () => { panels.openItem('trend', row); });
+    const [value, facts] = inspect.mock.lastCall! as [ResumeValue, kernel.WorkFacts<ResumeValue>];
+    expect(JSON.parse(value.settled.query)).toMatchObject({ condition: { customGroup: [group] } });
+    expect(facts.alone?.value.settled.query).toEqual(value.settled.query);
+    for (const kept of [value, facts.alone?.value]) {
+      expect(kept).toMatchObject({ awaits: ['orig'] });
+      expect(JSON.stringify(kept)).toContain(chart);
+      expect(JSON.stringify(kept)).not.toContain(row);
+      expect(kept).not.toHaveProperty('reveal');
+    }
+    const from = window.location.pathname + window.location.search;
+    await act(async () => { tabs!.activate('b', '/mars/other', []); });
+    if (boundary === 'adapter') await replaceAdapter();
+    else await renew(testSession(['analytics:view'], { user: { id: boundary === 'logout' ? '' : 'u2' } }));
+    if (boundary === 'logout') await renew(testSession(['analytics:view']));
+    await act(async () => { tabs!.activate('a', from, []); });
+    expect(scan.mock.lastCall).toEqual([undefined]);
+    expect(writeStorage.mock.calls.every(([, value]) => !value.includes(chart))).toBe(true);
+    expect([...store.rows.values()]).toEqual(saved);
+  });
+
   it.each(['/mars/other', BASE])('panels the person changed come back from a tab at %s, not covered by their view, and a save takes them in', async to => {
     await opened();
     await act(async () => { addHeld(); });
@@ -1067,10 +1231,10 @@ describe('live tabs (#4523)', () => {
     await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
   });
 
-  it('a save answered after the session was renewed credits nothing', async () => {
+  it('a save-as answered after the session was renewed keeps the unsaved panels as Mine (#4746)', async () => {
     const { answer } = await saving('new');
-    await leaveAndReturn(async () => { await renew(); await answer(); expect(reloadAsks()).toBe(false); });
-    expect([slots(), views.unsavedPanels]).toEqual([[ONE, TWO], null]);
+    await leaveAndReturn(async () => { await renew(); await answer(); expect(reloadAsks()).toBe(true); });
+    expect([slots(), views.unsavedPanels]).toEqual([[ONE, TWO, ADDED], 'costly']);
   });
 
   /** The write itself waits, so a view opened again meanwhile is still the older version. */
@@ -1090,9 +1254,6 @@ describe('live tabs (#4523)', () => {
 
   // The view is open again from the version before the write, so nothing here holds what the write stored.
   it.each<[string, (answer: () => Promise<void>) => Promise<void>]>([
-    ['a renewed session', async answer => { await renew(); await answer(); await later(); }],
-    ['a session renewed while the tab was hidden', async answer => { await leaveAndReturn(renew); await answer(); await later(); }],
-    ['a session renewed and answered while the tab was hidden', async answer => { await renew(); await later(); await leaveAndReturn(answer); }],
     ['a Scope change', async answer => { await otherScope(); await answer(); await later(); }],
     ['a Scope change, answered while the tab was hidden', async answer => { await otherScope(); await later(); await leaveAndReturn(answer); }],
     ['the same view opened again', async answer => { await open('view'); await answer(); await later(); }],
@@ -1130,11 +1291,11 @@ describe('live tabs (#4523)', () => {
     expect([slots(), views.unsavedPanels, views.state.modified]).toEqual([[ONE, TWO], null, false]);
   });
 
-  it('a renewed session ends what a tab kept: its panels open from their view', async () => {
+  it('a renewed session keeps what a tab kept: its unsaved panels stay (#4746)', async () => {
     await opened();
     await act(async () => { panels.addChart(madeChart('chart')); });
     await leaveAndReturn(renew);
-    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig'], null]);
+    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig', 'saved-instance-chart'], 'costly']);
   });
 
   it('a refused edit is lost with the screen, so its tab asks', async () => {
