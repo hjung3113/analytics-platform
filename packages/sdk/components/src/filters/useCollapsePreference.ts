@@ -85,7 +85,9 @@ export function useCollapsePreference(storageKey: string, summaryText: string, {
     setState(previous => updateSectionSet(previous, key, id, { collapsed: nextCollapsed }));
     writeLocalStorage(`${key}:${id}`, JSON.stringify(nextCollapsed));
   };
-  const { focusAfter, expandRef, collapseRef, liveText } = useCollapseControls(key, collapsed, summaryText);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  const collapseRef = useRef<HTMLButtonElement>(null);
+  const { focusAfter, liveText } = useCollapseControls(key, collapsed, summaryText, expandRef, collapseRef);
 
   const toggle = useCallback((nextCollapsed: boolean) => {
     focusAfter(nextCollapsed);
@@ -97,10 +99,8 @@ export function useCollapsePreference(storageKey: string, summaryText: string, {
 }
 
 /** The two toggles of a collapsible area and its announcement; `collapsed` is what is shown. `focusAfter` queues focus on the opposite toggle (after the layout commit). */
-export function useCollapseControls(key: string, collapsed: boolean, summaryText: string) {
+export function useCollapseControls(key: string, collapsed: boolean, summaryText: string, expandRef: RefObject<HTMLButtonElement | null>, collapseRef: RefObject<HTMLButtonElement | null>) {
   const pendingFocus = useRef<{ key: string; target: 'expand' | 'collapse' } | null>(null);
-  const expandRef = useRef<HTMLButtonElement>(null);
-  const collapseRef = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => {
     if (pendingFocus.current?.key === key && pendingFocus.current.target === 'expand') expandRef.current?.focus();
@@ -133,5 +133,5 @@ export function useCollapseControls(key: string, collapsed: boolean, summaryText
     }
   }, [key, collapsed, summaryText]);
 
-  return { focusAfter, expandRef, collapseRef, liveText: announcement.key === key ? announcement.text : '' };
+  return { focusAfter, liveText: announcement.key === key ? announcement.text : '' };
 }

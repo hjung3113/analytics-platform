@@ -781,8 +781,9 @@ describe.each([['without steps', false], ['with steps', true]] as const)('a rese
   });
   const lower = group('third');
   const seen = { preferredSeen: { main: 302 } };
-  it('a stored arrangement at the heights of a reset stays as it is stored', () => {
-    expect(run(steps, { ...untouched, record: record([[upper, 302], [lower, 215]], seen) }, [area(null), act({ type: 'reset' })])).toMatchObject({ edited: false, stored: proportions });
+  // With steps, the same rows can stand for another arrangement at another step, so the reset is stored (#4748).
+  it('a stored arrangement at the heights of a reset keeps them', () => {
+    expect(run(steps, { ...untouched, record: record([[upper, 302], [lower, 215]], seen) }, [area(null), act({ type: 'reset' })])).toMatchObject({ edited: steps, stored: proportions });
   });
   it.each<[string, object]>([
     ['a dragged height', record([[upper, 302], [lower, 280]], seen)],

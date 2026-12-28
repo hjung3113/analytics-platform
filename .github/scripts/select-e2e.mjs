@@ -23,6 +23,8 @@
 //   packages/sdk/components/src/workspace/ source → also contract-board and 4493-baseline-hosts (#3660)
 //   platform/improvement-items/src/ source → also contract-improvement-items and contract-improvement-analysis-entry (#4903)
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
+//   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
+//   the page, query bar and focus hook files that hand focus on when the conditions line leaves → also conditions-line-focus (#4819)
 //   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
 //     downloads from a built app, and this code decides that (#4443)
 //     (none of these source rules counts __tests__/, __fixtures__/, *.test.* or *.md; the fixture folders named for geometry count whole)
@@ -78,7 +80,10 @@ const WATCHED = [
   // #4903: the only platform/ screen here, because all of its screen code is in its own package. If a screen package change fails E2E on main, decide again whether to add that screen.
   { path: source('platform/improvement-items/src'), specs: ['contract-improvement-items.spec.ts', 'contract-improvement-analysis-entry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
-  { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
+  { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC, 'drawer-focus.spec.ts'] },
+  // #4819: jsdom keeps focus on controls a browser takes it from, so where focus goes is checked only in these two specs.
+  { path: sdkSource('components/src/drawer'), specs: ['drawer-focus.spec.ts'] },
+  { path: /^packages\/sdk\/(?:components\/src\/archetypes\/(?:PlatformPage|WorkspaceQueryBar)|shell\/src\/context\/(?:QueryBar|GlobalContextBar)|ui\/src\/useDetachFocusFallback)\.tsx?$/, specs: ['conditions-line-focus.spec.ts'] },
   { path: /^apps\/platform-web\/src\/dev\/(?:fixtures\/field-rows\/|__tests__\/field-rows\.fixture\.tsx$)/, specs: ['contract-field-rows.spec.ts'] },
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
@@ -305,7 +310,13 @@ function selfTest() {
     ['apps/platform-web/src/dev/fixtures/field-rows/index.html', 'contract-field-rows.spec.ts'],
     ['apps/platform-web/src/dev/__tests__/field-rows.fixture.tsx', 'contract-field-rows.spec.ts'],
   ]);
-  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: the drawer also runs its focus spec', pr([`${C}drawer/DetailDrawer.tsx`], all),
+    sub(`contract-chart.spec.ts drawer-focus.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${C}archetypes/PlatformPage.tsx`, `${C}archetypes/WorkspaceQueryBar.tsx`, 'packages/sdk/ui/src/useDetachFocusFallback.ts']) check(`watch: PR ${f} → conditions line focus`, pr([f], all),
+    sub(`conditions-line-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of ['QueryBar.tsx', 'GlobalContextBar.tsx']) check(`watch: PR shell ${f} → conditions line focus`, pr([`packages/sdk/shell/src/context/${f}`], all),
+    sub('conditions-line-focus.spec.ts', 'true'));
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec and base-path`, pr([f], all), sub('contract-board.spec.ts', 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
@@ -364,7 +375,7 @@ function selfTest() {
   ]) check(`cold open: none for PR ${f}`, pr([f]), NONEV);
   // Test-only paths under the watched prefixes start no base-path run; the fixture folders keep their geometry spec.
   for (const [f, want] of [
-    [`${HELD_SURFACES_FIXTURE}/main.tsx`, sub(HELD_SURFACES_SPEC)],
+    [`${HELD_SURFACES_FIXTURE}/main.tsx`, sub(`drawer-focus.spec.ts ${HELD_SURFACES_SPEC}`)],
     [`${HELD_TABLE_FIXTURE}/main.tsx`, sub(HELD_TABLE_SPEC)],
     ['packages/host/app-host/src/test-setup.ts', NONEV],
     ['packages/sdk/shell/src/test-setup.ts', NONEV],

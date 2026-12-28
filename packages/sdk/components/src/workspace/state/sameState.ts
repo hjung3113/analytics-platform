@@ -10,6 +10,7 @@ function sameFields(left: unknown, right: unknown, limits: boolean): boolean {
   return entries.length === peer.size && entries.every(([key, value]) => peer.has(key) && sameFields(value, peer.get(key), limits));
 }
 
+export const sameValue = (left: unknown, right: unknown): boolean => sameFields(left, right, false);
 /** Whether both states are stored alike. They can still draw a row differently, because its limit is not stored. */
 export const sameStored = (left: WorkspaceState, right: WorkspaceState): boolean => sameFields(left, right, false);
 

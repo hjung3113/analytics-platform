@@ -7,7 +7,7 @@ import { formatQuerySummary, summaryPreset } from '../filters/querySummary';
 import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExtension } from '../filters/QueryBarExtension';
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
-import { focusQueryRowFallback, LeavePageMenuContext, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
+import { focusQueryBarFallback, focusQueryRowFallback, LeavePageMenuContext, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { isInlineEditor, usePageExtension, type PageExtensionSurface } from './usePageExtension';
 import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
 import { createPortal } from 'react-dom';
@@ -379,6 +379,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   };
   // If contextExtension unmounts while focus is inside its portaled controls, keep focus in the query row or page fallback (#3684).
   const watchExtensionContent = useDetachFocusFallback(() => focusQueryRowFallback(root.current));
+  // The whole conditions line can leave with focus on one of its chips or in their `+n` list (#4819).
+  const chipList = useRef<HTMLDivElement>(null);
+  const watchChips = useDetachFocusFallback(() => focusQueryBarFallback(root.current), () => [chipList.current]);
   // If the favorite button disappears while focused, keep focus on the adjacent heading without opening its tooltip (#3684).
   const watchFavoriteButton = useDetachFocusFallback(() => {
     const target = heading.current;
@@ -471,7 +474,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const pageExtension = usePageExtension({
     surface: extensionSurface, pageKey: extensionKey, enabled: renderExtension, workspacePage, menuId: menu.id,
     issues: queryBarExtension?.issues?.map(({ key }) => key),
+    titleMenu: headerMenu,
   });
+  const { controls: headControls, watch: headWatch, isMoving: headIsMoving } = pageExtension.focus;
+  const headFocus = useMemo(() => ({ controls: headControls, watch: headWatch, isMoving: headIsMoving }), [headControls, headWatch, headIsMoving]);
   const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
   const failedKey = queryResult?.failed && errorGuidance(queryResult.message).blocked ? 'sharedOutcomeBlocked' : 'stateError';
@@ -509,10 +515,11 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const legacyFolded = shownBarStatus?.folded === true;
   const queryRow = useMemo(() => ({
     status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded,
+    focus: headFocus, chips: { watch: watchChips, list: chipList },
     line: { active: workspaceActive, extension, notes,
       noticeStatus: completion ? <p className="mb-2 t-caption text-text-secondary">{completion}</p> : workspaceStatus,
       summary, pending: pendingText, issues, registerToolbar },
-  }), [workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
+  }), [headFocus, watchChips, workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
     extension, notes, completion, summary, pendingText, issues, registerToolbar]);
   // Scope the live line bridge to the host slot. Workspace toolbars, declared triggers and KPI tiles still belong to the page.
   const liveRow = useMemo(() => ({
