@@ -71,32 +71,27 @@ export function readChartKeys(value: unknown): ChartKeys {
   if (value.own === undefined) return { v: 1, set };
   if (!isPlainRecord(value.own)) return DEFAULT_CHART_KEYS;
 
-  const own: Record<string, string | null> = {};
-  let count = 0;
+  const entries: [string, string | null][] = [];
 
   for (const [id, raw] of Object.entries(value.own)) {
-    if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
     if (!isChartActionId(id)) {
       if (raw === null || typeof raw === 'string') {
-        own[id] = raw;
-        count += 1;
+        entries.push([id, raw]);
       }
       continue;
     }
 
     if (raw === null) {
-      own[id] = null;
-      count += 1;
+      entries.push([id, null]);
       continue;
     }
 
     if (typeof raw === 'string' && refusal(raw, chartActionById(id).takes) === null) {
-      own[id] = raw;
-      count += 1;
+      entries.push([id, raw]);
     }
   }
 
-  return count > 0 ? { v: 1, set, own } : { v: 1, set };
+  return entries.length > 0 ? { v: 1, set, own: Object.fromEntries(entries) } : { v: 1, set };
 }
 
 /**
@@ -191,7 +186,8 @@ function findActionByBinding(
 
 /**
  * Maps a plain wheel, drag or key event plus optional held letter code to an action id, or `null`.
- * Trackpad pinch (`ctrlKey` wheel with no other modifier or held letter) stays `time.zoom` unless another action owns `Mod+Wheel`.
+ * Trackpad pinch (`ctrlKey` wheel with no other modifier) answers the `Mod+Wheel` owner, else `time.zoom`,
+ * even when a letter is held (unless an exact held-letter binding matches first).
  */
 export function actionOf(
   keymap: ChartKeymap | ReadonlyMap<ChartActionId, string | null>,
@@ -229,9 +225,9 @@ export function actionOf(
   const matched = findActionByBinding(bindings, binding);
   if (matched !== null) return matched;
 
-  // Trackpad pinch emits ctrlKey wheel with no other modifiers: keep it as time.zoom unless another action owns Mod+Wheel.
-  if (event.ctrlKey && !event.metaKey && !shift && !alt && validHeld === null) {
-    return 'time.zoom';
+  // Trackpad pinch emits ctrlKey wheel with no other modifiers: honor the bare Mod+Wheel owner, else time.zoom, whether or not a letter is held.
+  if (event.ctrlKey && !event.metaKey && !shift && !alt) {
+    return findActionByBinding(bindings, 'Mod+Wheel') ?? 'time.zoom';
   }
 
   return null;

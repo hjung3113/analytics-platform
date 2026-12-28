@@ -6,8 +6,7 @@
       "maxProperties": 200,
       "type": "object",
       "propertyNames": {
-        "type": "string",
-        "pattern": "^(?:favorites|recents|lastScope|lang|motion|theme|chartKeys|columns:[A-Za-z0-9_.-]{1,100})$"
+        "type": "string"
       },
       "additionalProperties": {
         "$ref": "#/$defs/__schema0"

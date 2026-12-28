@@ -13,7 +13,9 @@ export type ParsedBinding = {
 
 const HELD_LETTER_PATTERN = /^Key[A-Z]$/;
 
-const VALID_KEY_CODES: ReadonlySet<string> = new Set([
+// Supported physical `KeyboardEvent.code` vocabulary (plus canonical `Plus`/`Minus` aliases).
+// Any code outside this list cannot be chosen as a binding or dispatched.
+export const VALID_KEY_CODES: ReadonlySet<string> = new Set([
   'Plus',
   'Minus',
   ...Array.from({ length: 26 }, (_, i) => `Key${String.fromCharCode(65 + i)}`),
@@ -40,6 +42,9 @@ const VALID_KEY_CODES: ReadonlySet<string> = new Set([
   'BracketLeft',
   'BracketRight',
   'Backslash',
+  'IntlBackslash',
+  'IntlRo',
+  'IntlYen',
   'Semicolon',
   'Quote',
   'Comma',
@@ -107,11 +112,10 @@ export function isHeldLetterCode(code: string): boolean {
 
 /**
  * Normalizes a physical `KeyboardEvent.code` and Shift state into the canonical key code:
- * `Equal` (with or without Shift) and `NumpadAdd` become `Plus`; `Minus` and `NumpadSubtract` become `Minus`.
+ * `Equal` and `NumpadAdd` both become `Plus` without Shift; `Minus` and `NumpadSubtract` become `Minus`.
  */
 export function normalizeKeyCode(code: string, shift: boolean): { code: string; shift: boolean } | null {
-  if (code === 'Equal') return { code: 'Plus', shift: false };
-  if (code === 'NumpadAdd') return { code: 'Plus', shift };
+  if (code === 'Equal' || code === 'NumpadAdd') return { code: 'Plus', shift: false };
   if (code === 'Minus' || code === 'NumpadSubtract') return { code: 'Minus', shift };
   if (VALID_KEY_CODES.has(code)) return { code, shift };
   return null;
@@ -185,6 +189,7 @@ export function refusal(binding: string, takes: ChartActionTakes): Text | null {
   }
 
   if (parsed.takes === 'key') {
+    if (parsed.code === 'Plus' && parsed.shift) return REFUSAL_REASONS.invalidForAction;
     if (PLATFORM_BINDINGS.has(binding)) return REFUSAL_REASONS.platform;
     if (FIXED_CHART_BINDINGS.has(binding)) return REFUSAL_REASONS.fixedChart;
     if (BROWSER_BINDINGS.has(binding)) return REFUSAL_REASONS.browser;
@@ -210,6 +215,9 @@ const KEY_LABELS: Record<string, string> = {
   Period: '.',
   Slash: '/',
   Backquote: '`',
+};
+
+const NUMPAD_KEY_LABELS: Record<string, string> = {
   NumpadEnter: 'Enter',
   NumpadMultiply: '*',
   NumpadDivide: '/',
@@ -226,6 +234,8 @@ const BINDING_LABELS = {
 function keyCodeLabel(code: string, lang: 'ko' | 'en'): string {
   const fixed = KEY_LABELS[code];
   if (fixed !== undefined) return fixed;
+  const numpad = NUMPAD_KEY_LABELS[code];
+  if (numpad !== undefined) return `${BINDING_LABELS.numpadPrefix[lang]}${numpad}`;
   if (HELD_LETTER_PATTERN.test(code)) return code.slice(3);
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
   if (/^Numpad[0-9]$/.test(code)) return `${BINDING_LABELS.numpadPrefix[lang]}${code.slice(6)}`;

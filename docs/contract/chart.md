@@ -30,3 +30,4 @@
 | §16 (13) | 차트를 그릴 수 없는 환경 | [16-13-no-render-environment.md](chart/16-13-no-render-environment.md) |
 | §16 (14) | Persistent Annotation과 선택 기능 (Decided) | [16-14-persistent-annotation-and-selection.md](chart/16-14-persistent-annotation-and-selection.md) |
 | §16 (15) | 글자 자리 (Decided) | [16-15-text-fitting.md](chart/16-15-text-fitting.md) |
+| §16 (16) | 차트 조작 목록과 단축키 (Decided) | [16-16-chart-actions-and-keys.md](chart/16-16-chart-actions-and-keys.md) |

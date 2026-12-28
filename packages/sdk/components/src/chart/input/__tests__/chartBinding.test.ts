@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bindingLabel, formatBinding, parseBinding, refusal } from '../chartBinding';
+import { VALID_KEY_CODES, bindingLabel, formatBinding, parseBinding, refusal } from '../chartBinding';
 import type { ChartActionTakes } from '../chartActions';
 
 describe('parseBinding and formatBinding', () => {
@@ -15,6 +15,9 @@ describe('parseBinding and formatBinding', () => {
     ['Minus', { takes: 'key', mod: false, shift: false, alt: false, held: null, code: 'Minus' }],
     ['Shift+ArrowUp', { takes: 'key', mod: false, shift: true, alt: false, held: null, code: 'ArrowUp' }],
     ['Mod+Shift+Alt+KeyB', { takes: 'key', mod: true, shift: true, alt: true, held: null, code: 'KeyB' }],
+    ['IntlBackslash', { takes: 'key', mod: false, shift: false, alt: false, held: null, code: 'IntlBackslash' }],
+    ['IntlRo', { takes: 'key', mod: false, shift: false, alt: false, held: null, code: 'IntlRo' }],
+    ['IntlYen', { takes: 'key', mod: false, shift: false, alt: false, held: null, code: 'IntlYen' }],
   ] as const)('round-trips canonical binding %s', (raw, expected) => {
     const parsed = parseBinding(raw);
     expect(parsed).toEqual(expected);
@@ -130,8 +133,14 @@ describe('refusal', () => {
     ['Shift+KeyZ', 'wheel'],
     ['Shift+KeyZ', 'drag'],
     ['not-a-binding', 'key'],
+    ['Shift+Plus', 'key'],
+    ['Mod+Shift+Plus', 'key'],
+    ['Shift+Alt+Plus', 'key'],
+    ['Mod+Shift+Alt+Plus', 'key'],
   ])('refuses mismatched or malformed binding %s for %s', (binding, takes) => {
-    expect(refusal(binding, takes)).not.toBeNull();
+    const reason = refusal(binding, takes);
+    expect(reason).not.toBeNull();
+    expect(reason?.en).toBe('Not a valid binding for this action');
   });
 });
 
@@ -151,7 +160,24 @@ describe('bindingLabel', () => {
     ['Minus', 'en', false, '−'],
     ['Drag', 'ko', false, '끌기'],
     ['Shift+Drag', 'en', false, 'Shift+Drag'],
+    ['NumpadMultiply', 'ko', false, '숫자판 *'],
+    ['NumpadMultiply', 'en', false, 'Num *'],
+    ['NumpadDivide', 'ko', false, '숫자판 /'],
+    ['NumpadDivide', 'en', false, 'Num /'],
+    ['NumpadDecimal', 'ko', false, '숫자판 .'],
+    ['NumpadDecimal', 'en', false, 'Num .'],
+    ['NumpadEnter', 'ko', false, '숫자판 Enter'],
+    ['NumpadEnter', 'en', false, 'Num Enter'],
   ] as const)('formats %s (%s, mac=%s) as %s', (binding, lang, mac, expected) => {
     expect(bindingLabel(binding, lang, mac)).toBe(expected);
+  });
+
+  it.each(['ko', 'en'] as const)('gives every distinct valid key code a unique label in %s', (lang) => {
+    const seen = new Map<string, string>();
+    for (const code of VALID_KEY_CODES) {
+      const label = bindingLabel(code, lang, false);
+      expect(seen.get(label), `${code} shares label "${label}" with ${seen.get(label)}`).toBeUndefined();
+      seen.set(label, code);
+    }
   });
 });

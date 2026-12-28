@@ -22,6 +22,33 @@ describe('readChartKeys (section 5 table)', () => {
     expect(map.bindings.has('future.action' as never)).toBe(false);
   });
 
+  it('preserves constructor, prototype and __proto__ as unknown action ids through JSON round-trip', () => {
+    const input = JSON.parse(
+      '{"v":1,"set":"letters","own":{"constructor":"KeyQ","prototype":null,"__proto__":"KeyB","view.back":"Shift+KeyB"}}',
+    );
+    const read = readChartKeys(input);
+    expect(read.own).toBeDefined();
+    expect(Object.getPrototypeOf(read.own)).toBe(Object.prototype);
+    expect(Object.hasOwn(read.own!, 'constructor')).toBe(true);
+    expect(Object.hasOwn(read.own!, 'prototype')).toBe(true);
+    expect(Object.hasOwn(read.own!, '__proto__')).toBe(true);
+    expect(read.own!['constructor']).toBe('KeyQ');
+    expect(read.own!['prototype']).toBeNull();
+    expect(Object.getOwnPropertyDescriptor(read.own!, '__proto__')?.value).toBe('KeyB');
+
+    const roundTripped = JSON.parse(JSON.stringify(read)) as ChartKeys;
+    expect(Object.hasOwn(roundTripped.own!, 'constructor')).toBe(true);
+    expect(Object.hasOwn(roundTripped.own!, 'prototype')).toBe(true);
+    expect(Object.hasOwn(roundTripped.own!, '__proto__')).toBe(true);
+    expect(roundTripped.own!['constructor']).toBe('KeyQ');
+    expect(roundTripped.own!['prototype']).toBeNull();
+    expect(Object.getOwnPropertyDescriptor(roundTripped.own!, '__proto__')?.value).toBe('KeyB');
+    expect(roundTripped.own!['view.back']).toBe('Shift+KeyB');
+
+    const map = chartKeymap(read);
+    expect(map.bindings.get('view.back')).toBe('Shift+KeyB');
+  });
+
   it('drops unreadable or refused bindings per action so only those fall back to set defaults', () => {
     const read = readChartKeys({
       v: 1,
@@ -47,6 +74,14 @@ describe('readChartKeys (section 5 table)', () => {
     expect(map.bindings.get('view.all')).toBe('KeyF');
     expect(map.bindings.get('time.pan')).toBeNull();
   });
+
+  it.each(['Shift+Plus', 'Mod+Shift+Plus', 'Shift+Alt+Plus'])(
+    'drops stored %s because Shift never distinguishes Plus',
+    (stored) => {
+      const read = readChartKeys({ v: 1, set: 'ctrl', own: { 'view.all': stored } });
+      expect(read).toEqual({ v: 1, set: 'ctrl' });
+    },
+  );
 
   it.each([
     { v: 2, set: 'letters', own: { 'view.back': 'Shift+KeyB' } },
@@ -101,6 +136,14 @@ describe('actionOf', () => {
     expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', key: '=', shiftKey: false })).toBe('time.zoomIn');
     expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', key: '+', shiftKey: true })).toBe('time.zoomIn');
     expect(actionOf(ctrlMap, { kind: 'key', code: 'NumpadAdd', key: '+', shiftKey: false })).toBe('time.zoomIn');
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'NumpadAdd', key: '+', shiftKey: true })).toBe('time.zoomIn');
+    // Alt+Plus matches shifted NumpadAdd and shifted Equal equally
+    const altPlusMap = chartKeymap({ v: 1, set: 'ctrl', own: { 'view.all': 'Alt+Plus' } });
+    expect(actionOf(altPlusMap, { kind: 'key', code: 'NumpadAdd', shiftKey: true, altKey: true })).toBe('view.all');
+    expect(actionOf(altPlusMap, { kind: 'key', code: 'Equal', shiftKey: true, altKey: true })).toBe('view.all');
+    // International key code dispatch
+    const intlMap = chartKeymap({ v: 1, set: 'ctrl', own: { 'view.all': 'IntlBackslash' } });
+    expect(actionOf(intlMap, { kind: 'key', code: 'IntlBackslash', key: '<' })).toBe('view.all');
     // Minus and NumpadSubtract both mean Minus
     expect(actionOf(ctrlMap, { kind: 'key', code: 'Minus', key: '-', shiftKey: false })).toBe('time.zoomOut');
     expect(actionOf(ctrlMap, { kind: 'key', code: 'NumpadSubtract', key: '-', shiftKey: false })).toBe('time.zoomOut');
@@ -150,5 +193,11 @@ describe('actionOf', () => {
     // When another action claims Mod+Wheel, that action wins
     const reassigned = chartKeymap({ v: 1, set: 'ctrl', own: { 'both.zoom': 'Mod+Wheel' } });
     expect(actionOf(reassigned, { kind: 'wheel', ctrlKey: true })).toBe('both.zoom');
+    // Holding an unrelated letter still falls back to time.zoom or the Mod+Wheel owner
+    expect(actionOf(lettersMap, { kind: 'wheel', ctrlKey: true }, 'KeyQ')).toBe('time.zoom');
+    expect(actionOf(reassigned, { kind: 'wheel', ctrlKey: true }, 'KeyQ')).toBe('both.zoom');
+    // An exact held-letter binding with Mod wins over the bare Mod+Wheel fallback
+    const heldMod = chartKeymap({ v: 1, set: 'ctrl', own: { 'rows.zoom': 'Mod+KeyQ+Wheel' } });
+    expect(actionOf(heldMod, { kind: 'wheel', ctrlKey: true }, 'KeyQ')).toBe('rows.zoom');
   });
 });
