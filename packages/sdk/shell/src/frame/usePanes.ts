@@ -3,8 +3,8 @@ import { createScreenModule, useScreenModule, type useMainTabOptional } from '@a
 import type { Arranged, PanePlace, PanePlaces } from '../tabs/menuPick';
 import { MAIN_PANE, paneElementId } from './sideSplit';
 
-/** Keys that do nothing alone. */
-const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
+/** Keys that do nothing alone: the modifier keys of UI Events, the locks among them. */
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
 
 /** The dock and what places the cards over it. A tab of one screen, or of two side by side, never asks for it, so the start-up chunk has none of it. */
 export const tabDockModule = createScreenModule(async () => {

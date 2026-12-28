@@ -109,6 +109,8 @@ export type MainTabs = {
   sides: () => readonly SideScreen[];
   /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
   sideOpenings: () => number;
+  /** The screen of the last of them, by its id: a new object for each opening. Null before the first one in this document. */
+  sideOpened: () => { id: string } | null;
   /** The record of what was seen in the side screen of `id` in the tab of `screenKey`. */
   sideRecent: (screenKey: string, place: Place) => RecentScreensStore;
   /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it. */
@@ -185,6 +187,8 @@ export type CommitOptions = {
   run?: (address: AddressTransition) => boolean;
   /** Runs once after this write reached the address (`setPage` `onWritten`). */
   onWritten?: () => void;
+  /** Runs when the address asked for is the one shown already, so nothing is written (`navigate` `onShown`). */
+  onSame?: () => void;
 };
 export type ScreenAddress = {
   /** The browser URL for the main screen, or the pane's virtual path and query. */

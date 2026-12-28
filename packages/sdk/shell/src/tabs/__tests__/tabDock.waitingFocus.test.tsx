@@ -66,8 +66,8 @@ const waits = {
   },
   Back: async () => {
     await show(beside('p1', 'b'), beside('p2', 'c'));
-    await show(beside('again', 'b'));
-    act(() => { pane('again').focus(); });
+    await show(beside('p1~again', 'b'));
+    act(() => { pane('p1~again').focus(); });
     await shell.go(() => { window.history.back(); });
     return 'p1';
   },
@@ -138,7 +138,7 @@ each('%s: typing in the first screen goes on', async (_, wait) => {
 each('%s: a modifier alone and a held key do not end the wait', async (_, wait) => {
   await shell.start('/mars/a?v=1');
   const id = await wait();
-  fireEvent.keyDown(document.body, { key: 'Shift' });
+  for (const key of ['Shift', 'CapsLock', 'NumLock', 'ScrollLock']) fireEvent.keyDown(document.body, { key });
   fireEvent.keyDown(document.body, { key: 'Enter', repeat: true });
   await load();
   expect(has(id)).toEqual([false, '옆 화면 메뉴 b']);

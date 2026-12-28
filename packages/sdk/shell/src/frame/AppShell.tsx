@@ -239,7 +239,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
   const panes = usePanes({ mainTab, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp });
-  useSideArrivals({ sides, openings: mainTab?.sideOpenings ?? 0, tab, drawn, working, focusPane: panes.focusPane });
+  useSideArrivals({ sides, opened: mainTab?.sideOpened ?? null, tab, drawn, working, focusPane: panes.focusPane });
   useLayoutEffect(() => { focusPaneRef.current = panes.focusPane; }, [panes.focusPane]);
   const split = panes.kind === 'pair' && !review;
   const docked = panes.kind === 'dock' && !review;

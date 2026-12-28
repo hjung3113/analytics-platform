@@ -14,7 +14,7 @@ import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigation
 import type { OriginRecord } from './return-origin';
 import { hasSeveralTabs, keepWindowTab, openingTab } from './tab-id';
 import type { PaneScreen } from './PaneProviders';
-import { besideOf, readTabStamp, reuseSides, sameSide, sidesChange, stepOf, withTabStamp, type SideScreen, type TabStamp } from './tab-stamp';
+import { besideOf, cellOf, readTabStamp, reuseSides, sameSide, sidesChange, stepOf, withTabStamp, type SideScreen, type TabStamp } from './tab-stamp';
 import type { HostPlatform } from './types';
 import { readOver, saysBack, splitWindow, windowHref, withOver, type ScreenOver } from './window-stamp';
 
@@ -292,7 +292,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const sideOnly = options.sideEdit !== undefined || options.settings !== undefined;
     const readUrl = () => readEntry(location).url ?? '';
     /** A pending focus request is the first screen's, so a write beside or over it never takes it away. */
-    const refused = (cancelFocus = false, report?: 'NavTargetRefused' | 'NavMovedUnderWrite'): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report });
+    const refused = (cancelFocus = false, report?: 'NavTargetRefused' | 'NavMovedUnderWrite', onSame?: () => void): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report, onSame });
     /** The writer's screen is still shown. */
     const mayWrite = () => !options.authority || options.authority();
     const asks = () => sideOnly ? entry.arrival.url : writeHref(request, options.kind === 'redirect' ? readUrl() : '');
@@ -312,7 +312,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const keepsTabWork = env.keepsTabWork?.(url, asked.stamp);
     const shownUrl = readEntry(location).url;
     const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), loses, ...(keepsTabWork && { keepsTabWork }), ...(sides && { sides }) };
-    if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
+    if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize', undefined, options.onSame);
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw, stamp: asked.stamp, hidden: asked.hidden };
 
     // The host runs only after a confirmed leave, and can cancel the write (#2061). One that moved history has overtaken it: what was
@@ -350,13 +350,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   function destination(change: AddressChange, raw: string, next: TabStamp | undefined, env: AddressEnvironment) {
     if (env.guard.asksSideOnly(change)) {
       const id = env.guard.firstSideBlocker(change);
-      const before = seen().stamp?.side;
-      const after = next?.side;
-      const at = id === null ? -1 : before?.findIndex(item => item.id === id) ?? -1;
-      const named = after?.find(item => item.id === id)?.screen;
-      // A new place can occupy the same cell. The guard still protects the old id, while its question names the incoming menu.
-      const incoming = at >= 0 && before?.length === after?.length ? after?.[at] : undefined;
-      const target = named ?? (incoming && !before?.some(item => item.id === incoming.id) ? incoming.screen : undefined);
+      // The guard protects the old id, and its question names the menu that comes to its cell.
+      const target = id === null ? undefined : next?.side.find(item => cellOf(item.id) === cellOf(id))?.screen;
       return env.registry.menus.find(({ id: menuId }) => menuId === target?.menuId)?.label ?? null;
     }
     return env.menuFor(raw)?.label ?? null;
@@ -370,6 +365,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       case 'refused':
         if (plan.cancelFocus) pageNavigation.cancel();
         if (plan.report) report(plan.report, 'until-layout');
+        plan.onSame?.();
         return false;
       case 'held':
         if (!guard.pending()) {

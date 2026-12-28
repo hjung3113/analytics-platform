@@ -28,7 +28,7 @@ type Props = {
   /** The menu screens shown last. */
   last: RefObject<ShownTab | null>;
   attach: (handle: LiveTabsHandle | null) => void;
-  inPlace: (pick: MenuPick, onAgreed?: () => void) => PickOutcome;
+  inPlace: (pick: MenuPick, onShown?: () => void) => PickOutcome;
   hidden: boolean;
   /** The two screens stand over each other and scroll together. */
   stacked: boolean;
@@ -148,15 +148,10 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
         if (!picked) return outcome;
         const { focus } = landMove({ write, ...move }, tabs, shown.tab, gone);
         if (!focus) return inPlace(picked);
-        const bring = () => { setLanding(focus); };
-        // A question about unsaved input refuses the move for now, and its answer runs `bring`. The address that is shown already is refused too, with no more to come.
-        const [first] = shown.screens;
-        if (inPlace(picked, bring) === 'refused') {
-          if (!first || facts.addressOf(first) !== placeOf(picked.href)) return 'refused';
-          bring();
-        }
-        // The screen comes to the front, so the focus is not for who asked.
-        return 'arrives';
+        // The screen comes to the front once its address is the one shown, also later, after a question. The focus is then not for who asked.
+        let isShown = false;
+        inPlace(picked, () => { isShown = true; setLanding(focus); });
+        return isShown ? 'arrives' : 'refused';
       }
       case 'open': {
         const id = newSheet('', new Set()).id;

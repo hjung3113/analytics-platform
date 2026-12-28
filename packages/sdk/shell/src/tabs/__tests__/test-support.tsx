@@ -38,6 +38,8 @@ export let recent: ReturnType<typeof useRecentScreens>;
 let openBeside: ReturnType<typeof useOpenBeside>;
 /** «옆에 열기» of the first screen, whose menu is `id`: a real opening. Its answer. */
 export const beside = async (id: string, period: Parameters<NonNullable<typeof openBeside>['open']>[1] = null) => { let answer = false; await act(async () => { answer = openBeside!.open(id, period); }); await settle(); return answer; };
+/** Two openings in one event, as a consumer can write them. */
+export const besideTwice = async (first: string, second: string) => { await act(async () => { openBeside!.open(first, null); openBeside!.open(second, null); }); await settle(); };
 function Probe() { host = useHostPlatform(); main = useMainTab(); recent = useRecentScreens(); openBeside = useOpenBeside(); return null; }
 export const session = testSession(['platform:view']);
 export const otherPerson = { ...session, user: { ...session.user, id: 'another-person' } };

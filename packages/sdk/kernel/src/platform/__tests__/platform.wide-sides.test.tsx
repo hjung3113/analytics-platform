@@ -129,10 +129,10 @@ describe('useOpenBeside().open with multiple side panes (#4523)', () => {
     mount();
     act(() => { expect(beside!.open('m1', range)).toBe(true); });
     const firstId = tabs.sides[0]!.id;
-    expect(tabs.sides.map(s => [s.id, s.screen.menuId])).toEqual([[expect.stringMatching(/^s[a-z0-9]+$/), 'm1']]);
+    expect(tabs.sides.map(s => [s.id, s.screen.menuId])).toEqual([[expect.stringMatching(/^(side~)?s[a-z0-9]+$/), 'm1']]);
 
     act(() => { expect(beside!.open('m2', range)).toBe(true); });
-    expect(tabs.sides.map(s => [s.id, s.screen.menuId])).toEqual([[expect.stringMatching(/^s[a-z0-9]+$/), 'm2']]);
+    expect(tabs.sides.map(s => [s.id, s.screen.menuId])).toEqual([[expect.stringMatching(/^(side~)?s[a-z0-9]+$/), 'm2']]);
     expect(tabs.sides[0]!.id).not.toBe(firstId);
   });
 

@@ -23,8 +23,8 @@ export type PaneScreen = {
 export type CarriedPeriod = { menuId: string; before: { from: string | null; to: string | null } };
 
 type PaneStores = { draft: DraftStore; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
-/** Navigation options that act only on the main screen: its history entry, address fragment, leave guard and usage trail. */
-type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden';
+/** Navigation options that act only on the main screen: its history entry, address fragment, leave guard, usage trail and its place in front. */
+type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden' | 'onShown';
 /** Every other option has to be named where a pane writes its own route, so one that is dropped, or a new one, fails the typecheck. */
 type PaneWriteOptions = { [K in Exclude<keyof ScreenNavigationOptions, 'replace' | MainOnlyOption>]-?: ScreenNavigationOptions[K] | undefined };
 const PaneStoresContext = createContext<ReadonlyMap<string, PaneStores> | null>(null);

@@ -3,7 +3,7 @@ import { isRecord } from '@ap/contracts';
 import { enterPane } from '../../links/detail-expansion';
 import { readPaneScreen } from '../../host';
 import type { PaneScreen } from '../PaneProviders';
-import { besideOf, normalizeSides, readTabStamp, sameSide, sidesChange, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
+import { applySideEdit, besideOf, cellOf, newSideId, normalizeSides, readTabStamp, sameSide, sidesChange, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
 
 const s = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
 const first = s('first', '?v=1&q=a');
@@ -157,4 +157,69 @@ it('reads stored screens with the public unary callback and drops every home', (
   const home = { tab: 'callback-source', side: null };
   const screens = [{ ...first, home }, { ...second, home }];
   expect(screens.map(readPaneScreen)).toEqual([first, second]);
+});
+
+describe('the cell in the id of a side screen', () => {
+  const open = (sides: readonly SideScreen[], id: string, over: string | null, screen = third) => applySideEdit(sides, { do: 'open', id, over, screen }) as SideScreen[];
+  const ids = (sides: readonly SideScreen[]) => sides.map(({ id }) => id);
+  const pair: SideScreen[] = [{ id: 'side~s1', screen: first }, { id: 's2', screen: second }];
+
+  it('is taken over by a screen opened there, and is a new one beside others', () => {
+    expect(ids(open(pair, 's9', 'side~s1'))).toEqual(['side~s9', 's2']);
+    expect(ids(open(pair, 's9', 's2'))).toEqual(['side~s1', 's2~s9']);
+    // The same menu at the same path values stays the screen it is.
+    expect(ids(open(pair, 's9', 's2', { ...second, query: '?v=1' }))).toEqual(['side~s1', 's2']);
+    expect(ids(open(pair, 's9', null))).toEqual(['side~s1', 's2', 's9']);
+    expect(ids(open(pair, 's9', 'gone'))).toEqual(['side~s1', 's2', 's9']);
+    expect(ids(open([], 's9', null))).toEqual(['side~s9']);
+    expect(ids(open([], 's9', 'gone'))).toEqual(['side~s9']);
+  });
+
+  it('does not make the id longer, however often a screen is opened there', () => {
+    let sides: readonly SideScreen[] = pair;
+    for (let i = 10; i < 60; i += 1) sides = open(sides, `s${i}`, sides[1]!.id, i % 2 ? first : third);
+    expect(ids(sides)).toEqual(['side~s1', 's2~s59']);
+  });
+
+  it('is never shared by two screens of a list, whatever is opened and closed', () => {
+    let seed = 7;
+    const next = (below: number) => { seed = (seed * 16807) % 2147483647; return seed % below; };
+    let sides: SideScreen[] = [];
+    for (let i = 0; i < 2000; i += 1) {
+      const at = sides[next(Math.max(sides.length, 1))]?.id ?? null;
+      const [does, screen] = [next(3), [first, second, third][next(3)]!];
+      if (does === 0 && at !== null) sides = applySideEdit(sides, { do: 'close', id: at }) as SideScreen[];
+      else if (does === 1 || sides.length < 7) sides = open(sides, newSideId(), does === 1 ? at : null, screen);
+      expect(new Set(ids(sides).map(cellOf)).size).toBe(sides.length);
+    }
+  });
+
+  it.each<[string, unknown[], string[]]>([
+    ['two of one cell', ['side~a', 'side~b', 'side'], ['side~a', 'side-2', 'side-3']],
+    ['no name of a cell, or nothing after it', ['~a', '~b', 'x~', 'x'], ['~a', 'side', 'x~', 'side-2']],
+    ['more than one mark', ['x~a~b', 'y~~', 'toString'], ['x~a~b', 'y~~', 'toString']],
+    ['no id', [undefined, 'side~a', '', 4], ['side', 'side-2', 'side-3', 'side-4']],
+  ])('keeps every screen in its order for ids from outside: %s', (_name, given, expected) => {
+    const screens = given.map((_, i) => s(`m${i}`));
+    const read = readTabStamp(entry(screens.map((screen, i) => ({ ...screen, id: given[i] }))))!.side;
+    expect([ids(read), read.map(({ screen }) => screen)]).toEqual([expected, screens]);
+    expect(normalizeSides(screens.map((screen, i) => ({ id: given[i] as string, screen })))).toEqual(read);
+  });
+
+  // Frozen from v0.69.1: how the released version gives the screens of an entry their ids.
+  const releasedIds = (raws: readonly unknown[]) => {
+    const taken = new Set<string>();
+    return raws.map(raw => {
+      let id = typeof raw === 'string' && raw !== '' && !taken.has(raw) ? raw : 'side';
+      for (let i = 2; taken.has(id); i += 1) id = `side-${i}`;
+      taken.add(id);
+      return id;
+    });
+  };
+  it('reads the entries of the released version as they are, which reads the new ones so too', () => {
+    const released = ['side', 's4k2', 'side-2'];
+    expect(ids(readTabStamp(entry([first, { ...second, id: 's4k2' }, { ...third, id: 'side-2' }]))!.side)).toEqual(released);
+    const written = withTabStamp({}, { owner: 'owner-1', tab: 'tab-a', side: open(pair, 's9', 's2') }) as { apTab: { side: { id?: unknown }[] } };
+    expect(releasedIds(written.apTab.side.map(({ id }) => id))).toEqual(['side~s1', 's2~s9']);
+  });
 });

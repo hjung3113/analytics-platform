@@ -37,28 +37,27 @@ export const newStep = () => `e${Math.random().toString(36).slice(2, 10)}`;
 /** Random non-empty id for a side screen opened beside another. */
 export const newSideId = () => `s${Math.random().toString(36).slice(2, 10)}`;
 
-function freeSideId(taken: ReadonlySet<string>): string {
-  if (!taken.has('side')) return 'side';
-  for (let i = 2; ; i++) {
-    const name = `side-${i}`;
-    if (!taken.has(name)) return name;
-  }
+/**
+ * The cell a side screen stands in: the part of its id before the first `~`, or all of an id without one. A screen opened over another gets a new id in the same
+ * cell, so its records are its own while its place, focus and size are the ones that were there. A list never holds one cell twice.
+ */
+export const cellOf = (id: string): string => id.split('~', 1)[0] ?? id;
+
+/** Gives one side screen of a list after another its id: the given one, or a free one where that is missing or its cell is taken, also by one of `others`. */
+export function sideIdsOver(others: readonly string[] = []): (given: unknown) => string {
+  const cells = new Set(others.map(cellOf));
+  return given => {
+    let id = typeof given === 'string' && given !== '' && !cells.has(cellOf(given)) ? given : 'side';
+    for (let i = 2; cells.has(cellOf(id)); i += 1) id = `side-${i}`;
+    cells.add(cellOf(id));
+    return id;
+  };
 }
 
-function takeSideId(raw: unknown, taken: Set<string>): string {
-  const id = typeof raw === 'string' && raw !== '' && !taken.has(raw) ? raw : freeSideId(taken);
-  taken.add(id);
-  return id;
-}
-
-/** Gives every item in a whole side-screen list a unique non-empty id. */
+/** Gives every item in a whole side-screen list an id in a cell of its own. */
 export function normalizeSides(items: readonly SideScreenInput[]): SideScreen[] {
-  const taken = new Set<string>();
-  return items.map(item => {
-    const rawId = 'screen' in item ? item.id : undefined;
-    const screen = 'screen' in item ? item.screen : item;
-    return { id: takeSideId(rawId, taken), screen };
-  });
+  const idFor = sideIdsOver();
+  return items.map(item => ('screen' in item ? { id: idFor(item.id), screen: item.screen } : { id: idFor(undefined), screen: item }));
 }
 
 const isSideScreen = (value: unknown): value is PaneScreen => isRecord(value) && typeof value.menuId === 'string'
@@ -93,11 +92,8 @@ export function readTabStamp(state: unknown): TabStamp | undefined {
   // The copy turns a hole into undefined, which `every` would skip.
   const side: unknown[] = [...field.side];
   if (!side.every(isSideScreen)) return;
-  const taken = new Set<string>();
-  const normalized: SideScreen[] = side.map(item => {
-    const { id: rawId, ...rawScreen } = item as PaneScreen & { id?: unknown };
-    return { id: takeSideId(rawId, taken), screen: readScreen(rawScreen) };
-  });
+  const idFor = sideIdsOver();
+  const normalized: SideScreen[] = side.map(item => ({ id: idFor((item as { id?: unknown }).id), screen: readScreen(item) }));
   return { owner: field.owner, tab: field.tab, side: normalized, ...(typeof field.step === 'string' && field.step !== '' && { step: field.step }) };
 }
 
@@ -128,17 +124,17 @@ export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): Sid
     }
     case 'open': {
       const screen = withEnteredQuery(edit.screen);
-      const taken = new Set(sides.map(item => item.id));
-      const id = edit.id !== '' && !taken.has(edit.id) ? edit.id : freeSideId(taken);
       if (edit.over !== null) {
         const index = sides.findIndex(item => item.id === edit.over);
         const before = sides[index];
         if (before) {
           const next = [...sides];
-          next[index] = { id: routeKey(before.screen) === routeKey(screen) ? edit.over : id, screen };
+          next[index] = { id: routeKey(before.screen) === routeKey(screen) ? edit.over : `${cellOf(edit.over)}~${edit.id}`, screen };
           return next;
         }
       }
+      // The only side screen always stands in one cell, so one that is opened again after a close is where the earlier one was.
+      const id = sides.length === 0 ? `side~${edit.id}` : sideIdsOver(sides.map(item => item.id))(edit.id);
       return [...sides, { id, screen }];
     }
   }

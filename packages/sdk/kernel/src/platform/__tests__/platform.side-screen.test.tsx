@@ -5,7 +5,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressStateId, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
-import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
+import { cellOf, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { MainTabContext, type MainTabs } from '../contexts';
 import { useMainMetadata, useScreenMetadata } from '../subscriptions';
@@ -357,6 +357,43 @@ describe('unsaved input in the side screen (#4523)', () => {
     act(() => { confirm(); confirm(); });
     expect([leave, tabs.side, window.history.length, tabs.sideOpenings]).toEqual([null, again, length + 1, sideOpenings + 1]);
     expect([discarded.mock.calls, onWritten.mock.calls.length, shown.left!.draft]).toEqual([[['right']], 1, 'typed left']);
+  });
+
+  it('names the screen of the last opening, in the cell of the one it was opened over', () => {
+    window.history.replaceState(null, '', '/mars/first?v=1');
+    load();
+    expect(tabs.sideOpened).toBeNull();
+    act(() => { tabs.setSide(third); });
+    const first = tabs.sides[0]!.id;
+    expect([tabs.sideOpened, cellOf(first)]).toEqual([{ id: first }, 'side']);
+    act(() => { tabs.setSide(second); });
+    const next = tabs.sides[0]!.id;
+    const opened = tabs.sideOpened;
+    expect([next === first, opened, cellOf(next)]).toEqual([false, { id: next }, 'side']);
+    // The same menu again stays in its place, and is an opening of its own.
+    act(() => { tabs.setSide({ ...second, query: '?v=1&q=one' }); });
+    expect([tabs.sideOpened, tabs.sideOpened === opened]).toEqual([{ id: next }, false]);
+    // A correction is no opening.
+    act(() => { tabs.setSide(third, { replace: true }); });
+    expect([tabs.sideOpened, tabs.sides[0]!.id === next, cellOf(tabs.sides[0]!.id)]).toEqual([{ id: next }, false, 'side']);
+  });
+
+  it('`onShown` runs for an accepted write and for the address that is shown already, and for no other', () => {
+    open('/mars/first?v=1');
+    const onShown = vi.fn();
+    const ask = (href: string, options: object = {}) => { onShown.mockClear(); let moved: boolean | undefined; act(() => { moved = left().navigate(href, { ...options, onShown }); }); return [moved, onShown.mock.calls.length]; };
+    expect(ask('/mars/first?v=1&q=one')).toEqual([true, 1]);
+    expect(ask('/mars/first?v=1&q=one')).toEqual([false, 1]);
+    expect(ask('/mars/first?v=1&q=two', { run: () => false })).toEqual([false, 0]);
+    vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {});
+    expect(ask('/mars/first?v=1&q=two')).toEqual([false, 0]);
+    dirty('left');
+    expect(ask('/mars/second?v=1')).toEqual([false, 0]);
+    act(() => leave!.cancel());
+    expect(onShown).not.toHaveBeenCalled();
+    expect(ask('/mars/second?v=1')).toEqual([false, 0]);
+    act(() => leave!.confirm());
+    expect([onShown.mock.calls.length, here()]).toEqual([1, '/mars/second?v=1']);
   });
 
   it('does not ask when `setSide` gives the address already there, nothing is typed, or it is a `replace`', () => {

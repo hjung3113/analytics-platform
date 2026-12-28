@@ -131,6 +131,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // in the middle of a session change and draw the screen under another key for one pass. Without tabs every entry is the one screen.
   const screenKey = useCallback((entry?: Address) => (mainTabs ? mainAddress.screenKey(tabOwner, entry) : ''), [mainTabs, mainAddress, tabOwner]);
   const sideOpenings = useRef(0);
+  /** The last opening of this document. */
+  const sideOpened = useRef<{ id: string } | null>(null);
   // The accepted entry says which records of its tab are over, whichever way it was reached.
   useLayoutEffect(() => {
     if (!mainTabs) return;
@@ -155,6 +157,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       side: () => mainAddress.side(tabOwner),
       sides: () => mainAddress.sides(tabOwner),
       sideOpenings: () => sideOpenings.current,
+      sideOpened: () => sideOpened.current,
       sideRecent: (key, place) => recents.of(place, key),
       forget: tab => { if (isCurrentGeneration()) tabMemory.close(tab, keyOf); },
       holdTabs: (open, closed) => {
@@ -168,7 +171,12 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         return commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
           ...options, opens, sideEdit, via: null,
           onWritten: () => {
-            if (opens) sideOpenings.current += 1;
+            if (opens && sideEdit.do === 'open') {
+              sideOpenings.current += 1;
+              // Its new id ends with the one minted here. Without such a one it is the same menu at the same path values, which keeps its id.
+              const made = mainAddress.sides(tabOwner).find(({ id }) => id.endsWith(sideEdit.id));
+              sideOpened.current = { id: made?.id ?? sideEdit.over ?? sideEdit.id };
+            }
             onWritten?.();
           },
           authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
@@ -288,7 +296,8 @@ function writersOfTab({ commit, screenKey, readAddress, app, mainAddress }: Main
     },
     go: (next, options) => write(next, options?.replace ? 'replace' : 'push', {
       focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
-      keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
+      keepFragment: options?.keepFragment, via: options?.via, onSame: options?.onShown,
+      onWritten: options?.onShown ? () => { options.onWritten?.(); options.onShown?.(); } : options?.onWritten,
     }),
   };
 }

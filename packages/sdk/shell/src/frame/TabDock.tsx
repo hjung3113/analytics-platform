@@ -2,7 +2,7 @@ import { Maximize2, Minimize2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
-import { useHostPlatformSelector } from '@ap/kernel/host';
+import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
 import { Button, cn } from '@ap/ui';
 import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
 import type { LayoutNode, Sheet } from '../board/boardModel';
@@ -34,24 +34,12 @@ const LONE_CARD = '[clip-path:polygon(evenodd,-6px_-6px,calc(100%+6px)_-6px,calc
 const GROUPED_CARD = 'rounded-t-none border-0 data-[working=true]:ring-0';
 export const placedCard = (lone: boolean | undefined) => cn(PLACED_CARD, lone ? LONE_CARD : GROUPED_CARD);
 
-/** The enlarged group: its panes, and the arrangement they were in. */
-type Enlarged = { tree: LayoutNode; panes: readonly string[] };
-const panesOf = (tree: LayoutNode) => groupsOf(tree).flatMap(({ panes }) => panes);
-/** An arrangement without its sizes and the tabs in front, with the pane `from` called `to`. */
-const shapeOf = (tree: LayoutNode, from?: string, to?: string) => JSON.stringify(tree, (key, value: unknown) => (key === 'active' || key === 'sizes' ? undefined : value === from ? to : value));
-/**
- * The enlarged group in the arrangement `tree`: the one that still has one of its panes, or the one in its place when its only pane was replaced by another
- * and nothing else changed. Null when it is gone, or only one group is left. The same object while the arrangement is the same.
- */
-function followEnlarged(was: Enlarged, tree: LayoutNode): Enlarged | null {
-  if (JSON.stringify(was.tree) === JSON.stringify(tree)) return was;
-  const groups = groupsOf(tree);
-  if (groups.length < 2) return null;
-  const [before, now] = [panesOf(was.tree), panesOf(tree)];
-  const [gone, came] = [before.filter(id => !now.includes(id)), now.filter(id => !before.includes(id))];
-  const replaced = gone.length === 1 && came.length === 1 && was.panes.length === 1 && was.panes[0] === gone[0] && shapeOf(was.tree, gone[0], came[0]) === shapeOf(tree);
-  const group = groups.find(({ panes }) => panes.some(id => was.panes.includes(id) || (replaced && id === came[0])));
-  return group ? { tree, panes: group.panes } : null;
+/** The group of `tree` that has one of the cells `cells`. */
+const groupWith = (tree: LayoutNode, cells: readonly string[]) => groupsOf(tree).find(({ panes }) => panes.some(id => cells.includes(cellOf(id))));
+/** The cells of the enlarged group, `was` until now, in the arrangement `tree`: null when none of them is there, or only one group is left. The same list while they are the same. */
+function followEnlarged(was: readonly string[], tree: LayoutNode): readonly string[] | null {
+  const now = groupsOf(tree).length < 2 ? undefined : groupWith(tree, was)?.panes.map(cellOf);
+  return now ? (now.join() === was.join() ? was : now) : null;
 }
 
 /** The other panes of `node`, the nearest to `id` first: of its group, then of the groups beside it, those that follow it first. */
@@ -124,14 +112,14 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
 
   // It belongs to the window and to this showing of the tab: no history step and no layout keeps it. The group is enlarged, not one pane of it: another one
   // can come to its front, or take the place of one that Back replaces.
-  const [kept, setEnlarged] = useState<Enlarged | null>(null);
+  const [kept, setEnlarged] = useState<readonly string[] | null>(null);
   const width = useElementWidth(area, !hidden);
   const wide = !(width > 0 && width < STACK_BELOW);
   const enlarged = wide && kept ? followEnlarged(kept, tree) : null;
   if (kept !== enlarged) setEnlarged(enlarged);
   const canMaximize = wide && groupsOf(tree).length > 1;
   /** The pane in front of the enlarged group, by the id of the list. */
-  const maximized = enlarged && (groupsOf(tree).find(({ panes }) => panes.includes(enlarged.panes[0]))?.active ?? null);
+  const maximized = enlarged && (groupWith(tree, enlarged)?.active ?? null);
   /** The person has ended the maximize, with Escape or the button. */
   const restored = useRef(false);
   const latest = useRef({ tree, first });
@@ -141,10 +129,10 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
     const { tree, first } = latest.current;
     const id = pane === MAIN_PANE ? first : pane;
     const group = id === null ? undefined : groupsOf(tree).find(({ panes }) => panes.includes(id));
-    setEnlarged(group ? { tree, panes: group.panes } : null);
+    setEnlarged(group ? group.panes.map(cellOf) : null);
   }, []);
   useLayoutEffect(() => {
-    onCorner(canMaximize ? pane => <PaneSizeButton pane={pane} on={enlarged?.panes.includes(pane === MAIN_PANE ? first : pane) ?? false} onMaximized={maximize} /> : null);
+    onCorner(canMaximize ? pane => <PaneSizeButton pane={pane} on={enlarged?.includes(cellOf(pane === MAIN_PANE ? first : pane)) ?? false} onMaximized={maximize} /> : null);
   }, [canMaximize, enlarged, first, maximize, onCorner]);
   useLayoutEffect(() => () => { onCorner(null); }, [onCorner]);
   const was = useRef<string | null>(null);
@@ -162,7 +150,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ids`, `idOf` and `tree` are new on every render, and neither call is made again once the pane is in front
   useLayoutEffect(() => {
     if (wanted === null || !ids.includes(idOf(wanted))) return;
-    if (enlarged && !enlarged.panes.includes(idOf(wanted))) setEnlarged(null);
+    if (enlarged && !enlarged.includes(cellOf(idOf(wanted)))) setEnlarged(null);
     const fronted = activateInTree(tree, idOf(wanted));
     if (fronted !== tree) arrange(fronted);
   });

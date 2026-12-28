@@ -1,13 +1,14 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useContext, type ContextType } from 'react';
+import { useContext, useState, type ContextType } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useUnsavedGuard } from '@ap/kernel';
 import { useHostPlatform, type PaneScreen } from '@ap/kernel/host';
 import { testSavedView } from '@ap/kernel/testing';
 import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
 import { OpenApprovalReview } from '../../saved-view/approvalReview';
 import { REVIEW_PARTS } from '../../saved-view/reviewParts';
-import { beside, cards, click, eachTabsApp, go, host, inPage, main, mount, search, session, settle, start, title } from './test-support';
+import { beside, besideTwice, cards, click, eachTabsApp, go, host, inPage, main, mount, search, session, settle, start, title } from './test-support';
 
 /** A tab of three screens and more on the assembled shell (#4523): each screen stays the element it is while the dock moves its place. */
 eachTabsApp();
@@ -79,7 +80,7 @@ const select = async (id: string) => { await userEvent.click(tabOf(id)); await s
 /** Shows the menu of `p1` in another opening, one step further; `back` returns to the first one. */
 const again = async () => {
   const entry = window.history.state;
-  const side = entry.apTab.side.map((one: { id: string }) => ({ ...one, id: one.id.replace('p1', 'again') }));
+  const side = entry.apTab.side.map((one: { id: string }) => ({ ...one, id: one.id.replace('p1', 'p1~again') }));
   await act(async () => {
     window.history.pushState({ ...entry, apIdx: entry.apIdx + 1, apTab: { ...entry.apTab, side } }, '');
     window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
@@ -338,11 +339,11 @@ describe('closing a side screen', () => {
 });
 
 it.each<[string, Sheet, string, () => HTMLElement, string?]>([
-  ['its own tab goes to the screen that takes its place', THREE, 'again', () => pane('p1')],
+  ['its own tab goes to the screen that takes its place', THREE, 'p1~again', () => pane('p1')],
   ['the tab of another screen stays', THREE, 'p2', () => tabOf('p2')],
-  ['its own tab in a group with another goes to the screen that takes its place', layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p1'), group('p2'))), 'again', () => pane('p1')],
-  ['its own tab, reached with the keyboard from another screen, goes to the screen that takes its place', THREE, 'again', () => pane('p1'), ''],
-  ['the tab of another screen, reached with the keyboard from it, stays', THREE, 'p2', () => tabOf('p2'), 'again'],
+  ['its own tab in a group with another goes to the screen that takes its place', layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p1'), group('p2'))), 'p1~again', () => pane('p1')],
+  ['its own tab, reached with the keyboard from another screen, goes to the screen that takes its place', THREE, 'p1~again', () => pane('p1'), ''],
+  ['the tab of another screen, reached with the keyboard from it, stays', THREE, 'p2', () => tabOf('p2'), 'p1~again'],
 ])('Back to an earlier opening of the same menu: focus on %s', async (_, saved, from, to, workedIn) => {
   await openLayout(saved);
   await again();
@@ -354,8 +355,8 @@ it.each<[string, Sheet, string, () => HTMLElement, string?]>([
 });
 
 it.each<[string, string, () => HTMLElement, string]>([
-  ['the dock tab of the screen that goes away', 'again', () => tabOf('again'), 'p1'],
-  ['the screen that goes away', 'again', () => note('again'), 'p1'],
+  ['the dock tab of the screen that goes away', 'p1~again', () => tabOf('p1~again'), 'p1'],
+  ['the screen that goes away', 'p1~again', () => note('p1~again'), 'p1'],
   ['the tab of another screen', 'p2', () => tabOf('p2'), 'p2'],
 ])('Back to an earlier opening of the same menu in a narrow window, with the focus on %s, shows the screen that has it', async (_, picked, from, front) => {
   width = 500;
@@ -449,9 +450,9 @@ describe('maximize', () => {
     await openLayout(GROUPED);
     await again();
     await click(button(''));
-    await select('again');
-    act(() => { note('again').focus(); });
-    expect(seen()).toEqual(['again']);
+    await select('p1~again');
+    act(() => { note('p1~again').focus(); });
+    expect(seen()).toEqual(['p1~again']);
     await back();
     expect([seen(), document.activeElement]).toEqual([['p1'], pane('p1')]);
   });
@@ -634,10 +635,10 @@ describe('a request for the focus', () => {
   ])('%s, the maximized screen gives its place to the earlier opening on Back, and the maximize stays', async (_, saved) => {
     await openLayout(saved);
     await again();
-    if (saved === PAIRED) await select('again');
-    await click(button('again'));
-    act(() => { note('again').focus(); });
-    expect(seen()).toEqual(['again']);
+    if (saved === PAIRED) await select('p1~again');
+    await click(button('p1~again'));
+    act(() => { note('p1~again').focus(); });
+    expect(seen()).toEqual(['p1~again']);
     await back();
     expect([seen(), focused(), maximized()]).toEqual([['p1'], 'p1', [true]]);
   });
@@ -712,6 +713,128 @@ describe('a request for the focus', () => {
     await waitFor(() => { expect([isOff(''), focused(), note('').value]).toEqual([[false, false], '', 'draft']); });
   });
 
+  /** Two copies of a menu, `p1` and `p2`, beside another; the first one is closed and the menu is opened again in the place of the second, `times` over. Its last id. */
+  const COPIES: Sheet = { ...layout(['a', 'item', 'item', 'c'], row([40, 60], group('p0'), column([33, 33, 34], group('p1'), group('p2'), group('p3')))) };
+  COPIES.panes = COPIES.panes.map((one, index) => (one.screen && (index === 1 || index === 2) ? { ...one, screen: { ...one.screen, params: { itemId: one.id } } } : one));
+  const over = async (itemId: string) => { await act(async () => { main.setSide({ ...at('item'), params: { itemId } }); }); await settle(); return main.sides[0].id; };
+  const replaceSecond = async (times: number) => {
+    await openLayout(COPIES);
+    await act(async () => { main.closeSide('p1'); });
+    await settle();
+    let last = '';
+    for (let i = 0; i < times; i += 1) last = await over(`new${i}`);
+    expect(last).not.toBe('p2');
+    act(() => { note(last).focus(); });
+    return last;
+  };
+  const jump = async (steps: number) => { await go(() => { window.history.go(steps); }); await settle(); };
+  const reload = async (panes: number) => { cleanup(); mount(); await ready(panes); await settle(); };
+
+  it.each([1, 2])('L1, L3: a jump back over %d openings in the place of the second copy of a menu gives the focus to that copy', async times => {
+    await replaceSecond(times);
+    await jump(-1 - times);
+    expect([main.sides.map(({ id }) => id), focused()]).toEqual([['p1', 'p2', 'p3'], 'p2']);
+  });
+
+  it.each([1, 2])('L9: a jump back over %d openings in the place of the second copy brings it back to its own group, and the maximize stays on that', async times => {
+    const last = await replaceSecond(times);
+    await click(button(last));
+    act(() => { note(last).focus(); });
+    await jump(-1 - times);
+    expect([seen(), maximized(), focused()]).toEqual([['p2'], [true], 'p2']);
+    await click(button('p2'));
+    expect(groupsNow()).toEqual([['p0'], ['p1'], ['p2'], ['p3']]);
+  });
+
+  it('L2: a jump forward gives the focus of a copy to the opening in its place only', async () => {
+    const last = await replaceSecond(1);
+    await jump(-2);
+    await jump(2);
+    expect(focused()).toBe(last);
+    await jump(-2);
+    act(() => { note('p1').focus(); });
+    await jump(2);
+    expect([main.sides[0].id, focused() === last]).toEqual([last, false]);
+  });
+
+  it('L4: after a reload a jump back to two copies gives the focus to the one in the place that had it, and forward again', async () => {
+    const last = await replaceSecond(1);
+    await reload(3);
+    act(() => { note(last).focus(); });
+    await jump(-2);
+    expect([main.sides.map(({ id }) => id), focused()]).toEqual([['p1', 'p2', 'p3'], 'p2']);
+    await jump(2);
+    expect(focused()).toBe(last);
+  });
+
+  it.each([false, true])('L10: a closed screen that a jump back brings leaves the focus of the one opened later in a cell of its own (after a reload: %s)', async after => {
+    await openLayout({ ...COPIES, panes: [COPIES.panes[0], { ...COPIES.panes[0], id: 'p1', screen: at('b') }, { ...COPIES.panes[3], id: 'p2' }, COPIES.panes[3]] });
+    await act(async () => { main.closeSide('p1'); });
+    await settle();
+    await beside('b');
+    const last = newest();
+    expect(main.sides).toHaveLength(3);
+    if (after) await reload(4);
+    act(() => { note(last).focus(); });
+    await jump(-2);
+    expect([main.sides.map(({ id }) => id), focused() === 'p1']).toEqual([['p1', 'p2', 'p3'], false]);
+  });
+
+  it('L5: after a reload Back to the only copy gives it the focus', async () => {
+    await openLayout({ ...COPIES, panes: [COPIES.panes[0], COPIES.panes[1], { ...COPIES.panes[3], id: 'p2' }], tree: THREE.tree });
+    const last = await over('new');
+    await reload(3);
+    act(() => { note(last).focus(); });
+    await jump(-1);
+    expect([main.sides.map(({ id }) => id), focused()]).toEqual([['p1', 'p2'], 'p1']);
+  });
+
+  it('L7: after a reload and one more opening in its place, a jump back over both to the only copy gives it the focus', async () => {
+    await openLayout({ ...COPIES, panes: [COPIES.panes[0], COPIES.panes[1], { ...COPIES.panes[3], id: 'p2' }], tree: THREE.tree });
+    await over('new');
+    await reload(3);
+    const last = await over('newer');
+    act(() => { note(last).focus(); });
+    await jump(-2);
+    expect([main.sides.map(({ id }) => id), focused()]).toEqual([['p1', 'p2'], 'p1']);
+  });
+
+  it('L6: of two openings in one event the last one has the focus', async () => {
+    await openLayout(APART);
+    await besideTwice('c', 'news');
+    expect([main.sides.map(({ screen }) => screen.menuId), focused()]).toEqual([['b', 'b', 'c', 'news'], newest()]);
+  });
+
+  it('N4a: the first screen stays behind when the browser drops the write of its pick', async () => {
+    await openLayout(PAIRED);
+    await act(async () => { host.setPage({ part: 'x' }); });
+    await settle();
+    await select('p1');
+    vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {});
+    await search('a');
+    await settle();
+    expect(isOff('')).toEqual([true, true]);
+  });
+
+  it.each<[string, boolean]>([['머무르기', false], ['변경 버리고 이동', true]])('N4b: the first screen stays behind while a question holds its pick, and «%s» decides', async (answer, comes) => {
+    const Draft = () => { const [on, setOn] = useState(false); useUnsavedGuard(on, { leaves: 'address', onDiscard: () => { setOn(false); } }); return <button type="button" onClick={() => { setOn(true); }}>draft</button>; };
+    inPage.draw = name => name === 'a' && <Draft />;
+    await openLayout(PAIRED);
+    // The way back is no part of the place, so the menu's start is the place that is shown, at another address.
+    await act(async () => { host.setPage({ returnTo: '/mars/b' }); });
+    await settle();
+    await click(within(pane('')).getByRole('button', { name: 'draft' }));
+    await select('p1');
+    expect(isOff('')).toEqual([true, true]);
+    await search('a');
+    const question = await screen.findByRole('alertdialog');
+    expect(isOff('')).toEqual([true, true]);
+    await click(within(question).getByRole('button', { name: answer }));
+    await settle();
+    expect(isOff('')).toEqual([!comes, !comes]);
+    if (comes) expect(focused()).toBe('');
+  });
+
   it('B18: a reload gives no focus and no maximize', async () => {
     await openLayout(APART);
     cleanup();
@@ -759,7 +882,18 @@ describe('a request for the focus', () => {
     expect([seen(), maximized()]).toEqual([[''], [true]]);
   });
 
-  it('N2: Back to another menu in the place of the maximized screen keeps the maximize', async () => {
+  it('N2: Back to another menu in the cell that has the focus gives it to that screen, and the maximize stays', async () => {
+    await openLayout(layout(['a', 'b'], column([50, 50], group('p0'), group('p1'))));
+    await beside('c');
+    const opened = newest();
+    await click(button(opened));
+    act(() => { note(opened).focus(); });
+    await go(() => { window.history.back(); });
+    await settle();
+    expect([seen(), focused(), maximized()]).toEqual([['p1'], 'p1', [true]]);
+  });
+
+  it('N2: with the focus on a link of the shell it only keeps the maximize', async () => {
     await openLayout(layout(['a', 'b'], column([50, 50], group('p0'), group('p1'))));
     await beside('c');
     const opened = newest();
