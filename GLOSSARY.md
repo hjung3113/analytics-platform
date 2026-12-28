@@ -911,6 +911,9 @@ _Avoid_: 패널, 패인 — 상세 패널·작업 영역 패널과 섞인다. `p
 
 ### 메뉴 화면 안 배치
 
+**목록 표** (`ListTable`):
+기록을 열 이름에 맞춰 읽는 목록. 표 자체 너비에 따라 칸을 아랫줄의 사실로 옮길 수 있다([UI Primitive](docs/contract/components/13-08-ui-primitive.md#목록-표-listtable)).
+
 **작업 영역** (`PanelWorkspace`):
 메뉴 화면 한 장 안에서 내용을 여러 패널로 나누어 놓는 영역. 패널을 탭으로 겹치고, 끌어 옮기고, 나누고, 최대화하고, 숨길 수 있다. 메뉴는 패널·프리셋·기본 패널만 선언하고 조작은 플랫폼이 소유한다(06 §12.8, [ADR-0067](docs/adr/0067-dockview-layout-engine-board-v2.md)). 분석 보드는 화면 여러 개를 나란히 놓고, 작업 영역은 화면 하나의 내용을 나눈다.
 _Avoid_: 워크스페이스, 대시보드 — 분석 보드·Analysis Workspace 페이지 유형과 섞인다.

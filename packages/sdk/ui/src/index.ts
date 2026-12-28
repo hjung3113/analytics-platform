@@ -108,6 +108,16 @@ export { UserChip, type UserChipProps } from './identity/UserChip';
 export { disambiguateLabels, disambiguatePersonLabels, personFallbackLabel, personLabel, personLoginId, samePersonLoginId, shortestUniqueIdSuffix, type PersonLabelOption } from './identity/personLabel';
 export { ObjectRow, type ObjectRowProps, type ObjectRowDensity, type ObjectRowSeverity } from './data/ObjectRow';
 export { RowSelectionBar } from './data/RowSelectionBar';
+export { Fact, FactLine } from './data/FactLine';
+export {
+  ListTable,
+  ListTableCell,
+  ListTableLoadingRow,
+  ListTableLowerLine,
+  ListTableRow,
+  type ListTableBreakpoint,
+  type ListTableColumn,
+} from './data/ListTable';
 export { ShortHash, type ShortHashProps } from './data/ShortHash';
 export { PermissionBlockedPanel, type PermissionBlockedPanelProps, type PermissionState } from './permissions/PermissionBlockedPanel';
 

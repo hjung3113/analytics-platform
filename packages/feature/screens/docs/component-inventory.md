@@ -101,6 +101,8 @@ Names in the primitive table and the composed list above are design-time names. 
 | RoleLevelAwareSidebar | `AppRail` + `AppSidebar` | `packages/sdk/shell/src/frame/` |
 | ManagedSystemScopeSwitcher | scope selector (`ManagedSystemScopeOption`), rendered by `AppSidebar` and the platform `목록 범위` | `packages/feature/screens/src/operator-screens/scope-picker/ManagedSystemScopePicker.tsx` |
 | ObjectList, ListRow | `ObjectRow` + `ListToolbar` / `ListTabs` + `ListStateMessage` | `@ap/ui` (`ObjectRow`, `ListToolbar`, `ListTabs`), `packages/feature/screens/src/components/ListStateMessage.tsx` |
+| VOC inbox table, rows and loading rows | VOC declares the column layout and cell contents using the shared `ListTable` parts | `@ap/ui` (`ListTable`, `ListTableRow`, `ListTableCell`, `ListTableLowerLine`, `ListTableLoadingRow`), `src/features/voc/components/list/VocInboxTable.tsx` |
+| VOC inbox and detail fact line | Plain facts separated by decorative dots | `@ap/ui` (`FactLine`, `Fact`) |
 | Active filters | `ActiveFilterBar` — presentational chips with visible labels, tooltip-backed remove buttons, and one clear-all control; empty items render nothing | `@ap/ui` |
 | FilterViewTabs, Toolbar | `ListTabs` composed by `ListToolbar`, with `ListFilterButton` and `ListSortButton` | `@ap/ui` |
 | LoadingState, ErrorState | `Skeleton` rows; `ListStateMessage` `error` variant | `@ap/ui`, `packages/feature/screens/src/components/ListStateMessage.tsx` |
