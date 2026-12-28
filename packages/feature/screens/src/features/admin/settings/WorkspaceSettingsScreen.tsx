@@ -63,9 +63,15 @@ interface SettingsEdits {
   coverage_thresholds?: CoverageEdits;
 }
 
+interface SavedOverlay {
+  edits: SettingsEdits;
+  fromReadCount: number;
+}
+
 interface FormState {
   edits: SettingsEdits;
   submitted: SettingsEdits | null;
+  saved: SavedOverlay | null;
   editing: EditableKey | CoverageMetricId | null;
 }
 
@@ -299,6 +305,45 @@ function pruneMatchingEdits(edits: SettingsEdits, server: WorkspaceSettings): Se
   return next;
 }
 
+function applySavedEdits(
+  server: WorkspaceSettings,
+  saved: SettingsEdits | null,
+): WorkspaceSettings {
+  if (!saved) return server;
+  const anonymity =
+    saved.survey_anonymity_threshold !== undefined
+      ? (parseAnonymityThreshold(saved.survey_anonymity_threshold) ??
+        server.survey_anonymity_threshold)
+      : server.survey_anonymity_threshold;
+  let coverage = server.coverage_thresholds;
+  if (saved.coverage_thresholds) {
+    const nextCoverage: CoverageThresholds = { ...server.coverage_thresholds };
+    for (const metric of COVERAGE_METRIC_IDS) {
+      const savedMetric = saved.coverage_thresholds[metric];
+      if (!savedMetric) continue;
+      const serverPair = server.coverage_thresholds[metric];
+      nextCoverage[metric] = {
+        good_min_percent:
+          savedMetric.good_min_percent !== undefined
+            ? (parseBandPercent(savedMetric.good_min_percent) ?? serverPair.good_min_percent)
+            : serverPair.good_min_percent,
+        warn_min_percent:
+          savedMetric.warn_min_percent !== undefined
+            ? (parseBandPercent(savedMetric.warn_min_percent) ?? serverPair.warn_min_percent)
+            : serverPair.warn_min_percent,
+      };
+    }
+    coverage = nextCoverage;
+  }
+  return {
+    voc_cluster_suggestions_enabled:
+      saved.voc_cluster_suggestions_enabled ?? server.voc_cluster_suggestions_enabled,
+    permission_self_approval: saved.permission_self_approval ?? server.permission_self_approval,
+    survey_anonymity_threshold: anonymity,
+    coverage_thresholds: coverage,
+  };
+}
+
 function hasEditFor(edits: SettingsEdits, target: EditableKey | CoverageMetricId): boolean {
   if ((COVERAGE_METRIC_IDS as readonly string[]).includes(target)) {
     return edits.coverage_thresholds?.[target as CoverageMetricId] !== undefined;
@@ -312,6 +357,30 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
   const screenRef = useRef<HTMLDivElement | null>(null);
   const refused = settingsQuery.isError && withdrawsRecord(settingsQuery.error);
   const rereadFailed = settingsQuery.data !== undefined && settingsQuery.isError && !refused;
+  const [readTracker, setReadTracker] = useState({
+    fetching: settingsQuery.isFetching,
+    data: settingsQuery.data,
+    updatedAt: settingsQuery.dataUpdatedAt,
+    seq: settingsQuery.data !== undefined ? 1 : 0,
+  });
+  if (
+    readTracker.fetching !== settingsQuery.isFetching ||
+    readTracker.data !== settingsQuery.data ||
+    readTracker.updatedAt !== settingsQuery.dataUpdatedAt
+  ) {
+    const fetchSucceeded =
+      readTracker.fetching && !settingsQuery.isFetching && settingsQuery.isSuccess;
+    const dataChanged =
+      settingsQuery.data !== undefined &&
+      (readTracker.data !== settingsQuery.data ||
+        readTracker.updatedAt !== settingsQuery.dataUpdatedAt);
+    setReadTracker({
+      fetching: settingsQuery.isFetching,
+      data: settingsQuery.data,
+      updatedAt: settingsQuery.dataUpdatedAt,
+      seq: fetchSucceeded || dataChanged ? readTracker.seq + 1 : readTracker.seq,
+    });
+  }
   const rereadFailureState: RereadFailure | null = rereadFailed
     ? {
         count: settingsQuery.errorUpdateCount,
@@ -353,6 +422,8 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
           )}
           <WorkspaceSettingsForm
             initialSettings={settingsQuery.data}
+            serverReadCount={readTracker.seq}
+            rereadFailed={rereadFailed}
             {...(section === undefined ? {} : { section })}
           />
         </div>
@@ -363,9 +434,13 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
 
 export function WorkspaceSettingsForm({
   initialSettings,
+  serverReadCount,
+  rereadFailed = false,
   section,
 }: {
   initialSettings: WorkspaceSettings;
+  serverReadCount?: number;
+  rereadFailed?: boolean;
   section?: string | null;
 }) {
   const updateMutation = useUpdateWorkspaceSettings();
@@ -378,37 +453,61 @@ export function WorkspaceSettingsForm({
   const suggestionsAvailable =
     suggestionsQuery.isSuccess && suggestionsQuery.data?.available === true;
   const serverSettings = initialSettings;
+  const readCount = serverReadCount ?? 0;
   const [formState, setFormState] = useState<FormState>({
     edits: {},
     submitted: null,
+    saved: null,
     editing: null,
   });
   const [prevSync, setPrevSync] = useState({
     server: serverSettings,
+    readCount,
     pending: formState.submitted !== null,
     serverChangedWhilePending: false,
   });
   const isPending = formState.submitted !== null;
-  if (prevSync.server !== serverSettings || prevSync.pending !== isPending) {
-    const serverChanged = prevSync.server !== serverSettings;
+  const savedReadyToClear =
+    formState.saved !== null &&
+    !isPending &&
+    !rereadFailed &&
+    (readCount > formState.saved.fromReadCount ||
+      (serverReadCount === undefined && prevSync.server !== serverSettings));
+  if (
+    prevSync.server !== serverSettings ||
+    prevSync.readCount !== readCount ||
+    prevSync.pending !== isPending ||
+    savedReadyToClear
+  ) {
+    const serverChanged = prevSync.server !== serverSettings || prevSync.readCount !== readCount;
     const shouldPrune =
-      !isPending && (serverChanged || (prevSync.pending && prevSync.serverChangedWhilePending));
+      !isPending &&
+      (serverChanged ||
+        savedReadyToClear ||
+        (prevSync.pending && prevSync.serverChangedWhilePending));
     setPrevSync({
       server: serverSettings,
+      readCount,
       pending: isPending,
-      serverChangedWhilePending: isPending ? prevSync.serverChangedWhilePending || serverChanged : false,
+      serverChangedWhilePending: isPending
+        ? prevSync.serverChangedWhilePending || serverChanged
+        : false,
     });
     if (shouldPrune) {
-      const pruned = pruneMatchingEdits(formState.edits, serverSettings);
+      const nextSaved = savedReadyToClear ? null : formState.saved;
+      const nextBase = applySavedEdits(serverSettings, nextSaved?.edits ?? null);
+      const pruned = pruneMatchingEdits(formState.edits, nextBase);
       const keepEditing = formState.editing !== null && hasEditFor(pruned, formState.editing);
       setFormState((current) => ({
         ...current,
         edits: pruned,
+        saved: savedReadyToClear ? null : current.saved,
         editing: prevSync.pending && !keepEditing ? null : current.editing,
       }));
     }
   }
-  const { edits, submitted, editing } = formState;
+  const { edits, submitted, saved, editing } = formState;
+  const baseSettings = applySavedEdits(serverSettings, saved?.edits ?? null);
   const effectiveEdits = mergeEdits(submitted, edits);
 
   // #1087 UX: 커버리지 기준 편집 links to /admin/settings#coverage; scroll the
@@ -423,19 +522,19 @@ export function WorkspaceSettingsForm({
     document.getElementById('coverage')?.scrollIntoView();
   }, [section]);
 
-  const patch = buildPatch(serverSettings, effectiveEdits);
+  const patch = buildPatch(baseSettings, effectiveEdits);
   const patchKeys = Object.keys(patch) as EditableKey[];
   const thresholdRaw =
-    effectiveEdits.survey_anonymity_threshold ?? String(serverSettings.survey_anonymity_threshold);
+    effectiveEdits.survey_anonymity_threshold ?? String(baseSettings.survey_anonymity_threshold);
   const thresholdParsed = parseAnonymityThreshold(thresholdRaw);
   const thresholdValid = thresholdParsed !== null;
   const thresholdDirty =
     submitted?.survey_anonymity_threshold !== undefined ||
     (effectiveEdits.survey_anonymity_threshold !== undefined &&
-      thresholdParsed !== serverSettings.survey_anonymity_threshold);
+      thresholdParsed !== baseSettings.survey_anonymity_threshold);
   const dirtyCoverageMetrics = COVERAGE_METRIC_IDS.filter((metric) =>
     isCoverageMetricDirty(
-      serverSettings.coverage_thresholds,
+      baseSettings.coverage_thresholds,
       effectiveEdits.coverage_thresholds,
       submitted?.coverage_thresholds,
       metric,
@@ -443,7 +542,7 @@ export function WorkspaceSettingsForm({
   );
   const coverageErrors = COVERAGE_METRIC_IDS.flatMap((metric) => {
     const error = getCoverageMetricError(
-      serverSettings.coverage_thresholds,
+      baseSettings.coverage_thresholds,
       effectiveEdits.coverage_thresholds,
       metric,
     );
@@ -451,18 +550,18 @@ export function WorkspaceSettingsForm({
   });
   const coverageValid = coverageErrors.length === 0;
   const selfApprovalValue =
-    effectiveEdits.permission_self_approval ?? serverSettings.permission_self_approval;
+    effectiveEdits.permission_self_approval ?? baseSettings.permission_self_approval;
   const selfApprovalDirty =
     submitted?.permission_self_approval !== undefined ||
     (effectiveEdits.permission_self_approval !== undefined &&
-      effectiveEdits.permission_self_approval !== serverSettings.permission_self_approval);
+      effectiveEdits.permission_self_approval !== baseSettings.permission_self_approval);
   const suggestionsValue =
-    effectiveEdits.voc_cluster_suggestions_enabled ?? serverSettings.voc_cluster_suggestions_enabled;
+    effectiveEdits.voc_cluster_suggestions_enabled ?? baseSettings.voc_cluster_suggestions_enabled;
   const suggestionsDirty =
     submitted?.voc_cluster_suggestions_enabled !== undefined ||
     (effectiveEdits.voc_cluster_suggestions_enabled !== undefined &&
       effectiveEdits.voc_cluster_suggestions_enabled !==
-        serverSettings.voc_cluster_suggestions_enabled);
+        baseSettings.voc_cluster_suggestions_enabled);
 
   const barKeys: EditableKey[] = [];
   if (suggestionsDirty) barKeys.push('voc_cluster_suggestions_enabled');
@@ -523,7 +622,7 @@ export function WorkspaceSettingsForm({
       const { permission_self_approval: _removed, ...rest } = current.edits;
       const pending = current.submitted?.permission_self_approval !== undefined;
       const nextEdits: SettingsEdits =
-        !pending && value === serverSettings.permission_self_approval
+        !pending && value === baseSettings.permission_self_approval
           ? rest
           : { ...rest, permission_self_approval: value };
       return { ...current, edits: nextEdits };
@@ -535,7 +634,7 @@ export function WorkspaceSettingsForm({
       const { survey_anonymity_threshold: _removed, ...rest } = current.edits;
       const pending = current.submitted?.survey_anonymity_threshold !== undefined;
       const nextEdits: SettingsEdits =
-        !pending && parseAnonymityThreshold(raw) === serverSettings.survey_anonymity_threshold
+        !pending && parseAnonymityThreshold(raw) === baseSettings.survey_anonymity_threshold
           ? rest
           : { ...rest, survey_anonymity_threshold: raw };
       return { ...current, edits: nextEdits };
@@ -547,7 +646,7 @@ export function WorkspaceSettingsForm({
       const { voc_cluster_suggestions_enabled: _removed, ...rest } = current.edits;
       const pending = current.submitted?.voc_cluster_suggestions_enabled !== undefined;
       const nextEdits: SettingsEdits =
-        !pending && value === serverSettings.voc_cluster_suggestions_enabled
+        !pending && value === baseSettings.voc_cluster_suggestions_enabled
           ? rest
           : { ...rest, voc_cluster_suggestions_enabled: value };
       return { ...current, edits: nextEdits };
@@ -556,7 +655,7 @@ export function WorkspaceSettingsForm({
 
   function updateCoverageBand(metric: CoverageMetricId, field: BandField, raw: string) {
     setFormState((current) => {
-      const serverValue = serverSettings.coverage_thresholds[metric][field];
+      const serverValue = baseSettings.coverage_thresholds[metric][field];
       const pending = current.submitted?.coverage_thresholds?.[metric]?.[field] !== undefined;
       const { coverage_thresholds: currentCoverage, ...restEdits } = current.edits;
       const { [metric]: currentMetric, ...restCoverage } = currentCoverage ?? {};
@@ -580,6 +679,7 @@ export function WorkspaceSettingsForm({
   async function save() {
     if (!canSave) return;
     const sentPatch = patch;
+    const readCountAtSubmit = readCount;
     setFormState((current) => ({
       ...current,
       submitted: mergeEdits(current.submitted, current.edits),
@@ -589,9 +689,14 @@ export function WorkspaceSettingsForm({
       await updateMutation.mutateAsync(sentPatch);
       setFormState((current) => {
         const keepEditing = current.editing !== null && hasEditFor(current.edits, current.editing);
+        const mergedSaved = mergeEdits(current.saved?.edits ?? null, current.submitted ?? {});
         return {
           edits: current.edits,
           submitted: null,
+          saved:
+            Object.keys(mergedSaved).length > 0
+              ? { edits: mergedSaved, fromReadCount: readCountAtSubmit }
+              : current.saved,
           editing: keepEditing ? current.editing : null,
         };
       });
@@ -620,7 +725,7 @@ export function WorkspaceSettingsForm({
             label="권한 요청 직접 승인"
             description={WORKSPACE_SETTINGS_SELF_APPROVAL_COPY.settingDescription}
             value={selfApprovalValue}
-            savedValue={serverSettings.permission_self_approval}
+            savedValue={baseSettings.permission_self_approval}
             onChange={updateSelfApproval}
             onEdit={() => setEditing('permission_self_approval')}
             onDone={() => setEditing(null)}
@@ -666,9 +771,9 @@ export function WorkspaceSettingsForm({
             displayValue={
               thresholdParsed !== null
                 ? String(thresholdParsed)
-                : String(serverSettings.survey_anonymity_threshold)
+                : String(baseSettings.survey_anonymity_threshold)
             }
-            savedValue={serverSettings.survey_anonymity_threshold}
+            savedValue={baseSettings.survey_anonymity_threshold}
             valid={thresholdValid}
             onChange={updateThresholdRaw}
             onEdit={() => setEditing('survey_anonymity_threshold')}
@@ -687,12 +792,12 @@ export function WorkspaceSettingsForm({
         </p>
         <div className="overflow-hidden rounded-md border border-border-subtle bg-surface-card">
           {COVERAGE_METRIC_IDS.map((metric, index) => {
-            const serverPair = serverSettings.coverage_thresholds[metric];
+            const serverPair = baseSettings.coverage_thresholds[metric];
             const metricEdits = effectiveEdits.coverage_thresholds?.[metric];
             const goodRaw = metricEdits?.good_min_percent ?? String(serverPair.good_min_percent);
             const warnRaw = metricEdits?.warn_min_percent ?? String(serverPair.warn_min_percent);
             const metricError = getCoverageMetricError(
-              serverSettings.coverage_thresholds,
+              baseSettings.coverage_thresholds,
               effectiveEdits.coverage_thresholds,
               metric,
             );
@@ -706,7 +811,7 @@ export function WorkspaceSettingsForm({
                 metric={metric}
                 editing={editing === metric}
                 isDirty={isCoverageMetricDirty(
-                  serverSettings.coverage_thresholds,
+                  baseSettings.coverage_thresholds,
                   effectiveEdits.coverage_thresholds,
                   submitted?.coverage_thresholds,
                   metric,
@@ -749,7 +854,7 @@ export function WorkspaceSettingsForm({
               label={SUGGESTIONS.optInLabel}
               description={SUGGESTIONS.optInHelp}
               value={String(suggestionsValue)}
-              savedValue={String(serverSettings.voc_cluster_suggestions_enabled)}
+              savedValue={String(baseSettings.voc_cluster_suggestions_enabled)}
               choices={[
                 { value: 'true', label: SUGGESTIONS.enabled },
                 { value: 'false', label: SUGGESTIONS.disabled },
