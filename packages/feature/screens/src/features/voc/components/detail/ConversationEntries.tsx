@@ -7,6 +7,7 @@
 // - `answer-first`: a reader's detail with a staff answer. The list starts at the newest answer and runs from older to
 //   newer, so the last message stands next to the reply field; the control above it shows the loaded earlier entries
 //   first and then reads pages.
+// - `oldest-first`: the staff detail. Runs from older to newer like `answer-first`, but shows every loaded entry.
 // Focus follows the SDK AuditTimeline, which reads audit events and so cannot draw these entries.
 
 import type { ConversationEntry } from '@ap/feature-shared';
@@ -17,7 +18,7 @@ import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDire
 import type { useVocConversation } from '../../hooks/useVocConversation';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
-export type ReadingOrder = 'newest-first' | 'answer-first';
+export type ReadingOrder = 'newest-first' | 'answer-first' | 'oldest-first';
 
 type Entry = Pick<ConversationEntry, 'id' | 'kind' | 'created_at'> & {
   skip_public_update?: boolean | undefined;
@@ -203,13 +204,14 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     startId: this.props.order === 'answer-first' ? (mergeEntries(this.props).find(isStaffAnswer)?.id ?? null) : null,
   };
 
-  private get answerFirst(): boolean {
-    return this.state.order === 'answer-first';
+  /** The old end is the top: earlier entries, the control and the next-page failure stand above the list. */
+  private get runsOldToNew(): boolean {
+    return this.state.order !== 'newest-first';
   }
 
   private oldestShown(): Element | null {
     const list = this.list.current;
-    return (this.answerFirst ? list?.firstElementChild : list?.lastElementChild) ?? null;
+    return (this.runsOldToNew ? list?.firstElementChild : list?.lastElementChild) ?? null;
   }
 
   override getSnapshotBeforeUpdate(): Snapshot {
@@ -220,7 +222,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     return {
       control: control ?? undefined,
       oldestShown,
-      oldestTop: this.answerFirst ? (oldestShown?.getBoundingClientRect().top ?? 0) : 0,
+      oldestTop: this.runsOldToNew ? (oldestShown?.getBoundingClientRect().top ?? 0) : 0,
     };
   }
 
@@ -229,13 +231,13 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     previousState: EntryListState,
     { control, oldestShown, oldestTop }: Snapshot,
   ): void {
-    const { answerFirst } = this;
+    const { runsOldToNew } = this;
     const list = this.list.current;
-    const addedAbove = answerFirst && oldestShown ? oldestShown.previousElementSibling : null;
+    const addedAbove = runsOldToNew && oldestShown ? oldestShown.previousElementSibling : null;
     const controlLeft = control !== undefined && !control.isConnected;
 
     // Entries added above must not push down what the reader looks at. Browsers do not hold it at offset 0.
-    const scroller = answerFirst && oldestShown?.isConnected ? scrollerOf(oldestShown) : null;
+    const scroller = runsOldToNew && oldestShown?.isConnected ? scrollerOf(oldestShown) : null;
     if (scroller && oldestShown && (addedAbove || controlLeft)) {
       scroller.scrollTop += oldestShown.getBoundingClientRect().top - oldestTop;
     }
@@ -255,17 +257,17 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     const firstAddedElement =
       firstAddedIndex === -1
         ? null
-        : (list?.children[answerFirst ? currentVisible.length - 1 - firstAddedIndex : firstAddedIndex] ?? null);
+        : (list?.children[runsOldToNew ? currentVisible.length - 1 - firstAddedIndex : firstAddedIndex] ?? null);
 
-    if (!answerFirst) {
+    if (!runsOldToNew) {
       if (!controlLeft) return;
       const target = this.loadMore.current ?? firstAddedElement ?? list?.lastElementChild ?? this.root.current;
       if (target instanceof HTMLElement) target.focus();
       return;
     }
 
-    // In `answer-first`, earlier entries appearing above push the control out of view, so move focus to the nearest
-    // added entry even while the control remains.
+    // In a list that runs from old to new, earlier entries appearing above push the control out of view, so move focus
+    // to the nearest added entry even while the control remains.
     if (addedAbove instanceof HTMLElement) {
       addedAbove.focus({ preventScroll: true });
       const targetScroller = scroller ?? scrollerOf(addedAbove);
@@ -353,9 +355,9 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
 
   override render(): React.ReactElement {
     const { query, hasMore = false } = this.props;
-    const { answerFirst } = this;
+    const { runsOldToNew } = this;
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
-    const entries = answerFirst ? [...visible].reverse() : visible;
+    const entries = runsOldToNew ? [...visible].reverse() : visible;
     const hasHidden = visible.length < merged.length;
     const hasMorePages = query?.data ? query.hasNextPage === true : hasMore;
     const showLoadMore = hasHidden || hasMorePages;
@@ -374,9 +376,9 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
               </Button>
             </LoadFailure>
           )}
-          {answerFirst && control}
+          {runsOldToNew && control}
           {this.renderList(entries)}
-          {!answerFirst && control}
+          {!runsOldToNew && control}
         </>
       );
     } else if (query?.isPending) {

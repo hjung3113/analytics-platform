@@ -102,6 +102,11 @@ function expectAfterLastEntry(element: HTMLElement): void {
   expect(last?.compareDocumentPosition(element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
+function expectBeforeFirstEntry(element: HTMLElement): void {
+  const [first] = screen.getAllByTestId('entry-body');
+  expect(first?.compareDocumentPosition(element)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+}
+
 function expectFocusOnEntry(n: number): void {
   const bodies = document.activeElement?.querySelectorAll('[data-testid="entry-body"]') ?? [];
   expect([...bodies].map((body) => body.textContent)).toEqual([String(n)]);
@@ -440,7 +445,7 @@ describe('conversation surfaces', () => {
     const control = await screen.findByRole('button', { name: LOAD_MORE });
     control.focus();
     fireEvent.click(control);
-    await waitFor(() => expect(shown()).toEqual([6, 5]));
+    await waitFor(() => expect(shown()).toEqual([5, 6]));
     expectFocusOnEntry(5);
 
     rerender(view(false));
@@ -461,10 +466,6 @@ describe('conversation from the newest staff answer', () => {
       ),
     );
   const press = () => fireEvent.click(screen.getByRole('button', { name: LOAD_MORE }));
-  function expectBeforeFirstEntry(element: HTMLElement): void {
-    const [first] = screen.getAllByTestId('entry-body');
-    expect(first?.compareDocumentPosition(element)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
-  }
 
   it('shows the loaded earlier entries first, then a page, with the control above and focus on the nearest new entry', async () => {
     const inline = [reply(6), answer(5), reply(4), answer(3)];
@@ -777,6 +778,137 @@ describe('conversation from the newest staff answer', () => {
     } finally {
       rect.mockRestore();
     }
+  });
+});
+
+// #4694: the staff detail reads from oldest to newest in both tabs and hides nothing behind the control.
+describe.each([
+  ['신고자 대화', 'reporter_reply', 'public_update'],
+  ['내부', 'internal_comment', 'internal_comment'],
+] as const)('staff conversation, %s', (tab, kind, answerKind) => {
+  const entries = (...numbers: number[]) => numbers.map((n) => entry(n, kind));
+  const mount = async (inline: ConversationEntry[], hasMore = true) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (timeline: ConversationEntry[]) => (
+      <QueryClientProvider client={client}>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <ConversationTimeline
+            voc={{ ...DETAIL_ENVELOPE, conversation_timeline: timeline, conversation_page: { has_more: hasMore } }}
+            canTriage
+          />
+        </div>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(inline));
+    if (tab === '내부') fireEvent.mouseDown(screen.getByRole('tab', { name: tab }));
+    await settled();
+    // Let the first page land, so that a press reads the next one.
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    return { update: (timeline: ConversationEntry[]) => rerender(view(timeline)) };
+  };
+  const press = () => fireEvent.click(screen.getByRole('button', { name: LOAD_MORE }));
+  /** jsdom has no layout: every entry is 100 px high, and the scroll offset moves them all. */
+  const withLayout = async (scrollTop: number, run: (scroller: HTMLElement) => Promise<void>) => {
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+    scroller.scrollTop = scrollTop;
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 200, height: 200 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = index * 100 - scroller.scrollTop;
+      return { top, bottom: top + 100, height: 100 } as DOMRect;
+    });
+    try {
+      await run(scroller);
+    } finally {
+      rect.mockRestore();
+    }
+  };
+
+  it('shows every loaded entry from oldest to newest at once, also those before a staff answer', async () => {
+    const inline = [entry(6, kind), entry(5, answerKind), entry(4, kind), entry(3, kind)];
+    answers = { '': page(inline, 'p2') };
+    await mount(inline);
+    expect(shown()).toEqual([3, 4, 5, 6]);
+    expectBeforeFirstEntry(screen.getByRole('button', { name: LOAD_MORE }));
+  });
+
+  it('reverses the merged order of entries of one millisecond', async () => {
+    const at = '2026-05-01T00:05:00.123Z';
+    const inline = [1, 3, 2].map((n) => entry(n, kind, at));
+    answers = { '': page(inline) };
+    await mount(inline, false);
+    expect(shown()).toEqual([2, 3, 1]);
+  });
+
+  it.each([
+    ['a page with more behind it', 'p3'],
+    ['the last page', undefined],
+  ])('adds %s above, moves focus to the nearest added entry and scrolls only as far as it needs to show', async (_case, cursor) => {
+    const next = held();
+    answers = { '': page(entries(6, 5), 'p2'), p2: next.promise };
+    await mount(entries(6, 5));
+    await withLayout(30, async (scroller) => {
+      press();
+      expect(await screen.findByRole('button', { name: LOADING })).toHaveFocus();
+      await next.release(page(entries(4, 3), cursor));
+      await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6]));
+      // Holding entry 5 scrolls 30 -> 230 and leaves entry 4 at [-130, -30]; showing it moves up the least, 130 px.
+      expect(scroller.scrollTop).toBe(100);
+    });
+    expect(screen.queryAllByRole('button', { name: LOAD_MORE })).toHaveLength(cursor ? 1 : 0);
+    expectFocusOnEntry(4);
+  });
+
+  it('holds the entry looked at when a page comes above, and leaves focus the person moved', async () => {
+    const next = held();
+    answers = { '': page(entries(6, 5), 'p2'), p2: next.promise };
+    await mount(entries(6, 5));
+    await withLayout(30, async (scroller) => {
+      press();
+      await screen.findByRole('button', { name: LOADING });
+      const current = screen.getByRole('tab', { name: tab });
+      current.focus();
+      await next.release(page(entries(4, 3), 'p3'));
+      await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6]));
+      expect(scroller.scrollTop).toBe(230);
+      expect(current).toHaveFocus();
+    });
+  });
+
+  it('moves focus to the oldest entry when the last page adds nothing', async () => {
+    answers = { '': page(entries(6, 5), 'p2'), p2: page([]) };
+    await mount(entries(6, 5));
+    press();
+    await waitFor(() => expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull());
+    expect(shown()).toEqual([5, 6]);
+    expectFocusOnEntry(5);
+  });
+
+  it('shows a next-page failure before the first entry; its retry adds the page there', async () => {
+    answers = { '': page(entries(6, 5), 'p2'), p2: new Error('next page failed') };
+    await mount(entries(6, 5));
+    press();
+    const alert = await screen.findByRole('alert');
+    expectBeforeFirstEntry(alert);
+    const retry = screen.getByRole('button', { name: RETRY });
+    expect(alert.contains(retry)).toBe(true);
+
+    answers['p2'] = page(entries(4, 3));
+    fireEvent.click(retry);
+    await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectFocusOnEntry(4);
+  });
+
+  it('adds a new post at the end and does not scroll', async () => {
+    answers = { '': page(entries(6, 5)) };
+    const { update } = await mount(entries(6, 5), false);
+    await withLayout(30, async (scroller) => {
+      update([entry(7, answerKind), ...entries(6, 5)]);
+      expect(shown()).toEqual([5, 6, 7]);
+      expect(scroller.scrollTop).toBe(30);
+    });
   });
 });
 

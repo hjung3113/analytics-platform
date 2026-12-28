@@ -111,6 +111,7 @@ export function ConversationTimeline({
             actorsById={actorsById}
             actorDirectoryState={actorDirectoryState}
             meActor={meActor}
+            order="oldest-first"
           />
         </TabsContent>
         {canTriage && (
@@ -123,6 +124,7 @@ export function ConversationTimeline({
               actorsById={actorsById}
               actorDirectoryState={actorDirectoryState}
               meActor={meActor}
+              order="oldest-first"
             />
           </TabsContent>
         )}
