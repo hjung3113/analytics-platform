@@ -4,7 +4,7 @@ import { formatDateTime, isEquipmentId, normalizeSet, parseDateTime, type Global
 import { defineMockEndpoint, type AnyMockEndpoint, type Equipment } from '@ap/mock-server';
 import {
   HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_LENT_EQUIPMENT_LIMIT, MOTION_EQUIPMENT_KEY, hwTimeOverview, validPanelDate, validRunDayRange, verdictCodec,
-  type HwTimeModuleType, type HwTimeDistribution, type HwTimeRunRow, type HwTimeRunSelection, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
+  type HwTimeModuleType, type HwTimeDistribution, type HwTimeRunCount, type HwTimeRunRow, type HwTimeRunSelection, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
 } from '../endpoints';
 import { fixturePeriod } from './fixturePeriod';
 import { htmBounds, judge, rollUp } from './htm';
@@ -92,6 +92,7 @@ function sortRunRows(rows: HwTimeRunRow[], sorting: PageSort[]): HwTimeRunRow[] 
 function validate(params: HwTimeMatrixParams & Partial<HwTimeRunParams> & Partial<HwTimeRunSelection>, drill: 'none' | 'module' | 'motion', context?: GlobalContext): string | null {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType);
   if (!type) return 'moduleType must name a supported Module type';
+  if (params.runCounts !== undefined && params.runCounts !== true) return 'runCounts must be true';
   if (drill === 'motion' && !(type.motions as readonly unknown[]).includes(params.drillMotion)) return 'drillMotion must belong to moduleType';
   if (drill !== 'none' && !(type.modules as readonly unknown[]).includes(params.drillModule)) return 'drillModule must belong to moduleType';
   if (params.verdict !== undefined && !verdictCodec.decode(params.verdict)) return 'Invalid verdict';
@@ -133,6 +134,21 @@ export function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
   return judge(params.moduleType, params.drillMotion, average);
 }
 
+function motionRunCount(equipmentId: string, params: HwTimeRunParams): HwTimeRunCount {
+  const values = runValues(equipmentId, params);
+  const total = values.length;
+  const sumSeconds = values.reduce((sum, value) => sum + value, 0);
+  const bounds = htmBounds(params.moduleType, params.drillMotion);
+  if (!bounds) return { total, sumSeconds };
+  let over = 0;
+  let under = 0;
+  for (const value of values) {
+    if (value > bounds.upper) over++;
+    else if (value < bounds.lower) under++;
+  }
+  return { total, sumSeconds, over, under };
+}
+
 function matrix(ids: string[], params: HwTimeMatrixParams, context: GlobalContext): HwTimeMatrix {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const measuredEquipment = fixturePeriod(context) ? ids : [];
@@ -140,11 +156,15 @@ function matrix(ids: string[], params: HwTimeMatrixParams, context: GlobalContex
     equipment: ids, modules: [...type.modules],
     motions: type.motions.map(id => ({ id, color: MOCK_MOTION_COLORS[id]! })),
     cells: measuredEquipment.flatMap(equipmentId => type.modules.map(moduleId => {
-      const motions = Object.fromEntries(applicableMotionsFor(type, moduleId)
+      const applicable = applicableMotionsFor(type, moduleId);
+      const motions = Object.fromEntries(applicable
         .map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
       const values = Object.values(motions);
       const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
-      return { equipmentId, moduleId, motions, module: rollUp(total, values) };
+      const runCounts = params.runCounts === true
+        ? Object.fromEntries(applicable.map(motion => [motion, motionRunCount(equipmentId, { ...params, drillModule: moduleId, drillMotion: motion })]))
+        : undefined;
+      return { equipmentId, moduleId, motions, module: rollUp(total, values), ...(runCounts ? { runCounts } : {}) };
     })),
     limits: { maxRows: OVERVIEW_EQUIPMENT_LIMIT * type.modules.length },
   };
@@ -306,12 +326,17 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
     isEmpty: data => data.days.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.runRows, {
-    validate: ({ params, context }) => validate(params, 'motion', context),
+    validate: ({ params, context }) => {
+      if (params.runId !== undefined && (typeof params.runId !== 'string' || params.runId.trim().length === 0)) {
+        return 'runId must be a non-empty string';
+      }
+      return validate(params, 'motion', context);
+    },
     handle: ({ params, context, equipment }) => {
-      const { [MOTION_EQUIPMENT_KEY]: _equipment, fromDate, toDate, ...run } = params;
+      const { [MOTION_EQUIPMENT_KEY]: _equipment, fromDate, toDate, runId, ...run } = params;
       const inDay = (at: string) => (fromDate === undefined || at.slice(0, 10) >= fromDate) && (toDate === undefined || at.slice(0, 10) <= toDate);
       const sorted = sortRunRows(runPopulation(selectedEquipment(equipment, params, params.moduleType), run, context)
-        .filter(point => inDay(point.at)), params.sorting);
+        .filter(point => inDay(point.at) && (runId === undefined || point.id === runId)), params.sorting);
       const rows = sorted.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize)
         .map(({ id, equipmentId, moduleId, motion, at, seconds, judgement }) => ({ id, equipmentId, moduleId, motion, at, seconds, judgement }));
       return { rows, total: sorted.length };
