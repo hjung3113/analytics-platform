@@ -155,15 +155,6 @@ const withdrawn = () => {
   expect(button('다시 검사')).toBeNull();
   expect(button('이어서 하기')).toBeTruthy();
 };
-/** A browser takes the focus from a button that is switched off, without a blur the page can act on. jsdom refuses to, so it is done by hand. */
-const loseFocusWhileOff = (control: HTMLButtonElement) => {
-  const quiet = (event: Event) => { event.stopImmediatePropagation(); };
-  for (const type of ['blur', 'focusout']) window.addEventListener(type, quiet, true);
-  control.disabled = false;
-  control.blur();
-  control.disabled = true;
-  for (const type of ['blur', 'focusout']) window.removeEventListener(type, quiet, true);
-};
 const openLeave = async () => { await press('목록으로'); await screen.findByRole('alertdialog', {}, slow); };
 
 describe('a table or export answer around a recheck', () => {
@@ -350,8 +341,7 @@ describe('Leave', () => {
     button('그만두기')!.focus();
     await press('그만두기');
     const cancel = await sent('importCancel');
-    loseFocusWhileOff(button('그만두기')!);
-    expect(document.activeElement === document.body).toBe(true);
+    await waitFor(() => expect(document.activeElement === screen.getByRole('alertdialog')).toBe(true), slow);
     await cancel.release(answer({ outcome: 'conflict', version: '2' }));
     expect(await screen.findByText(importMessages.cancelExitFailed.ko, {}, slow)).toBeTruthy();
     expect(document.activeElement === button('그만두기')).toBe(true);

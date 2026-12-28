@@ -33,7 +33,7 @@ export type TimelineView = {
   get: () => TimelineViewState;
   /** `by: 'person'` when a button of the screen asks for it; otherwise it counts as code. */
   set: (next: Partial<TimelineViewState>, options?: { by?: MovedBy }) => void;
-  /** Brings a bar into sight. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. */
+  /** Brings a bar into sight: its row, and the time only if too little of the bar is in view. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. */
   revealBar: (barId: string, options?: { by?: MovedBy }) => boolean;
   /** `frame`: with every drawn frame that moved. `settled`: once it has rested. Returns the way to stop. */
   subscribe: (listener: (state: TimelineViewState) => void, options: { when: 'frame' | 'settled' }) => () => void;

@@ -194,6 +194,8 @@ export function TaskRequestDecisionDialog({
       !active ||
       active === document.body ||
       active === submitRef.current ||
+      // The dialog holds the focus of a field that was off while the decision was sent (#4968).
+      active === submitRef.current?.closest('[role="dialog"]') ||
       (active instanceof HTMLButtonElement && active.disabled)
     ) {
       cancelRef.current?.focus();
