@@ -142,6 +142,18 @@ describe('entity links table (#4765)', () => {
     }
   });
 
+  it('puts the loading cells where a link has them at every width', () => {
+    const places = (row: HTMLElement) => within(row).getAllByRole('cell').map((cell) => [cell.className, cell.parentElement?.className]);
+    const { unmount } = renderTable();
+    const loaded = places(dataRow());
+    unmount();
+    renderTable({}, { items: [], loading: true });
+    const loading = screen.getByRole('rowgroup', { name: '연결 관계를 불러오는 중…' });
+    const cells = places(within(loading).getAllByRole('row')[0] as HTMLElement);
+    expect(cells.map(([cell]) => cell)).toEqual(loaded.map(([cell]) => cell));
+    expect(cells.slice(4)).toEqual(loaded.slice(4));
+  });
+
   it('shows an error with its retry and no table', () => {
     renderTable({}, { items: [], error: new Error('failed'), onRetry: () => {} });
     expect(screen.queryByRole('table')).not.toBeInTheDocument();

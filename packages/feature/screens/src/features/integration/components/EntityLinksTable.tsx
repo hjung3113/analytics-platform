@@ -31,11 +31,12 @@ export interface ActorPresentation {
 
 const LIST_LABEL = '연결 관계 목록';
 
-/** Below @2xl the two ends and the relation stand under each other; from @4xl every fact has its own column. */
+/** Below @2xl the two ends and the relation stand under each other; from @4xl every fact has its own column.
+ * The least widths there add up to what an @4xl list has, so no column is pushed out; the system takes what is left over. */
 const GRID = cn(
   'grid-cols-[minmax(0,1fr)_5rem]',
   '@2xl/list-table:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5rem]',
-  '@4xl/list-table:grid-cols-[8.75rem_9.5rem_8.75rem_5rem_minmax(0,1fr)_8.75rem_7rem_4rem]',
+  '@4xl/list-table:grid-cols-[minmax(7rem,8.75rem)_minmax(8rem,9.5rem)_minmax(7rem,8.75rem)_minmax(4.5rem,5rem)_minmax(5.5rem,1fr)_minmax(5.25rem,8.75rem)_7rem_4rem]',
 );
 const COLUMNS = [
   { id: 'source', label: '출발', placement: 'col-start-1 row-start-1 min-w-0' },
@@ -51,6 +52,8 @@ const COLUMNS = [
 /** A `fact` cell that is a line of its own while its heading is hidden: a `column` cell would be hidden with the heading.
  * The margin takes back the room the fact keeps for its dot. */
 const STACKED = 'block -ml-3 before:hidden @2xl/list-table:ml-0';
+
+const LOWER_LINE = 'row-start-4 @2xl/list-table:row-start-2';
 
 export function EntityLinksTable({ children, busy = false }: { children: React.ReactNode; busy?: boolean }) {
   return (
@@ -111,7 +114,7 @@ export const EntityLinksTableRow = React.forwardRef<HTMLDivElement, EntityLinksT
         </ListTableCell>
         {/* Colours the facts and their dots; the grid sees through it. */}
         <div className="contents row-meta">
-          <ListTableLowerLine until="4xl" className="row-start-4 @2xl/list-table:row-start-2">
+          <ListTableLowerLine until="4xl" className={LOWER_LINE}>
             <ListTableCell column="system" layout="fact" textSize="small">
               {managedSystem !== undefined
                 ? managedSystemText(managedSystem)
@@ -197,20 +200,26 @@ function LinkEnd({ type, id, summary }: {
   );
 }
 
-const SKELETON_WIDTH: Record<(typeof COLUMNS)[number]['id'], string> = {
-  source: 'w-20', relation: 'w-24', target: 'w-20', status: 'w-12', system: 'w-16', creator: 'w-20', updated: 'w-24', id: 'w-14',
-};
+/** A placeholder bar; the box around it gives the width. */
+function SkeletonBar({ width }: { width: string }) {
+  return <span className={cn('inline-block align-middle', width)}><Skeleton className="h-3 w-full" shape="rounded" /></span>;
+}
 
+const LOWER_LINE_SKELETONS = [['system', 'w-16'], ['creator', 'w-20'], ['updated', 'w-24'], ['id', 'w-14']] as const;
+
+/** A loading row: its cells take the same places as a link's at every width. */
 export function EntityLinksTableSkeleton() {
   return (
     <ListTableLoadingRow>
-      {COLUMNS.map(({ id }) => (
-        <ListTableCell key={id} column={id}>
-          <div className={SKELETON_WIDTH[id]}>
-            <Skeleton className="h-3 w-full" shape="rounded" />
-          </div>
-        </ListTableCell>
-      ))}
+      <ListTableCell column="source" textSize="small"><SkeletonBar width="w-20" /></ListTableCell>
+      <ListTableCell column="relation" layout="fact" textSize="small" className={STACKED}><SkeletonBar width="w-24" /></ListTableCell>
+      <ListTableCell column="target" layout="fact" textSize="small" className={STACKED}><SkeletonBar width="w-20" /></ListTableCell>
+      <ListTableCell column="status"><SkeletonBar width="w-12" /></ListTableCell>
+      <ListTableLowerLine until="4xl" className={LOWER_LINE}>
+        {LOWER_LINE_SKELETONS.map(([column, width]) => (
+          <ListTableCell key={column} column={column} layout="fact" textSize="small"><SkeletonBar width={width} /></ListTableCell>
+        ))}
+      </ListTableLowerLine>
     </ListTableLoadingRow>
   );
 }
