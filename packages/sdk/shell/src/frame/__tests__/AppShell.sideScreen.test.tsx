@@ -131,6 +131,19 @@ it.each(['first', 'second'])('keeps the focus on the screen being worked in when
   expect([document.activeElement === work, side()!.contains(document.activeElement)]).toEqual(pane === 'first' ? [true, false] : [false, true]);
 });
 
+it('leaves the focus on a link of the shell when Back jumps to an earlier opening of the same menu', async () => {
+  mount();
+  await open();
+  const [{ id }] = tab.sides;
+  await act(async () => { tab.setSide(null); });
+  await open();
+  act(() => { side()!.focus(); });
+  const link = screen.getByRole('link', { name: '본문으로 건너뛰기' });
+  act(() => { link.focus(); });
+  await act(async () => { window.history.go(-2); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
+  expect([tab.sides[0].id, document.activeElement === link]).toEqual([id, true]);
+});
+
 it('leaves the focus alone for an edit of a side screen whose id is also a name every object has', async () => {
   mount();
   await act(async () => { tab.activate('other', '/mars/first?v=1', [{ id: 'toString', screen: beside('second') }]); });

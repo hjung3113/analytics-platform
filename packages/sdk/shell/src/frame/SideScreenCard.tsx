@@ -13,14 +13,20 @@ import { MAIN_PANE, paneElementId, SPLIT_CARD } from './sideSplit';
 const SCOPE_CHIP = <PageScopeChip />;
 const SideScreenBody = screenPart(() => import('./SideScreenBody'));
 
+/** The last work in the panes was in the card that this one follows, or it was not. */
+export type Following = 'worked' | 'idle';
+/** Focus on a control of the shell, such as a menu link, which stands apart from the screens. */
+const focusInShell = () => document.activeElement !== null && document.activeElement !== document.body
+  && document.activeElement.closest(`#${paneElementId(MAIN_PANE)}, [data-side-screen]`) === null;
+
 /**
  * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is. Focus moves in at each of
  * its openings (`openings`), also of a new range in the same menu, and back to a screen that stays when the card leaves with focus inside. Switching to a tab
- * is no opening, nor is a card that follows one of the same menu nobody worked in (`quiet`): `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
+ * is no opening, nor is a card that follows one of the same menu (`following`) nobody worked in, or whose focus has gone to the shell since: `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
  * mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
-export function SideScreenCard({ id, screen, tab, drawnTab, openings, quiet, hidden, working, corner, className, onWork, onClose }: {
-  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; quiet: boolean; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
+export function SideScreenCard({ id, screen, tab, drawnTab, openings, following, hidden, working, corner, className, onWork, onClose }: {
+  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; following: Following | undefined; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
   onWork: (id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
@@ -39,13 +45,13 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, quiet, hid
     const card = root.current;
     const last = judged.current;
     // StrictMode runs this twice, and by the second time `drawnTab` is this tab.
-    const opens = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings ? last.opens : !quiet && drawnTab.current === tab;
+    const opens = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings ? last.opens : drawnTab.current === tab && following !== 'idle' && !(following === 'worked' && focusInShell());
     judged.current = { tab, menuId: screen.menuId, openings, opens };
     owed.current = null;
     if (!opens || !card || card.contains(document.activeElement)) return;
     if (card.hidden) owed.current = document.activeElement;
     else card.focus({ preventScroll: true });
-  }, [screen.menuId, openings, quiet, tab, drawnTab]);
+  }, [screen.menuId, openings, following, tab, drawnTab]);
   useLayoutEffect(() => {
     if (hidden || !owed.current) return;
     const stayed = owed.current === document.activeElement;
