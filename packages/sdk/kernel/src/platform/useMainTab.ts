@@ -44,6 +44,8 @@ export function useMainTabIdentity(paneId: string | null): { key: string; id: st
  * runs once it is, also after the question. Neither takes the id of the shown tab: that writes nothing and asks nothing, since `setSide`
  * changes what is beside it and `navigate` its address. Only at an address without a menu, such as the board, `activate` takes it too and
  * brings its screens back.
+ * Bring a tab back with the ids its `sides` had: a side screen given without one is a new place, so what was made in the old place ends,
+ * after the question.
  * `setSeveral` says whether the person has several tabs, and `several` gives it back, also after a reload. While they have, a document
  * opened at an address the shown tab did not show, such as a pasted link, starts a tab of its own.
  * `side` is the screen beside the first one, read from the history entry: admit it before drawing it in `SideScreenProvider`.
