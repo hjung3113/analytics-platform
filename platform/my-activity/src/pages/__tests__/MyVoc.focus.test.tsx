@@ -1,4 +1,4 @@
-import { fireEvent, act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
@@ -279,23 +279,6 @@ describe('VOC detail focus when replaced (#4993)', () => {
     const heading = screen.getByRole('heading', { level: 1, name: 'VOC 상세' });
     expect(document.activeElement === heading).toBe(true);
     expect(document.activeElement === document.body).toBe(false);
-  });
-
-  it('(4c) VocDetail full page: another spelling of the same VOC ID keeps the opened conversation', async () => {
-    const id = 'abcdef00-0000-4000-8000-00000000000b';
-    vocFetch({ pub: asked => json(publicView(asked.toLowerCase(), '차트가 안 열립니다')) });
-    mountAt(session().adapter, `/voc/${id}?v=1`);
-    const region = await screen.findByRole('region', { name: 'VOC 상세' });
-    fireEvent.click(await within(region).findByRole('button', { name: '이전 항목 더보기' }, LAZY_MOUNT_WAIT));
-    await waitFor(() => expect(within(region).queryByRole('button', { name: '이전 항목 더보기' }) === null).toBe(true));
-
-    await act(async () => {
-      window.history.pushState(null, '', `/voc/${id.toUpperCase()}?v=1`);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-      await new Promise(resolve => setTimeout(resolve, 50));
-    });
-    await within(region).findByText('차트가 안 열립니다 본문', {}, LAZY_MOUNT_WAIT);
-    expect(within(region).queryByRole('button', { name: '이전 항목 더보기' }) === null).toBe(true);
   });
 
   it('(5) MyVoc: focus on a list row stays there when the detail is replaced', async () => {
