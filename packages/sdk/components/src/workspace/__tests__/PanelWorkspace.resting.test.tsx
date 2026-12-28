@@ -1,4 +1,4 @@
-import { StrictMode, useMemo, useState, type ReactNode } from 'react';
+import { StrictMode, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createPortal } from 'react-dom';
@@ -75,7 +75,7 @@ const listeners = new Set<(next: number) => void>();
 let latest = 0;
 function useInput() {
   const [input, set] = useState(() => latest);
-  useMemo(() => { listeners.add(set); }, []);
+  useLayoutEffect(() => { listeners.add(set); return () => { listeners.delete(set); }; }, []);
   return input;
 }
 beforeEach(() => { listeners.clear(); latest = 0; setInput = next => { latest = next; act(() => { listeners.forEach(listener => { listener(next); }); }); }; });
