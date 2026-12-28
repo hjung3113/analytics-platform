@@ -11,7 +11,7 @@ export interface ListTableColumn {
   label: string;
   /** Static grid placement classes for the heading and its cells. */
   placement?: string;
-  /** When the heading and column-only cells become visible. Use 'never' for a fact group with no visible heading. A column-only cell hidden below this width and every cell on the lower line are for read-only content; place controls in a cell visible at every width, outside the lower line. */
+  /** When the heading and column-only cells become visible. Use 'never' for a fact group with no visible heading. A column-only cell hidden below this width, every cell on the lower line and every fact group are for read-only content; place controls in a "column" cell visible at every width, outside the lower line. */
   columnAt?: ListTableBreakpoint | 'never';
 }
 
@@ -202,7 +202,7 @@ export function ListTableLowerLine({
 
 interface ListTableCellProps {
   column: string;
-  /** A column-only cell, a single fact that becomes a column, or a group of Fact elements. Column-only cells hidden at a narrower width and cells on the lower line are for read-only content: both clip a control's focus ring. Place controls in an always-visible cell outside the lower line. */
+  /** A column-only cell, a single fact that becomes a column, or a group of Fact elements. Column-only cells hidden at a narrower width, cells on the lower line and "facts" cells anywhere are for read-only content: each clips a control's focus ring. Place controls in a "column" cell visible at every width, outside the lower line. */
   layout?: 'column' | 'fact' | 'facts';
   textSize?: 'inherit' | 'small';
   className?: string;
