@@ -7,7 +7,7 @@ import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
 import { analysisGesture } from './timelineGestures';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { barAt, barBox, drawStrip, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { bandsOf, barAt, barBox, drawStrip, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, LEAST_HAND_ROW, LEAST_ROW, MOST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
@@ -81,24 +81,31 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** Stretches the px [from, to) of the strip to the rows; `empty` is the pixel where there is no bar. */
   function stretch(ctx: CanvasRenderingContext2D, frame: TimelineFrame, { width, lines, pixels }: Strip, sheet: Sheet, empty: number, from: number, to: number) {
     const { canvas: on, context } = sheet; if (!context || !lines.length || to <= from) return;
-    if (!sheet.image || sheet.image.width !== width || sheet.image.height < lines.length) {
-      sheet.image = new ImageData(width, Math.max(lines.length, sheet.image?.width === width ? sheet.image.height : 0));
+    const bands = bandsOf(lines);
+    if (!sheet.image || sheet.image.width !== width || sheet.image.height < bands.length) {
+      sheet.image = new ImageData(width, Math.max(bands.length, sheet.image?.width === width ? sheet.image.height : 0));
       on.width = width; on.height = sheet.image.height;
     }
     const { image } = sheet, out = new Uint32Array(image.data.buffer), pixel = pixelColors().bars.slice(); pixel[0] = empty;
-    // A line that shares its row lies on the whole row, whose bars stay in sight where this line is empty.
-    for (let at = 0, whole = 0, line = 0; line < lines.length; line++, at += width) {
-      if (lines[line]?.row !== lines[line - 1]?.row) whole = at;
-      if (whole === at) for (let x = at + from, stop = at + to; x < stop; x++) out[x] = pixel[pixels[x] ?? 0] ?? 0;
-      else for (let x = from; x < to; x++) out[at + x] = pixel[pixels[at + x] || (pixels[whole + x] ?? 0)] ?? 0;
+    let at = 0;
+    for (const { lines: [first = 0, ...others] } of bands) {
+      const own = first * width;
+      // The higher number wins in a pixel here too, as it does for the pointer.
+      if (!others.length) for (let x = from; x < to; x++) out[at + x] = pixel[pixels[own + x] ?? 0] ?? 0;
+      else for (let x = from; x < to; x++) {
+        let value = pixels[own + x] ?? 0;
+        for (const line of others) value = Math.max(value, pixels[line * width + x] ?? 0);
+        out[at + x] = pixel[value] ?? 0;
+      }
+      at += width;
     }
-    context.putImageData(image, 0, 0, from, 0, to - from, lines.length);
+    context.putImageData(image, 0, 0, from, 0, to - from, bands.length);
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
     const left = Math.round(frame.gutter * frame.ratio) + from;
-    // Lines that stand against each other go in one call: low rows have no gap between them.
-    for (let i = 0; i < lines.length;) {
-      const { top } = itemAt(lines, i); let next = i, bottom = top;
-      do { const line = itemAt(lines, next++); bottom = line.top + line.height; } while (lines[next]?.top === bottom);
+    // Low rows stand against each other and are never parted: all go in one call.
+    for (let i = 0; i < bands.length;) {
+      const { top } = itemAt(bands, i), low = rowHeight() < 2 * LEAST_LINE; let next = i, bottom = top;
+      do { const band = itemAt(bands, next++); bottom = band.top + band.height; } while (low && bands[next]?.top === bottom);
       ctx.drawImage(on, from, i, to - from, next - i, left, top, to - from, bottom - top); i = next;
     }
     ctx.restore();
@@ -152,7 +159,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       for (const { text, from, to } of words) {
         const wide = ctx.measureText(text).width; if (wide + 16 > to - from) continue;
         const at = (from + to - wide) / 2;
-        ctx.fillStyle = host.color('surface-card'); ctx.fillRect(at - 6, 6, wide + 12, 20); 
+        ctx.fillStyle = host.color('surface-card'); ctx.fillRect(at - 6, 6, wide + 12, 20);
         // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
         ctx.fillStyle = host.color('text-secondary'); ctx.fillText(text, at, 10);
       }

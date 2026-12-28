@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barAt, barBox, drawStrip, type Strip, type StripFrame } from '../timelineStrip';
+import { bandsOf, barAt, barBox, drawStrip, type Strip, type StripFrame } from '../timelineStrip';
 import { layoutTimeline } from '../timelineLayout';
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
 
@@ -47,6 +47,44 @@ describe('bars that overlap in one row', () => {
     const [only, ...rest] = picture(two, frame({ rowHeight: 7 }));
     expect(rest).toEqual([]);
     expect(only?.text.slice(0, 41)).toBe(`${'0'.repeat(10)}${'1'.repeat(9)}${'0'.repeat(20)}..`);
+  });
+});
+
+describe('groups of two and of three overlapping bars in one row', () => {
+  const mixed = timeline(['a', 0, 10], ['b', 2, 8, 1], ['c', 20, 30], ['d', 21, 29, 1], ['e', 22, 28, 2], ['alone', 40, 50]);
+  /** The row as it is seen, a text for each device px from its top: every band is the highest number of its lines. */
+  function seen(at = frame()) {
+    const { lines, pixels, width } = drawStrip(mixed.layout, mixed.paint, at), rows = new Map<number, string>();
+    for (const band of bandsOf(lines)) {
+      const text = Array.from({ length: width }, (_, x) => Math.max(...band.lines.map(line => pixels[line * width + x]!))).map(v => v ? v - 1 : '.').join('');
+      for (let y = band.top; y < band.top + band.height; y++) { expect(rows.has(y)).toBe(false); rows.set(y, text); }
+    }
+    return rows;
+  }
+  it.each([24, 16, 13, 30.5])('are each seen where the pointer finds them, on a row of %s px', rowHeight => {
+    const at = frame({ rowHeight }), rows = seen(at), found = new Set<string>();
+    for (const [y, text] of rows) for (let x = 0; x < 100; x++) {
+      const hit = barAt(mixed.layout, mixed.paint, at, x + 0.5, y + 0.5);
+      expect(text[x]).toBe(hit ? String(mixed.paint.colorOf.get('k')![hit.bar]) : '.'); if (hit) found.add(hit.chunk.barId(hit.bar));
+    }
+    expect([...found].sort()).toEqual(['a', 'alone', 'b', 'c', 'd', 'e']);
+  });
+});
+
+describe('the edge of what can be shown', () => {
+  it.each([1, 1.25, 2])('keeps a short bar at the right edge, seen and found, at %s px per px', dpr => {
+    const late = timeline(['last', 99.9, 100]), at = frame({ dpr }), { pixels, width } = drawStrip(late.layout, late.paint, at);
+    expect([...pixels.subarray(0, width)].filter(Boolean)).toHaveLength(Math.round(1.5 * dpr));
+    expect(idAt(late, 99.5, 12, at)).toBe('last');
+    const box = barBox(late.layout, at, { chunk: late.layout.chunks[0]!.chunk, bar: 0, row: 0 })!; expect(box.x + box.width).toBeCloseTo(100);
+  });
+  it('draws a bar whose colour number is past the palette', () => {
+    expect(picture(timeline(['last', 10, 20, 255]))[0]?.text.replaceAll('.', '')).toBe('254'.repeat(9));
+  });
+  it('tells more than 65,536 chunks apart', () => {
+    const none = new Float64Array(0), chunks = Array.from({ length: 65_537 }, (_, i): TimelineChunk => ({ key: String(i), from: i, to: i + 1, carried: 0, start: i % 65_536 ? none : Float64Array.of(i), end: i % 65_536 ? none : Float64Array.of(i + 1), barId: () => `of ${i}` }));
+    const layout = layoutTimeline({ revision: 'r', domain: [0, 65_537], chunks }, { rows: [{ id: 'a', label: 'A' }], placements: new Map(chunks.map(chunk => [chunk.key, { row: new Uint32Array(chunk.start.length) }])) });
+    expect(barAt(layout, { palette: [], colorOf: new Map() }, frame({ view: [65_500, 65_537] }), 99, 12)?.chunk.key).toBe('65536');
   });
 });
 

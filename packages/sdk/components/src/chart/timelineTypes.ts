@@ -64,7 +64,7 @@ export type TimelineRows = {
 
 /** Layer 3 (paint): color palette and per-chunk bar color indices keyed by `TimelineChunk.key`. */
 export type TimelinePaint = {
-  /** Palette entries; later entries win when bars overlap. */
+  /** Palette entries, 255 at most; later entries win when bars overlap. */
   palette: readonly { colorToken: ThemeColorToken; label: string }[];
   /** Color index per bar for each chunk key; a missing key paints with index 0. */
   colorOf: ReadonlyMap<string, Uint8Array>;
