@@ -84,8 +84,12 @@ it('does not cancel a move of the person when the control goes as it loses focus
   control.focus();
   fireEvent.blur(control, { relatedTarget: button('outside') });
   view.rerender(page(false));
-  await settle();
+  // The browser runs microtasks, and so the observer, between the blur and the arrival.
+  await Promise.resolve();
   expect(hasFocus(document.body)).toBe(true);
+  button('outside').focus();
+  await settle();
+  expect(hasFocus(button('outside'))).toBe(true);
 });
 
 it('lets a closing dialog give focus back to the control that opened it', async () => {
@@ -355,4 +359,126 @@ it('ignores controls portalled into another document', async () => {
     addSpy.mockRestore();
     iframe.remove();
   }
+});
+
+it.each([true, false])('ends the earlier loss when an inner home passes focus to a named button (removes=%s)', async removes => {
+  function HandOff({ shown }: { shown: boolean }) {
+    const named = useRef<HTMLButtonElement>(null);
+    const [namedShown, setNamedShown] = useState(true);
+    const inner = useFocusHome<HTMLDivElement>();
+    return <>
+      <Home name="outer">
+        <div {...inner} data-testid="inner" onFocus={event => { inner.onFocus(event); if (event.target === event.currentTarget) named.current?.focus(); }}>
+          {shown && <button type="button">control</button>}
+        </div>
+      </Home>
+      <Home name="named-home">
+        {namedShown && <button ref={named} type="button" onFocus={() => { if (removes) flushSync(() => setNamedShown(false)); }}>named</button>}
+      </Home>
+    </>;
+  }
+  const view = render(<HandOff shown />);
+  button('control').focus();
+  view.rerender(<HandOff shown={false} />);
+  await settle();
+  if (removes) {
+    expect(hasFocus(screen.getByTestId('named-home'))).toBe(true);
+    expect(hasFocus(screen.getByTestId('outer'))).toBe(false);
+    expect(isFocusUnclaimed()).toBe(true);
+  } else {
+    expect(hasFocus(button('named'))).toBe(true);
+    expect(isFocusUnclaimed()).toBe(false);
+  }
+});
+
+it('takes focus after the turn when a connected destination refuses focus and leaves nothing behind when every home goes', async () => {
+  const page = (shown: boolean, homeMounted = true) => <>
+    {homeMounted && <Home name="home">{shown && <button type="button">control</button>}</Home>}
+    <button type="button" disabled>dest</button>
+  </>;
+  const view = render(page(true));
+  button('control').focus();
+  fireEvent.blur(button('control'), { relatedTarget: button('dest') });
+  button('dest').focus();
+  view.rerender(page(false));
+  await settle();
+  expect(hasFocus(screen.getByTestId('home'))).toBe(true);
+  expect(isFocusUnclaimed()).toBe(true);
+  view.unmount();
+  await settle();
+
+  let activeObservers = 0;
+  const counts = { focusin: 0, pointerdown: 0, keydown: 0 };
+  const isTracked = (type: string): type is keyof typeof counts => type === 'focusin' || type === 'pointerdown' || type === 'keydown';
+  const origObserve = MutationObserver.prototype.observe;
+  const origDisconnect = MutationObserver.prototype.disconnect;
+  const origAdd = document.addEventListener.bind(document);
+  const origRemove = document.removeEventListener.bind(document);
+  const observeSpy = vi.spyOn(MutationObserver.prototype, 'observe').mockImplementation(function (this: MutationObserver, target, options) {
+    activeObservers += 1;
+    return origObserve.call(this, target, options);
+  });
+  const disconnectSpy = vi.spyOn(MutationObserver.prototype, 'disconnect').mockImplementation(function (this: MutationObserver) {
+    activeObservers -= 1;
+    return origDisconnect.call(this);
+  });
+  const addSpy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+    if (isTracked(type)) counts[type] += 1;
+    return origAdd(type, listener, options);
+  });
+  const removeSpy = vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+    if (isTracked(type)) counts[type] -= 1;
+    return origRemove(type, listener, options);
+  });
+  const view2 = render(page(true, true));
+  try {
+    button('control').focus();
+    fireEvent.blur(button('control'), { relatedTarget: button('dest') });
+    button('dest').focus();
+    view2.rerender(page(false, false));
+    await settle();
+    expect(activeObservers).toBe(0);
+    expect(counts).toEqual({ focusin: 0, pointerdown: 0, keydown: 0 });
+  } finally {
+    view2.unmount();
+    observeSpy.mockRestore();
+    disconnectSpy.mockRestore();
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+  }
+});
+
+it('takes nothing when a refused destination is removed after the person presses an area that takes no focus', async () => {
+  const page = (shown: boolean, destShown: boolean) => <>
+    <Home name="home">{shown && <button type="button">control</button>}</Home>
+    <div data-testid="plain">plain</div>
+    {destShown && <button type="button" disabled>dest</button>}
+  </>;
+  const view = render(page(true, true));
+  button('control').focus();
+  fireEvent.blur(button('control'), { relatedTarget: button('dest') });
+  button('dest').focus();
+  view.rerender(page(false, true));
+  await settle();
+  fireEvent.pointerDown(screen.getByTestId('plain'));
+  (document.activeElement as HTMLElement | null)?.blur?.();
+  expect(hasFocus(document.body)).toBe(true);
+  view.rerender(page(false, false));
+  await settle();
+  expect(hasFocus(document.body)).toBe(true);
+});
+
+it('holds focus when a second move without a destination happens in the same turn as removal', async () => {
+  const page = (shown: boolean) => <>
+    <Home name="home">{shown && <button type="button">control</button>}</Home>
+    <button type="button" disabled>dest</button>
+  </>;
+  const view = render(page(true));
+  const control = button('control');
+  control.focus();
+  fireEvent.blur(control, { relatedTarget: button('dest') });
+  control.blur();
+  view.rerender(page(false));
+  await settle();
+  expect(hasFocus(screen.getByTestId('home'))).toBe(true);
 });
