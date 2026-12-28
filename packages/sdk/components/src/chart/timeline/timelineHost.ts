@@ -14,8 +14,8 @@ export type TimelineElements = {
 };
 /** The opt-in range brush (#1860). While `mode` is on, a drag picks a time range instead of panning. */
 export type TimelineBrush = { mode: boolean; range: AxisRange | null; onSelect: (from: number, to: number) => void };
-/** `ofFrame`: the text describes this one frame (a bin of pixels) and is dropped when the next frame differs. */
-export type TimelineHover = { text: string | null; ofFrame: boolean };
+/** `ofFrame`: `true` drops the text when the next frame differs (a bin of pixels); `'recheck'` judges the resting pointer again in that frame. */
+export type TimelineHover = { text: string | null; ofFrame: boolean | 'recheck' };
 
 /**
  * What a timeline shows. The host asks for everything at use, so a scene only keeps its latest values. `domain`, `contentHeight`,
@@ -107,7 +107,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   let axisDirty = true; let dataDirty = true; let overlayDirty = true; let sizeKey = '';
   /** The frame on screen; null until the current rows have been painted, which closes every hit and gesture. */
   let drawn: TimelineFrame | null = null;
-  let hoverOfFrame = false;
+  let hoverOfFrame: TimelineHover['ofFrame'] = false;
+  let hoverPoint: { x: number; y: number; clientX: number; clientY: number } | null = null;
   type Drag = {
     pointer: number; /** The buttons it was pressed with. */ buttons: number; /** The canvas that holds the pointer. */ on: HTMLCanvasElement; part: TimelinePart; /** Decided when the pointer went down, by its keys. */ gesture: TimelineGesture;
     x: number; y: number; time: number; view: [number, number]; plotWidth: number; moved: boolean;
@@ -195,7 +196,24 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     inPlot(ctx, next, () => { changed = scene.drawRows(ctx, next, style); });
     const last = drawn; drawn = next;
     scene.onFrame?.();
-    if (hoverOfFrame && last && (changed || last.view[0] !== next.view[0] || last.view[1] !== next.view[1] || last.scroll !== next.scroll || last.plotWidth !== next.plotWidth || last.height !== next.height)) dropHover();
+    if (hoverOfFrame && last) {
+      const movedView = last.view[0] !== next.view[0] || last.view[1] !== next.view[1] || last.scroll !== next.scroll;
+      const resized = last.plotWidth !== next.plotWidth || last.height !== next.height;
+      if (hoverOfFrame === true) {
+        if (changed || movedView || resized) dropHover();
+      } else if (movedView || tooltip.hidden) dropHover();
+      else if (changed || resized) {
+        if (!hoverPoint || drag) dropHover();
+        else {
+          const hit = scene.hoverAt(hoverPoint.x, hoverPoint.y);
+          if (hit.text === null) dropHover();
+          else {
+            hoverOfFrame = hit.ofFrame;
+            if (lastHover !== hit.text) { lastHover = hit.text; scene.onHover(hit.text); placeTooltip(hoverPoint.clientX, hoverPoint.clientY); }
+          }
+        }
+      }
+    }
   }
   function drawTicks(header: CanvasRenderingContext2D, next: TimelineFrame) {
     const { plotWidth } = next; const x = timelineX(next);
@@ -223,8 +241,22 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     });
     scene.drawSelection(top, next);
   }
-  function clearHover() { tooltip.hidden = true; lastHover = null; hoverOfFrame = false; }
+  function clearHover() { tooltip.hidden = true; lastHover = null; hoverOfFrame = false; hoverPoint = null; }
   function dropHover() { clearHover(); scene.onHover(null); }
+  function placeTooltip(clientX: number, clientY: number) {
+    // Fix the width before measuring: shrink-to-fit would collapse it against the right-edge clamp (UX #576 U1).
+    tooltip.style.width = 'min(320px, calc(100vw - 16px))';
+    const place = () => {
+      const tipWidth = tooltip.offsetWidth || 320; const tipHeight = tooltip.offsetHeight || 80;
+      const flip = clientX + 12 + tipWidth > window.innerWidth - 8;
+      const left = flip ? clientX - 12 - tipWidth : clientX + 12;
+      tooltip.style.left = `${Math.max(8, Math.min(window.innerWidth - tipWidth - 8, left))}px`;
+      tooltip.style.top = `${Math.max(8, Math.min(window.innerHeight - tipHeight - 8, clientY + 12))}px`;
+    };
+    place();
+    if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame);
+    tooltipFrame = requestAnimationFrame(() => { tooltipFrame = null; place(); });
+  }
   function inBounds([from, to]: readonly [number, number]): [number, number] {
     const least = scene.leastSpan?.() ?? 0, missing = Math.max(0, least - (to - from)) / 2;
     return clampView([from - missing, to + missing], whole());
@@ -289,6 +321,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       pointer: event.pointerId, buttons: event.buttons, on, part, gesture, x: event.clientX, y: event.clientY, time: timeAt(event.clientX, drawn.view, drawn.plotWidth), view: [...drawn.view], plotWidth: drawn.plotWidth, moved: false,
       range, rowHeight: analysis?.rowHeight() ?? 0, rowsBack: analysis?.holdRows() ?? (() => {}),
     };
+    hoverPoint = null;
     on.setPointerCapture?.(event.pointerId); root.focus({ preventScroll: true });
   }
   function dragTo(held: Drag, event: PointerEvent) {
@@ -314,22 +347,13 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     }
     if (event.currentTarget !== canvas) return;
     const bounds = canvas.getBoundingClientRect();
-    const { text, ofFrame } = drawn ? scene.hoverAt(event.clientX - bounds.left, event.clientY - bounds.top) : { text: null, ofFrame: false };
+    const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+    hoverPoint = drawn && x >= gutter ? { x, y, clientX: event.clientX, clientY: event.clientY } : null;
+    const { text, ofFrame } = drawn ? scene.hoverAt(x, y) : { text: null, ofFrame: false };
     hoverOfFrame = ofFrame;
     if (lastHover !== text) { lastHover = text; scene.onHover(text); }
     tooltip.hidden = !text;
-    // Fix the width before measuring: shrink-to-fit would collapse it against the right-edge clamp (UX #576 U1).
-    tooltip.style.width = 'min(320px, calc(100vw - 16px))';
-    const place = () => {
-      const tipWidth = tooltip.offsetWidth || 320; const tipHeight = tooltip.offsetHeight || 80;
-      const flip = event.clientX + 12 + tipWidth > window.innerWidth - 8;
-      const left = flip ? event.clientX - 12 - tipWidth : event.clientX + 12;
-      tooltip.style.left = `${Math.max(8, Math.min(window.innerWidth - tipWidth - 8, left))}px`;
-      tooltip.style.top = `${Math.max(8, Math.min(window.innerHeight - tipHeight - 8, event.clientY + 12))}px`;
-    };
-    place();
-    if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame);
-    tooltipFrame = requestAnimationFrame(() => { tooltipFrame = null; place(); });
+    placeTooltip(event.clientX, event.clientY);
   }
   function endDrag(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointer) return;

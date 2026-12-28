@@ -65,11 +65,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let focusRowId = '';
   let said = '';
   function sayFocus() { const text = focus ? state.describe(focus) : ''; if (text !== said) { said = text; state.onFocus(text); } }
-  /** What the frame on screen was drawn from: hits and texts read this, not later values. */
+  /** What the frame on screen was drawn from: hits, texts, keyboard place and heading boxes read this, not later values. */
+  type DrawnHeading = { top: number; bottom: number; whole: string; short: string };
   let drawn: {
     layout: TimelineLayout; paint: TimelinePaint; strip: StripFrame;
     describe: TimelineState['describe']; emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
+    nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[]; focus: BarPlace | null;
   } | null = null;
+  let drawnHeadings: DrawnHeading[] = [];
 
   function rowHeight() {
     if (shown.rowHeight !== 'all') return shown.rowHeight;
@@ -235,6 +238,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     drawn = {
       layout: state.layout, paint: state.paint, strip: stripFrame(frame),
       describe: state.describe, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
+      nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings, focus,
     };
     return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight || last.emptyTimes !== drawn.emptyTimes);
   }
@@ -281,15 +285,20 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     headingPlaces = { headings, high, places }; return places;
   }
   function drawHeadings(places: readonly { row: number; top: number }[], size: number) {
-    if (!places.length && !headingLabels.size) return;
-    const found = places.flatMap(({ row, top }) => { const heading = state.layout.rows[row]?.heading; return heading ? [{ row, top, heading }] : []; }), inSight = new Set(found.map(({ heading }) => heading.groupId));
+    if (!places.length && !headingLabels.size) { drawnHeadings = []; return; }
+    const found = places.flatMap(({ row, top }) => {
+      const heading = state.layout.rows[row]?.heading;
+      return heading ? [{ row, top, heading, whole: state.layout.rows[row]?.label ?? '', short: state.nameOf(row) }] : [];
+    });
+    drawnHeadings = found.map(({ top, whole, short }) => ({ top, bottom: top + size, whole, short }));
+    const inSight = new Set(found.map(({ heading }) => heading.groupId));
     dropHeadings(groupId => inSight.has(groupId));
     if (!headingLayer.isConnected) spacer.prepend(headingLayer);
     let next: HTMLElement | null = null;
     // From the last to the first, so that Tab goes down the rows and a label already in its place is not moved.
-    for (const { row, top, heading } of found.reverse()) {
+    for (const { top, heading, whole, short } of found.reverse()) {
       let own = headingLabels.get(heading.groupId); if (!own) headingLabels.set(heading.groupId, own = newHeading(heading.groupId));
-      const { label, button, chevron, name, count } = own, whole = state.layout.rows[row]?.label ?? '', short = state.nameOf(row), texts = state.headingTexts(heading), mark = JSON.stringify([top, size, heading.folded, whole, short, texts]);
+      const { label, button, chevron, name, count } = own, texts = state.headingTexts(heading), mark = JSON.stringify([top, size, heading.folded, whole, short, texts]);
       if (own.written !== mark) {
         own.written = mark; writeName(name, whole, short); count.textContent = texts.count; button.setAttribute('aria-label', texts.toggle); button.setAttribute('aria-expanded', String(!heading.folded));
         chevron.setAttribute('d', heading.folded ? CHEVRON.folded : CHEVRON.open); label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${top}px`;
@@ -368,11 +377,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
 
   function placeAt(x: number, y: number) { return drawn && x >= NAME_GUTTER ? barAt(drawn.layout, drawn.paint, drawn.strip, x - NAME_GUTTER, y) : null; }
   function hoverAt(x: number, y: number): TimelineHover {
-    const place = placeAt(x, y); if (place && drawn) return { text: drawn.describe(place), ofFrame: true };
+    const place = placeAt(x, y); if (place && drawn) return { text: drawn.describe(place), ofFrame: 'recheck' };
     if (!drawn || x < NAME_GUTTER) return { text: null, ofFrame: false };
     const { strip } = drawn, time = strip.view[0] + (x - NAME_GUTTER) / strip.width * (strip.view[1] - strip.view[0]), row = drawn.layout.rows[Math.floor((y + strip.scroll) / strip.rowHeight)];
     const empty = emptyTimeAt(drawn.emptyTimes, time, row?.id);
-    return { text: empty ? `${drawn.emptyNames[empty.kind]} · ${drawn.describeTimes(empty.from, empty.to)}` : null, ofFrame: true };
+    return { text: empty ? `${drawn.emptyNames[empty.kind]} · ${drawn.describeTimes(empty.from, empty.to)}` : null, ofFrame: empty ? 'recheck' : false };
   }
 
   /** Puts a row, and a part of it, at the top. */
@@ -432,7 +441,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: () => { colors = null; sheets.clear(); },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
-    press: (x, y) => { focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
+    press: (x, y) => { focus = null; if (drawn?.layout === state.layout) drawn.focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
     onFrame, onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
   host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
@@ -441,6 +450,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
 
   /** Reads the row and its fractional offset from the real `scrollTop` under the old layout before resizing. */
   function readTop(oldRows: TimelineLayout['rows'], oldHeight: number): { id: string | null; part: number } {
+    if (scroll.scrollTop === 0 && shown.topRowId === null) return { id: null, part: 0 };
     if (scroll.isConnected && oldRows.length) {
       const top = scroll.scrollTop / oldHeight, index = Math.floor(top), row = oldRows[index];
       if (row) return { id: row.id, part: top - index };
@@ -524,41 +534,35 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) focusRowId = itemAt(state.layout.rows, focus.row).id;
         revealPlace(focus); host.schedule(false);
       }
+      if (drawn?.layout === state.layout) drawn.focus = focus;
       sayFocus();
     },
     focus: () => focus,
-    clearFocus() { if (focus) { focus = null; host.schedule(false); sayFocus(); } },
+    clearFocus() { if (focus) { focus = null; if (drawn?.layout === state.layout) drawn.focus = null; host.schedule(false); sayFocus(); } },
     /** The bar under a place of the page, and the place of the page a bar is at. */
     barAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placeAt(clientX - box.left, clientY - box.top); },
     pointOf(place: BarPlace) {
       if (!drawn) return null;
-      let on: BarPlace = place;
-      if (drawn.layout !== state.layout) {
-        const same = placesOf(drawn.layout, place.chunk.barId(place.bar));
-        if (!same?.rows.length) return null;
-        const targetRow = state.layout.rows[place.row];
-        const wanted = new Set([place === focus ? focusRowId : undefined, targetRow?.id, ...targetRow?.heading?.rows.map(({ id }) => id) ?? []].filter((id): id is string => Boolean(id)));
-        const row = same.rows.find(at => {
-          const candidate = drawn?.layout.rows[at];
-          return candidate !== undefined && (wanted.has(candidate.id) || (candidate.heading?.folded && candidate.heading.rows.some(({ id }) => wanted.has(id))));
-        }) ?? itemAt(same.rows, 0);
-        on = { chunk: same.chunk, bar: same.bar, row };
-      }
+      const on = place === focus
+        ? drawn.focus
+        : drawn.layout === state.layout
+          ? place
+          : (() => { const same = placesOf(drawn.layout, place.chunk.barId(place.bar)); return same?.rows.length ? { chunk: same.chunk, bar: same.bar, row: itemAt(same.rows, 0) } : null; })();
+      if (!on) return null;
       const box = canvas.getBoundingClientRect(), bar = barBox(drawn.layout, drawn.strip, on);
       return bar ? { x: box.left + NAME_GUTTER + Math.max(0, bar.x) + 4, y: box.top + Math.max(0, bar.y + bar.height / 2) } : null;
     },
-    rowAt(clientY: number) {
-      const y = clientY - canvas.getBoundingClientRect().top + scroll.scrollTop, high = rowHeight();
-      if (state.headings.length) {
-        const size = Math.max(high, NAME_PITCH), places = placeHeadings(high, size);
-        let low = 0, highIdx = places.length;
-        while (low < highIdx) { const mid = (low + highIdx) >>> 1; if (itemAt(places, mid).top + size <= y) low = mid + 1; else highIdx = mid; }
-        const hit = places[low];
-        if (hit && y >= hit.top && y < hit.top + size) return hit.row;
-      }
-      return Math.floor(y / high);
+    nameAt(clientY: number) {
+      if (!drawn) return null;
+      const y = clientY - canvas.getBoundingClientRect().top + drawn.strip.scroll;
+      let low = 0, high = drawn.headings.length;
+      while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
+      const heading = drawn.headings[low];
+      if (heading && y >= heading.top && y < heading.bottom) return { name: heading.whole, drawn: drawn.allRows ? undefined : heading.short };
+      const row = Math.floor(y / drawn.strip.rowHeight), whole = drawn.layout.rows[row]?.label;
+      return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
     },
     clearHover: host.clearHover, dragging: host.dragging, dropDrag: host.dropDrag,
-    destroy() { focus = null; sayFocus(); host.destroy(); detach(); dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove(); },
+    destroy() { focus = null; drawnHeadings = []; sayFocus(); host.destroy(); detach(); dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove(); },
   };
 }

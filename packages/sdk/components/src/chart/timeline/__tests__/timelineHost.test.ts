@@ -202,3 +202,52 @@ it('stays coarse after the last move until the sharp frame is made, part by part
     host.destroy(); vi.advanceTimersByTime(500); expect(sharpen).toHaveBeenCalledTimes(4);
   } finally { vi.useRealTimers(); }
 });
+
+it('re-judges the resting pointer on a changed frame without flicker, and skips it during zoom, drag, leave or restart', () => {
+  let label: string | null = 'Bar A', changed = false;
+  const hoverAt = vi.fn(() => ({ text: label, ofFrame: (label !== null ? 'recheck' : false) as boolean | 'recheck' }));
+  const onHover = vi.fn();
+  const { host, point } = timeline(null, { drawRows: () => changed, hoverAt, onHover });
+  flush();
+
+  // Pointer rests in the plot over Bar A.
+  point('pointermove', 200);
+  expect(hoverAt).toHaveBeenCalledTimes(1);
+  expect(onHover).toHaveBeenCalledTimes(1);
+  expect(onHover).toHaveBeenLastCalledWith('Bar A');
+
+  // Redraw with changed=true and same label: hoverAt re-judges, onHover is NOT called again (no flicker).
+  changed = true; host.schedule(); flush();
+  expect(hoverAt).toHaveBeenCalledTimes(2);
+  expect(onHover).toHaveBeenCalledTimes(1);
+
+  // Redraw with changed=true and renewed label: onHover gets the renewed text directly (no null in between).
+  label = 'Bar A (updated)'; host.schedule(); flush();
+  expect(hoverAt).toHaveBeenCalledTimes(3);
+  expect(onHover).toHaveBeenCalledTimes(2);
+  expect(onHover).toHaveBeenLastCalledWith('Bar A (updated)');
+
+  // Zoom frames do not re-judge hoverAt.
+  changed = false;
+  host.zoom(0.5); flush();
+  host.zoom(0.5); flush();
+  expect(hoverAt).toHaveBeenCalledTimes(3);
+  expect(onHover).toHaveBeenLastCalledWith(null);
+
+  // Drag frames do not re-judge hoverAt.
+  point('pointermove', 200);
+  expect(hoverAt).toHaveBeenCalledTimes(4);
+  point('pointerdown', 200);
+  changed = true;
+  point('pointermove', 240); flush();
+  point('pointermove', 280); flush();
+  point('pointerup', 280);
+  expect(hoverAt).toHaveBeenCalledTimes(4);
+
+  // When the bar disappears under the resting pointer, tooltip closes.
+  point('pointermove', 200);
+  expect(hoverAt).toHaveBeenCalledTimes(5);
+  label = null; changed = true; host.schedule(); flush();
+  expect(hoverAt).toHaveBeenCalledTimes(6);
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});

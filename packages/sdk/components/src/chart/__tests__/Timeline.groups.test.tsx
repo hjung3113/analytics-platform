@@ -464,3 +464,148 @@ describe('review fixes C1-C9', () => {
     expect(status()).toMatch(/^PM2 · /);
   });
 });
+
+describe('review fixes C10, C11, C2, C6', () => {
+  it('C10: keeps scroll at 0 for an explicit or initial top-of-list request when rows or headings arrive above before a frame', () => {
+    const base = many(60, 10);
+    const ungrouped: TimelineRows = { ...base, groups: undefined };
+    const prepended: TimelineRows = {
+      ...ungrouped,
+      rows: [{ id: 'nPre', label: 'Row Pre' }, ...ungrouped.rows],
+      placements: new Map([['k', { row: Uint32Array.of(1, 2, 3, 4) }]]),
+    };
+
+    // 1. Before the first frame, turn groups on.
+    const view1 = new TimelineViewStore();
+    const first = render(tree({ view: view1, rows: ungrouped }));
+    first.rerender(tree({ view: view1, rows: base })); flush();
+    expect(scroller().scrollTop).toBe(0);
+    expect(view1.get().topRowId).toBe('group:g0');
+
+    // 2. Before the first frame, prepend an original row without groups.
+    cleanup();
+    const view2 = new TimelineViewStore();
+    const second = render(tree({ view: view2, rows: ungrouped }));
+    second.rerender(tree({ view: view2, rows: prepended })); flush();
+    expect(scroller().scrollTop).toBe(0);
+    expect(view2.get().topRowId).toBe('nPre');
+
+    // 3. After scrolling, view.set({ topRowId: null }) returns to 0px; prepending a row before the frame stays at 0px.
+    cleanup();
+    const view3 = new TimelineViewStore();
+    const third = shown({ view: view3, rows: ungrouped });
+    scrollTo(25.5 * 24);
+    expect(view3.get().topRowId).toBe('n25');
+    view3.set({ topRowId: null });
+    third.rerender(tree({ view: view3, rows: prepended })); flush();
+    expect(scroller().scrollTop).toBe(0);
+    expect(view3.get().topRowId).toBe('nPre');
+  });
+
+  it('C11: keeps or renews the bar tooltip under a resting pointer across redraws without groups, and drops it on leave, drag or new revision', () => {
+    const { rerender } = shown({ rows: plain });
+    // Hover PM1 bar a (row 0, 10..40s).
+    fireEvent.pointerMove(canvas(), point(20, 0));
+    const initialTip = screen.getByRole('tooltip').textContent;
+    expect(initialTip).toMatch(/^PM1 · .*Rest$/);
+
+    // Next chunk adds a bar on another row (VTM1, row 4); PM1 bar a is unchanged.
+    const chunk2: TimelineChunk = {
+      key: 'k2', from: 0, to: 424 * S, carried: 0,
+      start: Float64Array.of(100 * S), end: Float64Array.of(140 * S), barId: () => 'e',
+    };
+    const data2: TimelineData = { ...data, chunks: [chunk, chunk2] };
+    const rows2: TimelineRows = {
+      ...plain,
+      placements: new Map([...plain.placements, ['k2', { row: Uint32Array.of(4) }]]),
+    };
+    const paint2: TimelinePaint = {
+      palette: [{ colorToken: 'chart-remainder', label: 'Rest' }, { colorToken: 'chart-series-1', label: 'Late' }],
+      colorOf: new Map([['k', Uint8Array.of(0, 1, 0, 0)], ['k2', Uint8Array.of(0)]]),
+    };
+    rerender(tree({ data: data2, rows: rows2, paint: paint2 })); flush();
+    expect(screen.getByRole('tooltip').textContent).toBe(initialTip);
+
+    // Same data, new paint object with identical content.
+    const paintSame: TimelinePaint = { palette: [...paint2.palette], colorOf: new Map(paint2.colorOf) };
+    rerender(tree({ data: data2, rows: rows2, paint: paintSame })); flush();
+    expect(screen.getByRole('tooltip').textContent).toBe(initialTip);
+
+    // New paint object with updated palette label renews the tooltip text in place.
+    const paintRenamed: TimelinePaint = {
+      palette: [{ colorToken: 'chart-remainder', label: 'Idle' }, itemAt(paint2.palette, 1)],
+      colorOf: new Map(paint2.colorOf),
+    };
+    rerender(tree({ data: data2, rows: rows2, paint: paintRenamed })); flush();
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · .*Idle$/);
+
+    // Leaving the plot ends the remembered pointer place.
+    fireEvent.pointerLeave(canvas());
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    rerender(tree({ data: data2, rows: rows2, paint: { ...paintRenamed } })); flush();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // Starting a drag ends the remembered pointer place.
+    fireEvent.pointerMove(canvas(), point(20, 0));
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · .*Idle$/);
+    fireEvent.pointerDown(canvas(), point(20, 0));
+    fireEvent.pointerMove(canvas(), point(40, 0));
+    rerender(tree({ data: data2, rows: rows2, paint: { ...paintRenamed } })); flush();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerUp(canvas(), point(40, 0));
+
+    // A new revision ends the remembered pointer place.
+    fireEvent.pointerMove(canvas(), point(20, 0));
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · .*Idle$/);
+    rerender(tree({ data: { ...data2, revision: 'two' }, rows: rows2, paint: paintRenamed })); flush();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('C2: opens the keyboard menu at the drawn copy of a bar on two rows of one group before and after the fold is drawn', () => {
+    const onBarMenu = vi.fn();
+    const { rerender } = shown({ rows: grouped, collapsedGroups: new Set(), onBarMenu });
+
+    // Move focus to PM2's copy of bar b (row 2; overlaps c so line 0 of 2 -> y = 48 + 6 = 54).
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1 a
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1 b (y = 36)
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });  // PM2 b (y = 54)
+    flush();
+    expect(status()).toMatch(/^PM2 · /);
+
+    // Before folding: menu opens on PM2's copy (y = 54).
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 54 }));
+
+    // Fold PM WITHOUT flushing the new frame yet: menu must still open on PM2's drawn copy (y = 54), not PM1's (36).
+    rerender(tree({ rows: grouped, collapsedGroups: new Set(['pm']), onBarMenu }));
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 54 }));
+
+    // After flushing the folded frame: menu opens on the PM heading (row 0 -> y = 12).
+    flush();
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 12 }));
+  });
+
+  it('C6: hovering a heading name before the next frame is drawn reads the name written at that box', () => {
+    const view = new TimelineViewStore({ rowHeight: 5 });
+    const rows = many(60, 10);
+    const { rerender } = shown({ view, rows, collapsedGroups: new Set() });
+
+    // Group 1 heading is drawn at row 11 -> y = 55..71px.
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 58 });
+    expect(canvas().title).toBe('Group 1');
+
+    // Fold Group 0 WITHOUT flushing the next frame yet.
+    rerender(tree({ view, rows, collapsedGroups: new Set(['g0']) }));
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 58 });
+    expect(canvas().title).toBe('Group 1');
+
+    // After flushing, Group 0 occupies 0..16px (skipping too-close Group 1), y = 58px is Row 19, and Group 2 is at 60..76px.
+    flush();
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 58 });
+    expect(canvas().title).toBe('Row 19');
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 65 });
+    expect(canvas().title).toBe('Group 2');
+  });
+});

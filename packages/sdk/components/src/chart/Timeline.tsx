@@ -279,8 +279,8 @@ export function Timeline(props: TimelineProps) {
           <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
             onPointerLeave={() => { clearGutterName(canvas.current); }}
             onPointerMove={event => {
-              const row = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER ? engine.current?.rowAt(event.clientY) : undefined;
-              showGutterName(event.currentTarget, row === undefined ? undefined : layout.rows[row]?.label, row === undefined || allRows ? undefined : nameOf(row));
+              const hit = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER ? engine.current?.nameAt(event.clientY) : null;
+              showGutterName(event.currentTarget, hit?.name, hit?.drawn);
             }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
           <div ref={spacer} className="pointer-events-none relative overflow-hidden" />
         </div>
