@@ -91,6 +91,8 @@
 7. **응답(10단계)** — 코어가 만든 envelope이고 `trust: null`(마트가 아닌 원천)이다. 선언한 kind마다 하나이며 코어가 상태를 알 수 없는 kind는 `unknown`/`source_unavailable`. 대상의 판정 제한 초과는 200 `timeout`, 코어 마감 초과는 504, 연결 실패·비 2xx·모양 오류는 502(`MenuUpstreamError`)다. 시간 값은 [전송 형식 §5](http-adapter-contract.md#5-취소타임아웃).
 8. **로그** — leg마다 행위자·correlation id·엔드포인트 id·대상 id만 남긴다(행·바인딩 값·비밀·원본 오류 없음). 응답에도 대상 id·주소가 없다.
 
+오류·마감·취소로 도착하지 않은 행의 Scope 판정과 응답 규칙은 [ADR-0153 결정 5](../adr/0153-upstream-target-routing-and-declared-connectors.md#5-fan-out과-병합)을 따른다.
+
 envelope 대상은 fan-out 하지 않는다(Deferred). 라우팅된 envelope 대상은 기존 전달기로 대상별 주소에 보내며 신원 토큰의 `aud`는 그 대상의 `aud`(없으면 `analytics`)다. 변환형 HTTP 대상(`mapped`)은 코어가 요청·응답을 선언대로 바꾸고 판정자가 된다(위 1~7).
 
 - 구간의 행이 둘 이상의 파서 `logic_version`에서 왔으면 `trust.sourceLogicVersions`에 그 버전들을 보낸다(서로 다른 비어 있지 않은 문자열). 판단할 수 없으면 필드를 **생략**한다 — `[]`는 적합성 위반이다(06 §18).
