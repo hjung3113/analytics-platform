@@ -110,7 +110,10 @@ describe.each(Object.entries(hosts))('%s', (_name, Host) => {
   });
 });
 
-it('does not give focus to a control of a dialog that closed but stays mounted', async () => {
+it.each([
+  ['closed', [[false, false]]],
+  ['closed and opened again', [[false, true], [true, true], [true, false]]],
+] as const)('does not give focus back in a mounted dialog that %s before the control is enabled', async (_name, steps) => {
   const view = (open: boolean, pending: boolean) => <Dialog open={open}>
     <DialogContent forceMount aria-describedby={undefined}><DialogTitle>확인</DialogTitle><button type="button" disabled={pending}>삭제</button></DialogContent>
   </Dialog>;
@@ -119,8 +122,11 @@ it('does not give focus to a control of a dialog that closed but stays mounted',
   button.focus();
   rerender(view(true, true));
   await waitFor(() => { expect(content()).toHaveFocus(); });
-  rerender(view(false, false));
-  await settle();
+  for (const [open, pending] of steps) {
+    rerender(view(open, pending));
+    await settle();
+  }
+  expect(button).toBeEnabled();
   expect(button).not.toHaveFocus();
 });
 

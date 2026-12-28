@@ -13,8 +13,9 @@ const ARRIVED = '합성 도착 확인 댓글';
 /** Holds the comment list and the file delete from `arm()` until each is released; the first held list carries a comment to recognise it by. */
 async function holdAnswers(page: Page) {
   await page.addInitScript(arrived => {
-    type Endpoint = { spec: { id: string }; handle(input: unknown): unknown };
-    type Action = Endpoint & { handleAsync?: (input: unknown) => Promise<unknown> };
+    type Input = { params?: { categories?: string[]; cursor?: string } };
+    type Endpoint = { spec: { id: string }; handle(input: Input): unknown };
+    type Action = Endpoint & { handleAsync?: (input: Input) => Promise<unknown> };
     type Row = { kind: string; body?: string; bodyRichContent?: unknown };
     let armed = false;
     const held = new Map<string, () => void>();
@@ -30,7 +31,8 @@ async function holdAnswers(page: Page) {
         const read = activity.handle;
         activity.handle = async input => {
           const page = await read(input) as { rows: Row[] } | null;
-          if (!armed || !page || held.has('comments')) return page;
+          const comments = input.params?.categories?.join() === 'comment' && !input.params.cursor;
+          if (!armed || !comments || !page || held.has('comments')) return page;
           await wait('comments');
           const at = page.rows.findIndex(row => row.kind === 'comment');
           return { ...page, rows: page.rows.map((row, index) => index === at ? { ...row, body: arrived, bodyRichContent: null } : row) };

@@ -6,11 +6,13 @@ const quietFocus = { preventScroll: true, focusVisible: false };
 function watchDialog(content: HTMLElement) {
   /** The disabled control the dialog holds focus for. */
   let waiting: HTMLElement | null = null;
+  // Closing ends the wait, also for a dialog that stays mounted and opens again before the request ends.
+  const closing = new MutationObserver(() => { waiting = null; });
+  closing.observe(content, { attributes: true, attributeFilter: ['data-state'] });
   const observer = new MutationObserver(() => {
     const active = document.activeElement;
-    if (content.dataset.state === 'closed') {
-      waiting = null;
-    } else if (active !== content) {
+    if (content.dataset.state === 'closed') return;
+    if (active !== content) {
       waiting = active instanceof HTMLElement && content.contains(active) && active.matches(':disabled') ? active : null;
       if (waiting) content.focus(quietFocus);
     } else if (waiting && !waiting.matches(':disabled')) {
@@ -23,6 +25,7 @@ function watchDialog(content: HTMLElement) {
   const moved = (event: FocusEvent) => { if (event.target !== content) waiting = null; };
   document.addEventListener('focusin', moved, true);
   return () => {
+    closing.disconnect();
     observer.disconnect();
     document.removeEventListener('focusin', moved, true);
   };
