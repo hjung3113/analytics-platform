@@ -109,8 +109,16 @@ export function isTransientReadError(error: unknown): boolean {
 }
 
 export function errorEnvelope(error: unknown): ApiResponse<never> {
-  return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId(), message: String(error),
-    ...(isTransientReadError(error) ? { recovery: { retryable: true } } : {}) };
+  let message = 'Unknown error';
+  let retryable = false;
+  try {
+    message = String(error);
+    retryable = isTransientReadError(error);
+  } catch {
+    // Thrown values can raise another exception during conversion or inspection.
+  }
+  return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId(), message,
+    ...(retryable ? { recovery: { retryable: true } } : {}) };
 }
 
 type Accepted<T> = { key: string; scope: string; answer: QueryAnswer<T>; at: number; params: unknown };

@@ -67,6 +67,7 @@ function openState(
   first: readonly [string, string] = ['2026-09-25T10:00:00', '2026-09-25T11:00:00'],
 ): ChunksMachineState<Params, Decoded, Raw> {
   return initialChunksState<Params, Decoded, Raw>({
+    route: null,
     accessKey: 'acc-1',
     readIdentity: 'id-1',
     chunks,
@@ -96,7 +97,7 @@ describe('chunks-state pure machine', () => {
     expect(firstBatch.started.map(s => s.key)).toEqual(['c0', 'c1', 'c2']);
 
     const shifted = stepChunks(firstBatch.state, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-1', chunks: fiveChunks,
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-1', chunks: fiveChunks,
       first: ['2026-09-25T12:00:00', '2026-09-25T13:00:00'],
     });
     expect(shifted.entries.get('c0')?.part.status).toBe('reading');
@@ -151,7 +152,7 @@ describe('chunks-state pure machine', () => {
 
     const nextList = [fiveChunks.find(c => c.key === started[0]!.key)!, fiveChunks[2]!];
     const s2 = stepChunks(s1, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-1', chunks: nextList, first: s1.first,
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-1', chunks: nextList, first: s1.first,
     });
     expect(s2.entries.has(started[1]!.key)).toBe(false);
     expect(s2.entries.get('c2')?.part.status).toBe('waiting');
@@ -194,7 +195,7 @@ describe('chunks-state pure machine', () => {
 
     const updatedList = four.map(c => (c.key === 'c2' ? chunk('c2', c.params.from, c.params.to, 'v2') : c));
     const afterUpdate = stepChunks(retried, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-1', chunks: updatedList, first: retried.first,
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-1', chunks: updatedList, first: retried.first,
     });
     expect(isChunksOutdated(afterUpdate)).toBe(false);
     expect(afterUpdate.entries.get('c2')?.part.status).toBe('waiting');
@@ -214,7 +215,7 @@ describe('chunks-state pure machine', () => {
     })).toBe(denied);
 
     const afterWatch = stepChunks(denied, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-2', chunks: fiveChunks.slice(0, 2),
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-2', chunks: fiveChunks.slice(0, 2),
       first: ['2026-09-25T12:00:00', '2026-09-25T13:00:00'],
     });
     expect(afterWatch.denial).toBe(forbidden);
@@ -226,7 +227,7 @@ describe('chunks-state pure machine', () => {
     expect(startChunks(reopened, 1400).started.length).toBe(2);
 
     const newAccess = stepChunks(denied, {
-      type: 'bind', accessKey: 'acc-2', readIdentity: 'id-3', chunks: fiveChunks.slice(0, 2), first: denied.first,
+      type: 'bind', route: null, accessKey: 'acc-2', readIdentity: 'id-3', chunks: fiveChunks.slice(0, 2), first: denied.first,
     });
     expect(newAccess.denial).toBeNull();
   });
@@ -425,7 +426,7 @@ describe('chunks-state pure machine', () => {
 
     // first change keeps probe, resumeAt, and refused
     const firstChanged = stepChunks(p2.state, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-1', chunks: fiveChunks.slice(0, 2),
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-1', chunks: fiveChunks.slice(0, 2),
       first: ['2026-09-25T09:00:00', '2026-09-25T10:00:00'],
     });
     expect(firstChanged.rateLimit).toEqual(p2.state.rateLimit);
@@ -436,13 +437,13 @@ describe('chunks-state pure machine', () => {
 
     // closed gate clears probe, keeps resumeAt and refused
     const closedGate = stepChunks(p2.state, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-1', gateOpen: false, chunks: fiveChunks.slice(0, 2), first: p2.state.first,
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-1', gateOpen: false, chunks: fiveChunks.slice(0, 2), first: p2.state.first,
     });
     expect(closedGate.rateLimit).toMatchObject({ resumeAt: 25_000, refused: 2, probe: null });
 
     // empty list clears probe, keeps resumeAt and refused
     const emptied = stepChunks(p2.state, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-1', chunks: [], first: p2.state.first,
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-1', chunks: [], first: p2.state.first,
     });
     expect(emptied.rateLimit).toMatchObject({ resumeAt: 25_000, refused: 2, probe: null });
   });
@@ -456,7 +457,7 @@ describe('chunks-state pure machine', () => {
     expect(paused.rateLimit).not.toBeNull();
 
     const newIdentity = stepChunks(paused, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-2', chunks: fiveChunks.slice(0, 2), first: paused.first,
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-2', chunks: fiveChunks.slice(0, 2), first: paused.first,
     });
     expect(newIdentity.rateLimit).toBeNull();
 
@@ -490,7 +491,7 @@ describe('chunks-state pure machine', () => {
 
     // When nothing waits (empty list) -> null
     const emptied = stepChunks(paused, {
-      type: 'bind', accessKey: 'acc-1', readIdentity: 'id-1', chunks: [], first: paused.first,
+      type: 'bind', route: null, accessKey: 'acc-1', readIdentity: 'id-1', chunks: [], first: paused.first,
     });
     expect(nextRateLimitWakeAt(emptied)).toBeNull();
   });
@@ -521,6 +522,7 @@ describe('chunks-state pure machine', () => {
       gateOpen: true,
     });
     const binding1 = {
+      route: null,
       accessKey: 'acc-1',
       readIdentity: 'id-1',
       gateOpen: true,

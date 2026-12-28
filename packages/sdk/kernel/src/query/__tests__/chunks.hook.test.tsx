@@ -1975,4 +1975,103 @@ describe('useProtectedChunks', () => {
       expect(st.parts.get('c0')?.status).toBe('failed');
     }
   });
+
+  it.each([
+    ['404', errResp('http_404')],
+    ['denial', forbidden],
+  ] as const)('drops the %s notice on a batched retry and route change', async (kind, response) => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 3), selectedRegistry: twoRouteRegistry });
+    await act(async () => { h.calls[1]!.resolve(errResp('failed')); });
+    await h.flushFrame();
+    const before = h.state();
+    expect(before.status === 'open' && before.parts.get('c1')?.status).toBe('failed');
+
+    const leave = () => {
+      h.state().retry('c1');
+      h.platform().navigate('/other' + BASE_URL.slice(1));
+    };
+    if (kind === 'denial') {
+      // The denial publishes immediately. Its sibling abort puts navigation in that same batch.
+      h.calls[2]!.signal!.addEventListener('abort', leave, { once: true });
+      await act(async () => { h.calls[0]!.resolve(response); });
+    } else {
+      await act(async () => { h.calls[0]!.resolve(response); });
+      act(leave);
+    }
+    expect(h.platform().route?.menu.id).toBe('other');
+    expect(h.calls).toHaveLength(kind === '404' ? 4 : 3);
+    await h.flushFrame();
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+
+    const beforeReturn = h.commits.length;
+    act(() => { h.platform().navigate(BASE_URL); });
+    await h.flushFrame();
+
+    expect(h.platform().route?.menu.id).toBe('home');
+    const returned = h.commits.slice(beforeReturn);
+    expect(returned.length).toBeGreaterThan(0);
+    const shown = returned.map(commit => commit.status === 'open' ? commit.parts.get('c0')?.status : commit.status);
+    expect({
+      refusals: h.hierarchyEvents.filter(e => e.reason === 'screen-refusal'),
+      shown: [...new Set(shown)],
+    }).toEqual({ refusals: [], shown: [kind === '404' ? 'failed' : 'denied'] });
+    if (kind === 'denial') expect(h.state()).toMatchObject({ status: 'denied', response });
+  });
+
+  it('notifies once when a retained read answers 404 after leaving and returning to its route', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 1), selectedRegistry: twoRouteRegistry });
+    act(() => { h.platform().navigate('/other' + BASE_URL.slice(1)); });
+    expect(h.platform().route?.menu.id).toBe('other');
+    act(() => { h.platform().navigate(BASE_URL); });
+    expect(h.platform().route?.menu.id).toBe('home');
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]!.signal?.aborted).toBe(false);
+
+    await act(async () => { h.calls[0]!.resolve(errResp('http_404')); });
+    await h.flushFrame();
+
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toEqual([
+      { reason: 'screen-refusal', menuId: 'home' },
+    ]);
+    const state = h.state();
+    expect(state.status === 'open' && state.parts.get('c0')?.status).toBe('failed');
+  });
+
+  it.each(['decoder', 'adapter'] as const)('frees the read slot and permits both retries after an unformattable %s error', async (source) => {
+    const error = source === 'decoder' ? Object.create(null) : {
+      toString() { throw new Error('Cannot format error'); },
+    };
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 4),
+      decode: (data, params) => {
+        if (source === 'decoder' && data.rows.includes('throw')) throw error;
+        return { items: data.rows, version: params.version };
+      },
+    });
+    const fail = (call: PendingCall) => act(async () => {
+      if (source === 'decoder') call.resolve(ok(['throw']));
+      else call.reject(error);
+    });
+    const expectFailure = () => {
+      const state = h.state();
+      expect(state.status === 'open' && state.parts.get('c0')).toMatchObject({
+        status: 'failed', response: { outcome: 'error', message: 'Unknown error' },
+      });
+    };
+
+    expect(h.calls).toHaveLength(3);
+    await fail(h.calls[0]!);
+    await h.flushFrame();
+    expectFailure();
+    expect(h.calls[3]?.params).toEqual(makeChunk(3).params);
+
+    await act(async () => { h.calls[3]!.resolve(ok(['ready'])); });
+    h.retry('c0');
+    expect(h.calls[4]?.params).toEqual(makeChunk(0).params);
+    await fail(h.calls[4]!);
+    await h.flushFrame();
+    expectFailure();
+    h.retry();
+    expect(h.calls[5]?.params).toEqual(makeChunk(0).params);
+  });
 });
