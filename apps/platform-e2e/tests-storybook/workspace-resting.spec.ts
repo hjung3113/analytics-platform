@@ -131,3 +131,28 @@ test('a page that is printed has the newest drawing of a chart far away', async 
   });
   expect(drawn).toEqual({ before: { input: '입력 0', full: false }, printed: { input: `입력 ${PRESSES}`, full: true } });
 });
+
+for (const how of ['a jump of the scroll offset', 'printing'] as const) {
+  test(`bars that move between values are at their newest place at once after ${how}`, async ({ page }) => {
+    await open(page, 'resting-charts', '[data-resting-chart] canvas');
+    await change(page, PRESSES);
+    await nextFrames(page);
+    const seen = await page.locator('[data-resting-port]').evaluate(async (port, prints) => {
+      const host = port.querySelector<HTMLElement>('[data-resting-chart="r7"]')!;
+      const picture = () => host.querySelector('canvas')!.toDataURL();
+      const frame = () => new Promise<void>(resolve => { requestAnimationFrame(() => { resolve(); }); });
+      const before = picture();
+      if (prints) window.dispatchEvent(new Event('beforeprint'));
+      else {
+        port.scrollTop = port.scrollHeight;
+        await frame();
+      }
+      const first = picture();
+      // Longer than the bars take to move.
+      for (let count = 0; count < 90; count += 1) await frame();
+      const settled = picture();
+      return { changed: settled !== before, atOnce: first === settled };
+    }, how === 'printing');
+    expect(seen).toEqual({ changed: true, atOnce: true });
+  });
+}

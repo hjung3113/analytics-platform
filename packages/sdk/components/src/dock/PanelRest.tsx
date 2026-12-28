@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
 import { watchNearScreen } from '../workspace/onScreen';
 import { PanelRestContext } from '../workspace/panelContext';
+import { wakeBeforePaint } from './wakeBeforePaint';
 
 export type PanelRestHandle = {
   /** React's focus and blur events of the panel, which also come out of menus it opened elsewhere in the document. */
@@ -75,7 +75,7 @@ export function PanelRest({ ref, host, shown, geometry, children }: {
         // A focused element that was removed leaves no event, and the reader may not have drawn since.
         checkFocus();
       };
-      if (beforePaint) flushSync(tell);
+      if (beforePaint) wakeBeforePaint(tell);
       else tell();
     });
   }, [watching, host, geometry, checkFocus]);
@@ -83,7 +83,7 @@ export function PanelRest({ ref, host, shown, geometry, children }: {
   // Paper shows what is off the screen. The browser lays the page out for it right after `beforeprint`.
   useEffect(() => {
     if (!watching || !canRest()) return;
-    const before = () => { flushSync(() => { setPrinting(true); }); };
+    const before = () => { wakeBeforePaint(() => { setPrinting(true); }); };
     const after = () => { setPrinting(false); };
     window.addEventListener('beforeprint', before);
     window.addEventListener('afterprint', after);

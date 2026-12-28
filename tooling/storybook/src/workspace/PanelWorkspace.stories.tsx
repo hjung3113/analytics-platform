@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { EChart, PanelAddMenu, PanelWorkspace, useRestingValue, type PanelWorkspacePreset, type PanelWorkspaceProps } from '@ap/components';
+import { AnalysisChart, EChart, PanelAddMenu, PanelWorkspace, useRestingValue, type PanelWorkspacePreset, type PanelWorkspaceProps } from '@ap/components';
 import { Button } from '@ap/ui';
 import { guidedPage } from '../guidance';
 import { ADD_ITEMS } from './panels';
@@ -137,9 +137,17 @@ function RestingChart({ id }: { id: string }) {
     <EChart option={option} height={240} ariaLabel={`차트 ${id}, 입력 ${input}`} onReady={chart => { const host = chart.getDom().closest('[data-resting-chart]'); if (host) Object.assign(host, { chart }); }} />
   </div>;
 }
+/** Bars that move from one value to the next: an update the engine otherwise holds for a frame and then animates. */
+function RestingHistogram({ id }: { id: string }) {
+  const input = useRestingValue(useContext(RestingInput));
+  const values = useMemo(() => [5, 95, ...Array.from({ length: 30 }, (_, index) => (input === 0 ? 15 : 55) + (index % 3) * 10)], [input]);
+  return <div data-resting-chart={id} className="p-3">
+    <AnalysisChart chartId={`resting-${id}`} title={`분포 ${id}`} unit="건" spec={{ kind: 'histogram', values, xUnit: '초', xLabel: '사이클타임', binning: { width: 10 }, markContinuity: true }} />
+  </div>;
+}
 /** 차트의 입력을 `useRestingValue`에 통과시킨 패널. 화면에서 멀리 벗어난 차트는 다시 그리지 않다가, 스크롤이 한 번에 뛰어도 보이는 첫 프레임에 최신 그림이다. */
 export const RestingCharts: Story = {
   args: { ...RestingPanels.args, persistKey: 'storybook.resting-charts',
-    panels: RESTING_IDS.map((id, index) => ({ id, title: { ko: `차트 ${index + 1}`, en: `Chart ${index + 1}` }, primary: index === 0, render: () => <RestingChart id={id} /> })) },
+    panels: RESTING_IDS.map((id, index) => ({ id, title: { ko: `차트 ${index + 1}`, en: `Chart ${index + 1}` }, primary: index === 0, render: () => (id === 'r7' ? <RestingHistogram id={id} /> : <RestingChart id={id} />) })) },
   render: args => <RestingWorkspace {...args} />,
 };
