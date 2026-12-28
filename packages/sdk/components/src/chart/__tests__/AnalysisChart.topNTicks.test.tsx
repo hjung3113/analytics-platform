@@ -5,6 +5,7 @@ import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/comp
 import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
+import { PanelHost } from '../../dock/PanelHost';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
 import * as grid from '../heatmapGridContext';
@@ -251,4 +252,28 @@ it('fits ticks to rows changed while a dock panel is hidden', async () => {
   await waitFor(() => expect(fittedSplit(plotWidthOf(chart))).toBe(4));
   expect(chart.getWidth()).toBe(490);
   await waitFor(() => expect(splitOf()).toBe(4));
+});
+
+// A dock holds the first drawing of a reopened panel back for a frame, and the plot on the screen until then is the one of the old rows.
+it.each([300, 460])('fits ticks to rows changed while a dock keeps the panel hidden, as a panel opened anew (%ipx)', async width => {
+  // Other values too: wide numbers take room from the plot as long names do.
+  const names = ranked(TRUNCATED_NAMES), longRows: TopNBarSpec = { ...names, items: names.items.map(item => ({ ...item, value: (item.value ?? 0) * 1e7 })) };
+  await mountAt(width, longRows);
+  const anew = splitOf();
+  cleanup();
+  state.options = [];
+  const dock = (visible: boolean, rows: TopNBarSpec) => (
+    <I18nProvider>
+      <PanelHost id="ranking" instanceId="dock" visible={visible} geometry="same" mergeChartHead={false} fitPeek={false} onEdit={() => {}}
+        panel={{ id: 'ranking', title: 'Ranking', render: () => <AnalysisChart chartId="dock-topn-reveal" title="Ranking" unit="s" spec={rows} /> }} />
+    </I18nProvider>
+  );
+  const view = render(dock(true, ranked(SHORT_NAMES)));
+  await waitFor(() => { expect(state.options.length).toBeGreaterThan(0); });
+  await settle();
+  expect(splitOf()).not.toBe(anew);
+  view.rerender(dock(false, longRows));
+  await settle();
+  view.rerender(dock(true, longRows));
+  await waitFor(() => { expect(splitOf()).toBe(anew); }, { timeout: 500 });
 });
