@@ -151,8 +151,12 @@ function focusFirstButton(within: Element | null | undefined) {
   return false;
 }
 
-/** The line left with its focus: go to the query bar's own button, which the bar draws in the same commit, or to page content. */
+/**
+ * The line left with its focus: go to the button that opens the query conditions, which is drawn in the same commit, or to page content.
+ * A live page draws a new line in place of the old one, and there the page head's buttons can come before that button.
+ */
 export function focusQueryBarFallback(page: HTMLElement | null) {
+  if (focusFirstButton(page?.querySelector('[data-query-conditions-handle]'))) return;
   if (!focusFirstButton(page?.querySelector('[data-query-bar]'))) focusPageFallback(page);
 }
 
@@ -671,7 +675,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const recordLocalEvent = (event: { nativeEvent: Event }) => { localEvents.add(event.nativeEvent); };
   return <>
     <Popover open={state === 'popover'} onOpenChange={open => { if (open) return; if (extension) extension.dismiss(); else setState('closed'); }}>
-      {menu ? <PopoverAnchor virtualRef={menu as RefObject<HTMLButtonElement>} /> : <PopoverAnchor asChild><span className="flex shrink-0">
+      {menu ? <PopoverAnchor virtualRef={menu as RefObject<HTMLButtonElement>} /> : <PopoverAnchor asChild><span data-query-conditions-handle={handleRef ? '' : undefined} className="flex shrink-0">
         <button ref={setTrigger} type="button" className={cn(className, FOCUS)} title={handle}
           aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>

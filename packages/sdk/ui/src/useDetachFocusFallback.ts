@@ -6,6 +6,8 @@ import { useCallback, useInsertionEffect, useLayoutEffect, useRef } from 'react'
  *
  * Reads `document.activeElement` at the moment React detaches the watched ref (before DOM removal) and, if the focused node is
  * actually disconnected and nothing else claimed focus in the same commit, moves focus via `onFallback` in a layout effect.
+ *
+ * Call it in a component that outlives the watched node and renders in the commit that removes it: the layout effect runs only then.
  */
 export function useDetachFocusFallback(
   onFallback: () => void,
