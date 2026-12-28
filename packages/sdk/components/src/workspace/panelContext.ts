@@ -5,6 +5,20 @@ import type { TrustFooterText } from '../state/trustFormat';
 /** Effective visibility of the nearest dock panel, including any parent dock. */
 export const WorkspacePanelVisibleContext = createContext(true);
 
+export type PanelRestState = {
+  /** The nearest panel, or one around it, is off the screen or not shown, and holds no focus. */
+  resting: boolean;
+  /** A reader of `resting` calls this for as long as it reads: a panel nobody asks about is not observed. Stable. */
+  join: () => () => void;
+  /** A reader calls this after each of its commits: a focused control that was removed leaves no event, and must not keep the panel awake. Stable. */
+  recheckFocus: () => void;
+};
+/**
+ * Whether the nearest dock panel rests; null outside one. Apart from `WorkspacePanelVisibleContext`, because false there also withdraws published
+ * selections and open menus, which scrolling must not do. Read it through `useRestingValue`. Not a package export.
+ */
+export const PanelRestContext = createContext<PanelRestState | null>(null);
+
 /**
  * What the nearest container around a card, chart frame or table is. `true` = a `PanelWorkspace` panel: the tab already shows the panel's
  * name, so a card or chart frame inside draws its title heading visually hidden (`sr-only`, the accessible name stays), and a table's row area

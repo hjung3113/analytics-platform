@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { useState } from 'react';
-import { PanelAddMenu, PanelWorkspace, type PanelWorkspacePreset, type PanelWorkspaceProps } from '@ap/components';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { AnalysisChart, EChart, PanelAddMenu, PanelWorkspace, useRestingValue, type PanelWorkspacePreset, type PanelWorkspaceProps } from '@ap/components';
 import { Button } from '@ap/ui';
 import { guidedPage } from '../guidance';
 import { ADD_ITEMS } from './panels';
@@ -93,4 +93,61 @@ export const PrimaryStripShortPane: Story = {
       <div data-platform-page className="flex flex-col"><StripWorkspace {...args} stripHeight={60} /></div>
     </div>
   </div>,
+};
+const RESTING_IDS = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8'];
+const RestingInput = createContext(0);
+/** Everything here comes from the one held value, so the parts agree while the panel rests. */
+function RestingPanel({ id }: { id: string }) {
+  const input = useRestingValue(useContext(RestingInput));
+  const rows = useMemo(() => Array.from({ length: 40 }, (_, index) => (index + 1) * (input + 1)), [input]);
+  const [computed, setComputed] = useState(0);
+  // `rows` changes identity once per computation.
+  useEffect(() => { setComputed(count => count + 1); }, [rows]);
+  return <div data-resting-panel={id} data-input={input} data-computed={computed} className="grid gap-2 p-3 text-sm">
+    <p className="tabular">입력 {input} · 계산 {computed}회</p>
+    <input aria-label={`메모 ${id}`} className="h-8 rounded-md border border-border-strong bg-surface-card px-2" />
+    <ul className="grid gap-1">{rows.map((value, index) => <li key={index} className="flex justify-between"><span>항목 {index + 1}</span><span className="tabular">{value}</span></li>)}</ul>
+  </div>;
+}
+function RestingWorkspace(args: PanelWorkspaceProps) {
+  const [input, setInput] = useState(0);
+  return <RestingInput.Provider value={input}>
+    <div className="flex h-12 shrink-0 items-center gap-3 px-3 text-sm"><Button size="sm" onClick={() => { setInput(value => value + 1); }}>입력 바꾸기</Button><span className="tabular">지금 입력 {input}</span></div>
+    <div data-resting-port className="flex min-h-0 flex-1 flex-col overflow-y-auto"><PanelWorkspace {...args} /></div>
+  </RestingInput.Provider>;
+}
+/** `useRestingValue`: 화면에서 멀리 벗어난 패널은 마지막 입력을 쥐고 쉬고, 돌아오면 최신 입력으로 한 번 계산한다. 스크롤과 입력한 글자는 그대로 남는다. */
+export const RestingPanels: Story = {
+  args: { persistKey: 'storybook.resting', initialMode: 'stack',
+    panels: RESTING_IDS.map((id, index) => ({ id, title: { ko: `패널 ${index + 1}`, en: `Panel ${index + 1}` }, primary: index === 0, render: () => <RestingPanel id={id} /> })),
+    presets: [{ id: 'balanced', label: { ko: '균형', en: 'Balanced' }, layout: { type: 'branch', dir: 'column', sizes: RESTING_IDS.map(() => 12.5), children: RESTING_IDS.map(one) } }] },
+  render: args => <RestingWorkspace {...args} />,
+};
+/** The bars are full from the first change on, so a pixel above the first one tells an old drawing from a newer one. */
+function RestingChart({ id }: { id: string }) {
+  const input = useRestingValue(useContext(RestingInput));
+  const option = useMemo(() => ({
+    grid: { left: 40, right: 12, top: 12, bottom: 28 },
+    xAxis: { type: 'category', data: ['가', '나', '다', '라'] },
+    yAxis: { type: 'value', min: 0, max: 10, splitLine: { show: false } },
+    series: [{ id: 'values', name: `입력 ${input}`, type: 'bar', data: input === 0 ? [1, 1, 1, 1] : [10, 8, 9, 7] }],
+  }), [input]);
+  return <div data-resting-chart={id} className="p-3">
+    {/* The browser spec asks the engine itself what it shows. */}
+    <EChart option={option} height={240} ariaLabel={`차트 ${id}, 입력 ${input}`} onReady={chart => { const host = chart.getDom().closest('[data-resting-chart]'); if (host) Object.assign(host, { chart }); }} />
+  </div>;
+}
+/** Bars that move from one value to the next: an update the engine otherwise holds for a frame and then animates. */
+function RestingHistogram({ id }: { id: string }) {
+  const input = useRestingValue(useContext(RestingInput));
+  const values = useMemo(() => [5, 95, ...Array.from({ length: 30 }, (_, index) => (input === 0 ? 15 : 55) + (index % 3) * 10)], [input]);
+  return <div data-resting-chart={id} className="p-3">
+    <AnalysisChart chartId={`resting-${id}`} title={`분포 ${id}`} unit="건" spec={{ kind: 'histogram', values, xUnit: '초', xLabel: '사이클타임', binning: { width: 10 }, markContinuity: true }} />
+  </div>;
+}
+/** 차트의 입력을 `useRestingValue`에 통과시킨 패널. 화면에서 멀리 벗어난 차트는 다시 그리지 않다가, 스크롤이 한 번에 뛰어도 보이는 첫 프레임에 최신 그림이다. */
+export const RestingCharts: Story = {
+  args: { ...RestingPanels.args, persistKey: 'storybook.resting-charts',
+    panels: RESTING_IDS.map((id, index) => ({ id, title: { ko: `차트 ${index + 1}`, en: `Chart ${index + 1}` }, primary: index === 0, render: () => (id === 'r7' ? <RestingHistogram id={id} /> : <RestingChart id={id} />) })) },
+  render: args => <RestingWorkspace {...args} />,
 };
