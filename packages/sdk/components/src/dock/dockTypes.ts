@@ -155,6 +155,8 @@ export type DockRows = {
   dropBelowLabel?: string;
   /** px the host keeps at the bottom of the visible area; the drop strip and a bottom peek stand above it. Default 0. */
   bottomInset?: number;
+  /** px cap on the height of a bottom peek (visible height above bottom chips, less an eligible primary strip). Absent = no extra cap. */
+  bottomPeekMaxHeight?: number;
   /** px: while a panel is maximized the box is this tall instead of `sum(heights)` + gaps (the visible height under the toolbar); rows keep their px. */
   maximizedHeight?: number;
 };

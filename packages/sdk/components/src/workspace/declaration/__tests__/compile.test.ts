@@ -563,4 +563,11 @@ describe('workspace', () => {
     expect(workspace({ ...declaration, edges: ['right', 'bottom'] }).edges).toEqual(['right', 'bottom']);
     expect('edges' in workspace(declaration)).toBe(false);
   });
+
+  it('passes the strip on, and leaves it out when not declared', () => {
+    const declaration = { key: 'strip', label: text('띠'), roles: { main: role('Main') }, primary: 'main' as const, layout: tabs('main') };
+    const strip = { label: text('시간 범위'), height: 48, render: () => null };
+    expect(workspace({ ...declaration, strip }).primaryStrip).toBe(strip);
+    expect('primaryStrip' in workspace(declaration)).toBe(false);
+  });
 });
