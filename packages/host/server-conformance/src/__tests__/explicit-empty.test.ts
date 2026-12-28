@@ -1,0 +1,124 @@
+// The request of an «explicit empty set» check (checklist §3 step 6): what is empty is the checked set alone, and every step before it lets the
+// request through. Each case runs against a server that follows the checklist's order and against one that ignores the checked set.
+import { describe, expect, it } from 'vitest';
+import {
+  CONTEXT_FIELDS, emptyGlobal, missingRequiredContext, periodHours,
+  type ApiResponse, type EndpointSpec, type GlobalContext, type MenuQuery, type PlatformAdapter,
+} from '@ap/contracts';
+import { planServerConformance } from '../plan/endpoints';
+import { SET_KEYS } from '../helpers';
+import type { ServerConformanceHarness } from '../types';
+
+type Spec = EndpointSpec<unknown, unknown>;
+type SetKey = (typeof SET_KEYS)[number];
+type Capability = keyof Spec['context'];
+
+const SAMPLE: Partial<GlobalContext> = {
+  scopeId: 'S1', from: '2030-01-01T00:00:00', to: '2030-01-01T08:00:00',
+  lineNames: ['L1'], prcGroups: ['G1'], roomNames: ['R1'], selection: ['E1'], lotIds: ['T1'], recipeIds: ['P1'],
+};
+/** The sets that decide which equipment is read. */
+const EQUIPMENT_SETS: readonly SetKey[] = ['lineNames', 'prcGroups', 'roomNames', 'selection'];
+const CAPABILITY: Record<SetKey, Capability> = {
+  lineNames: 'line', prcGroups: 'prcGroup', roomNames: 'roomNames', selection: 'selection', lotIds: 'lot', recipeIds: 'recipe',
+};
+const ALL_SETS = Object.values(CAPABILITY);
+
+function endpoint(over: Partial<Spec>): Spec {
+  const context = Object.fromEntries([...Object.keys(CONTEXT_FIELDS).map(key => [key, 'not-applicable']), ['time', 'apply'], ...ALL_SETS.map(key => [key, 'apply'])]);
+  return { id: 'syn.read', kinds: ['collection'], permission: 'menu:syn:view', requiresScope: true, paramKeys: [], context, ...over } as unknown as Spec;
+}
+
+/** Checklist §3 steps 1, 5 and 6, in that order. `ignored`: a set whose `[]` the server reads as no constraint. */
+function judge(spec: Spec, context: GlobalContext, ignored?: SetKey): ApiResponse<unknown> {
+  const answer = (outcome: ApiResponse<unknown>['outcome'], message?: string) =>
+    ({ outcome, data: outcome === 'ok' ? ['row'] : null, assessments: [], trust: null, correlationId: 'syn', ...(message ? { message } : {}) }) as ApiResponse<unknown>;
+  if (context.from === null || context.to === null) return answer('error', 'time needs from and to');
+  if (missingRequiredContext(spec.requiredContext ?? [], context).length > 0) return answer('error', 'required');
+  const any = spec.requiredAnyContext ?? [];
+  if (any.length > 0 && missingRequiredContext(any, context).length === any.length) return answer('error', 'one of');
+  const { maxHours, maxEquipment } = spec.limits ?? {};
+  if (maxHours !== undefined && periodHours(context)! > maxHours && !context.selection?.length) return answer('too_large', 'hours');
+  if (maxEquipment !== undefined && EQUIPMENT_SETS.every(key => context[key] === null || key === ignored && context[key]!.length === 0)) return answer('too_large', 'equipment');
+  return answer(SET_KEYS.some(key => key !== ignored && context[key]?.length === 0) ? 'empty' : 'ok');
+}
+
+/** The planner reads the port samples even though these cases run no port check. */
+const PORTS = {
+  entity: { ref: { type: 'syn', id: '1', scopeId: 'S1' }, permission: 'menu:syn:view' },
+  annotation: { chartId: 'syn', from: SAMPLE.from, to: SAMPLE.to, permission: 'menu:syn:view' },
+  usage: { name: 'entry', menuId: 'syn', spaceId: 'syn', path: '/syn', at: 0, sessionId: 'tab' },
+  clientError: { correlationId: 'syn', menuId: 'syn', spaceId: 'syn', path: '/syn', name: 'Error' },
+};
+
+function check(spec: Spec, target: SetKey, sample: Partial<GlobalContext> = {}) {
+  let ignored: SetKey | undefined;
+  let sent: GlobalContext | undefined;
+  const adapter = {
+    menuQuery: async (request: MenuQuery) => { sent = request.context as GlobalContext; return judge(spec, sent, ignored); },
+  } as unknown as PlatformAdapter;
+  const harness = {
+    adapter, context: { ...emptyGlobal, ...SAMPLE }, cases: [{ spec, params: {}, context: sample }], foreignScopeId: 'S2', ports: PORTS,
+    withoutPermission: async (_permission: unknown, run: () => unknown) => run(),
+  } as unknown as ServerConformanceHarness;
+  const planned = planServerConformance(harness).filter(c => (c.baseId ?? c.id).startsWith(`${spec.id} · explicit empty ${target}: `));
+  expect(planned).toHaveLength(1);
+  const run = async (server?: SetKey) => { ignored = server; return { problem: await planned[0]!.run(), sent: sent! }; };
+  return { id: planned[0]!.id, mode: planned[0]!.mode, run };
+}
+
+describe('an explicit empty set check', () => {
+  it.each(SET_KEYS)('keeps the applied period when time is one of the alternatives (%s)', async (target) => {
+    const probe = check(endpoint({ requiredAnyContext: ['time', CAPABILITY[target]] }), target);
+    expect(await probe.run()).toMatchObject({ problem: null, sent: { from: SAMPLE.from, to: SAMPLE.to, [target]: [] } });
+    expect((await probe.run(target)).problem).toEqual(expect.stringContaining('expected empty, got ok'));
+  });
+
+  it.each(SET_KEYS)('clears another set the sample leaves empty, so a server that ignores %s fails', async (target) => {
+    const other: SetKey = target === 'lotIds' ? 'recipeIds' : 'lotIds';
+    const probe = check(endpoint({}), target, { [other]: [] });
+    expect((await probe.run(target)).problem).toEqual(expect.stringContaining('expected empty, got ok'));
+    expect(await probe.run()).toMatchObject({ problem: null, sent: { [target]: [], [other]: null } });
+  });
+
+  it('is skipped with the reason when the other empty set is required', () => {
+    const spec = endpoint({ requiredContext: ['selection'] });
+    expect(check(spec, 'roomNames', { selection: [] })).toMatchObject({
+      mode: 'skipped', id: 'syn.read · explicit empty roomNames: [] → empty with no assessments and no trust — the sample leaves selection empty',
+    });
+    expect(check(spec, 'selection', { selection: [] }).mode).toBe('granted');
+  });
+
+  it('is skipped when the only present alternative is the other empty set', () => {
+    const probe = check(endpoint({ requiredAnyContext: ['roomNames', 'selection'] }), 'lotIds', { roomNames: null, selection: [] });
+    expect(probe).toMatchObject({ mode: 'skipped' });
+    expect(probe.id).toContain(' — the sample leaves selection empty');
+  });
+
+  it('keeps the Selection that lets a period over maxHours through', async () => {
+    const probe = check(endpoint({ requiredAnyContext: ['roomNames', 'selection'], limits: { maxHours: 2 } }), 'roomNames');
+    expect(await probe.run()).toMatchObject({ problem: null, sent: { roomNames: [], selection: ['E1'] } });
+    expect((await probe.run('roomNames')).problem).toContain('expected empty, got ok');
+  });
+
+  it('is skipped for Selection when the sample period is over maxHours, and runs when it is within', async () => {
+    const spec = endpoint({ requiredAnyContext: ['roomNames', 'selection'], limits: { maxHours: 2 } });
+    expect(check(spec, 'selection')).toMatchObject({
+      mode: 'skipped', id: 'syn.read · explicit empty selection: [] → empty with no assessments and no trust — the sample period is over maxHours',
+    });
+    expect(await check(spec, 'selection', { to: '2030-01-01T02:00:00' }).run()).toMatchObject({ problem: null, sent: { roomNames: null, selection: [] } });
+  });
+
+  it('keeps what narrows the equipment when maxEquipment is declared and the checked set does not', async () => {
+    const spec = endpoint({ requiredAnyContext: ['line', 'prcGroup', 'roomNames', 'selection', 'lot'], limits: { maxEquipment: 1 } });
+    const lots = check(spec, 'lotIds');
+    expect(await lots.run()).toMatchObject({ problem: null, sent: { lotIds: [], selection: ['E1'] } });
+    expect((await lots.run('lotIds')).problem).toContain('expected empty, got ok');
+    expect(await check(spec, 'roomNames').run()).toMatchObject({ problem: null, sent: { roomNames: [], selection: null } });
+  });
+
+  it('sends the checked set as the only alternative when nothing else must stay', async () => {
+    const probe = check(endpoint({ requiredAnyContext: ['roomNames', 'selection'] }), 'roomNames');
+    expect(await probe.run()).toMatchObject({ problem: null, sent: { roomNames: [], selection: null, lineNames: ['L1'] } });
+  });
+});

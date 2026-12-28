@@ -1,4 +1,4 @@
-import { CONTEXT_FIELDS, emptyGlobal, missingRequiredContext, type GlobalContext, type MenuQuery, isAnswered } from '@ap/contracts';
+import { CONTEXT_FIELDS, emptyGlobal, missingRequiredContext, type GlobalContext, type MenuQuery, isAnswered, wallClockEpochMs } from '@ap/contracts';
 import type { ConformanceCheck, PortMethod, ServerConformanceHarness } from '../types';
 import { CONTEXT_KEYS, SET_KEYS, UNKNOWN_ENDPOINT, UNKNOWN_KEY, assessmentProblem, baseRequest, describeResponse, expectOutcome, missingEnvelopeKey, sameKinds, trustProblem } from '../helpers';
 import { planActionChecks } from './actions';
@@ -9,6 +9,9 @@ import { SAVED_VIEW_PORT_METHODS } from './ports/saved-views';
 import { ADDRESS_STATE_PORT_METHODS } from './ports/address-states';
 import { SHARE_SNAPSHOT_PORT_METHODS } from './ports/share-snapshots';
 import { planSelectionPortChecks } from './ports/selection-ports';
+
+/** Context that decides which equipment is read, so clearing it can raise the count `limits.maxEquipment` is judged on. */
+const EQUIPMENT_FIELDS: readonly (keyof GlobalContext)[] = ['lineNames', 'prcGroups', 'roomNames', 'condition', 'selection'];
 
 /** The checks one harness implies, derived synchronously from the declarations (stable test names). */
 export function planServerConformance(harness: ServerConformanceHarness): ConformanceCheck[] {
@@ -108,14 +111,15 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
           run: expectOutcome(send({ ...base, context }), 'error', 'a required Context item must be present') });
       }
     }
+    /** Keeps the projection valid when a mutation clears both owners of membershipBasis. */
+    const clearOrphanedBasis = (context: Partial<GlobalContext>) => {
+      if (applied.includes('membershipBasis') && context.condition == null && context.prcGroups == null) context.membershipBasis = null;
+    };
     const withoutAlternatives = { ...base.context };
     const alternativeFields = new Set(alternatives.flatMap(key => CONTEXT_FIELDS[key]));
     if (alternatives.length > 0) {
       for (const field of alternativeFields) withoutAlternatives[field] = null;
-      // Keep the projection valid when the mutation clears both owners of membershipBasis.
-      if (applied.includes('membershipBasis') && withoutAlternatives.condition == null && withoutAlternatives.prcGroups == null) {
-        withoutAlternatives.membershipBasis = null;
-      }
+      clearOrphanedBasis(withoutAlternatives);
       checks.push({
         id: name('requiredAnyContext all null → error'),
         mode: 'granted',
@@ -165,15 +169,32 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         run: expectOutcome(send({ ...base, context: { ...base.context, scopeId: null } }), 'forbidden', 'a Scope-requiring endpoint has no site to read'),
       });
     }
-    const mandatoryFields = (spec.requiredContext ?? []).flatMap(key => CONTEXT_FIELDS[key]);
+    // An empty set is judged last (checklist §3 step 6), so its request keeps every value an earlier step needs and leaves no other set empty.
+    const mandatoryFields = new Set((spec.requiredContext ?? []).flatMap(key => CONTEXT_FIELDS[key]));
+    const { from, to } = base.context;
+    const [start, end] = [from, to].map(value => typeof value === 'string' ? wallClockEpochMs(value) : null);
+    const overMaxHours = spec.limits?.maxHours !== undefined && start != null && end != null && (end - start) / 3_600_000 > spec.limits.maxHours;
     for (const emptySet of SET_KEYS.filter(key => applied.includes(key))) {
-      // A set alternative is the sole present alternative unless another field is independently required.
-      const isolateAlternative = alternativeFields.has(emptySet)
-        && !mandatoryFields.some(field => field !== emptySet && alternativeFields.has(field));
-      const context = { ...(isolateAlternative ? withoutAlternatives : base.context), [emptySet]: [] };
+      const mustStay = (field: keyof GlobalContext) => field !== emptySet && base.context[field] != null && (
+        mandatoryFields.has(field)
+        || CONTEXT_FIELDS.time.some(bound => bound === field)
+        || (overMaxHours && field === 'selection')
+        || (spec.limits?.maxEquipment !== undefined && !EQUIPMENT_FIELDS.includes(emptySet) && EQUIPMENT_FIELDS.includes(field)));
+      // A set alternative is the sole present alternative unless another one must stay.
+      const alone = alternativeFields.has(emptySet) && ![...alternativeFields].some(mustStay);
+      const context = { ...(alone ? withoutAlternatives : base.context), [emptySet]: [] };
+      const otherEmpty = SET_KEYS.filter(key => key !== emptySet && context[key]?.length === 0);
+      for (const key of otherEmpty) if (!mustStay(key)) context[key] = null;
+      clearOrphanedBasis(context);
+      const masked = otherEmpty.find(mustStay)
+        ?? (alternatives.length > 0 && missingRequiredContext(alternatives, context).length === alternatives.length ? otherEmpty[0] : undefined);
+      const noRequest = emptySet === 'selection' && overMaxHours ? 'the sample period is over maxHours'
+        : masked ? `the sample leaves ${masked} empty` : undefined;
+      const id = name(`explicit empty ${emptySet}: [] → empty with no assessments and no trust`);
       checks.push({
-        id: name(`explicit empty ${emptySet}: [] → empty with no assessments and no trust`),
-        mode: 'granted',
+        id: noRequest ? `${id} — ${noRequest}` : id,
+        ...(noRequest ? { baseId: id } : {}),
+        mode: noRequest ? 'skipped' : 'granted',
         uses: ['menuQuery'],
         run: async () => {
           const r = await harness.adapter.menuQuery({ ...base, context });
