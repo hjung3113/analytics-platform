@@ -236,7 +236,6 @@ export function InternalCommentComposer({
     ) {
       return;
     }
-    submitInFlightRef.current = true;
     const snapshot = { body: draftDoc, attachmentIds };
     draftRevision.markSending(snapshot);
     const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);
@@ -244,6 +243,7 @@ export function InternalCommentComposer({
     const mentions = extractMentions(draftDoc);
     // The comment allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
+    submitInFlightRef.current = true;
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,

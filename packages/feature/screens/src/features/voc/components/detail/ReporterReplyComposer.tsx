@@ -260,13 +260,13 @@ export function ReporterReplyComposer({
     ) {
       return;
     }
-    submitInFlightRef.current = true;
     const snapshot = { body: draftDoc, attachmentIds };
     draftRevision.markSending(snapshot);
     const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);
     sentAttachmentIdsRef.current = attachmentIds;
     // The reply allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
+    submitInFlightRef.current = true;
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
