@@ -28,7 +28,7 @@ export type TabEntry =
   | { readonly kind: 'none'; readonly tab: string };
 /** A place of a live tab and the screen in it. */
 export type WorkPlace = { readonly tab: string; readonly place: Place; readonly screen: string; readonly scopeId: string | null };
-type HeldTabs = { open: ReadonlySet<string>; closed: ReadonlySet<string> };
+type HeldTabs = { open: ReadonlySet<string>; closed: ReadonlySet<string>; current?: string };
 /** The saved view that holds kept work, and whether a reload would lose something once that view is gone. */
 export type WorkHolder = { readonly viewId: string | null; readonly losesAlone: boolean };
 /**
@@ -229,6 +229,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           /** Attaches a receiver for a late save answer that lands while the tab is hidden or closed, and what says which view holds the work. Ends with the work itself. */
           attach(at: WorkPlace, onMessage: (message: unknown) => boolean | void, holder?: () => WorkHolder) {
             if (!isCurrent()) return;
+            if (!works.some(work => samePlace(work, at))) return;
             works = works.map(work => (samePlace(work, at) ? { ...work, onMessage, ...(holder && { holder }) } : work));
           },
           /** A delete of a view of `store` succeeded. `version`: of its receipt, below that of the view brought back. */
@@ -307,18 +308,23 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         close(tab: string, keyOf = sameTabKey) {
           if (isCurrent()) endPlaces(at => at.tab === keyOf(tab), { closing: true, keyOf });
         },
-        /** The lists can lag the shown entry. Track stored keys only for tabs this document listed. */
+        /**
+         * The lists can lag the shown entry, so its tab (`current`, also at an address without a menu) counts as listed. Track stored keys only for tabs
+         * this document listed or showed.
+         */
         hold(next: HeldTabs, keyOf = sameTabKey) {
           if (!isCurrent()) return;
           const open = new Set([...next.open].map(keyOf));
+          const current = next.current === undefined ? shown?.tab : keyOf(next.current);
           closed = new Set([...next.closed].map(keyOf));
           if (main) {
             const known = knownTabs.get(main.userId) ?? new Set<string>();
             for (const tab of next.open) known.add(tab);
             for (const tab of next.closed) known.add(tab);
+            if (next.current !== undefined) known.add(next.current);
             knownTabs.set(main.userId, known);
           }
-          endPlaces(at => at.tab !== shown?.tab && !open.has(at.tab) && !closed.has(at.tab), { keyOf });
+          endPlaces(at => at.tab !== current && !open.has(at.tab) && !closed.has(at.tab), { keyOf });
           sync();
         },
       };

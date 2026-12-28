@@ -143,6 +143,10 @@ it.each([false, true])('compares every place record after each seeded move (wind
       const { tab, menu, scope } = shown;
       keep({ tab, place: 'main', screen: screenName(menu, {}), scopeId: scope }, menu);
     };
+    const close = () => {
+      open.delete('a'); closed.add('a'); memory.close('a'); hold();
+      for (const { at, records } of held.values()) if (at.tab === 'a') Object.assign(records, { display: false, recents: false, open: false, groups: false });
+    };
     write(main);
     putFirst();
     observe('first conditions');
@@ -157,17 +161,14 @@ it.each([false, true])('compares every place record after each seeded move (wind
     if (listed) {
       write({ ...main, tab: 'b' });
       observe('open tab');
-      const close = () => {
-        open.delete('a'); closed.add('a'); memory.close('a'); hold();
-        for (const { at, records } of held.values()) if (at.tab === 'a') Object.assign(records, { display: false, recents: false, open: false, groups: false });
-        observe('close');
-      };
       close();
+      observe('close');
       arrive(main);
       observe('reopen');
       arrive(history.at(-1)!);
       observe('switch');
       close();
+      observe('close');
       closed.delete('a'); hold();
       observe('evict');
       arrive(main);
@@ -175,7 +176,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
     }
     for (let step = 0; step < 72; step++) {
       const before = shown;
-      const act = below(12);
+      const act = below(15);
       switch (act) {
         case 0: if (listed) write({ ...main, tab: 'b' }); break;
         case 1: if (before?.side) write({ ...before, side: undefined }); break;
@@ -202,6 +203,9 @@ it.each([false, true])('compares every place record after each seeded move (wind
           arrive(before);
           break;
         }
+        case 12: putSide('replacement'); break;
+        case 13: if (listed && before?.tab === 'b' && open.has('a')) close(); break;
+        case 14: if (listed && before?.tab === 'b' && closed.delete('a')) hold(); break;
         case 11: expectedLate?.(); late?.(); break;
       }
       check(`step ${step}, event ${act}`);

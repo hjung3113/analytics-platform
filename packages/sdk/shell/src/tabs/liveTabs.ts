@@ -128,12 +128,11 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
     }) });
   }
 
-  // A replacement changes the place id but reuses its dock cell. Match the remaining screens by id.
+  // A replacement changes the place id but reuses its dock cell. Match by id: the entry and the sheet can hold the sides in another order.
   const activeSides = sideIdsOf(current);
   const removed = activeSides.filter(sideId => !sideIds.includes(sideId));
   const inserted = sideIds.filter(sideId => !current.panes.some(pane => pane.id === sideId));
-  if (activeSides.length === sideIds.length && removed.length === 1 && inserted.length === 1
-    && activeSides.indexOf(removed[0]) === sideIds.indexOf(inserted[0])) {
+  if (activeSides.length === sideIds.length && removed.length === 1 && inserted.length === 1) {
     const [from] = removed, [to] = inserted;
     current = {
       ...current,

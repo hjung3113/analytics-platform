@@ -210,7 +210,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
   if (openings.counted !== opened || openings.sides !== sides) {
     const id = openings.counted === opened ? undefined
       : sides.find(({ id, screen }) => JSON.stringify(openings.sides.find(one => one.id === id)?.screen) !== JSON.stringify(screen))?.id;
-    setOpenings({ counted: opened, sides, of: id === undefined ? openings.of : { ...openings.of, [id]: (openings.of[id] ?? 0) + 1 } });
+    // Only the shown sides: an opened side has an id of its own, and its card starts anew when it comes back.
+    setOpenings({ counted: opened, sides, of: Object.fromEntries(sides.map(one => [one.id, (openings.of[one.id] ?? 0) + (one.id === id ? 1 : 0)])) });
   }
   // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
   const drawn = route !== null && platformScreen === null ? tab : null;

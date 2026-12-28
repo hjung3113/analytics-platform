@@ -124,3 +124,16 @@ it.each([false, true])('keeps the side cell and share on replacement (docked: %s
   expect(tabOf(updated, 'a').tree).toEqual(expected);
   expect(tabOf(updated, 'a').panes[1]).toMatchObject({ id: 'new', screen: replacement });
 });
+
+it('keeps the cell and share of a replaced side when the entry and the sheet hold the sides in another order', () => {
+  const show = (doc: LiveTabs, ids: string[]) => showTab(doc, { tab: 'a', screens: [screen('a'), ...ids.map(id => screen(id))], sideIds: ids });
+  let doc = show(tabs('a'), ['x', 'y']);
+  doc = show(show(doc, ['y']), ['x', 'y']);
+  expect(tabOf(doc, 'a').panes.slice(1).map(({ id }) => id)).toEqual(['y', 'x']);
+  const { tree } = tabOf(doc, 'a');
+  if (tree.type !== 'branch') throw new Error('split screens are a branch');
+  const resized = { ...tree, sizes: tree.children.map((_, i) => i === 0 ? 31 : 69 / (tree.children.length - 1)) };
+  doc = onTabs(doc, board => setTree(board, 'a', resized));
+  const updated = show(doc, ['new', 'y']);
+  expect(tabOf(updated, 'a').tree).toEqual(JSON.parse(JSON.stringify(resized).replaceAll('"x"', '"new"')));
+});

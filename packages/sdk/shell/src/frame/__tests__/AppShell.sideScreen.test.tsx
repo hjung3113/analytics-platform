@@ -96,16 +96,26 @@ it('marks the screen being worked in and moves there when a screen is opened', a
 it('marks the side screen that keeps the focus when Back goes to another tab', async () => {
   mount();
   await open();
-  const first = tab.tab!, card = side()!;
-  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }]); });
+  const first = tab.tab!, { id } = tab.sides[0]!, card = side()!;
+  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id, screen: beside('second') }]); });
   act(() => { side()!.focus(); });
   expect([tab.tab, working()]).toEqual(['copy', ['false', 'true']]);
   await act(async () => { window.history.back(); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
   expect([tab.tab, side() === card, document.activeElement === card, working()]).toEqual([first, true, true, ['false', 'true']]);
   fireEvent.pointerDown(await screen.findByRole('button', { name: 'first work' }));
   act(() => { screen.getByRole('button', { name: 'first work' }).focus(); });
-  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }]); });
+  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id, screen: beside('second') }]); });
   expect(working()).toEqual(['true', 'false']);
+});
+
+it('moves the focus to the first screen when Back goes to a tab with another side screen', async () => {
+  mount();
+  await open();
+  const first = tab.tab!;
+  await act(async () => { tab.activate('other', '/mars/first?v=1', [{ id: 'elsewhere', screen: beside('second') }]); });
+  act(() => { side()!.focus(); });
+  await act(async () => { window.history.back(); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
+  expect([tab.tab, document.activeElement === main(), working()]).toEqual([first, true, ['true', 'false']]);
 });
 
 /** What a card draws: the pane border, and the accent border with its ring, which one rule ties to the working mark. */

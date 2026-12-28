@@ -776,6 +776,27 @@ it('keeps the selection of an unlisted deployment while evicting a tab after rel
   expect(sessionStorage.getItem(keyOf('other-deployment'))).toBe('chart');
 });
 
+it('keeps the records of a board entry whose tab left both lists until another tab is shown', async () => {
+  const key = `platform:saved-view:main-selected:v2:${JSON.stringify([session.user.id, 'first', 'b'])}`;
+  store = createFakeSavedViewStore([testSavedView({
+    id: 'chart', kind: 'menu-view', menuId: 'first', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null,
+  })]);
+  await mount();
+  await show('b');
+  await act(async () => { expect(await views.main!.select('chart')).toMatchObject({ ok: true }); });
+  await settle(() => { tabs.holdTabs(['a', 'b'], []); });
+  await settle(() => { shown.main!.make('chart-1'); });
+  await settle(() => { shown.main!.navigate('/board'); });
+  await settle(() => { tabs.holdTabs(['a'], []); });
+  expect([tabs.tab, sessionStorage.getItem(key)]).toEqual(['b', 'chart']);
+  await settle(() => { window.history.back(); });
+  expect(shown.main!.made).toBe('chart-1');
+  await settle(() => { shown.main!.navigate('/board'); });
+  await show('a');
+  await settle(() => { tabs.holdTabs(['a'], []); });
+  expect(sessionStorage.getItem(key)).toBeNull();
+});
+
 it('an answer after Scope goes away and comes back never saves the new panels', async () => {
   const { view, finish } = await startOverwrite();
   await settle(() => { shown.main!.navigate('/mars/first?v=1&scopeId=MEM'); });
