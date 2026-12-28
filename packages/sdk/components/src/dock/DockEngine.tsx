@@ -119,8 +119,7 @@ export default function DockEngine(props: DockEngineProps) {
     [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId, floating?.peekEdge, geometry]);
   const owners = useMemo(() => new Map(groups.flatMap(entry => entry.group.panels.map(id => [id, entry] as const))), [groups]);
   // Group keys include their paths and panel membership. Pixel geometry and splitter weights do not change ownership.
-  const structure = useMemo(() => [maximizedPanelId, floating?.peekId, ...groups.map(entry => entry.key)]
-    .map(key => `${key?.length ?? 0}:${key ?? ''}`).join(''), [groups, maximizedPanelId, floating?.peekId]);
+  const structure = useMemo(() => JSON.stringify(groups.map(entry => entry.key)), [groups]);
   useOutsidePlaces({ outside, slots, groups, visible });
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
@@ -293,11 +292,11 @@ export default function DockEngine(props: DockEngineProps) {
     const tab = targetId && dockTabById(root, targetId);
     if (tab) revealDockGroup(tab);
   };
-  const bodies = new Map<string, { slot: string; body: ReactNode }>();
+  const bodies = new Map<string, { slot: string; body: ReactNode; groupHidden?: boolean }>();
   if (!outside) for (const panel of panels) {
     const owner = owners.get(panel.id);
     if (!owner) continue;
-    bodies.set(panel.id, { slot: owner.key, body: <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)}
+    bodies.set(panel.id, { slot: owner.key, groupHidden: owner.hidden, body: <PanelHost id={panel.id} panel={panel} instanceId={instanceId} visible={visible.has(panel.id)}
       mergeChartHead={mergeChartHead} geometry={owner.key + (maximizedPanelId === panel.id ? '/maximized' : '')}
       fitPeek={floating?.peekId === panel.id} peekHeightFloor={floating?.peekHeightFloor} onEdit={edit} /> });
   }

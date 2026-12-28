@@ -115,9 +115,10 @@ for (const native of [true, false]) {
       await nextFrames(page);
       const read = await probe.evaluate(value => value.read());
       expect(read, step).toMatchObject({ connected: true, scroll: [45, 90], typed: 'dock typed text', caret: [2, 5] });
+      if (keepsFocus) expect(read, step).toMatchObject({ focused: true });
       if (native) {
         expect(read, step).toMatchObject({ frameKept: true });
-        if (keepsFocus) expect(read, step).toMatchObject({ focused: true, blurs: 0 });
+        if (keepsFocus) expect(read, step).toMatchObject({ blurs: 0 });
         expect(read, step).toMatchObject({ playing: true });
       }
       return read.animationTime;

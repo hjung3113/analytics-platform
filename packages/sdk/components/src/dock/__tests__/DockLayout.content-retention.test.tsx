@@ -118,12 +118,9 @@ it.each([
   { name: 'reorder composite groups', from: { tree: column([50, 50], stacked, group(['c'])) }, to: { tree: column([50, 50], group(['c']), stacked) }, ids: ['a', 'b', 'c'] },
   { name: 'float', from: { tree: wide }, to: { tree: group(['b']), floating: floated } },
   { name: 'dock again', from: { tree: group(['b']), floating: floated }, to: { tree: wide } },
-  { name: 'peek', from: { tree: group(['b']), floating: floated }, to: { tree: group(['b']), floating: { ...floated, peekId: 'a', peekEdge: 'bottom' as const } } },
-  { name: 'maximize', from: { tree: wide }, to: { tree: wide, maximizedPanelId: 'b' }, hidden: true },
-  { name: 'restore', from: { tree: wide, maximizedPanelId: 'b' }, to: { tree: wide } },
   { name: 'narrow', from: { tree: wide }, to: { tree: wide, narrow: true } },
   { name: 'widen', from: { tree: wide, narrow: true }, to: { tree: wide } },
-])('keeps content connected through $name', async ({ from, to, hidden, ids }) => {
+])('keeps content connected through $name', async ({ from, to, ids }) => {
   const move = simulateMoveBefore();
   try {
     const view = mount({ ...from, ids });
@@ -135,8 +132,45 @@ it.each([
       { panel: 'a', destination: 'surface', connected: true },
       { panel: 'a', destination: 'slot', connected: true },
     ]);
-    if (!hidden && from.maximizedPanelId !== 'b') expect(body.scrollTop).toBe(52);
+    expect(body.scrollTop).toBe(52);
     expect(parked()).toHaveLength(0);
+  } finally {
+    move.restore();
+  }
+});
+
+it.each([true, false])('keeps peek and float in the same slot (moveBefore: %s)', async native => {
+  const move = native ? simulateMoveBefore() : undefined;
+  const mutations = new MutationObserver(() => {});
+  try {
+    const peek = { ...floated, peekId: 'a', peekEdge: 'bottom' as const };
+    const view = mount({ tree: group(['b']), floating: peek });
+    const bodies = await Promise.all(['a', 'b'].map(id => screen.findByTestId(id)));
+    const slots = bodies.map(body => body.closest('[data-dock-slot]')!);
+    for (const slot of slots) mutations.observe(slot, { childList: true });
+    view.draw({ tree: group(['b']), floating: floated });
+    expect(mutations.takeRecords()).toHaveLength(0);
+    expect(move?.moves ?? []).toEqual([]);
+    expect(bodies.every((body, index) => body.closest('[data-dock-slot]') === slots[index])).toBe(true);
+  } finally {
+    mutations.disconnect();
+    move?.restore();
+  }
+});
+
+it('keeps the same slots through maximize and restore and recovers hidden scroll', async () => {
+  const move = simulateMoveBefore();
+  try {
+    const view = mount();
+    const body = await screen.findByTestId('a');
+    body.scrollTop = 52;
+    view.draw({ maximizedPanelId: 'b' });
+    expect(body.closest('[hidden]')).toBeTruthy();
+    body.scrollTop = 0;
+    view.draw({});
+    expect(move.moves).toEqual([]);
+    expect(screen.getByTestId('a') === body).toBe(true);
+    expect(body.scrollTop).toBe(52);
   } finally {
     move.restore();
   }
@@ -193,6 +227,37 @@ it('removes a closed panel in the same change that moves a survivor', async () =
     view.draw({ tree: group(['a']) }, ['a']);
     expect(closed.isConnected).toBe(false);
     expect(move.moves.filter(entry => entry.panel === 'a').map(entry => entry.destination)).toEqual(['surface', 'slot']);
+    expect(parked()).toHaveLength(0);
+  } finally {
+    move.restore();
+  }
+});
+
+it('first places a new panel in its slot in the same change that moves a survivor', async () => {
+  const move = simulateMoveBefore();
+  const reads: boolean[] = [];
+  function Added() {
+    const ref = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => { reads.push(!!ref.current?.closest('[data-dock-slot]')); }, []);
+    return <div ref={ref} data-testid="c" />;
+  }
+  const panels = [
+    { id: 'a', title: 'A', render: () => <div data-testid="a" /> },
+    { id: 'c', title: 'C', render: () => <Added /> },
+  ];
+  const draw = (added: boolean) => withDock(<DockLayoutBase label="Test dock" onEdit={() => {}} separatorLabel={() => 'Separator'}
+    layout={fitFixture(added ? row([50, 50], group(['c']), group(['a'])) : group(['a']))}
+    panels={added ? panels : panels.slice(0, 1)} />);
+  try {
+    const view = render(draw(false));
+    const body = await screen.findByTestId('a');
+    body.scrollTop = 52;
+    view.rerender(draw(true));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every(Boolean)).toBe(true);
+    expect(screen.getByTestId('a') === body).toBe(true);
+    expect(body.scrollTop).toBe(52);
+    expect(move.moves.map(entry => [entry.panel, entry.destination])).toEqual([['a', 'surface'], ['a', 'slot']]);
     expect(parked()).toHaveLength(0);
   } finally {
     move.restore();
@@ -257,6 +322,67 @@ it('does not move a nested dock’s content to its containing dock’s surface',
     expect(move.moves.map(entry => entry.panel)).toEqual(['a', 'b', 'a', 'b']);
     expect(inner.closest('[data-dock-layout]') === screen.getByRole('region', { name: 'Nested dock' })).toBe(true);
     expect(inner.scrollTop).toBe(46);
+    expect(parked()).toHaveLength(0);
+  } finally {
+    move.restore();
+  }
+});
+
+it.each([
+  { name: 'outer restore and inner move', hide: true, innerMoves: true },
+  { name: 'outer and inner moves', hide: false, innerMoves: true },
+  { name: 'outer move only', hide: false, innerMoves: false },
+  { name: 'outer restore only', hide: true, innerMoves: false },
+  { name: 'outer restore and inner close', hide: true, innerMoves: true, close: true },
+])('preserves the nested offset through $name', async ({ hide, innerMoves, close }) => {
+  const move = simulateMoveBefore();
+  const reads: number[] = [];
+  const restoreWrites: number[] = [];
+  const nestedWide = row([50, 50], group(['inner']), group(['other']));
+  const other = { id: 'other', title: 'Other', render: () => <div /> };
+  function ReadScroll() {
+    const revise = useContext(BodyRevision);
+    const ref = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+      if (revise && ref.current) {
+        reads.push(ref.current.scrollTop);
+        ref.current.scrollTop = 12;
+      }
+    }, [revise]);
+    return <div ref={ref} data-testid="inner" />;
+  }
+  const tested = { id: 'inner', title: 'Inner', render: () => <ReadScroll /> };
+  function Nested() {
+    const revise = useContext(BodyRevision);
+    const closing = revise && close;
+    const moving = revise && innerMoves;
+    return <DockLayoutBase label="Nested dock" onEdit={() => {}} separatorLabel={() => 'Separator'}
+      layout={fitFixture(closing ? group(['other']) : moving ? row([50, 50], group(['other']), group(['inner'])) : nestedWide)}
+      panels={closing ? [other] : [tested, other]} />;
+  }
+  try {
+    const view = mount({ inner: id => id === 'a' && <Nested /> });
+    const body = await screen.findByTestId('inner');
+    let top = 52;
+    Object.defineProperty(body, 'scrollTop', {
+      get: () => top,
+      set(value: number) {
+        if (value === 52) {
+          restoreWrites.push(value);
+          if (body.closest('[data-dock-parking], [hidden]')) return;
+        }
+        top = value;
+      },
+    });
+    if (hide) {
+      view.draw({ maximizedPanelId: 'b' });
+      top = 0;
+    }
+    view.draw({ tree: hide ? wide : swapped, revise: true });
+    expect(reads).toEqual(close ? [] : [52]);
+    expect(restoreWrites).toEqual(close ? [] : [52]);
+    expect(body.isConnected).toBe(!close);
+    if (!close) expect(body.scrollTop).toBe(12);
     expect(parked()).toHaveLength(0);
   } finally {
     move.restore();
