@@ -332,29 +332,6 @@ describe('a font that arrives after time labels were fitted (#4577)', () => {
   });
 });
 
-describe('Top N ticks for a font that arrives after they were fitted (#4973)', () => {
-  const chart = (visible: boolean) => <WorkspacePanelVisibleContext value={visible}><AnalysisChart chartId="synthetic" title="Synthetic" unit="s" spec={{
-    kind: 'topNBar', defaultExpanded: true, items: [4e10, 3e10, 2e10, 1e10].map((value, index) => ({ id: String(index), label: `1234567${index}`, value, colorToken: 'chart-series-1' })),
-  }} /></WorkspacePanelVisibleContext>;
-  const splitOf = (engine: ECharts) => (engine.getOption() as { xAxis: { splitNumber?: number }[] }).xAxis[0]?.splitNumber;
-
-  it.each(['visible', 'hidden'])('fits a %s chart as one opened with that font', async state => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(320);
-    face = { digit: 11, other: 5 };
-    const { main, rerender, unmount } = await mount(chart(true));
-    const fallback = splitOf(main);
-    if (state === 'hidden') rerender(<I18nProvider>{chart(false)}</I18nProvider>);
-    await arrive();
-    if (state === 'hidden') rerender(<I18nProvider>{chart(true)}</I18nProvider>);
-    await frames();
-    const kept = splitOf(main);
-    unmount();
-    const anew = splitOf((await mount(chart(true))).main);
-    expect(anew).not.toBe(fallback);
-    expect(kept).toBe(anew);
-  });
-});
-
 describe('option builds for a font arrival (#4577)', () => {
   const categories = times('2026-09-25T00:00:00', 6, HOUR);
   it.each([

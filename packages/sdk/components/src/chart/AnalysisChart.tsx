@@ -311,10 +311,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const [instanceReady, setInstanceReady] = useState(0);
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
-  const topN = spec.kind === 'topNBar';
   const columnTimes = useMemo(() => spec.kind === 'heatmap' ? heatmapColumnTimes(spec) : null, [spec]);
-  // Time columns and Top N's ticks are fitted to their font, so an arrived font rebuilds the option as a new theme does (#4577).
-  const fontGeneration = useChartFontGeneration({ enabled: columnTimes !== null || topN });
+  // Time columns are fitted to their font, so an arrived font rebuilds the option as a new theme does (#4577).
+  const fontGeneration = useChartFontGeneration({ enabled: columnTimes !== null });
   const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
   const heatmapXCount = spec.kind === 'heatmap' ? spec.xLabels.length : 0;
   const heatmapYCount = spec.kind === 'heatmap' ? spec.yLabels.length : 0;
@@ -322,6 +321,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     () => spec.kind === 'heatmap' ? { xCount: heatmapXCount, yCount: heatmapYCount } : null,
     [spec.kind, heatmapXCount, heatmapYCount],
   );
+  const topN = spec.kind === 'topNBar';
   useEffect(() => {
     if (topN && !unit) warnMissingChartUnit(p.chartId);
   }, [p.chartId, unit, topN]);
@@ -338,10 +338,9 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, unit), [spec, lang, unit]);
   // Top N's numeric ticks, fitted to the drawn plot (#3467). The key is all that `topNData` places the plot
-  // by: the names and values on its axes, the unit, the reference marks and the font. Equal rows in a new object keep the fitted ticks. Without a plot
+  // by: the names and values on its axes, the unit and the reference marks. Equal rows in a new object keep the fitted ticks. Without a plot
   // the key is `null`: the next engine starts anew.
-  const topNRows = useMemo(() => spec.kind === 'topNBar' && expanded && panelShown
-    ? JSON.stringify([unit, rows.map(row => [row.label, row.value]), spec.referenceMarks, fontGeneration, themeRevision]) : null, [spec, expanded, panelShown, unit, rows, fontGeneration, themeRevision]);
+  const topNRows = useMemo(() => spec.kind === 'topNBar' && expanded && panelShown ? JSON.stringify([unit, rows.map(row => [row.label, row.value]), spec.referenceMarks]) : null, [spec, expanded, panelShown, unit, rows]);
   const [topNSplit, takeTopNSplit] = usePlotFit<FittedSplit>(null, topNRows, 'restart');
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
   const showLegend = !(empty && p.emptyContent != null);
