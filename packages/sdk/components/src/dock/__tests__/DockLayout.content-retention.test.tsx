@@ -1,5 +1,5 @@
-import { Component, createContext, StrictMode, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { Component, createContext, Fragment, memo, StrictMode, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayoutBase } from '../DockLayout';
@@ -42,7 +42,7 @@ beforeEach(() => {
   const rects = Element.prototype.getClientRects;
   vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
     // jsdom has no layout. An inactive tab still has a box, unlike a group hidden by maximize.
-    if (this.matches('.dv-render-overlay') && this.isConnected && !this.closest('[hidden]')) {
+    if (this.closest('.dv-render-overlay') && this.isConnected && !this.closest('[hidden]')) {
       return [new DOMRect()] as unknown as DOMRectList;
     }
     return rects.call(this);
@@ -54,7 +54,7 @@ type Move = { panel: string | undefined; destination: 'surface' | 'slot'; connec
 
 /** Models the move contract at the DOM boundary. jsdom inserts synchronously but has no
  * state-preserving insertion, layout, focus preservation, frames or animations to model. */
-function simulateMoveBefore(onMove?: (destination: Move['destination']) => void) {
+function simulateMoveBefore(onMove?: (destination: Move['destination']) => void, scrollBoxes = '*') {
   const moves: Move[] = [];
   const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'moveBefore');
   Object.defineProperty(HTMLElement.prototype, 'moveBefore', {
@@ -68,7 +68,7 @@ function simulateMoveBefore(onMove?: (destination: Move['destination']) => void)
       this.insertBefore(node, before);
       expect(node.isConnected).toBe(true);
       // Simulate Chromium losing smooth scroll state on both moves.
-      for (const element of node.querySelectorAll('*')) {
+      for (const element of node.querySelectorAll(scrollBoxes)) {
         element.scrollTop = 0;
         element.scrollLeft = 0;
       }
@@ -395,6 +395,205 @@ class CatchGroup extends Component<{ children: ReactNode }, { failed: boolean }>
   render() { return this.state.failed ? <p>Dock unavailable</p> : this.props.children; }
 }
 
+type NestedDraw = { outerHidden?: boolean; innerHidden?: boolean; selected?: boolean; closed?: boolean };
+
+async function mountNested(depth: number) {
+  const innerPanels = ['box', 'peer'].map(id => ({ id, title: id, render: () => <div data-testid={id} /> }));
+  function dock(ids: string[], active: string, sibling: string) {
+    return fitFixture(row([50, 50], group(ids, active), group([sibling])));
+  }
+  const Nested = memo(function Nested({ innerHidden, closed }: NestedDraw) {
+    const inner = <DockLayoutBase label="Inner dock" onEdit={() => {}} separatorLabel={() => 'Separator'}
+      layout={closed ? fitFixture(group(['peer'])) : dock(['box'], 'box', 'peer')}
+      maximizedPanelId={innerHidden ? 'peer' : null} panels={closed ? innerPanels.slice(1) : innerPanels} />;
+    return depth === 2 ? inner : <DockLayoutBase label="Middle dock" onEdit={() => {}} separatorLabel={() => 'Separator'}
+      layout={fitFixture(group(['host']))} panels={[{ id: 'host', title: 'host', render: () => inner }]} />;
+  });
+  const draw = ({ outerHidden, innerHidden, selected, closed }: NestedDraw) => withDock(
+    <DockLayoutBase label="Outer dock" onEdit={() => {}} separatorLabel={() => 'Separator'}
+      layout={dock(['host', 'tab'], selected ? 'host' : 'tab', 'cover')}
+      maximizedPanelId={outerHidden ? 'cover' : null}
+      panels={['host', 'tab', 'cover'].map(id => ({
+        id, title: id, render: () => id === 'host' && <Nested innerHidden={innerHidden} closed={closed} />,
+      }))} />,
+  );
+  const view = render(draw({}));
+  return { draw: (state: NestedDraw) => view.rerender(draw(state)), body: await screen.findByTestId('box') };
+}
+
+it.each([2, 3])('restores an inactive tab once when a %i-level dock regains layout', async depth => {
+  const { draw, body } = await mountNested(depth);
+  const writes: number[] = [];
+  let top = 52;
+  Object.defineProperty(body, 'scrollTop', {
+    get: () => top,
+    set(value: number) {
+      writes.push(value);
+      if (!body.closest('[data-dock-parking], [hidden]')) top = value;
+    },
+  });
+  draw({ innerHidden: true });
+  top = 0;
+  draw({ innerHidden: true, outerHidden: true });
+  draw({ outerHidden: true });
+  draw({});
+  const restored = body.scrollTop;
+  body.scrollTop = 12;
+  draw({ selected: true });
+  expect({ restored, writes, selected: body.scrollTop }).toEqual({ restored: 52, writes: [52, 12], selected: 12 });
+});
+
+it('drops strong references to a closed inner box with its outer dock still maximized', async () => {
+  const { draw, body } = await mountNested(2);
+  body.scrollTop = 52;
+  // A detached box still retained by a Map has no observable DOM effect. Record
+  // strong Map keys at insertion to check retention without reading dock state.
+  const strongOwners = new Set<Map<unknown, unknown>>();
+  const set = Map.prototype.set;
+  const spy = vi.spyOn(Map.prototype, 'set').mockImplementation(function (this: Map<unknown, unknown>, key, value) {
+    if (key === body) strongOwners.add(this);
+    return set.call(this, key, value);
+  });
+  try {
+    draw({ outerHidden: true });
+    draw({ outerHidden: true, closed: true });
+    expect(body.isConnected).toBe(false);
+    expect(screen.getByTestId('peer').closest('[hidden]') !== null).toBe(true);
+    expect([...strongOwners].some(owner => owner.has(body))).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+const actions = ['maximize', 'restore', 'move', 'switch tab', 'close'] as const;
+type Action = typeof actions[number];
+type Stage = { hidden: boolean; moved: boolean; selected: boolean; closed: boolean };
+const initialStage: Stage = { hidden: false, moved: false, selected: false, closed: false };
+
+function permutations(items: readonly Action[]): Action[][] {
+  if (!items.length) return [[]];
+  return items.flatMap(action => permutations(items.filter(other => other !== action)).map(rest => [action, ...rest]));
+}
+
+function advance(stage: Stage, action: Action): Stage {
+  switch (action) {
+    case 'maximize': return { ...stage, hidden: true };
+    case 'restore': return stage.hidden ? { ...stage, hidden: false } : stage;
+    case 'move': return { ...stage, moved: true };
+    case 'switch tab': return { ...stage, selected: true };
+    case 'close': return { ...stage, closed: true };
+  }
+}
+
+function scrollProbe(id: number) {
+  let top = 0;
+  let node: HTMLDivElement | null = null;
+  const hasLayout = () => node?.isConnected === true && !node.closest('[hidden], [data-dock-parking]');
+  const probe = {
+    ref(element: HTMLDivElement | null) {
+      node = element;
+      if (element) Object.defineProperty(element, 'scrollTop', {
+        get: () => hasLayout() ? top : 0,
+        set(value: number) {
+          if (value && !hasLayout()) probe.blockedWrite = true;
+          else top = value;
+        },
+      });
+    },
+    connected: () => node?.isConnected === true,
+    read: () => node?.scrollTop,
+    reset: () => { top = 0; },
+    blockedWrite: false,
+    bodyOffset: (revision: number) => 12 + id + revision,
+    write(offset: number) { if (node) node.scrollTop = offset; },
+  };
+  return probe;
+}
+
+type ModelControl = RefObject<((action: Action) => void) | null>;
+
+function modelStage(): { stage: Stage; control: ModelControl } {
+  return { stage: initialStage, control: { current: null } };
+}
+
+// Use the same slot and parking boundaries as DockEngine without measuring split geometry
+// on every permutation. The real engine is exercised by the regression cases above.
+function ModelDock({ control, main, peer }: { control: ModelControl; main: ReactNode; peer: ReactNode }) {
+  const [stage, setStage] = useState(initialStage);
+  useImperativeHandle(control, () => action => setStage(previous => advance(previous, action)), []);
+  const parking = useRef<HTMLDivElement>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const panels = new Map([['main', {
+    slot: 'test', groupHidden: stage.hidden, body: <div data-dock-visible={stage.selected}>{main}</div>,
+  }]]);
+  if (!stage.closed) panels.set('peer', {
+    slot: 'test', groupHidden: stage.hidden, body: <div data-dock-visible={!stage.selected}>{peer}</div>,
+  });
+  return <>
+    <div ref={parking} data-dock-parking />
+    <div key={String(stage.moved)} data-dock-group="" hidden={stage.hidden}><div ref={slot} data-dock-slot /></div>
+    <RetainedPanels structure={JSON.stringify([stage.moved, stage.closed])} parking={parking}
+      slot={() => slot.current ?? undefined} panels={panels} />
+  </>;
+}
+
+it.each([
+  { depth: 2, batch: true }, { depth: 2, batch: false },
+  { depth: 3, batch: true }, { depth: 3, batch: false },
+])('matches the offset model at $depth levels (shared commit: $batch)', ({ depth, batch }) => {
+  const move = simulateMoveBefore(undefined, '[data-test-scroll]');
+  const view = render(null);
+  try {
+    for (const [index, order] of permutations(actions).entries()) {
+      const main = scrollProbe(0);
+      const peer = scrollProbe(1);
+      const boxes = [main, peer].map(probe => ({ probe, offset: probe.bodyOffset(0) }));
+      const outer = modelStage();
+      const inner = modelStage();
+      const docks = depth === 2 ? [outer, inner] : [outer, modelStage(), inner];
+      let revision = 0;
+      view.rerender(<Fragment key={index}>{docks.reduceRight<ReactNode>((child, dock) =>
+        <ModelDock control={dock.control} main={child ?? <div ref={main.ref} data-test-scroll="" />}
+          peer={dock === inner ? <div ref={peer.ref} data-test-scroll="" /> : null} />, null)}</Fragment>);
+      for (const { probe, offset } of boxes) probe.write(offset);
+      const observed: unknown[] = [];
+      const predicted: unknown[] = [];
+      const commit = (transitions: readonly (readonly [ReturnType<typeof modelStage>, Action])[]) => {
+        act(() => {
+          for (const [dock, action] of transitions) {
+            dock.stage = advance(dock.stage, action);
+            dock.control.current?.(action);
+          }
+        });
+        revision++;
+        const hidden = docks.some(({ stage }) => stage.hidden);
+        predicted.push(boxes.map(box => {
+          const connected = box.probe === main || !inner.stage.closed;
+          const laidOut = connected && !hidden;
+          const before = laidOut ? box.offset : connected ? 0 : undefined;
+          if (laidOut) box.offset = box.probe.bodyOffset(revision);
+          return [connected, before, laidOut ? box.offset : before, false];
+        }));
+        observed.push(boxes.map(({ probe, offset }) => {
+          const before = probe.read();
+          if (!hidden && (probe === main || !inner.stage.closed)) probe.write(offset);
+          else probe.reset();
+          return [probe.connected(), before, probe.read(), probe.blockedWrite];
+        }));
+      };
+      for (const [step, outerAction] of order.entries()) {
+        const transitions = [[outer, outerAction], [inner, order[order.length - 1 - step]!]] as const;
+        if (batch) commit(transitions);
+        else for (const transition of index % 2 ? [...transitions].reverse() : transitions) commit([transition]);
+      }
+      expect(observed, `order ${order.join(', ')}`).toEqual(predicted);
+      move.moves.length = 0;
+    }
+  } finally {
+    move.restore();
+  }
+}, 10_000);
+
 it('clears parked content on a group layout-effect failure during the move', async () => {
   const move = simulateMoveBefore();
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -431,4 +630,13 @@ it('skips parking on a weight-only resize and a repeated layout', async () => {
   } finally {
     move.restore();
   }
+});
+
+it('does not scan a clean panel when only its active tab changes', async () => {
+  const view = mount({ tree: stacked });
+  const body = await screen.findByTestId('a');
+  const overlay = body.closest('.dv-render-overlay')!;
+  const scan = vi.spyOn(overlay, 'querySelectorAll');
+  view.draw({ tree: group(['b', 'a'], 'b') });
+  expect(scan).not.toHaveBeenCalled();
 });

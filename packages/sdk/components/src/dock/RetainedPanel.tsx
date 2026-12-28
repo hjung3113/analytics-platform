@@ -1,10 +1,9 @@
-import { Component, useContext, useInsertionEffect, useLayoutEffect, type ReactNode, type RefObject } from 'react';
+import { Component, useInsertionEffect, useLayoutEffect, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { programmaticFocus } from './programmaticFocus';
 
 type Offset = { top: number; left: number };
-type Container = { node: HTMLElement; offsets: Map<Element, Offset> };
+type Container = { node: HTMLElement; needsRestore: boolean };
 type Props = {
   structure: string;
   parking: RefObject<HTMLDivElement | null>;
@@ -13,37 +12,33 @@ type Props = {
 };
 type State = { containers: Map<string, Container> };
 
-const containersByNode = new WeakMap<Element, Container>();
-const blockedSlot = '[data-dock-parking], [data-dock-group][hidden]';
+const heldOffsets = new WeakMap<Element, Offset>();
+const blockedSlot = '[data-dock-parking], [hidden]';
 
-function hasSavedOffset(element: Element) {
-  for (let node: Element | null = element; node; node = node.parentElement) {
-    if (containersByNode.get(node)?.offsets.has(element)) return true;
-  }
-  return false;
+function hasLayout(element: Element) {
+  return !element.closest(blockedSlot) && element.getClientRects().length > 0;
 }
 
-function readOffsets({ node, offsets }: Container) {
+function readOffsets(node: HTMLElement) {
   for (const element of [node, ...node.querySelectorAll('*')]) {
+    if (heldOffsets.has(element)) continue;
     const top = element.scrollTop;
     const left = element.scrollLeft;
-    // A nested dock can have saved an offset already in its own snapshot.
-    if ((top || left) && !element.closest(blockedSlot) && !hasSavedOffset(element)) offsets.set(element, { top, left });
+    if ((top || left) && hasLayout(element)) heldOffsets.set(element, { top, left });
   }
 }
 
-function waitingContainer(element: Element, owner: Container) {
-  // Start at the outermost blocking slot. Its dock will reconsider any deeper
-  // slots once it places or reveals this container.
-  let waiting: Container | undefined;
-  for (let node: Element | null = element; node && node !== owner.node; node = node.parentElement) {
-    const container = containersByNode.get(node);
-    const parent = node.parentElement;
-    if (container && (parent?.hasAttribute('data-dock-parking') || parent?.parentElement?.matches('[data-dock-group][hidden]'))) {
-      waiting = container;
+function restoreOffsets(node: HTMLElement) {
+  for (const element of [node, ...node.querySelectorAll('*')]) {
+    const offset = heldOffsets.get(element);
+    if (!offset || !hasLayout(element)) continue;
+    if (typeof element.scrollTo === 'function') element.scrollTo({ ...offset, behavior: 'instant' });
+    else {
+      element.scrollTop = offset.top;
+      element.scrollLeft = offset.left;
     }
+    heldOffsets.delete(element);
   }
-  return waiting;
 }
 
 function supportsMoveBefore(target: HTMLElement): target is HTMLElement & { moveBefore(node: Node, before: Node | null): void } {
@@ -67,7 +62,7 @@ export class RetainedPanels extends Component<Props, State> {
       if (existing) return [id, existing];
       const node = document.createElement('div');
       node.className = 'dv-render-overlay';
-      return [id, { node, offsets: new Map() }];
+      return [id, { node, needsRestore: false }];
     })) };
   }
 
@@ -81,7 +76,11 @@ export class RetainedPanels extends Component<Props, State> {
       if (!node.isConnected || node.parentElement === parking) continue;
       if (structureChanged) moving.push(container);
       const willHide = this.props.panels.get(id)?.groupHidden && !previous.panels.get(id)?.groupHidden;
-      if ((structureChanged || willHide) && node.getClientRects().length) readOffsets(container);
+      if (structureChanged || willHide) {
+        // Even if this panel had no offset to save, it can reveal one held by a nested box.
+        container.needsRestore = true;
+        if (hasLayout(node)) readOffsets(node);
+      }
     }
     if (moving.length && !supportsMoveBefore(parking)) {
       const active = parking.ownerDocument.activeElement;
@@ -110,19 +109,10 @@ export class RetainedPanels extends Component<Props, State> {
       if (destination && node.parentElement !== destination) move(node, destination);
     }
 
-    const ready = [...containers.values()].filter(({ node, offsets }) => offsets.size && !node.hidden && node.getClientRects().length);
-    for (const container of ready) {
-      for (const [element, offset] of container.offsets) {
-        if (!container.node.contains(element)) continue;
-        const waiting = waitingContainer(element, container);
-        if (waiting) waiting.offsets.set(element, offset);
-        else if (typeof element.scrollTo === 'function') element.scrollTo({ ...offset, behavior: 'instant' });
-        else {
-          element.scrollTop = offset.top;
-          element.scrollLeft = offset.left;
-        }
-      }
-      container.offsets.clear();
+    for (const container of containers.values()) {
+      if (!container.needsRestore || !hasLayout(container.node)) continue;
+      restoreOffsets(container.node);
+      container.needsRestore = false;
     }
     const focus = this.focus;
     this.focus = undefined;
@@ -133,27 +123,18 @@ export class RetainedPanels extends Component<Props, State> {
 
   override render() {
     return <><PlacePanels place={this.place} />{[...this.state.containers].map(([id, container]) =>
-      createPortal(<PortalBody container={container}>{this.props.panels.get(id)?.body}</PortalBody>, container.node, id))}</>;
+      createPortal(<PortalBody node={container.node}>{this.props.panels.get(id)?.body}</PortalBody>, container.node, id))}</>;
   }
 }
 
 function PlacePanels({ place }: { place: () => void }) {
-  // An enclosing panel can reveal held offsets without changing this dock's drawing.
-  useContext(WorkspacePanelVisibleContext);
   // This sibling runs before the layout effects inside every portal.
   useLayoutEffect(place);
   return null;
 }
 
-function PortalBody({ container, children }: { container: Container; children: ReactNode }) {
+function PortalBody({ node, children }: { node: HTMLElement; children: ReactNode }) {
   // The container survives StrictMode layout-effect replay and goes with the portal on deletion.
-  useInsertionEffect(() => {
-    const { node } = container;
-    containersByNode.set(node, container);
-    return () => {
-      containersByNode.delete(node);
-      node.remove();
-    };
-  }, [container]);
+  useInsertionEffect(() => () => node.remove(), [node]);
   return children;
 }
