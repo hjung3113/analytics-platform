@@ -135,23 +135,36 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
     }
   };
 
-  const abortAll = () => {
-    for (const controller of controllers.values()) controller.abort();
-    controllers.clear();
+  /** Detach first: an abort listener may call `retry()`, whose new reads must not be cancelled here. */
+  const abortRetired = (retiredReadIds?: Iterable<number>) => {
+    let retired: AbortController[];
+    if (retiredReadIds === undefined) {
+      retired = Array.from(controllers.values());
+      controllers.clear();
+    } else {
+      retired = [];
+      for (const readId of retiredReadIds) {
+        const controller = controllers.get(readId);
+        if (controller) {
+          controllers.delete(readId);
+          retired.push(controller);
+        }
+      }
+    }
+    for (const controller of retired) controller.abort();
   };
 
   const reconcileControllers = () => {
-    if (!state) return abortAll();
+    if (!state) return abortRetired();
     const liveIds = new Set<number>();
     for (const entry of state.entries.values()) {
       if (entry.part.status === 'reading' && entry.readId !== null) liveIds.add(entry.readId);
     }
-    for (const [readId, controller] of controllers) {
-      if (!liveIds.has(readId)) {
-        controllers.delete(readId);
-        controller.abort();
-      }
+    const retiredIds: number[] = [];
+    for (const readId of controllers.keys()) {
+      if (!liveIds.has(readId)) retiredIds.push(readId);
     }
+    if (retiredIds.length > 0) abortRetired(retiredIds);
   };
 
   const publish = () => {
@@ -212,9 +225,10 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
     if (answered === prev) return;
     state = answered;
     if (state.denial !== null) {
-      abortAll();
       clearRateLimitTimer();
-      notifyNow();
+      cancelPublish();
+      abortRetired();
+      if (state !== publishedState) notifyNow();
       return;
     }
     startAvailableReads();
@@ -265,9 +279,9 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
     suspendedByLayout = true;
     cancelPublish();
     clearRateLimitTimer();
-    abortAll();
     if (state) state = stepChunks(state, { type: 'suspend' });
     if (publishedState) setPublished(stepChunks(publishedState, { type: 'suspend' }));
+    abortRetired();
   };
 
   return {
@@ -313,7 +327,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       mounted = false;
       suspendedByLayout = false;
       if (visible) suspend();
-      else { cancelPublish(); clearRateLimitTimer(); abortAll(); }
+      else { cancelPublish(); clearRateLimitTimer(); abortRetired(); }
     },
     retry: (key?: string) => {
       if (!state || !latest.gateOpen) return;

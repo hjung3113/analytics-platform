@@ -2074,4 +2074,111 @@ describe('useProtectedChunks', () => {
     h.retry();
     expect(h.calls[5]?.params).toEqual(makeChunk(0).params);
   });
+
+  it('reaches ready for all replacements when a denial abort listener calls retry()', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 3) });
+    expect(h.calls).toHaveLength(3);
+
+    h.calls[1]!.signal!.addEventListener('abort', () => { h.state().retry(); }, { once: true });
+
+    await act(async () => {
+      h.calls[0]!.resolve(forbidden);
+      await Promise.resolve();
+    });
+
+    expect(h.calls[1]!.signal?.aborted).toBe(true);
+    expect(h.calls[2]!.signal?.aborted).toBe(true);
+    expect(h.calls).toHaveLength(6);
+
+    await act(async () => {
+      h.calls[3]!.resolve(ok(['r0']));
+      h.calls[4]!.resolve(ok(['r1']));
+      h.calls[5]!.resolve(ok(['r2']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    const st = h.state();
+    expect(st.status).toBe('open');
+    if (st.status === 'open') {
+      expect(st.parts.get('c0')?.status).toBe('ready');
+      expect(st.parts.get('c1')?.status).toBe('ready');
+      expect(st.parts.get('c2')?.status).toBe('ready');
+    }
+  });
+
+  it('reaches ready when removing an in-flight chunk triggers an abort listener that calls retry(key)', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 3) });
+    expect(h.calls).toHaveLength(3);
+
+    await act(async () => {
+      h.calls[2]!.resolve(errResp('boom'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    const before = h.state();
+    expect(before.status === 'open' && before.parts.get('c2')?.status).toBe('failed');
+
+    h.calls[0]!.signal!.addEventListener('abort', () => { h.state().retry('c2'); }, { once: true });
+
+    act(() => {
+      h.update({ chunks: [fiveChunks[1]!, fiveChunks[2]!] });
+    });
+
+    expect(h.calls[0]!.signal?.aborted).toBe(true);
+    expect(h.calls).toHaveLength(4);
+
+    await act(async () => {
+      h.calls[3]!.resolve(ok(['c2-ok']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    const st = h.state();
+    expect(st.status).toBe('open');
+    if (st.status === 'open') {
+      expect(st.parts.get('c2')?.status).toBe('ready');
+    }
+  });
+
+  it('sends nothing while hidden when an Activity hide abort listener calls retry(), then reaches ready on reveal', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 2), activityMode: 'visible' });
+    expect(h.calls).toHaveLength(2);
+
+    await act(async () => {
+      h.calls[1]!.resolve(errResp('boom'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    const before = h.state();
+    expect(before.status === 'open' && before.parts.get('c1')?.status).toBe('failed');
+
+    h.calls[0]!.signal!.addEventListener('abort', () => { h.state().retry(); }, { once: true });
+
+    act(() => {
+      h.update({ activityMode: 'hidden' });
+    });
+
+    expect(h.calls[0]!.signal?.aborted).toBe(true);
+    expect(h.calls).toHaveLength(2);
+
+    act(() => {
+      h.update({ activityMode: 'visible' });
+    });
+
+    expect(h.calls).toHaveLength(4);
+    await act(async () => {
+      h.calls[2]!.resolve(ok(['c0-ok']));
+      h.calls[3]!.resolve(ok(['c1-ok']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    const st = h.state();
+    expect(st.status).toBe('open');
+    if (st.status === 'open') {
+      expect(st.parts.get('c0')?.status).toBe('ready');
+      expect(st.parts.get('c1')?.status).toBe('ready');
+    }
+  });
 });
