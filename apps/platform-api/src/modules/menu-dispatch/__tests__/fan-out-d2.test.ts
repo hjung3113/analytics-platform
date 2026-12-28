@@ -29,10 +29,10 @@ function runtime(connector: Connector, options: { paged?: boolean; single?: bool
   const logs: RoutingLog[] = [];
   const endpoint = defined(declaredContribution({ bundle, snapshot: menuSnapshotFor(bundle), checkService: stubCheckService(true), connectorFactories: { sql: () => connector }, log: (entry) => logs.push(entry) }).endpoints?.[0]);
   const run = (params: Record<string, unknown> = {}) => runQuery({ ok: true, declaration: endpoint, context: { scopeId: 'SITE-A' }, params, scopeResolver: { resolve: async () => [{ site: 'SITE-A', rooms: ['R1'] }] } }, actor, 'syn-cid');
-  return { run, logs, bundle };
+  return { run, logs };
 }
 const healthy: Connector = { async *query(leg) { yield { room: 'R1', value: 1, id: leg.targetId === 'syn-1' ? 2 : 1 }; } };
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 it('partial all-success carries exactly one clear coverage with an ISO instant observation', async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-12T00:30:45Z'));
   const { run } = runtime(healthy);

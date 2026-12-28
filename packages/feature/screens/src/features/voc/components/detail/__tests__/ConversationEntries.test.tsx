@@ -4,7 +4,7 @@ import type { ConversationEntry, ConversationPage } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 
 vi.mock('../../../../../lib/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/client')>()),
@@ -31,6 +31,15 @@ const VOC_ID = DETAIL_ENVELOPE.id;
 const LOAD_MORE = '이전 항목 더보기';
 const LOADING = '불러오는 중…';
 const RETRY = '다시 시도';
+
+/** Every element that takes focus from now on: a hand-over goes straight to its one successor. */
+function recordFocus(): EventTarget[] {
+  const taken: EventTarget[] = [];
+  const record = (event: FocusEvent) => event.target && taken.push(event.target);
+  document.addEventListener('focusin', record);
+  onTestFinished(() => document.removeEventListener('focusin', record));
+  return taken;
+}
 
 type Kind = ConversationEntry['kind'];
 
@@ -388,11 +397,13 @@ describe.each([
     answers = { '': page(entries(7, 6, 5, 4, 3)) };
     retry.focus();
     fireEvent.click(retry);
+    const taken = recordFocus();
 
     await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4, 3]));
     expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expectFocusOnEntry(3);
+    expect(taken).toEqual([document.activeElement]);
   });
 
   it('falls back to the last entry when the answer after a failed first read brings only a newer top entry and nothing older', async () => {
@@ -1420,6 +1431,7 @@ describe.each(['staff public', 'staff internal', 'answer-first'] as const)('page
       await screen.findByRole('button', { name: LOADING });
       expect(retry).toHaveFocus();
       scroller.scrollTop = 230;
+      const taken = recordFocus();
 
       await next.release(page(entries(4, 3), 'p3'));
       await waitFor(() => expect(shown()[0]).toBe(3));
@@ -1427,6 +1439,7 @@ describe.each(['staff public', 'staff internal', 'answer-first'] as const)('page
       expect(screen.getByRole('button', { name: LOAD_MORE })).toBeInTheDocument();
       expect(scroller.scrollTop).toBe(430);
       expectFocusOnEntry(4);
+      expect(taken).toEqual([document.activeElement]);
     });
   });
 
