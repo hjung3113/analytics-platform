@@ -66,7 +66,7 @@ function check(spec: Spec, target: SetKey, sample: Partial<GlobalContext> = {}, 
   } as unknown as ServerConformanceHarness;
   const planned = planServerConformance(harness).filter(c => (c.baseId ?? c.id).startsWith(`${spec.id} · explicit empty ${target}: `));
   expect(planned).toHaveLength(1);
-  const run = async (server?: SetKey) => { ignored = server; requests.length = 0; const problem = await planned[0]!.run(); return { problem, sent: requests[0]!, control: requests[1] }; };
+  const run = async (server?: SetKey) => { ignored = server; requests.length = 0; const problem = await planned[0]!.run(); return { problem, sent: requests[0]!, control: requests[1], requests: [...requests] }; };
   return { id: planned[0]!.id, mode: planned[0]!.mode, run };
 }
 
@@ -173,10 +173,21 @@ describe('an explicit empty set check', () => {
     expect((await beside.run()).problem).toEqual({ skipped: expect.stringContaining('not accepted with selection cleared') });
   });
 
+  it.each([
+    ['required', { requiredContext: ['lot'] }, {}],
+    ['the only present alternative', { requiredAnyContext: ['lot', 'roomNames'] }, { roomNames: null }],
+  ] as const)('sends no request the declaration refuses when the set is %s and empty in the sample', async (_name, over, sample) => {
+    const run = await check(endpoint({ kinds: [], ...over } as Partial<Spec>), 'lotIds', { ...sample, lotIds: [] }).run();
+    expect(run.problem).toEqual({ skipped: expect.stringContaining('the sample has no lotIds value') });
+    expect(run.requests.map(sent => sent.lotIds)).not.toContain(null);
+  });
+
   it('compares beside the other alternatives when the sample has no value for the set', async () => {
     const spec = endpoint({ kinds: [], requiredAnyContext: ['lot', 'roomNames'] });
     const probe = check(spec, 'lotIds', { lotIds: null });
-    expect((await probe.run()).problem).toBeNull();
+    const run = await probe.run();
+    expect(run.problem).toBeNull();
+    expect(run.requests.map(sent => [sent.lotIds, sent.roomNames])).toEqual([[[], null], [[], ['R1']], [null, ['R1']]]);
     expect((await probe.run('lotIds')).problem).toEqual(expect.stringContaining('expected empty, got ok'));
     expect((await check(spec, 'lotIds', { lotIds: null }, false).run()).problem).toEqual({ skipped: expect.stringContaining('no rows to tell') });
   });

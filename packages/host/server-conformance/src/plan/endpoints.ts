@@ -225,11 +225,13 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
             if (problem ? isAnswered(answer.outcome) : spec.kinds.length > 0) return decided();
             const cleared = otherEmpty.filter(key => sent[key] === null);
             const shape = sole ? `with ${emptySet} as its only alternative` : `with ${cleared.length > 0 ? `${cleared.join(', ')} cleared` : 'its own values'}`;
-            // With every other alternative cleared, a set without a value has no valid control.
-            if (sole && !value) reason = `the sample has no ${emptySet} value to compare ${shape}`;
-            else {
-              const filled = { ...sent, [emptySet]: value };
-              clearOrphanedBasis(filled);
+            const filled = { ...sent, [emptySet]: value };
+            clearOrphanedBasis(filled);
+            // Without a value the control would lack Context the declaration requires, so the server must refuse it whatever it does with the set.
+            if (missingRequiredContext(spec.requiredContext ?? [], filled).length > 0
+              || (alternatives.length > 0 && missingRequiredContext(alternatives, filled).length === alternatives.length)) {
+              reason = `the sample has no ${emptySet} value to compare ${shape}`;
+            } else {
               const control = await ask(filled);
               if (problem ? isAnswered(control.outcome) : control.outcome === 'ok') return decided();
               reason = control.outcome === 'empty' ? `the sample has no rows to tell an ignored empty ${emptySet} by`
