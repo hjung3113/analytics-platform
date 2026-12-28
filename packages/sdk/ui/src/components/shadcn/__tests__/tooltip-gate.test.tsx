@@ -483,5 +483,154 @@ for (const scoped of [false, true]) {
       leave(a);
       expect(tips()).toEqual(['Tip A']);
     });
+
+    it('C5: late content opens when keyboard focus is on a focusable child of a non-focusable asChild trigger', () => {
+      function Harness() {
+        const [show, setShow] = useState(false);
+        return (
+          <Wrapper>
+            <TooltipProvider>
+              <button type="button" onClick={() => setShow(true)}>show</button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span>
+                    <button type="button">Apply</button>
+                  </span>
+                </TooltipTrigger>
+                {show && <TooltipContent>Apply hint</TooltipContent>}
+              </Tooltip>
+            </TooltipProvider>
+          </Wrapper>
+        );
+      }
+
+      render(<Harness />);
+      const apply = screen.getByRole('button', { name: 'Apply' });
+      act(() => { apply.focus(); });
+      expect(tips()).toEqual([]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'show' }));
+      expect(tips()).toEqual(['Apply hint']);
+    });
+
+    it('C6: content removal emits a single close request for an open controlled tooltip with disableHoverableContent', () => {
+      const onOpenChange = vi.fn();
+
+      function Harness() {
+        const [show, setShow] = useState(true);
+        return (
+          <Wrapper>
+            <TooltipProvider>
+              <button type="button" onClick={() => setShow(false)}>hide</button>
+              <Tooltip open={true} onOpenChange={onOpenChange} disableHoverableContent>
+                <TooltipTrigger>A</TooltipTrigger>
+                {show && <TooltipContent>Tip A</TooltipContent>}
+              </Tooltip>
+            </TooltipProvider>
+          </Wrapper>
+        );
+      }
+
+      render(<Harness />);
+      expect(tips()).toEqual(['Tip A']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'hide' }));
+      expect(onOpenChange.mock.calls).toEqual([[false]]);
+    });
+
+    it('C7: a replacement trigger does not open from the previous trigger hover', () => {
+      function Harness() {
+        const [step, setStep] = useState<'first' | 'second'>('first');
+        return (
+          <Wrapper>
+            <TooltipProvider>
+              <button type="button" onClick={() => setStep('second')}>swap</button>
+              <Tooltip>
+                {step === 'first' ? (
+                  <TooltipTrigger key="a">A</TooltipTrigger>
+                ) : (
+                  <TooltipTrigger key="b">B</TooltipTrigger>
+                )}
+                {step === 'second' && <TooltipContent>Tip B</TooltipContent>}
+              </Tooltip>
+            </TooltipProvider>
+          </Wrapper>
+        );
+      }
+
+      render(<Harness />);
+      hover(screen.getByRole('button', { name: 'A' }));
+      wait(1000);
+      expect(tips()).toEqual([]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'swap' }));
+      wait(1000);
+      expect(tips()).toEqual([]);
+    });
+
+    it('does not replay focus when activeElement left the trigger without a blur event', () => {
+      function Harness() {
+        const [showA, setShowA] = useState(true);
+        return (
+          <Wrapper>
+            <TooltipProvider>
+              <button type="button" onClick={() => setShowA(v => !v)}>toggle-a</button>
+              <ConditionalTooltip label="A" content="Tip A" show={showA} />
+            </TooltipProvider>
+          </Wrapper>
+        );
+      }
+
+      render(<Harness />);
+      const a = screen.getByRole('button', { name: 'A' });
+      const toggle = screen.getByRole('button', { name: 'toggle-a' });
+
+      act(() => { a.focus(); });
+      expect(tips()).toEqual(['Tip A']);
+
+      fireEvent.click(toggle);
+      expect(tips()).toEqual([]);
+
+      // Simulate browser dropping focus to document.body without firing blur (e.g. tabindex removed).
+      vi.spyOn(document, 'activeElement', 'get').mockReturnValue(document.body);
+
+      fireEvent.click(toggle);
+      expect(tips()).toEqual([]);
+    });
   });
 }
+
+describe('Tooltip content gate scope visibility', () => {
+  it('C4: mounting content inside a concealed keepModals scope does not dismiss a visible tooltip outside it', () => {
+    function Harness() {
+      const [active, setActive] = useState(true);
+      const [showA, setShowA] = useState(false);
+      return (
+        <TooltipProvider>
+          <button type="button" onClick={() => setActive(false)}>conceal</button>
+          <button type="button" onClick={() => setShowA(true)}>show-a</button>
+          <TransientOverlayScope active={active} keepModals>
+            <ConditionalTooltip label="A" content="Tip A" show={showA} />
+          </TransientOverlayScope>
+          <ConditionalTooltip label="B" content="Tip B" show={true} />
+        </TooltipProvider>
+      );
+    }
+
+    render(<Harness />);
+    const a = screen.getByRole('button', { name: 'A' });
+    const b = screen.getByRole('button', { name: 'B' });
+
+    hover(a);
+    wait(1000);
+    expect(tips()).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'conceal' }));
+    act(() => { b.focus(); });
+    expect(tips()).toEqual(['Tip B']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'show-a' }));
+    wait(1000);
+    expect(tips()).toEqual(['Tip B']);
+  });
+});

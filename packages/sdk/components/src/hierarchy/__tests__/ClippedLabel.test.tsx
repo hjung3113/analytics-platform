@@ -102,4 +102,26 @@ describe('ClippedLabel tooltip gate', () => {
     resize({ 'Focus label': true });
     expect(screen.getByRole('tooltip')).toHaveTextContent('Focus label');
   });
+
+  it('C3: keeps a dismissed tooltip closed across fit and re-clip while owner keeps focus', () => {
+    cut = { 'Escape label': true };
+    render(
+      <TooltipProvider>
+        <button type="button"><ClippedLabel label="Escape label" /></button>
+      </TooltipProvider>,
+    );
+
+    const button = screen.getByRole('button', { name: 'Escape label' });
+    act(() => { button.focus(); });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Escape label');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(document.activeElement).toBe(button);
+
+    resize({});
+    resize({ 'Escape label': true });
+    expect(document.activeElement).toBe(button);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
 });

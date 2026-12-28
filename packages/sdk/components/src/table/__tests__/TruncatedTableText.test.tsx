@@ -101,7 +101,7 @@ describe('TruncatedTableText', () => {
     });
 
     expect(screen.getByText(CUT_TEXT)).toBe(span);
-    expect(span).not.toHaveAttribute('tabindex');
+    expect(span).toHaveAttribute('tabindex', '-1');
 
     widths[CUT_TEXT] = { scrollWidth: 240, clientWidth: 100 };
     act(() => {
@@ -203,5 +203,33 @@ describe('TruncatedTableText', () => {
     act(() => { vi.advanceTimersByTime(2); });
     expect(screen.getByRole('tooltip')).toHaveTextContent(CUT_TEXT);
     expect(screen.getByText(CUT_TEXT, { selector: 'span' })).toBe(span);
+  });
+
+  it('keeps a focused cell focusable while it fits on resize and removes tabindex after blur', () => {
+    const callbacks: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: (entries: unknown[]) => void) { callbacks.push(() => cb([{ target: document.body }])); }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const widths: Record<string, { scrollWidth: number; clientWidth: number }> = {
+      [CUT_TEXT]: { scrollWidth: 240, clientWidth: 100 },
+    };
+    stubWidths(widths);
+
+    render(<TruncatedTableText text={CUT_TEXT} />);
+    const span = screen.getByText(CUT_TEXT);
+    act(() => { span.focus(); });
+    expect(document.activeElement).toBe(span);
+    expect(span).toHaveAttribute('tabindex', '0');
+
+    widths[CUT_TEXT] = { scrollWidth: 100, clientWidth: 240 };
+    act(() => { for (const cb of callbacks) cb(); });
+
+    expect(span).toHaveAttribute('tabindex', '-1');
+
+    fireEvent.blur(span);
+    expect(span).not.toHaveAttribute('tabindex');
   });
 });

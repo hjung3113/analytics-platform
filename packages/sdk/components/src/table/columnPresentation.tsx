@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { ColumnFilter } from '@ap/contracts';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
 import type { PlatformColumn } from './PlatformDataTable';
@@ -55,10 +55,19 @@ export function badgeText<T>(column: PlatformColumn<T>, row: T, value: unknown) 
 export function TruncatedTableText({ text }: { text: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const clipped = useIsTruncated(ref);
+  const [focused, setFocused] = useState(false);
   // Keep the span and its focus when a resize crosses the truncation boundary.
   return <TooltipProvider><Tooltip>
     <TooltipTrigger asChild>
-      <span ref={ref} tabIndex={clipped ? 0 : undefined} className="min-w-0 truncate">{text}</span>
+      <span
+        ref={ref}
+        tabIndex={clipped ? 0 : focused ? -1 : undefined}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        className="min-w-0 truncate"
+      >
+        {text}
+      </span>
     </TooltipTrigger>
     {clipped && <TooltipContent className="max-w-sm break-words">{text}</TooltipContent>}
   </Tooltip></TooltipProvider>;
