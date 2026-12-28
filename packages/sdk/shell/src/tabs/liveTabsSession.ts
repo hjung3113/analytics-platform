@@ -26,7 +26,8 @@ function parseArrangements(raw: unknown, sheet: Sheet): LayoutNode[] | undefined
   const kept: LayoutNode[] = [];
   for (const item of raw) {
     const ids = new Set<string>();
-    const tree = cleanTree(item, null, ids);
+    // A valid tree with at most MAX_GROUPS groups is never deeper than MAX_GROUPS; bound recursion so an overdeep entry costs only itself.
+    const tree = cleanTree(item, null, ids, MAX_GROUPS);
     if (!tree || ids.size < 2 || ids.size > MAX_SCREENS || !ids.has(firstId) || groupsOf(tree).length > MAX_GROUPS) continue;
     const key = setKeyOf([...ids]);
     if (seenSets.has(key)) continue;
@@ -54,8 +55,9 @@ function readTabSheet(raw: unknown, sheet: Sheet): Sheet | null {
   return arrangements ? { ...next, arrangements } : next;
 }
 
-function parseProjectionTree(node: unknown, count: number, seen: Set<number>): ProjectionTree | null {
-  if (!isRecord(node)) return null;
+function parseProjectionTree(node: unknown, count: number, seen: Set<number>, depth = 0): ProjectionTree | null {
+  // Every branch splits into at least two children, so a valid tree of `count` screens is never deeper than `count`.
+  if (depth > count || !isRecord(node)) return null;
   if (node.type === 'group') {
     if (!Array.isArray(node.panes) || node.panes.length === 0) return null;
     const panes: number[] = [];
@@ -78,7 +80,7 @@ function parseProjectionTree(node: unknown, count: number, seen: Set<number>): P
   if (Math.abs(sum - 100) > sizes.length * 0.1) return null;
   const children: ProjectionTree[] = [];
   for (const child of node.children) {
-    const parsed = parseProjectionTree(child, count, seen);
+    const parsed = parseProjectionTree(child, count, seen, depth + 1);
     if (!parsed) return null;
     children.push(parsed);
   }

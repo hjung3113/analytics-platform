@@ -78,7 +78,10 @@ export function usePanes({ mainTab, arranged, onWork, gaveUp }: {
   }, [wanted, wantedVisible, tab, ids]);
 
   return {
-    kind: view?.kind ?? 'one', placeOf, inFront, focusPane,
+    kind: view?.kind ?? 'one',
+    /** Identity of the currently drawn plain pair (tab and side id), null when no plain pair is shown. */
+    pair: view?.kind === 'pair' && view.tab !== null ? { tab: view.tab, side: view.side } : null,
+    placeOf, inFront, focusPane,
     dock: part && dock !== undefined ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, wanted: wanted?.tab === tab ? wanted.pane : null, onPlaces, onCorner } : null,
     /** Of the card of a pane that the dock places. */
     cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner,

@@ -84,6 +84,36 @@ it('keeps the focus on «탭 배치» when its code comes while a person is on i
   expect([early.isConnected, document.activeElement === button()]).toEqual([false, true]);
 });
 
+it('keeps queued resizes per tab and set before the tab-list chunk arrives', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) { this.callback([{ target, contentRect: { width: 1200, height: 800 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+    unobserve() {}
+    disconnect() {}
+  });
+  await shell.start('/mars/a?v=1');
+  await act(async () => { shell.main.setSide({ menuId: 'b', params: {}, query: '?v=1' }); });
+  const sideB = shell.main.sides[0].id;
+  const splitter = () => screen.getByRole('separator', { name: '두 화면 너비 조절' });
+  // Resize A/B from 50 to 65 by keyboard (3 x ArrowRight = +15).
+  for (let i = 0; i < 3; i += 1) fireEvent.keyDown(splitter(), { key: 'ArrowRight' });
+  // Replace B with C, then resize A/C from 50 to 40 by keyboard (2 x ArrowLeft = -10).
+  await act(async () => { shell.main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
+  const sideC = shell.main.sides[0].id;
+  expect(sideC).not.toBe(sideB);
+  for (let i = 0; i < 2; i += 1) fireEvent.keyDown(splitter(), { key: 'ArrowLeft' });
+  await arrive();
+
+  const { liveTabsKey } = await import('../liveTabsSession');
+  const raw = sessionStorage.getItem(liveTabsKey(`${window.location.origin}/ ${shell.session.user.id}`));
+  expect(raw).not.toBeNull();
+  const saved = JSON.parse(raw!) as { board: { sheets: { tree: { sizes: number[] }; arrangements?: { sizes: number[]; children: { panes: string[] }[] }[] }[] } };
+  const [sheet] = saved.board.sheets;
+  expect(sheet.tree.sizes[0]).toBe(40);
+  const ab = sheet.arrangements?.find(tree => tree.children.some(child => child.panes.includes(sideB)));
+  expect(ab?.sizes[0]).toBe(65);
+});
+
 it('draws «탭 배치» the same before and after its code comes, with a ring for the keyboard', async () => {
   await shell.start('/mars/a?v=1');
   const button = () => screen.getByRole('button', { name: /^탭 배치 저장 및 열기/ });

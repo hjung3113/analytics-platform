@@ -261,7 +261,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const docked = panes.kind === 'dock' && !review;
   /** Several cards on one floor. */
   const several = split || docked;
-  const halves = useSideSplit(mainArea, split, menuTabs.arranged.share, menuTabs.resize);
+  const halves = useSideSplit(mainArea, split ? panes.pair : null, menuTabs.arranged.share, menuTabs.resize);
   const mainPlace = panes.placeOf(MAIN_PANE);
   const mainHidden = !review && !mainPlace?.visible;
   const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);

@@ -86,7 +86,8 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   onPlaces: (places: PanePlaces) => void;
   /** Tells what draws the maximize button at the end of a page's head, null while no pane can be maximized. */
   onCorner: (corner: ((pane: string) => ReactNode) | null) => void;
-  onArrange: (tree: LayoutNode) => void;
+  /** Reports a dock tree for the tab of the sheet the dock drew (`sheet.id`). */
+  onArrange: (tab: string, tree: LayoutNode) => void;
   onWork: (pane: string) => void;
   /** `onWritten` runs once the close is accepted and in the address. */
   onClose: (pane: string, onWritten?: () => void) => void;
@@ -101,7 +102,8 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   const [own, setOwn] = useState<LayoutNode | null>(null);
   const ownFits = own !== null && JSON.stringify(groupsOf(own).flatMap(({ panes }) => panes).sort()) === JSON.stringify([...ids].sort());
   const tree = sheet ? effectiveTree(sheet) : own && ownFits ? own : defaultTree(ids);
-  const arrange = sheet ? onArrange : setOwn;
+  // Bind each dock report to the tab of the sheet this dock drew (`sheet.id`), not whichever tab is active when it arrives.
+  const arrange = sheet ? (next: LayoutNode) => { onArrange(sheet.id, next); } : setOwn;
   // Each pane is named as a tab of its own among the others of this tab. Without a list only the menus are known.
   const [copies] = useState(() => new Map<string, number>());
   const names = useMemo(() => tabNames(registry, sheet?.panes.flatMap(pane => (pane.screen ? [{ ...sheet, id: pane.id, name: '', panes: [pane] }] : [])) ?? [], copies, { lang, tx, unknown: tabsText(lang).unknown, canOpen }),
@@ -136,7 +138,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
     if (wanted === null) return;
     setEnlarged(now => (now === wanted ? now : null));
     const fronted = sheet && withInFront(sheet, wanted);
-    if (fronted) onArrange(fronted);
+    if (fronted) onArrange(sheet.id, fronted);
   }, [wanted, sheet, onArrange]);
 
   const outside = useMemo<DockOutside>(() => {

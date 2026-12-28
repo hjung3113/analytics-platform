@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { cn, useSurfacePaused } from '@ap/ui';
 import type { SplitBounds } from './layout';
 
@@ -7,46 +7,37 @@ import type { SplitBounds } from './layout';
  * pointer drag (resize only) and true once it ends or for a key press, so a drag is saved once, not per move (#823). Escape during a drag
  * puts back `kept` as it was at the press and saves nothing. `kept` is the owner's own ratio; `value` is what the bounds of the present size leave of it.
  * `grip` is the handle's fill class where the floor under it is not the canvas.
+ * `target` names what this splitter resizes (tab and side for a plain pair; omitted on the board): when it changes mid-drag, the drag ends
+ * where it stopped, reports once to the target it began in, and releases pointer capture without remounting the splitter.
  */
-export function PaneSplitter({ horizontal, label, controls, value, kept, bounds, extent, placement, grip = 'bg-border-default', onChange }: {
+export function PaneSplitter({ horizontal, label, controls, value, kept, bounds, extent, placement, grip = 'bg-border-default', target, onChange }: {
   horizontal?: boolean; label: string; controls: string; value: number; kept: readonly number[]; bounds: SplitBounds; extent: number; placement: { left: number; top: number; width: number; height: number | string }; grip?: string;
+  target?: string;
   onChange: (values: number[], final: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ pointerId: number; start: number; value: number; kept: readonly number[]; extent: number; last?: number } | null>(null);
+  const drag = useRef<{ pointerId: number; start: number; value: number; kept: readonly number[]; extent: number; report: (values: number[], final: boolean) => void; last?: number } | null>(null);
   const clamp = (next: number) => Math.max(bounds.min, Math.min(bounds.max, next));
   const change = (next: number, final: boolean) => {
     const clamped = clamp(next);
     onChange([clamped, 100 - clamped], final);
     return clamped;
   };
-  /** Ends a drag: saves where it stopped when it moved at all. */
+  /** Single end path for a drag in progress: clears state, lets go of capture, and reports once to the target the drag began in. */
   const finish = () => {
-    const last = drag.current?.last;
+    const active = drag.current;
+    if (!active) return;
     drag.current = null;
-    if (last !== undefined) onChange([last, 100 - last], true);
+    if (root.current?.hasPointerCapture(active.pointerId)) root.current.releasePointerCapture(active.pointerId);
+    if (active.last !== undefined) active.report([active.last, 100 - active.last], true);
   };
-  // The latest `onChange` for the unmount cleanup below.
-  const latest = useRef(onChange);
-  useEffect(() => { latest.current = onChange; });
+  // Runs before setup effects below when `target` changes (and on unmount), so an active drag reports to the target it began in.
+  useLayoutEffect(() => () => { finish(); }, [target]);
+  // Keeps the active drag's callback current while the same target re-renders (e.g. board rows).
+  useLayoutEffect(() => { if (drag.current) drag.current.report = onChange; }, [onChange]);
   // Covering the board ends a drag in progress where it stopped: the pointer can no longer reach the handle.
   const paused = useSurfacePaused();
-  useEffect(() => {
-    if (!paused || !drag.current) return;
-    const id = drag.current.pointerId;
-    if (root.current?.hasPointerCapture(id)) root.current.releasePointerCapture(id);
-    const last = drag.current.last;
-    drag.current = null;
-    if (last !== undefined) latest.current([last, 100 - last], true);
-  }, [paused]);
-  useEffect(() => () => {
-    const id = drag.current?.pointerId;
-    if (id !== undefined && root.current?.hasPointerCapture(id)) root.current.releasePointerCapture(id);
-    // Unmounted mid-drag (the board re-keys its splitters when it turns stacked): save where the drag stopped.
-    const last = drag.current?.last;
-    drag.current = null;
-    if (last !== undefined) latest.current([last, 100 - last], true);
-  }, []);
+  useEffect(() => { if (paused) finish(); }, [paused]);
   return <div ref={root} role="separator" tabIndex={0} aria-orientation={horizontal ? 'horizontal' : 'vertical'}
     aria-label={label} aria-controls={controls} aria-valuenow={value} aria-valuemin={bounds.min} aria-valuemax={bounds.max} style={{ '--split-left': `${placement.left}px`, '--split-top': `${placement.top}px`, '--split-width': `${placement.width}px`, '--split-height': typeof placement.height === 'number' ? `${placement.height}px` : placement.height } as CSSProperties}
     onKeyDown={event => {
@@ -57,7 +48,7 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
         // Cleared first: releasing the capture ends a drag still in progress where it stands.
         drag.current = null;
         if (event.currentTarget.hasPointerCapture(active.pointerId)) event.currentTarget.releasePointerCapture(active.pointerId);
-        if (active.last !== undefined) onChange([...active.kept], false);
+        if (active.last !== undefined) active.report([...active.kept], false);
         return;
       }
       const delta = horizontal ? (event.key === 'ArrowUp' ? -5 : event.key === 'ArrowDown' ? 5 : 0)
@@ -67,11 +58,11 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
       change(event.key === 'Home' ? bounds.min : event.key === 'End' ? bounds.max : value + delta, true);
     }}
     onPointerDown={event => {
-      if (event.button !== 0 || extent <= 0) return;
+      if (event.button !== 0 || extent <= 0) { finish(); return; }
       event.preventDefault();
       event.currentTarget.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { pointerId: event.pointerId, start: horizontal ? event.clientY : event.clientX, value, kept, extent };
+      drag.current = { pointerId: event.pointerId, start: horizontal ? event.clientY : event.clientX, value, kept, extent, report: onChange };
     }}
     onPointerMove={event => {
       const active = drag.current;
@@ -81,7 +72,6 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
     onPointerUp={event => {
       if (drag.current?.pointerId !== event.pointerId) return;
       finish();
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     }}
     onPointerCancel={finish} onLostPointerCapture={finish}
     className={cn('absolute left-(--split-left) top-(--split-top) h-(--split-height) w-(--split-width) z-20 flex touch-none select-none items-center justify-center rounded-xs forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring', horizontal ? 'cursor-row-resize' : 'cursor-col-resize')}>

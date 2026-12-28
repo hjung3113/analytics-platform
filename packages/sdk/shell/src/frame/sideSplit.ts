@@ -21,11 +21,17 @@ export const STACKED_CARD = 'h-[calc(50%-0.75rem)] min-h-(--stacked-min-height) 
 
 /**
  * The two halves of the content area. Where a half would fall under a pane's narrowest width they stack, without a splitter. `share` is the
- * width of the first one in percent, which the shown tab keeps (`useMenuTabs`).
+ * width of the first one in percent, which the shown tab keeps (`useMenuTabs`). `pair` names the tab and side being resized so the splitter
+ * ends a drag if either changes and reports each share to the pair it was made in.
  */
-export function useSideSplit(area: RefObject<HTMLElement | null>, split: boolean, share: number, onShare: (share: number) => void) {
+export function useSideSplit(
+  area: RefObject<HTMLElement | null>,
+  pair: { tab: string; side: string } | null,
+  share: number,
+  onShare: (tab: string, side: string, share: number) => void,
+) {
   // The width inside the padding, so only the gap between the two is left to take off.
-  const width = useElementWidth(area, split);
+  const width = useElementWidth(area, pair !== null);
   const track = width - GAP;
   const stacked = drawnColumns(2, track + GRID_GAP) === 1;
   const least = track > 0 ? Math.min(50, PANE_MIN_WIDTH / track * 100) : 50;
@@ -34,9 +40,10 @@ export function useSideSplit(area: RefObject<HTMLElement | null>, split: boolean
     stacked,
     /** Width of the first card while the two stand side by side. */
     basis: `calc((100% - ${GAP}px) * ${drawn / 100})`,
-    splitter: stacked || track <= 0 ? null : {
+    splitter: stacked || track <= 0 || !pair ? null : {
+      target: JSON.stringify([pair.tab, pair.side]),
       value: drawn, kept: [share, 100 - share], bounds: { min: least, max: 100 - least }, extent: track, placement: { left: GAP + track * drawn / 100, top: GAP, width: GAP, height: `calc(100% - ${2 * GAP}px)` },
-      onChange: ([first]: number[]) => { onShare(first); },
+      onChange: ([first]: number[]) => { onShare(pair.tab, pair.side, first); },
     },
   };
 }

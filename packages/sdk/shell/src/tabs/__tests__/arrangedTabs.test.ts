@@ -100,13 +100,15 @@ describe('the arrangement that the dock gives', () => {
     expect(back.tree).toEqual(tree);
   });
   it('restores the four-screen arrangement on Back after a regroup of three, and Forward restores the regrouped three', () => {
-    const four = opened(sheet(['a', 'b', 'c', 'd'], branch('row', [25, 25, 25, 25], group('p0'), group('p1'), group('p2'), group('p3'))));
+    const fourTree = branch('row', [25, 25, 25, 25], group('p0'), group('p1'), group('p2'), group('p3'));
+    const four = opened(sheet(['a', 'b', 'c', 'd'], fourTree));
     const closed = show(four, ['p2', 'c'], ['p3', 'd']);
-    const regrouped = withTree(closed, 't', branch('row', [50, 50], group('p0', 'p2'), group('p3')));
+    const regroupedTree = branch('row', [50, 50], group('p0', 'p2'), group('p3'));
+    const regrouped = withTree(closed, 't', regroupedTree);
     const back = show(regrouped, ['p1', 'b'], ['p2', 'c'], ['p3', 'd']);
-    expect(groupsOf(tabOf(back).tree).map(({ panes }) => panes)).toEqual([['p0'], ['p1'], ['p2'], ['p3']]);
+    expect(tabOf(back).tree).toEqual(fourTree);
     const forward = show(back, ['p2', 'c'], ['p3', 'd']);
-    expect(groupsOf(dockSheetOf(tabOf(forward))!.tree).map(({ panes }) => panes)).toEqual([['p0', 'p2'], ['p3']]);
+    expect(dockSheetOf(tabOf(forward))!.tree).toEqual(regroupedTree);
   });
   it('restores an eight-pane set on Back after a move of seven, and adds a new eighth screen without parking the closed one', () => {
     const eight = opened(sheet(
@@ -129,9 +131,9 @@ describe('the arrangement that the dock gives', () => {
     expect(tabOf(added).panes.some(({ id }) => id === 'p5')).toBe(false);
     expect(tabOf(added).panes.some(({ id }) => id === 'p8')).toBe(true);
   });
-  it('that names a pane the tab has not is dropped', () => {
+  it('that omits the tab first pane is dropped', () => {
     const tabs = three();
-    expect(withTree(tabs, 't', branch('row', [50, 50], group('p0'), group('gone')))).toBe(tabs);
+    expect(withTree(tabs, 't', branch('row', [50, 50], group('p1'), group('gone')))).toBe(tabs);
   });
   it('is stored by a save after a move, and then the tab is not changed', () => {
     const saved = sheet(['a', 'b', 'c'], tree);

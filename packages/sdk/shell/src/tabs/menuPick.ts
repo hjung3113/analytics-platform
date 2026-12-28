@@ -17,8 +17,14 @@ export type MenuPick = { menuId: string; href: string; via: MainUsageVia; newTab
  */
 export type PickOutcome = 'arrives' | 'stays' | 'refused';
 type OnPicked = (outcome: PickOutcome) => void;
-/** What the tab list does for the shell around it. */
-export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void; arrange: (tree: LayoutNode) => void; openLayouts: () => void; focusLayouts: () => void };
+/** What the tab list does for the shell around it. Arrangement reports name the tab (and side, for a plain pair) they were made in. */
+export type LiveTabsHandle = {
+  pick: (pick: MenuPick) => PickOutcome;
+  resize: (tab: string, side: string, share: number) => void;
+  arrange: (tab: string, tree: LayoutNode) => void;
+  openLayouts: () => void;
+  focusLayouts: () => void;
+};
 /** What is known of a pane in a dock: whether it is in front, and whether it is alone in its group. */
 export type PanePlace = { visible: boolean; lone: boolean };
 export type PanePlaces = Readonly<Record<string, PanePlace>>;

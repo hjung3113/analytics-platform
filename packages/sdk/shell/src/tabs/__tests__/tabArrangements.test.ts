@@ -12,6 +12,7 @@ import {
   projectionOf,
   returnTab,
   screensOf,
+  setKeyOf,
   shareOf,
   sheetFromLayout,
   showTab,
@@ -60,7 +61,6 @@ const storeRaw = (value: object): LiveTabs | null => {
   return loaded;
 };
 const treeIds = (tree: LayoutNode) => groupsOf(tree).flatMap(g => g.panes);
-const setKeyOf = (ids: readonly string[]) => [...ids].sort().join('\n');
 
 beforeEach(() => { vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { resetLiveTabsForTests(); resetBoardSessionsForTests(); vi.unstubAllGlobals(); });
@@ -332,6 +332,119 @@ describe('one arrangement per set of screens (#4523)', () => {
     });
   });
 
+  describe('addressed arrangement reports and deep stored trees (#4523 A2)', () => {
+    const deepNode = (depth: number, leaf: object): object => {
+      let node: object = leaf;
+      for (let i = 0; i < depth; i += 1) {
+        node = { type: 'branch', dir: 'row', sizes: [50, 50], children: [node, { type: 'group', panes: [`d${i}`], active: `d${i}` }] };
+      }
+      return node;
+    };
+
+    it('delivers a dock tree of A/B/C after the list has A/B without changing A/B, and delivers another tab tree to that tab', () => {
+      let doc = withShare(start([['b', 'mb']]), 't', 70, 'b');
+      const p0 = tabOf(doc).panes[0].id;
+      doc = show(doc, [['b', 'mb'], ['c', 'mc']]);
+      const initialThree = branch('row', [57, 43], group(p0, 'b'), group('c'));
+      doc = withTree(doc, 't', initialThree);
+      doc = show(doc, [['b', 'mb']]);
+      const abBefore = structuredClone(tabOf(doc).tree);
+      expect(shareOf(tabOf(doc))).toBe(70);
+
+      const delivered = branch('row', [65, 35], group(p0, 'b'), group('c'));
+      doc = withTree(doc, 't', delivered);
+      expect(tabOf(doc).tree).toEqual(abBefore);
+      expect(shareOf(tabOf(doc))).toBe(70);
+
+      const back = show(doc, [['b', 'mb'], ['c', 'mc']]);
+      expect(tabOf(back).tree).toEqual(delivered);
+
+      // Another tab receives its own tree while 't' is active.
+      let two = showTab(doc, { tab: 't2', screens: [screen('x'), screen('y'), screen('z')], sideIds: ['y1', 'z1'] });
+      const t2p0 = tabOf(two, 't2').panes[0].id;
+      two = showTab(two, { tab: 't', screens: [screen('a'), screen('b')], sideIds: ['b'] });
+      const t2Tree = branch('row', [33, 67], group(t2p0, 'y1'), group('z1'));
+      two = withTree(two, 't2', t2Tree);
+      expect(tabOf(two, 't').tree).toEqual(abBefore);
+      expect(tabOf(two, 't2').tree).toEqual(t2Tree);
+    });
+
+    it('updates the last plain-pair ratio even when the report arrives for a pair that is no longer shown', () => {
+      let doc = withShare(start([['b', 'mb']]), 't', 70, 'b');
+      doc = show(doc, []);
+      // Late resize for A/B while A is alone -> updates remembered A/B AND the ratio for a new pair.
+      doc = withShare(doc, 't', 42, 'b');
+      expect(tabOf(doc).panes).toHaveLength(1);
+      const nextPair = show(doc, [['c', 'mc']]);
+      expect(shareOf(tabOf(nextPair))).toBe(42);
+    });
+
+    it('ignores reports for an unknown tab, a set without the first pane, or an invalid tree', () => {
+      const doc = start([['b', 'mb'], ['c', 'mc']]);
+      const p0 = tabOf(doc).panes[0].id;
+      // Unknown tab
+      expect(withTree(doc, 'missing', branch('row', [40, 60], group(p0), group('b')))).toBe(doc);
+      expect(withShare(doc, 'missing', 40, 'b')).toBe(doc);
+      // Set without first pane
+      expect(withTree(doc, 't', branch('row', [40, 60], group('b'), group('c')))).toBe(doc);
+      expect(withShare(doc, 't', 40, p0)).toBe(doc);
+      expect(withShare(doc, 't', 40, '')).toBe(doc);
+      // Invalid trees (bad sizes, duplicate pane, > MAX_GROUPS)
+      expect(withTree(doc, 't', branch('row', [0, 100], group(p0), group('b')))).toBe(doc);
+      expect(withTree(doc, 't', branch('row', [50, 50], group(p0), group(p0)))).toBe(doc);
+      expect(withTree(doc, 't', branch('row', [20, 20, 20, 20, 20], group(p0), group('b'), group('c'), group('d'), group('e')))).toBe(doc);
+      expect(withShare(doc, 't', 0, 'b')).toBe(doc);
+      expect(withShare(doc, 't', 100, 'b')).toBe(doc);
+    });
+
+    it('keeps the ten-set limit and the shown set when an eleventh set arrives through a late report', () => {
+      let doc = start([['s1', 'm1']]);
+      const p0 = tabOf(doc).panes[0].id;
+      for (let i = 1; i <= 10; i += 1) {
+        doc = show(doc, [[`s${i}`, `m${i}`]]);
+        doc = withShare(doc, 't', 30 + i, `s${i}`);
+      }
+      const shownTree = structuredClone(tabOf(doc).tree);
+      expect(tabOf(doc).arrangements).toHaveLength(9);
+
+      const eleventh = branch('row', [62, 38], group(p0), group('s11'));
+      doc = withTree(doc, 't', eleventh);
+      expect(tabOf(doc).tree).toEqual(shownTree);
+      expect(tabOf(doc).arrangements).toHaveLength(9);
+      expect(tabOf(doc).arrangements!.at(-1)).toEqual(eleventh);
+      // Oldest set s1 was evicted, s2..s9 remain, s11 is latest
+      expect(tabOf(doc).arrangements!.some(t => treeIds(t).includes('s1'))).toBe(false);
+      expect(tabOf(doc).arrangements!.some(t => treeIds(t).includes('s2'))).toBe(true);
+    });
+
+    it('drops a 6,000-deep remembered tree or link without losing the other tab or good entries', () => {
+      let doc = withShare(start([['b', 'mb']]), 't', 70, 'b');
+      doc = show(doc, [['c', 'mc']]);
+      doc = showTab(doc, { tab: 't2', screens: [screen('x')] });
+      const p0 = tabOf(doc, 't').panes[0].id;
+      const goodArr = tabOf(doc, 't').arrangements![0];
+
+      const tooDeepArr = deepNode(6000, { type: 'group', panes: [p0, 'z'], active: p0 });
+      const tainted = {
+        ...doc,
+        board: {
+          ...doc.board,
+          sheets: doc.board.sheets.map((s, index) => (index === 0 ? { ...s, arrangements: [goodArr, tooDeepArr] } : s)),
+        },
+        links: [
+          { tab: 't', sheet: 'good-layout', seen: { screens: [screen('a'), screen('mc')], share: 50 } },
+          { tab: 't2', sheet: 'deep-layout', seen: { screens: [screen('x'), screen('y')], share: 50, tree: deepNode(6000, { type: 'group', panes: [0, 1] }) } },
+        ],
+      };
+
+      const loaded = storeRaw(tainted);
+      expect(loaded).not.toBeNull();
+      expect(loaded!.board.sheets.map(s => s.id)).toEqual(['t', 't2']);
+      expect(tabOf(loaded!, 't').arrangements).toEqual([goodArr]);
+      expect(loaded!.links?.map(l => l.sheet)).toEqual(['good-layout']);
+    });
+  });
+
   describe('seeded generated model test', () => {
     function mulberry32(seed: number) {
       let a = seed >>> 0;
@@ -360,15 +473,21 @@ describe('one arrangement per set of screens (#4523)', () => {
 
       // Plain model: ordered map from setKey -> last arrangement left in (oldest first, max 10 including shown)
       const model = new Map<string, LayoutNode>();
-      const recordModel = (sheet: Sheet) => {
-        if (sheet.panes.length <= 1) return;
-        const key = setKeyOf(sheet.panes.map(p => p.id));
+      const recordTree = (key: string, tree: LayoutNode, inPlace = false) => {
+        if (inPlace && model.has(key)) {
+          model.set(key, structuredClone(tree));
+          return;
+        }
         model.delete(key);
-        model.set(key, structuredClone(sheet.tree));
+        model.set(key, structuredClone(tree));
         while (model.size > 10) {
           const oldest = model.keys().next().value!;
           model.delete(oldest);
         }
+      };
+      const recordModel = (sheet: Sheet) => {
+        if (sheet.panes.length <= 1) return;
+        recordTree(setKeyOf(sheet.panes.map(p => p.id)), sheet.tree);
       };
 
       const assertInvariants = (currentEntry: ShownTab, stepName: string) => {
@@ -392,12 +511,13 @@ describe('one arrangement per set of screens (#4523)', () => {
 
       let backToChangedSet = 0;
       let storeAndRead = 0;
+      let lateReports = 0;
 
-      for (let step = 0; step < 180; step += 1) {
+      for (let step = 0; step < 220; step += 1) {
         const currentEntry = history[cursor];
         const currentSides = (currentEntry.sideIds ?? []).map((id, i): [string, string] => [id, currentEntry.screens[i + 1].menuId]);
         const currentKey = setKeyOf([p0, ...currentSides.map(([id]) => id)]);
-        const action = pickInt(9);
+        const action = pickInt(10);
 
         if (action === 0 && currentSides.length < 7) {
           // Open new side
@@ -464,18 +584,23 @@ describe('one arrangement per set of screens (#4523)', () => {
           recordModel(tabOf(doc));
           assertInvariants(next, `step ${step} forward`);
         } else if (action === 6 && currentSides.length >= 1) {
-          // Resize
+          // Resize: model takes what was requested, not what the code returned.
           const sheet = tabOf(doc);
           const share = 20 + pickInt(60);
-          if (isPlainPair(sheet)) {
-            doc = withShare(doc, 't', share);
+          if (isPlainPair(sheet) && sheet.tree.type === 'branch') {
+            const expected: LayoutNode = { ...sheet.tree, sizes: [share, 100 - share] };
+            doc = withShare(doc, 't', share, currentSides[0][0]);
+            expect(tabOf(doc).tree, `step ${step} resize plain pair`).toEqual(expected);
+            recordTree(currentKey, expected);
           } else if (sheet.tree.type === 'branch' && sheet.tree.children.length === 2) {
-            doc = withTree(doc, 't', { ...sheet.tree, sizes: [share, 100 - share] });
+            const expected: LayoutNode = { ...sheet.tree, sizes: [share, 100 - share] };
+            doc = withTree(doc, 't', expected);
+            expect(tabOf(doc).tree, `step ${step} resize branch`).toEqual(expected);
+            recordTree(currentKey, expected);
           }
-          recordModel(tabOf(doc));
           assertInvariants(currentEntry, `step ${step} resize`);
         } else if (action === 7 && currentSides.length >= 1) {
-          // Rearrange (stack, group with non-default front tab, or row split)
+          // Rearrange: model takes the requested tree directly.
           const ids = [p0, ...currentSides.map(([id]) => id)];
           const mode = pickInt(3);
           const share = 25 + pickInt(50);
@@ -489,18 +614,45 @@ describe('one arrangement per set of screens (#4523)', () => {
             nextTree = branch('row', [share, 100 - share], { type: 'group', panes: ids.slice(1), active: ids[1] }, group(ids[0]));
           }
           doc = withTree(doc, 't', nextTree);
-          recordModel(tabOf(doc));
+          expect(tabOf(doc).tree, `step ${step} rearrange`).toEqual(nextTree);
+          recordTree(currentKey, nextTree);
           assertInvariants(currentEntry, `step ${step} rearrange`);
         } else if (action === 8) {
-          // Store and read back
+          // Store and read back: compare shown tree to the model too.
           doc = roundTrip(doc);
           storeAndRead += 1;
+          if (currentSides.length >= 1) {
+            expect(tabOf(doc).tree, `step ${step} reload tree`).toEqual(model.get(currentKey));
+          }
           assertInvariants(currentEntry, `step ${step} reload`);
+        } else if (action === 9) {
+          // Late report for a remembered set that is no longer shown.
+          const nonShown = [...model.entries()].filter(([key]) => key !== currentKey);
+          if (nonShown.length > 0) {
+            const [targetKey, prevTree] = nonShown[pickInt(nonShown.length)];
+            const ids = treeIds(prevTree);
+            const share = 20 + pickInt(60);
+            const shownBefore = structuredClone(tabOf(doc).tree);
+            const sidesOfTarget = ids.filter(id => id !== p0);
+            let delivered: LayoutNode;
+            if (sidesOfTarget.length === 1 && pickInt(2) === 0) {
+              delivered = branch('row', [share, 100 - share], group(p0), group(sidesOfTarget[0]));
+              doc = withShare(doc, 't', share, sidesOfTarget[0]);
+            } else {
+              delivered = branch('column', [share, 100 - share], group(p0), { type: 'group', panes: sidesOfTarget, active: sidesOfTarget[0] });
+              doc = withTree(doc, 't', delivered);
+            }
+            expect(tabOf(doc).tree, `step ${step} late report leaves shown unchanged`).toEqual(shownBefore);
+            recordTree(targetKey, delivered, true);
+            lateReports += 1;
+            assertInvariants(currentEntry, `step ${step} late report`);
+          }
         }
       }
 
       expect(backToChangedSet).toBeGreaterThan(0);
       expect(storeAndRead).toBeGreaterThan(0);
+      expect(lateReports).toBeGreaterThan(0);
     });
   });
 });

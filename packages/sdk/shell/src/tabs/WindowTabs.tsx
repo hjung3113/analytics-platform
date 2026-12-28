@@ -191,8 +191,9 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       pick: picked => actions.current.pick(picked),
       openLayouts: () => { actions.current.openLayouts(); },
       focusLayouts: () => { layoutMenu.current?.focus(); },
-      resize: next => { update(held => withShare(held ?? startTabs(null, shown), shown.tab, next)); },
-      arrange: tree => { update(held => withTree(held ?? startTabs(null, shown), shown.tab, tree)); },
+      // Reports carry the tab (and side, for a plain pair) they were made in, so late or queued reports land on their own set.
+      resize: (tab, side, next) => { update(held => (held === null && tab !== shown.tab ? null : withShare(held ?? startTabs(null, shown), tab, next, side))); },
+      arrange: (tab, tree) => { update(held => (held === null && tab !== shown.tab ? null : withTree(held ?? startTabs(null, shown), tab, tree))); },
     });
     return () => { attach(null); };
   }, [attach, update, shown]);
