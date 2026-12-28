@@ -174,3 +174,11 @@ it('keeps its frame where a canvas cannot be drawn on', () => {
   vi.stubGlobal('ResizeObserver', undefined); vi.spyOn(console, 'error').mockImplementation(() => {});
   render(tree()); expect(region().textContent).toContain('차트를 그릴 수 없습니다');
 });
+
+it('draws the lines over missing data anew in another theme', async () => {
+  shown({ data: { ...data, gaps: [{ from: 100 * S, to: 150 * S }] } }); const before = logs.size;
+  act(() => { fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: -80, clientX: GUTTER + 120 }); }); flush(); expect(logs.size).toBe(before);
+  document.documentElement.dataset.theme = 'violet'; await act(async () => { await Promise.resolve(); }); flush();
+  delete document.documentElement.dataset.theme;
+  expect(logs.size).toBe(before + 1);
+});

@@ -20,6 +20,8 @@ const LEAST_MARK = 6;
 /** Along x, as the lines of `surface-hatched` stand 8 px apart across themselves. */
 const HATCH = 8 * Math.SQRT2;
 const FAILED_DASH = [4, 3];
+/** How long the sharp strip is worked on at a time after the view came to rest. */
+const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';
 
 /** What the timeline reads from React; `update()` takes the same on every render. */
@@ -59,6 +61,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   swatch.width = swatch.height = 1;
   const swatchContext = swatch.getContext('2d', { willReadFrequently: true });
   let past: Strip | undefined;
+  /** The sharp strip in the making while a coarse one is on screen. */
+  let fine: Strip | undefined;
+  function sharpen(frame: TimelineFrame) {
+    const until = performance.now() + SHARPEN_MS;
+    fine = drawStrip(state.layout, state.paint, stripFrame(frame), fine, () => performance.now() >= until); return fine.whole;
+  }
   /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
   let colors: { bars: Uint32Array; ground: number } | null = null;
   function pixelColor(token: ThemeColorToken) {
@@ -77,11 +85,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       sheet.image = new ImageData(width, Math.max(lines.length, sheet.image?.width === width ? sheet.image.height : 0));
       on.width = width; on.height = sheet.image.height;
     }
-    const { image } = sheet, out = new Uint32Array(image.data.buffer), { bars } = pixelColors();
+    const { image } = sheet, out = new Uint32Array(image.data.buffer), pixel = pixelColors().bars.slice(); pixel[0] = empty;
     // A line that shares its row lies on the whole row, whose bars stay in sight where this line is empty.
     for (let at = 0, whole = 0, line = 0; line < lines.length; line++, at += width) {
       if (lines[line]?.row !== lines[line - 1]?.row) whole = at;
-      for (let x = from; x < to; x++) { const value = pixels[at + x] || (pixels[whole + x] ?? 0); out[at + x] = value ? bars[value] ?? 0 : empty; }
+      if (whole === at) for (let x = at + from, stop = at + to; x < stop; x++) out[x] = pixel[pixels[x] ?? 0] ?? 0;
+      else for (let x = from; x < to; x++) out[at + x] = pixel[pixels[at + x] || (pixels[whole + x] ?? 0)] ?? 0;
     }
     context.putImageData(image, 0, 0, from, 0, to - from, lines.length);
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
@@ -165,7 +174,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const last = drawn;
-    const strip = past = drawStrip(state.layout, state.paint, stripFrame(frame), past), { width } = strip;
+    const strip = past = drawStrip(state.layout, state.paint, stripFrame(frame), fine?.frame.dpr === frame.ratio ? fine : past), { width } = strip; fine = undefined;
     stretch(ctx, frame, strip, opaque, pixelColors().ground, 0, width);
     drawGroups(ctx, frame);
     const { write, under } = drawGround(ctx, frame);
@@ -302,7 +311,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
 
   const host = createTimelineHost(elements, {
     gutter: NAME_GUTTER, ground: GROUND, gestureOf: analysisGesture, leastSpan: () => state.leastSpan,
-    analysis: { onRange: range => { state.onRange(range); }, rowHeight, resizeRows, holdRows, onMoving: phase => { view.moving(phase, 'person', read()); } }, coarse: () => rowHeight() < LEAST_HAND_ROW,
+    analysis: { onRange: range => { state.onRange(range); }, rowHeight, resizeRows, holdRows, onMoving: phase => { view.moving(phase, 'person', read()); } }, coarse: () => rowHeight() < LEAST_HAND_ROW, sharpen,
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     tickSpacing: () => undefined, formatTick: time => state.formatTick(time), restyle: () => { colors = null; hatched = null; },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,

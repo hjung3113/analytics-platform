@@ -83,6 +83,16 @@ describe('the part of the time that is shown', () => {
       expect([...past.pixels.subarray(0, size)]).toEqual([...alone.pixels.subarray(0, size)]);
     }
   });
+  it('is the same when it was made in parts, also with a scroll in between', () => {
+    const { layout, paint } = timeline(['a', 0, 40], ['b', 10, 20, 1], ['c', 5, 60, 2, 1]), alone = drawStrip(layout, paint, frame());
+    const part = drawStrip(layout, paint, frame(), undefined, () => true);
+    expect([part.whole, part.lines.map(line => line.row)]).toEqual([false, [0, 0, 0]]);
+    const rest = drawStrip(layout, paint, frame(), part, () => true), size = alone.lines.length * alone.width;
+    expect([rest.whole, alone.whole]).toEqual([true, true]); expect(rest.lines).toEqual(alone.lines);
+    expect([...rest.pixels.subarray(0, size)]).toEqual([...alone.pixels.subarray(0, size)]);
+    const lower = frame({ scroll: 24, height: 24 }), after = drawStrip(layout, paint, lower, drawStrip(layout, paint, frame(), undefined, () => true)), own = drawStrip(layout, paint, lower);
+    expect(after.lines).toEqual(own.lines); expect([...after.pixels.subarray(0, own.width)]).toEqual([...own.pixels.subarray(0, own.width)]);
+  });
   it('gives the box of a bar on the line it is drawn on, and none out of sight', () => {
     const two = timeline(['long', 0, 40], ['inside', 10, 20]), place = { chunk: two.layout.chunks[0]!.chunk, bar: 1, row: 0 };
     const [, , lower] = picture(two);

@@ -25,13 +25,13 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** A timeline of 0–1000 whose scene only notes what it is asked. The plot is 600 px less the names. */
-function timeline(brush: TimelineBrush | null = null) {
+function timeline(brush: TimelineBrush | null = null, more: Partial<TimelineScene> = {}) {
   let domain: [number, number] = [0, 1000]; const frames: TimelineFrame[] = [], pressed = vi.fn();
   const scene: TimelineScene = {
     gutter: 112,
     domain: () => domain, contentHeight: () => 240, boxHeight: () => 200, tickSpacing: () => undefined, formatTick: time => String(time), restyle: () => {},
     drawHeader: () => {}, drawRows: (_, frame) => { frames.push(frame); return false; }, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {},
-    hoverAt: () => ({ text: null, ofFrame: false }), press: pressed, onHover: () => {},
+    hoverAt: () => ({ text: null, ofFrame: false }), press: pressed, onHover: () => {}, ...more,
   };
   const canvas = document.createElement('canvas');
   const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis: document.createElement('canvas'), spacer: document.createElement('div'), tooltip: document.createElement('div') }, scene, brush);
@@ -178,4 +178,19 @@ it('zooms no closer than the shortest time it is given', () => {
   const { host } = analysisTimeline(undefined, 50); for (let i = 0; i < 40; i++) host.zoom(0.5);
   expect(span(host.view())).toBeCloseTo(50);
   const plain = timeline(); for (let i = 0; i < 40; i++) plain.host.zoom(0.5); expect(span(plain.host.view())).toBeCloseTo(1);
+});
+
+it('stays coarse after the last move until the sharp frame is made, part by part', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); vi.stubGlobal('devicePixelRatio', 2);
+  try {
+    let parts = 0; const sharpen = vi.fn((_: TimelineFrame) => ++parts % 3 === 0), { host, frames } = timeline(null, { coarse: () => true, sharpen }); flush();
+    host.zoom(0.5); flush(); expect(frames.at(-1)?.ratio).toBe(1);
+    vi.advanceTimersByTime(120); expect(sharpen).toHaveBeenCalledTimes(1); expect(sharpen.mock.calls[0]?.[0].ratio).toBe(2);
+    // Something else asks for a frame meanwhile: it does not have to do the rest at once.
+    host.schedule(); flush(); expect(frames.at(-1)?.ratio).toBe(1);
+    vi.advanceTimersByTime(5); expect(sharpen).toHaveBeenCalledTimes(3); flush(); expect(frames.at(-1)?.ratio).toBe(2);
+    // A move in the middle begins again, and nothing goes on once the timeline is gone.
+    host.zoom(0.5); vi.advanceTimersByTime(120); expect(sharpen).toHaveBeenCalledTimes(4); host.zoom(0.5); vi.advanceTimersByTime(100); expect(sharpen).toHaveBeenCalledTimes(4);
+    host.destroy(); vi.advanceTimersByTime(500); expect(sharpen).toHaveBeenCalledTimes(4);
+  } finally { vi.useRealTimers(); }
 });

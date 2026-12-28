@@ -40,6 +40,8 @@ export type TimelineScene = {
   leastSpan?: () => number | undefined;
   /** Whether a frame is so full that it is drawn with one canvas px per CSS px while the view moves, and sharp once it rests. Omitted, always sharp. */
   coarse?: () => boolean;
+  /** Makes a part of the sharp frame that follows a coarse one, and says whether it is ready. Asked again until then, so that no single frame has all of it to do. */
+  sharpen?: (frame: TimelineFrame) => boolean;
   domain: () => readonly [number, number];
   /** Height of all rows. */
   contentHeight: () => number;
@@ -145,7 +147,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   /** The view moved: a full frame stays coarse until nothing has moved for a while. */
   function moved() {
     if (resting !== null) clearTimeout(resting);
-    resting = scene.coarse?.() ? setTimeout(() => { resting = null; schedule(); }, REST_MS) : null;
+    resting = scene.coarse?.() ? setTimeout(sharpen, REST_MS) : null;
+  }
+  function sharpen() {
+    if (scene.sharpen?.({ ...nextFrame(), ratio: sharp() }) === false) { resting = setTimeout(sharpen, 0); return; }
+    resting = null; schedule();
   }
   const sharp = () => Math.max(1, window.devicePixelRatio || 1);
   const rowsRatio = () => resting !== null && scene.coarse?.() ? 1 : sharp();

@@ -24,6 +24,8 @@ export type Strip = {
   pixels: Uint8Array;
   /** What the lines were made from, and room for the next frame. */
   layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; spare: Uint8Array | null;
+  /** Whether it has all rows in sight: a strip stopped before that goes on when it is handed back as `past`. */
+  whole: boolean;
 };
 
 const rowsOf = new WeakMap<TimelineLayout, (RowBars | undefined)[]>();
@@ -90,9 +92,9 @@ const colorsOf = (layout: TimelineLayout, paint: TimelinePaint) => layout.chunks
 /**
  * One line of pixels per visible row, and more for a row where bars overlap and there is height for it. A frame costs the visible bars
  * once in a byte array, however many rectangles that would be. In one pixel the higher palette number wins (ADR-0145). After a scroll
- * the rows that were in `past` are copied from it; `past` is used up by this.
+ * the rows that were in `past` are copied from it; `past` is used up by this. `enough` is asked after each new row and may stop it there.
  */
-export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, past?: Strip): Strip {
+export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, past?: Strip, enough?: () => boolean): Strip {
   const width = Math.round(frame.width * frame.dpr), lines: StripLine[] = [], colors = colorsOf(layout, paint);
   const { first, last } = visibleRows(frame, layout.rows.length);
   const spare = past?.spare; let pixels = spare && spare.length >= (last - first) * width ? spare : new Uint8Array((last - first) * width);
@@ -107,7 +109,8 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
   };
   // The whole time over all rows walks every bar of the query, so this loop reads the arrays bare and does what `barSpan` does in place.
   const [viewFrom, viewTo] = frame.view, { dpr } = frame, scale = width / (viewTo - viewFrom), least = Math.round(1.5 * dpr);
-  for (let row = first; row < last; row++) {
+  let row = first;
+  for (let stop = false; row < last && !stop; row++) {
     if (same) {
       while (copied < same.lines.length && itemAt(same.lines, copied).row < row) copied++;
       if (same.lines[copied]?.row === row) {
@@ -137,8 +140,9 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
       }
       for (let x = line + left, stop = line + to; x < stop; x++) if ((pixels[x] ?? 0) < value) pixels[x] = value;
     }
+    stop = enough?.() === true;
   }
-  return { width, lines, pixels, layout, paint, frame, spare: past?.pixels ?? null };
+  return { width, lines, pixels, layout, paint, frame, spare: past?.pixels ?? null, whole: row >= last };
 }
 
 export type BarPlace = { chunk: TimelineChunk; bar: number; row: number };
