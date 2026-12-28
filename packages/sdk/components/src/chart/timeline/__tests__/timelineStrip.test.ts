@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barAt, barBox, drawStrip, type StripFrame } from '../timelineStrip';
+import { barAt, barBox, drawStrip, type Strip, type StripFrame } from '../timelineStrip';
 import { layoutTimeline } from '../timelineLayout';
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
 
@@ -69,9 +69,19 @@ describe('the part of the time that is shown', () => {
     const { layout, paint } = timeline(['a', 0, 10], ['b', 0, 10, 0, 1]);
     expect(drawStrip(layout, paint, frame({ scroll: 24, height: 24 })).lines.map(line => line.row)).toEqual([1]);
   });
-  it('starts clean when a buffer is used again', () => {
-    const { layout, paint } = timeline(['a', 0, 10]);
-    expect([...drawStrip(layout, paint, frame(), new Uint8Array(400).fill(9)).pixels.subarray(10, 200)].every(v => v === 0)).toBe(true);
+  it('draws every frame of a series as if it were the first', () => {
+    const many = timeline(...Array.from({ length: 60 }, (_, i): Bar => [`b${i}`, i % 20 * 5, i % 20 * 5 + (i % 7) + 1, i % 4, i % 2])), other = timeline(['z', 3, 90, 2, 1]);
+    const steps: [typeof many, Partial<StripFrame>][] = [
+      [many, {}], [many, { scroll: 24, height: 24 }], [many, { scroll: 13 }], [many, {}], [many, { view: [10, 60] }], [many, { view: [10, 61] }], [many, { view: [9, 61] }],
+      [many, { rowHeight: 7 }], [many, { rowHeight: 30, scroll: 5 }], [many, {}], [many, { width: 50, dpr: 2 }], [many, {}], [many, { width: 80 }], [other, { width: 80 }], [{ ...many, paint: other.paint }, { width: 80 }], [many, { width: 80 }],
+    ];
+    let past: Strip | undefined;
+    for (const [{ layout, paint }, at] of steps) {
+      past = drawStrip(layout, paint, frame(at), past);
+      const alone = drawStrip(layout, paint, frame(at)), size = alone.width * alone.lines.length;
+      expect(past.lines).toEqual(alone.lines);
+      expect([...past.pixels.subarray(0, size)]).toEqual([...alone.pixels.subarray(0, size)]);
+    }
   });
   it('gives the box of a bar on the line it is drawn on, and none out of sight', () => {
     const two = timeline(['long', 0, 40], ['inside', 10, 20]), place = { chunk: two.layout.chunks[0]!.chunk, bar: 1, row: 0 };

@@ -6,7 +6,7 @@ import type { AxisRange } from '../useRangeBrush';
 import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
 import { canvasFont, createTimelineHost, inPlot, plotHeight, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { barAt, barBox, drawStrip, type BarPlace, type StripFrame } from './timelineStrip';
+import { barAt, barBox, drawStrip, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, LEAST_HAND_ROW, LEAST_ROW, MOST_ROW, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
@@ -51,15 +51,15 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   const stripFrame = ({ view: time, plotWidth, height, scroll: top, ratio }: TimelineFrame): StripFrame => ({ view: time, width: plotWidth, height, scroll: top, rowHeight: rowHeight(), dpr: ratio });
 
-  // The bars as one line of pixels a row, on a sheet that is stretched to the rows. Without missing data under them the sheet is opaque: at
-  // a CPU four times slower the browser then takes about a fifth less time for a frame.
-  type Sheet = { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D | null };
-  const newSheet = (alpha: boolean): Sheet => { const on = document.createElement('canvas'); return { canvas: on, context: on.getContext('2d', { alpha }) }; };
+  // The bars as one line of pixels a row, on a sheet that is stretched to the rows. An opaque sheet takes the browser less time, so only
+  // the times with a mark under the bars are drawn from one that can be seen through.
+  type Sheet = { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D | null; image: ImageData | null };
+  const newSheet = (alpha: boolean): Sheet => { const on = document.createElement('canvas'); return { canvas: on, context: on.getContext('2d', { alpha }), image: null }; };
   const opaque = newSheet(false); let clear: Sheet | null = null;
   const swatch = document.createElement('canvas');
   swatch.width = swatch.height = 1;
   const swatchContext = swatch.getContext('2d', { willReadFrequently: true });
-  let image: ImageData | null = null, buffer: Uint8Array | undefined;
+  let past: Strip | undefined;
   /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
   let colors: { bars: Uint32Array; ground: number } | null = null;
   function pixelColor(token: ThemeColorToken) {
@@ -67,34 +67,31 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     swatchContext.clearRect(0, 0, 1, 1); swatchContext.fillStyle = host.color(token); swatchContext.fillRect(0, 0, 1, 1);
     return itemAt(new Uint32Array(swatchContext.getImageData(0, 0, 1, 1).data.buffer), 0);
   }
-  function pixelColors(covers: boolean) {
+  function pixelColors() {
     colors ??= { bars: Uint32Array.from([0, ...state.paint.palette.map(({ colorToken }) => pixelColor(colorToken))]), ground: pixelColor(GROUND) };
-    colors.bars[0] = covers ? colors.ground : 0;
-    return colors.bars;
+    return colors;
   }
-  /** `covers`: nothing under the bars is to be seen between them. */
-  function drawBars(ctx: CanvasRenderingContext2D, frame: TimelineFrame, covers: boolean) {
-    const strip = drawStrip(state.layout, state.paint, stripFrame(frame), buffer), { width, lines, pixels } = strip; buffer = pixels;
-    const { canvas: sheet, context } = covers ? opaque : clear ??= newSheet(true);
-    if (!context || !lines.length || !width) return;
-    if (!image || image.width !== width || image.height < lines.length) {
-      image = new ImageData(width, Math.max(lines.length, image?.width === width ? image.height : 0));
+  /** Stretches the px [from, to) of the strip to the rows; `empty` is the pixel where there is no bar. */
+  function stretch(ctx: CanvasRenderingContext2D, frame: TimelineFrame, { width, lines, pixels }: Strip, sheet: Sheet, empty: number, from: number, to: number) {
+    const { canvas: on, context } = sheet; if (!context || !lines.length || to <= from) return;
+    if (!sheet.image || sheet.image.width !== width || sheet.image.height < lines.length) {
+      sheet.image = new ImageData(width, Math.max(lines.length, sheet.image?.width === width ? sheet.image.height : 0));
+      on.width = width; on.height = sheet.image.height;
     }
-    if (sheet.width !== width || sheet.height !== image.height) { sheet.width = width; sheet.height = image.height; }
-    const out = new Uint32Array(image.data.buffer), table = pixelColors(covers);
+    const { image } = sheet, out = new Uint32Array(image.data.buffer), { bars } = pixelColors();
     // A line that shares its row lies on the whole row, whose bars stay in sight where this line is empty.
     for (let at = 0, whole = 0, line = 0; line < lines.length; line++, at += width) {
       if (lines[line]?.row !== lines[line - 1]?.row) whole = at;
-      for (let x = 0; x < width; x++) out[at + x] = table[pixels[at + x] || (pixels[whole + x] ?? 0)] ?? 0;
+      for (let x = from; x < to; x++) { const value = pixels[at + x] || (pixels[whole + x] ?? 0); out[at + x] = value ? bars[value] ?? 0 : empty; }
     }
-    context.putImageData(image, 0, 0, 0, 0, width, lines.length);
+    context.putImageData(image, 0, 0, from, 0, to - from, lines.length);
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
-    const left = Math.round(frame.gutter * frame.ratio);
+    const left = Math.round(frame.gutter * frame.ratio) + from;
     // Lines that stand against each other go in one call: low rows have no gap between them.
     for (let i = 0; i < lines.length;) {
       const { top } = itemAt(lines, i); let next = i, bottom = top;
       do { const line = itemAt(lines, next++); bottom = line.top + line.height; } while (lines[next]?.top === bottom);
-      ctx.drawImage(sheet, 0, i, width, next - i, left, top, width, bottom - top); i = next;
+      ctx.drawImage(on, from, i, to - from, next - i, left, top, to - from, bottom - top); i = next;
     }
     ctx.restore();
   }
@@ -110,8 +107,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     ctx.stroke(); ctx.restore();
   }
   function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
-    const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number }[] = []; let marked = false;
-    const span = (from: number, to: number) => { const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)); if (right <= left) return null; marked = true; return { left, right }; };
+    const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number }[] = [], under: { left: number; right: number }[] = [];
+    const span = (from: number, to: number) => { const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)); if (right <= left) return null; const box = { left, right }; under.push(box); return box; };
     for (const [from, to] of state.layout.loading) {
       const box = span(from, to); if (!box) continue;
       ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(box.left, 0, box.right - box.left, height); words.push({ text: state.loading, from: box.left, to: box.right });
@@ -130,6 +127,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       for (const id of rowIds) { const row = rowNumber(id); if (row === undefined) continue; const y = row * high - frame.scroll; if (y + high > 0 && y < height) hatch(ctx, box.left, y, box.right - box.left, high); }
     }
     const write = () => {
+      if (!words.length) return;
       ctx.font = host.font(); ctx.textBaseline = 'top';
       for (const { text, from, to } of words) {
         const wide = ctx.measureText(text).width; if (wide + 16 > to - from) continue;
@@ -139,7 +137,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         ctx.fillStyle = host.color('text-secondary'); ctx.fillText(text, at, 10);
       }
     };
-    return { write, marked };
+    return { write, under };
   }
   /** The whole name is in the page for a screen reader; a shorter one is only painted. */
   function writeName(label: HTMLDivElement, name: string, short: string) {
@@ -156,12 +154,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const last = drawn;
-    drawNames(frame); drawGroups(ctx, frame);
-    const { write, marked } = drawGround(ctx, frame);
-    drawBars(ctx, frame, !marked);
-    // The opaque sheet covered the lines.
-    if (!marked) drawGroups(ctx, frame);
+    const strip = past = drawStrip(state.layout, state.paint, stripFrame(frame), past), { width } = strip;
+    stretch(ctx, frame, strip, opaque, pixelColors().ground, 0, width);
+    drawGroups(ctx, frame);
+    const { write, under } = drawGround(ctx, frame);
+    // Marks of single rows can stand at the same time, which is drawn once.
+    let done = 0;
+    for (const { left, right } of under.sort((a, b) => a.left - b.left)) {
+      const from = Math.max(done, Math.floor((left - frame.gutter) * frame.ratio)), to = Math.min(width, Math.ceil((right - frame.gutter) * frame.ratio));
+      stretch(ctx, frame, strip, clear ??= newSheet(true), 0, from, to); done = Math.max(done, to);
+    }
     write();
+    // After the texts: they make the browser work out the styles of the page there and then, also those of names written before them.
+    drawNames(frame);
     drawn = { layout: state.layout, paint: state.paint, strip: stripFrame(frame) };
     return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight);
   }

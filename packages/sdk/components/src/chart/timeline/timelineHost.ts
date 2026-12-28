@@ -83,7 +83,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const whole = (): [number, number] => { const [from, to] = scene.domain(); return [from, to]; };
   let view = whole();
   let width = 600; let height = 320; let raf: number | null = null; let destroyed = false;
-  let dataDirty = true; let overlayDirty = true; let sizeKey = '';
+  let axisDirty = true; let dataDirty = true; let overlayDirty = true; let sizeKey = '';
   /** The frame on screen; null until the current rows have been painted, which closes every hit and gesture. */
   let drawn: TimelineFrame | null = null;
   let hoverOfFrame = false;
@@ -101,7 +101,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function restyle() { resolved = new Map(); fontNow = null; scene.restyle(); schedule(); }
   /** `data` redraws axis, data layer and overlay layer; otherwise only the overlay layer. One frame serves both. */
   function schedule(data = true) {
-    if (data) dataDirty = true; else overlayDirty = true;
+    if (data) axisDirty = dataDirty = true; else overlayDirty = true;
+    request();
+  }
+  function request() {
     if (!destroyed && raf === null) raf = requestAnimationFrame(frame);
   }
   /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
@@ -142,10 +145,13 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     else if (overlayDirty) { overlayDirty = false; drawOverlay(); }
   }
   function drawData() {
-    const next = nextFrame(); const header = setup(axis, HEADER_HEIGHT, sharp()); const ctx = setup(canvas, height, next.ratio, scene.ground);
+    const next = nextFrame(); const ctx = setup(canvas, height, next.ratio, scene.ground);
     const style = getComputedStyle(root);
-    if (header) drawTicks(header, next);
-    scene.drawHeader(header, next);
+    if (axisDirty) {
+      axisDirty = false; const header = setup(axis, HEADER_HEIGHT, sharp());
+      if (header) drawTicks(header, next);
+      scene.drawHeader(header, next);
+    }
     if (!ctx) {
       drawn = null; scene.drawnNothing();
       if (hoverOfFrame) dropHover();
@@ -273,7 +279,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (held && canvas.hasPointerCapture?.(held.pointer)) canvas.releasePointerCapture(held.pointer);
   }
   function pointerLeave() { if (!drag) dropHover(); }
-  function scrollView() { tooltip.hidden = true; moved(); schedule(); }
+  /** The rows moved under the same time, so the axis stays as it is. */
+  function scrollView() { tooltip.hidden = true; moved(); dataDirty = true; request(); }
   const observer = new ResizeObserver(resize); observer.observe(scroll);
   const theme = new MutationObserver(restyle);
   // Observe the cascade roots (including caller-owned containers), not the canvas mutations.

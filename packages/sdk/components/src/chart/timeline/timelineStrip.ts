@@ -17,8 +17,14 @@ export type RowBars = {
 };
 export type StripFrame = { view: readonly [number, number]; /** Width and height of the plot, scroll and row height in CSS px. */ width: number; height: number; scroll: number; rowHeight: number; dpr: number };
 /** One line of pixels and the place it is stretched to, in device px. */
-export type StripLine = { row: number; top: number; height: number };
-export type Strip = { width: number; lines: StripLine[]; /** `lines.length` lines of `width`: 0 is empty, else the palette number plus one. */ pixels: Uint8Array };
+export type StripLine = { row: number; /** The part of the row it is, of `count`. */ line: number; count: number; top: number; height: number };
+export type Strip = {
+  width: number; lines: StripLine[];
+  /** `lines.length` lines of `width`: 0 is empty, else the palette number plus one. */
+  pixels: Uint8Array;
+  /** What the lines were made from, and room for the next frame. */
+  layout: TimelineLayout; paint: TimelinePaint; frame: StripFrame; spare: Uint8Array | null;
+};
 
 const rowsOf = new WeakMap<TimelineLayout, (RowBars | undefined)[]>();
 
@@ -83,21 +89,32 @@ const colorsOf = (layout: TimelineLayout, paint: TimelinePaint) => layout.chunks
 
 /**
  * One line of pixels per visible row, and more for a row where bars overlap and there is height for it. A frame costs the visible bars
- * once in a byte array, however many rectangles that would be. In one pixel the higher palette number wins (ADR-0145).
+ * once in a byte array, however many rectangles that would be. In one pixel the higher palette number wins (ADR-0145). After a scroll
+ * the rows that were in `past` are copied from it; `past` is used up by this.
  */
-export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, buffer?: Uint8Array): Strip {
+export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, past?: Strip): Strip {
   const width = Math.round(frame.width * frame.dpr), lines: StripLine[] = [], colors = colorsOf(layout, paint);
   const { first, last } = visibleRows(frame, layout.rows.length);
-  let pixels = buffer && buffer.length >= (last - first) * width ? buffer : new Uint8Array((last - first) * width);
+  const spare = past?.spare; let pixels = spare && spare.length >= (last - first) * width ? spare : new Uint8Array((last - first) * width);
+  const same = past && past.layout === layout && past.paint === paint && past.width === width && past.frame.dpr === frame.dpr && past.frame.rowHeight === frame.rowHeight
+    && past.frame.view[0] === frame.view[0] && past.frame.view[1] === frame.view[1] ? past : null;
+  let copied = 0;
   const add = (row: number, line: number, count: number) => {
     const at = lines.length * width;
     if (at + width > pixels.length) { const more = new Uint8Array(Math.max(at + width, pixels.length * 2)); more.set(pixels); pixels = more; }
-    pixels.fill(0, at, at + width); lines.push({ row, ...lineBox(frame, row, line, count) });
+    pixels.fill(0, at, at + width); lines.push({ row, line, count, ...lineBox(frame, row, line, count) });
     return at;
   };
   // The whole time over all rows walks every bar of the query, so this loop reads the arrays bare and does what `barSpan` does in place.
   const [viewFrom, viewTo] = frame.view, { dpr } = frame, scale = width / (viewTo - viewFrom), least = Math.round(1.5 * dpr);
   for (let row = first; row < last; row++) {
+    if (same) {
+      while (copied < same.lines.length && itemAt(same.lines, copied).row < row) copied++;
+      if (same.lines[copied]?.row === row) {
+        for (; same.lines[copied]?.row === row; copied++) { const { line, count } = itemAt(same.lines, copied), at = add(row, line, count); pixels.set(same.pixels.subarray(copied * width, (copied + 1) * width), at); }
+        continue;
+      }
+    }
     const bars = rowBars(layout, row), whole = add(row, 0, 1), splits = frame.rowHeight >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
     const { count, start: starts, end: ends, chunk: chunks, bar: numbers, lines: shares } = bars;
     let color: Uint8Array | undefined, chunkOfColor = -1;
@@ -121,7 +138,7 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
       for (let x = line + left, stop = line + to; x < stop; x++) if ((pixels[x] ?? 0) < value) pixels[x] = value;
     }
   }
-  return { width, lines, pixels };
+  return { width, lines, pixels, layout, paint, frame, spare: past?.pixels ?? null };
 }
 
 export type BarPlace = { chunk: TimelineChunk; bar: number; row: number };
