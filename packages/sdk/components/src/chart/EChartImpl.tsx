@@ -25,6 +25,7 @@ import { createEngine } from './engineClose';
 import { endBrushDrag } from './brushDrag';
 import { hasForeignMedia, mediaEntries, readPersonState, textWidthsChanged, watchBrush, writePersonState, type PersonState } from './environmentRedraw';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
+import { markDrawnOption } from './usePlotFit';
 import { onFirstHover, splitHover } from './hoverLayer';
 import { observe, observing } from '../observation';
 
@@ -606,6 +607,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           takeLateText(redrawText, { newOption: true });
           // Ahead of the engine call, whose own events can already ask for a `restore`.
           applied.current = { resolved: next, envKey, input: option, theme, brushCursor };
+          markDrawnOption(instance, option);
           let drawn = false;
           try {
             drawn = applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush || environment, carry: environment && finishedAreas.current ? { finished: finishedAreas.current, cursor: keptCursor } : undefined });
@@ -640,6 +642,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         cancelOptionFrame();
         pendingOption.current = false;
         applied.current = { resolved: previous ? previous.resolved : next, envKey, input: option, theme, brushCursor };
+        markDrawnOption(instance, option);
       }
     } else {
       cancelOptionFrame();

@@ -184,12 +184,17 @@ bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volum
   # With `target` the services that a restore starts are named, so one behind a profile is read too, the storage account must agree, and
   # the data must go into the two volumes: each is the only writable volume or bind mount of its service, and the
   # data path (PGDATA; the path of `minio server`; without one the default of the image) lies on it, not on another mount in between.
-  # A path that is not written plainly (`..`, `//`, an escape, no leading /) is refused, not guessed.
+  # A path that is not written plainly (`..`, `//`, an escape, a quote, no leading /) is refused, not guessed.
   local names account services=()
   [ "${1:-}" != target ] || services=(postgres minio minio-bootstrap backend)
   names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk -v target="${1:-}" '
-    function plain(s) { sub(/^["\047]/, "", s); sub(/["\047]$/, "", s); if (s != "/") sub(/\/$/, "", s); return s }
-    function value(line) { sub(/^ *(- |[A-Za-z_]+: *)/, "", line); return plain(line) } # all of it: a path can hold a blank
+    function scalar(s) { # only quotes on both sides are YAML; one at the end alone is part of the value
+      if (s ~ /^".*"$/) return substr(s, 2, length(s) - 2)
+      if (s ~ /^\047.*\047$/) { s = substr(s, 2, length(s) - 2); gsub(/\047\047/, "\047", s) }
+      return s
+    }
+    function trim(s) { if (s != "/" && s !~ /\/\/$/) sub(/\/$/, "", s); return s } # one / at the end; a second one stays for unclear()
+    function value(line) { sub(/^ *(- |[A-Za-z_]+: *)/, "", line); return trim(scalar(line)) } # all of it: a path can hold a blank
     function unclear(path) { return path !~ /^\// || path ~ /\/\.\.?(\/|$)|\/\/|["\047\\]/ }
     function mount_end() {
       if (type != "") {
@@ -219,13 +224,14 @@ bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volum
     service == "backend:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { bucket = $2 }
     service == "minio-bootstrap:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { account = $2 }
     service == "postgres:" && part == "environment:" && $1 == "PGDATA:" { data[service] = value($0) }
-    service == "minio:" && part == "command:" && $1 == "-" { # every word with a / in front is a data path, except after the options that take a path
+    service == "minio:" && part == "command:" && $1 == "-" { # a word after `server` is a data path, unless it can be the value of the option before it
       word = value($0)
-      if (serving && word ~ /^\// && before !~ /^(--certs-dir|-S|--config-dir|-C|--config)$/) { words[++count] = data[service] = word }
+      option = before ~ /^-/ && before !~ /=|^(--quiet|--json|--anonymous|--no-compat)$/
+      if (serving && word !~ /^-/ && (!option || (word ~ /^[\/.]/ && before !~ /^(--certs-dir|-S|--config-dir|-C|--config)$/))) { words[++count] = data[service] = word }
       if (word == "server") serving = 1
       before = word
     }
-    service in own && part == "tmpfs:" && $1 == "-" { mount_end(); type = "tmpfs"; target_path = value($0); sub(/:.*/, "", target_path); target_path = plain(target_path); mount_end() }
+    service in own && part == "tmpfs:" && $1 == "-" { mount_end(); type = "tmpfs"; target_path = value($0); sub(/:.*/, "", target_path); target_path = trim(target_path); mount_end() }
     service in own && part == "volumes_from:" { other[service] = 1 }
     service in own && part == "volumes:" && /^      - / { mount_end(); type = $3 }
     service in own && part == "volumes:" && /^        source:/ { source = value($0) }

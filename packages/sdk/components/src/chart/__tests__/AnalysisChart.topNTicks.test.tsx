@@ -5,8 +5,9 @@ import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/comp
 import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
+import { PanelHost } from '../../dock/PanelHost';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
-import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
+import { AnalysisChart, type ChartSpec, type TopNBarSpec } from '../AnalysisChart';
 import * as grid from '../heatmapGridContext';
 import { topNData } from '../topNBar';
 import { fittedSplit, MIN_TICK_PITCH } from '../valueAxisTicks';
@@ -251,4 +252,145 @@ it('fits ticks to rows changed while a dock panel is hidden', async () => {
   await waitFor(() => expect(fittedSplit(plotWidthOf(chart))).toBe(4));
   expect(chart.getWidth()).toBe(490);
   await waitFor(() => expect(splitOf()).toBe(4));
+});
+
+// A dock holds the first drawing of a reopened panel back for a frame, and the plot on the screen until then is the one of the old rows.
+it.each([300, 460])('fits ticks to rows changed while a dock keeps the panel hidden, as a panel opened anew (%ipx)', async width => {
+  // Other values too: wide numbers take room from the plot as long names do.
+  const names = ranked(TRUNCATED_NAMES), longRows: TopNBarSpec = { ...names, items: names.items.map(item => ({ ...item, value: (item.value ?? 0) * 1e7 })) };
+  await mountAt(width, longRows);
+  const anew = splitOf();
+  cleanup();
+  state.options = [];
+  const dock = (visible: boolean, rows: TopNBarSpec) => (
+    <I18nProvider>
+      <PanelHost id="ranking" instanceId="dock" visible={visible} geometry="same" mergeChartHead={false} fitPeek={false} onEdit={() => {}}
+        panel={{ id: 'ranking', title: 'Ranking', render: () => <AnalysisChart chartId="dock-topn-reveal" title="Ranking" unit="s" spec={rows} /> }} />
+    </I18nProvider>
+  );
+  const view = render(dock(true, ranked(SHORT_NAMES)));
+  await waitFor(() => { expect(state.options.length).toBeGreaterThan(0); });
+  await settle();
+  expect(splitOf()).not.toBe(anew);
+  view.rerender(dock(false, longRows));
+  await settle();
+  view.rerender(dock(true, longRows));
+  await waitFor(() => { expect(splitOf()).toBe(anew); }, { timeout: 500 });
+});
+
+// Both 2 and 3 ticks fit the plot they themselves draw here, so a start from the old rows' ticks would decide which one stays.
+const WIDE_VALUES = [4e10, 3e10, 2e10, 1e10];
+const wideRows = (names: (i: number) => string): TopNBarSpec => ({ ...spec, items: WIDE_VALUES.map((value, i) => ({ id: String(i), label: names(i), value, colorToken: 'chart-series-1' as const })) });
+const longNames = wideRows(i => `A step whose name is longer than its column ${i}`), shortNames = wideRows(i => 'ABCD'.charAt(i));
+const chartOf = (rows: TopNBarSpec) => <I18nProvider><AnalysisChart chartId="topn-restart" title="Ranking" unit="s" spec={rows} /></I18nProvider>;
+
+it('starts new rows from the default ticks, in a hidden dock panel and in a visible one', async () => {
+  await mountAt(NARROW_WIDTH, longNames);
+  const long = splitOf();
+  cleanup();
+  await mountAt(NARROW_WIDTH, shortNames);
+  const short = splitOf();
+  cleanup();
+  expect(short).not.toBe(long);
+
+  const dock = (visible: boolean, rows: TopNBarSpec) => (
+    <PanelHost id="ranking" instanceId="dock" visible={visible} geometry="same" mergeChartHead={false} fitPeek={false} onEdit={() => {}}
+      panel={{ id: 'ranking', title: 'Ranking', render: () => chartOf(rows) }} />
+  );
+  state.options = [];
+  const view = render(<I18nProvider>{dock(true, longNames)}</I18nProvider>);
+  await waitFor(() => { expect(splitOf()).toBe(long); });
+  await settle();
+  view.rerender(<I18nProvider>{dock(false, shortNames)}</I18nProvider>);
+  await settle();
+  view.rerender(<I18nProvider>{dock(true, shortNames)}</I18nProvider>);
+  await waitFor(() => { expect(splitOf()).toBe(short); }, { timeout: 500 });
+  await settle();
+  expect(splitOf()).toBe(short);
+  cleanup();
+
+  const shown = await mountAt(NARROW_WIDTH, longNames);
+  for (const [rows, split] of [[shortNames, short], [longNames, long], [shortNames, short]] as const) {
+    shown.rerender(chartOf(rows));
+    await settle();
+    await waitFor(() => { expect(splitOf()).toBe(split); }, { timeout: 500 });
+  }
+});
+
+it('starts from the default ticks when a collapsed chart opens with other rows', async () => {
+  await mountAt(NARROW_WIDTH, shortNames);
+  const short = splitOf();
+  cleanup();
+  const view = await mountAt(NARROW_WIDTH, { ...longNames, expanded: true });
+  expect(splitOf()).not.toBe(short);
+  view.rerender(chartOf({ ...shortNames, expanded: false }));
+  await settle();
+  view.rerender(chartOf({ ...shortNames, expanded: true }));
+  await settle();
+  await waitFor(() => { expect(splitOf()).toBe(short); }, { timeout: 500 });
+});
+
+it('starts from the default ticks for other values that are written alike', async () => {
+  const valueFormat = (value: number) => `${Math.round(value / 1e12)} T`;
+  const small = { ...shortNames, valueFormat }, tiny = { ...small, items: [400, 300, 200, 100].map((value, i) => ({ ...itemAt(small.items, i), value })) };
+  await mountAt(NARROW_WIDTH, small);
+  const anew = splitOf();
+  cleanup();
+  const view = await mountAt(NARROW_WIDTH, tiny);
+  expect(splitOf()).not.toBe(anew);
+  view.rerender(chartOf(small));
+  await settle();
+  expect(splitOf()).toBe(anew);
+});
+
+it('starts from the default ticks when only the names on the axis differ from the rows before', async () => {
+  // The table names both last rows alike; the axis writes the grouped one shorter.
+  const grouped: TopNBarSpec = { ...shortNames, categoryTopN: { count: 3 }, reaggregation: 'sum',
+    items: [4e10, 3e10, 2e10, 6e9, 4e9].map((value, i) => ({ id: String(i), label: 'ABCDE'.charAt(i), value, colorToken: 'chart-series-1' as const })) };
+  const { csvValues } = topNData(grouped, 'ko', 's');
+  const plain: TopNBarSpec = { ...shortNames, items: shortNames.items.map((item, i) => ({ ...item, label: String(itemAt(itemAt(csvValues, i), 0)) })) };
+  expect(topNData(plain, 'ko', 's').csvValues).toEqual(csvValues);
+  const width = 280;
+  await mountAt(width, grouped);
+  const anew = splitOf();
+  cleanup();
+  const view = await mountAt(width, plain);
+  expect(splitOf()).not.toBe(anew);
+  view.rerender(chartOf(grouped));
+  await settle();
+  expect(splitOf()).toBe(anew);
+});
+
+const noRows: TopNBarSpec = { ...shortNames, items: [] };
+const donut: ChartSpec = { kind: 'donut', slices: [{ id: 'a', label: 'A', value: 1 }] };
+it.each([
+  ['collapsed', { ...shortNames, expanded: false }],
+  ['empty', noRows],
+  ['another kind', donut],
+])('starts a new engine from the default ticks when the same rows return after the chart was %s', async (_, between) => {
+  await mountAt(NARROW_WIDTH, shortNames);
+  const anew = splitOf();
+  cleanup();
+  const open = { ...shortNames, expanded: true };
+  const view = await mountAt(240, open);
+  expect(splitOf()).not.toBe(anew);
+  view.rerender(<I18nProvider><AnalysisChart chartId="topn-restart" title="Ranking" unit="s" spec={between} /></I18nProvider>);
+  await settle();
+  state.width = NARROW_WIDTH;
+  const draws = state.options.length;
+  view.rerender(chartOf(open));
+  await waitFor(() => { expect(state.options.length).toBeGreaterThan(draws); });
+  await settle();
+  expect(state.charts.at(-1)!.getWidth()).toBe(NARROW_WIDTH);
+  expect(state.options[draws]!.xAxis.splitNumber).toBeUndefined();
+  expect(splitOf()).toBe(anew);
+});
+
+it('keeps the fitted ticks when equal rows arrive as a new object', async () => {
+  const view = await mountAt(NARROW_WIDTH, shortNames);
+  await settle();
+  const draws = state.options.length;
+  view.rerender(<I18nProvider><AnalysisChart chartId="topn-ticks-engine" title="Ranking" unit="s" spec={{ ...shortNames, items: shortNames.items.map(item => ({ ...item })) }} /></I18nProvider>);
+  await settle();
+  expect(state.options).toHaveLength(draws);
 });

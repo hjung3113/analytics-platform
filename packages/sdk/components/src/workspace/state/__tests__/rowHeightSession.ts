@@ -4,7 +4,7 @@ import { layoutPanelOrder } from '../layoutPanels';
 import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { automaticRows, layoutForDisplay } from '../rows';
 import { sameStored } from '../sameState';
-import { applyWorkspaceCommands, openScope, owedPreference, reconcileWorkspaceDeclaration, settleWaitingRows, type ScopeOpening } from '../scope';
+import { applyWorkspaceCommands, openScope, owedPreference, reconcileWorkspaceDeclaration, resetUntouched, settleWaitingRows, type ScopeOpening } from '../scope';
 import { serializePreference } from '../storage';
 import { isRowResize } from '../store';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
@@ -67,7 +67,8 @@ export const ctxOf = (d: Declared, area: Area): Ctx => ({ spec: specOf(d), viewp
 
 /** `apart`: every panel of the row stands on its own, as in a row that members share. */
 export type Row = { panels: string[]; px: number | undefined; apart: boolean };
-export const rowsIn = (layout: Layout | undefined): Row[] => layout?.mode === 'stack' ? layout.rows.map(({ node, px }) => ({
+/** A record of «기본 배치» with steps holds no rows: they are the declared ones at the next opening. */
+export const rowsIn = (layout: Layout | undefined): Row[] => layout?.mode === 'stack' && 'rows' in layout ? layout.rows.map(({ node, px }) => ({
   panels: panelOrder(node), px, apart: (node.type === 'branch' ? node.children : [node]).every(child => child.type === 'group' && child.panels.length === 1),
 })) : [];
 
@@ -105,11 +106,14 @@ export function enter(s: Session, scope: string, before: Declared, d: Declared, 
 export const followsDefault = (s: Session, before: Declared, d: Declared) => before.revision !== d.revision && !s.opened.hasStoredState && !s.edited;
 
 export function declare(s: Session, before: Declared, d: Declared, area: Area): Session {
-  return observe({ ...s, ...reconcileWorkspaceDeclaration(s, { followsDefault: followsDefault(s, before, d), seen: s.state.layout, rowMinimum: specOf(before).rowMinimum }, ctxOf(d, area)) }, d, area);
+  const previous = specOf(before);
+  return observe({ ...s, ...reconcileWorkspaceDeclaration(s, { followsDefault: followsDefault(s, before, d), seen: s.state.layout, rowMinimum: previous.rowMinimum, rowPlacement: previous }, ctxOf(d, area)) }, d, area);
 }
 
 export function dispatch(s: Session, commands: readonly Command[], d: Declared, area: Area): Session {
-  const state = applyWorkspaceCommands(s.state, commands, { ...ctxOf(d, area), lastFit: s.lastFit });
+  const ctx = { ...ctxOf(d, area), lastFit: s.lastFit }, untouched = resetUntouched(s, s.edited, commands, ctx);
+  if (untouched) return observe({ ...s, ...untouched }, d, area);
+  const state = applyWorkspaceCommands(s.state, commands, ctx);
   const storesOther = !sameStored(s.state, state);
   const dragged = !storesOther && state !== s.state && commands.some(isRowResize);
   return observe({ ...s, state, edited: s.edited || storesOther || dragged }, d, area);

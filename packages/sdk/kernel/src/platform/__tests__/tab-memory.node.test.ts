@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { emptyGlobal } from '@ap/contracts';
+import { readTabStamp } from '../tab-stamp';
 import type { NavigationGuard } from '../navigationGuard';
 import { createTabMemory, screenName, type EntryPlace, type Place, type PlaceDestination, type TabEntry, type TabGeneration, type WorkLoses, type WorkPlace } from '../tab-memory';
 
 // The transitions of what a live tab remembers (#4523). Each row starts from two tabs that both keep work and a «최근 본 화면» row.
 const FIRST = screenName('first', {}), SECOND = screenName('second', {}), OTHER = screenName('second', { id: '1' });
-const NOW: TabGeneration = { session: 's1', renewal: 's1:0' };
+const NOW: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:0' };
 const DEST_A: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }, page: [['step', '1']] };
 const DEST_COND: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-02T00:00:00', to: '2026-09-03T00:00:00' }, page: [['step', '1']] };
 const DEST_PAGE: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }, page: [['step', '2']] };
@@ -31,8 +32,9 @@ function left(unsaved = true, loses: { main?: WorkLoses; side?: WorkLoses } = {}
   const detach = store.attach();
   const memory = store.of(NOW), main = {}, side = {};
   memory.arrive(LEFT_WITH);
-  memory.work.put(MAIN, main, 'main work', unsaved, true, loses.main);
-  memory.work.put(SIDE, side, 'side work', unsaved, true, loses.side);
+  const facts = { made: unsaved ? 'costly' as const : null, heldBy: null, graph: null, lifetime: {} };
+  memory.work.put(MAIN, main, 'main work', unsaved, true, loses.main, facts);
+  memory.work.put(SIDE, side, 'side work', unsaved, true, loses.side, facts);
   for (const place of ['main', 'side:side'] as const) {
     const rows = memory.recents.of(place, 'a');
     rows.own(OWNER);
@@ -151,22 +153,53 @@ it('a host that is taken down asks about nothing, also when a screen leaves afte
   expect(asks()).toBe(false);
 });
 
-it.each<[string, TabGeneration, seen: boolean[]]>([
-  ['the same session renewed', { session: 's1', renewal: 's1:1' }, ALL],
-  ['another adapter, person or session snapshot', { session: 's2', renewal: 's2:0' }, NONE],
-])('%s: a read of the new generation finds nothing before it is committed', (_name, next, seen) => {
+it.each<[string, TabGeneration, work: boolean[], seen: boolean[]]>([
+  ['the same session renewed (permission revision)', { user: 'u1', session: 's1', renewal: 's1:1' }, ALL, ALL],
+  ['the same person on a new session snapshot', { user: 'u1', session: 's2', renewal: 's2:0' }, ALL, NONE],
+  ['another adapter or person', { user: 'u2', session: 's2', renewal: 's2:0' }, NONE, NONE],
+])('%s: reads and writes follow the three lifetimes', (_name, next, work, seen) => {
   const { store, memory, kept, main, asks } = left();
   const drafts = memory.drafts.of('a');
   const later = store.of(next);
-  expect(kept(later)).toEqual({ work: NONE, seen });
+  expect(kept(later)).toEqual({ work, seen });
   expect(later.drafts.of('a') === drafts).toBe(seen === ALL);
   store.enter(next);
   store.attach();
-  expect(asks()).toBe(false);
-  // What belonged to the one before writes nothing any more.
-  memory.work.put(MAIN, main, 'late', true, false);
-  memory.work.put(MAIN, {}, 'late', true, true);
-  expect([kept().work, kept(later).work, asks()]).toEqual([NONE, NONE, false]);
+  expect(asks()).toBe(work === ALL);
+  // A drawn write from the old generation is always refused; a late non-drawn write of the same user/adapter still reaches the work it left.
+  expect(memory.work.put(MAIN, {}, 'late-drawn', true, true)).toBe(false);
+  expect(memory.work.put(MAIN, main, 'late', true, false)).toBe(work === ALL);
+  expect([kept().work, kept(later).work, asks()]).toEqual([work, work, work === ALL]);
+});
+
+it('enter on a renewal marks drawn work as not drawn so the next mount takes it and old leave does not drop it', () => {
+  const { store, memory, asks } = left();
+  const m1 = {};
+  memory.arrive(LEFT_WITH);
+  memory.work.put(MAIN, m1, 'mine', true, true);
+  const renewed: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:1' };
+  const next = store.of(renewed);
+  // Before enter: same user already reads the kept work on first render.
+  expect(next.work.read(MAIN)).toBe('mine');
+  store.enter(renewed);
+  // Old mount's cleanup leave runs after enter: must not drop kept work.
+  memory.work.leave(MAIN, m1);
+  expect(next.work.read(MAIN)).toBe('mine');
+  // Because it is marked not drawn, it asks via the guard until the new mount draws it.
+  expect(asks()).toBe(true);
+});
+
+it('a late send of an earlier person or adapter never reaches the next person\'s work at the same place', () => {
+  const { store, memory } = left();
+  const nextGen: TabGeneration = { user: 'u2', session: 's2', renewal: 's2:0' };
+  store.enter(nextGen);
+  const next = store.of(nextGen);
+  let received = 0;
+  next.arrive(LEFT_WITH);
+  next.work.put(MAIN, {}, 'u2 work', true, true);
+  next.work.attach(MAIN, () => { received += 1; return true; });
+  expect(memory.work.send(MAIN, 'late-from-u1')).toBe(false);
+  expect(received).toBe(0);
 });
 
 describe('the work of one mount', () => {
@@ -198,70 +231,239 @@ describe('the work of one mount', () => {
 
 describe('kept work whose view was deleted (#4854)', () => {
   const STORE = {}, NEXT = {};
+  const factsOf = (heldBy: string | null, losesAlone = true) => {
+    const alone = { made: losesAlone ? 'costly' as const : null, heldBy: null, graph: null, lifetime: {} };
+    return { ...alone, made: null, heldBy, alone: { value: 'main work', unsaved: losesAlone, facts: alone } };
+  };
   function held(by: string | null = 'v', losesAlone = true) {
     const tabs = left(false);
     tabs.store.serve(STORE);
-    tabs.memory.work.attach(MAIN, () => {}, () => ({ viewId: by, losesAlone }));
+    tabs.memory.work.put(MAIN, tabs.main, 'main work', false, true, undefined, factsOf(by, losesAlone));
+    tabs.memory.work.leave(MAIN, tabs.main);
     return { ...tabs, work: tabs.memory.work };
   }
   it('asks until an answer newer than the delete has the view, and again once that one is deleted', () => {
     const { work, asks } = held();
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(true);
     work.viewRead(STORE, 'v', 3);
     expect(asks()).toBe(true);
     work.viewRead(STORE, 'v', 4);
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 5);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 5 } });
     expect(asks()).toBe(true);
   });
   it('an older delete that is answered late changes nothing', () => {
     const { work, asks } = held();
     work.viewRead(STORE, 'v', 3);
-    work.viewDeleted(STORE, 'v', 2);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 2 } });
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 4);
-    work.viewDeleted(STORE, 'v', 2);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 4 } });
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 2 } });
     work.viewRead(STORE, 'v', 3);
     expect(asks()).toBe(true);
   });
   it('asks no more once a late save moved the work to another view', () => {
-    const { store, memory, asks } = left(false);
-    let by = 'v';
-    store.serve(STORE);
-    memory.work.attach(MAIN, () => { by = 'w'; return true; }, () => ({ viewId: by, losesAlone: true }));
-    memory.work.viewDeleted(STORE, 'v', 3);
+    const { memory, asks, main } = held();
+    memory.work.attach(MAIN, () => memory.work.put(MAIN, main, 'main work', false, false, undefined, factsOf('w')));
+    memory.work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(true);
     memory.work.send(MAIN, 'saved');
     expect(asks()).toBe(false);
   });
   it.each<[string, string | null, boolean]>([['another view holds it', 'w', true], ['no view holds it', null, true], ['nothing costly goes with the view', 'v', false]])('asks nothing where %s', (_name, by, losesAlone) => {
     const { work, asks } = held(by, losesAlone);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(false);
   });
   it('a delete in a store the host no longer reads from says nothing, and a new store starts without deletes', () => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     store.serve(NEXT);
     store.reconcile();
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(false);
   });
   it('a renewed session starts without deletes', () => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     const renewed = { ...NOW, renewal: 's1:1' };
     store.enter(renewed);
     const next = store.of(renewed), mount = {};
     next.arrive(LEFT_WITH);
-    next.work.put(MAIN, mount, 'again', false, true);
-    next.work.attach(MAIN, () => {}, () => ({ viewId: 'v', losesAlone: true }));
+    next.work.put(MAIN, mount, 'again', false, true, undefined, factsOf('v'));
     next.arrive(IN_B);
     next.work.leave(MAIN, mount);
     expect(asks()).toBe(false);
+  });
+  it('hidden work whose view this window deleted keeps the leave warning and its value across a renewal, while untouched work does not (#4746)', () => {
+    const { work, asks, store } = held();
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
+    expect(asks()).toBe(true);
+    const renewed: TabGeneration = { ...NOW, renewal: 's1:1' };
+    const next = store.of(renewed);
+    // Even before enter commits, the renewed generation reads the lost-holder work and drops untouched SIDE.
+    expect(next.work.read(MAIN)).toBe('main work');
+    const sideBeforeCommit = next.work.read(SIDE);
+    store.enter(renewed);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    expect(sideBeforeCommit).toBeUndefined();
+    expect(next.work.read(MAIN)).toBe('main work');
+    expect(next.work.read(SIDE)).toBeUndefined();
+    expect(next.work.isDeleted('v')).toBe(false);
+    // Earlier generation messages cannot undo the warning.
+    work.viewRead(STORE, 'v', 4);
+    expect(asks()).toBe(true);
+    // Another renewal still keeps it. Another owner clears it.
+    const renewed2: TabGeneration = { ...NOW, renewal: 's1:2' };
+    store.enter(renewed2);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    expect(store.of(renewed2).work.read(MAIN)).toBe('main work');
+    const otherPerson: TabGeneration = { user: 'u2', session: 's2', renewal: 's2:0' };
+    store.enter(otherPerson);
+    store.reconcile();
+    expect(asks()).toBe(false);
+    expect(store.of(otherPerson).work.read(MAIN)).toBeUndefined();
+  });
+  it.each(['restore', 'store replacement'])('settled work stays Mine after: %s', end => {
+    const { work, asks, store } = held();
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    const next = store.of(renewed);
+    next.work.viewRead(STORE, 'v', 3);
+    expect(asks()).toBe(true);
+    if (end === 'restore') next.work.viewRead(STORE, 'v', 4);
+    else {
+      store.serve(NEXT);
+      store.reconcile();
+    }
+    expect(asks()).toBe(true);
+    expect(next.work.read(MAIN)).toBe('main work');
+    store.enter({ ...renewed, renewal: 's1:2' });
+    expect(store.of({ ...renewed, renewal: 's1:2' }).work.read(MAIN)).toBe('main work');
+  });
+
+  it('clears an unanswered delete only on a read started after the delete ended', () => {
+    const { work, asks, store } = held();
+    work.viewRead(STORE, 'v', 1);
+    const end = work.startDelete(STORE, 'v');
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    store.reconcile();
+    const next = store.of(renewed).work;
+    const early = next.readStarted(STORE);
+    expect(end({ ok: false, reason: 'unavailable' })).toBe(true);
+    next.viewRead(STORE, 'v', 1, early);
+    expect(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 1, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  function overlapping() {
+    const { work, store, asks } = held();
+    work.viewRead(STORE, 'v', 1);
+    const first = work.startDelete(STORE, 'v');
+    const generation = { ...NOW, renewal: 's1:1' };
+    store.enter(generation);
+    store.reconcile();
+    const next = store.of(generation).work;
+    const second = next.startDelete(STORE, 'v');
+    return { first, second, next, asks };
+  }
+  const refused = { ok: false, reason: 'forbidden' } as const;
+  const lost = { ok: false, reason: 'unavailable' } as const;
+  const succeeded = { ok: true, value: { version: 3 } } as const;
+
+  it.each(['success', 'refusal'] as const)('the second delete can answer %s before the first one', outcome => {
+    const { first, second, next, asks } = overlapping();
+    second(outcome === 'success' ? succeeded : refused);
+    expect(asks()).toBe(true);
+    expect(next.isDeleted('v')).toBe(outcome === 'success');
+    first(outcome === 'success' ? refused : succeeded);
+    expect(next.isDeleted('v')).toBe(true);
+    expect(asks()).toBe(true);
+  });
+
+  it('a read started between a lost first reply and a refused second reply cannot clear the warning', () => {
+    const { first, second, next, asks } = overlapping();
+    first(lost);
+    const early = next.readStarted(STORE);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    second(refused);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 2, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  it('a newer rename counts only if the readable list started after the unanswered delete ended', () => {
+    const { work, store, asks } = held();
+    work.viewRead(STORE, 'v', 1);
+    const end = work.startDelete(STORE, 'v');
+    const generation = { ...NOW, renewal: 's1:1' };
+    store.enter(generation);
+    store.reconcile();
+    const next = store.of(generation).work;
+    const early = next.readStarted(STORE);
+    next.viewRead(STORE, 'v', 2, early);
+    expect.soft(asks()).toBe(true);
+    end(lost);
+    next.viewRead(STORE, 'v', 3, early);
+    expect.soft(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 3, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  it.each([
+    ['older than the restored view', { ok: true, value: { version: 3 } }, false],
+    ['without a version', { ok: true, value: null }, false],
+    ['newer than the restored view', { ok: true, value: { version: 5 } }, true],
+  ] as const)('after the undo of one delete, the other request’s success %s', (_, answer, deleted) => {
+    const { first, second, next, asks } = overlapping();
+    first(succeeded);
+    expect.soft(next.isDeleted('v')).toBe(true);
+    next.viewRead(STORE, 'v', 4);
+    expect.soft(asks()).toBe(false);
+    const third = next.startDelete(STORE, 'v');
+    second(answer);
+    expect(next.isDeleted('v')).toBe(deleted);
+    third(refused);
+    expect(next.isDeleted('v')).toBe(deleted);
+    expect(asks()).toBe(deleted);
+  });
+
+  it('late deletes cannot affect another person’s or another store’s arrangements', () => {
+    const { work, asks, store } = held();
+    const end = work.startDelete(STORE, 'v');
+    store.serve(NEXT);
+    expect(end({ ok: true, value: { version: 2 } })).toBeNull();
+    const endNext = work.startDelete(NEXT, 'v');
+    const firstUserAgain = { ...NOW, session: 's3', renewal: 's3:0' };
+    store.enter({ user: 'u2', session: 's2', renewal: 's2:0' });
+    store.enter(firstUserAgain);
+    expect(endNext({ ok: true, value: { version: 2 } })).toBeNull();
+    const next = store.of(firstUserAgain).work;
+    expect(next.isDeleted('v')).toBe(false);
+    expect(next.read(MAIN)).toBeUndefined();
+    expect(asks()).toBe(false);
+  });
+
+  it('an undone delete before a renewal leaves the work held by the view', () => {
+    const { work, asks, store } = held();
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
+    work.viewRead(STORE, 'v', 4);
+    expect(asks()).toBe(false);
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    expect(store.of(renewed).work.read(MAIN)).toBeUndefined();
   });
 });
 
@@ -297,7 +499,7 @@ describe('whether the shown tab has unsaved work in a place', () => {
   it('is false for a generation that is over', () => {
     const one = left();
     one.memory.arrive(LEFT_WITH);
-    one.store.enter({ session: 's1', renewal: 's1:1' });
+    one.store.enter({ user: 'u1', session: 's1', renewal: 's1:1' });
     expect(both(one)).toEqual([false, false]);
   });
 });
@@ -501,13 +703,13 @@ describe('tab display state (#4754)', () => {
     memory.display.enter(MAIN, mount);
     memory.display.put(MAIN, mount, 'ws-1', 'kept');
 
-    const renewed: TabGeneration = { session: 's1', renewal: 's1:1' };
+    const renewed: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:1' };
     const renewedMem = store.of(renewed);
     expect(renewedMem.display.read(MAIN, 'ws-1')).toBe('kept');
     store.enter(renewed);
     expect(renewedMem.display.read(MAIN, 'ws-1')).toBe('kept');
 
-    const otherSession: TabGeneration = { session: 's2', renewal: 's2:0' };
+    const otherSession: TabGeneration = { user: 'u1', session: 's2', renewal: 's2:0' };
     const otherMem = store.of(otherSession);
     expect(otherMem.display.read(MAIN, 'ws-1')).toBeUndefined();
     store.enter(otherSession);
@@ -533,4 +735,222 @@ describe('tab display state (#4754)', () => {
     expect(asks()).toBe(false);
     expect(navGuard()).toBe(false);
   });
+});
+
+describe('records held through a pane home', () => {
+  it.each<[string, string, (caseOf: ReturnType<typeof besideCase>) => void]>([
+    ['S beside H, H beside J, S evicted, H reopened, back to J', 'chain', (caseOf: ReturnType<typeof besideCase>) => {
+      const { memory, source, host, next, at, put, hold, shows } = caseOf;
+      put();
+      memory.arrive(shows(host));
+      hold([host], [source], [host]);
+      const pane = { ...at, drawnAt: { tab: host, place: 'side:p' } } satisfies WorkPlace;
+      const mount = {};
+      memory.display.enter(pane, mount);
+      expect(memory.display.put(pane, mount, 'chart', 'front')).toBe(true);
+      const recent = memory.recents.of(at.place, at.tab);
+      recent.own(OWNER);
+      recent.leave(OWNER, { id: 'chart', step: '', conditions: '', global: emptyGlobal, page: [] });
+      const kept = () => [memory.work.read(at), memory.display.read(at, 'chart'), recent.read(OWNER).map(row => row.id)];
+
+      const inNext = { ...shows(next), sides: sideMap(['side:p2', shows(host).sides.get('side:p')!]) };
+      const hostPane = { tab: host, side: 'p', screen: shows(host).sides.get('side:p')! };
+      const nextPane = { ...hostPane, tab: next, side: 'p2' };
+      const sourceMain = { tab: source, side: null, screen: shows(source).main };
+      memory.arrive(inNext);
+      memory.hold({ open: new Set([next]), closed: new Set([host, source]), panes: [hostPane, nextPane, sourceMain] });
+      const p2 = { ...at, drawnAt: { tab: next, place: 'side:p2' } } satisfies WorkPlace;
+      const m2 = {};
+      expect(memory.work.read(p2)).toBe('panels');
+      expect(memory.work.put(p2, m2, 'panels', true, true)).toBe(true);
+      expect(memory.display.put(pane, mount, 'chart', 'late')).toBe(false);
+      const closeP2 = { ...inNext, sides: sideMap() };
+      expect(memory.loses(closeP2)).toBe(false);
+
+      memory.hold({ open: new Set([next]), closed: new Set([host]), panes: [hostPane, nextPane] });
+      expect(memory.unsaved.read('side:p2', 'made')).toBe(true);
+      expect(memory.loses(closeP2)).toBe(false);
+      expect(kept()).toEqual(['panels', 'front', ['chart']]);
+
+      memory.arrive(shows(host));
+      hold([host, next], [], [host]);
+      expect(memory.work.put(p2, m2, 'late', true, true)).toBe(false);
+      expect(memory.unsaved.read('side:p', 'made')).toBe(true);
+      expect(memory.loses({ ...shows(host), sides: sideMap() })).toBe(true);
+      expect(kept()).toEqual(['panels', 'front', ['chart']]);
+
+      memory.arrive(inNext);
+      memory.hold({ open: new Set([next, host]), closed: new Set(), panes: [nextPane] });
+      expect(memory.unsaved.read('side:p2', 'made')).toBe(true);
+      expect(memory.loses(closeP2)).toBe(true);
+      expect(kept()).toEqual(['panels', 'front', ['chart']]);
+    }],
+    ['a closed source without a holder ends', 'unheld', ({ memory, put, at, source, host, hold }) => {
+      put(false);
+      hold([host], [source], []);
+      expect(memory.work.read(at)).toBe('panels');
+      hold([host], [], []);
+      expect(memory.work.read(at)).toBe('panels');
+      memory.arrive({ kind: 'none', tab: host });
+      hold([host], [], []);
+      expect(memory.work.read(at)).toBeUndefined();
+    }],
+    ['an in-flight save reaches the receiver at the new drawing', 'save', ({ memory, at, put, host }) => {
+      put();
+      const pane = { ...at, drawnAt: { tab: host, place: 'side:p' } } satisfies WorkPlace;
+      const mount = {};
+      expect(memory.work.put(pane, mount, 'panels', true, true)).toBe(true);
+      memory.work.attach(pane, answer => memory.work.put(pane, mount, answer, false, true));
+      expect(memory.work.send(at, 'saved')).toBe(true);
+      expect(memory.work.read(pane)).toBe('saved');
+    }],
+    ['the drawing asks on reload even with a closed home tab', 'reload', ({ memory, at, put, host, source, hold, asks }) => {
+      put();
+      hold([host], [source], [host]);
+      expect(memory.work.put({ ...at, drawnAt: { tab: host, place: 'side:p' } }, {}, 'panels', true, true)).toBe(true);
+      expect(asks()).toBe(true);
+    }],
+    ['a renewal keeps work and changing people retires all records', 'renewal', ({ store, memory, at, put }) => {
+      put();
+      memory.display.enter(at, {});
+      const renewed = { ...NOW, renewal: 's1:2' };
+      store.enter(renewed);
+      expect(store.of(renewed).work.read(at)).toBe('panels');
+      const another: TabGeneration = { user: 'u2', session: 's2', renewal: 's2:1' };
+      store.enter(another);
+      expect(store.of(another).work.read(at)).toBeUndefined();
+      expect(store.of(another).drafts).not.toBe(memory.drafts);
+      expect(store.of(another).recents).not.toBe(memory.recents);
+    }],
+    ['work of a closed tab stays quiet at a reload after the session of the same person changes', 'closed-renewal', ({ store, memory, at, put, host, source, hold, asks, shows }) => {
+      put();
+      memory.arrive({ ...shows(host), sides: sideMap() });
+      hold([host], [source], []);
+      expect(asks()).toBe(false);
+      const renewed: TabGeneration = { ...NOW, session: 's2', renewal: 's2:0' };
+      store.enter(renewed);
+      store.reconcile();
+      expect(store.of(renewed).work.read(at)).toBe('panels');
+      expect(asks()).toBe(false);
+    }],
+    ['the shown entry takes priority over the list', 'entry', ({ memory, at, put, host, next, hold, shows }) => {
+      put();
+      hold([host, next], [], [next]);
+      expect(memory.unsaved.read('side:p', 'made')).toBe(true);
+      memory.arrive({ ...shows(host), sides: sideMap() });
+      hold([host], [], [host]);
+      expect(memory.unsaved.read('side:p', 'made')).toBe(false);
+    }],
+    ['a destination at a different Scope asks before ending hidden work', 'ends', ({ memory, at, put, host }) => {
+      put();
+      const destination = { kind: 'menu' as const, tab: host, main: entryPlace(OTHER), sides: sideMap(['side:p', { ...entryPlace(FIRST, 'MEM2'), home: { tab: at.tab, side: null } }]) };
+      expect(memory.loses(destination)).toBe(true);
+      expect(memory.work.read(at)).toBe('panels');
+      memory.giveUp(destination);
+      memory.arrive(destination);
+      expect(memory.work.read(at)).toBeUndefined();
+    }],
+    ['a destination whose conditions would lose hidden work asks before arrival', 'hurts', ({ memory, at, put, host, shows }) => {
+      put(true, losesOnCond);
+      const destination = { ...shows(host), sides: sideMap(['side:p', { ...entryPlace(FIRST, 'MEM', DEST_COND), home: { tab: at.tab, side: null } }]) };
+      expect(memory.loses(destination)).toBe(true);
+      expect(memory.work.read(at)).toBe('panels');
+    }],
+    ['a former drawing cannot publish over the drawing at its home', 'late', ({ memory, at, put, mount }) => {
+      put();
+      memory.display.enter(at, mount);
+      expect(memory.display.put(at, mount, 'chart', 'late')).toBe(false);
+      expect(memory.work.put(at, mount, 'late', true, true)).toBe(false);
+      expect(memory.work.read(at)).toBe('panels');
+    }],
+    ['taking down the drawing while its entry still shows it retires its work', 'leave', ({ memory, at, put, host }) => {
+      put();
+      const pane = { ...at, drawnAt: { tab: host, place: 'side:p' } } satisfies WorkPlace;
+      const mount = {};
+      expect(memory.work.put(pane, mount, 'panels', false, true)).toBe(true);
+      memory.work.leave(pane, mount);
+      expect(memory.work.read(at)).toBeUndefined();
+    }],
+    ['closing the tab with the drawing clears display and recent screens at its home', 'close', ({ memory, at, put, host, hold }) => {
+      put(false);
+      const pane = { ...at, drawnAt: { tab: host, place: 'side:p' } } satisfies WorkPlace;
+      const mount = {};
+      hold([host], [at.tab], [host]);
+      memory.display.enter(pane, mount);
+      expect(memory.display.put(pane, mount, 'chart', 'kept')).toBe(true);
+      const recent = memory.recents.of(at.place, at.tab);
+      recent.own(OWNER);
+      recent.leave(OWNER, { id: 'chart', step: '', conditions: '', global: emptyGlobal, page: [] });
+      memory.close(host);
+      expect(memory.display.read(pane, 'chart')).toBeUndefined();
+      expect(recent.read(OWNER)).toEqual([]);
+      expect(memory.work.read(at)).toBe('panels');
+    }],
+    ['a malformed pointer cannot claim another screen’s work', 'broken', ({ memory, at, put, host, shows }) => {
+      put();
+      const stored = { apTab: { v: 1, owner: 'owner', tab: host, side: [{ menuId: 'first', params: {}, query: '', id: 'p', home: { tab: at.tab, side: 0 } }] } };
+      const pane = readTabStamp(stored)?.side[0];
+      expect(pane?.id).toBe('p');
+      memory.arrive({ ...shows(host), sides: sideMap(['side:p', { ...entryPlace(FIRST), home: pane?.screen.home }]) });
+      expect(memory.unsaved.read('side:p', 'made')).toBe(false);
+    }],
+    ['closing a pane leaves its closed holder’s work and drops its recent screens', 'recents', ({ memory, at, put, host, hold, shows }) => {
+      put();
+      hold([host], [at.tab], [host]);
+      const recent = memory.recents.of(at.place, at.tab);
+      recent.own(OWNER);
+      recent.leave(OWNER, { id: 'chart', step: '', conditions: '', global: emptyGlobal, page: [] });
+      memory.arrive({ ...shows(host), sides: sideMap() });
+      expect(memory.work.read(at)).toBe('panels');
+      expect(recent.read(OWNER)).toEqual([]);
+    }],
+    ['the two-argument hold keeps closed work and does not ask at reload', 'legacy', ({ memory, put, host, source, at, asks, shows }) => {
+      put();
+      memory.arrive({ ...shows(host), sides: sideMap() });
+      memory.hold({ open: new Set([host]), closed: new Set([source]) });
+      expect(memory.work.read(at)).toBe('panels');
+      expect(asks()).toBe(false);
+    }],
+  ])('%s', (_name, id, exercise) => exercise(besideCase(id)));
+});
+
+function besideCase(id: string) {
+  const source = `${id}-s`, host = `${id}-h`, next = `${id}-j`;
+  const asked = new Set<Parameters<NavigationGuard['register']>[0]>();
+  const store = createTabMemory({ register: read => { asked.add(read); return () => { asked.delete(read); }; }, recheck: () => {} });
+  store.enter(NOW);
+  store.attach();
+  const memory = store.of(NOW);
+  const at: WorkPlace = { ...MAIN, tab: source };
+  const side = { ...entryPlace(FIRST), home: { tab: source, side: null } };
+  const shows = (tab: string): Extract<TabEntry, { kind: 'menu' }> => ({
+    kind: 'menu', tab, main: entryPlace(tab === source ? FIRST : OTHER),
+    sides: tab === source ? sideMap() : sideMap(['side:p', side]),
+  });
+  const mount = {};
+  const put = (unsaved = true, loses?: WorkLoses) => {
+    memory.arrive(shows(source));
+    memory.work.put(at, mount, 'panels', unsaved, true, loses);
+    memory.arrive(shows(host));
+    memory.work.leave(at, mount);
+  };
+  const hold = (open: string[], closed: string[], holders: string[]) =>
+    memory.hold({ open: new Set(open), closed: new Set(closed), panes: holders.map(tab => ({ tab, side: 'p', screen: side })) });
+  return { store, memory, source, host, next, at, mount, put, hold, shows, asks: () => [...asked].some(read => read().unload !== false) };
+}
+
+it.each(['another screen', 'another Scope', 'no side'] as const)('does not retain a hidden record listed with %s', kind => {
+  const { memory, source, host, shows } = besideCase(`inexact-${kind}`);
+  const at = { ...MAIN, tab: source, place: 'side:own' } satisfies WorkPlace;
+  const mount = {};
+  memory.arrive({ ...shows(source), sides: sideMap(['side:own', entryPlace(FIRST)]) });
+  expect(memory.work.put(at, mount, 'panels', true, true)).toBe(true);
+  memory.arrive({ ...shows(host), sides: sideMap() });
+  memory.work.leave(at, mount);
+  const screen = kind === 'another screen' ? entryPlace(SECOND) : entryPlace(FIRST, 'MEM2');
+  memory.hold({
+    open: new Set([host]), closed: new Set([source]),
+    panes: [{ tab: source, side: null, screen: entryPlace(FIRST) }, ...(kind === 'no side' ? [] : [{ tab: source, side: 'own', screen }])],
+  });
+  expect(memory.work.read(at)).toBeUndefined();
 });

@@ -21,11 +21,11 @@ const baseline = state({ mode: 'stack', rows: [
 ] }, { sharedRows: { s: { height: 555 } } });
 
 it.each([
-  ['only the tab departs', []],
-  ['an ordinary tab replaces the departure', ['y']],
-  ['a top-level ordinary row departs and an ordinary tab arrives', ['y']],
-] as const)('keeps the control rows when a split arrives and %s (#3546, R4-1, R5-1)', (_name, added) => {
-  const start = _name.startsWith('a top-level') && baseline.layout.mode === 'stack'
+  { name: 'only the tab departs', added: [], topLevel: false, controlPx: [480, 360], splitPx: [480, 555] },
+  { name: 'an ordinary tab replaces the departure', added: ['y'], topLevel: false, controlPx: [480, 360], splitPx: [480, 555] },
+  { name: 'a top-level ordinary row departs and an ordinary tab arrives', added: ['y'], topLevel: true, controlPx: [480, 555], splitPx: [480, 555] },
+])('preserves the other row height when a split arrives and $name (#3546, R4-1, R5-1)', ({ added, topLevel, controlPx, splitPx }) => {
+  const start = topLevel && baseline.layout.mode === 'stack'
     ? { ...baseline, layout: { mode: 'stack' as const, rows: [
       { node: group('trend'), px: 480 },
       { ...baseline.layout.rows[1]!, px: 555 },
@@ -35,8 +35,8 @@ it.each([
   const declarations = spec(['trend', 'a', 'b', ...added], { sharedRows: [{ id: 's', panels: ['a', 'b'] }] });
   const control = reconcileStage(start, ctx(declarations));
   const tested = reconcileStage(start, ctx({ ...declarations, panelIds: [...declarations.panelIds, 'x'], panelSplits: { x: { before: 'a', share: 300_000 } } }));
-  expect(heights(tested.layout)).toEqual(heights(control.layout));
-  expect(heights(control.layout)).toEqual([480, added.length && start === baseline ? 360 : 555]);
+  expect(heights(control.layout)).toEqual(controlPx);
+  expect(heights(tested.layout)).toEqual(splitPx);
 });
 
 it('fills an automatic pair after replacing a below panel without storing px (D1)', () => {

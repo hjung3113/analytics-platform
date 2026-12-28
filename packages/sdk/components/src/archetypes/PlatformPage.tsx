@@ -468,7 +468,13 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   }
   const extensionKey = useScreenIdentity();
   const renderExtension = headVisible && contextExtension != null && typeof contextExtension !== 'boolean';
-  const pageExtension = usePageExtension(extensionSurface, extensionKey, renderExtension, workspacePage);
+  const pageExtension = usePageExtension({
+    surface: extensionSurface, pageKey: extensionKey, enabled: renderExtension, workspacePage, menuId: menu.id,
+    issues: queryBarExtension?.issues?.map(({ key }) => key),
+    titleMenu: headerMenu,
+  });
+  const { controls: headControls, watch: headWatch, isMoving: headIsMoving } = pageExtension.focus;
+  const headFocus = useMemo(() => ({ controls: headControls, watch: headWatch, isMoving: headIsMoving }), [headControls, headWatch, headIsMoving]);
   const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
   const failedKey = queryResult?.failed && errorGuidance(queryResult.message).blocked ? 'sharedOutcomeBlocked' : 'stateError';
@@ -506,10 +512,11 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const legacyFolded = shownBarStatus?.folded === true;
   const queryRow = useMemo(() => ({
     status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded,
+    focus: headFocus,
     line: { active: workspaceActive, extension, notes,
       noticeStatus: completion ? <p className="mb-2 t-caption text-text-secondary">{completion}</p> : workspaceStatus,
       summary, pending: pendingText, issues, registerToolbar },
-  }), [workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
+  }), [headFocus, workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
     extension, notes, completion, summary, pendingText, issues, registerToolbar]);
   // Scope the live line bridge to the host slot. Workspace toolbars, declared triggers and KPI tiles still belong to the page.
   const liveRow = useMemo(() => ({
@@ -616,7 +623,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     </section>}
     {!gate && conditionTrigger && <PageConditionTriggerSlot>{conditionTrigger}</PageConditionTriggerSlot>}
     {!contextLineReady && headVisible && (layout === 'fill'
-      ? <PageContextHead key={menu.id} menuId={menu.id} notes={notes} extension={pageExtension}
+      ? <PageContextHead key={menu.id} notes={notes} extension={pageExtension}
           summary={headSummary}
           pendingChanges={pending} issueCount={issueCount} />
       : <div className={cn(pageInsetX(density === 'compact'), 'pt-3')}><PageHeadBody notes={notes} extension={renderExtension && <div ref={pageExtension.adopt} />} /></div>)}

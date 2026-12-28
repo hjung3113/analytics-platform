@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-configuration",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "ap": { "sdk": ">=0.69.0 <0.70.0" },
   "type": "module",
   "exports": {
@@ -20,7 +20,7 @@
     "@ap/kernel": "workspace:*",
     "@ap/mock-server": "workspace:*",
     "@ap/ui": "workspace:*",
-    "lucide-react": "^1.95.0"
+    "lucide-react": "^1.96.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",

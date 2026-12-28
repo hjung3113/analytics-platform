@@ -1,5 +1,5 @@
 import { isRecord } from '@ap/contracts';
-import { readPaneScreen } from '@ap/kernel/host';
+import { readLiveSideScreen, readPaneScreen } from '@ap/kernel/host';
 import { boardVersionFor, parseBoard, parseSheet, type Sheet } from '../board/boardModel';
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
 import type { KeyValueStore } from '../board/boardStore';
@@ -13,7 +13,7 @@ const VERSION = 1;
 /** A window's own storage: no other window writes it, and a duplicated one starts from a copy. Resolved on each call, because touching it can throw. */
 const windowStorage: KeyValueStore = { getItem: key => sessionStorage.getItem(key), setItem: (key, value) => { sessionStorage.setItem(key, value); } };
 
-const readPane = (value: unknown) => (value === null ? null : readPaneScreen(value));
+const readPane = (value: unknown, side = false) => (value === null ? null : (side ? readLiveSideScreen : readPaneScreen)(value));
 /** A tab shows its first screen. Its other panes may be empty, where a side screen that was closed keeps its place; two side by side keep none. */
 const isWhole = (sheet: Sheet) => sheet.panes.length === 1 || (sheet.panes[0].screen !== null && (sheet.panes[1].screen !== null || !isPlainPair(sheet)));
 

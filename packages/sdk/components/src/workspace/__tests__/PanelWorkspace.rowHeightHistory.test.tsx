@@ -130,7 +130,8 @@ describe.each([['without steps', false], ['with steps', true]] as const)('the ro
     expect(JSON.stringify(now)).not.toBe(stored);
     const saved = JSON.parse(now.find(([scope]) => scope === 'A')?.[1] ?? 'null') as WorkspaceState;
     expect(saved.panels).toBeUndefined();
-    expect(saved.layout.mode === 'stack' && saved.layout.rows.map(({ node, px }) => [node.type === 'group' && node.panels[0], px])).toEqual([['main', undefined], ['detail', undefined]]);
+    if (steps) expect(saved.layout).toEqual({ mode: 'stack' });
+    else expect(saved.layout.mode === 'stack' && saved.layout.rows.map(({ node, px }) => [node.type === 'group' && node.panels[0], px])).toEqual([['main', undefined], ['detail', undefined]]);
   });
 
   it('widening again takes a new measurement, also when the visible height is the one of before', async () => {
