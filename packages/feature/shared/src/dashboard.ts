@@ -10,13 +10,16 @@ import {
 
 export {
   COVERAGE_METRIC_IDS,
+  coverageThresholdPairPatchSchema,
   coverageThresholdPairSchema,
   coverageThresholdsPatchSchema,
   coverageThresholdsSchema,
   resolveCoverageThresholds,
   type CoverageMetricId,
   type CoverageThresholdPair,
+  type CoverageThresholdPairPatch,
   type CoverageThresholds,
+  type CoverageThresholdsPatch,
 } from './core/coverage-thresholds.js';
 export {
   RECOVERY_CATEGORIES,

@@ -13,7 +13,7 @@ Workspace Settings owns workspace-level policy storage and its admin-only API. C
 ## Close-out Coverage contract (FO ADR-0067)
 
 - Five-metric Coverage pairs, default 75/40, integer `0 <= warn < good <= 100`. Missing keys resolve defaults; unknown/reserved keys reject.
-- Partial maps merge complete pairs under the singleton lock; strict resolved/audit schemas retain all effective per-metric changes. No-op rolls back singleton insertion and stays mutation/audit-free; consumers own color behavior.
+- Partial maps merge complete pairs or single-cutoff updates with the stored pair under the singleton lock and reject an invalid merged pair with `validation.failed`; strict resolved/audit schemas retain all effective per-metric changes. No-op rolls back singleton insertion and stays mutation/audit-free; consumers own color behavior.
 
 ## Cluster suggestion policy (FO ADR-0068)
 
