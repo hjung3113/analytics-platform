@@ -60,18 +60,21 @@ afterEach(() => {
 
 describe('judgeSelfTargetedPermissionAction and useConfirmedQueryValue', () => {
   it('rejects hand-built policy states at compile time', () => {
-    const typecheckOnly = () => {
+    const typecheckOnly = (
+      knownPolicy: Extract<ConfirmedQueryValue<PermissionSelfApproval>, { state: 'known' }>,
+      unknownPolicy: Extract<ConfirmedQueryValue<PermissionSelfApproval>, { state: 'unknown' }>,
+    ) => {
       judgeSelfTargetedPermissionAction(
         { kind: 'known', isSelf: true },
         {
-          // @ts-expect-error -- hand-built known state lacks the unexported unique-symbol brand
+          // @ts-expect-error -- hand-built known state lacks the unexported class brand
           currentPolicy: { state: 'known', value: 'allowed' },
         },
       );
       judgeSelfTargetedPermissionAction(
         { kind: 'known', isSelf: true },
         {
-          // @ts-expect-error -- hand-built unknown state lacks the unexported unique-symbol brand
+          // @ts-expect-error -- hand-built unknown state lacks the unexported class brand
           currentPolicy: { state: 'unknown', pending: false },
         },
       );
@@ -80,6 +83,20 @@ describe('judgeSelfTargetedPermissionAction and useConfirmedQueryValue', () => {
         {
           // @ts-expect-error -- hand-built ReadSnapshot object is rejected at compile time
           currentPolicy: { status: 'success', fetchStatus: 'idle', isInvalidated: false, data: 'allowed' },
+        },
+      );
+      judgeSelfTargetedPermissionAction(
+        { kind: 'known', isSelf: true },
+        {
+          // @ts-expect-error -- spreading an unknown result drops the unexported class's protected brand
+          currentPolicy: { ...unknownPolicy, state: 'known', value: 'allowed' },
+        },
+      );
+      judgeSelfTargetedPermissionAction(
+        { kind: 'known', isSelf: true },
+        {
+          // @ts-expect-error -- spreading a known result with a new value drops the unexported class's protected brand
+          currentPolicy: { ...knownPolicy, value: 'allowed' },
         },
       );
     };

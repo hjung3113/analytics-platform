@@ -6,24 +6,33 @@ import {
 } from '@tanstack/react-query';
 import { useCallback, useContext, useSyncExternalStore } from 'react';
 
-const CONFIRMED_QUERY_VALUE_BRAND: unique symbol = Symbol('confirmed-query-value');
+class KnownValue<T> {
+  protected readonly confirmed = true;
+  readonly state = 'known';
+  readonly value: T;
+
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
+class UnknownValue {
+  protected readonly confirmed = true;
+  readonly state = 'unknown';
+  readonly pending: boolean;
+
+  constructor(pending: boolean) {
+    this.pending = pending;
+  }
+}
 
 /**
  * A query cache value confirmed by the real TanStack Query cache state.
  * Only {@link useConfirmedQueryValue} can construct this type because its
- * unique-symbol brand is not exported.
+ * backing classes are unexported and hold a protected brand that object
+ * spreads do not copy.
  */
-export type ConfirmedQueryValue<T> =
-  | {
-      readonly [CONFIRMED_QUERY_VALUE_BRAND]: true;
-      readonly state: 'known';
-      readonly value: T;
-    }
-  | {
-      readonly [CONFIRMED_QUERY_VALUE_BRAND]: true;
-      readonly state: 'unknown';
-      readonly pending: boolean;
-    };
+export type ConfirmedQueryValue<T> = KnownValue<T> | UnknownValue;
 
 /**
  * Subscribes directly to the real QueryCache entry for `queryKey` (including
@@ -35,6 +44,8 @@ export type ConfirmedQueryValue<T> =
  * (`fetchStatus === 'idle'`), nothing invalidated it (`!isInvalidated`),
  * `error === null`, and the selected value is defined. Every other cache state
  * is `state: 'unknown'`.
+ *
+ * The value is for controls that re-render, not for an effect that runs once.
  */
 export function useConfirmedQueryValue<TData, TValue = TData>(
   queryKey: QueryKey,
@@ -69,11 +80,7 @@ export function useConfirmedQueryValue<TData, TValue = TData>(
   ) {
     const value = select ? select(state.data) : (state.data as unknown as TValue);
     if (value !== undefined) {
-      return {
-        [CONFIRMED_QUERY_VALUE_BRAND]: true,
-        state: 'known',
-        value,
-      };
+      return new KnownValue(value);
     }
   }
 
@@ -82,9 +89,5 @@ export function useConfirmedQueryValue<TData, TValue = TData>(
     state.fetchStatus === 'fetching' ||
     state.status === 'pending';
 
-  return {
-    [CONFIRMED_QUERY_VALUE_BRAND]: true,
-    state: 'unknown',
-    pending,
-  };
+  return new UnknownValue(pending);
 }

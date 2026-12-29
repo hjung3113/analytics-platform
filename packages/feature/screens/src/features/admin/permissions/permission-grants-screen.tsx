@@ -1,5 +1,5 @@
 import { PermissionListNotice } from './permission-list-notice';
-import { type PermissionGrantAdminItem, type PermissionGrantOptions, isDeclaredCapabilityId } from '@ap/feature-shared';
+import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,9 +8,6 @@ import { createPortal } from 'react-dom';
 import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
 import { useMeBridge } from '../../../lib/api/me';
 import { grantTargetRefusal } from './permission-grant-target';
-import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
-import type { PermissionSelfApproval } from '../settings/use-workspace-settings.js';
-import { judgeSelfTargetedPermissionAction } from './self-targeted-permission-policy.js';
 import { canReadAdminLists } from '../../../lib/api/admin-read-denial';
 import { useBatchRevokePermission } from './useRevokePermission';
 
@@ -161,14 +158,6 @@ export function PermissionGrantsScreen({
     enabled: admin.allowed && prefillTarget !== null && meId !== null,
     retry: false,
   });
-  const confirmedPrefillPolicy = useConfirmedQueryValue<PermissionGrantOptions, PermissionSelfApproval>(
-    permissionGrantOptionsKey(meId ?? ''),
-    (data) => (data.recipient.id === meId ? data.self_policy : undefined),
-  );
-  const prefillSelfDecision = judgeSelfTargetedPermissionAction(
-    { kind: 'known', isSelf: true },
-    { currentPolicy: confirmedPrefillPolicy },
-  );
   const [grantNotice, setGrantNotice] = React.useState<keyof typeof ADMIN_PERMISSIONS_COPY.directGrant.prefill | null>(null);
   const grantTargetKey = JSON.stringify(grantTarget);
   React.useEffect(() => {
@@ -178,18 +167,8 @@ export function PermissionGrantsScreen({
       clearGrantTarget();
       return;
     }
-    if (
-      !admin.allowed ||
-      meId === null ||
-      prefillOptions.isPending ||
-      (prefillSelfDecision.verdict === 'unknown' && prefillSelfDecision.cause === 'policy_pending')
-    ) return;
-    const refusal =
-      prefillOptions.isError || prefillSelfDecision.verdict === 'unknown'
-        ? 'unavailable'
-        : prefillSelfDecision.verdict === 'blocked'
-          ? 'self_forbidden'
-          : grantTargetRefusal(grantTarget, prefillOptions.data);
+    if (!admin.allowed || meId === null || prefillOptions.isPending) return;
+    const refusal = prefillOptions.isError ? 'unavailable' : grantTargetRefusal(grantTarget, prefillOptions.data);
     clearGrantTarget();
     if (refusal !== null) {
       setGrantNotice(refusal);
@@ -203,7 +182,7 @@ export function PermissionGrantsScreen({
     setDirectGrantOpen(true);
     // grantTargetKey stands for grantTarget; clearGrantTarget is a fresh closure each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: the effect runs per target, not per render
-  }, [grantTargetKey, admin.allowed, meId, prefillOptions.isPending, prefillOptions.isError, prefillOptions.data, prefillSelfDecision.verdict]);
+  }, [grantTargetKey, admin.allowed, meId, prefillOptions.isPending, prefillOptions.isError, prefillOptions.data]);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
     if (!admin.allowed) setDirectGrantOpen(false);

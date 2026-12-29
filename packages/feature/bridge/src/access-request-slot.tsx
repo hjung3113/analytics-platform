@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'r
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, judgeSelfTargetedPermissionAction, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold, useConfirmedQueryValue } from '@ap/feature-screens/global-screens/core';
+import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
 import { permissionRequestsHistoryPage } from './feature/links';
 import { isReachable } from './feature/reachable';
@@ -55,22 +55,7 @@ function useDirectGrantHref(target: GrantTarget | null): string | undefined {
     enabled: meId !== undefined,
     retry: false,
   }, featureQueryClient);
-  const confirmedSelfPolicy = useConfirmedQueryValue(
-    permissionGrantOptionsKey(meId ?? ''),
-    (data: NonNullable<typeof options.data>) => (data.recipient.id === meId ? data.self_policy : undefined),
-    featureQueryClient,
-  );
-  const selfDecision = judgeSelfTargetedPermissionAction(
-    { kind: 'known', isSelf: true },
-    { currentPolicy: confirmedSelfPolicy },
-  );
-  if (
-    target === null ||
-    meId === undefined ||
-    !options.isSuccess ||
-    selfDecision.verdict !== 'allowed' ||
-    grantTargetRefusal(target, options.data) !== null
-  ) return undefined;
+  if (target === null || meId === undefined || !options.isSuccess || grantTargetRefusal(target, options.data) !== null) return undefined;
   const page: Record<string, string> = { grantCapability: target.capability };
   if (target.managedSystemId !== null) page.grantSystem = target.managedSystemId;
   if (target.scope !== null) {
