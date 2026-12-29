@@ -20,7 +20,7 @@
       "dependsOn": [
         "transit"
       ],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/vitest-projects.d.mts"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/vitest-projects.d.mts", "$TURBO_ROOT$/tooling/test-support/test-limits.d.mts"],
       "env": [
         "AP_TSC"
       ]
@@ -47,6 +47,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs",
@@ -134,6 +135,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/test-support/storedPercent.ts",
         "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/vm-project-setup.mjs",
@@ -144,16 +146,16 @@
     "@ap/components#typecheck": {
       "dependsOn": ["transit"],
       "env": ["AP_TSC"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts", "$TURBO_ROOT$/tooling/test-support/vitest-projects.d.mts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts", "$TURBO_ROOT$/tooling/test-support/vitest-projects.d.mts", "$TURBO_ROOT$/tooling/test-support/test-limits.d.mts"]
     },
     "@ap/menu-hw-time#test": {
       "dependsOn": ["transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs", "$TURBO_ROOT$/tooling/test-support/test-limits.mjs", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts"]
     },
     "@ap/menu-hw-time#typecheck": {
       "dependsOn": ["transit"],
       "env": ["AP_TSC"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tooling/test-support/storedPercent.ts", "$TURBO_ROOT$/tooling/test-support/test-limits.d.mts"]
     },
     "@ap/platform-e2e#typecheck": {
       "dependsOn": ["transit"],
@@ -166,6 +168,7 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/packages/eqv/assets/**",
         "$TURBO_ROOT$/packages/eqv/fixtures/**"
       ]
@@ -177,6 +180,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/packages/eqv/assets/**",
         "$TURBO_ROOT$/packages/eqv/fixtures/**"
       ]
@@ -188,6 +192,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/packages/eqv/fixtures/**"
       ]
     },
@@ -198,6 +203,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/packages/eqv/fixtures/**"
       ]
     },
@@ -207,6 +213,7 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.d.mts",
         "$TURBO_ROOT$/packages/eqv/assets/templates/**"
       ]
     },
@@ -217,6 +224,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/packages/eqv/assets/**",
         "$TURBO_ROOT$/packages/eqv/fixtures/**"
       ]
@@ -228,6 +236,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/packages/eqv/assets/**"
       ]
     },
@@ -241,6 +250,7 @@
         "$TURBO_ROOT$/menus/log-dev/log-knowledge/src/mock/**",
         "$TURBO_ROOT$/menus/tools/topview-studio/src/mock/**",
         "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs"

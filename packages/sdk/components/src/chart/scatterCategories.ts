@@ -206,6 +206,7 @@ export function scatterExtras(spec: ScatterSpec | TimeScatterSpec, lang: Lang, u
     // Per-point detail lives in rows (keyboard table, point selector, selection summary); the visible summary stays an aggregate.
     summary: [summary, ...statuses.map(status => `${statusGlyph(status)} ${status.label}: ${points.filter(point => point.status && statusKey(point.status) === statusKey(status)).length}`)].join(' · '),
     seriesKeys: [...base.seriesKeys, ...statusOutlines.map(() => []), ...(groups ? [[]] : []), ...(separateBoundLines ? [[]] : [])],
+    timeScatter: base.timeScatter,
     // Categories on the x axis have no unit.
     unitAxes: () => (base.unitAxes?.() ?? []).slice(0, cells ? 1 : undefined),
     option: (active, fittedSplit, axisNames, plotWidth) => {

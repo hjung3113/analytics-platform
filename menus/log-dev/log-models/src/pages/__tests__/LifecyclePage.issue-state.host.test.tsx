@@ -17,7 +17,7 @@ import { endpointNamed, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE,
 import LifecyclePage from '../LifecyclePage';
 import { loadCommentEditor } from './comment-editor-support';
 
-// The real Kernel host renders the Round workbench per test; its first lazy reads can outlast the 5 s default under CI load.
+// The real Kernel host renders the Round workbench per test; its first lazy reads outlasted the 5 s default of that time under CI load.
 vi.setConfig({ testTimeout: 30_000 });
 
 const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';

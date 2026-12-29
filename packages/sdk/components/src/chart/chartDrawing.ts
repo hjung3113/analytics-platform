@@ -42,12 +42,12 @@ export function useSameValue<T>(value: T): T {
 
 /**
  * Inside a declared panel, keep the last equal option so ECharts is not handed a new object.
- * `key` holds what only lives inside formatter closures (the language): a new key drops the held option.
+ * `key` holds what only lives inside formatter closures (the language); `owner` holds a referenced owner (such as a followed view) whose change drops the held option.
  */
-export function useHeldDrawing(next: EChartsCoreOption, hold: boolean, key: string): EChartsCoreOption {
-  const [held, setHeld] = useState({ option: next, key });
+export function useHeldDrawing(next: EChartsCoreOption, hold: boolean, key: string, owner?: unknown): EChartsCoreOption {
+  const [held, setHeld] = useState({ option: next, key, owner });
   if (!hold) return next;
-  if (held.key === key && sameDrawing(held.option, next)) return held.option;
-  setHeld({ option: next, key });
+  if (held.key === key && Object.is(held.owner, owner) && sameDrawing(held.option, next)) return held.option;
+  setHeld({ option: next, key, owner });
   return next;
 }

@@ -290,7 +290,7 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
       await otherOidc?.close();
       await otherIdp.close();
     }
-  }, 15_000);
+  });
 
   it('skips a row the recipient’s Role Level cannot hold and grants the remaining row', async () => {
     const department = 'Role Test Department';
@@ -425,7 +425,7 @@ describe.skipIf(!enabled)('Department rules (#2409)', () => {
         }
       }
     }
-  }, 15_000);
+  });
 
   it('commits the profile and session after a second rule deadlock and rolls back the rule batch', async () => {
     const department = randomUUID();

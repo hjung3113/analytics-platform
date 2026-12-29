@@ -43,5 +43,5 @@ export function usePreferenceState(controller: PreferenceController | null, keys
       return state;
     };
   }, [controller, signature]);
-  return useSyncExternalStore(controller?.subscribe ?? noop, get);
+  return useSyncExternalStore(controller?.subscribe ?? noop, get, get);
 }

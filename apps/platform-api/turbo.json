@@ -9,6 +9,7 @@
         "^build"
       ],
       "inputs": [
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/platform/improvement-items/src/endpoints.ts",
         "$TURBO_ROOT$/platform/home/src/endpoints.ts",

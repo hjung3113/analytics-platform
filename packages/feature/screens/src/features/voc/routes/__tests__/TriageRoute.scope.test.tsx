@@ -241,6 +241,5 @@ describe('TriageRoute effective scoped eligibility (#1170a)', () => {
       expect(screen.queryByText('불러오기 실패')).toBeNull();
       expect(screen.queryByRole('tabpanel')).toBeNull();
     },
-    10_000,
   );
 });

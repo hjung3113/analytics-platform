@@ -1240,7 +1240,7 @@ describe('dock renderer: focus requests are answered once (FIX1 C2, C3)', () => 
     expect(document.activeElement).not.toBe(tabOf('칸 3 · 빈 칸'));
   });
 
-  // One case per restore route: a fresh setup each with its own default 5 s budget (#1129), every state change waited on what it changed instead of a fixed timer.
+  // One case per restore route: a fresh setup each with its own default budget (#1129), every state change waited on what it changed instead of a fixed timer.
   it.each(['toggle', 'escape'] as const)('C3: restoring after another tab of the group became active puts focus on that pane\'s toggle, by %s', async restore => {
     seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
     mount('/board?sheet=a');
