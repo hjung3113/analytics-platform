@@ -16,6 +16,8 @@ const ignoreRepeats = (event: KeyboardEvent) => {
 };
 const ignoreHeldPress = () => { window.addEventListener('keydown', ignoreRepeats, true); };
 
+const inOrder = (controls: ReadonlySet<HTMLElement>) => [...controls].sort((a, b) => ((a.compareDocumentPosition(b) & FOLLOWING) ? -1 : 1));
+
 /** What the control has open, such as the dialog that asks before it removes the row. */
 const openedBy = (control: HTMLElement) => document.getElementById(control.getAttribute('aria-controls') ?? '');
 
@@ -33,8 +35,7 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
   const controls = useRef(new Set<HTMLElement>());
   /** The controls in the order of the rows, while they all stand: as one gets the focus, and after each commit. */
   const drawn = useRef<HTMLElement[]>([]);
-  const inOrder = () => [...controls.current].sort((a, b) => ((a.compareDocumentPosition(b) & FOLLOWING) ? -1 : 1));
-  const record = () => { drawn.current = inOrder(); };
+  const record = () => { drawn.current = inOrder(controls.current); };
   const last = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const note = (target: EventTarget | null) => {
@@ -60,8 +61,9 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
       last.current = null;
       // The place the row left is right after the nearest row above it that still stands, so a row that moves up into a folded list
       // is the next one too.
-      const now = inOrder();
-      const at = now.indexOf(drawn.current.slice(0, drawn.current.indexOf(left)).findLast(control => now.includes(control))!) + 1;
+      const now = inOrder(controls.current);
+      const above = drawn.current.slice(0, drawn.current.indexOf(left)).filter(control => now.includes(control)).at(-1);
+      const at = above ? now.indexOf(above) + 1 : 0;
       const near = [...now.slice(at), ...now.slice(0, at).reverse(), fallback?.current];
       if (isFocusUnclaimed()) near.find(canTakeFocus)?.focus();
     }
