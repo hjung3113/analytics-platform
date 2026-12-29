@@ -104,9 +104,9 @@ export type TimelineView = {
 };
 /** The view and what its timeline alone uses. */
 export class TimelineViewStore implements TimelineView {
-  #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
-  /** The drawn view whose rest will settle the scatter's channel. A settlement of any kind ends it. */
-  #resting: TimelineViewState | null = null;
+  #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: { handle: ReturnType<typeof setTimeout>; rest: object } | null = null;
+  /** The identity of the rest that will settle the scatter's channel. Any settlement or a newer rest replaces or clears it. */
+  #resting: object | null = null;
   get #target(): ViewTarget | null { return this.#attachment?.target ?? null; }
   readonly #listeners = { frame: new ViewNotice<TimelineViewState>(), settled: new ViewNotice<TimelineViewState>() };
   readonly #settledListeners = new ViewNotice<TimelineViewState>();
@@ -152,7 +152,7 @@ export class TimelineViewStore implements TimelineView {
       this.#place = { part: 0, wanted: null };
       this.#resting = null;
       if (this.#timer !== null || cut.includes(true)) this.#reported = null;
-      if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
+      if (this.#timer !== null) { clearTimeout(this.#timer.handle); this.#timer = null; }
     });
   }
   get(): TimelineViewState { return this.#state; }
@@ -346,20 +346,28 @@ export class TimelineViewStore implements TimelineView {
     const told = sameView(this.#reported, state);
     this.keep(state);
     if (told && sameView(this.#settled, state)) return;
-    this.#resting = state;
     this.#settledListeners.stop();
     if (!told) {
       this.#reported = state;
       this.#listeners.settled.stop();
-      if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
+      if (this.#timer !== null) { clearTimeout(this.#timer.handle); this.#timer = null; }
     }
-    // An unchanged view takes the rest that is under way.
-    // Set before anyone hears of it: a listener that moves the view again starts its own wait, and this older one must not take its place.
-    this.#timer ??= setTimeout(() => {
-      this.#timer = null;
-      if (!told) this.#listeners.settled.send(state);
-      if (sameView(this.#resting, state)) this.#commitSettled(state);
-    }, SETTLED_MS);
+    // An unchanged view joins the rest that is under way; any other starts a new one.
+    // Set before anyone hears of it: a listener that moves the view again starts its own rest, and this older one must not settle it.
+    if (this.#timer) {
+      this.#resting = this.#timer.rest;
+    } else {
+      const rest = {};
+      this.#resting = rest;
+      this.#timer = {
+        rest,
+        handle: setTimeout(() => {
+          this.#timer = null;
+          if (!told) this.#listeners.settled.send(state);
+          if (this.#resting === rest) this.#commitSettled(state);
+        }, SETTLED_MS),
+      };
+    }
     if (!told) this.#listeners.frame.send(state);
   }
 }

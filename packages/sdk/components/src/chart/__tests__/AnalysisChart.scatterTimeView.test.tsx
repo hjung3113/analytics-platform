@@ -8,7 +8,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { commitDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
-import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
+import { DeclaredQueryPanelContext, WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type TimeScatterSpec } from '../AnalysisChart';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { scatterTimeAxis } from '../scatterTimeAxis';
@@ -820,4 +820,36 @@ it('keeps an active Brush drag alive through a period settlement (B7)', async ()
   dispatchPointer('mousemove', 400, 150);
   dispatchPointer('mouseup', 400, 150);
   expect(ended).toHaveBeenCalledTimes(1);
+});
+
+it('switches the followed axis when a declared panel changes timeView with equal points (C1)', async () => {
+  const periodA: readonly [number, number] = [T0, T0 + 2 * HOUR];
+  const periodB: readonly [number, number] = [T0 + HOUR, T0 + 4 * HOUR];
+  const nextB: readonly [number, number] = [T0 + 2 * HOUR, T0 + 4 * HOUR];
+  const laterA: readonly [number, number] = [T0, T0 + HOUR];
+  const viewA = new TimelineViewStore({ time: periodA });
+  const viewB = new TimelineViewStore({ time: periodB });
+  const renderDeclared = (view: TimelineView) => (
+    <I18nProvider>
+      <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+        <AnalysisChart chartId="tv-c1" title="Runs" unit="ms" spec={makeSpec(view)} />
+      </DeclaredQueryPanelContext.Provider>
+    </I18nProvider>
+  );
+  const app = render(renderDeclared(viewA));
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => { expect(state.instances).toHaveLength(1); });
+  const { instance } = state.instances[0]!;
+  expect(liveAxis(instance, 'xAxis')).toEqual(periodA);
+
+  app.rerender(renderDeclared(viewB));
+  expect(liveAxis(instance, 'xAxis')).toEqual(periodB);
+
+  act(() => { viewB.set({ time: nextB }); });
+  await waitSettle();
+  expect(liveAxis(instance, 'xAxis')).toEqual(nextB);
+
+  act(() => { viewA.set({ time: laterA }); });
+  await waitSettle();
+  expect(liveAxis(instance, 'xAxis')).toEqual(nextB);
 });

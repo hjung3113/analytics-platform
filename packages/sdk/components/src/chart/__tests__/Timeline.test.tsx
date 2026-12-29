@@ -1567,6 +1567,26 @@ describe('timeline replacement place handover', () => {
     }
   });
 
+  it('keeps the 79 px row offset when hidden and replaced in one commit without observer or frame (C3)', () => {
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', true));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(79);
+    } finally {
+      box.restore();
+    }
+  });
+
   it('does not revive an earlier hidden place on a later visible replacement (A5)', () => {
     const fireResize = installResizeTrigger();
     const box = installTimelineScrollBox();

@@ -194,3 +194,29 @@ it('does not settle a period left behind by a detach while still notifying publi
     vi.useRealTimers();
   }
 });
+
+it('waits a full rest when a public settled listener writes B then A (C2)', () => {
+  vi.useFakeTimers();
+  try {
+    const a = [20, 200] as const, b = [50, 150] as const;
+    const view = new TimelineViewStore(), inner = vi.fn();
+    let rewritten = false;
+    view.subscribe(() => {
+      if (rewritten) return;
+      rewritten = true;
+      view.set({ time: b });
+      view.set({ time: a });
+    }, { when: 'settled' });
+    view.subscribeSettled(inner);
+    view.set({ time: a });
+    vi.advanceTimersByTime(SETTLED_MS);
+    expect(inner).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(SETTLED_MS);
+    expect(inner).toHaveBeenCalledTimes(1);
+    expect(inner.mock.calls[0]?.[0].time).toEqual(a);
+    vi.advanceTimersByTime(SETTLED_MS * 2);
+    expect(inner).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

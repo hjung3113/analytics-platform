@@ -247,36 +247,68 @@ function fitFollowedTimeAxis(axisModel: AxisModel, ecModel: GlobalModel, api: Ap
   const aligned = dom ? alignedGrid(dom, fit.place()) : null;
   if (dom) drawnTimes.set(dom, { time, aligned });
   Object.assign(grid.option, aligned ? { ...aligned, containLabel: false, outerBoundsMode: 'none' } : { ...fit.grid, outerBoundsMode: 'auto' });
-  memoOf(api.getZr());
   const font = aligned?.right === 0 ? fontOf(axisModel.getModel('axisLabel'), ecModel) : undefined;
+  const tried = new Set<string>();
   let key = '';
-  /** Whether a plot of this width takes other ticks. */
-  const place = (width: number) => {
+  let placed = 0;
+  /** Places the ticks for `width`: `fewer` accepts only strictly fewer ticks; `untried` also accepts a count not tried yet. */
+  const place = (width: number, mode: 'any' | 'fewer' | 'untried' = 'any') => {
     const { min, max } = axisModel.option as { min?: () => number | undefined; max?: () => number | undefined };
     const range = [min?.(), max?.()];
     if (range[0] === undefined || range[1] === undefined) return false;
     const axis = scatterTimeAxis([], width, [range[0], range[1]], font);
+    const count = axis.axisLabel?.customValues?.length ?? 0;
     const next = JSON.stringify(axis);
     if (next === key) return false;
+    if (mode === 'fewer' && count >= placed) return false;
+    if (mode === 'untried' && count >= placed && tried.has(next)) return false;
     key = next;
+    placed = count;
+    tried.add(next);
     Object.assign(label, axis.axisLabel);
     axisModel.option.axisTick = { ...axisModel.option.axisTick, ...axis.axisTick };
     return true;
   };
   if (Object.hasOwn(system, 'resize')) Reflect.deleteProperty(system, 'resize');
   const { resize } = system;
-  // The plot is as wide as the texts beside it leave: laid out once, and once more when that width takes other ticks.
+  // Two tick counts can each yield the width that asks for the other, so never iterate to a fixed point: lay out once, again if that width takes other ticks, then once more if the second width takes fewer ticks or an untried count (falling back to fewer once if that untried count does not fit).
   system.resize = (...args) => {
     Reflect.deleteProperty(system, 'resize');
     const { left, right } = grid.option as { left: number; right: number };
     place(api.getWidth() - left - right);
     resize.apply(system, args);
-    if (place(system.getRect().width)) resize.apply(system, args);
+    if (place(system.getRect().width)) {
+      resize.apply(system, args);
+      if (place(system.getRect().width, 'untried')) {
+        resize.apply(system, args);
+        if (place(system.getRect().width, 'fewer')) resize.apply(system, args);
+      }
+    }
   };
 }
 
-/** Whether the chart has names or values that were fitted to a font here. */
-export const hasFittedText = (chart: ECharts) => memos.has(chart.getZr?.());
+/** Whether the option applied now declares text that is fitted to a font here. */
+export function hasFittedText(chart: ECharts): boolean {
+  const ecModel = (chart as unknown as { getModel?: () => GlobalModel | null }).getModel?.();
+  if (!ecModel || typeof ecModel.eachComponent !== 'function') return memos.has(chart.getZr?.());
+  let found = false;
+  for (const type of ['xAxis', 'yAxis']) {
+    ecModel.eachComponent(type, axis => {
+      const label = axis.option.axisLabel;
+      const names = label?.fitNames as FitNames | undefined;
+      found ||= (!!names && !names.texts) || !!label?.fitTime || !!axis.option.fitTitle;
+    });
+  }
+  if (found) return true;
+  ecModel.eachSeries?.(series => {
+    if (found || series.subType !== 'bar') return;
+    const data = series.getData?.();
+    data?.each(index => {
+      if (!found && (data.getRawDataItem(index) as BarItem | null)?.label?.fitValue) found = true;
+    });
+  });
+  return found;
+}
 
 /** The names the chart drew last on its only column axis, one for each place. */
 export function drawnColumnNames(chart: ECharts): readonly string[] | undefined {
