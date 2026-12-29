@@ -125,6 +125,10 @@ describe('refusal', () => {
     expect(reason?.ko).toContain('스크롤');
   });
 
+  it.each<[string, ChartActionTakes]>([['Mod+KeyB+Wheel', 'wheel'], ['Mod+Shift+KeyB+Drag', 'drag']])('refuses %s, as no letter is held with Mod', (binding, takes) => {
+    expect(refusal(binding, takes)?.en).toContain('held letter');
+  });
+
   it.each<[string, ChartActionTakes]>([
     ['Mod+Wheel', 'drag'],
     ['Mod+Wheel', 'key'],
