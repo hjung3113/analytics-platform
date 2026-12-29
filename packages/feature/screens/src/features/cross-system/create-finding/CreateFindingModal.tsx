@@ -34,7 +34,7 @@ import {
   useFormSurface,
 } from '@ap/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useCreateFindingFromVocMutation } from './useCreateFindingFromVocMutation';
@@ -152,7 +152,7 @@ export function CreateFindingModal({
       ? '올바른 분석 영역을 선택해 주세요.'
       : undefined;
 
-  const analyticsAreasQuery = useQuery({
+  const analyticsAreasQuery = useContentQuery({
     ...analyticsAreasCatalogQuery(managedSystemId),
     enabled: open,
   });

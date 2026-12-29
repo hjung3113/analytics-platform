@@ -367,7 +367,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
       const control = this.renderControl(hasHidden);
       body = (
         <>
-          {query?.isError && !query.isFetchNextPageError && (
+          {((query?.isError || query?.reread != null) && !query.isFetchNextPageError) && (
             <LoadFailure>
               <Button type="button" variant="ghost" size="sm" onClick={() => void query.refetch()}>
                 다시 시도
@@ -398,7 +398,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
           </div>
         </>
       );
-    } else if (query?.isError) {
+    } else if (query?.isError || query?.isFetchNextPageError || query?.nextPageError != null) {
       // D5: failure line only — retry is fetchNextPage for a next-page error, else refetch
       body = query.isFetchNextPageError ? (
         <LoadFailure>

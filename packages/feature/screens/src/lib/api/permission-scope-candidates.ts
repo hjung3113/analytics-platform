@@ -6,7 +6,7 @@ import {
   type PermissionScopeCatalogCandidate,
   permissionScopeCandidatesResponseSchema,
 } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 
 import { apiRequest } from './client';
 
@@ -27,7 +27,7 @@ export async function fetchPermissionScopeCandidates(
 }
 
 export function usePermissionScopeCandidates(enabled: boolean) {
-  return useQuery({
+  return useContentQuery({
     queryKey: permissionScopeCandidatesKey,
     queryFn: ({ signal }) => fetchPermissionScopeCandidates(signal),
     enabled,

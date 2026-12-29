@@ -1,8 +1,8 @@
 import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'react';
-import { useQuery, type QueryKey } from '@tanstack/react-query';
+import { type QueryKey } from '@tanstack/react-query';
 import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
+import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold, useCheckQuery } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
 import { permissionRequestsHistoryPage } from './feature/links';
 import { isReachable } from './feature/reachable';
@@ -46,11 +46,11 @@ function useDirectGrantHref(target: GrantTarget | null): string | undefined {
   const session = useFeatureSession();
   const { registry, resolveLink } = usePlatform();
   const ready = session.status === 'ready' && target !== null && isReachable(registry, { menuId: GRANTS_MENU_ID });
-  const admin = useQuery({ ...permissionCheckQueryOptions({ capability: 'workspace.admin' }), enabled: ready, retry: false }, featureQueryClient);
+  const admin = useCheckQuery({ ...permissionCheckQueryOptions({ capability: 'workspace.admin' }), enabled: ready, retry: false }, featureQueryClient);
   const isAdmin = ready && admin.isSuccess && workspaceAdminApproved(admin.data);
-  const me = useQuery({ ...meBridgeQueryOptions(), enabled: isAdmin, retry: false }, featureQueryClient);
+  const me = useCheckQuery({ ...meBridgeQueryOptions(), enabled: isAdmin, retry: false }, featureQueryClient);
   const meId = isAdmin ? me.data?.actor.id : undefined;
-  const options = useQuery({
+  const options = useCheckQuery({
     queryKey: permissionGrantOptionsKey(meId ?? ''),
     queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
     enabled: meId !== undefined,
@@ -89,7 +89,7 @@ function ScopePending({ target, children }: { target: Exclude<PermissionRequestT
   const session = useFeatureSession();
   const { registry, resolveLink } = usePlatform();
   const enabled = session.status === 'ready';
-  const { data, isError, fetchStatus, refetch } = useQuery({
+  const { data, isError, fetchStatus, refetch } = useCheckQuery({
     queryKey: permissionRequestsMineKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ signal }),
     enabled,
@@ -151,7 +151,7 @@ function CapabilityPending({ capability, copy, children }: {
   const { registry, resolveLink, pageParam, route } = usePlatform();
   const ready = session.status === 'ready';
   const meOptions = meBridgeQueryOptions();
-  const me = useQuery({ ...meOptions, enabled: ready, retry: false }, featureQueryClient);
+  const me = useCheckQuery({ ...meOptions, enabled: ready, retry: false }, featureQueryClient);
   const platformCapability = isCapability(capability) ? capability : null;
   const systemScope = platformCapability === null ? 'none' : managedSystemScopeOf(platformCapability) ?? 'none';
   const takesSystem = systemScope !== 'none';
@@ -161,20 +161,20 @@ function CapabilityPending({ capability, copy, children }: {
   const managedSystem = takesSystem ? pageParam('managedSystem') : null;
   const systemsEnabled = enabled && takesSystem;
   const systemsOptions = managedSystemsCatalogQuery();
-  const systems = useQuery({ ...systemsOptions, enabled: systemsEnabled, retry: false }, featureQueryClient);
+  const systems = useCheckQuery({ ...systemsOptions, enabled: systemsEnabled, retry: false }, featureQueryClient);
   const activeSystems = systemsEnabled ? systems.data?.items.filter(item => item.archived_at === null) ?? [] : [];
   const platformSystem = activeSystems.find(item => item.external_key === 'platform');
   const selected = activeSystems.find(item => item.id === managedSystem)
     ?? (managedSystem === null || managedSystem === 'all' ? platformSystem : undefined);
   const checkOptions = permissionCheckQueryOptions({ capability, ...(selected ? { managedSystemId: selected.id } : {}) });
   const checkEnabled = enabled && (!takesSystem || selected !== undefined);
-  const check = useQuery({ ...checkOptions, enabled: checkEnabled }, featureQueryClient);
+  const check = useCheckQuery({ ...checkOptions, enabled: checkEnabled }, featureQueryClient);
   const current = checkEnabled && check.isSuccess && !check.isFetching && !check.data.decision.allow
     ? check.data.state
     : null;
   const pending = current === null ? null : current === 'pending_request';
   const requestable = isRequestablePermissionState(current);
-  const mine = useQuery({
+  const mine = useCheckQuery({
     queryKey: permissionRequestsMineAllKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     enabled: requestable,

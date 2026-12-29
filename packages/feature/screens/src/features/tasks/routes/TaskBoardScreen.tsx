@@ -48,7 +48,8 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -324,7 +325,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       onSelectionChange,
     },
   );
-  const detailQuery = useQuery({
+  const detailQuery = useContentQuery({
     queryKey: ['task', selectedId],
     queryFn: ({ signal }) => getTask(selectedId as string, signal),
     enabled: selectedId !== null,
@@ -410,7 +411,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       .concat({ key: '__unassigned', label: '미배정' });
   }, [actorNames, unknownActorLabel, teamNames, items, groupBy, systemNames, data.columns]);
 
-  const milestoneChoices = useQuery({
+  const milestoneChoices = useContentQuery({
     queryKey: ['milestones', 'board-options', managedSystem ?? null] as const,
     queryFn: ({ signal }) =>
       listMilestones({
@@ -597,8 +598,12 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   const firstError = states.find(({ errored }) => errored)?.query.error;
   const settled = queryStates.every(
     (query) =>
-      query.isSuccess &&
-      (!query.isFetching || ('isFetchingNextPage' in query && query.isFetchingNextPage)),
+      query.confirmed ||
+      (query.isSuccess &&
+        query.reread == null &&
+        !query.isPlaceholderData &&
+        'isFetchingNextPage' in query &&
+        query.isFetchingNextPage),
   );
   const totalCount = statusGrouping
     ? data.columns.every((column) => column.total !== undefined)

@@ -3,7 +3,7 @@ import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy
 import { SURVEY_STATUS_LABELS, SURVEY_TYPE_LABELS } from '../../../lib/copy/enum-labels';
 import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
 import { searchHref } from '../../../lib/host/search';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 
 export function TaskOutcomeSurveysSection({
   taskId,
@@ -13,7 +13,7 @@ export function TaskOutcomeSurveysSection({
   managedSystemId: string;
 }) {
   const { canLink } = useHostSeam();
-  const links = useQuery({
+  const links = useContentQuery({
     queryKey: ['entity-links', 'target', 'task', managedSystemId, taskId],
     queryFn: ({ signal }) => fetchEntityLinksByTarget('task', taskId, { signal }),
     retry: false,

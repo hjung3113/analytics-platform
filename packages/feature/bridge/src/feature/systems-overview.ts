@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '@ap/feature-screens/global-screens/core';
 import { featureApi } from '../feature-api';
 import { FeatureReadError, fetchAllManagedSystems, fetchSpaceLinks, type ManagedSystemRow, type SpaceLinks } from './space-links';
 
@@ -9,7 +9,7 @@ export type SystemsOverviewData = SpaceLinks & { systems: readonly ManagedSystem
  * Runs only inside `FeatureBridge` (its query client, cleared per session generation).
  */
 export function useSystemsOverview() {
-  const query = useQuery({
+  const query = useContentQuery({
     // A 4xx answer (a lost session, a denial) will not change on a retry; anything else gets one more try.
     retry: (failureCount, error) => !(error instanceof FeatureReadError && error.status >= 400 && error.status < 500) && failureCount < 1,
     retryDelay: 500,

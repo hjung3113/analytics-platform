@@ -1,5 +1,5 @@
 import { fetchManagedSystems } from '../api/registry-reads';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 import { useMemo } from 'react';
 
 export const managedSystemNamesQueryKey = ['managed-systems', 'all'] as const;
@@ -19,7 +19,7 @@ export function useManagedSystemNamesResult(
     enabled?: boolean | undefined;
   } = {},
 ): { namesById: Map<string, string>; isSuccess: boolean } {
-  const query = useQuery({
+  const query = useContentQuery({
     ...managedSystemsCatalogQuery(),
     enabled: options.enabled ?? true,
   });

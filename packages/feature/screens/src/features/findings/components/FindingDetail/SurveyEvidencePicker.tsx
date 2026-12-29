@@ -32,8 +32,8 @@ export function SurveyEvidencePicker({
   const unavailable =
     candidates.isError &&
     (!candidates.isFetchNextPageError ||
-      (candidates.error instanceof ApiError &&
-        [403, 404, 409, 422].includes(candidates.error.status)));
+      (candidates.nextPageError instanceof ApiError &&
+        [403, 404, 409, 422].includes(candidates.nextPageError.status)));
   const pages = unavailable ? [] : (candidates.data?.pages ?? []);
   const items = pages.some((page) => page.response_state !== 'visible')
     ? []
@@ -42,8 +42,8 @@ export function SurveyEvidencePicker({
   const state = suppressedPage?.response_state ?? pages[0]?.response_state;
   const eligible = value !== null && items.some((item) => item.approved_excerpt_id === value);
   useEffect(() => {
-    if (value !== null && (unavailable || (candidates.isSuccess && !eligible))) onChange(null);
-  }, [value, unavailable, candidates.isSuccess, eligible, onChange]);
+    if (value !== null && (unavailable || (candidates.confirmed && !eligible))) onChange(null);
+  }, [value, unavailable, candidates.confirmed, eligible, onChange]);
 
   const error = candidates.error;
   const errorCopy =

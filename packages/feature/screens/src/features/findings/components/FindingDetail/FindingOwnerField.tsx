@@ -27,7 +27,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery, useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 
 // The server stays authoritative: a candidate the picker offered but the
@@ -80,7 +81,7 @@ export function FindingOwnerField({
   const manageOptions = permissionCheckQueryOptions({
     capability: 'finding.manage', managedSystemId: finding.primary_managed_system_id,
   });
-  const managePermission = useQuery({
+  const managePermission = useCheckQuery({
     ...manageOptions,
     enabled: deniedAtUpdate !== null,
     refetchOnWindowFocus: 'always',
@@ -94,7 +95,7 @@ export function FindingOwnerField({
   }
   const candidatesKey = ['finding-owner-candidates', finding.workspace_id, finding.id];
   // The FeatureBridge clears its QueryClient when the session changes.
-  const candidates = useQuery({
+  const candidates = useCheckQuery({
     queryKey: candidatesKey,
     queryFn: async ({ signal }) => {
       const response = await apiRequest(
@@ -116,7 +117,7 @@ export function FindingOwnerField({
   const actorSelectionUnavailable =
     value.startsWith('actor:') && !eligibleOwners.some(({ id }) => value === `actor:${id}`);
   const teamId = finding.owner_team_id;
-  const team = useQuery({
+  const team = useContentQuery({
     queryKey: ['actors-resolve', [], teamId ? [teamId] : []],
     enabled: !!teamId,
     queryFn: ({ signal }) => resolveActors({ teamIds: teamId ? [teamId] : [] }, signal),

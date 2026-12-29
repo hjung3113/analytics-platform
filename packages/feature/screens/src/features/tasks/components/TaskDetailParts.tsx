@@ -47,7 +47,8 @@ import {
   Skeleton,
   SkeletonBlocks,
 } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { ArrowRight } from 'lucide-react';
 import * as React from 'react';
 import { useTaskManagedSystems } from '../adapters/taskDisplayAdapters';
@@ -187,7 +188,7 @@ export function useTaskDetailParts({
     label: string | null;
     at: number;
   } | null>(null);
-  const taskQuery = useQuery({
+  const taskQuery = useContentQuery({
     queryKey: ['task', taskId] as const,
     queryFn: ({ signal }) => getTask(taskId, signal),
     staleTime: 30 * 1000,
@@ -204,7 +205,7 @@ export function useTaskDetailParts({
   // #514 B3b + #1181: the Milestone row reads GET /milestones/:id, and
   // TaskMilestoneEditor below owns the assign/move/clear POST.
   const milestoneId = taskQuery.data?.milestone_id ?? null;
-  const milestoneQuery = useQuery({
+  const milestoneQuery = useContentQuery({
     queryKey: ['milestone', milestoneId] as const,
     queryFn: ({ signal }) => getMilestone(milestoneId as string, signal),
     enabled: milestoneId !== null,

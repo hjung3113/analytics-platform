@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import { Button, FieldLabel, GROUPED_SELECTION_MESSAGES, GroupedSelectionList, Input, PanelSectionTitle, useImeEnterGuard } from '@ap/ui';
 import { isCapability, isSensitiveCapability, type DeclaredCapabilityItem } from '@ap/feature-shared';
 import { PermissionScopeTargetFields, scopeTargetMissing, type PermissionScopeTargetDraft } from '../../../components/PermissionScopeTargetFields';
@@ -89,8 +90,8 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
   const [scope, setScope] = useState(INITIAL_SCOPE);
   const [scopeError, setScopeError] = useState<'site' | 'room' | null>(null);
   const groups = usePermissionGroups({ kind: 'operator' });
-  const declared = useQuery({ queryKey: declaredCapabilitiesKey, queryFn: ({ signal }) => fetchDeclaredCapabilities(signal), retry: false });
-  const systems = useQuery(managedSystemsCatalogQuery());
+  const declared = useCheckQuery({ queryKey: declaredCapabilitiesKey, queryFn: ({ signal }) => fetchDeclaredCapabilities(signal), retry: false });
+  const systems = useCheckQuery(managedSystemsCatalogQuery());
   const operatorGroups = (groups.data ?? []).filter(group => group.kind === 'operator');
   const selected = operatorGroups.find(group => group.id === groupId);
   const capabilities = selected?.capabilities ?? [];
@@ -98,7 +99,7 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
   const hasSystemScope = capabilities.some(capability => capability !== 'scope.read');
   const activeSystems = (systems.data?.items ?? []).filter(item => item.archived_at === null);
   const writes = useDepartmentRuleWrite(createDepartmentRule);
-  const groupReady = groups.isSuccess && declared.isSuccess;
+  const groupReady = groups.isSuccess && groups.reread == null && declared.isSuccess;
   // With no group the rule can link to, saving can only fail; say why next to the disabled button.
   const noGroupNotice = !groupReady ? null
     : operatorGroups.length === 0 ? COPY.groupEmpty
@@ -160,8 +161,8 @@ export function DepartmentRuleCreate({ onClose, renderDetail }: DrawerProps) {
           onChange={event => { setDepartment(event.target.value); setDepartmentError(undefined); writes.reset(); }} />
         {departmentError ? <p id={`${id}-department-error`} role="alert" className="text-xs text-text-danger-label">{departmentError}</p> : null}
       </div>
-      {groups.isError || declared.isError ? <div role="alert">{COPY.groupError} <Button type="button" variant="secondary" size="sm" onClick={() => {
-        if (groups.isError) void groups.refetch();
+      {groups.isError || groups.reread != null || declared.isError ? <div role="alert">{COPY.groupError} <Button type="button" variant="secondary" size="sm" onClick={() => {
+        if (groups.isError || groups.reread != null) void groups.refetch();
         if (declared.isError) void declared.refetch();
       }}>{COPY.retry}</Button></div> : null}
       {groups.isPending || declared.isPending ? <p role="status">{COPY.groupLoading}</p> : null}

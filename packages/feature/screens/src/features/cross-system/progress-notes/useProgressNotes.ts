@@ -15,7 +15,8 @@ import { createTaskComment, listTaskComments } from '../../../lib/api/tasks-comm
 import type { ApiError } from '../../../lib/api/types';
 import type { FindingCommentDto, TaskCommentDto } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentInfiniteQuery } from '../../../lib/query/use-read';
 
 import { extractMentions } from '../mentions/extractMentions';
 
@@ -36,7 +37,7 @@ export function progressNotesQueryKey(resource: ProgressNotesResource) {
 }
 
 export function useProgressNotesList(resource: ProgressNotesResource) {
-  return useInfiniteQuery({
+  return useContentInfiniteQuery({
     queryKey: progressNotesQueryKey(resource),
     queryFn: async ({ pageParam, signal }): Promise<ProgressNotesPage> => {
       const cursor = (pageParam as string) || undefined;

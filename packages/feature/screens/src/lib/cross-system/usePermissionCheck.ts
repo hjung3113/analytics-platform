@@ -6,7 +6,7 @@
 // frontend never enforces backend permissions as truth — this hook only
 // surfaces what the server returned.
 
-import { useQuery } from '@tanstack/react-query';
+import { useCheckQuery } from '../query/use-read';
 
 import { type PermissionCheckResponse, fetchPermissionCheck } from '../api';
 
@@ -20,7 +20,7 @@ export { type UsePermissionCheckArgs, permissionCheckQueryKey };
 export { permissionRequestsMineKey } from '../api/permission-requests';
 
 export function usePermissionCheck(args: UsePermissionCheckArgs) {
-  return useQuery<PermissionCheckResponse>({
+  return useCheckQuery<PermissionCheckResponse>({
     queryKey: permissionCheckQueryKey(args),
     queryFn: ({ signal }) =>
       fetchPermissionCheck(args.capability, {

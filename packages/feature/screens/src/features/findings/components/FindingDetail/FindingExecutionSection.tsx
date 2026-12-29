@@ -10,7 +10,7 @@ import type {
 } from '@ap/feature-shared';
 import { taskRequestStatusSchema } from '@ap/feature-shared';
 import { Button, FieldRow, isFocusUnclaimed } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { FindingRequestTaskDraftHost } from './FindingRequestTaskDraftHost';
 
@@ -57,7 +57,7 @@ export interface FindingExecutionSectionController {
 export function useFindingExecutionSection(finding: FindingDto): FindingExecutionSectionController {
   const [requestTaskOpen, setRequestTaskOpen] = React.useState(false);
   const taskRequestRegionRef = React.useRef<HTMLDivElement>(null);
-  const requestedTaskRequestQuery = useQuery({
+  const requestedTaskRequestQuery = useContentQuery({
     queryKey: ['entity-links', 'finding', finding.id, 'requested_task'] as const,
     queryFn: ({ signal }) => fetchEntityLinksBySource('finding', finding.id, { signal }),
     select: (response) => requestedTaskRequestsFromEntityLinks(finding.id, response),

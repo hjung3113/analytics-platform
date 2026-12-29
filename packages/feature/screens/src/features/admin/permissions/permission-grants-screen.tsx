@@ -2,7 +2,8 @@ import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed, useDetachFocusFallback } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
@@ -168,7 +169,7 @@ export function PermissionGrantsScreen({
   const meId = me.data?.actor.id ?? null;
   const [prefillTarget, setPrefillTarget] = React.useState<GrantTarget | null>(null);
   const pendingPrefill = admin.allowed && meId !== null && !directGrantOpen ? prefillTarget : null;
-  const prefillOptions = useQuery({
+  const prefillOptions = useCheckQuery({
     queryKey: permissionGrantOptionsKey(meId ?? ''),
     queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
     enabled: pendingPrefill !== null,
@@ -197,7 +198,7 @@ export function PermissionGrantsScreen({
   }, [grantTargetKey]);
   React.useEffect(() => {
     if (pendingPrefill === null || meId === null || !prefillEnded) return;
-    if (prefillOptions.isError || !prefillOptions.isSuccess) {
+    if (prefillOptions.isError || !prefillOptions.confirmed || prefillOptions.data === undefined) {
       setGrantNotice('unavailable');
       return;
     }
@@ -210,7 +211,7 @@ export function PermissionGrantsScreen({
       actorId: meId, capability: pendingPrefill.capability, managedSystemId: pendingPrefill.managedSystemId,
       ...(pendingPrefill.scope ? { scope: pendingPrefill.scope } : {}), reason: '', expirationDate: '',
     });
-  }, [pendingPrefill, meId, prefillEnded, prefillOptions.isError, prefillOptions.isSuccess, prefillOptions.data, endPrefill, openDirectGrant]);
+  }, [pendingPrefill, meId, prefillEnded, prefillOptions.isError, prefillOptions.confirmed, prefillOptions.data, endPrefill, openDirectGrant]);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
     if (!admin.allowed) setDirectGrantOpen(false);

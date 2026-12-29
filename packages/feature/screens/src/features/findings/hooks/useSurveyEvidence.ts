@@ -5,13 +5,14 @@ import {
   listSurveysResponseSchema,
   surveyEvidenceCandidatesResponseSchema,
 } from '@ap/feature-shared';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCheckInfiniteQuery, useContentQuery } from '../../../lib/query/use-read';
 
 export const surveyEvidenceCandidatesKey = (surveyId: string | null) =>
   ['findings', 'survey-evidence-candidates', surveyId] as const;
 
 export function useSurveyEvidenceCatalog() {
-  return useQuery({
+  return useContentQuery({
     queryKey: ['findings', 'survey-evidence-catalog'],
     queryFn: async ({ signal }) =>
       (await apiRequest('GET', '/surveys', listSurveysResponseSchema, { signal })).data,
@@ -23,7 +24,7 @@ export function useSurveyEvidenceCatalog() {
 
 export function useSurveyEvidenceCandidates(surveyId: string | null) {
   const queryClient = useQueryClient();
-  return useInfiniteQuery({
+  return useCheckInfiniteQuery({
     queryKey: surveyEvidenceCandidatesKey(surveyId),
     enabled: surveyId !== null,
     initialPageParam: undefined as string | undefined,

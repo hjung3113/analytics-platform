@@ -1,5 +1,6 @@
 // Use the bridge-safe session read and project just the fields this consumer needs.
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { type UseQueryResult } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 
 import { meBridgeQueryOptions, type MeResponse } from '../api/me';
 
@@ -13,5 +14,5 @@ function selectActor({ actor: { id, display_name } }: MeResponse): SignedInActor
 }
 
 export function useSignedInActor(): UseQueryResult<SignedInActor> {
-  return useQuery<MeResponse, Error, SignedInActor>({ ...meBridgeQueryOptions(), select: selectActor });
+  return useContentQuery<MeResponse, Error, SignedInActor>({ ...meBridgeQueryOptions(), select: selectActor });
 }

@@ -31,9 +31,9 @@ import {
   type QueryKey,
   type UseQueryResult,
   useMutation,
-  useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useCheckQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 
 import {
@@ -212,7 +212,7 @@ export function useTaskRequestConversion({
     setForm({ kind: 'closed', mode: 'automatic' });
   }, [requestId]);
 
-  const manageCheck = useQuery({
+  const manageCheck = useCheckQuery({
     queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('finding.manage', {
@@ -230,7 +230,7 @@ export function useTaskRequestConversion({
     : null;
   const previewStartedAt = previewOpening?.startedAt ?? null;
   const systemCatalog = managedSystemsCatalogQuery();
-  const managedSystemsQuery = useQuery({
+  const managedSystemsQuery = useCheckQuery({
     ...systemCatalog,
     queryKey: systemPreviewQueryKey,
     initialData: () =>
@@ -259,13 +259,13 @@ export function useTaskRequestConversion({
     const catalog = analyticsAreasCatalogQuery(managedSystemId);
     return [catalog, [...catalog.queryKey, 'conversion-preview']] as const;
   }, [managedSystemId]);
-  const analyticsAreasQuery = useQuery({
+  const analyticsAreasQuery = useCheckQuery({
     ...areaCatalog,
     enabled: convertOpen,
   });
   // A cold picker read can serve the preview. Refresh a warm catalog independently
   // so a preview failure cannot invalidate the operator's Area selection.
-  const previewAreasQuery = useQuery({
+  const previewAreasQuery = useCheckQuery({
     ...areaCatalog,
     queryKey: areaPreviewQueryKey,
     enabled: false,
@@ -395,7 +395,7 @@ export function useTaskRequestConversion({
     });
   }, [convertAnalyticsAreaSelection, selectedAnalyticsAreaUnavailable]);
 
-  const milestonesQuery = useQuery({
+  const milestonesQuery = useCheckQuery({
     queryKey: ['milestones', item.primary_managed_system_id] as const,
     queryFn: ({ signal }) =>
       listMilestones({

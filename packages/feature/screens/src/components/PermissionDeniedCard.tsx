@@ -1,5 +1,5 @@
 import { Button, PermissionBlockedPanel, type PermissionBlockedPanelProps } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../lib/query/use-read';
 import type { ReactNode } from 'react';
 import { getCapabilityDisplayLabel } from '../lib/copy/capabilities';
 import { PERMISSION_REQUEST_FLOW_COPY } from '../lib/copy/permission-requests';
@@ -25,7 +25,7 @@ export function PermissionDeniedCard({
   const { lang = 'ko' } = useHostSeam();
   const { permissionHomeHref } = useHostPermissionLinks();
   // Subscribes without fetching: the name shows once any reader loads the shared catalog.
-  const catalog = useQuery({ ...managedSystemsCatalogQuery(), enabled: false }).data;
+  const catalog = useContentQuery({ ...managedSystemsCatalogQuery(), enabled: false }).data;
   const system = catalog?.items.find((item) => item.id === managedSystemId)?.name;
   const missing = capability === undefined ? undefined : {
     permission: getCapabilityDisplayLabel(capability, [], lang), ...(system ? { system } : {}),

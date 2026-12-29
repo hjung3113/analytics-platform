@@ -14,7 +14,8 @@ import { searchHref } from '../../../../lib/host/search';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import { draftRecord, draftString, useFormDraftAcrossExpiry } from '../../../../lib/session-draft/useFormDraftAcrossExpiry';
 import type { TaskRequestDto } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 
 import type { DecisionAction, DecisionDialogState } from './TaskRequestDecisionDialog';
@@ -104,7 +105,7 @@ export function useTaskRequestDecision({
     restore: (draft) => setDecisionDialog({ requestId: item.id, action: draft.action, value: draft.value, error: null }),
   });
 
-  const selfApprovalCheck = useQuery({
+  const selfApprovalCheck = useContentQuery({
     queryKey: permissionCheckQueryKey({ capability: 'task_request.self_approve', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('task_request.self_approve', {

@@ -1,7 +1,6 @@
 import { type ComponentType, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { usePlatform, type NavCountsSlot } from '@ap/kernel';
-import { fetchNavCounts, NAV_COUNTS_QUERY_KEY } from '@ap/feature-screens/global-screens/core';
+import { fetchNavCounts, NAV_COUNTS_QUERY_KEY, useCheckQuery } from '@ap/feature-screens/global-screens/core';
 import { featureQueryClient, useFeatureSession } from './feature/session';
 import { isUuid } from './feature/uuid';
 import { SCOPE_KEY, usesNavCounts } from './operator-menus';
@@ -39,7 +38,7 @@ function useNavCounts(managedSystem: string | null): Record<string, number> | nu
   const session = useFeatureSession();
   const validScope = managedSystem === null || isUuid(managedSystem);
   const scope = managedSystem ?? undefined;
-  const { data, isError } = useQuery({
+  const { data, isError } = useCheckQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, scope] as const,
     queryFn: ({ signal }) => fetchNavCounts({ ...(scope !== undefined ? { managedSystemId: scope } : {}), signal }),
     enabled: session.status === 'ready' && validScope,

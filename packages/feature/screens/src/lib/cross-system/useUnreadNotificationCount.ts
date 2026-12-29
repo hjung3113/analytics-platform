@@ -1,4 +1,5 @@
-import { queryOptions, useQuery } from '@tanstack/react-query';
+import { queryOptions } from '@tanstack/react-query';
+import { useCheckQuery } from '../query/use-read';
 
 import { fetchNotifications, notificationsQueryKey } from '../api/notifications';
 import { shouldRefetchOnFocus } from '../query/query-client';
@@ -11,7 +12,7 @@ export const unreadNotificationCountQueryOptions = queryOptions({
 });
 
 export function useUnreadNotificationCount(options: { enabled?: boolean } = {}) {
-  const query = useQuery({
+  const query = useCheckQuery({
     ...unreadNotificationCountQueryOptions,
     refetchInterval: 60_000,
     retry: false,

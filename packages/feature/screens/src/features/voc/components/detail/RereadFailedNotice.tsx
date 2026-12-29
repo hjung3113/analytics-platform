@@ -1,20 +1,26 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import * as React from 'react';
 import { ReadAgainButton, RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
+import type { ReadRereadFailure } from '../../../../lib/query/use-read';
 
 export { ReadAgainButton, RereadFailedNotice, type RereadFailure };
 
-export type RereadQuery = Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'>;
+export type RereadQuery = Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'> & {
+  reread?: ReadRereadFailure<unknown> | null | undefined;
+};
 
 /** The failure of the reads behind a detail that is on screen, or null when none of them failed. */
 export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
-  const failed = reads.filter((read) => read.isError);
+  const failed = reads.filter((read) => read.reread != null || read.isError);
   if (failed.length === 0) return null;
   return {
-    count: reads.reduce((sum, read) => sum + read.errorUpdateCount, 0),
-    retrying: failed.some((read) => read.isFetching),
+    count: reads.reduce((sum, read) => sum + (read.reread?.count ?? read.errorUpdateCount), 0),
+    retrying: failed.some((read) => read.reread?.retrying ?? read.isFetching),
     onRetry: () => {
-      for (const read of failed) void read.refetch();
+      for (const read of failed) {
+        if (read.reread != null) read.reread.onRetry();
+        else void read.refetch();
+      }
     },
   };
 }

@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button, Label, RadioGroup, RadioGroupItem, isFocusUnclaimed } from '@ap/ui';
-import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
+import { skipToken, useMutation } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { type PermissionGroupItem } from '@ap/feature-shared';
 import { fetchPermissionGroup, usePermissionGroups } from '../../../lib/api/permission-groups';
 import { fetchPermissionCheckViaClient } from '../../../lib/api/permission-reads';
@@ -42,9 +43,9 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
   useEffect(() => { generation.current += 1; }, [selectionVersion]);
   const scopeKey = `${managedSystemId ?? ''}:${requestable.join(',')}`;
   const [appliedScope, setAppliedScope] = useState(scopeKey);
-  const linked = useQuery({ queryKey: ['permission-groups', 'link', linkId], queryFn: ({ signal }) => fetchPermissionGroup(linkId ?? '', signal), enabled: isApiPathId(linkId), retry: false });
+  const linked = useContentQuery({ queryKey: ['permission-groups', 'link', linkId], queryFn: ({ signal }) => fetchPermissionGroup(linkId ?? '', signal), enabled: isApiPathId(linkId), retry: false });
   const linkedGroup = linked.data;
-  const linkedPick = useQuery({
+  const linkedPick = useContentQuery({
     queryKey: ['permission-groups', 'link-check', linkedGroup?.id, linkedGroup?.capabilities, openerSystemId, requestable],
     queryFn: linkedGroup === undefined ? skipToken : async ({ signal }) =>
       ({ group: linkedGroup, ...await checkGroup(linkedGroup, requestable, openerSystemId, signal) }),

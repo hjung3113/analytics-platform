@@ -1,5 +1,6 @@
 import type { ActorListItem } from '@ap/feature-shared';
-import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery } from '../../lib/query/use-read';
 import { listTaskAssigneeCandidates } from '../../lib/api/actors';
 import { ApiError } from '../../lib/api/types';
 
@@ -45,7 +46,7 @@ export function useTaskAssigneeCandidates({
     staleTime: 0,
     retry: false,
   });
-  const query = useQuery({ ...options, enabled });
+  const query = useCheckQuery({ ...options, enabled });
   let candidates: TaskAssigneeCandidates = {
     kind: 'loading',
     hasCachedResult: query.data !== undefined,

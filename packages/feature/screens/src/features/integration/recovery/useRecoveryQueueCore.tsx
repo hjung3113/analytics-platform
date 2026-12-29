@@ -30,7 +30,8 @@ import {
   SelectValue,
   Skeleton,
 } from '@ap/ui';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentInfiniteQuery, useContentQuery } from '../../../lib/query/use-read';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { validateIntegrationDashboardSearch } from '../routes/integration-search';
 import { RecoveryFreshness } from './RecoveryFreshness';
@@ -108,7 +109,7 @@ export function useRecoveryQueueCore(
     ...(search.managedSystem ? { managed_system_id: search.managedSystem } : {}),
     limit: 50,
   };
-  const list = useInfiniteQuery({
+  const list = useContentInfiniteQuery({
     queryKey: [
       ...RECOVERY_QUERY_KEY,
       'list',
@@ -137,7 +138,7 @@ export function useRecoveryQueueCore(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const history = useInfiniteQuery({
+  const history = useContentInfiniteQuery({
     queryKey: [
       ...RECOVERY_QUERY_KEY,
       'history',
@@ -156,7 +157,7 @@ export function useRecoveryQueueCore(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const detail = useQuery({
+  const detail = useContentQuery({
     queryKey: [
       ...RECOVERY_QUERY_KEY,
       'detail',
@@ -171,7 +172,7 @@ export function useRecoveryQueueCore(
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const pageSummary = useQuery<DashboardSummary>({
+  const pageSummary = useContentQuery<DashboardSummary>({
     queryKey: [
       'dashboard-summary',
       search.managedSystem === 'all' ? undefined : search.managedSystem,
@@ -179,8 +180,9 @@ export function useRecoveryQueueCore(
     enabled: false,
   });
   const current = search.history ? history : list;
+  const currentError = current.nextPageError ?? current.error;
   const cursorError =
-    current.error instanceof ApiError && current.error.code === 'validation.failed';
+    currentError instanceof ApiError && currentError.code === 'validation.failed';
   useEffect(() => {
     if (cursorError && search.cursor) write({ cursor: undefined }, { replace: true });
   }, [cursorError, search.cursor, write]);
@@ -320,7 +322,7 @@ export function useRecoveryQueueCore(
       </div>
       <RecoveryFreshness
         computedAt={first?.computed_at}
-        failed={current.isError}
+        failed={current.isError || current.reread != null}
         updatedAt={current.dataUpdatedAt}
         pageComputedAt={pageSummary.data?.computed_at}
       />

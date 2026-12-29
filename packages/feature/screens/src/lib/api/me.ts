@@ -4,7 +4,7 @@ import { grantOpensScreensFor, ROLE_LEVEL_VALUES, type RoleLevel } from '@ap/fea
 // `lib/auth/`: `auth.ts` re-exports `MeResponse` and `MeRequestError` from here, and `lib/auth/useMe.ts` shares the
 // query options with this module. The legacy `fetchMe` export in `auth.ts` stays raw `fetch`.
 
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 import type { UseQueryResult } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
@@ -85,7 +85,7 @@ export function meBridgeQueryOptions() {
 }
 
 export function useMeBridge(): UseQueryResult<MeResponse> {
-  return useQuery<MeResponse>(meBridgeQueryOptions());
+  return useContentQuery<MeResponse>(meBridgeQueryOptions());
 }
 
 export function meCanOpenGrantedScreen(capability: string, role: string): boolean {

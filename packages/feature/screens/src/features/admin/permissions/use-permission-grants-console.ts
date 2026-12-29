@@ -10,7 +10,8 @@ import { classifyActorDirectory } from '../../../lib/cross-system/actorDirectory
 import { type WorkspaceActor, useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import type { PermissionDenyAdminItem, PermissionGrantAdminItem } from '@ap/feature-shared';
 import { personFallbackLabel } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
@@ -67,8 +68,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
 } {
   const { search, write } = useHostSearchWriter(GRANTS_PATH, validatePermissionGrantsSearch);
   const queryClient = useQueryClient();
-  const grantsQuery = useQuery(permissionGrantsListQuery(queryClient));
-  const deniesQuery = useQuery({
+  const grantsQuery = useContentQuery(permissionGrantsListQuery(queryClient));
+  const deniesQuery = useContentQuery({
     queryKey: permissionDeniesListKey,
     queryFn: ({ signal }) =>
       readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, () =>
@@ -115,7 +116,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     },
     [actorDirectoryState, directoryActorsById, unavailableText],
   );
-  const managedSystemsQuery = useQuery({ ...managedSystemsCatalogQuery(), retry: false });
+  const managedSystemsQuery = useContentQuery({ ...managedSystemsCatalogQuery(), retry: false });
   const managedSystemNames = Object.fromEntries(
     (managedSystemsQuery.data?.items ?? []).map((managedSystem) => [
       managedSystem.id,
@@ -192,7 +193,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   }
 
   React.useEffect(() => {
-    if (!activeQuery.isSuccess || !admin.allowed) return;
+    if (!activeQuery.confirmed || !admin.allowed) return;
 
     const isFirstTabReconcile = !initializedTabs.current.has(activeTab);
     if (selectedId !== null && !visiblePermissions.some(({ item }) => item.id === selectedId)) {
@@ -214,7 +215,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [activeQuery.isSuccess, activeTab, autoSelect, admin.allowed, selectedId, visiblePermissions, write]);
+  }, [activeQuery.confirmed, activeTab, autoSelect, admin.allowed, selectedId, visiblePermissions, write]);
 
   return {
     grants,

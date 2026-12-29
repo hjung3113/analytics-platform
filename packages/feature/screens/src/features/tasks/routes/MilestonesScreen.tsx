@@ -23,7 +23,8 @@ import {
   ListToolbar,
   type ListToolbarTab,
 } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { Filter, Plus, Search } from 'lucide-react';
 import * as React from 'react';
 import { MilestoneRow } from '../components/MilestoneRow';
@@ -145,7 +146,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     setSelectedId(selectedParam ?? null);
   }, [selectedParam, creating, detailTitleDirty]);
 
-  const listQuery = useQuery({
+  const listQuery = useContentQuery({
     queryKey: milestoneListKey(managedSystem, activeTab),
     queryFn: ({ signal }) =>
       listMilestones({
@@ -158,7 +159,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
 
   // Tab badges and the summary strip read a real unfiltered list response so
   // counts never depend on the active status tab (LinksRoute count pattern).
-  const countQuery = useQuery({
+  const countQuery = useContentQuery({
     queryKey: milestoneCountKey(managedSystem),
     queryFn: ({ signal }) =>
       listMilestones({
@@ -181,11 +182,11 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
       ),
     [actors],
   );
-  const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
+  const managedSystemsQuery = useContentQuery(managedSystemsCatalogQuery());
   // Area display lookup must resolve every linked Area: archived Areas stay
   // referenced by existing Milestones, and the endpoint paginates (default
   // page < catalog), so the catalog walks all pages instead of trusting one response (F4).
-  const analyticsAreasQuery = useQuery(analyticsAreasCatalogQuery());
+  const analyticsAreasQuery = useContentQuery(analyticsAreasCatalogQuery());
 
   const items = React.useMemo(() => listQuery.data?.items ?? [], [listQuery.data?.items]);
   const listReadSucceeded = listQuery.isSuccess && !listQuery.isPlaceholderData;
@@ -247,7 +248,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     ...(search.trim() !== '' ? [`검색: ${search.trim()}`] : []),
   ].join(' · ');
   const countsConfirmEmpty =
-    countQuery.isSuccess && !countQuery.isFetching && countQuery.data?.items.length === 0;
+    countQuery.confirmed && countQuery.data?.items.length === 0;
   const filteredEmpty =
     shown.length === 0 && filterDescription !== '' && (items.length > 0 || !countsConfirmEmpty);
 

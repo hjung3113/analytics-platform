@@ -59,7 +59,7 @@ import {
   SkeletonRows,
   UserAvatar,
 } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 type SearchWriter = ReturnType<
@@ -241,7 +241,7 @@ function FindingsListShell({
   });
   const total = listQuery.data?.pages[0]?.page?.total;
   const selectedQuery = useFindingDetail(selectedId);
-  const selectedLinks = useQuery({
+  const selectedLinks = useContentQuery({
     queryKey: ['entity-links', 'finding', selectedId, 'requested_task'],
     queryFn: ({ signal }) => fetchEntityLinksBySource('finding', selectedId as string, { signal }),
     enabled:
@@ -297,7 +297,7 @@ function FindingsListShell({
     ],
     [findings],
   );
-  const teamsQuery = useQuery({
+  const teamsQuery = useContentQuery({
     queryKey: ['actors-resolve', [], teamIds],
     enabled: teamIds.length > 0,
     queryFn: ({ signal }) => resolveActors({ teamIds }, signal),
@@ -310,7 +310,7 @@ function FindingsListShell({
 
   const settleSelection = useOutsideRowClose({ selectedId, managedSystemId, close: onSelectionReconciled });
   React.useEffect(() => {
-    if (!listQuery.isSuccess || listQuery.isFetching || !scopeVerified || selectedId === null) return;
+    if (!listQuery.confirmed || !scopeVerified || selectedId === null) return;
     // A Finding that is gone has no form left to ask about.
     if (selectedQuery.error instanceof ApiError && selectedQuery.error.status === 404) {
       onSelectionReconciled({ guard: false });
@@ -347,8 +347,7 @@ function FindingsListShell({
         : null,
     );
   }, [
-    listQuery.isSuccess,
-    listQuery.isFetching,
+    listQuery.confirmed,
     scopeVerified,
     selectedId,
     selectedQuery.data,

@@ -2,7 +2,7 @@
 // Uses the same session read and five-minute cache as bridge-mounted consumers.
 
 import { ME_QUERY_KEY, meBridgeQueryOptions, type MeResponse } from '../api/me';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 import type { QueryClient, UseQueryResult } from '@tanstack/react-query';
 
 export type { MeResponse };
@@ -16,5 +16,5 @@ export function ensureMe(queryClient: QueryClient): Promise<MeResponse> {
 }
 
 export function useMe(): UseQueryResult<MeResponse> {
-  return useQuery<MeResponse>(meQueryOptions());
+  return useContentQuery<MeResponse>(meQueryOptions());
 }

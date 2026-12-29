@@ -5,7 +5,8 @@ import {
   type TaskRequestDto,
 } from '@ap/feature-shared';
 import { Button, ProgressMeter } from '@ap/ui';
-import { type QueryClient, useQuery } from '@tanstack/react-query';
+import { type QueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../lib/query/use-read';
 import { ArrowRight, ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
@@ -77,7 +78,7 @@ const MY_WORK_LIMIT = 4;
  * observers outlive a tab round trip; `DashboardScreen` calls it itself on the platform.
  */
 export function useDashboardData(actorId: string | undefined, managedSystemId?: string) {
-  const summary = useQuery({
+  const summary = useContentQuery({
     queryKey: ['dashboard-summary', managedSystemId] as const,
     queryFn: ({ signal }) =>
       fetchDashboardSummary({
@@ -86,7 +87,7 @@ export function useDashboardData(actorId: string | undefined, managedSystemId?: 
       }),
     retry: false,
   });
-  const myTasks = useQuery({
+  const myTasks = useContentQuery({
     queryKey: ['home-my-tasks', actorId, managedSystemId] as const,
     enabled: actorId !== undefined,
     queryFn: ({ signal }) =>
@@ -99,7 +100,7 @@ export function useDashboardData(actorId: string | undefined, managedSystemId?: 
       }),
     retry: false,
   });
-  const pendingRequests = useQuery({
+  const pendingRequests = useContentQuery({
     queryKey: ['home-pending-task-requests', actorId, managedSystemId] as const,
     enabled: actorId !== undefined,
     queryFn: ({ signal }) =>
@@ -112,7 +113,7 @@ export function useDashboardData(actorId: string | undefined, managedSystemId?: 
       }),
     retry: false,
   });
-  const openPermissionRequests = useQuery({
+  const openPermissionRequests = useContentQuery({
     queryKey: permissionRequestsMineKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ signal }),
     retry: false,
@@ -170,7 +171,7 @@ export function DashboardBody({
     <>
       <RecoveryFreshness
         computedAt={summary.data?.computed_at}
-        failed={summary.isError}
+        failed={summary.isError || summary.reread != null}
         updatedAt={summary.dataUpdatedAt}
       />
       {personalWorkDenied ? (

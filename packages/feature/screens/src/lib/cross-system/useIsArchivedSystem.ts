@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 import { managedSystemsCatalogQuery } from './useManagedSystemNames';
 
 /**
@@ -9,7 +9,7 @@ export function useArchivedSystemCheck(
   managedSystemId: string | undefined,
   { retryOnMount = true }: { retryOnMount?: boolean } = {},
 ): { archived: boolean; failed: boolean; retry: () => void } {
-  const systems = useQuery({ ...managedSystemsCatalogQuery(), enabled: managedSystemId !== undefined, retryOnMount });
+  const systems = useContentQuery({ ...managedSystemsCatalogQuery(), enabled: managedSystemId !== undefined, retryOnMount });
   const archived = managedSystemId !== undefined
     && systems.data?.items.some((system) => system.id === managedSystemId && Boolean(system.archived_at)) === true;
   const failed = managedSystemId !== undefined && systems.isError && systems.data === undefined;

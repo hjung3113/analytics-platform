@@ -28,7 +28,8 @@ import {
   Tabs,
   TabsContent,
 } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { Activity, AlertTriangle, Filter, RefreshCw, Shield } from 'lucide-react';
 import * as React from 'react';
 import { AnalyticsAreaReportPanel } from '../components/AnalyticsAreaReportPanel';
@@ -187,13 +188,13 @@ export function CoverageScreen(): React.ReactElement {
     managedSystem !== undefined && managedSystem !== 'all' ? managedSystem : undefined;
 
   const areaLabel = useAnalyticsAreaFilterLabel(isAreas ? area : undefined, managedSystemId);
-  const scopedAreas = useQuery({
+  const scopedAreas = useContentQuery({
     ...analyticsAreasCatalogQuery(managedSystemId),
     enabled: isAreas && managedSystemId !== undefined,
     retry: false,
   });
 
-  const summary = useQuery({
+  const summary = useContentQuery({
     queryKey: ['dashboard-summary', managedSystemId] as const,
     enabled: !isAreas,
     queryFn: ({ signal }) =>
@@ -203,8 +204,8 @@ export function CoverageScreen(): React.ReactElement {
       }),
     retry: false,
   });
-  const systemsQuery = useQuery(managedSystemsCatalogQuery());
-  const areasQuery = useQuery({ ...analyticsAreasCatalogQuery(), enabled: !isAreas });
+  const systemsQuery = useContentQuery(managedSystemsCatalogQuery());
+  const areasQuery = useContentQuery({ ...analyticsAreasCatalogQuery(), enabled: !isAreas });
 
   const systemsById = React.useMemo(() => {
     const out: Record<string, string> = {};
@@ -376,7 +377,7 @@ export function CoverageScreen(): React.ReactElement {
           <TabsContent value="overview">
             <RecoveryFreshness
               computedAt={summary.data?.computed_at}
-              failed={summary.isError}
+              failed={summary.isError || summary.reread != null}
               updatedAt={summary.dataUpdatedAt}
             />
             {summary.isError && (

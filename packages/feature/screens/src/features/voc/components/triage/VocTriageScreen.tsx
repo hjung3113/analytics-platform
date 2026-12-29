@@ -424,11 +424,7 @@ export function VocTriageScreen({
         return;
       }
     }
-    if (
-      publicUpdateDetailQuery.isPending ||
-      publicUpdateDetailQuery.isFetching ||
-      !publicUpdateDetailQuery.isSuccess
-    ) {
+    if (!publicUpdateDetailQuery.confirmed) {
       return;
     }
     const isStillReceived = publicUpdateDetailQuery.data?.reporter_facing_status === 'received';
@@ -450,9 +446,8 @@ export function VocTriageScreen({
     keepPublicUpdateOnStatusChange,
     mayPublishPublicUpdate,
     publicUpdateDetailQuery.data?.reporter_facing_status,
-    publicUpdateDetailQuery.isFetching,
     publicUpdateDetailQuery.isPending,
-    publicUpdateDetailQuery.isSuccess,
+    publicUpdateDetailQuery.confirmed,
     publicUpdateSession,
     publicUpdateVoc,
   ]);

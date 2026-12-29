@@ -1,5 +1,6 @@
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
@@ -47,7 +48,7 @@ export function usePermissionRequestsConsole({
 } {
   const { search, write } = useHostSearchWriter(REQUESTS_PATH, validatePermissionRequestsSearch);
   const queryClient = useQueryClient();
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: permissionRequestsReviewKey,
     queryFn: ({ signal }) =>
       readAdminList(queryClient, permissionRequestsReviewKey, () =>
@@ -57,7 +58,7 @@ export function usePermissionRequestsConsole({
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
   const actorNames = Object.fromEntries(actorLabelsById(actors.actors));
-  const managedSystemsQuery = useQuery({ ...managedSystemsCatalogQuery(), retry: false });
+  const managedSystemsQuery = useContentQuery({ ...managedSystemsCatalogQuery(), retry: false });
   const managedSystemNames: Record<string, string> = {};
   const approvalSystemNames: Record<string, string> = {};
   const systems = managedSystemsQuery.data?.items ?? [];
@@ -115,7 +116,7 @@ export function usePermissionRequestsConsole({
     // must never clear a deep-linked selection. Tab-change selection is decided
     // in handleTabChange (atomic push); URL-driven tab changes (Back, deep
     // links) are NOT re-selected here so history restores the exact prior UI.
-    if (!query.isSuccess || !admin.allowed) return;
+    if (!query.confirmed || !admin.allowed) return;
 
     if (selectedId !== null && !visibleRequests.some(request => request.batchItems.some(item => item.id === selectedId))) {
       // A refetch can move the selected request to another status tab. Keep its
@@ -146,7 +147,7 @@ export function usePermissionRequestsConsole({
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [allRequests, autoSelect, admin.allowed, query.isSuccess, selectedId, visibleRequests, write]);
+  }, [allRequests, autoSelect, admin.allowed, query.confirmed, selectedId, visibleRequests, write]);
 
   return {
     allRequests,

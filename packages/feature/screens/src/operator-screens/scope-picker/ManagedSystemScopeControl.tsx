@@ -3,7 +3,7 @@
 // so the platform sidebar's Scope place shares the feature cache and the `/api/features` base path. Value only through props.
 
 import { Button, isFocusUnclaimed } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../lib/query/use-read';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useMeBridge } from '../../lib/api/me';
@@ -42,13 +42,13 @@ export function ManagedSystemScopeControl({
   const roleLevel = actor?.role_level;
   const isAdmin = typeof roleLevel === 'string' && roleLevel.toLowerCase() === 'admin';
   const lookupId = value?.toLowerCase();
-  const systemsQuery = useQuery({
+  const systemsQuery = useContentQuery({
     queryKey: ['managed-systems', 'scope-selector'] as const,
     queryFn: ({ signal }) => fetchManagedSystems({ signal }),
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const catalogQuery = useQuery({
+  const catalogQuery = useContentQuery({
     ...managedSystemsCatalogBridgeQuery(),
     enabled: !disabled && lookupId !== undefined && systemsQuery.isSuccess &&
       !systemsQuery.data.items.some(system => system.id === lookupId),
@@ -56,7 +56,7 @@ export function ManagedSystemScopeControl({
   const archivedSystemName = catalogQuery.data?.items.find(
     system => system.id === lookupId && typeof system.archived_at === 'string',
   )?.name;
-  const grantsQuery = useQuery({
+  const grantsQuery = useContentQuery({
     queryKey: ['managed-system-scope', actorId, capability] as const,
     enabled: actorId !== undefined,
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient(capability, { signal }),
@@ -64,12 +64,12 @@ export function ManagedSystemScopeControl({
     retry: false,
   });
   useLayoutEffect(() => {
-    if (!systemsQuery.isSuccess || !retryOwnsFocus.current) return;
+    if (!systemsQuery.confirmed || !retryOwnsFocus.current) return;
     retryOwnsFocus.current = false;
     if (isFocusUnclaimed()) {
       rootRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
     }
-  }, [systemsQuery.isSuccess]);
+  }, [systemsQuery.confirmed]);
   const awaitingInitialScope =
     actorId !== undefined &&
     grantsQuery.data === undefined &&

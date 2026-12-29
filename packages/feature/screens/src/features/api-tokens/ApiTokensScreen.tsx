@@ -1,6 +1,7 @@
 import { readableActorLabel } from '../../lib/cross-system/actor-labels';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../lib/query/use-read';
 import { KeyRound, Plus } from 'lucide-react';
 import { type ApiTokenItem, visibleApiTokenScopeBundles } from '@ap/feature-shared';
 import {
@@ -64,15 +65,15 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
   const [revoking, setRevoking] = useState(false);
   const revokeLock = useRef(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
-  const tokens = useQuery({
+  const tokens = useContentQuery({
     queryKey: [...API_TOKENS_QUERY_KEY, service, noExpiry, kind, page.cursors[page.index]],
     queryFn: ({ signal }) => fetchApiTokens(service, page.cursors[page.index], noExpiry, signal, kind), enabled,
   });
-  const actors = useQuery({ queryKey: ['api-token-system-actors'], queryFn: ({ signal }) => fetchSystemActors(signal), enabled: service && enabled });
+  const actors = useContentQuery({ queryKey: ['api-token-system-actors'], queryFn: ({ signal }) => fetchSystemActors(signal), enabled: service && enabled });
   // #2013: the system Actor status reads every service token, never the list's page or filters; the key sits under
   // API_TOKENS_QUERY_KEY so issue/revoke invalidate it with the list. A failure or a cap hit shows
   // «확인 실패» (no retry, like the grants read beside it), never «없음».
-  const statusTokens = useQuery({
+  const statusTokens = useContentQuery({
     queryKey: [...API_TOKENS_QUERY_KEY, 'system-actor-status'],
     queryFn: ({ signal }) => fetchAllServiceTokens(signal),
     enabled: service && enabled && (actors.data?.length ?? 0) > 0,
@@ -80,7 +81,7 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
   });
   const rows = tokens.data?.items ?? [];
   const actorIds = [...new Set(rows.map(row => row.actorId).filter(Boolean))].sort();
-  const owners = useQuery({ queryKey: ['api-token-owners', actorIds], queryFn: ({ signal }) => resolveActors({ actorIds }, signal), enabled: service && enabled && actorIds.length > 0 });
+  const owners = useContentQuery({ queryKey: ['api-token-owners', actorIds], queryFn: ({ signal }) => resolveActors({ actorIds }, signal), enabled: service && enabled && actorIds.length > 0 });
   const refresh = () => client.invalidateQueries({ queryKey: API_TOKENS_QUERY_KEY });
   if (!enabled) return <Callout tone="amber" title={COPY.serviceTitle}><p className="break-keep">{COPY.adminOnly}</p></Callout>;
   const columns: ApiTokenTableParts['columns'] = [

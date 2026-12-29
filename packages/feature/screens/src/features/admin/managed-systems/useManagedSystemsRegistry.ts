@@ -1,4 +1,5 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { useMemo } from 'react';
 
 import { readAdminList, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
@@ -38,12 +39,12 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
 } {
   const queryClient = useQueryClient();
 
-  const listQuery = useQuery({
+  const listQuery = useContentQuery({
     queryKey: [...managedSystemsQueryKey, { includeArchived }] as const,
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived, signal }),
     retry: false,
   });
-  const areasQuery = useQuery({
+  const areasQuery = useContentQuery({
     queryKey: ['analytics-areas', { includeArchived }] as const,
     queryFn: ({ signal }) => fetchEveryAnalyticsAreaPage({ includeArchived, signal }),
     retry: false,
@@ -79,7 +80,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     ],
     [systems],
   );
-  const resolveQuery = useQuery({
+  const resolveQuery = useContentQuery({
     queryKey: ['actors-resolve', ownerActorIds, ownerTeamIds] as const,
     queryFn: ({ signal }) =>
       resolveActors({ actorIds: ownerActorIds, teamIds: ownerTeamIds }, signal),
@@ -122,7 +123,7 @@ export function useManagedSystemsRequestsCount(): number | undefined {
   const queryClient = useQueryClient();
   const admin = useWorkspaceAdmin();
   const requestsKey = ['permission-requests', 'all'] as const;
-  const requestsQuery = useQuery({
+  const requestsQuery = useContentQuery({
     queryKey: requestsKey,
     queryFn: ({ signal }) => readAdminList(queryClient, requestsKey,
       () => fetchPermissionRequestsAllViaClient(signal), { signal }),
@@ -133,7 +134,7 @@ export function useManagedSystemsRequestsCount(): number | undefined {
 }
 
 export function useRegistryActorOptions(managedSystemId: string | undefined, reviewer: boolean) {
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: ['managed-system-default-candidates', managedSystemId],
     queryFn: ({ signal }) => fetchManagedSystemDefaultCandidates(managedSystemId, signal),
     retry: false,
@@ -145,7 +146,7 @@ export function useRegistryActorOptions(managedSystemId: string | undefined, rev
 export function useKnownOwnerTeam(
   knownTeamId: string | undefined,
 ): { id: string; name: string } | undefined {
-  const teamQuery = useQuery({
+  const teamQuery = useContentQuery({
     queryKey: ['actors-resolve', [], knownTeamId ? [knownTeamId] : []] as const,
     enabled: knownTeamId !== undefined,
     retry: false,
@@ -155,7 +156,7 @@ export function useKnownOwnerTeam(
 }
 
 function useDefaultDiagnostics() {
-  return useQuery({
+  return useContentQuery({
     queryKey: ['managed-system-default-diagnostics'],
     queryFn: ({ signal }) => fetchManagedSystemDefaultDiagnostics(signal),
     retry: false,

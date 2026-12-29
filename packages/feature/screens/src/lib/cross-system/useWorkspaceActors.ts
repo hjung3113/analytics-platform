@@ -12,7 +12,8 @@
 
 import { apiClient } from '../api/client';
 import type { ActorType, ListActorsResponse, RoleLevel } from '@ap/feature-shared';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { type UseQueryResult } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 
 export const workspaceActorsQueryKey = ['actors', 'workspace', 'current'] as const;
 
@@ -43,7 +44,7 @@ export type UseWorkspaceActorsResult = UseQueryResult<WorkspaceActorsPage> & {
 export function useWorkspaceActors(
   options: UseWorkspaceActorsOptions = {},
 ): UseWorkspaceActorsResult {
-  const query = useQuery<WorkspaceActorsPage>({
+  const query = useContentQuery<WorkspaceActorsPage>({
     queryKey: workspaceActorsQueryKey,
     enabled: options.enabled ?? true,
     staleTime: options.staleTime ?? 60_000,

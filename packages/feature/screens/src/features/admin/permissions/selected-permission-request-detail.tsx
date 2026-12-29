@@ -1,6 +1,6 @@
 import { personFallbackLabel } from '@ap/ui';
 import { Button } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 import { fetchPermissionRequestAdminDetail } from '../../../lib/api/permission-admin';
@@ -67,7 +67,7 @@ export function SelectedPermissionRequestDetail({
   renderDetail?: (parts: ClosableDetailParts) => React.ReactNode;
 }) {
   const lang = useHostLang();
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: permissionRequestAdminDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestAdminDetail(id, signal),
     retry: false,

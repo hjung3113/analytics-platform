@@ -10,7 +10,8 @@ import { useHostSeam } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
 import { UnassignedBadge } from '../../../ui/index';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, personFallbackLabel } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { useEffect, useRef, useState } from 'react';
 import {
   isIneligibleTaskResponsibilityActor,
@@ -29,7 +30,7 @@ type Submission = {
 
 /** Names for the ids the pickers can select, resolved through /actors/resolve. */
 export function useResponsibilityIdentityNames(actorId: string | null, teamIds: readonly string[]) {
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: ['actors-resolve', actorId ? [actorId] : [], [...teamIds].sort()] as const,
     enabled: actorId !== null || teamIds.length > 0,
     queryFn: ({ signal }) =>

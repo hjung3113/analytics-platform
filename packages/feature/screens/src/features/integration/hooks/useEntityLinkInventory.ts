@@ -5,7 +5,7 @@ import type {
   EntityLinkStatus,
   EntityLinkStatusCounts,
 } from '@ap/feature-shared';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useContentInfiniteQuery } from '../../../lib/query/use-read';
 
 const PAGE_SIZE = 50;
 
@@ -29,7 +29,7 @@ export function entityLinkInventoryQueryKey(params: EntityLinkInventoryParams) {
 export function useEntityLinkInventory(params: EntityLinkInventoryParams, enabled = true) {
   const { status, relationType, managedSystemId, q } = params;
 
-  return useInfiniteQuery({
+  return useContentInfiniteQuery({
     queryKey: entityLinkInventoryQueryKey(params),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ signal, pageParam }): Promise<EntityLinkInventoryPage> => {

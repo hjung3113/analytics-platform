@@ -35,7 +35,8 @@ import {
 } from '@ap/ui';
 import { GROUPED_SELECTION_MESSAGES, GroupedSelectionList } from '@ap/ui';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 import { adminDataBoundary, canAcceptAdminWrite } from '../../../lib/api/admin-read-denial';
@@ -312,7 +313,7 @@ export function PermissionDirectGrantForm({
   }, [open, draft, actorId, actors.actors]);
   const actorSelectId = React.useId();
   const recipientKindSelectId = React.useId();
-  const grantOptionsQuery = useQuery({
+  const grantOptionsQuery = useCheckQuery({
     queryKey: permissionGrantOptionsKey(actorId),
     queryFn: ({ signal }) => fetchPermissionGrantOptions(actorId, signal),
     enabled: open && actorId !== '',

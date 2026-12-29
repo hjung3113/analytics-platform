@@ -1,6 +1,7 @@
 import { apiClient } from '../../../lib/api/client';
 import type { VocListItem } from '@ap/feature-shared';
-import { type Query, type UseQueryResult, hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type Query, hashKey, useQueryClient } from '@tanstack/react-query';
+import { type ContentQueryResult, useContentQuery } from '../../../lib/query/use-read';
 import { useRef } from 'react';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { isVocListAnswerAfterRemoval, useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
@@ -86,7 +87,7 @@ export async function fetchVocListPage(
   return res.data;
 }
 
-export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage> {
+export function useVocList(params: UseVocListParams): ContentQueryResult<VocListPage> {
   const { view, managedSystemId, tab, q, filters, sort, cursor, limit, pinVocId, enabled } = params;
 
   const queryKey = [
@@ -118,7 +119,7 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
     retainedPage.current = null;
   }
 
-  const query = useQuery({
+  const query = useContentQuery({
     // pinVocId belongs in the key: two deep links differing only by target must
     // not share a cached queue (#383). q likewise (#821) — a search must not
     // read another search's cached page.

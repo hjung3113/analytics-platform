@@ -37,7 +37,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@ap/ui';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useContentInfiniteQuery, useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 import {
   resolveTaskAssignee,
@@ -188,7 +188,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
       : [{ key, label: labels[key], onRemove: () => removeFilters([key]) }],
   );
   const tasksKey = ['tasks', view, managedSystem, 'pages', wireFilters] as const;
-  const tasksQuery = useInfiniteQuery({
+  const tasksQuery = useContentInfiniteQuery({
     queryKey: tasksKey,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: ListTasksResponse) =>
@@ -247,7 +247,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
   const scopeUnverified = scopedPermission.state === 'checking' || scopedPermission.state === 'error';
   const total = listPermissionDenied || scopeUnverified ? undefined : tasksQuery.data?.pages[0]?.page?.total;
   const me = useMeBridge();
-  const detailQuery = useQuery({
+  const detailQuery = useContentQuery({
     queryKey: ['task', selectedId],
     queryFn: ({ signal }) => getTask(selectedId as string, signal),
     enabled: selectedId !== null,

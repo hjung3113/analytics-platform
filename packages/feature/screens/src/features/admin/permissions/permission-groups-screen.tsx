@@ -1,6 +1,6 @@
 import { groupPersonLabel, type GroupDraft } from './permission-group-parts';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { Plus } from 'lucide-react';
 import { Button, FieldList, FieldRow, ListShell, ListTabs, ObjectRow, PanelSectionTitle, requestFormExit, useFormSurface, type FormExitRef } from '@ap/ui';
 import { PERMISSION_BATCH_MAX_ITEMS, createPermissionGroupSchema, updatePermissionGroupSchema, type PermissionGroupItem } from '@ap/feature-shared';
@@ -62,11 +62,11 @@ function SelectedGroupDrawer({ id, placeholder, exitRef, onClose, renderDetail }
   const [reloadingAfterConflict, setReloadingAfterConflict] = useState(false);
   const [conflictReset, setConflictReset] = useState(0);
   const [detailReady, setDetailReady] = useState(false);
-  const detail = useQuery({ queryKey: [...permissionGroupsKey, 'detail', id], queryFn: ({ signal }) => fetchPermissionGroup(id, signal), behavior: withdrawOnRefusal<PermissionGroupItem>(), retry: false, staleTime: 0, ...(placeholder ? { placeholderData: placeholder } : {}) });
+  const detail = useContentQuery({ queryKey: [...permissionGroupsKey, 'detail', id], queryFn: ({ signal }) => fetchPermissionGroup(id, signal), behavior: withdrawOnRefusal<PermissionGroupItem>(), retry: false, staleTime: 0, ...(placeholder ? { placeholderData: placeholder } : {}) });
   const detailRefused = detail.isError && withdrawsRecord(detail.error);
   if (detailReady && (detailRefused || !detail.data)) {
     setDetailReady(false);
-  } else if (!detailReady && !reloadingAfterConflict && detail.isFetchedAfterMount && detail.isSuccess && detail.data) {
+  } else if (!detailReady && !reloadingAfterConflict && detail.isFetchedAfterMount && detail.confirmed && detail.data) {
     setDetailReady(true);
   }
   if (!detailReady || reloadingAfterConflict || detailRefused || !detail.data) {
@@ -74,7 +74,7 @@ function SelectedGroupDrawer({ id, placeholder, exitRef, onClose, renderDetail }
     const body = <div>{stale ? <p role="alert">{requestCopy.staleWrite}</p> : null}<p role={showError ? 'alert' : 'status'}>{showError ? COPY.error : COPY.loading}</p>{showError ? <Button onClick={() => void detail.refetch()}>{COPY.retry}</Button> : null}</div>;
     return renderDetail ? renderDetail({ title: COPY.title, body, requestClose: onClose }) : body;
   }
-  return <GroupDrawer key={conflictReset} group={detail.data} exitRef={exitRef} onClose={onClose} stale={stale} readError={detail.isError} onRetryRead={() => void detail.refetch()} onStale={() => { setStale(true); setDetailReady(false); setReloadingAfterConflict(true); setConflictReset(count => count + 1); void detail.refetch().finally(() => setReloadingAfterConflict(false)); }} {...(renderDetail ? { renderDetail } : {})} />;
+  return <GroupDrawer key={conflictReset} group={detail.data} exitRef={exitRef} onClose={onClose} stale={stale} readError={detail.isError || detail.reread != null} onRetryRead={() => void detail.refetch()} onStale={() => { setStale(true); setDetailReady(false); setReloadingAfterConflict(true); setConflictReset(count => count + 1); void detail.refetch().finally(() => setReloadingAfterConflict(false)); }} {...(renderDetail ? { renderDetail } : {})} />;
 }
 
 function GroupDrawer({ group, exitRef, onClose, onDiscardCreate, renderDetail, stale, onStale, readError, onRetryRead }: { group: PermissionGroupItem | null; exitRef?: FormExitRef; onClose: () => void; onDiscardCreate?: () => void; renderDetail?: (parts: ClosableDetailParts) => ReactNode; stale?: boolean; onStale?: () => void; readError?: boolean; onRetryRead?: () => void }) {

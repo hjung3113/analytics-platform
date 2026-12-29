@@ -87,11 +87,11 @@ export function AnalyticsAreasBody({
   // list has loaded, replace-drop it so Back is not trapped in the invalid URL.
   // While loading the selection is kept.
   useEffect(() => {
-    if (!aaQuery.isSuccess) return;
+    if (!aaQuery.confirmed) return;
     if (selectedId !== undefined && !areas.some((a) => a.id === selectedId)) {
       write(({ selected: _selected, ...rest }) => rest, { replace: true });
     }
-  }, [aaQuery.isSuccess, areas, selectedId, write]);
+  }, [aaQuery.confirmed, areas, selectedId, write]);
 
   const areasByMs = useMemo(() => groupAreasByMs(areas, includeArchived), [areas, includeArchived]);
   const renderedAreaCount = useMemo(

@@ -131,14 +131,14 @@ export function ClusterSuggestionSession({
   }, [readDenied, query.error, setNotice]);
   useEffect(() => {
     if (
-      query.isSuccess &&
+      query.confirmed &&
       selectedId &&
-      !query.data.items.some((entry) => entry.id === selectedId)
+      !query.data?.items.some((entry) => entry.id === selectedId)
     ) {
       setSelectedId(null);
       if (!locks.current.has(selectedId)) intents.current.delete(selectedId);
     }
-  }, [query.isSuccess, query.data, selectedId]);
+  }, [query.confirmed, query.data, selectedId]);
   useEffect(() => {
     const cancelTimers = undos.map((undo) => {
       let timer: ReturnType<typeof setTimeout>;

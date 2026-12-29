@@ -1,12 +1,12 @@
 import { listAllTasks } from '../../../../lib/api/list-all';
 import type { TaskDto } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 
 export function useMilestoneChildTasks(milestoneId: string): {
   childTasks: TaskDto[] | undefined;
   error: Error | null;
 } {
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: ['tasks', { milestone_id: milestoneId }] as const,
     queryFn: ({ signal }) => listAllTasks({ milestone_id: milestoneId, signal }),
     staleTime: 30 * 1000,

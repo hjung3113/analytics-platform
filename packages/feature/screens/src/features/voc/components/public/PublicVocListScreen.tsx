@@ -18,7 +18,8 @@ import {
   RowSelectionBar, ToggleGroup, ToggleGroupItem, cn,
   isFocusUnclaimed,
 } from '@ap/ui';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentInfiniteQuery, useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { isFinalAnswer, withdrawAnswers } from '../../../../lib/query/refused-read';
 import { PUBLIC_VOC_PAGES_KEY, publicVocListsRefusedWith } from '../../hooks/publicVocRefusal';
@@ -62,7 +63,7 @@ export function PublicVocListScreen({
   const client = useQueryClient();
   const queryKey = [...PUBLIC_VOC_PAGES_KEY, { q, mine, systemId }] as const;
   // The cursor never enters the URL or the key; any key change restarts at page one.
-  const list = useInfiniteQuery({
+  const list = useContentInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ signal, pageParam }) =>
@@ -74,12 +75,12 @@ export function PublicVocListScreen({
     staleTime: 30_000,
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
   });
-  const systems = useQuery({
+  const systems = useContentQuery({
     queryKey: ['managed-systems', { includeArchived: false }],
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived: false, signal }),
   });
   const items = React.useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
-  const error = list.isFetchNextPageError && items.length > 0 ? null : list.error;
+  const error = list.isFetchNextPageError && items.length > 0 ? null : (list.nextPageError ?? list.error);
   const retryNextPageOnly = items.length === 0 && list.hasNextPage && list.isFetchNextPageError;
 
   const writeSearch = React.useCallback((draft: string): boolean | undefined => {

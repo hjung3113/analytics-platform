@@ -22,7 +22,8 @@ import { useHostSeam } from '../../../../lib/host/host-seam';
 import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { createDecisionUndoToastAction } from '@ap/ui';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { type UseQueryResult } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { useFindingStatusMutation } from '../../hooks/useFindingStatusMutation';
 
@@ -75,12 +76,12 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     () => new Map((actors ?? []).map((actor) => [actor.id, readableActorLabel(actor)])),
     [actors],
   );
-  const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
+  const managedSystemsQuery = useContentQuery(managedSystemsCatalogQuery());
   const managedSystemsById = React.useMemo(
     () => new Map((managedSystemsQuery.data?.items ?? []).map((ms) => [ms.id, ms.name])),
     [managedSystemsQuery.data?.items],
   );
-  const analyticsAreasQuery = useQuery(
+  const analyticsAreasQuery = useContentQuery(
     analyticsAreasCatalogQuery(finding.primary_managed_system_id),
   );
   const analyticsAreasById = React.useMemo(
@@ -88,7 +89,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     [analyticsAreasQuery.data?.items],
   );
   const linkedVocQuery = useVocDetail(finding.source_type === 'voc' ? finding.source_id : null);
-  const linkedTaskQuery = useQuery({
+  const linkedTaskQuery = useContentQuery({
     queryKey: ['task', finding.linked_task_id] as const,
     queryFn: ({ signal }) => getTask(finding.linked_task_id as string, signal),
     enabled: finding.linked_task_id !== null,

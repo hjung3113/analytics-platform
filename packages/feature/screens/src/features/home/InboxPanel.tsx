@@ -11,7 +11,8 @@ import {
   TooltipTrigger,
   isFocusUnclaimed,
 } from '@ap/ui';
-import { CancelledError, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CancelledError, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentInfiniteQuery, useContentQuery } from '../../lib/query/use-read';
 import { Archive, Check } from 'lucide-react';
 import * as React from 'react';
 
@@ -146,7 +147,7 @@ export function InboxPanel({
     notifyError(mapUnknownError(error).message);
   };
   const listKey = [...notificationsQueryKey, 'list', recent ? 'recent' : filter] as const;
-  const list = useInfiniteQuery({
+  const list = useContentInfiniteQuery({
     queryKey: listKey,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal, meta }) =>
@@ -178,7 +179,7 @@ export function InboxPanel({
   const actorIds = [...new Set(items
     .map((notification) => notification.detail['actor_id'])
     .filter((actorId): actorId is string => typeof actorId === 'string' && ACTOR_ID_PATTERN.test(actorId)))].sort();
-  const resolvedActors = useQuery({
+  const resolvedActors = useContentQuery({
     queryKey: ['notification-actors', ...actorIds],
     queryFn: ({ signal }) => resolveActors({ actorIds }, signal),
     enabled: actorIds.length > 0,
@@ -397,7 +398,7 @@ function NotificationReturnAction({ notification, disabled, below, onMarkRead }:
   // requester's own detail once; a payload address, if the server adds one, skips that read.
   const payloadIntent = notification.detail['return_route_intent'];
   const intent = typeof payloadIntent === 'string' ? payloadIntent : null;
-  const ownerDetail = useQuery({
+  const ownerDetail = useContentQuery({
     queryKey: permissionRequestOwnerDetailKey(subjectId),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(subjectId, signal),
     enabled: resolveReturn !== null && intent === null,

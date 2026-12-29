@@ -20,7 +20,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 
 interface LinkTaskModalProps {
@@ -34,7 +35,7 @@ export function LinkTaskModal({ finding, open, onClose }: LinkTaskModalProps): R
   const queryClient = useQueryClient();
   const [selectedTaskId, setSelectedTaskId] = React.useState('');
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
-  const tasksQuery = useQuery({
+  const tasksQuery = useContentQuery({
     queryKey: ['tasks', 'finding-link-picker', finding.primary_managed_system_id] as const,
     queryFn: ({ signal }) =>
       listAllTasks({ managed_system_id: finding.primary_managed_system_id, signal }),

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { Plus } from 'lucide-react';
 import { Button, ListShell, ObjectRow, personFallbackLabel } from '@ap/ui';
 import { resolveActors } from '../../../lib/api/actors';
@@ -45,13 +45,13 @@ export function DepartmentRulesScreen({ renderDetail }: {
   // A denial also drops the create intent, so a later authorized read leaves the drawer closed.
   useEffect(() => { if (!admin.allowed) setCreating(false); }, [admin.allowed]);
   const actorIds = [...new Set(rows.map(rule => rule.created_by_actor_id))].sort();
-  const actors = useQuery({
+  const actors = useContentQuery({
     queryKey: ['department-rule-creators', actorIds],
     queryFn: ({ signal }) => resolveActors({ actorIds }, signal),
     enabled: actorIds.length > 0,
     retry: false,
   });
-  const systems = useQuery({
+  const systems = useContentQuery({
     ...managedSystemsCatalogQuery(),
     enabled: rows.some(rule => rule.managed_system_id !== null),
   });

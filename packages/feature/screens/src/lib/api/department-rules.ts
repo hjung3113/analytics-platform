@@ -6,7 +6,8 @@ import {
   type CreateDepartmentRule,
   type DepartmentRuleItem,
 } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, isCurrentAdminData, readAdminList } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
@@ -16,7 +17,7 @@ const queryKey = ['permission-department-rules'] as const;
 
 export function useDepartmentRules() {
   const client = useQueryClient();
-  return useQuery({
+  return useContentQuery({
     queryKey,
     queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, queryKey, async () =>
       (await apiRequest('GET', path, departmentRulesResponseSchema, { signal })).data.items, { signal }),

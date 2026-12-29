@@ -6,7 +6,7 @@ import { useHostNotice } from '../../../../lib/host/host-seam';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { FindingSeverity, VocDetailEnvelope, VocListItem, VocOwnerCandidates } from '@ap/feature-shared';
 import type { PickerOption } from '../../../../ui/index';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { useTriageCommand } from '../../hooks/useTriageCommand';
 import {
@@ -84,7 +84,7 @@ export function useTriagePanelController({
     voc,
     panelDrafts,
   );
-  const ownerCandidatesQuery = useQuery<VocOwnerCandidates>({
+  const ownerCandidatesQuery = useContentQuery<VocOwnerCandidates>({
     queryKey: ['voc', normalizeVocId(voc.id), 'owner-candidates'] as const,
     queryFn: ({ signal }) => fetchVocOwnerCandidates(voc.id, signal),
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
@@ -118,7 +118,7 @@ export function useTriagePanelController({
     return map;
   }, [candidates]);
 
-  const analyticsAreasQuery = useQuery(analyticsAreasCatalogQuery(voc.primary_managed_system_id));
+  const analyticsAreasQuery = useContentQuery(analyticsAreasCatalogQuery(voc.primary_managed_system_id));
   const aaOptions: PickerOption[] = React.useMemo(
     () =>
       (analyticsAreasQuery.data?.items ?? [])

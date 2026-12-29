@@ -5,7 +5,7 @@ import { apiRequest } from '../../../lib/api/client';
 import { ApiParseError } from '../../../lib/api/types';
 import { listVocClustersResponseSchema } from '@ap/feature-shared';
 import type { ListVocClustersResponse } from '@ap/feature-shared';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { type ContentQueryResult, useContentQuery } from '../../../lib/query/use-read';
 
 export function vocClusterListKey(managedSystemId?: string) {
   return ['voc-clusters', { managedSystemId }] as const;
@@ -13,8 +13,8 @@ export function vocClusterListKey(managedSystemId?: string) {
 
 export function useVocClusterList(
   managedSystemId?: string,
-): UseQueryResult<ListVocClustersResponse> {
-  return useQuery({
+): ContentQueryResult<ListVocClustersResponse> {
+  return useContentQuery({
     queryKey: vocClusterListKey(managedSystemId),
     queryFn: async ({ signal }) => {
       const path = managedSystemId

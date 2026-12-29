@@ -7,14 +7,14 @@ import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import { LIST_MAX_LIMIT, listFindingsResponseSchema } from '@ap/feature-shared';
 import type { ListFindingsResponse } from '@ap/feature-shared';
-import { type UseQueryResult, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { type ContentQueryResult, useContentInfiniteQuery, useContentQuery } from '../../../lib/query/use-read';
 
 export function useFindingsList(
   managedSystemId?: string,
   execution?: 'none',
   enabled = true,
-): UseQueryResult<ListFindingsResponse> {
-  return useQuery({
+): ContentQueryResult<ListFindingsResponse> {
+  return useContentQuery({
     queryKey: ['findings', { managedSystemId, execution }] as const,
     queryFn: async ({ signal }) => {
       // Callers pick from the whole set, so follow the cursor of the paged endpoint (cap 100).
@@ -61,7 +61,7 @@ export function useFindingsPages(
     'pages',
     { managedSystemId, execution, assignment, analyticsAreaId, status, q },
   ] as const;
-  return useInfiniteQuery({
+  return useContentInfiniteQuery({
     queryKey,
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(queryKey, previousData, previousQuery),
@@ -95,7 +95,7 @@ export function useFindingsPages(
 }
 
 export function useFindingsTotal(managedSystemId: string | undefined, enabled: boolean) {
-  return useQuery({
+  return useContentQuery({
     queryKey: ['findings', 'total', { managedSystemId }],
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ limit: '1' });

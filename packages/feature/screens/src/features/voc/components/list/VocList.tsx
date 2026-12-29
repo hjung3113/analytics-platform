@@ -27,7 +27,7 @@ import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceAct
 import type { VocListItem } from '@ap/feature-shared';
 import { managedSystemMarkColor } from '../../../../ui/index';
 import { Button, EmptyState } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { useMemo } from 'react';
 import { VocInboxRow, VocInboxRowSkeleton, VocInboxTable } from './VocInboxTable';
@@ -39,7 +39,7 @@ import { VocRowSkeleton } from './VocRowSkeleton';
 // ---------------------------------------------------------------------------
 
 function useManagedSystemMap(): Record<string, ResolvedManagedSystem> {
-  const { data } = useQuery(managedSystemsCatalogQuery());
+  const { data } = useContentQuery(managedSystemsCatalogQuery());
 
   return useMemo(() => {
     if (!data) return {};
@@ -61,7 +61,7 @@ function useManagedSystemMap(): Record<string, ResolvedManagedSystem> {
 // ---------------------------------------------------------------------------
 
 function useAnalyticsAreaMap(): Record<string, string> {
-  const { data } = useQuery(analyticsAreasCatalogQuery());
+  const { data } = useContentQuery(analyticsAreasCatalogQuery());
 
   return useMemo(() => {
     if (!data) return {};

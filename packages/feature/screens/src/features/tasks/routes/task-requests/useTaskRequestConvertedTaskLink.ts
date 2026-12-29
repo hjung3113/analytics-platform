@@ -2,7 +2,8 @@ import { fetchTaskRequestEntityLinks } from '../../../../lib/api/entity-links';
 import { ApiParseError } from '../../../../lib/api/types';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { EntityLinkTargetSummary, ListEntityLinksResponse } from '@ap/feature-shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 
 export type ConvertedTaskSummary = Extract<EntityLinkTargetSummary, { type: 'task' }>;
 
@@ -11,7 +12,7 @@ export type ConvertedTaskSummary = Extract<EntityLinkTargetSummary, { type: 'tas
 export function useTaskRequestConvertedTaskLink(taskRequestId: string, enabled: boolean) {
   const client = useQueryClient();
   const queryKey = ['entity-links', 'task-request', taskRequestId, 'converted_to'] as const;
-  return useQuery({
+  return useContentQuery({
     queryKey,
     queryFn: ({ signal }) => fetchTaskRequestEntityLinks(taskRequestId, { signal }),
     select: (response) => convertedTaskSummaryFromEntityLinks(taskRequestId, response),

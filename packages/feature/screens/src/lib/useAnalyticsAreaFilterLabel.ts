@@ -1,11 +1,11 @@
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from './query/use-read';
 import { ANALYTICS_AREA_FILTER_COPY as COPY } from './copy/analytics-areas';
 import { analyticsAreasCatalogQuery } from './cross-system/analyticsAreasCatalog';
 
 /** Resolve only through the authorized catalog, including archived classifications. */
 export function useAnalyticsAreaFilterLabel(area: string | undefined, managedSystemId?: string) {
   const scope = managedSystemId === 'all' ? undefined : managedSystemId;
-  const catalog = useQuery({
+  const catalog = useContentQuery({
     ...analyticsAreasCatalogQuery(scope),
     enabled: area !== undefined && area !== 'unset',
     retry: false,

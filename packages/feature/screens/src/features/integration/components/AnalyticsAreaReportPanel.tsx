@@ -4,7 +4,7 @@ import { useMeBridge } from '../../../lib/api/me';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
 import { AREA_REPORT_COPY as COPY } from '../../../lib/copy/area-report';
 import { Button, PermissionBlockedPanel, SkeletonRows } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { useEffect } from 'react';
 import { AnalyticsAreaReportTable } from './AnalyticsAreaReportTable';
 
@@ -32,7 +32,7 @@ export function AnalyticsAreaReportPanel({
   onInvalidCursor: () => void;
 }) {
   const me = useMeBridge();
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: [
       'dashboard-area-report',
       me.data?.workspace_id,

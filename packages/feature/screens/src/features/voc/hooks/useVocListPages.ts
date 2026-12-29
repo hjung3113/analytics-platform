@@ -2,7 +2,8 @@ import { concreteListSystemId, isListForbidden, listForbiddenHint } from '../../
 import { permissionCheckStatus } from '../../../lib/cross-system/permission-check-status';
 import { permissionCheckQueryOptions } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
-import { hashKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQueryClient } from '@tanstack/react-query';
+import { useContentInfiniteQuery, useContentQuery } from '../../../lib/query/use-read';
 import { useState } from 'react';
 import { isVocListAnswerAfterRemoval, useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
 import { vocListPagesKey } from '../lib/voc-list-pages-cache';
@@ -100,7 +101,7 @@ export function useVocListPages(params: UseVocListPagesParams) {
     };
     setRequested(transition);
   }
-  const list = useInfiniteQuery({
+  const list = useContentInfiniteQuery({
     queryKey,
     placeholderData: (previousData, previousQuery) =>
       transition.block ||
@@ -128,7 +129,7 @@ export function useVocListPages(params: UseVocListPagesParams) {
     ...(systemId !== undefined ? { managedSystemId: systemId } : {}),
   });
   const denialIdentity = [keyHash, list.errorUpdatedAt, list.errorUpdateCount] as const;
-  const check = useQuery({
+  const check = useContentQuery({
     ...checkOptions,
     // A new denial needs its own response, even if a shared point check is still in flight.
     // Keep the shared key prefix so permission-request mutations can invalidate this check.

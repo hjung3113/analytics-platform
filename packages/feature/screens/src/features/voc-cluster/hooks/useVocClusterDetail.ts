@@ -6,10 +6,10 @@ import { apiRequest } from '../../../lib/api/client';
 import { ApiParseError } from '../../../lib/api/types';
 import { vocClusterDtoSchema } from '@ap/feature-shared';
 import type { VocClusterDto } from '@ap/feature-shared';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { type ContentQueryResult, useContentQuery } from '../../../lib/query/use-read';
 
-export function useVocClusterDetail(id: string | null | undefined): UseQueryResult<VocClusterDto> {
-  return useQuery({
+export function useVocClusterDetail(id: string | null | undefined): ContentQueryResult<VocClusterDto> {
+  return useContentQuery({
     queryKey: ['voc-cluster', id] as const,
     queryFn: async ({ signal }) => {
       const res = await apiRequest<VocClusterDto>(

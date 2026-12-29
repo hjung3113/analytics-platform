@@ -7,7 +7,8 @@ import { vocPublicQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { ApiError } from '../../../../lib/api/types';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { PublicVocView } from '@ap/feature-shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import type * as React from 'react';
 import { removePublicVocFromPages } from '../../hooks/publicVocRefusal';
 import { ReaderVocFailed, ReaderVocLoading, ReaderVocNotFound, type ReaderVocVariant } from '../detail/ReaderVocLayout';
@@ -27,7 +28,7 @@ export interface VocReadingPaneProps {
 
 export function VocReadingPane({ vocId, variant = 'page', actions, unavailableActions = actions }: VocReadingPaneProps): React.ReactElement {
   const client = useQueryClient();
-  const query = useQuery<PublicVocView>({
+  const query = useContentQuery<PublicVocView>({
     queryKey: vocPublicQueryKey(vocId),
     queryFn: ({ signal }) => fetchPublicVoc(vocId, signal),
     staleTime: 30_000,

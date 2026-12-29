@@ -1,7 +1,8 @@
 // The permission check of every screen, fetched through `client.ts` (`fetchPermissionCheckViaClient`) and without the `../api` barrel
 // the platform bridge graph bans. `usePermissionCheck` has the same query key but keeps the former answer when a check is refused.
 
-import { useQuery, type QueryFunctionContext, type UseQueryOptions } from '@tanstack/react-query';
+import { type QueryFunctionContext, type UseQueryOptions } from '@tanstack/react-query';
+import { useCheckQuery } from '../query/use-read';
 
 import { fetchPermissionCheckViaClient, type PermissionCheckResponse } from '../api/permission-reads';
 import { withdrawOnRefusal } from '../query/refused-read';
@@ -39,7 +40,7 @@ export function usePermissionCheckBridge(
     { denialIdentity?: readonly (string | number)[] } = {},
 ) {
   const query = permissionCheckQueryOptions(args);
-  return useQuery<PermissionCheckResponse>({
+  return useCheckQuery<PermissionCheckResponse>({
     ...query, enabled: true, ...options,
     ...(denialIdentity && {
       // Denials need a check that starts after they arrive, even if a point check is in flight.

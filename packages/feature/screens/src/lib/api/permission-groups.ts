@@ -8,7 +8,8 @@ import {
   type SharePermissionGroup, type ListPermissionGroupsQuery, type DecidePermissionRequestBatch,
   type SubmitMoreInfoPermissionRequestBatch,
 } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 import { apiRequest } from './client';
 import { apiPath, withRequestedId } from './path';
 
@@ -43,7 +44,7 @@ export async function submitMoreInfoPermissionRequestBatch(id: string, body: Sub
   return (await apiRequest('POST', apiPath`/permission-requests/batch/${id}/submit-more-info`, submitMoreInfoPermissionRequestBatchResultSchema, { body: submitMoreInfoPermissionRequestBatchSchema.parse(body), idempotencyKey })).data;
 }
 export function usePermissionGroups(query: ListPermissionGroupsQuery = {}, enabled = true) {
-  return useQuery({ queryKey: [...permissionGroupsKey, query], queryFn: ({ signal }) => fetchPermissionGroups(query, signal), retry: false, enabled });
+  return useContentQuery({ queryKey: [...permissionGroupsKey, query], queryFn: ({ signal }) => fetchPermissionGroups(query, signal), retry: false, enabled });
 }
 export function usePermissionGroupWrite<T, R>(write: (args: T) => Promise<R>) {
   const client = useQueryClient();

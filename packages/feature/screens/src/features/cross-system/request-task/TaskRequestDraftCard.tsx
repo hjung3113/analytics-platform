@@ -6,7 +6,7 @@ import {
 import { OutlineBadge } from '../../../ui/index';
 import { Button, FieldLabel, type FormExitRef, Textarea, useFormSurface } from '@ap/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { ArrowRight, Check, ClipboardList, X } from 'lucide-react';
 import * as React from 'react';
 import { useForm } from 'react-hook-form';
@@ -65,7 +65,7 @@ export function TaskRequestDraftCard({
     };
   }, [setFocus]);
 
-  const pendingRequests = useQuery({
+  const pendingRequests = useContentQuery({
     queryKey: ['task-requests', 'pending-source', source?.type, source?.id] as const,
     queryFn: ({ signal }) => fetchAllTaskRequests({ status: 'pending_review', signal }),
     enabled: source !== undefined,

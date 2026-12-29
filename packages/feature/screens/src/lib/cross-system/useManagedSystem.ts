@@ -1,5 +1,5 @@
 import { managedSystemMarkColor } from '../../ui/index';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 import { useMemo } from 'react';
 import { managedSystemsCatalogQuery } from './useManagedSystemNames';
 
@@ -11,7 +11,7 @@ export interface ResolvedManagedSystem {
 }
 
 export function useManagedSystem(id: string | null | undefined): ResolvedManagedSystem | null {
-  const { data } = useQuery(managedSystemsCatalogQuery());
+  const { data } = useContentQuery(managedSystemsCatalogQuery());
 
   return useMemo(() => {
     if (!id || !data) return null;

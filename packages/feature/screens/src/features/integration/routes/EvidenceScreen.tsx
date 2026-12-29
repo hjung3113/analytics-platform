@@ -19,7 +19,7 @@ import {
   SearchInput,
   Skeleton,
 } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ListDenialFocus } from '../../../components/ListAccessRequestPanel';
@@ -129,7 +129,7 @@ function EvidenceSession({
   const origin = useRef<string | null>(null);
   const pendingCloseFocus = useRef(false);
   const searchRef = useRef<HTMLDivElement>(null);
-  const list = useQuery({
+  const list = useContentQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),
       viewer,
@@ -154,7 +154,7 @@ function EvidenceSession({
     gcTime: 0,
     staleTime: 0,
   });
-  const detail = useQuery({
+  const detail = useContentQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),
       viewer,
@@ -184,8 +184,8 @@ function EvidenceSession({
   if (pages.refresh !== refresh && !manualRefresh)
     setPages({ refresh, root: pageKey, entries: new Map() });
   else if (
-    list.isSuccess &&
-    !list.isFetching &&
+    list.confirmed &&
+    list.data !== undefined &&
     pages.entries.get(pageKey)?.response !== list.data
   ) {
     const entries = pages.refresh === refresh ? new Map(pages.entries) : new Map();
@@ -492,7 +492,7 @@ function EvidenceSession({
                   />
                 ))
             )}
-            {!blocked && items.length > 0 && list.isError && (
+            {!blocked && items.length > 0 && (list.isError || list.reread != null) && (
               <ListStateMessage
                 variant="error"
                 title={COPY.moreError}
@@ -500,7 +500,7 @@ function EvidenceSession({
               />
             )}
             {!blocked && scopedPermission.state !== 'checking' && scopedPermission.state !== 'error'
-              && items.length > 0 && !list.isError && lastPage?.has_more && (
+              && items.length > 0 && !list.isError && list.reread == null && lastPage?.has_more && (
               <div className="p-4">
                 <Button
                   variant="subtle"

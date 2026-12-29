@@ -21,7 +21,7 @@ import {
   type TaskDetailDto,
   type VocDetailEnvelope,
 } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import type { TrailOpenKind } from './LinkedEntityTrailSection';
 import { hasSimilarVocSection } from './SimilarVocSection';
@@ -80,7 +80,7 @@ export function useVocDetailPanelController({
     () => new Map((actors ?? []).map((actor) => [actor.id, actor])),
     [actors],
   );
-  const analyticsAreasQuery = useQuery(analyticsAreasCatalogQuery(voc.primary_managed_system_id));
+  const analyticsAreasQuery = useContentQuery(analyticsAreasCatalogQuery(voc.primary_managed_system_id));
   const analyticsAreasById = React.useMemo(
     () => new Map((analyticsAreasQuery.data?.items ?? []).map((area) => [area.id, area.name])),
     [analyticsAreasQuery.data?.items],
@@ -92,7 +92,7 @@ export function useVocDetailPanelController({
       : allowedTaskLink?.target_type === 'task'
         ? allowedTaskLink.target_id
         : null;
-  const linkedTaskQuery = useQuery({
+  const linkedTaskQuery = useContentQuery({
     queryKey: ['task', linkedTaskId] as const,
     queryFn: ({ signal }) => getTask(linkedTaskId as string, signal),
     enabled: linkedTaskId !== null && canRenderAllowedTask,

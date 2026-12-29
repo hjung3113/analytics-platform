@@ -1,4 +1,5 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 
 import type { CoverageThresholds, CoverageThresholdsPatch } from '@ap/feature-shared';
 
@@ -37,7 +38,7 @@ async function patchWorkspaceSettings(body: UpdateWorkspaceSettings): Promise<Wo
 }
 
 export function useWorkspaceSettings() {
-  return useQuery({
+  return useContentQuery({
     queryKey: workspaceSettingsQueryKey,
     queryFn: ({ signal }) => fetchWorkspaceSettings(signal),
     behavior: withdrawOnRefusal<WorkspaceSettings>(),

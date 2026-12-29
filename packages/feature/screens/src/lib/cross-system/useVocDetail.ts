@@ -3,10 +3,9 @@ import {
   type Query,
   type QueryClient,
   type QueryFunctionContext,
-  type UseQueryResult,
-  useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { type ContentQueryResult, useContentQuery } from '../query/use-read';
 import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
 import {
   clearVocConversations,
@@ -151,9 +150,9 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
   };
 }
 
-export function useVocDetail(id: string | null | undefined): UseQueryResult<VocDetailResult> {
+export function useVocDetail(id: string | null | undefined): ContentQueryResult<VocDetailResult> {
   const client = useQueryClient();
-  return useQuery<VocDetailResult>({
+  return useContentQuery<VocDetailResult>({
     ...vocDetailQueryOptions(client, id ?? ''),
     queryKey: vocDetailQueryKey(id),
     enabled: Boolean(id),

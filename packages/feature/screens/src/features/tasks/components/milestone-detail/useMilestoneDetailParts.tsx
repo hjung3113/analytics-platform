@@ -7,7 +7,7 @@ import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-f
 import { useHostTitle } from '../../../../lib/host/host-seam';
 import type { MilestoneDetailDto } from '@ap/feature-shared';
 import { DirtyConfirmation, PermissionBlockedPanel } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { MilestoneDetailContent } from './MilestoneDetailContent';
 import { useMilestoneStatusEdit } from './useMilestoneStatusEdit';
@@ -53,7 +53,7 @@ export function useMilestoneDetailParts({
   onTitleDirtyChange,
 }: MilestoneDetailPanelProps): MilestoneDetailParts {
   const scrollRef = React.useRef<HTMLDivElement>(null);
-  const milestoneQuery = useQuery({
+  const milestoneQuery = useContentQuery({
     queryKey: ['milestone', milestoneId] as const,
     queryFn: ({ signal }) => getMilestone(milestoneId, signal),
     staleTime: 30 * 1000,

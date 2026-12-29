@@ -38,7 +38,8 @@ import {
   isFocusUnclaimed,
 } from '@ap/ui';
 import type { VocClusterDto } from '@ap/feature-shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { useState } from 'react';
 import {
@@ -76,7 +77,7 @@ function useClusterEmptyListPermission({
   empty: boolean;
 }): ScopedEmptyListPermission & { retry?: () => void } {
   const enabled = empty && systemId !== undefined;
-  const scopeQuery = useQuery({
+  const scopeQuery = useCheckQuery({
     queryKey: clusterListScopeKey(actorContext),
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient(CLUSTER_LIST_CAPABILITY, { signal }),
     enabled,
@@ -322,7 +323,7 @@ export function VocClusterListShell({
       return;
     }
 
-    if (!selectedDetailQuery.isSuccess || selectedDetailQuery.isFetching) return;
+    if (!selectedDetailQuery.confirmed || !selectedDetailQuery.data) return;
     const outsideManagedSystem =
       managedSystemId !== undefined &&
       selectedDetailQuery.data.primary_managed_system_id !== managedSystemId;
@@ -339,8 +340,7 @@ export function VocClusterListShell({
     pauseClusterSelection,
     listUsable,
     selectedDetailQuery.data,
-    selectedDetailQuery.isSuccess,
-    selectedDetailQuery.isFetching,
+    selectedDetailQuery.confirmed,
     selectedId,
     selectedInList,
     selectedVisibleInList,

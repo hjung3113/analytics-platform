@@ -3,7 +3,7 @@
 // the reason requirement, the Role Level and tokens. Its own module so bridge pages reach it without the `.` barrel.
 
 import { type DeclaredCapabilityItem, listDeclaredCapabilitiesResponseSchema } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../query/use-read';
 
 import { apiRequest } from './client';
 
@@ -23,7 +23,7 @@ export async function fetchDeclaredCapabilities(signal?: AbortSignal): Promise<D
 
 /** Empty until loaded (or on failure): a declared name then shows its id, which is still accurate. */
 export function useDeclaredCapabilities(enabled = true): readonly DeclaredCapabilityItem[] {
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: declaredCapabilitiesKey,
     queryFn: ({ signal }) => fetchDeclaredCapabilities(signal),
     enabled,

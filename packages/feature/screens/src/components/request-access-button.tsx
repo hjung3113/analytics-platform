@@ -35,7 +35,8 @@ import {
   useImeEnterGuard,
   type PermissionBlockedPanelProps,
 } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery } from '../lib/query/use-read';
 import { type ReactNode, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { mapUnknownError } from '../lib/api/errorMapper';
@@ -138,7 +139,7 @@ export function RequestAccessButton(props: RequestAccessButtonProps) {
 }
 
 function useOpenRequest(capability: string, managedSystemId: string | undefined, { enabled, pending }: { enabled: boolean; pending?: boolean | undefined }) {
-  const open = useQuery({
+  const open = useCheckQuery({
     queryKey: permissionRequestsMineKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ signal }),
     enabled: enabled && pending === undefined,
@@ -160,7 +161,7 @@ function RequestAccessLink({ capability, managedSystemId, pending, requestEligib
   const container = useRef<HTMLDivElement>(null);
   const qc = useQueryClient();
   const canRequest = requestEligibility === undefined || requestEligibility === 'available';
-  const mine = useQuery({
+  const mine = useCheckQuery({
     queryKey: permissionRequestsMineAllKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     enabled: canRequest && pending !== true,

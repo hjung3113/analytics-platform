@@ -7,13 +7,14 @@ import type {
   ResolvePublicUpdateReviewCandidateResponse,
 } from '@ap/feature-shared';
 import { resolvePublicUpdateReviewCandidateResponseSchema } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { normalizeVocId, vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
 
 export function usePublicUpdateReviewCandidates(vocId: string, enabled: boolean) {
   const normalizedId = normalizeVocId(vocId);
-  return useQuery<ListPublicUpdateReviewCandidatesResponse>({
+  return useContentQuery<ListPublicUpdateReviewCandidatesResponse>({
     queryKey: ['voc-public-update-candidates', normalizedId],
     queryFn: async ({ signal }) => {
       const response = await apiClient<ListPublicUpdateReviewCandidatesResponse>(

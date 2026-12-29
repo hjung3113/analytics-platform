@@ -4,12 +4,12 @@ import {
   type EvidenceHighlightDto,
   listEvidenceHighlightsResponseSchema,
 } from '@ap/feature-shared';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { type ContentQueryResult, useContentQuery } from '../../../lib/query/use-read';
 
 export function useEvidenceHighlights(
   findingId: string | null | undefined,
-): UseQueryResult<EvidenceHighlightDto[]> {
-  return useQuery({
+): ContentQueryResult<EvidenceHighlightDto[]> {
+  return useContentQuery({
     queryKey: ['finding', findingId, 'evidence-highlights'] as const,
     queryFn: async ({ signal }) => {
       const res = await apiRequest(

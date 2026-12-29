@@ -5,7 +5,8 @@ import { ApiError, isPermissionDenied } from '../../../lib/api/types';
 import { TASK_MILESTONE_COPY } from '../../../lib/copy/tasks';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { useEffect, useRef, useState } from 'react';
 import { MILESTONE_STATUS_LABELS } from './MilestoneStatusBadge';
 
@@ -81,7 +82,7 @@ export function TaskMilestoneEditor({
 
   // Same cache segment as the Milestones route (['milestones', …]) so
   // ['milestones'] invalidations reach it; loads only while open.
-  const choices = useQuery({
+  const choices = useContentQuery({
     queryKey: ['milestones', 'task-options', managedSystemId] as const,
     queryFn: ({ signal }) => listMilestones({ managed_system_id: managedSystemId, signal }),
     enabled: editing,

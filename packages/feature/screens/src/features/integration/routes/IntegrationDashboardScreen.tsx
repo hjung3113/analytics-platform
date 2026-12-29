@@ -12,7 +12,7 @@ import {
   ProgressMeter,
   Skeleton,
 } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { FileText, Layers, Link2, RefreshCw } from 'lucide-react';
 import * as React from 'react';
 import { RecoveryFreshness } from '../recovery/RecoveryFreshness';
@@ -55,7 +55,7 @@ export function IntegrationDashboardScreen({
   const surfaceScopeSearch =
     managedSystem === undefined ? '' : `?managedSystem=${encodeURIComponent(managedSystem)}`;
 
-  const summary = useQuery({
+  const summary = useContentQuery({
     queryKey: ['dashboard-summary', managedSystemId] as const,
     queryFn: ({ signal }) =>
       fetchDashboardSummary({
@@ -64,7 +64,7 @@ export function IntegrationDashboardScreen({
       }),
     retry: false,
   });
-  const systems = useQuery({ ...managedSystemsCatalogQuery(), retry: false });
+  const systems = useContentQuery({ ...managedSystemsCatalogQuery(), retry: false });
 
   const queues = React.useMemo(() => {
     const byId = new Map<
@@ -132,7 +132,7 @@ export function IntegrationDashboardScreen({
         </div>
         <RecoveryFreshness
           computedAt={summary.data?.computed_at}
-          failed={summary.isError}
+          failed={summary.isError || summary.reread != null}
           updatedAt={summary.dataUpdatedAt}
         />
 

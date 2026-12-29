@@ -4,7 +4,7 @@ import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 import { AREA_REPORT_COPY as AREA_COPY } from '../../../lib/copy/area-report';
 import { analyticsAreasCatalogQuery } from '../../../lib/cross-system/analyticsAreasCatalog';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 
 const ALL = 'all';
 
@@ -28,7 +28,7 @@ export function VocAreaFilterSelect({
   // `all` and an absent Managed System both query without a System scope.
   const scope =
     managedSystemId !== undefined && managedSystemId !== ALL ? managedSystemId : undefined;
-  const capabilityScope = useQuery({
+  const capabilityScope = useContentQuery({
     queryKey: ['managed-system-scope', actorId, 'voc.read'] as const,
     enabled: actorId !== undefined,
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient('voc.read', { signal }),
@@ -36,13 +36,13 @@ export function VocAreaFilterSelect({
     retry: false,
   });
   // Reuse the global Managed System switcher's visible registry query.
-  const systems = useQuery({
+  const systems = useContentQuery({
     queryKey: ['managed-systems', 'scope-selector'] as const,
     queryFn: ({ signal }) => fetchManagedSystems({ signal }),
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const areas = useQuery({ ...analyticsAreasCatalogQuery(scope), retry: false });
+  const areas = useContentQuery({ ...analyticsAreasCatalogQuery(scope), retry: false });
 
   const systemNames = new Map((systems.data?.items ?? []).map((item) => [item.id, item.name]));
   // A background refetch keeps the last known scope; only no data yet (pending/failed) hides areas.

@@ -399,8 +399,10 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/menus.ts', code: `const m = await import('@tanstack/react-query');`, rule: 'ap/restricted-import-source' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `const m = await import('@tanstack/react-query');`, rule: '' },
-  { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
-  { file: 'packages/feature/bridge/src/pages/SavedViews.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
+  { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQueryClient } from '@tanstack/react-query';`, rule: '' },
+  { file: 'packages/feature/bridge/src/pages/SavedViews.tsx', code: `import { useQueryClient } from '@tanstack/react-query';`, rule: '' },
+  { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: 'ap/no-direct-query-hook' },
+  { file: 'packages/feature/bridge/src/pages/SavedViews.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: 'ap/no-direct-query-hook' },
 
   // --- ADR-0067 (#575): `@ap/components/dock` is a host-only entry (shell, app); the dock engine is components-internal ---
   { file: 'packages/sdk/shell/src/x.ts', code: `import { DockLayout } from '@ap/components/dock';`, rule: '' },

@@ -39,7 +39,8 @@ import {
   useFormSurface,
   type FormExitRef,
 } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../lib/query/use-read';
 import * as React from 'react';
 import { permissionCheckRootKey } from '../../lib/cross-system/usePermissionCheckBridge';
 
@@ -50,7 +51,7 @@ export function OwnerPermissionRequestDialog({
   id: string;
   onClose: (options?: { removed?: boolean }) => void;
 }) {
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     retry: false,
@@ -58,7 +59,7 @@ export function OwnerPermissionRequestDialog({
   });
   // UX: requesters read scope as system names elsewhere (sidebar, Admin detail);
   // the shipped ['managed-systems', 'all'] lookup resolves them, short ID only as fallback.
-  const managedSystems = useQuery({ ...managedSystemsCatalogBridgeQuery(), retry: false });
+  const managedSystems = useContentQuery({ ...managedSystemsCatalogBridgeQuery(), retry: false });
   const managedSystemNames = Object.fromEntries(
     (managedSystems.data?.items ?? []).map((system) => [system.id, system.name]),
   );
@@ -83,7 +84,7 @@ export function OwnerPermissionRequestDialog({
           <OwnerForm
             detail={query.data}
             managedSystemNames={managedSystemNames}
-            readFailed={query.isError}
+            readFailed={query.isError || query.reread != null}
             refreshing={query.isFetching}
             refresh={() => query.refetch()}
             onClose={onClose}

@@ -1,4 +1,5 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../lib/query/use-read';
 import {
   CAPABILITIES,
   type ActorListItem,
@@ -36,7 +37,7 @@ export function SystemActorGrantStatus({
   const { canLink } = useHostSeam();
   const client = useQueryClient();
   const admin = useWorkspaceAdmin();
-  const grants = useQuery({
+  const grants = useContentQuery({
     ...permissionGrantsListQuery(client),
     enabled: TOKEN_ONLY_CAPABILITIES.length > 0 && actors.length > 0,
     retry: false,

@@ -23,7 +23,7 @@ import {
 } from '@ap/feature-shared';
 import type { CreateVocRequest, TipTapDoc } from '@ap/feature-shared';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -115,7 +115,7 @@ export function useVocComposeController({
   const [deniedSubmit, setDeniedSubmit] = React.useState<{ systemId: string; settledAt: number | null } | null>(null);
   const submittedMs = React.useRef('');
   // The targets are a pre-check only: while loading or failed nothing is blocked (the server decides at submit).
-  const targetsQuery = useQuery({
+  const targetsQuery = useContentQuery({
     queryKey: VOC_CREATE_TARGETS_QUERY_KEY,
     queryFn: ({ signal }) => fetchVocCreateTargets(signal),
     staleTime: VOC_CREATE_TARGETS_STALE_MS,
@@ -180,7 +180,7 @@ export function useVocComposeController({
     },
   });
 
-  const msQuery = useQuery({
+  const msQuery = useContentQuery({
     queryKey: ['managed-systems', { includeArchived: false }],
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived: false, signal }),
   });
@@ -216,7 +216,7 @@ export function useVocComposeController({
 
   // Same cache entry as the admin catalog (`analyticsAreasCatalogQuery`), read through `registry-reads` (bridge-safe).
   // Never subscribe to the cross-system `'all'` key while no system is selected, or cached areas from Inbox leak into compose (#4037 5-07).
-  const aaQuery = useQuery({
+  const aaQuery = useContentQuery({
     queryKey: ['analytics-areas', 'catalog', selectedMs || 'unselected'] as const,
     queryFn: ({ signal }) =>
       walkAnalyticsAreaPages(fetchAnalyticsAreas, {

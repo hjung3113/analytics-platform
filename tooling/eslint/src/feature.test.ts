@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { OBJECT_ASSIGN_LEGACY_COUNTS, OBJECT_ASSIGN_SELECTOR } from './feature.js';
-import { contracts, featureScreensPreset, featureServerPreset, featureServerUntypedPreset, featureSharedPreset } from './index.js';
+import { contracts, featureBridgePreset, featureScreensPreset, featureServerPreset, featureServerUntypedPreset, featureSharedPreset } from './index.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
@@ -573,5 +573,74 @@ describe('server preset: Object.assign ban (#4130)', () => {
       total += reported;
     }
     expect(total).toBeLessThanOrEqual(6);
+  });
+});
+
+describe('feature read-hook guard (#5016): forbid direct TanStack read hooks and effect .isSuccess', () => {
+  const lintBridge = async (relFile: string, code: string) => {
+    const cwd = path.join(REPO_ROOT, 'packages/feature/bridge');
+    const eslint = new ESLint({ cwd, overrideConfigFile: true, overrideConfig: featureBridgePreset });
+    const [result] = await eslint.lintText(code, { filePath: path.join(cwd, relFile) });
+    return (result?.messages ?? []).map((message) => `${message.ruleId ?? 'parse'}`);
+  };
+
+  it.each([
+    ['useQuery', "import { useQuery } from '@tanstack/react-query';\nexport const x = useQuery;\n"],
+    ['useInfiniteQuery', "import { useInfiniteQuery } from '@tanstack/react-query';\nexport const x = useInfiniteQuery;\n"],
+    ['useQueries', "import { useQueries } from '@tanstack/react-query';\nexport const x = useQueries;\n"],
+    ['useSuspenseQuery', "import { useSuspenseQuery } from '@tanstack/react-query';\nexport const x = useSuspenseQuery;\n"],
+  ])('rejects direct %s import in screens and bridge', async (_label, code) => {
+    expect(await lint(SCREENS, 'src/features/tasks/probe.ts', code)).toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/probe.ts', code)).toContain('ap/no-direct-query-hook');
+  });
+
+  it('allows type imports, useMutation, useQueryClient, defining module, tests, and temporary PR 1 exclusions', async () => {
+    const typeAndClient = "import { type UseQueryResult, useMutation, useQueryClient } from '@tanstack/react-query';\nexport type R = UseQueryResult;\nexport const f = [useMutation, useQueryClient];\n";
+    expect(await lint(SCREENS, 'src/features/tasks/probe.ts', typeAndClient)).not.toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/probe.ts', typeAndClient)).not.toContain('ap/no-direct-query-hook');
+
+    const directUseQuery = "import { useQuery } from '@tanstack/react-query';\nexport const x = useQuery;\n";
+    expect(await lint(SCREENS, 'src/lib/query/use-read.ts', directUseQuery)).not.toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, 'src/features/surveys/probe.ts', directUseQuery)).not.toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, 'src/lib/query/useConfirmedQueryValue.ts', directUseQuery)).not.toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, 'src/features/tasks/__tests__/probe.test.ts', directUseQuery)).not.toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/__tests__/probe.test.ts', directUseQuery)).not.toContain('ap/no-direct-query-hook');
+  });
+
+  it('rejects query.isSuccess inside useEffect/useLayoutEffect and allows confirmed and mutation.isSuccess', async () => {
+    const badEffect = `import { useEffect } from 'react';
+export function useProbe(listQuery: { isSuccess: boolean }) {
+  useEffect(() => {
+    if (listQuery.isSuccess) return;
+  }, [listQuery.isSuccess]);
+}
+`;
+    const badLayoutEffect = `import * as React from 'react';
+export function useProbe(listQuery: { isSuccess: boolean }) {
+  React.useLayoutEffect(() => {
+    if (listQuery.isSuccess) return;
+  }, [listQuery.isSuccess]);
+}
+`;
+    const goodConfirmed = `import { useEffect } from 'react';
+export function useProbe(listQuery: { confirmed?: boolean }) {
+  useEffect(() => {
+    if (listQuery.confirmed) return;
+  }, [listQuery.confirmed]);
+}
+`;
+    const goodMutation = `import { useMutation } from '@tanstack/react-query';
+import { useEffect } from 'react';
+export function useProbe() {
+  const save = useMutation({ mutationFn: async () => 1 });
+  useEffect(() => {
+    if (save.isSuccess) return;
+  }, [save.isSuccess]);
+}
+`;
+    expect(await lint(SCREENS, 'src/features/tasks/probe.ts', badEffect)).toContain('ap/no-effect-query-is-success');
+    expect(await lint(SCREENS, 'src/features/tasks/probe.ts', badLayoutEffect)).toContain('ap/no-effect-query-is-success');
+    expect(await lint(SCREENS, 'src/features/tasks/probe.ts', goodConfirmed)).not.toContain('ap/no-effect-query-is-success');
+    expect(await lint(SCREENS, 'src/features/tasks/probe.ts', goodMutation)).not.toContain('ap/no-effect-query-is-success');
   });
 });

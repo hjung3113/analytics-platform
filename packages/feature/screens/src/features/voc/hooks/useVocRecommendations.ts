@@ -8,7 +8,7 @@ import { apiPath } from '../../../lib/api/path';
 // Query key: ['voc-recommendations', vocId] — dismiss/confirm invalidate it.
 
 import type { VocRecommendationsResponse } from '@ap/feature-shared';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { type ContentQueryResult, useContentQuery } from '../../../lib/query/use-read';
 
 import { apiClient } from '../../../lib/api/client';
 import { normalizeVocId } from '../../../lib/cross-system/vocQueryKeys';
@@ -20,8 +20,8 @@ export function vocRecommendationsQueryKey(vocId: string | null | undefined) {
 
 export function useVocRecommendations(
   vocId: string | null | undefined,
-): UseQueryResult<VocRecommendationsResponse> {
-  return useQuery({
+): ContentQueryResult<VocRecommendationsResponse> {
+  return useContentQuery({
     queryKey: vocRecommendationsQueryKey(vocId),
     queryFn: async ({ signal }) => {
       const res = await apiClient<VocRecommendationsResponse>(

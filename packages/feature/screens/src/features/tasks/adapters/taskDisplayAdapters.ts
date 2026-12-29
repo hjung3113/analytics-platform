@@ -4,7 +4,7 @@ import { RESPONSIBILITY_COPY } from '../../../lib/copy/tasks';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
 import { shortId } from '../../../lib/identity';
 import type { TaskDto } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 export type TaskSeverity = 'low' | 'medium' | 'high' | 'critical';
@@ -15,7 +15,7 @@ export type TaskAssigneeResolution =
   | { kind: 'unresolved'; actorId: string };
 
 export function useTaskManagedSystemNames(): ReadonlyMap<string, string> {
-  const systemsQuery = useQuery(managedSystemsCatalogQuery());
+  const systemsQuery = useContentQuery(managedSystemsCatalogQuery());
 
   return React.useMemo(
     () => new Map((systemsQuery.data?.items ?? []).map((system) => [system.id, system.name])),
@@ -25,7 +25,7 @@ export function useTaskManagedSystemNames(): ReadonlyMap<string, string> {
 
 /** Full registry read (same cache as the names hook) for team-picker candidates. */
 export function useTaskManagedSystems(): readonly ManagedSystemDto[] {
-  const systemsQuery = useQuery(managedSystemsCatalogQuery());
+  const systemsQuery = useContentQuery(managedSystemsCatalogQuery());
   return systemsQuery.data?.items ?? [];
 }
 
@@ -49,7 +49,7 @@ export function useTaskTeamNames(tasks: readonly TaskDto[]): ReadonlyMap<string,
   const ids = [
     ...new Set(tasks.flatMap((task) => (task.assignee_team_id ? [task.assignee_team_id] : []))),
   ].sort();
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: ['actors-resolve', [], ids],
     enabled: ids.length > 0,
     queryFn: ({ signal }) => resolveActors({ teamIds: ids }, signal),

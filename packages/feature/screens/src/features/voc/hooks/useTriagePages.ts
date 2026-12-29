@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { isPermissionDenied } from '../../../lib/api/types';
-import { hashKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQueryClient } from '@tanstack/react-query';
+import { useContentInfiniteQuery } from '../../../lib/query/use-read';
 import { fetchVocListPage, useVocList, type UseVocListParams } from './useVocList';
 import { readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
 
@@ -21,7 +22,7 @@ export function useTriagePages(params: UseVocListParams) {
     setPaging({ scope, requested: false, chain: paging.chain + 1, refusalEpoch });
   }
   const pagingActive = paging.scope === scope && paging.refusalEpoch === refusalEpoch && paging.requested;
-  const more = useInfiniteQuery({
+  const more = useContentInfiniteQuery({
     queryKey: ['vocs', 'triage', 'more', { managedSystemId, tab, filters, cursor }, instance, paging.chain],
     gcTime: 0,
     // Once requested, loaded pages remain active so mutation invalidations refresh them too.
@@ -45,12 +46,14 @@ export function useTriagePages(params: UseVocListParams) {
     return true;
   });
   const hasMore = more.data === undefined ? first.data?.page?.has_more === true : more.hasNextPage;
+  const moreError = more.isError || more.nextPageError != null || more.reread != null;
   return {
     ...first,
     data: first.data === undefined ? undefined : { ...first.data, items: mergedItems },
-    error: isPermissionDenied(first.error) ? first.error : more.error ?? first.error,
-    isSuccess: first.isSuccess && !more.isError,
-    isError: first.isError || more.isError,
+    error: isPermissionDenied(first.error) ? first.error : more.nextPageError ?? more.error ?? first.error,
+    isSuccess: first.isSuccess && !moreError,
+    isError: first.isError || moreError,
+    confirmed: Boolean(first.confirmed) && (!pagingActive || Boolean(more.confirmed)),
     isFetching: first.isFetching || more.isFetching,
     // A later page that waits for the network has not answered either.
     fetchStatus: first.fetchStatus === 'idle' ? more.fetchStatus : first.fetchStatus,
@@ -58,7 +61,7 @@ export function useTriagePages(params: UseVocListParams) {
     markedStale: client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'], type: 'active' }).some((query) => query.state.isInvalidated),
     hasMore,
     morePending: more.isFetching,
-    moreError: more.isError,
+    moreError,
     loadMore: () => {
       if (params.enabled !== false && first.isSuccess && !first.isFetching && hasMore && cursor && !more.isFetching) {
         setPaging({ scope, requested: true, chain: paging.chain, refusalEpoch });

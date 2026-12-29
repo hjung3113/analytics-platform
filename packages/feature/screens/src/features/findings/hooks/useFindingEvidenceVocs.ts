@@ -9,7 +9,7 @@ import type {
   ListEntityLinksResponse,
   VocDetailEnvelope,
 } from '@ap/feature-shared';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useContentQueries, useContentQuery } from '../../../lib/query/use-read';
 
 const EVIDENCE_LINKS_STALE_TIME_MS = 30 * 1000;
 
@@ -58,7 +58,7 @@ function hasFullVocTitle(voc: VocDetailResult | undefined): voc is VocDetailEnve
 }
 
 export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsResult {
-  const linksQuery = useQuery({
+  const linksQuery = useContentQuery({
     queryKey: ['entity-links', 'finding', findingId, 'evidence_of'] as const,
     queryFn: ({ signal }) => fetchEntityLinksByTarget('finding', findingId, { signal }),
     select: (response) => evidenceVocLinksFromEntityLinks(findingId, response),
@@ -80,7 +80,7 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
 
   // vocEntityLinkProvider.getInternalSummary returns null and entityLinkTargetSummarySchema
   // has no 'voc' variant, so resolve readable VOC display_id + title via GET /vocs/:id.
-  const vocQueries = useQueries({
+  const vocQueries = useContentQueries({
     queries: allowedVocIds.map((vocId) => ({
       // Own key: useVocDetail caches the raw response under ['voc', id].
       queryKey: ['voc', normalizeVocId(vocId), 'evidence-ref'] as const,

@@ -92,7 +92,8 @@ import {
   TransientOverlayScope,
   isFocusUnclaimed,
 } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery, useContentQuery } from '../../../lib/query/use-read';
 import { MessageCircleQuestion, X } from 'lucide-react';
 import * as React from 'react';
 
@@ -172,7 +173,7 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
 
 /** Requests of every status. The tab count and the table read the same answer. */
 function useMyRequestsQuery() {
-  return useQuery({
+  return useContentQuery({
     queryKey: permissionRequestsMineAllKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
@@ -187,7 +188,7 @@ function requestOrder({ status }: MinePermissionRequestRow): number {
 
 function useManagedSystemsQuery() {
   // Archived ones stay in the list so an old request still shows its system's name; only active ones are offered.
-  return useQuery({
+  return useContentQuery({
     queryKey: ['permission-requests-page', 'managed-systems'] as const,
     // One page at the server's cap (500); the default (100) would hide systems past it. More than 500 is backlogged.
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived: true, limit: 500, signal }),
@@ -900,7 +901,7 @@ function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
   const { notifySuccess, lang = 'ko' } = useHostSeam();
   const homeCopy = HOME_PERMISSION_TEXT[lang];
   const groupCopy = PERMISSION_GROUP_TEXT[lang];
-  const membership = useQuery({ queryKey: [...permissionRequestsMineKey, { status: 'open' }], queryFn: ({ signal }) => fetchPermissionRequestsMine({ signal }), retry: false });
+  const membership = useCheckQuery({ queryKey: [...permissionRequestsMineKey, { status: 'open' }], queryFn: ({ signal }) => fetchPermissionRequestsMine({ signal }), retry: false });
   const rows = (membership.data?.requests ?? []).filter(row => row.batch_id === batchId && row.status === 'needs_more_info');
   const ready = !membership.isFetching && !membership.isError && rows.some(row => row.id === rowId);
   const { key } = useIdempotencyKey(JSON.stringify({ batchId, rows: rows.map(row => [row.id, row.revision]), note }));
@@ -919,7 +920,7 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
   const lang = useHostLang();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
   const [revealed, setRevealed] = React.useState(false);
-  const detail = useQuery({
+  const detail = useContentQuery({
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     enabled: eager || revealed,
@@ -944,7 +945,7 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
 function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.ReactElement | null {
   const lang = useHostLang();
   const COPY = PERMISSION_REQUESTS_PAGE_TEXT[lang];
-  const detail = useQuery({
+  const detail = useContentQuery({
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     retry: false,

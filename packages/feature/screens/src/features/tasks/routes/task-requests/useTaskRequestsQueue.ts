@@ -10,10 +10,9 @@ import type { TaskRequestDto, TaskRequestStatus } from '@ap/feature-shared';
 import type { ListToolbarTab } from '@ap/ui';
 import {
   type InfiniteData,
-  useInfiniteQuery,
-  useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useContentInfiniteQuery, useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
@@ -122,11 +121,11 @@ export function useTaskRequestsQueue({
       ? []
       : [reviewer, reviewerTeam, reviewer === 'me' ? meQuery.data?.actor.id : null];
   const reviewerFiltersActive = reviewer !== undefined || reviewerTeam !== undefined;
-  const summaryQuery = useQuery({
+  const summaryQuery = useContentQuery({
     queryKey: ['task-requests', managedSystem, 'summary'] as const,
     queryFn: ({ signal }) => fetchTaskRequests({ ...scope, signal, limit: 1 }),
   });
-  const filteredSummaryQuery = useQuery({
+  const filteredSummaryQuery = useContentQuery({
     queryKey: ['task-requests', managedSystem, 'filtered-summary', ...reviewerKey] as const,
     queryFn: ({ signal }) =>
       fetchTaskRequests({
@@ -138,7 +137,7 @@ export function useTaskRequestsQueue({
       }),
     enabled: reviewerFiltersActive,
   });
-  const taskRequestsQuery = useInfiniteQuery({
+  const taskRequestsQuery = useContentInfiniteQuery({
     queryKey: [
       'task-requests',
       managedSystem,
@@ -203,7 +202,7 @@ export function useTaskRequestsQueue({
     ? readStates?.[taskRequestReadStateKey(detailId)] : undefined;
   const detachedReadDenied = trackDetachedDenial && readState?.denied === true;
   const canReadDetached = taskRequestsQuery.isSuccess && (listedItem === undefined || readState !== undefined);
-  const selectedDetail = useQuery({
+  const selectedDetail = useContentQuery({
     queryKey: detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId],
     queryFn: async ({ signal }) => {
       const id = detailId as string;
@@ -306,7 +305,7 @@ export function useTaskRequestsQueue({
     if (activeTab !== 'all' && activeTab !== destination) setActiveTab(destination);
   }, [selectedParam, selectedId, restoredDetail, managedSystem, activeTab]);
 
-  const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
+  const managedSystemsQuery = useContentQuery(managedSystemsCatalogQuery());
 
   const actorIds = React.useMemo(() => {
     const ids = new Set<string>();
@@ -339,7 +338,7 @@ export function useTaskRequestsQueue({
     if (selectedSystem?.default_owner_team_id) ids.add(selectedSystem.default_owner_team_id);
     return [...ids];
   }, [items, selected, reviewerTeam, managedSystem, managedSystemsQuery.data?.items]);
-  const actorsQuery = useQuery({
+  const actorsQuery = useContentQuery({
     queryKey: ['actors-resolve', actorIds, teamIds] as const,
     queryFn: ({ signal }) => resolveActors({ actorIds, teamIds }, signal),
     enabled: actorIds.length > 0 || teamIds.length > 0,
@@ -545,11 +544,11 @@ export function useTaskRequestsQueue({
     }
     if (completedDecision.retained) return;
     if (items.length === 0 && taskRequestsQuery.hasNextPage) {
-      if (!taskRequestsQuery.isFetching && !taskRequestsQuery.isError)
+      if (!taskRequestsQuery.isFetching && !taskRequestsQuery.isError && taskRequestsQuery.reread == null && taskRequestsQuery.nextPageError == null)
         void fetchNextPage();
       return;
     }
-    if (taskRequestsQuery.isFetching || !taskRequestsQuery.isSuccess) return;
+    if (!taskRequestsQuery.confirmed) return;
     if (
       !items.some((item) => item.id === selectedId) &&
       (selectedId !== null || items.length > 0)
@@ -566,8 +565,10 @@ export function useTaskRequestsQueue({
     items,
     selectedId,
     taskRequestsQuery.isFetching,
-    taskRequestsQuery.isSuccess,
+    taskRequestsQuery.confirmed,
     taskRequestsQuery.isError,
+    taskRequestsQuery.reread,
+    taskRequestsQuery.nextPageError,
     taskRequestsQuery.hasNextPage,
     fetchNextPage,
     setLocalSelectedId,
@@ -589,18 +590,15 @@ export function useTaskRequestsQueue({
     shown,
     names,
     selected,
-    settledSelectedDetail: !detachedReadDenied && selectedDetail.isSuccess && !selectedDetail.isFetching
+    settledSelectedDetail: !detachedReadDenied && selectedDetail.confirmed
       ? recoveredItem ?? selectedDetail.data : undefined,
-    retrySelectedDetail: selectedDetail.isError && !unavailable && !detachedReadDenied ? () => { void selectedDetail.refetch(); } : null,
+    retrySelectedDetail: (selectedDetail.isError || selectedDetail.reread != null) && !unavailable && !detachedReadDenied ? () => { void selectedDetail.refetch(); } : null,
     currentActorId: meQuery.data?.actor.id ?? null,
     currentRole: meQuery.data?.actor.role_level ?? null,
     isLoading: taskRequestsQuery.isLoading || summaryQuery.isLoading,
-    queueSettled:
-      taskRequestsQuery.isSuccess &&
-      !taskRequestsQuery.isFetching &&
-      !taskRequestsQuery.isPlaceholderData,
-    permissionDeniedError: isPermissionDenied(taskRequestsQuery.error ?? summaryQuery.error)
-      ? { message: mapUnknownError(taskRequestsQuery.error ?? summaryQuery.error).message }
+    queueSettled: Boolean(taskRequestsQuery.confirmed),
+    permissionDeniedError: isPermissionDenied(taskRequestsQuery.nextPageError ?? taskRequestsQuery.error ?? summaryQuery.error)
+      ? { message: mapUnknownError(taskRequestsQuery.nextPageError ?? taskRequestsQuery.error ?? summaryQuery.error).message }
       : null,
     hasError:
       (taskRequestsQuery.error !== null && !taskRequestsQuery.isFetchNextPageError) ||

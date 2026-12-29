@@ -13,7 +13,8 @@ import {
   type ListToolbarTab,
   SearchInput,
 } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import { RefreshCw } from 'lucide-react';
 import * as React from 'react';
 import { EntityLinksInventoryTable } from '../components/EntityLinksInventoryTable';
@@ -130,12 +131,12 @@ export function LinksScreen() {
   );
   const tableError =
     inventoryItems.length === 0
-      ? (inventory.error ?? (needsUnfilteredCheck ? unfilteredInventory.error : null))
+      ? (inventory.nextPageError ?? inventory.error ?? (needsUnfilteredCheck ? unfilteredInventory.error : null))
       : null;
   const { fetchNextPage, refetch: refetchInventory } = inventory;
   const { refetch: refetchUnfiltered } = unfilteredInventory;
   const retryTable = React.useCallback((): void => {
-    if (inventory.isFetchNextPageError) {
+    if (inventory.nextPageError != null || inventory.isFetchNextPageError) {
       void fetchNextPage();
     } else if (inventory.error) {
       void refetchInventory();
@@ -144,6 +145,7 @@ export function LinksScreen() {
     }
   }, [
     inventory.error,
+    inventory.nextPageError,
     fetchNextPage,
     inventory.isFetchNextPageError,
     refetchInventory,
@@ -156,7 +158,7 @@ export function LinksScreen() {
     ...(search.q !== undefined ? { q: search.q } : {}),
   });
 
-  const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
+  const managedSystemsQuery = useContentQuery(managedSystemsCatalogQuery());
 
   const actorIds = React.useMemo(
     () => [
@@ -168,7 +170,7 @@ export function LinksScreen() {
     ],
     [inventoryItems],
   );
-  const actorsQuery = useQuery({
+  const actorsQuery = useContentQuery({
     queryKey: ['actors-resolve', actorIds, []] as const,
     queryFn: ({ signal }) => resolveActors({ actorIds }, signal),
     enabled: actorIds.length > 0,
@@ -352,7 +354,7 @@ export function LinksScreen() {
         resetFocusTarget={resetFocusTarget}
         hasMore={inventory.hasNextPage === true}
         loadingMore={inventory.isFetchingNextPage}
-        loadMoreError={inventory.isFetchNextPageError ? inventory.error : null}
+        loadMoreError={inventory.nextPageError ?? null}
         onLoadMore={() => {
           void inventory.fetchNextPage();
         }}

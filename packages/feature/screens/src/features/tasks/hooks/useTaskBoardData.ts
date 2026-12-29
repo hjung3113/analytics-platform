@@ -3,7 +3,8 @@ import { listTasks } from '../../../lib/api/tasks';
 import { concreteListSystemId } from '../../../lib/cross-system/useListDenial';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import type { ListTasksResponse, TaskDto, TaskStatus } from '@ap/feature-shared';
-import { type QueryKey, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { type QueryKey } from '@tanstack/react-query';
+import { useContentInfiniteQuery, useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 export const TASK_BOARD_PAGE_SIZE = 50;
@@ -130,7 +131,7 @@ function useBoardColumn(
   enabled: boolean,
 ) {
   const options = taskBoardColumnOptions(scope, filters, status);
-  const query = useInfiniteQuery({
+  const query = useContentInfiniteQuery({
     ...options,
     enabled,
     placeholderData: (previousData, previousQuery) =>
@@ -166,7 +167,7 @@ export function useTaskBoardData({
   const reopened = useBoardColumn('reopened', scope, filters, statusGrouping);
   const columns = [backlog, todo, doing, review, done, released, reopened] as const;
   const openKey = taskBoardColumnKey(scope, filters, 'open');
-  const openSet = useQuery<ListTasksResponse>({
+  const openSet = useContentQuery<ListTasksResponse>({
     queryKey: openKey,
     enabled: !statusGrouping,
     placeholderData: (previousData, previousQuery) =>
@@ -224,7 +225,7 @@ export function taskBoardSummaryKey(kind: TaskBoardSummaryKind, scope: TaskBoard
 
 function useBoardSummary(kind: TaskBoardSummaryKind, scope: TaskBoardScope) {
   const queryKey = taskBoardSummaryKey(kind, scope);
-  const query = useQuery<ListTasksResponse>({
+  const query = useContentQuery<ListTasksResponse>({
     queryKey,
     placeholderData: (previousData, previousQuery) =>
       placeholderDataForSearchOnly(queryKey, previousData, previousQuery),

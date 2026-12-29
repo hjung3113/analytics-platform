@@ -10,6 +10,26 @@ export type { HostLinkProps, HostNavigate, HostNotice, HostSeam } from '../lib/h
 export type { HostSearch } from '../lib/host/search';
 export { VOC_CREATE_TARGETS_QUERY_KEY, VOC_CREATE_TARGETS_STALE_MS } from '../lib/api/voc-create-targets';
 export { createFeatureQueryClient } from '../lib/query/query-client';
+export {
+  isConfirmedRead,
+  useCheckInfiniteQuery,
+  useCheckQueries,
+  useCheckQuery,
+  useContentInfiniteQuery,
+  useContentQueries,
+  useContentQuery,
+} from '../lib/query/use-read';
+export type {
+  CheckInfiniteQueryResult,
+  CheckQueriesResults,
+  CheckQueryResult,
+  CheckReadFields,
+  ContentInfiniteQueryResult,
+  ContentQueriesResults,
+  ContentQueryResult,
+  ContentReadFields,
+  ReadRereadFailure,
+} from '../lib/query/use-read';
 export { FeatureScreenRoot } from './FeatureScreenRoot';
 export { scopeSwitchClears } from '../lib/host/scope-switch';
 export type { ScopeSwitchInput } from '../lib/host/scope-switch';

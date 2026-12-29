@@ -7,7 +7,8 @@ import type { ApiError } from '../../../../lib/api/types';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import type { TaskDto, TaskRequestDto } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import * as React from 'react';
 
 import { canLinkExistingTaskRequest } from './predicates';
@@ -49,7 +50,7 @@ export function useTaskRequestLink({
     setLinkOpen(false);
   }, [item]);
 
-  const manageCheck = useQuery({
+  const manageCheck = useContentQuery({
     queryKey: permissionCheckQueryKey({ capability: 'finding.manage', managedSystemId: item.primary_managed_system_id }),
     queryFn: ({ signal }) =>
       fetchPermissionCheckViaClient('finding.manage', {
@@ -61,7 +62,7 @@ export function useTaskRequestLink({
   });
   const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
 
-  const tasksQuery = useQuery({
+  const tasksQuery = useContentQuery({
     queryKey: ['tasks', 'backlog-picker', item.primary_managed_system_id] as const,
     queryFn: ({ signal }) =>
       listAllTasks({ managed_system_id: item.primary_managed_system_id, signal }),

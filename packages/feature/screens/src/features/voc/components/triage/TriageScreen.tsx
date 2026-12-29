@@ -33,7 +33,8 @@ import { useHostSearchWriter } from '../../../../lib/host/useHostSearchWriter';
 import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { Button, PermissionBlockedPanel } from '@ap/ui';
-import { isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isCancelledError, useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import { Plus } from 'lucide-react';
 import type * as React from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -132,7 +133,7 @@ export function TriageScreen(): React.ReactElement {
   // Which reads gate the screen, and which only feed it: see `useTriageGate`.
   const gate = useTriageGate(search.managedSystem);
   const { allowed: isApproved, check: capCheck, me } = gate;
-  const navCountsQuery = useQuery({
+  const navCountsQuery = useContentQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, search.managedSystem] as const,
     queryFn: ({ signal }) =>
       fetchNavCounts({
@@ -150,7 +151,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, markedStale, hasMore, morePending, moreError, loadMore } =
+  const { data, confirmed, isFetching, fetchStatus, isError, error, refetch, markedStale, hasMore, morePending, moreError, loadMore } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -404,7 +405,7 @@ export function TriageScreen(): React.ReactElement {
       {...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {})}
       {...(area !== undefined ? { areaFilter: area } : {})}
       onAreaChange={handleAreaChange}
-      queueSettled={isSuccess && !markedStale && !queueReading && !isPlaceholderData}
+      queueSettled={confirmed && !markedStale && !queueReading}
       {...(queueTotal !== undefined ? { queueTotal } : {})}
       {...(queueTotal === undefined ? { queueTotalUnavailableState } : {})}
       {...(tabCounts !== undefined ? { tabCounts } : {})}

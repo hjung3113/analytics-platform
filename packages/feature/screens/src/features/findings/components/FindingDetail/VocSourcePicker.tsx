@@ -7,7 +7,7 @@ import { VOC_SOURCE_PICKER_COPY } from '../../../../lib/copy/voc';
 import { searchDebounceMs } from '../../../../lib/forms/search-debounce';
 import { vocListItemSchema } from '@ap/feature-shared';
 import { Combobox } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useContentQuery } from '../../../../lib/query/use-read';
 import { type ReactElement, useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 
@@ -72,7 +72,7 @@ export function VocSourcePicker({
     return () => window.clearTimeout(timeoutId);
   }, [search]);
 
-  const vocsQuery = useQuery({
+  const vocsQuery = useContentQuery({
     queryKey: ['findings', 'voc-source-picker', managedSystemId, debouncedSearch],
     enabled: managedSystemId.length > 0,
     queryFn: async ({ signal }) => {
@@ -99,7 +99,7 @@ export function VocSourcePicker({
 
   // #815 supplement: resolve the exact display ID after the same debounce. A
   // non-VOC entity, another Managed System, or any error adds nothing.
-  const exactQuery = useQuery({
+  const exactQuery = useContentQuery({
     queryKey: ['findings', 'voc-source-picker-exact', managedSystemId, displayId],
     enabled: displayId !== null && managedSystemId.length > 0,
     queryFn: async ({ signal }): Promise<PickerOption | null> => {

@@ -17,6 +17,8 @@ import noShellIdLiteralComparison from './no-shell-id-literal-comparison.js';
 import noLangCopyTernary from './no-lang-copy-ternary.js';
 import noColorVarShorthand from './no-color-var-shorthand.js';
 import noBrowserRandomUuid from './no-browser-random-uuid.js';
+import noDirectQueryHook from './no-direct-query-hook.js';
+import noEffectQueryIsSuccess from './no-effect-query-is-success.js';
 import imeEnterGuard from './ime-enter-guard.js';
 import formFieldAction from './form-field-action.js';
 import noRawFocusBody from './no-raw-focus-body.js';
@@ -359,6 +361,8 @@ function layerConfig({ restriction, extraRules = {} }) {
           'form-field-action': formFieldAction,
           'no-direct-locale-format': noDirectLocaleFormat,
           'no-raw-focus-body': noRawFocusBody,
+          'no-direct-query-hook': noDirectQueryHook,
+          'no-effect-query-is-success': noEffectQueryIsSuccess,
         },
       },
     },
@@ -816,6 +820,26 @@ export const featureBridgeMenuPreset = [
  * and `src/pages/**` (lazy chunks) may also import the screen barrel. Menu contract rules do not apply (no manifests here).
  * @type {import('eslint').Linter.Config[]}
  */
+// #5016: forbid direct TanStack Query read hooks and effect-side `.isSuccess` checks in feature screens and bridge.
+// Declared once here (MSP-03) and included in both `featureScreensPreset` and `featureBridgePreset`.
+const FEATURE_READ_HOOK_GUARD = {
+  files: ['src/**/*.{ts,tsx}'],
+  ignores: [
+    '**/__tests__/**',
+    '**/*.test.{ts,tsx}',
+    'src/test/**',
+    'src/lib/query/use-read.ts',
+    // TEMPORARY (#5016 PR 1): parallel work edits surveys and useConfirmedQueryValue; remove once migrated.
+    'src/features/surveys/**',
+    'src/lib/query/useConfirmedQueryValue.ts',
+  ],
+  rules: {
+    'ap/no-direct-query-hook': 'error',
+    'ap/no-effect-query-is-success': 'error',
+  },
+};
+
+/** @type {import('eslint').Linter.Config[]} */
 export const featureBridgePreset = [
   REACT_HOOKS,
   layerConfig({ restriction: FEATURE_BRIDGE_PACKAGE_RESTRICTION, extraRules: menuContractRules }),
@@ -842,6 +866,7 @@ export const featureBridgePreset = [
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,
+  FEATURE_READ_HOOK_GUARD,
 ];
 
 // App: all package entries allowed, deep subpaths, mock-server and ./dev banned (#153). src/main.tsx keeps only
@@ -922,7 +947,7 @@ const eqvBanOnlyFor = (allowEqvPackages = []) => ({
   // One `ap` plugin per preset array: flat config rejects a second definition of the same plugin name. The screens-only
   // `no-browser-random-uuid`, `require-api-path` and `ime-enter-guard` are registered here (dormant in every other feature preset)
   // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` and `no-raw-focus-body` likewise.
-  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction } } },
+  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction, 'no-direct-query-hook': noDirectQueryHook, 'no-effect-query-is-success': noEffectQueryIsSuccess } } },
   rules: {
     'no-restricted-imports': ['error', { patterns: [{ regex: eqvRegex([], allowEqvPackages), message: EQV_MESSAGE }] }],
     'ap/restricted-import-source': ['error', { eqvOnly: true, eqvMessage: EQV_MESSAGE, allowEqvPackages }],
@@ -979,4 +1004,4 @@ export const featureScreensPreset = [...featureUi({
   files: ['src/ui/**/*.{ts,tsx}'],
   ignores: ['**/*.test.{ts,tsx}', '**/*.generated.ts', '**/__tests__/**'],
   rules: { 'shadcn/no-restyle': 'off', 'shadcn/require-static-classes': 'off' },
-}];
+}, FEATURE_READ_HOOK_GUARD];

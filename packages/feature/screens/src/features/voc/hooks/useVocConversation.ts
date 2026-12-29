@@ -1,5 +1,6 @@
 import { type ConversationPage, conversationPageSchema } from '@ap/feature-shared';
-import { type UseInfiniteQueryResult, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { type ContentInfiniteQueryResult, useContentInfiniteQuery } from '../../../lib/query/use-read';
 import { useMemo } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { apiPath } from '../../../lib/api/path';
@@ -20,13 +21,13 @@ export interface UseVocConversationParams {
 
 export function useVocConversation(
   params: UseVocConversationParams,
-): UseInfiniteQueryResult<{ pages: ConversationPage[] }> {
+): ContentInfiniteQueryResult<{ pages: ConversationPage[] }> {
   const { vocId, kind } = params;
   const client = useQueryClient();
   const normalizedId = normalizeVocId(vocId);
   const queryKey = vocConversationQueryKey(normalizedId, kind);
 
-  const query = useInfiniteQuery({
+  const query = useContentInfiniteQuery({
     queryKey,
     queryFn: async ({ pageParam, signal }) => {
       const cursor = pageParam as string;

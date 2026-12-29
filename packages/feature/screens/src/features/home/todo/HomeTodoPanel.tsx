@@ -26,7 +26,8 @@ import {
   OPEN_PERMISSION_REQUEST_STATUSES,
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { useContentQuery } from '../../../lib/query/use-read';
 import * as React from 'react';
 
 const MAX_ROWS = 5;
@@ -100,7 +101,7 @@ function vocRows(items: readonly NotificationDto[]): Row[] {
 }
 
 function useVocGroup(): Group {
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: [...notificationsQueryKey, 'home-todo'] as const,
     queryFn: ({ signal, meta }) => fetchNotifications({ unread: true, limit: 100, signal, meta }),
     retry: false,
@@ -139,7 +140,7 @@ function isVisibleCount(count: number | undefined): count is number {
 }
 
 function usePermissionGroup(): Group {
-  const query = useQuery({
+  const query = useContentQuery({
     queryKey: permissionRequestsMineAllKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
@@ -200,7 +201,7 @@ export function HomeTodoPanel({
   const { canLink } = useHostSeam();
   const canLinkTriage = canAccessFeatures && canLink(TRIAGE_QUEUE_TO);
   const canLinkPermissionReview = canReviewPermissionRequests && canLink(PERMISSION_REVIEW_QUEUE_TO);
-  const navCountsQuery = useQuery({
+  const navCountsQuery = useContentQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, undefined] as const,
     queryFn: ({ signal }) => fetchNavCounts({ signal }),
     enabled: canLinkTriage,
@@ -210,7 +211,7 @@ export function HomeTodoPanel({
   const admin = useWorkspaceAdmin({ enabled: canLinkPermissionReview });
   const permissionReviewApproved = canLinkPermissionReview && admin.allowed;
   const reviewKey = [...permissionRequestsReviewKey, 'pending'] as const;
-  const reviewRequestsQuery = useQuery({
+  const reviewRequestsQuery = useContentQuery({
     queryKey: reviewKey,
     queryFn: ({ signal }) => readAdminList(client, reviewKey,
       () => fetchPermissionRequestsAllViaClient({ status: 'pending', signal }), { signal }),
