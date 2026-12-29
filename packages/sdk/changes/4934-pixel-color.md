@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4934) | `@ap/components` | `Timeline`에서 막대가 겹친 픽셀은 강조 색, 실제 덮임, 최소 너비 순으로 고르며 포인터와 교차 줄도 같은 순위를 따른다. 키보드 메뉴는 막대 안에서 이긴 픽셀을 우선한다. | `Timeline`의 `paint.palette[]` 각 항목에 `emphasis: true \| false`를 적는다. |
