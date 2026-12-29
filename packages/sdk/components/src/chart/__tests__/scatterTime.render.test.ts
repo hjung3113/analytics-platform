@@ -89,3 +89,23 @@ it('keeps two times on a narrow axis, so that the distance between them can be r
 it('drops a time that is no number', () => {
   expect(draw(spec([at('2026-12-28T10:00:00'), '1798419600000' as unknown as number])).projection.rows).toHaveLength(1);
 });
+
+it.each([false, true])('ignores xUnit and xCategories on a time scatter with one diagnostic (status=%s)', withStatus => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const points = [
+      { id: 'a', x: at('2026-12-28T12:00:00'), y: 1, category: 'A', ...(withStatus ? { status: { tone: 'warning' as const, label: 'Late' } } : {}) },
+      { id: 'b', x: at('2026-12-28T12:00:01.250'), y: 2, category: 'B' },
+    ];
+    const clean = spec([], { points });
+    const mixed = { ...clean, xUnit: 'ms', xCategories: { order: ['A', 'B'], jitter: 0 } } as unknown as TimeScatterSpec;
+    const expected = draw(clean), actual = draw(mixed);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect({ min: actual.axis.min, max: actual.axis.max }).toEqual({ min: expected.axis.min, max: expected.axis.max });
+    expect(actual.texts).toEqual(expected.texts);
+    expect(actual.projection.headers).toEqual(expected.projection.headers);
+    expect(actual.projection.tableValues).toEqual(expected.projection.tableValues);
+    expect(actual.projection.csvHeaders).toEqual(expected.projection.csvHeaders);
+    expect(actual.projection.csvValues).toEqual(expected.projection.csvValues);
+  } finally { error.mockRestore(); }
+});

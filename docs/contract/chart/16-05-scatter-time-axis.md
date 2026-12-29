@@ -2,7 +2,7 @@
 
 `TimeScatterSpec`은 가로축이 시각인 산점도다(`kind: 'scatter'`, `xType: 'time'`, #4934). 일이 일어난 시각마다 잰 값을 점으로 놓는다. `AnalysisChart`의 `spec`에 주며, `ChartSpec`에는 들지 않아 `kind: 'scatter'`로 좁힌 값은 지금처럼 `ScatterSpec`이다. `xType`이 없는 `ScatterSpec`의 그림, 표, CSV는 그대로다.
 
-- **값.** 점의 `x`는 [§6](../kernel.md)의 시간대 없는 설비 wall-clock을 UTC getter 기반 epoch ms로 인코딩한 수로, `LaneTimeline`과 `Timeline`이 받는 시각과 같다. 날짜가 될 수 없는 수(±8.64e15 밖)는 개발 진단과 함께 뺀다. null은 표에 미측정으로 남고 그리지 않는다. `xUnit`과 `xCategories`는 받지 않는다.
+- **값.** 점의 `x`는 [§6](../kernel.md)의 시간대 없는 설비 wall-clock을 UTC getter 기반 epoch ms로 인코딩한 수로, `LaneTimeline`과 `Timeline`이 받는 시각과 같다. 날짜가 될 수 없는 수(±8.64e15 밖)는 개발 진단과 함께 뺀다. null은 표에 미측정으로 남고 그리지 않는다. `xUnit`과 `xCategories`는 받지 않으며, 실행 시 함께 들어와도 개발 진단과 함께 무시하고 시간 축으로 그린다.
 - **글.** 눈금은 `Timeline`과 같은 규칙으로 놓아 첫 눈금과 날이 바뀐 눈금에 날짜를 함께 쓴다. 눈금 수는 그린 플롯의 폭을 따르고, 하나만 들어가는 좁은 폭에서는 네 배 폭의 눈금까지 써서 둘 이상을 찾고 겹치는 글은 뺀다. 그래도 하나일 수 있다. 툴팁, 표, CSV는 `YYYY-MM-DD HH:mm:ss`로 쓰고, 초 아래가 있으면 ms까지 쓴다(0–9999년 밖의 해는 부호와 여섯 자리).
 - **범위.** 모든 시각과 가로축의 기준 표시(`referenceMarks`의 epoch ms)를 담고 양쪽에 그 폭의 5%를 둔다. 시각이 하나뿐이면 앞뒤로 30초씩 둔다. 날짜가 될 수 있는 끝에서는 그 끝까지만 둔다. 그릴 점이 없으면 수치 산점도처럼 기준 표시가 있어도 빈 상태를 보인다.
 - **나머지.** 그룹, 상태, 선택, 끌어 고르기, 세로축은 수치 산점도와 같다. 확대와 이동은 없다.

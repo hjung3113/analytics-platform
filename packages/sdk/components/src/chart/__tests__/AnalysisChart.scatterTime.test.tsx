@@ -7,7 +7,8 @@ import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import type { DockPanel } from '../../dock/dockTypes';
 import { PanelHost } from '../../dock/PanelHost';
-import { AnalysisChart, type ChartSpec, type ScatterSpec, type TimeScatterSpec } from '../AnalysisChart';
+import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
+import { AnalysisChart, type AnalysisChartProps, type ChartSpec, type ScatterSpec, type TimeScatterSpec } from '../AnalysisChart';
 
 echarts.use([CustomChart, ScatterChart, BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 // Load the renderer with the test file so chart mount does not pay for the cold import.
@@ -132,4 +133,48 @@ it('places the ticks anew when only the height changes, there and back', async (
 it('leaves the published types of a scatter as they were', () => {
   expectTypeOf<Extract<ChartSpec, { kind: 'scatter' }>>().toEqualTypeOf<ScatterSpec>();
   expectTypeOf<Extract<keyof ScatterSpec, 'xType'>>().toBeNever();
+});
+
+it('updates the tick text inside a declared panel when a width change keeps the same tick value', async () => {
+  const reports = new Map<Element, (width: number) => void>();
+  vi.stubGlobal('ResizeObserver', class implements ResizeObserver {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      reports.set(target, width => {
+        const box = [{ inlineSize: width, blockSize: 240 }];
+        this.callback([{ target, contentRect: new DOMRect(0, 0, width, 240), borderBoxSize: box, contentBoxSize: box, devicePixelContentBoxSize: box }], this);
+      });
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const narrow: TimeScatterSpec = {
+    ...timed,
+    points: [
+      { id: 't0', x: Date.UTC(2026, 11, 28, 11, 59, 39), y: 1 },
+      { id: 't1', x: Date.UTC(2026, 11, 28, 12, 0, 17), y: 2 },
+    ],
+  };
+  state.width = 180;
+  render(
+    <I18nProvider>
+      <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+        <AnalysisChart chartId="scatter-panel-width" title="Runs" unit="s" spec={narrow} />
+      </DeclaredQueryPanelContext.Provider>
+    </I18nProvider>,
+  );
+  await act(() => vi.dynamicImportSettled());
+  const svgTexts = () => [...(state.dom?.querySelectorAll('text') ?? [])].map(node => node.textContent ?? '');
+  await waitFor(() => { expect(svgTexts()).toContain('12-28 12:00'); });
+  act(() => { reports.get(state.dom!)!(200); });
+  await waitFor(() => { expect(svgTexts()).toContain('12-28 12:00:00'); }, { timeout: 500 });
+});
+
+it('refuses a time scatter mixed with xUnit or xCategories while keeping plain scatter and ChartSpec assignable', () => {
+  const chartSpec: ChartSpec = numbers;
+  const accepted: AnalysisChartProps['spec'][] = [numbers, chartSpec, timed];
+  expect(accepted).toHaveLength(3);
+  // @ts-expect-error time scatter rejects xUnit and xCategories
+  const mixed: AnalysisChartProps['spec'] = { ...timed, xUnit: 'ms', xCategories: { order: ['A', 'B'], jitter: 0 } };
+  void mixed;
 });

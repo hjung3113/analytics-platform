@@ -24,6 +24,13 @@ const AXIS_NAME_ROOM = 2 * (GRID_LEFT + 8);
 const shapes = ['circle', 'rect', 'triangle', 'diamond'] as const;
 
 export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, unit: string): KindProjection {
+  if (isTimeScatter(spec)) {
+    const raw: { xUnit?: unknown; xCategories?: unknown } = spec;
+    if (raw.xUnit !== undefined || raw.xCategories !== undefined) {
+      chartDiagnostic('time scatter ignores xUnit and xCategories');
+      spec = { ...spec, xUnit: undefined, xCategories: undefined };
+    }
+  }
   if (spec.xCategories || spec.points.some(point => point.status)) return scatterExtras(spec, lang, unit, plain => scatterData(plain, lang, unit));
   const unknown = absentLabel('null', lang), timed = isTimeScatter(spec);
   const defaultLabel = formatText(CHART_MESSAGES.chartDefaultGroup, lang);
