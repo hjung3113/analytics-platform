@@ -93,7 +93,7 @@ it('keeps menu arrival focus on the title when a missing target opens the query 
   fireEvent.click(screen.getByRole('link', { name: 'Configuration' }));
   const popover = await screen.findByRole('dialog', { name: '조회 조건' });
   expect(within(popover).getByLabelText('시작일')).toHaveValue('2026-09-25');
-  expect(within(popover).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' })).toBeVisible();
+  expect(within(popover).getByRole('button', { name: '조회할 설비나 그룹이 필요합니다' })).toBeVisible();
   expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
   await userEvent.tab();
   expect(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' })).toHaveFocus();
@@ -102,7 +102,7 @@ it('keeps menu arrival focus on the title when a missing target opens the query 
   fireEvent.click(screen.getByRole('link', { name: 'Home' }));
   fireEvent.click(await screen.findByRole('link', { name: 'Configuration' }));
   const reopened = await screen.findByRole('dialog', { name: '조회 조건' });
-  expect(within(reopened).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' })).toBeVisible();
+  expect(within(reopened).getByRole('button', { name: '조회할 설비나 그룹이 필요합니다' })).toBeVisible();
   expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
 });
 
@@ -193,7 +193,7 @@ it('folds measured overflow and lists the full accessible chip labels', async ()
   const more = screen.getByRole('button', { name: '+3' });
   await userEvent.click(more);
   const list = await screen.findByRole('dialog', { name: /조건/ });
-  expect(within(list).getByRole('group', { name: '기간 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
+  expect(within(list).getByRole('group', { name: '기간 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '조건 묶음 설비 기준' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '집계 시간' })).toBeVisible();
   await userEvent.keyboard('{Escape}');
@@ -540,7 +540,7 @@ it('uses the full Apply period width in the chip and probe and folds it whole wh
   mount();
   const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
   const probe = lane.querySelector('[data-context-chip-measure]')!;
-  const periodValue = '2026-09-25 → 2026-09-27 (2일)';
+  const periodValue = '2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
   const periodLabel = `기간 ${periodValue}`;
   const periodChip = within(lane).getByRole('button', { name: periodLabel });
   expect(periodChip).toHaveTextContent(periodLabel);

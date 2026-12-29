@@ -37,7 +37,7 @@ it('edits a page/global draft without URL writes, counts raw keys, applies once 
   const room = screen.getByRole('button', { name: /^대상 (설비|PRC 그룹|고정|확인 중)/ });
   expect(room).toHaveAttribute('aria-invalid', 'true');
   expect(document.getElementById(room.getAttribute('aria-describedby')!)).toHaveTextContent('공정');
-  expect(screen.getByRole('button', { name: '공정을 선택하세요' })).toBeVisible();
+  expect(screen.getByRole('button', { name: '공정이 필요합니다' })).toBeVisible();
   fireEvent.click(room);
   await screen.findByRole('button', { name: '조건 적용 · 2대' });
   fireEvent.click(screen.getByRole('button', { name: /공정 2개/ }));
@@ -111,7 +111,7 @@ it('does not count the seeded default period as a change, before or after Revert
   expect(screen.getByText('미적용 변경 1개 · 공유에서 제외')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '초안 되돌리기' }));
   expect(screen.queryByText(/미적용 변경/)).toBeNull();
-  expect(screen.queryByText(/기간을 선택하세요/)).toBeNull();
+  expect(screen.queryByText(/기간(을 선택하세요|이 필요합니다)/)).toBeNull();
   expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('2025-12-31 → 2025-12-31 (1일)');
   // `오늘` moves both ends of the period: still one change (#913 UX-2).
   fireEvent.click(screen.getByRole('button', { name: '오늘' }));
@@ -720,7 +720,7 @@ const idleBody = () => screen.getAllByRole('status').find(node => node.textConte
 it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the process facet from the %s missing-condition button', async (_place, region) => {
   mountPage('&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', true);
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
-  const opener = within(region()).getByRole('button', { name: '공정을 선택하세요' });
+  const opener = within(region()).getByRole('button', { name: '공정이 필요합니다' });
   fireEvent.click(opener);
   const dialog = await screen.findByRole('dialog', { name: '대상' });
   const photo = await within(dialog).findByRole('button', { name: 'PHOTO만 선택' });
@@ -728,7 +728,7 @@ it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the process fa
   expect(photo).toHaveTextContent(/^PHOTO$/);
   expect(within(dialog).getByRole('button', { name: /공정 1개/ })).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
-  await waitFor(() => expect(within(region()).getByRole('button', { name: '공정을 선택하세요' })).toHaveFocus());
+  await waitFor(() => expect(within(region()).getByRole('button', { name: '공정이 필요합니다' })).toHaveFocus());
 });
 it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the target picker from the %s alternative-condition button', async (_place, region) => {
   const targetRegistry = createRegistry({
@@ -738,11 +738,11 @@ it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the target pic
   mountPage('&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', false, false, undefined, targetRegistry);
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   expect(send).not.toHaveBeenCalled();
-  fireEvent.click(within(region()).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' }));
+  fireEvent.click(within(region()).getByRole('button', { name: '조회할 설비나 그룹이 필요합니다' }));
   expect(await screen.findByRole('dialog', { name: '대상' })).toBeVisible();
 });
 it.each([
-  ['missing', '조회할 설비나 그룹을 선택하세요'],
+  ['missing', '조회할 설비나 그룹이 필요합니다'],
   ['draft only', '선택한 대상이 아직 적용되지 않았습니다.'],
 ] as const)('describes when the target is %s', async (state, guidance) => {
   const targetRegistry = createRegistry({
@@ -756,7 +756,7 @@ it.each([
     act(() => { draft.setDraftGlobal({ prcGroups: ['P1'] }); });
     expect(screen.getByRole('button', { name: /PRC 그룹 1개/ })).toBeVisible();
     expect(within(idleBody()).getByText(guidance)).toBeVisible();
-    expect(within(idleBody()).queryByRole('button', { name: /선택하세요/ })).toBeNull();
+    expect(within(idleBody()).queryByRole('button', { name: /필요합니다/ })).toBeNull();
   } else {
     expect(within(idleBody()).getByRole('button', { name: guidance })).toBeVisible();
   }
@@ -798,7 +798,7 @@ it.each([
 it('moves focus to a genuinely missing period from the idle body', async () => {
   mountPage('', true, false, { defaultRangeTo: () => null });
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
-  fireEvent.click(within(idleBody()).getByRole('button', { name: '기간을 선택하세요' }));
+  fireEvent.click(within(idleBody()).getByRole('button', { name: '기간이 필요합니다' }));
   expect(screen.getByLabelText('시작일')).toHaveFocus();
 });
 it('idle: describes the seeded period as staged alongside a missing process (#1170)', async () => {
@@ -806,8 +806,8 @@ it('idle: describes the seeded period as staged alongside a missing process (#11
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   const idle = screen.getAllByRole('status').find(node => node.textContent?.includes('아직 조회하지 않았습니다'))!;
   expect(idle).toHaveTextContent('선택한 기간이 아직 적용되지 않았습니다.');
-  expect(within(idle).getByRole('button', { name: '공정을 선택하세요' })).toBeVisible();
-  expect(idle).not.toHaveTextContent('기간을 선택하세요');
+  expect(within(idle).getByRole('button', { name: '공정이 필요합니다' })).toBeVisible();
+  expect(idle).not.toHaveTextContent('기간이 필요합니다');
   expect(idle).not.toHaveTextContent('위 조회 조건의 안내를 확인하세요.');
 });
 it('idle: a draft that fixed the missing item but is not applied no longer covers the applied list, so the list stays (#1170)', async () => {

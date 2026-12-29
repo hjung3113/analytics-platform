@@ -26,7 +26,7 @@ type Words = {
 
 /**
  * `id`: its two ends, which tell one period from another. `texts`: the ways to write it, the shortest first: in the words of the query bar (06 §6.3)
- * without and with the year, then the same two with the hours, for periods of the same days, and with the seconds.
+ * without and with the year, which carry the hours of a range that is not whole days (#5059), then the same two with the seconds.
  * The ones with the year are in the odd places.
  */
 type Period = { id: string; texts: readonly string[] };
@@ -62,8 +62,8 @@ function screenOf(registry: Registry, { menuId, query }: { menuId: string; query
     const steps = drillPlace(menu.drill, page, lang);
     const at = JSON.stringify([menuId, drillPlace(menu.drill, page, 'ko'), from, to]);
     if (menu.context.time !== 'apply' || !from || !to) return { ...known, steps, period: null, at };
-    const exact = (precision: 'minute' | 'second') => [true, false].map(short => formatExactPeriod(from, to, lang, { short, precision }));
-    return { ...known, steps, at, period: { id: `${from} ${to}`, texts: [formatPeriod(from, to, lang, { short: true }), formatPeriod(from, to, lang), ...exact('minute'), ...exact('second')] } };
+    const seconds = [true, false].map(short => formatExactPeriod(from, to, lang, { short, precision: 'second' }));
+    return { ...known, steps, at, period: { id: `${from} ${to}`, texts: [formatPeriod(from, to, lang, { short: true }), formatPeriod(from, to, lang), ...seconds] } };
   } catch { return { ...known, steps: null, period: null }; }
 }
 

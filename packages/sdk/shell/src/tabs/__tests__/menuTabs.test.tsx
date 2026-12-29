@@ -333,19 +333,23 @@ describe('the tab strip (#4523)', () => {
     await click(await screen.findByRole('menuitem', { name: '새 탭으로 열기' }));
     await waitFor(() => { expect(cards()).toHaveLength(2); });
     await act(async () => { host.setGlobal({ from: '2026-09-20T00:00:00', to: '2026-09-22T00:00:00' }); });
-    expect(names()).toEqual(['메뉴 a09-25 → 09-27', '*메뉴 a09-20 → 09-21']);
+    expect(names()).toEqual(['메뉴 a09-25 09:00 ~ 09-26 09:00', '*메뉴 a09-20 → 09-21']);
     await act(async () => { host.setGlobal({ from: '2025-09-25T09:00:00', to: '2025-09-26T09:00:00' }); });
     expect(names()).toEqual([`메뉴 a${formatPeriod('2026-09-25T09:00:00', '2026-09-26T09:00:00', 'ko')}`, `*메뉴 a${formatPeriod('2025-09-25T09:00:00', '2025-09-26T09:00:00', 'ko')}`]);
     const full = () => cards().map(tab => tab.getAttribute('aria-label'));
-    expect(full()).toEqual(['메뉴 a · 2026-09-25 → 2026-09-27 (2일)', '메뉴 a · 2025-09-25 → 2025-09-27 (2일)']);
-    // The same days with other hours read the same without them, in the full name too.
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)', '메뉴 a · 2025-09-25 09:00 ~ 2025-09-26 09:00 (24시간)']);
+    // The same days with other hours: the words of the query bar already tell them apart, with the length in the full name.
     await act(async () => { host.setGlobal({ from: '2026-09-25T10:00:00', to: '2026-09-26T09:00:00' }); });
     expect(names()).toEqual(['메뉴 a09-25 09:00 ~ 09-26 09:00', '*메뉴 a09-25 10:00 ~ 09-26 09:00']);
-    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00', '메뉴 a · 2026-09-25 10:00 ~ 2026-09-26 09:00']);
-    // And the same minutes read the same without the seconds.
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)', '메뉴 a · 2026-09-25 10:00 ~ 2026-09-26 09:00 (23시간)']);
+    // And the same minutes with other seconds: the length carries them.
     await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:22', to: '2026-09-26T09:00:00' }); });
-    expect(names()).toEqual(['메뉴 a09-25 09:00:00 ~ 09-26 09:00:00', '*메뉴 a09-25 09:00:22 ~ 09-26 09:00:00']);
-    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00:00 ~ 2026-09-26 09:00:00', '메뉴 a · 2026-09-25 09:00:22 ~ 2026-09-26 09:00:00']);
+    expect(names()).toEqual(['메뉴 a2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)', '*메뉴 a2026-09-25 09:00 ~ 2026-09-26 09:00 (23시간 59분 38초)']);
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)', '메뉴 a · 2026-09-25 09:00 ~ 2026-09-26 09:00 (23시간 59분 38초)']);
+    // Same minutes and same length with other seconds: falls through to second precision.
+    await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:22', to: '2026-09-26T09:00:22' }); });
+    expect(names()).toEqual(['메뉴 a09-25 09:00:00 ~ 09-26 09:00:00', '*메뉴 a09-25 09:00:22 ~ 09-26 09:00:22']);
+    expect(full()).toEqual(['메뉴 a · 2026-09-25 09:00:00 ~ 2026-09-26 09:00:00', '메뉴 a · 2026-09-25 09:00:22 ~ 2026-09-26 09:00:22']);
     // The same period is a copy, told by its number.
     await act(async () => { host.setGlobal({ from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' }); });
     expect(names()).toEqual(['메뉴 a', '*메뉴 a(2)']);

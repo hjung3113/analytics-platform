@@ -491,8 +491,8 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     const firstRoomChip = first.getByText('공정 PHOTO', { exact: true }).filter({ visible: true });
     await expect(firstHead).toContainText('생산성 개요');
     await expect(firstRoomChip).toBeVisible();
-    const originalPeriodChip = '기간 2026-09-25 → 2026-09-27 (2일)';
-    const originalPeriod = boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 → 2026-09-27 (2일)' });
+    const originalPeriodChip = '기간 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
+    const originalPeriod = boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)' });
     await expect(originalPeriod).toBeVisible();
 
     await boardPane(page, 2).getByRole('button', { name: '칸 2 선택' }).click();
@@ -503,7 +503,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await expect(firstRoomChip).toBeVisible();
 
     await first.getByRole('button', { name: '칸 1 선택' }).click();
-    await expect(boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
+    await expect(boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)' })).toBeVisible();
     // Opening the board from the rail replaces the main screen's entry (ADR-0087, #893): going back to it is `최소화`, which returns to the recorded address.
     await page.getByRole('button', { name: '최소화' }).click();
     await expect.poll(() => page.url()).toBe(originalMainUrl);
@@ -515,7 +515,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
 
   test('일괄 적용: 모든 칸이 같은 조건이 되고 실행 취소가 차이 칩을 복원한다', async ({ page }, testInfo) => {
     const paneQuery = `v=1&scopeId=MEM&${PERIOD}`;
-    const sourcePeriod = '기간: 2026-09-25 → 2026-09-27 (2일)';
+    const sourcePeriod = '기간: 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
     await signInWithBoard(page, 'engineer', boardOf(boardSheet('apply', '적용', '1x2', [
       boardScreen(`${paneQuery}&roomNames=PHOTO`), boardScreen(`${paneQuery}&roomNames=ETCH`),
     ])));
