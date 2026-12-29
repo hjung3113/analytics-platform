@@ -1925,6 +1925,93 @@ describe('kept Timeline row', () => {
     expect(settled).not.toHaveBeenCalled();
   });
 
+  it('C60 a settled listener that sets a newer view ends the settled notice under way', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const view = new TimelineViewStore(), later = vi.fn();
+    view.subscribe(state => { if (state.topRowId === 'r2') view.set({ topRowId: 'r7' }); }, { when: 'settled' });
+    view.subscribe(state => { later(state.topRowId); }, { when: 'settled' });
+    view.set({ topRowId: 'r2' });
+    vi.advanceTimersByTime(150);
+    expect(later).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(150);
+    expect(later.mock.calls).toEqual([['r7']]);
+  });
+
+  it('C60 a settled listener that changes the query ends the notice and reports the same place again', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const view = new TimelineViewStore(), frames = vi.fn(), later = vi.fn();
+    view.subscribe(state => { frames(state.topRowId); }, { when: 'frame' });
+    view.subscribe(() => { if (view.revision !== 'next') view.revision = 'next'; }, { when: 'settled' });
+    view.subscribe(state => { later(state.topRowId); }, { when: 'settled' });
+    view.set({ topRowId: 'r2' });
+    vi.advanceTimersByTime(150);
+    expect(later).not.toHaveBeenCalled();
+    frames.mockClear();
+    view.set({ topRowId: 'r2' });
+    expect(frames.mock.calls).toEqual([['r2']]);
+    vi.advanceTimersByTime(150);
+    expect(later.mock.calls).toEqual([['r2']]);
+  });
+
+  it('C61 a throwing frame listener does not stop other listeners, settled, move end, or the all-rows button', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const view = new TimelineViewStore(), later = vi.fn(), settled = vi.fn(), moves = vi.fn();
+    view.subscribe(() => { throw new Error('boom'); }, { when: 'frame' });
+    view.subscribe(state => { later(state.topRowId); }, { when: 'frame' });
+    view.subscribe(state => { settled(state.topRowId); }, { when: 'settled' });
+    view.onMove(move => { moves(move.phase); });
+    view.set({ topRowId: 'r2' });
+    expect(later.mock.calls).toEqual([['r2']]);
+    expect(moves.mock.calls).toEqual([['start'], ['end']]);
+    expect(() => { vi.advanceTimersByTime(0); }).toThrow('boom');
+    vi.advanceTimersByTime(150);
+    expect(settled.mock.calls).toEqual([['r2']]);
+
+    const mountedView = new TimelineViewStore();
+    mountedView.subscribe(state => { if (state.rowHeight === 'all') throw new Error('mounted boom'); }, { when: 'frame' });
+    mount({ view: mountedView });
+    const allRowsButton = screen.getByRole('button', { name: '모든 행 보기' });
+    expect(allRowsButton.getAttribute('aria-pressed')).toBe('false');
+    act(() => { mountedView.set({ rowHeight: 'all' }); });
+    flush();
+    expect(allRowsButton.getAttribute('aria-pressed')).toBe('true');
+    expect(() => { vi.advanceTimersByTime(0); }).toThrow('mounted boom');
+  });
+
+  it('C62 a listener that removes a later one and adds one during a notice skips the removed one and tells the added one next', () => {
+    const view = new TimelineViewStore(), removed = vi.fn(), added = vi.fn();
+    let stopLater = () => {};
+    view.subscribe(state => {
+      if (state.topRowId === 'r2') {
+        stopLater();
+        view.subscribe(next => { added(next.topRowId); }, { when: 'frame' });
+      }
+    }, { when: 'frame' });
+    stopLater = view.subscribe(state => { removed(state.topRowId); }, { when: 'frame' });
+    view.set({ topRowId: 'r2' });
+    expect(removed).not.toHaveBeenCalled();
+    expect(added).not.toHaveBeenCalled();
+    view.set({ topRowId: 'r7' });
+    expect(removed).not.toHaveBeenCalled();
+    expect(added.mock.calls).toEqual([['r7']]);
+  });
+
+  it('a set on a mounted timeline inside a notice does not cut the drawn view notice', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const t = mount(), laterFrame = vi.fn(), laterSettled = vi.fn();
+    t.view.subscribe(state => { if (state.topRowId === 'r2') t.view.set({ topRowId: 'r7' }); }, { when: 'frame' });
+    t.view.subscribe(state => { laterFrame(state.topRowId); }, { when: 'frame' });
+    t.view.subscribe(state => { if (state.topRowId === 'r7') t.view.set({ topRowId: 'r9' }); }, { when: 'settled' });
+    t.view.subscribe(state => { laterSettled(state.topRowId); }, { when: 'settled' });
+    t.top('r2'); flush();
+    expect(laterFrame.mock.calls).toEqual([['r2'], ['r7']]);
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(laterSettled.mock.calls).toEqual([['r7']]);
+    flush();
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(laterSettled.mock.calls).toEqual([['r7'], ['r9']]);
+  });
+
   it('C28 keyboard menu uses the visible copy or the keyboard row', () => {
     const rows = { ...keptRows(), placements: new Map([['k', { bar: Uint32Array.of(0, 0, 0), row: Uint32Array.of(0, 8, 9) }]]) };
     const onBarMenu = vi.fn(), t = mount({ rows, onBarMenu, selectedBarId: 'a' });
