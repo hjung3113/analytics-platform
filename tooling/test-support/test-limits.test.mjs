@@ -5,7 +5,8 @@
 //    (`test.resolvedProjects`), a `testTimeout` at or above the floor. Read for the package's default config, every
 //    `vitest.*.config.*` beside it and every config a script names with `--config` or `-c`. A config Vitest cannot load fails.
 //    Vitest merges an extended base itself (`vitest.k11.config.ts` gets the limit from `vitest.config.ts`).
-// 3. No tracked file but this one mentions the command-line test-limit flag, for any runner and in any kind of file.
+// 3. No tracked text file mentions the command-line test-limit flag, for any runner. Left out are this file and the paths CI
+//    treats as documents (`DOCS_ONLY` of `classify-changes.mjs`): they run nothing, and a PR of only those skips this check.
 //    `node --test` has a flag of the same name; a Node test that needs a limit sets `timeout` in the test.
 // 4. A config that picks its projects from the environment is read in that environment too: `apps/platform-api` with a
 //    test database (`clone`, `serial`).
@@ -19,6 +20,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { DOCS_ONLY } from '../../.github/scripts/classify-changes.mjs';
 import { testLimits } from './test-limits.mjs';
 
 /** The floor (#5053). A literal on purpose: the check must not move with the shared value it guards. */
@@ -73,7 +75,7 @@ async function packageViolations(dir, scripts) {
   return violations;
 }
 
-/** `file:line` of each mention of the flag: `where` gives `git grep` its files. No runner, file kind or comment is exempt: telling a use from a mention would need a shell parser. */
+/** `file:line` of each mention of the flag: `where` gives `git grep` its files. No runner or comment is exempt: telling a use from a mention would need a shell parser. */
 function flagMentions(cwd, where) {
   const { status, stdout, stderr } = spawnSync('git', ['grep', '-nIE', ...where[0], '-e', CLI_LIMIT, '--', ...where[1]], { cwd, encoding: 'utf8' });
   assert.ok(status === 0 || status === 1, stderr); // 1 = no match
@@ -207,12 +209,12 @@ test('the config check does not see a command-line limit; every mention of the f
   const script = 'vitest run --testTimeout=5000';
   const files = {
     [ROOT_CONFIG]: rootSpreading(''),
-    'run.sh': 'node --test a.test.mjs \\\n  && vitest run \\\n  --test-timeout=1\n',
+    'run.sh': 'node --test --test-timeout=1 a.test.mjs \\\n  && vitest run \\\n  --test-timeout=1\n',
     hook: "#!/bin/sh\nvitest run '--test-timeout' 5000\n# `--testTimeout`\n",
   };
   await withPackage(files, [script], async (dir) => {
     assert.deepEqual(await packageViolations(dir, [script]), []);
-    assert.deepEqual(flagMentions(dir, [['--no-index'], ['package.json', 'run.sh', 'hook', ROOT_CONFIG]]).sort(), ['hook:2', 'hook:3', 'package.json:5', 'run.sh:3']);
+    assert.deepEqual(flagMentions(dir, [['--no-index'], ['package.json', 'run.sh', 'hook', ROOT_CONFIG]]).sort(), ['hook:2', 'hook:3', 'package.json:5', 'run.sh:1', 'run.sh:3']);
   });
 });
 
@@ -246,8 +248,8 @@ test('the projects platform-api runs only with a test database have the limit to
   }
 });
 
-test('no tracked file but this one mentions the command-line test-limit flag', () => {
+test('no tracked text file but this one and documents mentions the command-line test-limit flag', () => {
   const self = path.relative(repoRoot, fileURLToPath(import.meta.url));
-  const hits = flagMentions(repoRoot, [[], ['.', `:(exclude)${self}`]]);
+  const hits = flagMentions(repoRoot, [[], ['.', `:(exclude)${self}`]]).filter((hit) => !DOCS_ONLY.test(hit.slice(0, hit.lastIndexOf(':'))));
   assert.deepEqual(hits, [], `No config check sees a command-line test limit. Set it in the config, or for \`node --test\` in the test:\n${hits.join('\n')}`);
 });
