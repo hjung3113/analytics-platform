@@ -1,17 +1,21 @@
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
-const focusByDocument = new WeakMap<Document, { moving: boolean }>();
+const focusByDocument = new WeakMap<Document, { key?: Event }>();
 
+/** Remembers the navigation key that is moving the focus now, for as long as that key can still move it. */
 export function trackNameTagFocus(doc: Document) {
   if (focusByDocument.has(doc)) return;
-  const state = { moving: false };
+  const state: { key?: Event } = {};
   focusByDocument.set(doc, state);
   (doc.defaultView ?? doc).addEventListener('keydown', event => {
-    state.moving = navigationKeys.has((event as KeyboardEvent).key);
+    state.key = navigationKeys.has((event as KeyboardEvent).key) ? event : undefined;
+    // A key moves the focus at once, or in a timer its handler starts (Radix roving focus).
+    // The second timer runs after that one, so focus that code moves later opens nothing.
+    if (state.key) setTimeout(() => setTimeout(() => {
+      if (state.key === event) state.key = undefined;
+    }));
   }, true);
-  // React's onFocus reads the intent before the focus move reaches the document.
-  doc.addEventListener('focusin', () => { state.moving = false; });
 }
 
 export function shouldOpenNameTagOnFocus(element: HTMLElement) {
-  return focusByDocument.get(element.ownerDocument)?.moving === true && element.matches(':focus-visible');
+  return focusByDocument.get(element.ownerDocument)?.key !== undefined && element.matches(':focus-visible');
 }

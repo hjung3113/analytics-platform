@@ -553,7 +553,7 @@ describe('Escape, one thing at a time', () => {
     await openList();
     act(() => { timeline().focus(); });
     await down({ key: 'ArrowRight', code: 'ArrowRight' });
-    act(() => { within(timeline()).getByRole('button', { name: '확대' }).focus(); });
+    act(() => { fireEvent.keyDown(timeline(), { key: 'Tab', code: 'Tab' }); within(timeline()).getByRole('button', { name: '확대' }).focus(); });
     const tag = () => screen.queryByText('확대', { selector: '[role="tooltip"] span' });
     expect(tag()).toBeVisible();
     // One press closes the name tag and ends the keyboard place.
