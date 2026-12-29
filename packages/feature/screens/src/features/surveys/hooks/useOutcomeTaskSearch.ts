@@ -16,9 +16,10 @@ export function useOutcomeTaskSearch(scope: string) {
   }, [draft, scope]);
 
   const setDraft = React.useCallback((value: string) => {
-    setSearch((current) => current.draft === value
+    const draft = value.trim();
+    setSearch((current) => current.draft === draft
       ? current
-      : { ...current, draft: value, committed: value ? current.committed : '' });
+      : { ...current, draft, committed: draft ? current.committed : '' });
   }, []);
-  return [search.committed, setDraft] as const;
+  return { term: search.committed, waiting: search.draft !== search.committed, setDraft };
 }

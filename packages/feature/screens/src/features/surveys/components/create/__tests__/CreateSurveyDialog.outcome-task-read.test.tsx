@@ -1,6 +1,6 @@
 import type { TaskDetailDto } from '@ap/feature-shared';
 import { focusManager, onlineManager, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -827,7 +827,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) })).not.toBeInTheDocument();
   });
 
-  it('T7 (Create): shows one row with the newer exact-read title when the list has an older title', async () => {
+  it('T7 (Create): keeps the newer exact-read title on the trigger when the list has an older title', async () => {
     const user = userEvent.setup();
     const newerTitle = '정확 조회 최신 제목';
 
@@ -857,9 +857,9 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(picker()).toHaveTextContent(newerTitle);
 
     await user.click(picker());
-    const matching = screen.getAllByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) });
-    expect(matching).toHaveLength(1);
-    expect(matching[0]).toHaveTextContent(newerTitle);
+    expect(await screen.findByText('검색 결과가 없습니다.', { selector: '[role=status]' })).toBeVisible();
+    expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
+    expect(picker()).toHaveTextContent(newerTitle);
   });
 
   it('T8 (Create): hides the cached Task and blocks Create on offline tab return', async () => {
@@ -1003,7 +1003,98 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
   });
 
-  it('C27: retires picker list pages on 403 exact read so clearing the choice while list re-read is held hides the cached row until new authorized list evidence arrives', async () => {
+  it('keeps the exact title on the Create trigger through an unanswered and empty search', async () => {
+    const user = userEvent.setup();
+    const emptySearch = deferred<Response>();
+    const exactTitle = '정확 조회의 Task 제목';
+    const fetchTasks = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/templates')) return json(surveyTemplateVisualFixture);
+      if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
+        return json({ ...OUTCOME_TASK, title: exactTitle });
+      }
+      if (url.pathname.endsWith('/tasks')) {
+        if (url.searchParams.get('q') === 'other') return emptySearch.promise;
+        return json({ items: [OUTCOME_TASK], page: { has_more: false, total: 1 } });
+      }
+      return json({ items: [] });
+    });
+    vi.stubGlobal('fetch', fetchTasks);
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+    expect(picker()).toHaveTextContent(exactTitle);
+    await user.click(picker());
+    const search = screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder);
+    await user.type(search, 'other');
+    await waitFor(() => expect(fetchTasks.mock.calls.some(([input]) =>
+      new URL(String(input), 'http://localhost').searchParams.get('q') === 'other',
+    )).toBe(true));
+    expect(screen.getByText('불러오는 중…', { selector: '[role=status]' })).toBeVisible();
+
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue('other');
+    expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
+
+    await act(async () => emptySearch.resolve(json({ items: [], page: { has_more: false, total: 0 } })));
+    expect(await screen.findByText('검색 결과가 없습니다.', { selector: '[role=status]' })).toBeVisible();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(picker()).toHaveTextContent(exactTitle);
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue('other');
+    expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
+  });
+
+  it('refreshes the selected label through its exact read when a Task search is refused', async () => {
+    const user = userEvent.setup();
+    const nextExactRead = deferred<Response>();
+    const refusal = {
+      code: 'permission.denied',
+      message: 'Forbidden',
+      detail: { reason: 'role_required', minimum_role: 'developer' },
+    };
+    let exactReads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/templates')) return json(surveyTemplateVisualFixture);
+      if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
+        exactReads += 1;
+        return exactReads === 1 ? json(OUTCOME_TASK) : nextExactRead.promise;
+      }
+      if (url.pathname.endsWith('/tasks')) {
+        if (url.searchParams.has('q')) return json(refusal, 403);
+        return json({ items: [OUTCOME_TASK], page: { has_more: false, total: 1 } });
+      }
+      return json({ items: [] });
+    }));
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const picker = await selectOutcomeTemplateAndTask(user);
+    await user.click(picker());
+    await user.type(screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder), 'other');
+
+    await waitFor(() => expect(exactReads).toBe(2));
+    expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
+    expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
+    await act(async () => nextExactRead.resolve(json(refusal, 403)));
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
+    expect(screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }))
+      .not.toBeInTheDocument();
+  });
+
+  it('asks for a new list page when reopening after clearing an unconfirmed Task', async () => {
     const user = userEvent.setup();
     let refused = false;
     let holdListReads = false;
