@@ -37,8 +37,12 @@ async function open(page: Page, count: number, tree: Node, menus = MENUS, querie
   await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
   await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
   await expect(paneTab(page, 'p1')).toBeAttached();
-  // Eight screens load at once: a CI runner at two thirds of its usual speed needs more than the default five seconds.
-  const wait = count === 8 ? 15_000 : undefined;
+  // A CI runner at two thirds of its usual speed needs more than five seconds when the cards load together.
+  const wait = count >= 4 ? 15_000 : undefined;
+  if (count === 4) {
+    await Promise.all(['', 'p1', 'p2', 'p3'].map(id => loaded(card(page, id), wait)));
+    return;
+  }
   await loaded(page.locator('#platform-main'), wait);
   await loaded(page.locator('[data-side-screen]:not([hidden])').first(), wait);
 }
@@ -244,6 +248,49 @@ test('네 화면이 있는 줄을 끝까지 스크롤하면 넷째 화면을 닫
   await expect(card(page, 'p3')).toHaveCount(0);
 });
 
+test('왼쪽이 잘린 카드의 최대화 버튼을 한 번에 누를 수 있다 (#5067 C2)', async ({ page }, testInfo) => {
+  await openNarrowRow(page, testInfo);
+  const area = paneArea(page);
+  const first = card(page, '');
+  const maximize = first.getByRole('button', { name: '최대화', exact: true });
+  await area.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  expect((await box(first)).x).toBeLessThan((await box(area)).x);
+  await expect(maximize).toBeInViewport({ ratio: 1 });
+  const button = await box(maximize);
+  const before = await area.evaluate(el => el.scrollLeft);
+  await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+  await page.mouse.down();
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(before);
+  await page.mouse.up();
+  await expect(card(page, 'p3')).toBeHidden();
+});
+
+test('넓은 윗카드를 복원하면 포커스가 있는 최대화 버튼이 모두 보인다 (#5067 C5)', async ({ page }) => {
+  const tree = split('column', group('p0'), split('row', group('p1'), group('p2'), group('p3')));
+  await open(page, 4, tree);
+  await page.setViewportSize({ width: 1170, height: 900 });
+  const first = card(page, '');
+  const size = first.locator('[data-pane-maximize]');
+  await size.click();
+  await expect(card(page, 'p3')).toBeHidden();
+  await page.keyboard.press('[');
+  const area = paneArea(page);
+  await expect.poll(async () => (await box(area)).width).toBeLessThan(900);
+  const body = first.locator('[data-platform-page-content]');
+  await body.evaluate(el => el.focus({ preventScroll: true }));
+  await expect(body).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(card(page, 'p3')).toBeVisible();
+  await expect(size).toBeFocused();
+  expect((await box(first)).width).toBeGreaterThan((await box(area)).width);
+  await expect(size).toBeInViewport({ ratio: 1 });
+  const offset = await area.evaluate(el => el.scrollLeft);
+  expect(offset).toBeGreaterThan(0);
+  await first.evaluate(el => el.focus({ preventScroll: true }));
+  await expect(first).toBeFocused();
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(offset);
+});
+
 test('가로로 스크롤한 줄에서 Tab과 Shift+Tab이 이동한 화면 전체를 보인다 (#5067)', async ({ page }, testInfo) => {
   await openNarrowRow(page, testInfo);
   const area = paneArea(page);
@@ -255,6 +302,9 @@ test('가로로 스크롤한 줄에서 Tab과 Shift+Tab이 이동한 화면 전�
 
   // The dock handles Shift+Tab from the first control of a pane with preventScroll.
   await paneTab(page, 'p3').focus();
+  const press = { pointerId: 1, isPrimary: true, pointerType: 'mouse' };
+  await card(page, '').dispatchEvent('pointerdown', press);
+  await card(page, '').dispatchEvent('pointercancel', press);
   await page.keyboard.press('Tab');
   await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
   await expect.poll(() => fullCard('p3')).toBe(true);
@@ -366,6 +416,11 @@ test('가로 스크롤 끝에서 경계를 움직이고 두 화면을 한 칸에
   await page.mouse.up();
   await expect(card(page, 'p2')).toBeHidden();
   await expect(card(page, 'p3')).toBeInViewport({ ratio: 1 });
+  await paneTab(page, 'p3').focus();
+  await area.evaluate(el => { el.scrollLeft = 0; });
+  await page.keyboard.press('Tab');
+  await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
+  await expect(card(page, 'p3')).toBeInViewport({ ratio: 1 });
 });
 
 test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이 보인다 (#5067)', async ({ page }) => {
@@ -404,6 +459,28 @@ test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이
   await expect(card(page, 'p2')).toBeVisible();
   await expect(right).toBeFocused();
   await expect(right).toBeInViewport({ ratio: 1 });
+});
+
+test('다른 메뉴를 옆에 열면 새 화면이 포커스를 받고 오른쪽에 보인다 (#5067 C3)', async ({ page }) => {
+  const selectedRange = '?v=1&scopeId=MEM&roomNames=ETCH&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00'
+    + '&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-22/09-23';
+  // With four groups in use the new screen joins the largest one, here at the right edge.
+  const tree = { ...FOUR_ACROSS, sizes: [20, 20, 20, 40] };
+  await open(page, 4, tree, ['hw-time', 'productivity-overview', 'equipment-master', 'productivity-overview'], { 0: selectedRange });
+  await page.keyboard.press('[');
+  const area = paneArea(page);
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+  await expect(card(page, 'p3')).not.toBeInViewport({ ratio: 1 });
+  const beside = card(page, '').getByRole('button', { name: '옆에 열기', exact: true }).first();
+  await beside.click();
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
+  await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
+  const opened = page.getByRole('region', { name: '옆 화면 사이클타임 상세', exact: true });
+  await expect(opened).toBeFocused();
+  await expect(opened).toHaveAttribute('data-side-screen', /^(?!p[123]$).+/);
+  await expect(page.locator('[data-side-screen]')).toHaveCount(4);
+  await expect(opened).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => area.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
 });
 
 test('너비를 바꾼 두 화면이 셋이 되는 동안 첫 화면은 가려지지 않고 스크롤과 두 화면의 너비가 그대로다 (#4978)', async ({ page }) => {

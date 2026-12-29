@@ -13,17 +13,24 @@ import { tabsText } from '../tabs/text';
 import { draw, enlargedPanel, frameCardBox, MIN_PANEL_SIZE } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
-export { draw };
+export { draw, project } from './tabDrawing';
 
 /** Reveal a pane horizontally without touching its scroll position or any other ancestor. */
-export function revealPane(area: HTMLElement, pane: HTMLElement) {
+export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane) {
   if (area.scrollWidth <= area.clientWidth || pane.hidden) return;
-  const { left, right, width } = pane.getBoundingClientRect();
+  const room = area.clientWidth;
+  const card = pane.getBoundingClientRect();
+  if (card.width === 0) return;
+  const { left, right, width } = card.width > room && focused !== pane ? focused.getBoundingClientRect() : card;
   if (width === 0) return;
   const start = area.getBoundingClientRect().left + area.clientLeft;
-  const end = start + area.clientWidth;
-  if (left < start) area.scrollLeft += left - start;
-  else if (right > end && width <= area.clientWidth) area.scrollLeft += right - end;
+  const end = start + room;
+  if (width > room) {
+    // Keep any visible part of an oversized target. Otherwise show its nearest edge.
+    if (right <= start) area.scrollLeft += Math.floor(right - end);
+    else if (left >= end) area.scrollLeft += Math.ceil(left - start);
+  } else if (left < start) area.scrollLeft += Math.floor(left - start);
+  else if (right > end) area.scrollLeft += Math.ceil(right - end);
 }
 
 export function needsConfirmation(sheet: Sheet, pane: string) {

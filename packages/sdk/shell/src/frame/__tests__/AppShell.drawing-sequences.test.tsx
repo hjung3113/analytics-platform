@@ -113,7 +113,6 @@ it.each([...named, ...rows])('$name', async ({ name, start, path }) => {
     [group(['p0', 's1']), split(group(['p0']), group(['s2']))], 'p0', true, addresses[model.target]);
   let close: HTMLElement | undefined;
   let width = 1208;
-  let goodWidth = width;
   let reloads = 0;
   let visited = name;
   const check = () => {
@@ -129,8 +128,7 @@ it.each([...named, ...rows])('$name', async ({ name, start, path }) => {
     expect(current?.visibleNotice, visited).toBe(!model.review && model.failed);
     const cards = current.cards.filter(card => !card.hidden);
     expect(cards.map(card => card.id), visited).toEqual(model.review ? [] : front(picture, model.target));
-    if (!model.review && !model.failed) goodWidth = width;
-    const boxes = cardBoxes(picture, goodWidth);
+    const boxes = cardBoxes(picture, width);
     cards.forEach(({ box }, index) => {
       if (!boxes.length) expect(box, visited).toEqual(['', '', '', '']);
       else expect(box.map(value => Number.parseFloat(value)), visited)

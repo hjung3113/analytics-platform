@@ -773,6 +773,52 @@ it('draws a scrolling dock at client height and keeps its width and breakpoint',
   await waitFor(() => { expect(sizes('height')).toEqual(['684px', '684px']); });
 });
 
+it.each([
+  { before: 1400, after: 1148, scrolls: true, failure: 'render' },
+  { before: 1148, after: 1400, scrolls: false, failure: 'render' },
+  { before: 1400, after: 1148, scrolls: true, failure: 'download' },
+  { before: 1148, after: 1400, scrolls: false, failure: 'download' },
+])('fits a $failure failure to $after (last committed width $before)', async ({ before, after, scrolls, failure }) => {
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return this.hasAttribute('data-dock-group') ? new DOMRect() : new DOMRect(0, 0, geometry.width, 700);
+  });
+  geometry.width = before;
+  const tree = { ...split(group(['p0']), group(['s1']), group(['s2']), group(['s3'])), sizes: [28, 24, 24, 24] };
+  seed(tree, ['s1', 's2', 's3']);
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  const area = first().parentElement!;
+  const width = () => first().style.getPropertyValue('--pane-width');
+  const initial = width();
+  expect(area.classList.contains('overflow-x-auto')).toBe(!scrolls);
+
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  if (failure === 'download') {
+    vi.spyOn(tabDockModule, 'status').mockReturnValue({ status: 'failed', error: new Error('dock unavailable') });
+  } else probe.breakDock = true;
+  resize(before - 8);
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  resize(after);
+  const fitted = () => {
+    expect(area.classList.contains('overflow-x-auto')).toBe(scrolls);
+    expect(width()).not.toBe(initial);
+    expect(first()).toBeVisible();
+    expect(side('s3')).toBeVisible();
+    expect(dock() === null).toBe(true);
+  };
+  fitted();
+  if (failure === 'download') return;
+
+  fireEvent.click(retry);
+  expect(await screen.findByRole('button', { name: '다시 시도' })).not.toBe(retry);
+  fitted();
+
+  probe.breakDock = false;
+  const rollbackWidth = width();
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  expect(width()).toBe(rollbackWidth);
+});
+
 it.each([[1208, 1208], [1208, 500], [500, 1208]])(
   'keeps pair chrome with its cards through review from %i to %i', async (before, after) => {
     drawingLog.commits = [];
