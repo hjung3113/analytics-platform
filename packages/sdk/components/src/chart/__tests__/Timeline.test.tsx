@@ -13,6 +13,7 @@ import { Timeline, type TimelineProps } from '../Timeline';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { TimelineViewStore, useTimelineView } from '../timeline/timelineView';
+import { OverviewPixels } from '../timeline/timelineOverviewPixels';
 import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows } from '../timelineTypes';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 import { installTimelineScrollBox } from './timelineScrollBox.helpers';
@@ -1498,7 +1499,7 @@ it('can fill the panel, put a control at the row names and show the full time wi
   expect(region().classList.contains('flex-1')).toBe(true);
   expect(screen.getByRole<HTMLCanvasElement>('img', { name: 'Bars' }).height).toBe(600 - HEADER_HEIGHT);
   expect(screen.getByRole('button', { name: 'Row basis' }).compareDocumentPosition(screen.getByRole('img', { name: 'Bars' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getByRole('img', { name: /1970-01-01 00:00 – 1970-01-01 00:07:04/u })).toBeTruthy();
+  expect(screen.getByRole('slider', { name: /1970-01-01 00:00 – 1970-01-01 00:07:04/u })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '표로 보기' }) === null).toBe(true);
 });
 
@@ -1513,7 +1514,7 @@ it('passes the original chunk and bar index to the keyboard detail', () => {
 it('shows the visible duration in the overview and keeps only nonzero endpoint seconds', () => {
   const view = new TimelineViewStore({ time: [0, 120 * S] });
   shown({ view, overview: true });
-  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const overview = screen.getByRole('slider', { name: /^전체 기간/u });
   expect(overview.textContent).toContain('화면 2분');
   expect(overview.textContent).toContain('1970-01-01 00:00');
   expect(overview.textContent).not.toContain('1970-01-01 00:00:00');
@@ -1531,7 +1532,7 @@ it('uses the same measured width as the plot after a scrollbar appears or goes a
   if (!scroller || !(spacer instanceof HTMLElement)) throw new Error('Missing timeline scroller');
   Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () =>
     Number.parseFloat(spacer.style.height) > Number.parseFloat(scroller.style.height) ? 589 : 600 });
-  const band = screen.getByRole('img', { name: /^전체 기간/u }).querySelector<HTMLElement>('.bg-surface-sunken');
+  const band = screen.getByRole('slider', { name: /^전체 기간/u }).querySelector<HTMLElement>('.bg-surface-sunken');
   for (const [height, width] of [[360, 600], [100, 589], [360, 600]] as const) {
     rerender(tree({ overview: true, height }));
     flush();
@@ -1546,7 +1547,7 @@ it.each([
 ] as const)('labels shared intermediate ticks in a %i-hour overview', (hours, marks) => {
   const resize = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
   shown({ overview: true, data: { ...data, domain: [0, hours * 3_600_000], chunks: [] } });
-  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const overview = screen.getByRole('slider', { name: /^전체 기간/u });
   const labels = [...overview.querySelectorAll('span')].map(label => label.textContent);
   for (const mark of marks) expect(labels).toContain(mark);
   resize.mockRestore();
@@ -1555,11 +1556,12 @@ it.each([
 it('uses the consumer time formatter for visible and accessible overview times', () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
   shown({ overview: true, formatTick: time => `T+${time / S}s`, view: new TimelineViewStore({ time: [10 * S, 90 * S] }) });
-  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const overview = screen.getByRole('slider', { name: /^전체 기간/u });
   expect(overview.textContent).toContain('T+0s');
   expect(overview.textContent).toContain('T+424s');
   expect(overview.textContent).toContain('T+120s');
-  expect(overview).toHaveAccessibleName(expect.stringContaining('T+0s – T+424s · T+10s – T+90s'));
+  expect(overview).toHaveAccessibleName('전체 기간 · T+0s – T+424s');
+  expect(overview).toHaveAttribute('aria-valuetext', expect.stringContaining('T+10s – T+90s'));
 });
 
 it('leaves out an intermediate overview label that would touch the endpoints', () => {
@@ -1568,7 +1570,7 @@ it('leaves out an intermediate overview label that would touch the endpoints', (
   setChartTextMeasurer(text => text.length * 20);
   try {
     shown({ overview: true, formatTick });
-    const overview = screen.getByRole('img', { name: /^전체 기간/u });
+    const overview = screen.getByRole('slider', { name: /^전체 기간/u });
     expect(overview.textContent).toContain('StartEnd');
     expect(overview.textContent).not.toContain('A very long intermediate label');
   } finally {
@@ -1603,7 +1605,7 @@ it('marks a gap with no displayed row on the time axis without hatching a plot r
   expect(rowOps.some(([op, x]) => op === 'rect' && x === GUTTER + 100)).toBe(false);
 });
 
-it('joins adjacent overview coverage bands and preserves empty, loading, failed and missing time', () => {
+it('preserves distinct empty, loading, failed and missing time in the picture', () => {
   const windows = [[0, 50], [50, 100], [200, 250], [250, 300], [300, 350], [350, 400]] as const;
   const chunks = windows.map(([from, to]) => ({
     key: String(from), from: from * S, to: to * S, carried: 0,
@@ -1620,11 +1622,16 @@ it('joins adjacent overview coverage bands and preserves empty, loading, failed 
     },
     rows: { ...rows, placements: new Map(chunks.map(chunk => [chunk.key, { row: Uint32Array.from(chunk.start, () => 0) }])) },
   });
-  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const overview = screen.getByRole('slider', { name: /^전체 기간/u });
   const bands = (name: string) => [...overview.querySelectorAll<HTMLElement>(name)].map(({ style }) => [
     style.getPropertyValue('--timeline-start'), style.getPropertyValue('--timeline-span'),
   ]);
-  expect(bands('.bg-chart-remainder')).toEqual([['0%', '25%'], ['50%', '12.5%'], ['75%', '25%']]);
+  expect(bands('.bg-chart-remainder')).toEqual([]);
+  const picture = overview.querySelector('canvas');
+  if (!picture) throw new Error('Missing overview picture');
+  const pixels = logs.get(picture)?.filter(([op]) => op === 'fillRect').map(([, x]) => Number(x));
+  expect(pixels).toContain(0);
+  expect(pixels?.some(x => x >= 265 && x < 305)).toBe(false);
   expect(bands('.border-dashed')).toEqual([['25%', '12.5%']]);
   expect(bands('.border-dotted')).toEqual([['37.5%', '12.5%']]);
   expect(bands('.surface-hatched')).toEqual([['65%', '5%']]);
@@ -1642,7 +1649,7 @@ it('gives six-minute overview statuses a visible width across a full day', () =>
     },
     rows: { ...rows, placements: new Map([[covered.key, { row: Uint32Array.of(0) }]]) },
   });
-  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const overview = screen.getByRole('slider', { name: /^전체 기간/u });
   const statuses = ['.border-dashed', '.surface-hatched', '.border-dotted'].map(
     selector => overview.querySelector<HTMLElement>(selector)?.style,
   );
@@ -1878,4 +1885,155 @@ describe('timeline replacement place handover', () => {
       }
     },
   );
+});
+
+describe('whole-period strip', () => {
+  it('picks the greatest accumulated time in each lane and pales a mostly idle pixel', () => {
+    const pixels = new OverviewPixels(2, 2, 2, [0, 200]);
+    const bars = { ...chunk, from: 0, to: 200,
+      start: Float64Array.of(0, 10, 15, 30, 100), end: Float64Array.of(10, 15, 30, 38, 200) };
+    pixels.add({ chunk: bars, placement: { row: Uint32Array.of(0, 1, 0, 0, 1) }, colors: Uint8Array.of(0, 1, 1, 0, 0) }, 0, 5);
+    const found = vi.fn();
+    pixels.paint(0, 2, found);
+    expect(found.mock.calls.map(([lane, x, color]) => [lane, x, color])).toEqual([[0, 0, 0], [1, 0, 1], [1, 1, 0]]);
+    expect(found.mock.calls[0]?.[3]).toBeCloseTo(0.2 + 0.8 * 0.33);
+    expect(found.mock.calls[2]?.[3]).toBe(1);
+  });
+
+  function setup(time: [number, number] = [100 * S, 110 * S]) {
+    const view = new TimelineViewStore({ time });
+    const rendered = shown({ view, overview: true, leastSpan: 2 * S });
+    const strip = screen.getByRole('slider', { name: /^전체 기간/u });
+    const track = strip.querySelector<HTMLElement>('[data-timeline-track]')!;
+    const at = (clientX: number) => ({ clientX, pointerId: 7, button: 0, buttons: 1 });
+    const down = (x: number, target = track) => fireEvent.pointerDown(target, at(x));
+    const move = (x: number) => { fireEvent.pointerMove(track, at(x)); flush(); };
+    const up = (x: number) => { fireEvent.pointerUp(track, { ...at(x), buttons: 0 }); flush(); };
+    return { ...rendered, view, strip, track, down, move, up, time };
+  }
+
+  it('keeps the exact width and grab offset inside a widened window', () => {
+    const { view, strip, track, down, move, up, time } = setup();
+    const window = strip.querySelector<HTMLElement>('[data-timeline-window]')!;
+    expect(track.style.getPropertyValue('--timeline-window-width')).toBe('24px');
+    down(102, window); flush();
+    expect(view.get().time).toEqual(time);
+    move(105);
+    expect(view.get().time).toEqual([103 * S, 113 * S]);
+    up(105);
+    expect(view.get().time).toEqual([103 * S, 113 * S]);
+  });
+
+  it('centres on a track press and continues from there', () => {
+    const { view, down, move, up } = setup();
+    down(200); flush();
+    expect(view.get().time).toEqual([195 * S, 205 * S]);
+    move(220); up(220);
+    expect(view.get().time).toEqual([215 * S, 225 * S]);
+  });
+
+  it.each([
+    ['start', 95, 150, [108 * S, 110 * S]],
+    ['end', 115, 70, [100 * S, 102 * S]],
+  ] as const)('resizes the %s edge without crossing the minimum span', (edge, from, to, expected) => {
+    const { view, strip, down, move, up } = setup();
+    down(from, strip.querySelector<HTMLElement>(`[data-timeline-edge="${edge}"]`)!);
+    move(to); up(to);
+    expect(view.get().time).toEqual(expected);
+  });
+
+  it('stops at both period borders and records one step for multiple frames', () => {
+    const { view, strip, down, move, up, time } = setup();
+    down(102, strip.querySelector<HTMLElement>('[data-timeline-window]')!);
+    move(-100);
+    expect(view.get().time).toEqual([0, 10 * S]);
+    move(800); up(800);
+    expect(view.get().time).toEqual([414 * S, 424 * S]);
+    fireEvent.keyDown(strip, { key: 'z', code: 'KeyZ', ctrlKey: true }); flush();
+    expect(view.get().time).toEqual(time);
+    expect(view.steps.canGoBack()).toBe(false);
+  });
+
+  it('records no undo on a still press', () => {
+    const { view, strip, down, up } = setup();
+    down(102, strip.querySelector<HTMLElement>('[data-timeline-window]')!);
+    up(102);
+    expect(view.steps.canGoBack()).toBe(false);
+  });
+
+  it.each(['Escape', 'pointerCancel', 'lostPointerCapture'] as const)('restores the original time on %s', method => {
+    const { view, strip, track, down, move, time } = setup();
+    down(200); move(222);
+    if (method === 'Escape') fireEvent.keyDown(strip, { key: 'Escape' });
+    else fireEvent[method](track, { pointerId: 7 });
+    flush();
+    expect(view.get().time).toEqual(time);
+    expect(view.steps.canGoBack()).toBe(false);
+  });
+
+  it('moves the window and both ends from the same tab stop', () => {
+    const { view, strip } = setup();
+    act(() => { strip.focus(); });
+    for (const [modifiers, expected] of [
+      [{}, [102_500, 112_500]],
+      [{ shiftKey: true }, [105_000, 112_500]],
+      [{ altKey: true }, [105_000, 114_375]],
+    ] as const) {
+      fireEvent.keyDown(strip, { key: 'ArrowRight', code: 'ArrowRight', ...modifiers });
+      fireEvent.keyUp(strip, { key: 'ArrowRight', code: 'ArrowRight', ...modifiers }); flush();
+      expect(view.get().time).toEqual(expected);
+    }
+    expect(strip).toHaveFocus();
+  });
+
+  it('updates the shared moving time during a drag', () => {
+    const { view, down, move } = setup();
+    const followed = vi.fn(() => view.movingTime);
+    const stop = view.subscribe(followed, { when: 'frame' });
+    down(300); move(320);
+    expect(followed).toHaveLastReturnedWith([315 * S, 325 * S]);
+    stop();
+  });
+
+  it('uses the timeline wheel bindings and holds the spoken value until pointer release', () => {
+    const { view, strip, down, move, up } = setup([100 * S, 200 * S]);
+    fireEvent.wheel(strip, { shiftKey: true, deltaX: 42.4 }); flush();
+    expect(view.get().time).toEqual([110 * S, 210 * S]);
+    fireEvent.wheel(strip, { ctrlKey: true, deltaY: -100 }); flush();
+    const time = view.get().time!;
+    expect(time[1] - time[0]).toBeCloseTo(100 * S * Math.exp(-0.2));
+    const announcement = strip.getAttribute('aria-valuetext');
+    down(300); move(310);
+    expect(strip.getAttribute('aria-valuetext')).toBe(announcement);
+    up(310);
+    expect(strip.getAttribute('aria-valuetext')).not.toBe(announcement);
+  });
+
+  it('redraws the picture for data but never for a moving window', () => {
+    const { strip, down, move, up, rerender, view } = setup();
+    const picture = strip.querySelector('canvas')!;
+    const draw = () => logs.get(picture)?.filter(([op]) => op === 'fillRect').length ?? 0;
+    const before = draw();
+    expect(before).toBeGreaterThan(0);
+    down(200); move(300); up(300);
+    expect(draw()).toBe(before);
+    const fresh = { ...chunk, start: Float64Array.of(30 * S, 90 * S, 200 * S), end: Float64Array.of(80 * S, 110 * S, 300 * S) };
+    rerender(tree({ view, overview: true, data: { ...data, chunks: [fresh] } })); flush();
+    expect(draw()).toBeGreaterThan(before);
+  });
+
+  it('repaints only the new columns when an earlier chunk arrives later', () => {
+    const later = { ...chunk, from: 200 * S, start: Float64Array.of(220 * S, 250 * S, 270 * S), end: Float64Array.of(240 * S, 260 * S, 310 * S) };
+    const early = { ...chunk, key: 'early', to: 200 * S, end: Float64Array.of(40 * S, 90 * S, 200 * S) };
+    const placements = new Map([...rows.placements, ['early', { row: Uint32Array.of(0, 1, 2) }]]);
+    const one = { data: { ...data, chunks: [later] }, rows: { ...rows, placements }, overview: true };
+    const { rerender } = shown(one);
+    const picture = screen.getByRole('slider').querySelector('canvas')!;
+    const log = logs.get(picture)!;
+    log.length = 0;
+    rerender(tree({ ...one, data: { ...data, chunks: [early, later] } })); flush();
+    const painted = log.filter(([op]) => op === 'fillRect');
+    expect(painted.length).toBeGreaterThan(0);
+    expect(painted.every(([, x]) => Number(x) < 200)).toBe(true);
+  });
 });

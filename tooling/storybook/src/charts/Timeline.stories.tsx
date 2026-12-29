@@ -190,7 +190,7 @@ const scatterPoints = Array.from({ length: 180 }, (_, i) => ({
 }));
 
 function TimelineWithScatterDemo() {
-  const view = useTimelineView();
+  const view = useTimelineView({ initial: { time: [T0 + 8 * HOUR, T0 + 11 * HOUR] } });
   const scatterSpec = useMemo<TimeScatterSpec>(() => ({
     kind: 'scatter',
     xType: 'time',
@@ -206,13 +206,13 @@ function TimelineWithScatterDemo() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Timeline ariaLabel="모듈 시간선 24시간" data={data} rows={rows} paint={ordinaryPaint} view={view} height={180} />
+      <Timeline ariaLabel="모듈 시간선 24시간" data={data} rows={rows} paint={ordinaryPaint} view={view} height={180} overview />
       <AnalysisChart chartId="timeline-shared-scatter" title="같은 기간의 산점도" unit="ms" height={240} spec={scatterSpec} />
     </div>
   );
 }
 
-/** 시간선 아래에 같은 `useTimelineView`를 공유하는 시간 산점도를 둔 예. 시간선이나 산점도 위에서 휠로 확대·이동하면 같은 기간과 가로 플롯 자리에 맞춰 따라오며, 산점도가 아직 이전 기간을 보이는 동안에는 투명도를 0.4로 낮춘다. */
+/** 전체 기간 띠의 창을 끌거나 양 끝을 조절하면 시간선과 산점도가 함께 움직인다. 시간선과 산점도의 휠도 같은 보기를 쓴다. */
 export const SharedViewWithTimeScatter: Story = {
   render: () => <TimelineWithScatterDemo />,
 };

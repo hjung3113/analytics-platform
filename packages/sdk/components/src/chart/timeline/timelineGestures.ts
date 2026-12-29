@@ -1,6 +1,20 @@
 /** How long the wheel must rest for the next turn to be another gesture. */
 export const WHEEL_REST_MS = 150;
 
+export type OverviewGrip = 'window' | 'start' | 'end';
+
+/** Displacement is measured against the exact times at press, including when the painted grip is wider. */
+export function moveOverviewRange(
+  [start, end]: readonly [number, number], delta: number, grip: OverviewGrip,
+  domain: readonly [number, number], leastSpan = 0,
+): readonly [number, number] {
+  if (grip === 'start') return [Math.max(domain[0], Math.min(end - leastSpan, start + delta)), end];
+  if (grip === 'end') return [start, Math.min(domain[1], Math.max(start + leastSpan, end + delta))];
+  const span = end - start;
+  const left = Math.max(domain[0], Math.min(domain[1] - span, start + delta));
+  return [left, left + span];
+}
+
 /** The parts of a timeline a gesture can start on. The corner beside the axis is none of them. */
 export type TimelinePart = 'plot' | 'axis' | 'names';
 /** What a turn of the wheel or a drag does. The three zooms work with both; on a drag, sideways is time and up or down is the row height. */

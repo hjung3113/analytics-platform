@@ -161,7 +161,7 @@ async function keepZooming(dom: HTMLElement, rect: ReturnType<typeof gridRect>) 
   advanceTime(TURN_INTERVAL_MS);
 }
 
-async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number; chartKeys?: JsonValue } = {}) {
+async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number; chartKeys?: JsonValue; overview?: boolean } = {}) {
   stubCanvas2d();
   const view = options.view ?? new TimelineViewStore();
   const tl = makeTimeline();
@@ -178,7 +178,7 @@ async function mountPair(options: { view?: TimelineViewStore; leastSpan?: number
   const rendered = render(
     <Wrapper>
       {options.chartKeys !== undefined && <Probe />}
-      <Timeline ariaLabel="Motions" data={tl.data} rows={tl.rows} paint={tl.paint} view={view} height={180} leastSpan={options.leastSpan} />
+      <Timeline ariaLabel="Motions" data={tl.data} rows={tl.rows} paint={tl.paint} view={view} height={180} leastSpan={options.leastSpan} overview={options.overview} />
       <AnalysisChart chartId="tv-wheel" title="Runs" unit="ms" spec={makeSpec(view)} />
     </Wrapper>,
   );
@@ -212,6 +212,26 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('moves the paired scatter axis during an overview drag, before release', async () => {
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  const view = new TimelineViewStore({ time: [T0 + HOUR, T0 + 3 * HOUR] });
+  const { getByRole, record } = await mountPair({ view, overview: true });
+  const slider = getByRole('slider', { name: /^전체 기간/u });
+  const track = slider.querySelector<HTMLElement>('[data-timeline-track]')!;
+  const window = track.querySelector<HTMLElement>('[data-timeline-window]')!;
+  const width = Number.parseFloat(track.parentElement!.style.getPropertyValue('--timeline-plot-width'));
+  expect(width).toBeGreaterThan(0);
+  mockDomBox(track, { left: 0, width });
+  const start = width / 3;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  fireEvent.pointerDown(window, { clientX: start, button: 0, buttons: 1 });
+  fireEvent.pointerMove(track, { clientX: start + width / 6, buttons: 1 });
+  await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  expect(liveX(record.instance)).toEqual([T0 + 2 * HOUR, T0 + 4 * HOUR]);
+  expect(view.steps.canGoBack()).toBe(false);
+  fireEvent.pointerUp(track, { clientX: start + width / 6 });
 });
 
 it('zooms and pans the shared view over the scatter plot with the same step and keeps the pointer time in place', async () => {

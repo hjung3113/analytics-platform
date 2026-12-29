@@ -80,8 +80,8 @@ export type TimelineProps = {
   fill?: boolean;
   /** Content above the row names, aligned with the time axis. */
   rowHeader?: ReactNode;
-  /** Show the entire domain and the current view in a strip below the rows. */
-  overview?: boolean;
+  /** Show an adjustable overview below the plot. Pass rows and placements to give it a fixed basis of its own. */
+  overview?: boolean | TimelineRows;
   /** Expose the accessible bar table in the toolbar. Defaults to true. */
   showBarTable?: boolean;
   formatTick?: (time: number) => string;
@@ -388,7 +388,9 @@ export function Timeline(props: TimelineProps) {
         </div>
       </div>
     </div>}
-    {props.overview && <TimelineOverview domain={data.domain} chunks={data.chunks} empty={empty} view={view} gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} />}
+    {props.overview && <TimelineOverview data={data} rows={props.overview === true ? rows : props.overview} paint={paint}
+      view={view} gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan}
+      wheelGesture={event => state.gestureOf(event, 'plot')} />}
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">

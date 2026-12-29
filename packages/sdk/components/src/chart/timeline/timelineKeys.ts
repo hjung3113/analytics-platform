@@ -1,5 +1,15 @@
 import { actionOf, type ChartKeymap } from '../input/chartKeymap';
-import type { TimelineGesture, TimelinePart } from './timelineGestures';
+import type { OverviewGrip, TimelineGesture, TimelinePart } from './timelineGestures';
+
+/** Range adjustments at the overview's single focus stop. The chart's other bindings still bubble. */
+export function overviewArrow(event: KeyboardEvent): { direction: number; grip: OverviewGrip } | undefined {
+  if (event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229 || (event.shiftKey && event.altKey)) return;
+  if ((event.shiftKey || event.altKey) && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1
+    : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : 0;
+  if (!direction) return;
+  return { direction, grip: event.shiftKey ? 'start' : event.altKey ? 'end' : 'window' };
+}
 
 export function timelineGesture(event: WheelEvent | PointerEvent, part: TimelinePart, keymap: ChartKeymap, held: string | null): TimelineGesture | null {
   const { ctrlKey, metaKey, shiftKey, altKey, button } = event;

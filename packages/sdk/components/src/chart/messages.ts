@@ -295,6 +295,7 @@ export const CHART_MESSAGES = {
   timelineEveryRow: { ko: '모든 행', en: 'All rows' },
   timelineGroupCount: { ko: '{count}행', en: '{count} rows' },
   timelineOverview: { ko: "전체 기간", en: "Full period" },
+  timelineOverviewKeys: { ko: "방향키로 이동. Shift와 좌우 방향키로 시작, Alt와 좌우 방향키로 끝을 조절합니다.", en: "Use the arrow keys to move. Hold Shift with Left or Right to adjust the start, or Alt to adjust the end." },
   timelineVisibleDuration: { ko: '화면 {duration}', en: 'Visible {duration}' },
   timelineBars: { ko: '막대 목록', en: 'Bar list' },
   timelineRow: { ko: '행', en: 'Row' },

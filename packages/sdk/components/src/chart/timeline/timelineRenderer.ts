@@ -585,10 +585,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   view.during(() => {
     const attachment = view.attach({
       apply: (next, by, run) => {
-        if (run !== 'wheel') { move(by, () => { apply(next); }); return; }
+        if (!run) { move(by, () => { apply(next); }); return; }
         view.during(() => {
           if (host.dragging()) return;
-          owner?.begin('wheel', by);
+          owner?.begin(run, by);
           apply(next);
           owner?.keep(read());
         });

@@ -23,13 +23,14 @@ export type MovedBy = 'person' | 'code';
 /** One end of a move. Turns of the wheel that follow each other, a drag and a held key are one move each; scrolling the rows and walking the bars by arrow keys are none. */
 export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood at that moment. A cancelled drag ends as it started. */ state: TimelineViewState };
 type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
-export type ViewRun = 'wheel' | 'drag' | 'reveal' | 'move' | 'back' | `key:${string}`;
-type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout> };
+export type ViewRun = 'wheel' | 'drag' | 'overview' | 'reveal' | 'move' | 'back' | `key:${string}`;
+type InputRun = 'wheel' | 'overview' | `key:${string}`;
+type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout>; release?: () => void };
 /** Time limits of the mounted timeline, for a paired scatter wheel to apply the same bounds. Internal to the store, not on `TimelineView`. */
 export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?: number };
 /** What a mounted timeline does for its view. */
 export type ViewTarget = {
-  apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void;
+  apply: (next: Partial<TimelineViewState>, by: MovedBy, run: InputRun | undefined) => void;
   revealBar: (barId: string, by: MovedBy) => boolean;
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
@@ -107,6 +108,8 @@ export class TimelineViewStore implements TimelineView {
   #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
   /** Whether a reported view still owes an internal settlement. Cleared by any settlement or revision change. */
   #settleOwed = false;
+  /** The next drawn overview frame also goes straight to the paired chart. */
+  #followOverview = false;
   get #target(): ViewTarget | null { return this.#attachment?.target ?? null; }
   readonly #listeners = { frame: new ViewNotice<TimelineViewState>(), settled: new ViewNotice<TimelineViewState>() };
   readonly #settledListeners = new ViewNotice<TimelineViewState>();
@@ -151,6 +154,7 @@ export class TimelineViewStore implements TimelineView {
       this.#revision = next;
       this.#place = { part: 0, wanted: null };
       this.#settleOwed = false;
+      this.#followOverview = false;
       if (this.#timer !== null || cut.includes(true)) this.#reported = null;
       if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
     });
@@ -171,6 +175,7 @@ export class TimelineViewStore implements TimelineView {
     this.during(() => {
       let run = this.#run;
       if (kind === 'move' || kind === 'back' || run?.kind !== kind || run.by !== by) {
+        if (kind !== 'overview') this.#followOverview = false;
         this.end();
         const state = this.#read();
         run = { kind, by, before: this.#effective() };
@@ -196,11 +201,44 @@ export class TimelineViewStore implements TimelineView {
       }
       if (run.kind !== 'reveal') this.#notice('end', run.by, state);
       this.refreshSteps();
+      run.release?.();
     });
   }
   endKey(code?: string): void {
     const kind = this.#run?.kind;
     if (kind?.startsWith('key:') && (code === undefined || kind === `key:${code}`)) this.end(kind);
+  }
+  /** An overview press owns one run, until release, cancellation, or a newer view operation. */
+  holdTime(release: () => void) {
+    const target = this.#target;
+    if (!target) return;
+    const before = target.read().time;
+    const run = this.during(() => {
+      this.end('overview');
+      this.begin('overview');
+      if (this.#run) this.#run.release = release;
+      return this.#run;
+    });
+    const owns = () => this.#run === run && this.#target === target;
+    if (!owns()) return;
+    const move = (time: TimelineViewState['time']) => {
+      if (!owns()) return;
+      const current = this.#state.time;
+      if (time?.[0] === current?.[0] && time?.[1] === current?.[1]) return;
+      this.#followOverview = true;
+      target.apply({ time }, 'person', 'overview');
+    };
+    return {
+      move,
+      finish: (cancel: boolean) => this.during(() => {
+        if (!owns()) return;
+        if (cancel) move(before);
+        this.end('overview', !cancel);
+      }),
+    };
+  }
+  moveTimeByKey(time: readonly [number, number], key: string) {
+    this.#target?.apply({ time }, 'person', `key:${key}`);
   }
   /** A successful reveal reports each call, while the run keeps the first call's undo origin. */
   reveal(by: MovedBy, apply: () => void): void {
@@ -319,6 +357,7 @@ export class TimelineViewStore implements TimelineView {
   }
   /** Commits a lifecycle state (timeline attach or revision reset) as both moving and settled, optionally with its plot box. */
   #settle(state: TimelineViewState, plot?: TimelinePlotBox | null): void {
+    this.#followOverview = false;
     this.keep(state);
     if (plot !== undefined) this.#plot = plot;
     this.#commitSettled(state);
@@ -343,6 +382,8 @@ export class TimelineViewStore implements TimelineView {
   }
   /** What the last frame showed. */
   report(state: TimelineViewState): void {
+    const followOverview = this.#followOverview;
+    this.#followOverview = false;
     const told = sameView(this.#reported, state);
     this.keep(state);
     if (told && sameView(this.#settled, state)) return;
@@ -359,7 +400,8 @@ export class TimelineViewStore implements TimelineView {
       if (this.#settleOwed) this.#commitSettled(state);
       if (!told && this.#reported === state) this.#listeners.settled.send(state);
     }, SETTLED_MS);
-    if (!told) this.#listeners.frame.send(state);
+    if (followOverview) this.#commitSettled(state);
+    if (!told && this.#reported === state) this.#listeners.frame.send(state);
   }
 }
 

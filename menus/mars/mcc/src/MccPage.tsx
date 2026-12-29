@@ -227,7 +227,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       ? <OutcomeView response={EMPTY_RESPONSE} emptyText={m('empty')} onRetry={refresh}>{() => null}</OutcomeView>
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} selectedBarId={selected?.id ?? null}
           onSelectBar={id => setSelected(id === null ? null : { id, revision: summary.revision })}
-          fill overview showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
+          fill showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
   </div>;
   return <>
     {status}
