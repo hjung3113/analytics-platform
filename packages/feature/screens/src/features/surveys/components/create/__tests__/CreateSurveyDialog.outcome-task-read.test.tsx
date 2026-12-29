@@ -1,3 +1,4 @@
+import type { TaskDetailDto } from '@ap/feature-shared';
 import { focusManager, onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -351,7 +352,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     );
 
     const client = createFeatureQueryClient();
-    client.setQueryDefaults(['task', OUTCOME_TASK.id], {
+    client.setQueryDefaults<TaskDetailDto>(['task', OUTCOME_TASK.id], {
       placeholderData: () => OUTCOME_TASK,
     });
     render(
