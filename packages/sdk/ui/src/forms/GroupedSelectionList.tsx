@@ -8,7 +8,7 @@ import { StatusBadge, type Tone } from '../components/StatusBadge';
 import { cn } from '../utils/cn';
 import { RequiredMark } from './FieldLabel';
 import { SearchInput } from './SearchInput';
-import { isFocusUnclaimed } from '../focusHome';
+import { useRowFocus } from '../useRowFocus';
 
 export type GroupedSelectionItem = {
   id: string;
@@ -100,11 +100,8 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
   const [search, setSearch] = useState('');
   const [showHidden, setShowHidden] = useState(false);
   const [chipsOpen, setChipsOpen] = useState(false);
-  // #3928: the chip a keyboard activation asked to remove, with the list order at activation (the owner may drop it from `groups` in the
-  // same change). Its button unmounts with the accepted change, so focus is recovered after it renders.
-  const [removedChip, setRemovedChip] = useState<{ id: string; order: readonly string[] } | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
-  const chipRowRef = useRef<HTMLDivElement | null>(null);
+  const removeFocus = useRowFocus(searchInput);
   const compact = props.density === 'compact';
   const chips = props.mode === 'multiple' && props.selectionSummary === 'chips';
   const presetPreview = props.mode === 'multiple' && props.presetPreview === true;
@@ -125,22 +122,6 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     for (const id of ids) if (enabled.has(id)) { if (checked) next.add(id); else next.delete(id); }
     props.onChange([...next]);
   }
-  useEffect(() => {
-    if (removedChip === null) return;
-    // A rejected change (`value` still holds the chip) ends the request here, so a later unrelated update never moves focus. An
-    // owner that leaves focus somewhere after the change keeps that move.
-    if (props.mode !== 'multiple' || props.value.includes(removedChip.id)
-      || !isFocusUnclaimed()) { setRemovedChip(null); return; }
-    // Selection order: the next chip after the removed one, else the previous one, among the chips rendered (enabled, not folded)
-    // in the order held at activation; a chip added in the same change has no place in it.
-    const index = removedChip.order.indexOf(removedChip.id);
-    const position = (button: HTMLButtonElement) => removedChip.order.indexOf(button.dataset.selectionChip ?? '');
-    const rendered = Array.from(chipRowRef.current?.querySelectorAll<HTMLButtonElement>('[data-selection-chip]') ?? []);
-    const next = rendered.find(button => position(button) > index)
-      ?? rendered.reverse().find(button => position(button) >= 0 && position(button) < index);
-    (next ?? searchInput.current)?.focus();
-    setRemovedChip(null);
-  }, [removedChip, props.mode, props.value, props.groups]);
   const statusText = props.mode === 'multiple'
     ? copy.selectedCount(props.value.length)
     : props.value ? copy.selectedItem(allItems.find(item => item.id === props.value)?.label ?? copy.none) : copy.none;
@@ -158,19 +139,10 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     const selectedItems = allItems.filter(item => selected.has(item.id));
     const shown = chipsOpen || selectedItems.length <= COLLAPSED_CHIPS ? selectedItems : selectedItems.slice(0, COLLAPSED_CHIPS);
     const chipClass = 'inline-flex h-6 max-w-full items-center gap-1 rounded-xs border border-border-subtle bg-surface-sunken px-2 text-xs';
-    const chipRow = chips && selectedItems.length > 0 ? <div ref={chipRowRef} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={statusText}>
+    const chipRow = chips && selectedItems.length > 0 ? <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={statusText}>
       {shown.map(item => enabled.has(item.id)
-        ? <button key={item.id} type="button" data-selection-chip={item.id} aria-label={copy.removeSelection(item.label)}
-          // `detail` is 0 for Enter, Space and assistive activation; a pointer click keeps its own focus behaviour. The chip's
-          // button may hold the focus or not (focus on the document, or a control outside the list).
-          onClick={event => {
-            const held = document.activeElement === event.currentTarget;
-            if (event.detail === 0) setRemovedChip({ id: item.id, order: allItems.map(item => item.id) });
-            toggle([item.id], false);
-            // A held button that lost its focus during onChange (the owner blurred it) ends the request; a focus move to
-            // another control is kept after the change renders.
-            if (event.detail === 0 && held && isFocusUnclaimed()) setRemovedChip(null);
-          }}
+        ? <button key={item.id} ref={removeFocus} type="button" data-selection-chip={item.id} aria-label={copy.removeSelection(item.label)}
+          onClick={() => toggle([item.id], false)}
           className={cn(chipClass, 'pr-1 text-text-primary hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring')}>
           <span className="truncate">{item.label}</span><X className="size-3 shrink-0 text-text-muted" aria-hidden /></button>
         : <span key={item.id} className={cn(chipClass, 'text-text-muted')}><span className="truncate">{item.label}</span></span>)}

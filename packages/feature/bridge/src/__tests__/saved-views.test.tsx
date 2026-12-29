@@ -339,8 +339,9 @@ describe('session states', () => {
 });
 
 describe('delete and focus recovery', () => {
+  const removeButton = (name: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="저장된 보기 ${name} 삭제"]`);
   const del = async (name: string) => {
-    await act(async () => { host!.querySelector<HTMLButtonElement>(`button[aria-label="저장된 보기 ${name} 삭제"]`)!.click(); });
+    await act(async () => { removeButton(name)!.click(); });
     await settle();
   };
   const three = () => [row(A, 'A', { view: 'inbox' }), row(B, 'B', { view: 'inbox' }), row(C, 'C', { view: 'inbox' })];
@@ -350,7 +351,7 @@ describe('delete and focus recovery', () => {
     await mount('/flow/dashboard');
     await settle();
     await del('B');
-    expect(document.activeElement).toBe(applyButton('C'));
+    expect(document.activeElement).toBe(removeButton('C'));
   });
 
   it('focuses the previous row when the last one is deleted', async () => {
@@ -358,7 +359,7 @@ describe('delete and focus recovery', () => {
     await mount('/flow/dashboard');
     await settle();
     await del('C');
-    expect(document.activeElement).toBe(applyButton('B'));
+    expect(document.activeElement).toBe(removeButton('B'));
   });
 
   it('focuses the save input when the last row is deleted on 수신함', async () => {
@@ -420,10 +421,25 @@ describe('delete and focus recovery', () => {
     deleteGate = new Promise<void>(resolve => { release = resolve; });
     await mount('/flow/dashboard');
     await settle();
-    await act(async () => { host!.querySelector<HTMLButtonElement>('button[aria-label="저장된 보기 B 삭제"]')!.click(); });
+    await act(async () => { removeButton('B')!.click(); });
     await act(async () => { release(); });
     await settle();
-    expect(document.activeElement).toBe(applyButton('C'));
+    expect(document.activeElement).toBe(removeButton('C'));
+  });
+
+  it('keeps focus the user moved to another row in the same list while delete is in flight', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    await mount('/flow/dashboard');
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    const other = applyButton('A')!;
+    other.focus();
+    await act(async () => { release(); });
+    await settle();
+    expect(applyButton('B')).toBeNull();
+    expect(document.activeElement).toBe(other);
   });
 });
 
@@ -503,9 +519,10 @@ it.each([[C, B], [B, C]])('concurrent deletes settling %s then %s focus the surv
   await act(async () => { releases.get(first)?.(); releases.get(second)?.(); });
   await act(async () => { featureQueryClient.setQueryData(['saved-views', 'voc'], { items: originalRows.filter(view => view.id !== first) }); });
   await settle();
-  expect(document.activeElement).toBe(applyButton('A'));
+  const removeButton = (name: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="저장된 보기 ${name} 삭제"]`);
+  expect(document.activeElement).toBe(removeButton(first === C ? 'B' : 'C'));
   await act(async () => { releaseRead(); }); await settle();
-  expect(document.activeElement).toBe(applyButton('A'));
+  expect(document.activeElement).toBe(removeButton('A'));
   expect(applyButton('B')).toBeNull();
   expect(applyButton('C')).toBeNull();
 });

@@ -78,11 +78,37 @@ it.each([false, true])('returns focus after clearing all (explicit ref: %s)', ex
   act(() => button.focus()); fireEvent.click(button);
   expect(screen.getByRole('textbox', { name: explicit ? 'Filter' : 'Other' })).toHaveFocus();
 });
-it('uses clear when removing the last chip in a nonempty bar', () => {
+it('focuses the previous chip when removing the last chip in a nonempty bar', () => {
   render(<FocusHarness />);
   const button = screen.getByRole('button', { name: 'C 필터 제거' });
   act(() => button.focus()); fireEvent.click(button);
-  expect(screen.getByRole('button', { name: '필터 초기화' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'B 필터 제거' })).toHaveFocus();
+});
+it('focuses the next chip when removing a middle chip, and keeps focus moved elsewhere while removal waits', () => {
+  render(<FocusHarness />);
+  const mid = screen.getByRole('button', { name: 'B 필터 제거' });
+  act(() => mid.focus()); fireEvent.click(mid);
+  expect(screen.getByRole('button', { name: 'C 필터 제거' })).toHaveFocus();
+
+  let removeNow: (() => void) | undefined;
+  function Delayed() {
+    const [keys, setKeys] = useState(['A', 'B', 'C']);
+    return <>
+      <input aria-label="Elsewhere" />
+      <ActiveFilterBar
+        items={keys.map(key => ({ key, label: key, onRemove: () => { removeNow = () => setKeys(old => old.filter(k => k !== key)); } }))}
+        onClearAll={() => setKeys([])}
+      />
+    </>;
+  }
+  render(<Delayed />);
+  const removeB = screen.getAllByRole('button', { name: 'B 필터 제거' }).at(-1)!;
+  act(() => removeB.focus());
+  fireEvent.click(removeB);
+  const elsewhere = screen.getByRole('textbox', { name: 'Elsewhere' });
+  act(() => elsewhere.focus());
+  act(() => removeNow?.());
+  expect(elsewhere).toHaveFocus();
 });
 it('returns focus to returnFocusRef when the consumer unmounts the bar after removing the last chip', () => {
   render(<FocusHarness explicit unmountWhenEmpty initialKeys={['A']} />);

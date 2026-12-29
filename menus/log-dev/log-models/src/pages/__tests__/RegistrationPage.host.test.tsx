@@ -1261,6 +1261,23 @@ it.each([
   expect(chooser).toHaveFocus();
 });
 
+it('moves focus across middle, last and only staged documents to the chooser (#5063)', async () => {
+  mount();
+  await ready();
+  pick('.pdf', ['spec-a.pdf', 'spec-b.pdf', 'spec-c.pdf']);
+  const staged = await screen.findByRole('list', { name: '선택한 파일 3개' });
+  const removeB = within(staged).getByRole('button', { name: 'spec-b.pdf 선택에서 제거' });
+  removeB.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(within(staged).getByRole('button', { name: 'spec-c.pdf 선택에서 제거' })).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(within(staged).getByRole('button', { name: 'spec-a.pdf 선택에서 제거' })).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(staged).not.toBeInTheDocument();
+  const chooser = within(screen.getByRole('group', { name: '자료 파일 끌어 놓기' })).getByRole('button', { name: '파일 선택' });
+  expect(chooser).toHaveFocus();
+});
+
 it.each(['remove', 'next'] as const)('keeps staged logs when %s is attempted during a folder read', async action => {
   const inspections = vi.fn();
   const uploads = vi.fn();

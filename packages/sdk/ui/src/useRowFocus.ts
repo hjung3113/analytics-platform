@@ -33,7 +33,8 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
   const controls = useRef(new Set<HTMLElement>());
   /** The controls in the order of the rows, while they all stand: as one gets the focus, and after each commit. */
   const drawn = useRef<HTMLElement[]>([]);
-  const record = () => { drawn.current = [...controls.current].sort((a, b) => ((a.compareDocumentPosition(b) & FOLLOWING) ? -1 : 1)); };
+  const inOrder = () => [...controls.current].sort((a, b) => ((a.compareDocumentPosition(b) & FOLLOWING) ? -1 : 1));
+  const record = () => { drawn.current = inOrder(); };
   const last = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const note = (target: EventTarget | null) => {
@@ -57,8 +58,11 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
     if (left && drawn.current.some(control => !control.isConnected)) ignoreHeldPress();
     if (left && !left.isConnected) {
       last.current = null;
-      const at = drawn.current.indexOf(left);
-      const near = [...drawn.current.slice(at + 1), ...drawn.current.slice(0, at).reverse(), fallback?.current];
+      // The place the row left is right after the nearest row above it that still stands, so a row that moves up into a folded list
+      // is the next one too.
+      const now = inOrder();
+      const at = now.indexOf(drawn.current.slice(0, drawn.current.indexOf(left)).findLast(control => now.includes(control))!) + 1;
+      const near = [...now.slice(at), ...now.slice(0, at).reverse(), fallback?.current];
       if (isFocusUnclaimed()) near.find(canTakeFocus)?.focus();
     }
     record();

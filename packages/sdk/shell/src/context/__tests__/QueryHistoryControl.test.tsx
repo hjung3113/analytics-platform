@@ -167,7 +167,72 @@ it('pairs each restore button with its delete button and focuses the surviving r
   expect(remove).toHaveFocus();
   await user.keyboard('{Enter}');
   await waitFor(() => expect(store.remove).toHaveBeenCalledWith(expect.anything(), 'a'));
-  await waitFor(() => expect(screen.getByRole('button', { name: /현재 사용할 수 없음/ })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole('button', { name: '1번째 조건 삭제' })).toHaveFocus());
+});
+
+it('focuses the next, previous, then list when removing middle, last and only history rows', async () => {
+  let current = [
+    entries[0]!,
+    { id: 'mid', query: buildQuery(global, [['filter', 'm']]), schemaVersion: 1 as const, count: 1, lastAppliedAt: 2 },
+    entries[1]!,
+  ];
+  const store = mount(true, current);
+  vi.mocked(store.list).mockImplementation(async () => current);
+  vi.mocked(store.remove).mockImplementation(async (_, id) => { current = current.filter(row => row.id !== id); });
+  const user = userEvent.setup();
+  await openHistory(user);
+  await screen.findByRole('button', { name: '3번째 조건 삭제' });
+  const remove2 = screen.getByRole('button', { name: '2번째 조건 삭제' });
+  act(() => remove2.focus());
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+  expect(screen.getByRole('button', { name: '2번째 조건 삭제' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1));
+  expect(screen.getByRole('button', { name: '1번째 조건 삭제' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.queryAllByRole('listitem')).toHaveLength(0));
+  expect(screen.getByRole('list', { name: '최근 조회 조건' })).toHaveFocus();
+});
+
+it('removes one history row while Enter is held', async () => {
+  let current = [entries[0]!, { id: 'mid', query: buildQuery(global, [['filter', 'm']]), schemaVersion: 1 as const, count: 1, lastAppliedAt: 2 }, entries[1]!];
+  const store = mount(true, current);
+  vi.mocked(store.list).mockImplementation(async () => current);
+  vi.mocked(store.remove).mockImplementation(async (_, id) => { current = current.filter(row => row.id !== id); });
+  await openHistory(userEvent.setup());
+  const first = await screen.findByRole('button', { name: '1번째 조건 삭제' });
+  act(() => first.focus());
+  // A browser presses the focused button again with each repeat of a held Enter.
+  const enter = (repeat: boolean) => act(async () => {
+    const on = document.activeElement as HTMLElement;
+    if (fireEvent.keyDown(on, { key: 'Enter', repeat })) on.click();
+  });
+  await enter(false);
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+  await enter(true);
+  await enter(true);
+  expect(store.remove).toHaveBeenCalledTimes(1);
+});
+
+it('keeps focus the person moved meanwhile while a history row removal is pending', async () => {
+  let current = [...entries];
+  let release!: () => void;
+  const store = mount(true, current);
+  vi.mocked(store.list).mockImplementation(async () => current);
+  vi.mocked(store.remove).mockImplementation((_, id) => new Promise<void>(resolve => {
+    release = () => { current = current.filter(row => row.id !== id); resolve(); };
+  }));
+  const user = userEvent.setup();
+  await openHistory(user);
+  const remove1 = await screen.findByRole('button', { name: '1번째 조건 삭제' });
+  act(() => remove1.focus());
+  fireEvent.click(remove1);
+  const clear = screen.getByRole('button', { name: '모두 지우기' });
+  act(() => clear.focus());
+  await act(async () => { release(); });
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1));
+  expect(clear).toHaveFocus();
 });
 
 it.each([

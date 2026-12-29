@@ -209,6 +209,27 @@ it.each(['list', 'record', 'remove', 'clear'] as const)('exposes a rejected %s a
   act(() => { screen.queryDraft.setDraftPage({ filter: 'still works' }); screen.queryDraft.apply(); });
   expect(screen.page).toEqual([['filter', 'still works']]);
 });
+it('keeps the rows, unchecked, while the same list is read again after a removal, and shows none of them to another user (#5063)', async () => {
+  let rows = [entry(), { ...entry(), id: 'two', lastAppliedAt: 0 }];
+  let answer!: () => void;
+  let wait = false;
+  const store: QueryHistoryStore = {
+    list: vi.fn(async () => { if (wait) await new Promise<void>(resolve => { answer = resolve; }); return rows; }),
+    record: vi.fn(async () => {}), remove: vi.fn(async (_, id) => { rows = rows.filter(row => row.id !== id); }), clear: vi.fn(async () => {}),
+  };
+  window.history.replaceState(null, '', '/');
+  const app = (userId: string) => { const session = testSession(['platform:view'], { user: { id: userId } }); return <I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>; };
+  const view = render(app('first'));
+  await waitFor(() => expect(history.entries.map(row => row.id)).toEqual(['one', 'two']));
+  wait = true;
+  await act(async () => { await history.remove('one'); });
+  expect(history.status).toBe('loading');
+  expect(history.entries.map(row => [row.id, row.status])).toEqual([['one', 'loading'], ['two', 'loading']]);
+  await act(async () => { answer(); });
+  expect(history.entries.map(row => row.id)).toEqual(['two']);
+  view.rerender(app('second'));
+  expect(history.entries).toEqual([]);
+});
 it('refreshes the open history list after an acknowledged record', async () => {
   const items: QueryHistoryEntry[] = [];
   const store: QueryHistoryStore = { list: async () => [...items], record: async (_key, item) => { items.push(item); }, remove: async () => {}, clear: async () => {} };

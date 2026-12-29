@@ -208,6 +208,16 @@ describe('useRowFocus (#5063)', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it.each([
+    ['the last shown row', ['a', 'b'], 'b', ['a', 'c'], 'remove c'],
+    ['the first shown row', ['a', 'b'], 'a', ['x', 'b'], 'remove x'],
+  ])('goes to a row that moves into the place of %s', async (_, rows, row, after, target) => {
+    const view = render(<List rows={rows} keep />);
+    button(`remove ${row}`).focus();
+    await act(async () => { view.rerender(<List rows={after} keep />); });
+    expect(focused()).toBe(target);
+  });
+
   it('skips rows that leave together', async () => {
     const view = render(<List rows={['a', 'b', 'c', 'd']} keep />);
     button('remove b').focus();

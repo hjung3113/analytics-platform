@@ -453,6 +453,23 @@ describe('focus after a successful unlink', () => {
     await waitFor(() => expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(2), slow);
     await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('button', { name: '해제' })[1]), slow);
   });
+
+  it('moves to the next 해제 button when the row leaves while its confirm dialog is still open', async () => {
+    answer = () => linked({ links: three });
+    mount();
+    const unlinkButtons = await screen.findAllByRole('button', { name: '해제' }, slow);
+    unlinkButtons[1]!.focus();
+    fireEvent.click(unlinkButtons[1]!);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(unlinkButtons[1]!.getAttribute('aria-controls')).toBe(dialog.id);
+    const confirm = within(dialog).getByRole('button', { name: '해제' });
+    confirm.focus();
+    // Simulate the row disappearing while the dialog is open (e.g., concurrent refresh).
+    answer = () => linked({ links: [three[0]!, three[2]!] });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(2), slow);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('button', { name: '해제' })[1]), slow);
+  });
 });
 
 

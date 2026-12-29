@@ -120,7 +120,9 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   const load = derive('query-history/load', [input, history, historyCurrent, validate, fail, key], () => () => {
     const store = input.history;
     if (!store || !historyCurrent()) return;
-    const token = { ...history.get(), status: 'loading' as const, rows: [], raw: [] };
+    // The same owner reads its list again: the rows stay, unchecked, so only the row that was removed leaves. A new owner starts empty (`refresh`).
+    const view = history.get();
+    const token = { ...view, status: 'loading' as const, rows: view.rows.map((row): QueryHistoryRow => ({ ...base(row), status: 'loading', reason: 'checking' })), raw: [] };
     history.put(token);
     void Promise.resolve().then(() => store.list(key)).then(async entries => {
       if (!historyCurrent() || history.get() !== token) return;

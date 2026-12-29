@@ -3,7 +3,7 @@ import type { GlobalContext, Pair } from '@ap/contracts';
 import { useI18n, useMessages, useQueryDraft } from '@ap/kernel';
 import { drillHistorySummary, useHostPlatformSelector, useQueryHistory, type QueryHistoryRow } from '@ap/kernel/host';
 import { formatQuerySummary, useQueryBarExtension } from '@ap/components';
-import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, isFocusUnclaimed } from '@ap/ui';
+import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, isFocusUnclaimed, useRowFocus } from '@ap/ui';
 import { CONDITION_MESSAGES } from './text';
 import { QueryBarTools } from './queryBarTools';
 
@@ -50,6 +50,7 @@ function HistorySession() {
     else { setInternalOpen(value); if (value) openHistory(); }
   };
   const list = useRef<HTMLDivElement>(null);
+  const removeFocus = useRowFocus(list);
   const clearButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const confirmationFocus = useRef<'cancel' | 'clear' | 'list' | null>(null);
@@ -60,13 +61,6 @@ function HistorySession() {
     else if (target === 'clear') clearButton.current?.focus();
     else if (target === 'list') list.current?.focus();
   });
-  const removalFocus = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (removalFocus.current === null || history.status === 'loading') return;
-    const buttons = getRestoreButtons(list.current);
-    const index = removalFocus.current; removalFocus.current = null;
-    (buttons[Math.min(index, buttons.length - 1)] ?? list.current)?.focus();
-  }, [history.entries, history.status]);
   if (history.status === 'disabled') return null;
   const restore = async (row: QueryHistoryRow) => {
     if (await history.restore(row)) { setOpen(false); focusTrigger(); }
@@ -129,13 +123,13 @@ function HistorySession() {
       <div ref={list} role="list" aria-label={m('historyListLabel')} tabIndex={-1} onKeyDown={keyboard} className="max-h-80 overflow-auto">
         {history.entries.map((row, index) => {
           const summary = row.status === 'ready' ? formatQuerySummary(row.candidate.global, { lang, axes: equipmentAxes, context: route?.menu.context, pageSummary: historySummary(row.candidate.global, row.candidate.page) }) : row.status === 'loading' ? m('historyChecking') : m('historyRowUnavailable');
-          return <div key={`${row.id}:${index}`} role="listitem" className="flex items-start gap-1">
+          return <div key={row.id} role="listitem" className="flex items-start gap-1">
             <button type="button" data-history-restore="" aria-disabled={row.status !== 'ready' || undefined} onClick={() => choose(row)} className="min-w-0 flex-1 rounded p-2 text-left text-xs text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus-ring">
               <span className="block [overflow-wrap:anywhere]">{summary}</span>
               <span className="block text-text-muted">{time(row.lastAppliedAt)}</span>
               {row.status === 'unavailable' && <span>{row.reason === 'invalid' ? m('historyRowInvalidReason') : m('historyRowForbiddenReason')}</span>}
             </button>
-            <Button type="button" variant="ghost" size="toolbar" aria-label={m('historyRemoveRowLabel', { index: index + 1 })} onClick={() => { removalFocus.current = index; void history.remove(row.id); }}>{m('historyRemove')}</Button>
+            <Button ref={removeFocus} type="button" variant="ghost" size="toolbar" aria-label={m('historyRemoveRowLabel', { index: index + 1 })} onClick={() => { void history.remove(row.id); }}>{m('historyRemove')}</Button>
           </div>;
         })}
       </div>

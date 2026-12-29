@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -197,7 +197,7 @@ describe('GroupedSelectionList chip keyboard removal (#3928)', () => {
     expect(screen.getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus();
   });
-  it('keeps the blur an owner makes while accepting the removal, and leaves no stale request', async () => {
+  it('goes to the next chip although the owner blurs while accepting the removal, and an update later moves nothing', async () => {
     const user = userEvent.setup();
     function Owner({ label }: { label?: string }) {
       const [value, onChange] = useState<string[]>(['a', 'b']);
@@ -208,7 +208,8 @@ describe('GroupedSelectionList chip keyboard removal (#3928)', () => {
     chip('Alpha').focus();
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('button', { name: 'Alpha 선택 해제' })).toBeNull();
-    expect(document.body).toHaveFocus();
+    expect(chip('Beta')).toHaveFocus();
+    act(() => { chip('Beta').blur(); });
     rerender(<Owner label="Renamed" />);
     expect(document.body).toHaveFocus();
   });
@@ -279,7 +280,7 @@ describe('GroupedSelectionList chip keyboard removal (#3928)', () => {
     await user.keyboard('{Enter}');
     expect(chip('Item 1')).toHaveFocus();
   });
-  it('keeps the blur an owner makes while rejecting, through a later update that drops the chip, and serves a fresh accepted activation', async () => {
+  it('moves nothing while the owner rejects and blurs, goes to the next chip when a later update drops it, and serves a fresh accepted activation', async () => {
     const user = userEvent.setup();
     function Owner({ accept, drop }: { accept: boolean; drop?: boolean }) {
       const [value, onChange] = useState(['a', 'b']);
@@ -294,7 +295,7 @@ describe('GroupedSelectionList chip keyboard removal (#3928)', () => {
     rerender(<Owner accept={false} />);
     rerender(<Owner accept={false} drop />);
     expect(screen.queryByRole('button', { name: 'Alpha 선택 해제' })).toBeNull();
-    expect(document.body).toHaveFocus();
+    expect(chip('Beta')).toHaveFocus();
     rerender(<Owner accept />);
     chip('Beta').focus();
     await user.keyboard('{Enter}');
