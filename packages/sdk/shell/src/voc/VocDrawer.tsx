@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, type CSSProperties, type RefObject } from 'react';
 import { useI18n, type Lang, type VocComposeContext, type VocComposeSlot } from '@ap/kernel';
 import { emptyGlobal } from '@ap/contracts';
-import { Button, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape } from '@ap/ui';
+import { Button, cn, DetailPanelFullscreenContext, DetailPanelFullscreenToggle, DetailPanelReadingColumn, TransientOverlayScope, useDetailPanelEscape, useRowFocus } from '@ap/ui';
 import { expandedDetailClass } from '../frame/expandedDetailClass';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { freezeVocContext, type VocFreezeInput } from './vocContext';
@@ -14,8 +14,7 @@ const TEXT = {
 } as const;
 
 type Session = { frozen: VocFreezeInput; removed: ReadonlySet<string>; dirty: boolean };
-/** `chip` carries the id of the chip whose remove button takes focus. */
-type FocusTarget = { to: 'rail' | 'heading' | 'continue'; n: number } | { to: 'chip'; id: string; n: number };
+type FocusTarget = { to: 'rail' | 'heading' | 'continue'; n: number };
 /** `owner` is the Kernel session the draft belongs to; `activation` is the detail slot counter at the time the drawer was shown; `gen` counts the ended drafts, so callbacks of a gone Compose can be told apart.
  * `pending` is an error-report session waiting behind the discard question of a dirty draft (#606); `submittedTraces` holds the trace id of every error report that was filed and whose error screen is still alive: one receipt per error, so a later ordinary submission or another error's report keeps it. */
 type State = { owner: unknown; gen: number; activation: number; session: Session | null; visible: boolean; confirming: boolean; focus: FocusTarget | null; pending: VocFreezeInput | null; submittedTraces: ReadonlySet<string> };
@@ -68,15 +67,7 @@ function reducer(state: State, action: Action): State {
     // Another right panel took the position: the draft and its Context stay mounted behind `hidden`.
     // The confirmation it was asking is abandoned, and so is the report waiting behind it.
     case 'hide': return state.visible ? { ...state, visible: false, confirming: false, pending: null } : state;
-    // The removed button leaves the DOM: focus goes to the next chip, else the previous one, else the heading (06 §26).
-    case 'removeChip': {
-      if (state.session === null) return state;
-      const ids = freezeVocContext(state.session.frozen, state.session.removed).items.map(item => item.id);
-      const at = ids.indexOf(action.id);
-      const neighbour = at === -1 ? undefined : ids[at + 1] ?? ids[at - 1];
-      const focus = at === -1 ? state.focus : neighbour === undefined ? focusOn(state, 'heading') : { to: 'chip' as const, id: neighbour, n: (state.focus?.n ?? 0) + 1 };
-      return { ...state, focus, session: { ...state.session, removed: new Set(state.session.removed).add(action.id) } };
-    }
+    case 'removeChip': return state.session === null ? state : { ...state, session: { ...state.session, removed: new Set(state.session.removed).add(action.id) } };
     case 'dirty': return state.session === null || state.session.dirty === action.dirty ? state : { ...state, session: { ...state.session, dirty: action.dirty } };
   }
 }
@@ -146,11 +137,6 @@ export function useVocDrawer(slot: VocComposeSlot | undefined, snapshot: () => V
   useEffect(() => { if (stale) dispatch({ type: 'hide' }); }, [stale]);
   useEffect(() => {
     if (state.focus === null) return;
-    if (state.focus.to === 'chip') {
-      const id = state.focus.id;
-      Array.from(document.getElementById(panelId)?.querySelectorAll<HTMLElement>('[data-chip-id]') ?? []).find(button => button.dataset.chipId === id)?.focus();
-      return;
-    }
     if (state.focus.to === 'rail' && opener.current?.isConnected) { opener.current.focus(); return; }
     const target = state.focus.to === 'rail' ? railButton : state.focus.to === 'heading' ? heading : keepButton;
     target.current?.focus();
@@ -203,6 +189,7 @@ export function VocDrawer({ voc, lang, expandedStyle }: { voc: VocDrawerControll
   const { context, slot } = voc;
   const expanded = useContext(DetailPanelFullscreenContext)?.expanded === true && voc.visible;
   const onKeyDown = useDetailPanelEscape(voc.requestClose);
+  const removeControl = useRowFocus(voc.heading);
   return <aside id={voc.panelId} aria-label={text.title} hidden={!voc.visible} data-open={voc.visible} data-expanded={expanded} onKeyDown={onKeyDown} style={expanded ? { '--detail-left': expandedStyle?.['--detail-left'], '--detail-top': expandedStyle?.['--detail-top'], '--detail-width': expandedStyle?.['--detail-width'], '--detail-height': expandedStyle?.['--detail-height'] } as CSSProperties : undefined}
     className={expanded ? expandedDetailClass : cn('flex h-full max-w-[520px] shrink-0 flex-col overflow-hidden border-border-subtle bg-surface-detail',
       voc.visible ? 'relative z-30 w-[clamp(360px,var(--detail-panel-width,440px),520px)] min-w-[360px] border-l shadow-xl' : 'w-0 min-w-0 border-l-0')}>
@@ -218,7 +205,7 @@ export function VocDrawer({ voc, lang, expandedStyle }: { voc: VocDrawerControll
         <p className="mb-1 text-caption text-text-muted">{text.chips}</p>
         <ul className="flex flex-wrap gap-1.5">
           {context.items.map(item => <li key={item.id} className="min-w-0 max-w-full">
-            <button type="button" data-chip-id={item.id} aria-label={`${item.label}: ${item.value} ${text.remove}`} onClick={() => voc.removeChip(item.id)}
+            <button ref={removeControl} type="button" data-chip-id={item.id} aria-label={`${item.label}: ${item.value} ${text.remove}`} onClick={() => voc.removeChip(item.id)}
               className="inline-flex max-w-full items-center gap-1 rounded-pill border border-border-default bg-surface-card px-2 py-0.5 text-caption hover:bg-surface-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
               <span className="text-text-muted">{item.label}</span><span className="min-w-0 truncate">{item.value}</span><X className="size-3 shrink-0" aria-hidden />
             </button>
