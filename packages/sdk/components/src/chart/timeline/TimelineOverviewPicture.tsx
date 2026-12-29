@@ -72,6 +72,8 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
       return;
     }
 
+    const { ratio, colors, fallback } = environment;
+    const backingWidth = Math.round(width * ratio), backingHeight = Math.round(height * ratio);
     const incoming = new Map(data.chunks.map(chunk => [chunk, {
       chunk, placement: rows.placements.get(chunk.key), colors: paint.colorOf.get(chunk.key), next: 0,
     }]));
@@ -79,7 +81,7 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
     let work = previousWork;
     const reuse = work && work.revision === data.revision && work.rows === rows.rows
       && work.pixels.colorCount === Math.max(1, paint.palette.length)
-      && work.pixels.width === width && work.pixels.domain[0] === from && work.pixels.domain[1] === to
+      && work.pixels.width === backingWidth && work.pixels.domain[0] === from && work.pixels.domain[1] === to
       && [...work.chunks].every(([chunk, previous]) => {
         const next = incoming.get(chunk);
         return next && (!(previous.next || previousWork?.published.has(chunk.key) || previousWork?.ready.has(chunk))
@@ -87,15 +89,13 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
       });
     if (!work || !reuse) {
       work = {
-        pixels: new OverviewPixels(width, rows.rows.length, Math.max(1, paint.palette.length), [from, to]),
+        pixels: new OverviewPixels(backingWidth, rows.rows.length, Math.max(1, paint.palette.length), [from, to]),
         revision: data.revision, rows: rows.rows, environment, chunks: new Map(), ready: new Map(),
-        published: emptyPlacements, dirty: new Uint8Array(width), dirtyFrom: width, dirtyTo: 0,
+        published: emptyPlacements, dirty: new Uint8Array(backingWidth), dirtyFrom: backingWidth, dirtyTo: 0,
       };
       kept.current = work;
     }
 
-    const { ratio, colors, fallback } = environment;
-    const backingWidth = Math.round(width * ratio), backingHeight = Math.round(height * ratio);
     const recolor = colors.some((color, index) => color !== work.environment.colors[index]) || fallback !== work.environment.fallback;
     if (!reuse || recolor || element.width !== backingWidth || element.height !== backingHeight) {
       element.width = backingWidth;
@@ -110,7 +110,7 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
         placements: emptyPlacements,
         phase: hasPicture && (previous.placements.size || previous.phase === 'rebuilding') ? 'rebuilding' : 'ready',
       }));
-      if (reuse) dirty(work, 0, width);
+      if (reuse) dirty(work, 0, backingWidth);
     }
     work.environment = environment;
 
@@ -127,7 +127,6 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
 
     const pitch = backingHeight / Math.max(1, rows.rows.length);
     const laneHeight = pitch - Math.min(ratio, pitch / 4);
-    const edge = (x: number) => Math.round(x * backingWidth / width);
     let at = 0;
     let frame = requestAnimationFrame(function draw() {
       const deadline = performance.now() + SLICE_MS;
@@ -157,12 +156,17 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
         const right = gap < 0 ? stop : Math.min(stop, gap);
         picture.dirty.fill(0, left, right);
         picture.dirtyFrom = picture.dirty.indexOf(1, right);
-        if (picture.dirtyFrom < 0) { picture.dirtyFrom = width; picture.dirtyTo = 0; }
-        context.clearRect(edge(left), 0, edge(right) - edge(left), backingHeight);
-        pixels.paint(left, right, (lane, x, color) => {
+        if (picture.dirtyFrom < 0) { picture.dirtyFrom = backingWidth; picture.dirtyTo = 0; }
+        // The transparent canvas composites each pixel over the track's themed ground.
+        context.clearRect(left, 0, right - left, backingHeight);
+        pixels.paint(left, right, (lane, x, color, strength) => {
           const y = Math.round(lane * pitch);
+          const height = Math.max(1, Math.round(lane * pitch + laneHeight) - y);
+          // Compressed lanes can round to the same row. The last painted lane still owns that pixel.
+          if (pitch < 1) context.clearRect(x, y, 1, height);
+          context.globalAlpha = strength;
           context.fillStyle = colors[color] ?? fallback;
-          context.fillRect(edge(x), y, edge(x + 1) - edge(x), Math.max(1, Math.round(lane * pitch + laneHeight) - y));
+          context.fillRect(x, y, 1, height);
         });
         if (performance.now() >= deadline) break;
       }

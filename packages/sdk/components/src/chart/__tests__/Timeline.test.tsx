@@ -1538,6 +1538,41 @@ describe('Escape asked for by the host', () => {
       rerender(both(view, [left])); flush();
       expect(ask(view)).toBe(true); expect(place(left)).toBe('');
     });
+    it.each([false, true])('keeps an older timeline interactive locally (newer removed=%s)', removed => {
+      const view = new TimelineViewStore({ time: [0, 106 * S] });
+      const onSelectBar = vi.fn(), onRangeChange = vi.fn();
+      const pair = (newer: boolean) => <>{tree({ view, ariaLabel: 'A', onSelectBar, onRangeChange, describeBar: id => `about ${id}` })}
+        {newer && tree({ view, ariaLabel: 'B' })}</>;
+      const app = render(pair(true)); flush();
+      act(() => { view.set({ time: [300 * S, 400 * S] }); }); flush();
+      if (removed) { app.rerender(pair(false)); flush(); }
+      const chart = named('A'), plot = within(chart).getByRole('img');
+      const at = (seconds: number) => point(seconds * 4);
+      const before = view.get();
+      fireEvent.pointerMove(plot, at(20));
+      expect(screen.queryByRole('tooltip')?.textContent ?? '').toContain('about a');
+      fireEvent.pointerDown(plot, at(20)); fireEvent.pointerUp(plot, at(20));
+      expect(onSelectBar).toHaveBeenLastCalledWith('a');
+      fireEvent.pointerDown(plot, at(20)); fireEvent.pointerMove(plot, at(40));
+      expect(onRangeChange).toHaveBeenLastCalledWith([20 * S, 40 * S]);
+      expect(ask(view)).toBe(true);
+      expect(onRangeChange).toHaveBeenLastCalledWith(null);
+      fireEvent.keyDown(chart, { key: 'ArrowRight' });
+      fireEvent.keyDown(chart, { key: 'ArrowDown' });
+      fireEvent.keyDown(chart, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true });
+      fireEvent.pointerDown(plot, { ...at(20), shiftKey: true });
+      fireEvent.pointerMove(plot, { ...at(40), shiftKey: true });
+      fireEvent.pointerUp(plot, { ...at(40), shiftKey: true });
+      fireEvent.wheel(plot, { shiftKey: true, deltaX: 100 });
+      flush();
+      expect(place('A')).toContain('Row 1');
+      fireEvent.pointerMove(plot, at(20));
+      expect(screen.queryByRole('tooltip')?.textContent ?? '').toContain('about a');
+      expect(view.get()).toEqual(before);
+      expect(view.steps.canGoBack()).toBe(false);
+      if (removed) expect(view.revealBar('a')).toBe(false);
+      expect(ask(view)).toBe(true);
+    });
   });
 });
 
@@ -1981,7 +2016,7 @@ describe('whole-period strip', () => {
     for (const part of reverse ? parts.reverse() : parts) pixels.add(part, 0, part.chunk.start.length);
     const found = vi.fn();
     pixels.paint(1, 2, found);
-    expect(found.mock.calls).toEqual([[0, 1, 1]]);
+    expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1]]);
   });
 
   it('paints a point in its owning column and gives positive coverage priority', () => {
@@ -1996,7 +2031,8 @@ describe('whole-period strip', () => {
       }
     }
     pixels.paint(0, 2, found);
-    expect(found.mock.calls).toEqual([[0, 1, 1], [1, 1, 0]]);
+    expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1], [1, 1, 0]]);
+    expect(found.mock.calls[0]?.[3]).toBe(0.25);
   });
 
   it('ties fractional coverage with integer coverage and assigns an instant at the query end', () => {
@@ -2009,7 +2045,8 @@ describe('whole-period strip', () => {
     expect(found).not.toHaveBeenCalled();
     pixels.add({ chunk: part, placement: { row: Uint32Array.of(0, 0, 1) }, colors: Uint8Array.of(0, 1, 1) }, 0, 3);
     pixels.paint(0, 2, found);
-    expect(found.mock.calls).toEqual([[0, 1, 1], [1, 1, 1]]);
+    expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1], [1, 1, 1]]);
+    expect(found.mock.calls[0]?.[3]).toBeCloseTo(Math.sqrt(0.06));
   });
 
   it('fills the plot width for a half-millisecond domain', () => {
@@ -2072,7 +2109,8 @@ describe('whole-period strip', () => {
     flush();
     expect([picture.width, picture.height]).toEqual([848, 128]);
     expect(log).toContainEqual(['=fillStyle', 'rgb(1,2,3)']);
-    expect(log).toContainEqual(['fillRect', 20, 0, 2, expect.any(Number)]);
+    expect(log).toContainEqual(['fillRect', 20, 0, 1, expect.any(Number)]);
+    expect(log).toContainEqual(['fillRect', 21, 0, 1, expect.any(Number)]);
   });
 
   it('keeps adjacent failed and loading markers discoverable beside a painted bar', () => {
@@ -2118,19 +2156,56 @@ describe('whole-period strip', () => {
     expect(found.mock.calls.map(([lane, x, color]) => [lane, x, color])).toEqual([[0, 0, 0], [1, 0, 1], [1, 1, 0]]);
   });
 
-  it('paints a barely busy overview pixel at full strength and leaves its idle neighbour empty', () => {
-    const sparse = { ...chunk, start: Float64Array.of(10 * S), end: Float64Array.of(10 * S + 10) };
+  it.each([1, 2])('paints busy share over the empty ground at device ratio %s', ratio => {
+    vi.stubGlobal('devicePixelRatio', ratio);
+    const pixel = S / ratio;
+    const sparse = { ...chunk, start: Float64Array.of(0, 2 * S, 3 * S, 3 * S + pixel / 8),
+      end: Float64Array.of(pixel / 4, 2 * S + pixel, 3 * S + pixel / 4, 3 * S + pixel / 2) };
     shown({
       overview: true, data: { ...data, chunks: [sparse] },
-      rows: { rows: [rows.rows[0]!], placements: new Map([[sparse.key, { row: Uint32Array.of(0) }]]) },
+      rows: { rows: [rows.rows[0]!], placements: new Map([[sparse.key, { row: new Uint32Array(4) }]]) },
+      paint: { ...paint, colorOf: new Map([[sparse.key, Uint8Array.of(0, 0, 0, 1)]]) },
     });
     const picture = screen.getByRole('slider').querySelector('canvas')!;
     let alpha = 1;
-    const drawn = logs.get(picture)?.flatMap(([op, x]) => {
+    const drawn = logs.get(picture)?.flatMap(([op, x, , width]) => {
       if (op === '=globalAlpha') alpha = Number(x);
-      return op === 'fillRect' ? [[x, alpha]] : [];
+      return op === 'fillRect' ? [[x, width, alpha]] : [];
     });
-    expect(drawn).toEqual([[10, 1]]);
+    expect(drawn).toEqual([[0, 1, 0.5], [2 * ratio, 1, 1], [3 * ratio, 1, Math.sqrt(0.5)]]);
+  });
+
+  it.each([24, 48])('distinguishes a two-hour gap and a mostly idle stretch at %i hours', hours => {
+    const hour = 3600 * S, period = hours * hour, width = 960;
+    const columnsPerHour = width / hours, pixel = period / width;
+    const starts = [0, 4 * hour], ends = [2 * hour, 6 * hour], lanes = [0, 0];
+    for (let i = 0; i < width; i++) {
+      starts.push(i * pixel); ends.push(i * pixel + (i < 2 * columnsPerHour ? pixel : pixel / 10)); lanes.push(1);
+    }
+    const part = { ...chunk, from: 0, to: period, start: Float64Array.from(starts), end: Float64Array.from(ends) };
+    const pixels = new OverviewPixels(width, 2, 1, [0, period]);
+    pixels.add({ chunk: part, placement: { row: Uint32Array.from(lanes) }, colors: undefined }, 0, starts.length);
+    const rowsOfStrength = [new Map<number, number>(), new Map<number, number>()];
+    pixels.paint(0, width, (lane, x, _color, strength) => rowsOfStrength[lane]?.set(x, strength));
+    expect(rowsOfStrength[0]?.get(2 * columnsPerHour - 1)).toBe(1);
+    expect(rowsOfStrength[0]?.has(2 * columnsPerHour)).toBe(false);
+    expect(rowsOfStrength[0]?.has(4 * columnsPerHour - 1)).toBe(false);
+    expect(rowsOfStrength[0]?.get(4 * columnsPerHour)).toBe(1);
+    expect(rowsOfStrength[1]?.get(2 * columnsPerHour - 1)).toBe(1);
+    expect(rowsOfStrength[1]?.get(2 * columnsPerHour)).toBeCloseTo(Math.sqrt(0.1));
+    expect(rowsOfStrength[1]?.get(width - 1)).toBeCloseTo(Math.sqrt(0.1));
+  });
+
+  it('uses the strip ground when two compressed lanes land on the same device pixel', () => {
+    const part = { ...chunk, start: Float64Array.of(0, 0), end: Float64Array.of(S, S / 4) };
+    shown({ overview: true, data: { ...data, chunks: [part] }, rows: {
+      rows: Array.from({ length: 128 }, (_, i) => ({ id: `r${i}`, label: `Row ${i}` })),
+      placements: new Map([[part.key, { row: Uint32Array.of(1, 2) }]]),
+    } });
+    const picture = screen.getByRole('slider').querySelector('canvas')!;
+    const samePixel = logs.get(picture)?.filter(([op, x, y, w, h]) =>
+      (op === 'clearRect' || op === 'fillRect') && x === 0 && y === 1 && w === 1 && h === 1);
+    expect(samePixel?.slice(-2)).toEqual([['clearRect', 0, 1, 1, 1], ['fillRect', 0, 1, 1, 1]]);
   });
 
   function setup(time: [number, number] = [100 * S, 110 * S]) {

@@ -8,7 +8,11 @@ export type OverviewChunk = {
 };
 
 type Coverage = { time: Float64Array; exact?: Map<number, bigint> };
+// Each populated column stores alternating start/end boundaries of the union.
+type Busy = { time: number[][]; exact?: Map<number, bigint[]> };
 const POINT = -1;
+// An instant has no duration. Quarter opacity keeps its one pixel visible over either ground.
+const INSTANT_STRENGTH = 0.25;
 const UNIT_SHIFT = 1074n;
 const bits = new DataView(new ArrayBuffer(8));
 
@@ -24,9 +28,37 @@ function exactTime(time: number): bigint {
 
 const asExact = (time: number) => BigInt(Math.max(0, time)) << UNIT_SHIFT;
 
+/** Keep the union ordered and disjoint, including when a chunk arrives out of order. */
+function include<T extends number | bigint>(intervals: T[], left: T, right: T) {
+  let first = intervals.length;
+  while (first > 0 && itemAt(intervals, first - 1) >= left) first -= 2;
+  if (first === intervals.length) { intervals.push(left, right); return; }
+  const start = itemAt(intervals, first);
+  if (right < start) { intervals.splice(first, 0, left, right); return; }
+  const end = itemAt(intervals, first + 1);
+  if (end > right) right = end;
+  let after = first + 2;
+  while (after < intervals.length && itemAt(intervals, after) <= right) {
+    const end = itemAt(intervals, after + 1);
+    if (end > right) right = end;
+    after += 2;
+  }
+  if (left < start) intervals[first] = left;
+  intervals[first + 1] = right;
+  if (after > first + 2) intervals.splice(first + 2, after - first - 2);
+}
+
+/** Convert only the leading bits. Full exact timestamps need more than a double's exponent. */
+function exactStrength(covered: bigint, span: bigint) {
+  const trim = (value: bigint) => Math.max(0, value.toString(2).length - 53);
+  const a = trim(covered), b = trim(span);
+  return Math.min(1, Math.sqrt(Number(covered >> BigInt(a)) / Number(span >> BigInt(b))) * 2 ** ((a - b) / 2));
+}
+
 /** Multiply timestamps by the column count, so a column boundary is an integer multiple of the domain span. */
 export class OverviewPixels {
   readonly #lanes: (Coverage | undefined)[][];
+  readonly #busy: Busy[];
   readonly #span: number;
   readonly #integerDomain: boolean;
   #exactDomain?: { start: bigint; span: bigint; width: bigint };
@@ -35,6 +67,7 @@ export class OverviewPixels {
     this.#span = domain[1] - domain[0];
     this.#integerDomain = domain.every(Number.isSafeInteger) && this.#span * width <= 2 ** 52;
     this.#lanes = Array.from({ length: laneCount }, () => []);
+    this.#busy = Array.from({ length: laneCount }, () => ({ time: [] }));
   }
 
   /** Columns touched by a chunk, using the same boundaries as accumulation. */
@@ -60,8 +93,8 @@ export class OverviewPixels {
     if (!placement) return;
     const [start, end] = this.domain;
     for (let i = from; i < to; i++) {
-      const lane = this.#lanes[itemAt(placement.row, i)];
-      if (!lane) continue;
+      const row = itemAt(placement.row, i), lane = this.#lanes[row], busy = this.#busy[row];
+      if (!lane || !busy) continue;
       const bar = 'bar' in placement ? itemAt(placement.bar, i) : i;
       const barStart = itemAt(chunk.start, bar), barEnd = itemAt(chunk.end, bar);
       const left = Math.max(start, chunk.from, barStart), right = Math.min(end, chunk.to, barEnd);
@@ -79,10 +112,14 @@ export class OverviewPixels {
           continue;
         }
         for (let x = column; x * span < last; x++) {
-          const duration = Math.min((x + 1) * span, last) - Math.max(x * span, first);
+          const left = Math.max(x * span, first), right = Math.min((x + 1) * span, last);
+          const duration = right - left;
           const sum = Math.max(0, itemAt(coverage.time, x)) + duration;
           if (sum <= Number.MAX_SAFE_INTEGER) coverage.time[x] = sum;
           else this.#addExact(coverage, x, asExact(duration));
+          const exact = busy.exact?.get(x);
+          if (exact) include(exact, asExact(left), asExact(right));
+          else include(busy.time[x] ??= [], left, right);
         }
       } else {
         const { start: origin, span, width } = this.#units();
@@ -94,7 +131,16 @@ export class OverviewPixels {
         }
         for (let x = column, edge = BigInt(column) * span; edge < last; x++, edge += span) {
           const stop = edge + span;
-          this.#addExact(coverage, x, (stop < last ? stop : last) - (edge > first ? edge : first));
+          const left = edge > first ? edge : first, right = stop < last ? stop : last;
+          this.#addExact(coverage, x, right - left);
+          const exact = busy.exact ??= new Map();
+          let intervals = exact.get(x);
+          if (!intervals) {
+            intervals = busy.time[x]?.map(asExact) ?? [];
+            delete busy.time[x];
+            exact.set(x, intervals);
+          }
+          include(intervals, left, right);
         }
       }
     }
@@ -106,9 +152,9 @@ export class OverviewPixels {
     coverage.time[x] = Infinity;
   }
 
-  paint(from: number, to: number, visit: (lane: number, x: number, color: number) => void) {
+  paint(from: number, to: number, visit: (lane: number, x: number, color: number, strength: number) => void) {
     for (let row = 0; row < this.laneCount; row++) {
-      const lane = itemAt(this.#lanes, row);
+      const lane = itemAt(this.#lanes, row), busy = itemAt(this.#busy, row);
       for (let x = from; x < to; x++) {
         let winner = -1, best = POINT;
         let exactBest: bigint | undefined;
@@ -124,7 +170,22 @@ export class OverviewPixels {
             winner = color; best = cover;
           }
         }
-        if (winner >= 0) visit(row, x, winner);
+        if (winner < 0) continue;
+        const exact = busy.exact?.get(x);
+        let strength = INSTANT_STRENGTH;
+        if (exact) {
+          let covered = 0n;
+          for (let i = 0; i < exact.length; i += 2) covered += itemAt(exact, i + 1) - itemAt(exact, i);
+          strength = exactStrength(covered, this.#units().span);
+        } else {
+          const intervals = busy.time[x];
+          if (intervals) {
+            let covered = 0;
+            for (let i = 0; i < intervals.length; i += 2) covered += itemAt(intervals, i + 1) - itemAt(intervals, i);
+            strength = Math.sqrt(covered / this.#span);
+          }
+        }
+        visit(row, x, winner, strength);
       }
     }
   }

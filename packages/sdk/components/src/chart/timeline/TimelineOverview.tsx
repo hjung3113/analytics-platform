@@ -19,6 +19,7 @@ const LABEL_GAP = 12;
 const OVERVIEW_HEIGHT = 64;
 const MIN_WINDOW_WIDTH = 24;
 const KEY_STEP = 0.25;
+const OUTSIDE_WINDOW_OPACITY = 0.25;
 
 type Drag = {
   pointer: number;
@@ -193,8 +194,11 @@ export function TimelineOverview({ data, rows, paint, input, environment, curren
         onLostPointerCapture={event => { if (drag.current?.pointer === event.pointerId) cancel(); }}>
         <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{length}</div>
         <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment} statusId={pictureStatus} />
-        <div className="pointer-events-none absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken/25" />
-        <div className="pointer-events-none absolute inset-y-0 right-0 w-(--timeline-outside-end) bg-surface-sunken/25" />
+        <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
+          style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>
+          <div className="absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken" />
+          <div className="absolute inset-y-0 right-0 w-(--timeline-outside-end) bg-surface-sunken" />
+        </div>
         <div data-timeline-window className="absolute inset-y-0 left-(--timeline-window-left) w-(--timeline-window-width) cursor-grab border-y border-chart-selection-outline outline-0 -outline-offset-2 outline-solid outline-focus-ring group-[:focus-visible:not([data-pointer-focus])]/timeline-overview:outline-2 active:cursor-grabbing">
           {(['start', 'end'] as const).map(edge => <div key={edge} data-timeline-edge={edge}
             className={`absolute -inset-y-px grid w-[16px] cursor-ew-resize place-items-center ${edge === 'start' ? 'left-0 -translate-x-1/2' : 'right-0 translate-x-1/2'}`}>

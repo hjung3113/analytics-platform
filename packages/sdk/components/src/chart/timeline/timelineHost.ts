@@ -346,7 +346,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const pick = ([a, b]: readonly [number, number]) => analysis?.onRange([Math.min(a, b), Math.max(a, b)]);
   const holds = ({ on, pointer }: Drag) => on.hasPointerCapture?.(pointer);
   function pointerDown(event: PointerEvent) {
-    if (analysis && (!analysis.active() || analysis.interruptPointer() || event.isPrimary === false)) return;
+    if (analysis && (analysis.interruptPointer() || event.isPrimary === false)) return;
     if (analysis && drag) { dropDrag(); return; }
     // Another finger does not take over a drag the canvas still holds.
     if (!drawn || (drag && drag.pointer !== event.pointerId && holds(drag) !== false)) return;
@@ -361,6 +361,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       range, rowHeight: analysis?.rowHeight() ?? 0,
     };
     if (analysis && ownsView(held)) {
+      if (!analysis.active()) return;
       const rowsBack = analysis.holdRows();
       held.hold = analysis.take(() => {
         rowsBack();

@@ -834,14 +834,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }),
     /** The keyboard's place after a key, brought into sight. */
     moveFocus: (key: FocusKey) => view.during(() => {
-      if (host.dragging() || !owner?.active() || view.holding) return;
+      const ownsView = owner?.active();
+      if (host.dragging() || (ownsView && view.holding)) return;
       owner?.end();
       const prev = focus;
       const top = look() ?? placeOffset();
       focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(top / rowHeight()), { view: host.view() });
       if (focus) {
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) chosen = { id: focus.chunk.barId(focus.bar), row: itemAt(state.layout.rows, focus.row) };
-        revealPlace(focus); host.schedule(false); owner?.keep(read());
+        if (ownsView) {
+          revealPlace(focus);
+          owner?.keep(read());
+        }
+        host.schedule(false);
       }
       sayFocus();
     }),
