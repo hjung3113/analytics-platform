@@ -97,7 +97,11 @@ class RevokeSendRefused extends CancelledError {
 
 export function useRevokePermission(
   onGrantRevoked?: (id: string) => void,
-  { feedback = 'toast' }: { feedback?: 'toast' | 'inline' } = {},
+  { feedback = 'toast', waitsForConnection = false }: {
+    feedback?: 'toast' | 'inline';
+    /** Only for a caller whose `beforeSend` checks again: the write can go out after its screen has changed or closed. */
+    waitsForConnection?: boolean;
+  } = {},
 ): UseMutationResult<RevokePermissionResult, ApiError, RevokePermissionArgs, object> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
@@ -105,6 +109,7 @@ export function useRevokePermission(
   const copy = PERMISSION_GRANTS_COPY[lang];
 
   return useMutation({
+    networkMode: waitsForConnection ? 'online' : 'always',
     mutationFn: ({ kind, id, reason, idempotencyKey, beforeSend, signal }: RevokePermissionArgs) =>
       revokePermission(kind, id, reason, idempotencyKey, { ...(signal && { signal }), ...(beforeSend && { beforeSend }) }),
     onMutate: () => adminDataBoundary(queryClient),
@@ -160,7 +165,7 @@ type BatchRevokeRequest = {
 
 export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, reasonMaxLength: number) {
   const client = useQueryClient();
-  const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline' });
+  const revoke = useRevokePermission(onGrantRevoked, { feedback: 'inline', waitsForConnection: true });
   const lang = useHostLang();
   const copy = PERMISSION_BATCH_REVOKE_COPY[lang];
 
