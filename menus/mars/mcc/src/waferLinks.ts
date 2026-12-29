@@ -157,15 +157,17 @@ export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visit
   for (let i = 0; i < barCount; i++) barIndex.set(bars.barId(i), i);
   const state = new Uint8Array(barCount).fill(UNSET);
   const visitOffset = new Uint32Array(barCount + 1);
-  // Per link row: the bar's position and the visit it names (null for none and unknown).
+  // Per link row: the bar's position and the index of any resolved visit.
   const rowBar = new Int32Array(count);
-  const rowVisit = new Array<string | null>(count).fill(null);
+  const rowVisitIndex = new Int32Array(count).fill(-1);
+  let missingVisit = false;
 
   if (count > 0) {
     const barId = columns.barId as readonly unknown[];
     const states = columns.state as Dictionary;
     const visitIds = columns.visitId as Dictionary;
-    const pairs = new Set<string>();
+    let previousId: string | null = null;
+    let previousVisit: string | null = null;
     for (let i = 0; i < count; i++) {
       const id = barId[i];
       if (!isNonBlank(id)) throw new Error(`decodeMccWaferLinks: row ${i}: bar id is missing`);
@@ -180,14 +182,26 @@ export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visit
       } else if (visit !== null) {
         throw new Error(`decodeMccWaferLinks: row ${i}: only a wafer row carries a visit`);
       }
-      const pair = `${bar}\u0000${visit ?? ''}`;
-      if (pairs.has(pair)) throw new Error(`decodeMccWaferLinks: row ${i}: the same bar and visit appear twice`);
-      pairs.add(pair);
       const previous = state[bar];
       if (previous !== UNSET && previous !== code) throw new Error(`decodeMccWaferLinks: row ${i}: one bar has two states`);
+      const rowVisitId = typeof visit === 'string' ? visit : null;
+      if (previousId !== null) {
+        const order = compareNullableId(id, previousId) || compareNullableId(rowVisitId, previousVisit);
+        if (order === 0) throw new Error(`decodeMccWaferLinks: row ${i}: the same bar and visit appear twice`);
+        if (order < 0) throw new Error(`decodeMccWaferLinks: row ${i}: rows are out of order`);
+      }
+      previousId = id;
+      previousVisit = rowVisitId;
       state[bar] = code;
       rowBar[i] = bar;
-      rowVisit[i] = code === MCC_LINK_STATE.wafer ? (visit as string) : null;
+      if (rowVisitId !== null) {
+        const index = visits.indexOf.get(rowVisitId);
+        if (index === undefined) missingVisit = true;
+        else {
+          rowVisitIndex[i] = index;
+          visitOffset[bar + 1] += 1;
+        }
+      }
     }
   }
 
@@ -196,15 +210,7 @@ export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visit
     if (state[i] === UNSET) throw new Error(`decodeMccWaferLinks: bar ${i} of the chunk has no link row`);
   }
 
-  const rowVisitIndex = new Int32Array(rows.count).fill(-1);
-  for (let i = 0; i < rows.count; i++) {
-    const id = rowVisit[i];
-    if (id === null) continue;
-    const index = visits.indexOf.get(id);
-    if (index === undefined) return { kind: 'missing_visit' };
-    rowVisitIndex[i] = index;
-    visitOffset[(rowBar[i] ?? 0) + 1] += 1;
-  }
+  if (missingVisit) return { kind: 'missing_visit' };
   for (let i = 0; i < barCount; i++) visitOffset[i + 1] += visitOffset[i];
   const visitOf = new Int32Array(visitOffset[barCount] ?? 0);
   const cursor = visitOffset.slice(0, barCount);
@@ -370,8 +376,7 @@ export function decodeMccVisitMotions(
     return idx;
   };
 
-  const seenBarPairs = new Set<string>();
-  const seenBarIds = new Set<string>();
+  const firstBarRow = new Map<string, number>();
   const seenUnlinkedIds = new Set<string>();
   let sharedNotKnownCount = 0;
   let prevStart = -Infinity;
@@ -434,14 +439,20 @@ export function decodeMccVisitMotions(
         if (seenUnlinkedIds.has(rawId)) {
           throw new Error(`decodeMccVisitMotions: row ${i}: bar id conflicts with unlinked row`);
         }
-        const pairKey = `${vIdx}\u0000${rawId}`;
-        if (seenBarPairs.has(pairKey)) {
-          throw new Error(`decodeMccVisitMotions: row ${i}: duplicate bar id and visit pair`);
+        const first = firstBarRow.get(rawId);
+        if (first === undefined) {
+          firstBarRow.set(rawId, i);
+        } else if (
+          startCol[first] !== rawStart || endCol[first] !== rawEnd ||
+          moduleCol.values[moduleCol.at[first] ?? -1] !== rawMod ||
+          motionCol.values[motionCol.at[first] ?? -1] !== rawMotion ||
+          fromCol.values[fromCol.at[first] ?? -1] !== rawFrom ||
+          toCol.values[toCol.at[first] ?? -1] !== rawTo
+        ) {
+          throw new Error(`decodeMccVisitMotions: row ${i}: conflicting facts for one bar id`);
         }
-        seenBarPairs.add(pairKey);
-        seenBarIds.add(rawId);
       } else {
-        if (seenBarIds.has(rawId)) {
+        if (firstBarRow.has(rawId)) {
           throw new Error(`decodeMccVisitMotions: row ${i}: unlinked id conflicts with bar row`);
         }
         if (seenUnlinkedIds.has(rawId)) {
@@ -472,6 +483,9 @@ export function decodeMccVisitMotions(
     if (i > 0) {
       const cmp = rawStart - prevStart || compareNullableId(rowId, prevId) || compareNullableId(rowVisit, prevVisitId);
       if (cmp < 0) throw new Error(`decodeMccVisitMotions: row ${i}: rows are out of order`);
+      if (cmp === 0 && typeCode === MCC_VISIT_MOTION_TYPE.bar) {
+        throw new Error(`decodeMccVisitMotions: row ${i}: duplicate bar id and visit pair`);
+      }
     }
     prevStart = rawStart;
     prevId = rowId;

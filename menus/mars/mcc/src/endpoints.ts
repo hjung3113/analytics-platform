@@ -153,23 +153,24 @@ export type MccVisitMotionRow = {
 export const MCC_VISIT_MOTIONS_DICTIONARY = ['visitId', 'type', ...MCC_KIND_FIELDS] as const;
 
 /**
- * Measured on synthetic 30-min chunks (24 h): PHOTO0103 max 985 rows, PHOTO0108 max 8,203 rows.
+ * Measured on synthetic 30-min chunks (24 h): PHOTO0103 max 756 rows, PHOTO0108 max 8,203 rows.
  * Multi-wafer bars emit one row per visit, so the cap is 2x `MCC_BARS_MAX_ROWS` (~7.3x PHOTO0108 peak).
  */
 export const MCC_WAFER_LINKS_MAX_ROWS = 60_000;
 /**
- * Measured on synthetic periods: PHOTO0103 828 (24 h) / 1,672 (48 h); PHOTO0108 26,882 (24 h) / 53,698 (48 h).
- * 100,000 leaves ~1.86x headroom over 48 h on PHOTO0108 (~7.7 MiB raw / ~530 KiB gzip worst-case).
+ * Measured on synthetic periods: PHOTO0103 3,206 (24 h) / 6,408 (48 h); PHOTO0108 27,042 (24 h) / 54,018 (48 h).
+ * 100,000 leaves ~1.85x headroom over 48 h on PHOTO0108 (4.0 MiB JSON / 281 KiB gzip measured).
  */
 export const MCC_WAFER_VISITS_MAX_ROWS = 100_000;
 /**
- * Measured on synthetic Lots: PHOTO0103 24–25 visits (2,017 B raw / 430 B gzip); PHOTO0108 16 visits.
- * 500 gives 20x headroom for large carriers.
+ * Measured on sample Lots: PHOTO0103 24 visits (2,017 B JSON / 430 B gzip); PHOTO0108 14 visits.
+ * 500 gives 20x headroom over the ordinary synthetic carrier size of 25.
  */
 export const MCC_LOT_VISITS_MAX_ROWS = 500;
 /**
- * Measured on synthetic 25 / 50 visits: PHOTO0103 381 / 962 rows (72 KiB raw / 14.6 KiB gzip);
- * PHOTO0108 2,575 / 5,947 rows (423 KiB raw / 74.5 KiB gzip). 10,000 leaves ~1.68x headroom over 50 visits on PHOTO0108.
+ * Measured for 25 / 50 visits entering in the first half hour of the synthetic day:
+ * PHOTO0103 268 / 536 rows; PHOTO0108 520 / 1,000 rows (72 KiB JSON / 12 KiB gzip at 50).
+ * Shared uncertainty over longer spans also counts toward the 10,000-row limit.
  */
 export const MCC_VISIT_MOTIONS_MAX_ROWS = 10_000;
 

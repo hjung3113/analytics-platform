@@ -10,8 +10,8 @@ const MCC_CONTEXT = { from: SAMPLE_CONTEXT.from, to: '2026-09-25T09:30:00', sele
 /** One request per endpoint that the granted actor (engineer at MEM) runs successfully. Endpoints with no params default to `{}`. */
 export const ENDPOINT_PARAMS: Record<string, Record<string, unknown>> = {
   // Version published by the synthetic summary for this equipment and 30-minute sample.
-  'mcc.bars': { from: MCC_CONTEXT.from, to: MCC_CONTEXT.to, version: 'v1-eb9e5d60' },
-  'mcc.waferLinks': { from: MCC_CONTEXT.from, to: MCC_CONTEXT.to, version: 'v1-eb9e5d60' },
+  'mcc.bars': { from: MCC_CONTEXT.from, to: MCC_CONTEXT.to, version: 'v2-eb9e5d60' },
+  'mcc.waferLinks': { from: MCC_CONTEXT.from, to: MCC_CONTEXT.to, version: 'v2-eb9e5d60' },
   'mcc.lotVisits': { visitId: 'PHOTO0103:LL1:S663084:W0' },
   'mcc.visitMotions': { visitIds: ['PHOTO0103:LL1:S663084:W0'] },
   // Configuration reads: Context-resolved equipment (roomNames: ['PHOTO']), including an export below its declared cap.
