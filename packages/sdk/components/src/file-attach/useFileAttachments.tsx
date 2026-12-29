@@ -3,7 +3,7 @@ import {
   type FilePreviewRequest, type FilePreviewWindow, type RowReference, type RowReferenceRead, type Text, type UploadedFile,
 } from '@ap/contracts';
 import { useI18n } from '@ap/kernel';
-import { Button } from '@ap/ui';
+import { Button, useRowFocus } from '@ap/ui';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FilePreview, type FilePreviewProps } from '../file-preview/FilePreview';
@@ -81,6 +81,7 @@ export function useFileAttachmentPreview({
   files, archivedAttachmentIds, citationCheckPending, fileListRefused, canCite, draft, updateDraft, fetchPreview,
 }: FileAttachmentPreviewOptions) {
   const { tx } = useI18n();
+  const removeCitationFocus = useRowFocus();
   const [open, setOpen] = useState<OpenFile | null>(null);
   const checkedDraft = archiveCitations(draft, archivedAttachmentIds);
   const draftChanged = checkedDraft !== draft;
@@ -123,7 +124,7 @@ export function useFileAttachmentPreview({
           ? <RowReferenceChip fileName={null} deleted={false} sheet={null} rowFrom={reference.rowFrom} rowTo={reference.rowTo} />
           : <RowReferenceChip {...reference} fileName={file?.name ?? null} deleted={file === null}
               onOpen={() => { if (file) setOpen({ file, range: reference }); }} />}
-        <Button type="button" variant="ghost" size="icon-xs" aria-label={tx(attachmentMessages.removeCitation)} disabled={locked}
+        <Button ref={removeCitationFocus} type="button" variant="ghost" size="icon-xs" aria-label={tx(attachmentMessages.removeCitation)} disabled={locked}
           onClick={() => removeCitation(index)}>
           <X className="size-3.5" aria-hidden />
         </Button>

@@ -1,4 +1,4 @@
-import { useCallback, useRef, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import { isFocusUnclaimed } from './focusHome';
 
 const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
@@ -8,39 +8,39 @@ const canTakeFocus = (element: HTMLElement | null | undefined): element is HTMLE
 
 /**
  * The focus after a row is removed: the same control of the next row, else of the previous row, else `fallback` (the add button,
- * the empty state). Put the returned ref on the control of every row that removes it. When the control that had the focus last in
- * this list leaves, at once or after a server answer, and nobody has the focus, the focus moves; a focus the person moved stays.
+ * the empty state). Call it in the component that draws the rows, and put the returned ref on the control of every row that removes
+ * it. When the control that had the focus last in this list has left, at once or after a server answer, and nobody has the focus,
+ * the focus moves in that same commit; a focus the person moved stays.
  */
 export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control: HTMLElement | null) => (() => void) | undefined {
   const controls = useRef(new Set<HTMLElement>());
+  /** The controls in the order of the rows, while they all stand: as one gets the focus, and after each commit. */
+  const drawn = useRef<HTMLElement[]>([]);
+  const record = () => { drawn.current = [...controls.current].sort((a, b) => ((a.compareDocumentPosition(b) & FOLLOWING) ? -1 : 1)); };
   const last = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const note = (target: EventTarget | null) => {
+      if (target instanceof HTMLElement && controls.current.has(target)) { last.current = target; record(); }
+      else if (!isFocusUnclaimed()) last.current = null;
+    };
+    const onFocusIn = (event: FocusEvent) => { note(event.target); };
+    note(document.activeElement);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => { document.removeEventListener('focusin', onFocusIn, true); };
+  }, []);
+  useLayoutEffect(() => {
+    const left = last.current;
+    if (left && !left.isConnected) {
+      last.current = null;
+      const at = drawn.current.indexOf(left);
+      const near = [...drawn.current.slice(at + 1), ...drawn.current.slice(0, at).reverse(), fallback?.current];
+      if (isFocusUnclaimed()) near.find(canTakeFocus)?.focus();
+    }
+    record();
+  });
   return useCallback(control => {
     if (!control) return undefined;
-    const doc = control.ownerDocument;
-    const listed = controls.current;
-    // Every focus of the document tells whether the person is still at this row; the row's own control is the target when it is.
-    const onFocusIn = (event: FocusEvent) => {
-      if (event.target === control) last.current = control;
-      else if (last.current === control && !isFocusUnclaimed(doc)) last.current = null;
-    };
-    listed.add(control);
-    doc.addEventListener('focusin', onFocusIn, true);
-    if (doc.activeElement === control) last.current = control;
-    return () => {
-      listed.delete(control);
-      doc.removeEventListener('focusin', onFocusIn, true);
-      if (last.current !== control) return;
-      last.current = null;
-      // The control is still in its place here, so the order of the rows is the one the person saw.
-      const after = (other: HTMLElement) => (control.compareDocumentPosition(other) & FOLLOWING) !== 0;
-      const ordered = [...listed].sort((a, b) => ((a.compareDocumentPosition(b) & FOLLOWING) ? -1 : 1));
-      const near = [...ordered.filter(after), ...ordered.filter(other => !after(other)).reverse()];
-      // The other rows of this commit are gone by then.
-      queueMicrotask(() => {
-        if (control.isConnected || !isFocusUnclaimed(doc)) return;
-        const target = [...near, fallback?.current].find(canTakeFocus);
-        target?.focus();
-      });
-    };
-  }, [fallback]);
+    controls.current.add(control);
+    return () => { controls.current.delete(control); };
+  }, []);
 }

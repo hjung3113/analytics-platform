@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Dialog, DialogContent, DialogTitle } from '../components/shadcn/dialog';
 import { useRowFocus } from '../useRowFocus';
 
 afterEach(cleanup);
@@ -66,6 +67,44 @@ describe('useRowFocus (#5063)', () => {
     button('remove a').focus();
     await act(async () => { view.rerender(<><List rows={['b']} keep /><Notice /></>); });
     expect(focused()).toBe('notice');
+  });
+
+  it('is done when the commit is, before anything that watches the document', () => {
+    render(<List rows={['a', 'b', 'c']} />);
+    button('remove b').focus();
+    fireEvent.click(button('remove b'));
+    expect(focused()).toBe('remove c');
+  });
+
+  it('goes to the next row in a dialog, which takes a lost focus to itself', async () => {
+    render(<Dialog open><DialogContent><DialogTitle>members</DialogTitle><List rows={['a', 'b', 'c']} /></DialogContent></Dialog>);
+    await press('remove b');
+    expect(focused()).toBe('remove c');
+  });
+
+  it('knows rows a dialog draws later than the component that lists them', async () => {
+    function Members() {
+      const [rows, setRows] = useState(['a', 'b', 'c']);
+      const control = useRowFocus();
+      return <Dialog open><DialogContent><DialogTitle>members</DialogTitle>{rows.map(row =>
+        <button key={row} type="button" ref={control} aria-label={`remove ${row}`} onClick={() => { setRows(list => list.filter(other => other !== row)); }} />)}</DialogContent></Dialog>;
+    }
+    render(<Members />);
+    await press('remove b');
+    expect(focused()).toBe('remove c');
+  });
+
+  it('knows the rows although every render gives their controls a new ref', async () => {
+    function Unstable({ rows }: { rows: string[] }) {
+      const control = useRowFocus();
+      return <>{rows.map(row => <button key={row} type="button" ref={node => control(node)} aria-label={`remove ${row}`} />)}</>;
+    }
+    const view = render(<Unstable rows={['a', 'b', 'c']} />);
+    button('remove b').focus();
+    await act(async () => { view.rerender(<Unstable rows={['a', 'b', 'c']} />); });
+    expect(focused()).toBe('remove b');
+    await act(async () => { view.rerender(<Unstable rows={['a', 'c']} />); });
+    expect(focused()).toBe('remove c');
   });
 
   it('skips rows that leave together', async () => {

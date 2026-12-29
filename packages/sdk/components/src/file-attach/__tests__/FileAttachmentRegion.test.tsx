@@ -998,3 +998,21 @@ describe('an unsent delete reason (#4801)', () => {
     expect(reloadAsks()).toBe(false);
   });
 });
+
+it.each([
+  ['the middle file', 'b.csv', 'c.csv 삭제'],
+  ['the last file', 'c.csv', 'b.csv 삭제'],
+])('after %s is deleted through its dialog, focus is on the next file, else the previous one (#5063)', async (_, name, target) => {
+  const all = ['a.csv', 'b.csv', 'c.csv'].map(fileName => ({ ...existing, id: fileName, fileName }));
+  const view = (files: typeof all) => <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    {deleteRegion(async () => ok, { files })}
+  </PlatformProvider></I18nProvider></StrictMode>;
+  const { rerender } = render(view(all));
+  act(() => screen.getByRole('button', { name: `${name} 삭제` }).focus());
+  const dialog = await openDelete(`${name} 삭제`);
+  fireEvent.change(dialog.getByRole('textbox', { name: /사유/ }), { target: { value: deleteDraft } });
+  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '삭제' })); });
+  await act(async () => { await new Promise(done => { setTimeout(done, 0); }); });
+  await act(async () => { rerender(view(all.filter(file => file.id !== name))); });
+  expect(screen.getByRole('button', { name: target })).toHaveFocus();
+});

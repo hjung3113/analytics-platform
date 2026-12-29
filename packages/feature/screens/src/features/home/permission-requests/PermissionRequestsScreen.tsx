@@ -73,6 +73,7 @@ import {
   GroupedSelectionList,
   Label,
   ListTabs,
+  useRowFocus,
   Select,
   SelectContent,
   SelectGroup,
@@ -225,6 +226,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const [reason, setReason] = React.useState('');
   const capabilityRef = React.useRef<HTMLDivElement>(null);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
+  const capabilityRemoveFocus = useRowFocus(reasonRef);
 
   // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. A declared
   // capability is granted workspace-wide only, so it never asks for a Managed System.
@@ -632,6 +634,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
             return (
               <Button
                 key={capability}
+                ref={capabilityRemoveFocus}
                 type="button"
                 variant="secondary"
                 size="sm"
@@ -641,15 +644,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
                 className="max-w-full"
                 aria-label={SELECTION_COPY.removeSelection(label)}
                 disabled={mutation.isPending}
-                onClick={event => {
-                  const button = event.currentTarget;
-                  if (event.detail === 0 && button.ownerDocument.activeElement === button) {
-                    const adjacent = button.nextElementSibling ?? button.previousElementSibling;
-                    // With no capability selected, Managed System is also removed and the reason remains.
-                    (adjacent instanceof HTMLButtonElement ? adjacent : reasonRef.current)?.focus();
-                  }
-                  onManualCapabilityChange(capabilities.filter(selected => selected !== capability));
-                }}
+                onClick={() => onManualCapabilityChange(capabilities.filter(selected => selected !== capability))}
               >
                 <span className="min-w-0 wrap-anywhere">{label}</span>
                 <X className="size-3 shrink-0 text-text-muted" aria-hidden />

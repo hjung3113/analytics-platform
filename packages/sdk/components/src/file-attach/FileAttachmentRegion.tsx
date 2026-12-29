@@ -1,8 +1,8 @@
 import { DATA_FILE_EXTENSIONS, type ActionResult, type Text } from '@ap/contracts';
 import { formatFileSize, useI18n, useScopeValidationId } from '@ap/kernel';
 import { useHostPlatformOptional, useScreenIdentity } from '@ap/kernel/host';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, FormField, Textarea, cn, useFormSurface } from '@ap/ui';
-import { isValidElement, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, FormField, Textarea, cn, useFormSurface, useRowFocus } from '@ap/ui';
+import { isValidElement, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { LoadingBlock } from '../StateView';
 import { useDetailReading } from '../drawer/DetailRegions';
 import { FileAttachButton } from './FileAttachButton';
@@ -60,6 +60,8 @@ function AttachmentRegion<T extends AttachmentFileRow>({
 }: FileAttachmentRegionProps<T> & { draftOwnerKey: string }) {
   const { t, tx } = useI18n();
   const reading = useDetailReading();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const removeFocus = useRowFocus(headingRef);
   const [drafts, setDrafts] = useState(() => emptyDrafts(draftOwnerKey));
   // The attachment read can still be pending after its containing detail is revealed.
   const waitingForFiles = attachmentQueryPending
@@ -99,7 +101,7 @@ function AttachmentRegion<T extends AttachmentFileRow>({
     return <section aria-label={tx(attachmentMessages.region)}
       className={cn('grid min-w-0 gap-2', card && 'rounded-md border border-border-subtle bg-surface-card p-3')}>
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <h3 className={card ? 'flex items-center gap-2 text-xs font-semibold text-text-secondary' : 't-section-title'}>
+        <h3 ref={headingRef} tabIndex={-1} className={card ? 'flex items-center gap-2 text-xs font-semibold text-text-secondary' : 't-section-title'}>
           {tx(attachmentMessages.region)}
           {card && files.length > 0 && <span className="tabular font-normal text-text-muted">{files.length}</span>}
         </h3>
@@ -119,7 +121,7 @@ function AttachmentRegion<T extends AttachmentFileRow>({
           <div className="flex min-w-0 flex-wrap items-center gap-x-2">
             <ActiveFile file={{ id: file.id, name: file.fileName, sizeBytes: file.sizeBytes }} onPreview={onPreview} />
             {canDelete && <DeleteFile file={file} run={deleteFile} pending={deletePending} hint={deleteHint}
-              owner={owner} retainedDraft={drafts.reasons.get(file.id)} updateDraft={updateDraft} />}
+              owner={owner} retainedDraft={drafts.reasons.get(file.id)} updateDraft={updateDraft} removeRef={removeFocus} />}
           </div>
           {renderMetadata && <span className="t-caption tabular-nums text-text-muted">{renderMetadata(file)}</span>}
         </li>)}
@@ -163,9 +165,10 @@ export function FileAttachmentEntry({ entry, onPreview }: {
 type DeleteFailure = { kind: 'field'; message: string } | { kind: 'request' };
 type DeleteDialog = DeleteDraft & { owner: symbol; resumed: boolean; failure: DeleteFailure | null };
 
-function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraft }: {
+function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraft, removeRef }: {
   file: AttachmentFileRow; run: DeleteAttachment; pending: boolean; hint: Text;
   owner: symbol; retainedDraft: DeleteDraft | undefined; updateDraft: UpdateDraft;
+  removeRef?: Ref<HTMLButtonElement>;
 }) {
   const { t, tx } = useI18n();
   const reading = useDetailReading();
@@ -271,7 +274,7 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
     }
   }
   return <><Dialog open={!!active} onOpenChange={changeOpen}>
-    <DialogTrigger asChild>
+    <DialogTrigger ref={removeRef} asChild>
       <Button type="button" size="sm" variant="ghost" aria-label={tx(attachmentMessages.removeFile(file.fileName))}>{tx(attachmentMessages.remove)}</Button>
     </DialogTrigger>
     {active && <DialogContent ref={dialogContent} closeLabel={t('close')} onCloseAutoFocus={event => {
