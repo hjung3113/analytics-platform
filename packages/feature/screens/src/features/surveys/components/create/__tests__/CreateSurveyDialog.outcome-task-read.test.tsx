@@ -1003,7 +1003,50 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
   });
 
-  it('C27: retires picker list pages on 403 exact read so clearing the choice while list re-read is held hides the cached row until new authorized list evidence arrives', async () => {
+  it('refreshes the selected label through its exact read when a Task search is refused', async () => {
+    const user = userEvent.setup();
+    const nextExactRead = deferred<Response>();
+    const refusal = {
+      code: 'permission.denied',
+      message: 'Forbidden',
+      detail: { reason: 'role_required', minimum_role: 'developer' },
+    };
+    let exactReads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/templates')) return json(surveyTemplateVisualFixture);
+      if (url.pathname.endsWith(`/tasks/${OUTCOME_TASK.id}`)) {
+        exactReads += 1;
+        return exactReads === 1 ? json(OUTCOME_TASK) : nextExactRead.promise;
+      }
+      if (url.pathname.endsWith('/tasks')) {
+        if (url.searchParams.has('q')) return json(refusal, 403);
+        return json({ items: [OUTCOME_TASK], page: { has_more: false, total: 1 } });
+      }
+      return json({ items: [] });
+    }));
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const picker = await selectOutcomeTemplateAndTask(user);
+    await user.click(picker());
+    await user.type(screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder), 'other');
+
+    await waitFor(() => expect(exactReads).toBe(2));
+    expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
+    expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
+    await act(async () => nextExactRead.resolve(json(refusal, 403)));
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
+    expect(screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }))
+      .not.toBeInTheDocument();
+  });
+
+  it('asks for a new list page when reopening after clearing an unconfirmed Task', async () => {
     const user = userEvent.setup();
     let refused = false;
     let holdListReads = false;

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SurveySettings } from '../SurveySettings';
 
 vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({}),
   useQuery: () => ({ data: { items: [] }, isLoading: false, isFetching: false, isError: false }),
 }));
 
