@@ -225,6 +225,210 @@ describe('sumTimelineRange property test (#4934)', () => {
       fcSettings,
     );
   });
+
+  it('matches the naive reference across a stateful session with late chunks, basis switches, and chunk replacement', () => {
+    const sessionArb = fc
+      .record({
+        chunkCount: fc.integer({ min: 2, max: 5 }),
+        chunkWidth: fc.integer({ min: 4, max: 20 }),
+        rowCount1: fc.integer({ min: 1, max: 5 }),
+        rowCount2: fc.integer({ min: 1, max: 5 }),
+        by1: fc.constantFrom<'kind' | 'member'>('kind', 'member'),
+        by2: fc.constantFrom<'kind' | 'member'>('kind', 'member'),
+      })
+      .chain(({ chunkCount, chunkWidth, rowCount1, rowCount2, by1, by2 }) => {
+        const horizon = chunkCount * chunkWidth;
+        const barArb = fc.record({
+          start: fc.integer({ min: -chunkWidth, max: horizon - 1 }),
+          duration: fc.oneof(
+            fc.constant(0),
+            fc.integer({ min: 1, max: chunkWidth }),
+            fc.integer({ min: chunkWidth + 1, max: horizon + chunkWidth }),
+          ),
+          kind: fc.integer({ min: 0, max: 8 }),
+          members: fc.array(fc.integer({ min: 0, max: 8 }), { minLength: 0, maxLength: 4 }),
+        });
+        const rowOfArb = (rc: number) =>
+          fc.array(
+            fc.oneof(fc.integer({ min: 0, max: rc - 1 }), fc.constant(TIMELINE_NO_ROW)),
+            { minLength: 1, maxLength: 7 },
+          );
+        const rangeArb = fc.tuple(
+          fc.integer({ min: -chunkWidth, max: horizon + chunkWidth }),
+          fc.integer({ min: -chunkWidth, max: horizon + chunkWidth }),
+        );
+        return fc.record({
+          chunkCount: fc.constant(chunkCount),
+          chunkWidth: fc.constant(chunkWidth),
+          rowCount1: fc.constant(rowCount1),
+          rowCount2: fc.constant(rowCount2),
+          by1: fc.constant(by1),
+          by2: fc.constant(by2),
+          rawBars: fc.array(barArb, { minLength: 0, maxLength: 30 }),
+          rowOf1: rowOfArb(rowCount1),
+          rowOf2: rowOfArb(rowCount2),
+          orderKeys: fc.array(fc.integer({ min: 0, max: 1000 }), {
+            minLength: chunkCount,
+            maxLength: chunkCount,
+          }),
+          ranges: fc.array(rangeArb, { minLength: 2, maxLength: 4 }),
+          replaceIndex: fc.integer({ min: 0, max: chunkCount - 1 }),
+          replacementOffsets: fc.array(
+            fc.record({
+              offset: fc.integer({ min: 0, max: chunkWidth - 1 }),
+              duration: fc.integer({ min: 0, max: chunkWidth }),
+              kind: fc.integer({ min: 0, max: 8 }),
+              members: fc.array(fc.integer({ min: 0, max: 8 }), { minLength: 0, maxLength: 4 }),
+            }),
+            { minLength: 1, maxLength: 6 },
+          ),
+        });
+      });
+
+    fc.assert(
+      fc.property(sessionArb, s => {
+        const horizon = s.chunkCount * s.chunkWidth;
+        const bars: FlatBar[] = s.rawBars.map((b, idx) => ({
+          id: `b${idx}`,
+          start: b.start,
+          end: b.start + b.duration,
+          kind: b.kind,
+          members: b.members,
+        }));
+        const allChunks = cutIntoChunks(bars, s.chunkCount, s.chunkWidth);
+        const arrivalOrder = allChunks
+          .map((item, idx) => ({ item, order: s.orderKeys[idx] ?? idx }))
+          .sort((a, b) => a.order - b.order)
+          .map(x => x.item);
+
+        const basis1: TimelineRowBasis = {
+          by: s.by1,
+          rowOf: Uint32Array.from(s.rowOf1),
+          rowCount: s.rowCount1,
+        };
+        const basis2: TimelineRowBasis = {
+          by: s.by2,
+          rowOf: Uint32Array.from(s.rowOf2),
+          rowCount: s.rowCount2,
+        };
+
+        const active: { chunk: TimelineChunk; columns: TimelineColumns; containedIds: Set<string> }[] = [];
+        const columnsByKey = new Map<string, TimelineColumns>();
+        let allBarsById = new Map<string, FlatBar>(bars.map(b => [b.id, b]));
+
+        const assertRange = (basis: TimelineRowBasis, range: readonly [number, number]) => {
+          const presentIds = new Set<string>();
+          for (const entry of active) {
+            for (const id of entry.containedIds) presentIds.add(id);
+          }
+          const presentBars: FlatBar[] = [];
+          for (const id of presentIds) {
+            const bar = allBarsById.get(id);
+            if (bar) presentBars.push(bar);
+          }
+          const got = sumTimelineRange(
+            active.map(x => x.chunk),
+            columnsByKey,
+            basis,
+            range,
+          );
+          const expected = naiveSumReference(presentBars, basis, range);
+          expect(got.range).toEqual(range);
+          expect([...got.started]).toEqual(expected.started);
+          expect([...got.carriedIn]).toEqual(expected.carriedIn);
+          expect([...got.ms]).toEqual(expected.ms);
+        };
+
+        // 1. Add chunks one by one in random order (earlier chunks may arrive later), querying whole & random ranges.
+        for (const entry of arrivalOrder) {
+          active.push(entry);
+          columnsByKey.set(entry.chunk.key, entry.columns);
+          assertRange(basis1, [0, horizon]);
+          for (const range of s.ranges) {
+            assertRange(basis1, range);
+          }
+        }
+
+        // 2. Switch to a second basis, then back to the first.
+        assertRange(basis2, [0, horizon]);
+        for (const range of s.ranges) {
+          assertRange(basis2, range);
+        }
+        assertRange(basis1, [0, horizon]);
+        for (const range of s.ranges) {
+          assertRange(basis1, range);
+        }
+
+        // 3a. Replace one chunk with a new chunk object keeping the same key and the same columns object (changed times).
+        const target = itemAt(active, s.replaceIndex);
+        const origKey = target.chunk.key;
+        const origFrom = target.chunk.from;
+        const origTo = target.chunk.to;
+        const origBarCount = target.chunk.start.length;
+        const origCarried = target.chunk.carried;
+        if (origBarCount > origCarried) {
+          const shiftedStart = Float64Array.from(target.chunk.start);
+          const shiftedEnd = Float64Array.from(target.chunk.end);
+          const updatedBars = new Map(allBarsById);
+          for (let i = origCarried; i < origBarCount; i++) {
+            const id = target.chunk.barId(i);
+            const cur = updatedBars.get(id);
+            if (!cur || cur.end > origTo) continue;
+            const newEnd = Math.min(origTo, cur.start + ((cur.end - cur.start + 1) % (s.chunkWidth + 1)));
+            shiftedEnd[i] = newEnd;
+            updatedBars.set(id, { ...cur, end: newEnd });
+          }
+          const sameColsChunk: TimelineChunk = {
+            ...target.chunk,
+            start: shiftedStart,
+            end: shiftedEnd,
+          };
+          active[s.replaceIndex] = { ...target, chunk: sameColsChunk };
+          allBarsById = updatedBars;
+          assertRange(basis1, [0, horizon]);
+          for (const range of s.ranges) {
+            assertRange(basis1, range);
+          }
+        }
+
+        // 3b. Replace the same chunk with a new chunk and new columns carrying different own bars (a new revision).
+        const curTarget = itemAt(active, s.replaceIndex);
+        const carriedBars: FlatBar[] = [];
+        for (let i = 0; i < curTarget.chunk.carried; i++) {
+          const b = allBarsById.get(curTarget.chunk.barId(i));
+          if (b) carriedBars.push(b);
+        }
+        const spanningOwnBars: FlatBar[] = [];
+        for (let i = curTarget.chunk.carried; i < curTarget.chunk.start.length; i++) {
+          const b = allBarsById.get(curTarget.chunk.barId(i));
+          if (b && b.end > origTo) spanningOwnBars.push(b);
+        }
+        const replacementOwnBars: FlatBar[] = s.replacementOffsets.map((r, idx) => {
+          const st = origFrom + r.offset;
+          const en = Math.min(origTo, st + r.duration);
+          return { id: `rep-${idx}`, start: st, end: en, kind: r.kind, members: r.members };
+        });
+        const ownCombined = [...spanningOwnBars, ...replacementOwnBars].sort(
+          (a, b) => a.start - b.start || a.id.localeCompare(b.id),
+        );
+        const combined = [...carriedBars, ...ownCombined];
+        const rebuilt = makeChunk(origKey, origFrom, origTo, combined, carriedBars.length);
+        for (const b of replacementOwnBars) allBarsById.set(b.id, b);
+        active[s.replaceIndex] = {
+          chunk: rebuilt.chunk,
+          columns: rebuilt.columns,
+          containedIds: new Set(combined.map(b => b.id)),
+        };
+        columnsByKey.set(origKey, rebuilt.columns);
+        assertRange(basis1, [0, horizon]);
+        assertRange(basis2, [0, horizon]);
+        for (const range of s.ranges) {
+          assertRange(basis1, range);
+        }
+      }),
+      fcSettings,
+    );
+  }, 30_000);
 });
 
 describe('sumTimelineRange named cases (#4934)', () => {
@@ -340,7 +544,7 @@ describe('sumTimelineRange named cases (#4934)', () => {
     }
   });
 
-  it('keeps the owner of a carried bar when the range starts after the end of the first copy', () => {
+  it('guards against carried copies that disagree on their end, which the type forbids, by keeping the first copy as owner', () => {
     const first = makeChunk('c1', 100, 200, [{ id: 'x', start: 50, end: 210, kind: 0, members: [0] }], 1);
     const next = makeChunk('c2', 200, 300, [{ id: 'x', start: 50, end: 250, kind: 1, members: [1] }], 1);
     const cols = new Map([['c1', first.columns], ['c2', next.columns]]);
@@ -383,6 +587,108 @@ describe('sumTimelineRange named cases (#4934)', () => {
     expect([...res.started]).toEqual([1, 0]);
     expect([...res.carriedIn]).toEqual([0, 0]);
     expect([...res.ms]).toEqual([0, 0]);
+  });
+
+  it('handles zero-length bars on from and on to at a chunk border after kept totals are built', () => {
+    const c0 = makeChunk('c0', 0, 200, [{ id: 'z-100', start: 100, end: 100, kind: 0, members: [0] }], 0);
+    const c1 = makeChunk('c1', 200, 400, [{ id: 'z-200', start: 200, end: 200, kind: 1, members: [1] }], 0);
+    const chunks = [c0.chunk, c1.chunk];
+    const cols = new Map([
+      ['c0', c0.columns],
+      ['c1', c1.columns],
+    ]);
+
+    for (const by of ['kind', 'member'] as const) {
+      const basis: TimelineRowBasis = { ...kindBasis, by };
+      // Warm kept totals for both chunks over the full span.
+      const warm = sumTimelineRange(chunks, cols, basis, [0, 400]);
+      expect([...warm.started]).toEqual([1, 1]);
+      expect([...warm.carriedIn]).toEqual([0, 0]);
+      expect([...warm.ms]).toEqual([0, 0]);
+
+      // z-100 sits exactly on `to = 100` while c0.to = 200 > 100 and c0.lastEnd = 100 <= 100.
+      const endsAt100 = sumTimelineRange(chunks, cols, basis, [0, 100]);
+      expect([...endsAt100.started]).toEqual([0, 0]);
+      expect([...endsAt100.carriedIn]).toEqual([0, 0]);
+      expect([...endsAt100.ms]).toEqual([0, 0]);
+
+      // z-100 sits exactly on `from = 100` while c0.to = 200 > 100 and c0.lastEnd = 100 <= 100.
+      const startsAt100 = sumTimelineRange(chunks, cols, basis, [100, 200]);
+      expect([...startsAt100.started]).toEqual([1, 0]);
+      expect([...startsAt100.carriedIn]).toEqual([0, 0]);
+      expect([...startsAt100.ms]).toEqual([0, 0]);
+
+      // Chunk border at 200: z-200 is excluded when to = 200 and included when from = 200.
+      const beforeBorder = sumTimelineRange(chunks, cols, basis, [0, 200]);
+      expect([...beforeBorder.started]).toEqual([1, 0]);
+      const afterBorder = sumTimelineRange(chunks, cols, basis, [200, 400]);
+      expect([...afterBorder.started]).toEqual([0, 1]);
+    }
+  });
+
+  it('sums again when only the columns are a new object', () => {
+    const { chunk, columns } = makeChunk('c0', 0, 100, [{ id: 'a', start: 10, end: 40, kind: 0, members: [0] }], 0);
+    const sum = (cols: TimelineColumns) => [...sumTimelineRange([chunk], new Map([['c0', cols]]), kindBasis, [0, 100]).ms];
+    expect(sum(columns)).toEqual([30, 0]);
+    expect(sum({ ...columns, kind: Uint16Array.from([1]) })).toEqual([0, 30]);
+  });
+
+  it('uses kept totals on a second call without reading start of a chunk wholly inside', () => {
+    const c0 = makeChunk(
+      'c0',
+      0,
+      100,
+      [
+        { id: 'a', start: 10, end: 40, kind: 0, members: [0] },
+        { id: 'b', start: 50, end: 90, kind: 1, members: [1] },
+      ],
+      0,
+    );
+    const c1 = makeChunk('c1', 100, 200, [{ id: 'c', start: 110, end: 150, kind: 0, members: [0] }], 0);
+    const rawStart0 = c0.chunk.start;
+    const rawStart1 = c1.chunk.start;
+    let reads0 = 0;
+    let reads1 = 0;
+    Object.defineProperty(c0.chunk, 'start', {
+      get() {
+        reads0++;
+        return rawStart0;
+      },
+    });
+    Object.defineProperty(c1.chunk, 'start', {
+      get() {
+        reads1++;
+        return rawStart1;
+      },
+    });
+    const cols = new Map([
+      ['c0', c0.columns],
+      ['c1', c1.columns],
+    ]);
+
+    // First call over [0, 100]: builds kept totals for c0, does not build totals for c1 (c1.from >= to).
+    const first = sumTimelineRange([c0.chunk, c1.chunk], cols, kindBasis, [0, 100]);
+    expect([...first.started]).toEqual([1, 1]);
+    expect([...first.ms]).toEqual([30, 40]);
+    expect(reads0).toBeGreaterThan(0);
+    expect(reads1).toBe(0);
+
+    // Second call over the whole period [0, 200]: c0 uses kept totals without reading start; c1 builds once.
+    reads0 = 0;
+    const second = sumTimelineRange([c0.chunk, c1.chunk], cols, kindBasis, [0, 200]);
+    expect([...second.started]).toEqual([2, 1]);
+    expect([...second.ms]).toEqual([70, 40]);
+    expect(reads0).toBe(0);
+    expect(reads1).toBeGreaterThan(0);
+
+    // Third call over [0, 200]: neither chunk reads start.
+    reads0 = 0;
+    reads1 = 0;
+    const third = sumTimelineRange([c0.chunk, c1.chunk], cols, kindBasis, [0, 200]);
+    expect([...third.started]).toEqual([2, 1]);
+    expect([...third.ms]).toEqual([70, 40]);
+    expect(reads0).toBe(0);
+    expect(reads1).toBe(0);
   });
 
   it('returns zeros for empty and reversed ranges', () => {

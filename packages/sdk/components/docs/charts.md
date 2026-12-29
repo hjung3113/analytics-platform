@@ -124,13 +124,15 @@ const overlays = useMemo((): TimelineOverlay[] => [{ kind: 'segments', id: 'same
 
 - `placeTimelineBars(columns, basis)`: `{ placement, unplaced }`를 돌려준다. `placement`는 `by: 'kind'`이면 짧은 꼴 `{ row }`, `by: 'member'`이면 막대 순서의 목록 꼴 `{ bar, row }`다. `unplaced`는 어느 행에도 없는 막대 수다. 한 막대의 구성원 둘이 같은 행을 가리키면 한 번만 넣는다. 표 밖 번호, 없는 `members`, `TIMELINE_NO_ROW`는 행 없음이다.
 - `paintTimelineBars(columns, colorOfKind)`: 막대 종류를 팔레트 색 번호(`Uint8Array`)로 바꾼다. 표 밖 종류는 `0`을 칠한다.
-- `sumTimelineRange(chunks, columnsByKey, basis, range)`: 행마다 `started`(`from <= start < to`), `carriedIn`(`start < from && end > from`), `ms`(구간에 잘라 겹친 시간 합)를, 그리고 물은 구간을 `range`로 돌려준다. `from >= to`이면 모두 0이다. 앞 조각에서 이어진 막대(`index < carried`)는 시작 조각이 있으면 건너뛰고(시작 조각의 열이 없어도 같다), 없으면 시간 순서상 첫 조각에서만 `barId`로 한 번만 센다. 누구의 막대인지는 번호 열과 구간의 시작을 보기 전에 정하므로, 첫 조각의 열이 아직 없어도 뒤 조각이 대신 세지 않는다. 같은 막대는 어느 조각에서나 id, 시작, 끝이 같아야 한다. 조각의 `[from, to)`는 비어 있지 않고 서로 겹치지 않아야 하며, 어기면 `RangeError`를 던진다. 빈 구간은 조각을 보기 전에 0으로 답한다. 이어지지 않은 막대에는 `barId`를 부르지 않는다. `Timeline`은 행 배치가 온 조각만으로 막대를 그리므로, 그림과 같은 막대를 세려면 `chunks`에 행 배치를 만든 조각만 넘긴다.
+- `sumTimelineRange(chunks, columnsByKey, basis, range)`: 행마다 `started`(`from <= start < to`), `carriedIn`(`start < from && end > from`), `ms`(구간에 잘라 겹친 시간 합)를, 그리고 물은 구간을 `range`로 돌려준다. `from >= to`이면 세 합계가 모두 0이다. 앞 조각에서 이어진 막대(`index < carried`)는 시작 조각이 있으면 건너뛰고(시작 조각의 열이 없어도 같다), 없으면 시간 순서상 첫 조각에서만 `barId`로 한 번만 센다. 누구의 막대인지는 번호 열과 구간의 시작을 보기 전에 정하므로, 첫 조각의 열이 아직 없어도 뒤 조각이 대신 세지 않는다. 같은 막대는 어느 조각에서나 id, 시작, 끝이 같아야 한다. 조각의 `[from, to)`는 비어 있지 않고 서로 겹치지 않아야 하며, 어기면 `RangeError`를 던진다. 빈 구간은 조각을 보기 전에 0으로 답한다. 이어지지 않은 막대에는 `barId`를 부르지 않는다. 막대의 시각은 정수 ms다. `Timeline`에서 끌어 고른 구간의 끝은 소수일 수 있고, 그때 `ms`의 끝자리는 반올림 때문에 조금 다를 수 있으므로 합끼리는 오차를 두고 비교한다. 조각, 열, 기준은 객체도 배열도 넘긴 뒤 바꾸지 말고, 호출 사이에 같은 객체를 유지한다(새 객체를 넘기면 다시 계산한다). `Timeline`은 행 배치가 온 조각만으로 막대를 그리므로, 그림에 맞춰 세려면 `Timeline`에 넘긴 바로 그 `data`와 `rows`로 센다. `data.chunks` 가운데 `rows.placements`에 있는 조각과 그 조각의 열, 그 행 배치를 만든 `basis`를 넘기고, `basis`의 행 번호는 `rows`의 행 목록과 수와 순서가 같아야 한다. 열이 없는 조각의 막대는 세지 않는다. 조각에 담을 막대의 규칙은 [시간선 계산 조각](../../../../docs/contract/chart/16-08-timeline-calculations.md)에 있다.
 
 ```ts
 const basis: TimelineRowBasis = { by: 'kind', rowOf: Uint32Array.from([0, 1, TIMELINE_NO_ROW]), rowCount: 2 };
 const { placement } = placeTimelineBars(columns, basis);
 const colors = paintTimelineBars(columns, Uint8Array.from([1, 2, 0]));
-const sums = sumTimelineRange(chunks, columnsByKey, basis, [from, to]);
+// data, rows: Timeline에 넘긴 값. 행 목록은 basis의 행 번호 순서이고, placements는 이 basis로 만들었다.
+const drawn = data.chunks.filter(chunk => rows.placements.has(chunk.key));
+const sums = sumTimelineRange(drawn, columnsByKey, basis, [from, to]);
 ```
 
 ## 플랫폼 밖의 Chart Frame (`AnalysisChartFrame`, #1953 C)

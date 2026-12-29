@@ -27,6 +27,12 @@ The floating window's menu offers «왼쪽 위 / 가운데» and «작게 / 크�
 
 Collapse unmounts like hide. Queries and zoom/legend state that must survive collapse belong above the workspace (ADR-0067 decision 19); re-expanding panels whose query owner stays mounted causes no adapter request. This does not change Kernel query freshness: a `useMenuQuery` owned inside an unmounted panel can refetch on remount with the current stale-time policy.
 
+With `moveBefore`, mounted dock panels stay connected during layout moves. A body that stays visible also keeps focus, caret, iframe documents and animation or playback state. Browsers without `moveBefore` keep input text and scroll offsets. An iframe reloads, animation or playback can restart, and the dock recovers lost focus when focus has not moved elsewhere.
+
+그룹 요소가 교체되거나 이동할 때만 그 그룹의 본문을 옮긴다. 탭을 전환하거나 최대화·복원할 때는 그룹 요소가 그대로 남는다. 피크를 띄우면서 그룹 순서가 바뀌면 이동하는 그룹의 본문만 옮긴다. 도크는 본문을 옮기거나 최대화로 그룹을 가리기 전에 배치 공간이 있는 스크롤 상자의 위치를 읽는다. 비활성 탭과 중첩 도크의 상자도 포함한다.
+도크는 상자가 임시 대기 위치에 있거나 도크가 가린 그룹에 있는 동안만 스크롤 위치를 보관한다. 상자가 그곳을 벗어나면 보관한 값을 지운다. 배치 공간이 있는 상자는 본문의 레이아웃 효과 전에 보관한 위치로 돌아간다. 배치 중 오류가 나거나 도크가 제거될 때도 보관한 값을 지운다.
+본문이나 바깥 요소가 상자를 가린 채 도크가 배치하거나 그룹을 드러내고, 그 뒤에 상자가 다시 보이면 맨 위에서 열릴 수 있다.
+
 The workspace writes its `version: 2` local preference to the v2 key ([ADR-0067 decision 20](../../adr/0067-dockview-layout-engine-board-v2.md)). It reads only the v2 key and opens the declared default layout if the v2 preference is missing or unreadable. Per-panel `panels` entries carry placement and edge memory, including float boxes and remembered edges for panels in the free area. The reader repairs primary placement and clamps float boxes to the container on load.
 Menus use `awayPanels` to preserve placement and intent for temporarily absent panels under the [step switch rules](../layout/12-08-toolbar-and-panel-removal.md#도구줄-또는-호스트-명령).
 Peek and narrow projection are not stored; no field enters URL/share state. Panels displayed on an enabled edge or in a floating group are excluded from «숨긴 패널 n». The panel menu's «숨기기» chooses the hidden list and clears that panel's edge destination; it creates no strip and adds no height to a stacked workspace. An edge that `edges` disables is never a destination, whatever was saved: a panel remembering it is offered in the hidden list while it is disabled and returns to its chip when the edge is enabled again, with the saved placement intact. Disabling the edge of an open peek dismisses that peek for good, also when the edge is enabled again.

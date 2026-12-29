@@ -1189,8 +1189,8 @@ it('anchors each bar that wins a visible pixel at a point barAt gives to the sam
     for (let trial = 0; trial < 4; trial++) {
       const rowHeight = trial === 0 ? 4 : 4 + random() * 20;
       const bars = Array.from({ length: 18 }, () => {
-        const start = (random() * 34 - 6) * S;
-        return { start, end: start + random() * (random() < 0.5 ? 800 : 18 * S), color: Math.floor(random() * 3) };
+        const start = Math.round((random() * 34 - 6) * S);
+        return { start, end: start + Math.round(random() * (random() < 0.5 ? 800 : 18 * S)), color: Math.floor(random() * 3) };
       });
       bars.push({ start: 423.9 * S, end: 430 * S, color: 0 }, { start: 424 * S, end: 430 * S, color: 2 });
       // Keep a trimmed column lit beyond a covered bar's box, away from the random cluster.
@@ -1260,14 +1260,15 @@ it.each([
 
 it.each(['reveal', 'first key', 'later key'])('leaves both ends of the view exactly as they are for a point on its right edge: %s', move => {
   // The middle of these ends, less half their distance, is not the same number again.
-  const from = 1798502400000, to = 1798502450000.0002, later = move === 'later key';
+  const base = 1798502400000, from = 1798502400000.0002, to = 1798502450000, later = move === 'later key', only = move === 'first key';
   const points: TimelineChunk = {
-    key: 'k', from: from - S, to: to + S, carried: 0, start: Float64Array.of(from + 10 * S, to), end: Float64Array.of(from + 20 * S, to), barId: bar => bar === 0 ? 'inside' : 'point',
+    key: 'k', from: base - S, to: to + S, carried: 0,
+    start: only ? Float64Array.of(to) : Float64Array.of(base + 10 * S, to), end: only ? Float64Array.of(to) : Float64Array.of(base + 20 * S, to),
+    barId: bar => !only && bar === 0 ? 'inside' : 'point',
   };
-  const rows: TimelineRows = { rows: [{ id: 'r0', label: 'Row 0' }, { id: 'r1', label: 'Row 1' }], placements: new Map([['k', { row: Uint32Array.of(later ? 0 : 1, later ? 0 : 1) }]]) };
-  if (move === 'first key') { points.start = Float64Array.of(to); points.end = Float64Array.of(to); points.barId = () => 'point'; rows.placements = new Map([['k', { row: Uint32Array.of(0) }]]); }
+  const rows: TimelineRows = { rows: [{ id: 'r0', label: 'Row 0' }, { id: 'r1', label: 'Row 1' }], placements: new Map([['k', { row: only ? Uint32Array.of(0) : Uint32Array.of(later ? 0 : 1, later ? 0 : 1) }]]) };
   const view = new TimelineViewStore({ time: [from, to] }), onBarMenu = vi.fn();
-  shown({ data: { ...data, domain: [from - S, to + S], chunks: [points] }, rows, view, onBarMenu, selectedBarId: move === 'reveal' ? 'point' : null, paint: { ...paint, colorOf: new Map() } });
+  shown({ data: { ...data, domain: [base - S, to + S], chunks: [points] }, rows, view, onBarMenu, selectedBarId: move === 'reveal' ? 'point' : null, paint: { ...paint, colorOf: new Map() } });
   if (move === 'reveal') act(() => { expect(view.revealBar('point')).toBe(true); });
   else fireEvent.keyDown(region(), { key: 'ArrowRight' });
   if (later) fireEvent.keyDown(region(), { key: 'ArrowRight' });
