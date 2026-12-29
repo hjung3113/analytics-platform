@@ -198,12 +198,7 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
 
   return <div ref={root} data-pane-dock hidden={hidden} inert={hidden}
     style={drawing.layout.scrolls ? { '--pane-dock-width': `${drawing.layout.width}px` } as CSSProperties : undefined}
-    onFocus={event => {
-      if (!drawing.layout.scrolls) return;
-      const area = event.currentTarget.parentElement;
-      const group = event.target.closest<HTMLElement>('[data-dock-group]');
-      if (area && group && event.currentTarget.contains(group)) revealPane(area, group);
-    }} className={cn('absolute inset-2', hidden && 'hidden', drawing.layout.scrolls && 'w-(--pane-dock-width)',
+    className={cn('absolute inset-2', hidden && 'hidden', drawing.layout.scrolls && 'w-(--pane-dock-width)',
     // The floor shows between the groups, whose frames look like the cards.
     '[&_.ap-dock]:bg-transparent! [&_.dv-groupview]:rounded-lg! [&_.dv-groupview]:border-border-pane! [&_.dv-groupview]:shadow-none!',
     '[&_.dv-groupview:has([data-pane-working])]:border-accent-primary! [&_.dv-groupview:has([data-pane-working])]:ring-1 [&_.dv-groupview:has([data-pane-working])]:ring-accent-primary',

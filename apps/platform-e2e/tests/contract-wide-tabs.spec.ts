@@ -3,6 +3,10 @@ import { PRODUCTIVITY } from './contract-helpers';
 import { expect, test } from './origin-guard';
 import { evidence, mainHeading } from './support';
 
+const classicScrollbars = test.extend({
+  launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-features=OverlayScrollbar'] },
+});
+
 // A tab of three screens and more (#4523, 07 «옆 화면이 있을 때»): the browser owns what jsdom cannot see here — real places, scroll, the Tab key and dragging.
 type Node = { type: 'group'; panes: string[]; active: string } | { type: 'branch'; dir: 'row' | 'column'; sizes: number[]; children: Node[] };
 const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
@@ -20,10 +24,10 @@ const box = async (area: Locator) => (await area.boundingBox())!;
 const heading = (page: Page, id: string) => card(page, id).getByRole('heading', { level: 2 }).first();
 
 /** Stores a layout of `count` screens and opens it from «탭 배치», as a second tab. */
-async function open(page: Page, count: number, tree: Node, menus = MENUS) {
+async function open(page: Page, count: number, tree: Node, menus = MENUS, queries: Record<number, string> = {}) {
   const panes = Array.from({ length: count }, (_, i) => ({
     id: `p${i}`, previous: null,
-    screen: { menuId: menus[i % menus.length], params: {}, query: `?v=1&scopeId=MEM&roomNames=${i % 4 < 2 ? 'PHOTO' : 'ETCH'}&${PERIOD}` },
+    screen: { menuId: menus[i % menus.length], params: {}, query: queries[i] ?? `?v=1&scopeId=MEM&roomNames=${i % 4 < 2 ? 'PHOTO' : 'ETCH'}&${PERIOD}` },
   }));
   await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
     JSON.stringify({ v: count > 4 ? 3 : 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '점검 배치', panes, selectedPaneId: 'p0', tree }] }));
@@ -272,7 +276,134 @@ test('가로로 스크롤한 줄에서 Tab과 Shift+Tab이 이동한 화면 전�
   await expect.poll(scroll).toBeGreaterThan(0);
   await card(page, '').evaluate(pane => pane.focus({ preventScroll: true }));
   await expect(card(page, '')).toBeFocused();
-  await expect.poll(() => fullCard('p0')).toBe(true);
+  await expect.poll(() => fullCard('')).toBe(true);
+});
+
+classicScrollbars('막대 위에 화면을 놓고 최대화와 사이드바 접기에서 스크롤을 없앤다 (#5067)', async ({ page }, testInfo) => {
+  await openNarrowRow(page, testInfo);
+  const area = paneArea(page);
+  const last = card(page, 'p3');
+  const scroll = () => area.evaluate(el => ({
+    at: el.scrollLeft, room: el.scrollWidth - el.clientWidth, bar: Math.round(el.getBoundingClientRect().height) - el.clientHeight,
+  }));
+  // A classic bar consumes height. Across frames the card and dock must stay above it at the same height.
+  const stableFloor = async () => {
+    await expect.poll(async () => (await scroll()).bar).toBeGreaterThan(0);
+    const [first, ...later] = await area.evaluate(async el => {
+      const last = el.querySelector('#platform-side-p3')!;
+      const dock = el.querySelector('[data-pane-dock]')!;
+      const samples = [];
+      for (let frame = 0; frame < 8; frame += 1) {
+        await new Promise(requestAnimationFrame);
+        const frameBox = el.getBoundingClientRect();
+        const bottom = frameBox.top + el.clientHeight;
+        samples.push({
+          bar: Math.round(frameBox.height) - el.clientHeight,
+          room: el.scrollWidth - el.clientWidth,
+          floor: [bottom - last.getBoundingClientRect().bottom, bottom - dock.getBoundingClientRect().bottom],
+        });
+      }
+      return samples;
+    });
+    expect(first.bar).toBeGreaterThan(0);
+    expect(first.room).toBeGreaterThan(0);
+    expect(first.floor).toEqual([8, 8]);
+    expect(later).toEqual(Array.from({ length: 7 }, () => first));
+  };
+  await stableFloor();
+  expect(await area.evaluate(el => {
+    const style = getComputedStyle(el);
+    return style.scrollbarColor.startsWith(style.backgroundColor);
+  })).toBe(false);
+  await evidence(page, testInfo, '5067-after-sidebar-open-left');
+
+  await area.hover({ position: { x: 4, y: 80 } });
+  await page.mouse.wheel(1000, 0);
+  await expect.poll(async () => {
+    const { at, room } = await scroll();
+    return at > 0 && at === room;
+  }).toBe(true);
+  await evidence(page, testInfo, '5067-after-sidebar-open-right');
+
+  const size = last.locator('[data-pane-maximize]');
+  await size.click();
+  await expect(card(page, '')).toBeHidden();
+  await expect.poll(scroll).toEqual({ at: 0, room: 0, bar: 0 });
+  await size.click();
+  await expect(card(page, '')).toBeVisible();
+  await stableFloor();
+  await expect(size).toBeInViewport({ ratio: 1 });
+
+  await page.keyboard.press('[');
+  await expect.poll(scroll).toEqual({ at: 0, room: 0, bar: 0 });
+  await evidence(page, testInfo, '5067-after-sidebar-closed');
+});
+
+test('가로 스크롤 끝에서 경계를 움직이고 두 화면을 한 칸에 놓을 수 있다 (#5067)', async ({ page }) => {
+  const tree = split('row', group('p0'), group('p1'), split('column', group('p2'), group('p3')));
+  await open(page, 4, tree);
+  await page.setViewportSize({ width: 1170, height: 900 });
+  await page.keyboard.press('[');
+  const area = paneArea(page);
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+  await loaded(card(page, 'p2'));
+  await loaded(card(page, 'p3'));
+  await area.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  const separator = dock(page).getByRole('separator').and(page.locator('[aria-orientation="horizontal"]'));
+  const sash = await box(separator);
+  const height = (await box(card(page, 'p2'))).height;
+  await page.mouse.move(sash.x + sash.width / 2, sash.y + sash.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sash.x + sash.width / 2, sash.y + sash.height / 2 + 64, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await box(card(page, 'p2'))).height).toBeGreaterThan(height + 32);
+
+  const [grip, to] = await Promise.all([box(paneTab(page, 'p3').locator('[data-dock-grip-icon]')), box(card(page, 'p2'))]);
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 40, grip.y + 30, { steps: 5 });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(card(page, 'p2')).toBeHidden();
+  await expect(card(page, 'p3')).toBeInViewport({ ratio: 1 });
+});
+
+test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이 보인다 (#5067)', async ({ page }) => {
+  await page.goto(`/mars/cycle-time?v=1&scopeId=MEM&roomNames=ETCH&${PERIOD}`);
+  await expect(mainHeading(page)).toHaveText('사이클타임 상세', { timeout: 15_000 });
+  const recent = page.getByRole('link', { name: '최근 방문: 사이클타임 상세', exact: true });
+  await expect(recent).toBeAttached({ timeout: 15_000 });
+  const savedQuery = new URL((await recent.getAttribute('href'))!, page.url()).search;
+  const selectedRange = '?v=1&scopeId=MEM&roomNames=ETCH&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00'
+    + '&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-22/09-23';
+  await open(page, 4, FOUR_ACROSS, ['hw-time', 'productivity-overview', 'equipment-master', 'cycle-time'], { 0: selectedRange, 3: savedQuery });
+  await page.keyboard.press('[');
+  const area = paneArea(page);
+  const right = card(page, 'p3');
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+
+  await recent.click();
+  await expect(right).toBeFocused();
+  await expect(right).toBeInViewport({ ratio: 1 });
+
+  await area.evaluate(el => { el.scrollLeft = 0; });
+  const beside = card(page, '').getByRole('button', { name: '옆에 열기', exact: true }).first();
+  await expect(beside).toBeVisible({ timeout: 15_000 });
+  const entries = await page.evaluate(() => history.length);
+  await beside.click();
+  await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
+  await expect.poll(() => page.evaluate(() => history.length), { timeout: 15_000 }).toBe(entries + 1);
+  await expect(right).toBeFocused();
+  await expect(right).toBeInViewport({ ratio: 1 });
+
+  // Back can also restore the wide row while the right card keeps the same focus.
+  await closeOf(page, 'p2').click();
+  await expect(card(page, 'p2')).toHaveCount(0);
+  await right.focus();
+  await page.goBack();
+  await expect(card(page, 'p2')).toBeVisible();
+  await expect(right).toBeFocused();
+  await expect(right).toBeInViewport({ ratio: 1 });
 });
 
 test('너비를 바꾼 두 화면이 셋이 되는 동안 첫 화면은 가려지지 않고 스크롤과 두 화면의 너비가 그대로다 (#4978)', async ({ page }) => {

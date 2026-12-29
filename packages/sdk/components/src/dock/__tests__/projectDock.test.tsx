@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { panelOrder, projectDock } from '..';
 import type { DockPlace } from '../dockTypes';
+import { DOCK_GAP } from '../layoutGeometry';
 import { drawnBounds } from './drawnBounds';
 import { column, group, installResizeObserver, mountDock, row } from './harness';
 import { waitFor } from '@testing-library/react';
@@ -34,6 +35,16 @@ it('keeps the boxes of a row that already fits', () => {
     { left: 364, top: 0, width: 536, height: 600 },
   ]);
   expect(projection.width).toBe(box.width);
+});
+
+it('keeps the outer row’s nested row within the floor gap at minimum width', () => {
+  const d = group(['d']);
+  const tree = row([50, 50], a, column([50, 50], row([50, 50], b, c), d));
+  const projection = projectDock(tree, { box: { ...box, width: 180 }, minPanelSize, fitWidth: true });
+  const right = Math.max(...projection.places.flatMap(({ box }) => box ? [box.left + box.width] : []));
+  expect(projection.width).toBe(360);
+  expect(right - projection.width).toBeGreaterThan(0);
+  expect(right - projection.width).toBeLessThanOrEqual(DOCK_GAP);
 });
 
 it.each([

@@ -1,4 +1,4 @@
-import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
@@ -40,12 +40,15 @@ function hiddenWithFocus(settled: PanePlaces): string | undefined {
 }
 type Request = NonNullable<NonNullable<ReturnType<typeof useMainTabOptional>>['focusRequest']>;
 /** Does what `request` asks for. Whether it is done. */
-function answer(settled: PanePlaces, request: Request): boolean {
+function answer(settled: PanePlaces, request: Request, reveal: (card: HTMLElement) => void): boolean {
   if (!settled[request.pane]?.visible) return false;
   const card = document.getElementById(paneElementId(request.pane));
   if (!card || card.hidden) return false;
-  if (request.focus === 'keep') return true;
-  if (!card.contains(document.activeElement)) card.focus({ preventScroll: true });
+  if (request.focus === 'keep' || card.contains(document.activeElement)) {
+    reveal(card);
+    return true;
+  }
+  card.focus({ preventScroll: true });
   return card.contains(document.activeElement);
 }
 
@@ -74,21 +77,6 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const key = ids.length === 0 || covered ? null : JSON.stringify([owner, tab, set]);
   const [box, setBox] = useState<Box | null>(null);
   if (key === null && box !== null) setBox(null);
-  useLayoutEffect(() => {
-    const element = area.current;
-    if (key === null || !element) return;
-    return observeBox(element, entry => {
-      const border = entry?.borderBoxSize?.[0];
-      const rect = border ? null : element.getBoundingClientRect();
-      const width = border?.inlineSize ?? (rect?.width || entry?.contentRect.width || 0);
-      const height = border?.blockSize ?? (rect?.height || entry?.contentRect.height || 0);
-      setBox(previous => {
-        if (previous?.key === key && (width === 0 || (previous.width === width && previous.height === height))) return previous;
-        return { key, width, height };
-      });
-    }, 'border-box');
-  }, [area, key]);
-
   const matching = arranged.tab === tab && arranged.sides === set;
   const listed = matching ? arranged.dock : null;
   const kind = ids.length === 0 ? 'one' : listed ? 'dock'
@@ -138,6 +126,24 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const picture = failure?.rollback ?? view;
   const dock = picture?.kind === 'dock' ? picture : null;
   const exposed = !covered && picture && (picture.kind === 'one' || box !== null) ? picture : null;
+  const scrolls = exposed?.kind === 'dock' && exposed.layout.scrolls;
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (key === null || !element) return;
+    return observeBox(element, entry => {
+      const border = entry?.borderBoxSize?.[0];
+      const rect = border ? null : element.getBoundingClientRect();
+      // The border width alone decides whether we scroll. A classic scrollbar only changes the drawing height.
+      const width = border?.inlineSize ?? (rect?.width || entry?.contentRect.width || 0);
+      const borderHeight = border?.blockSize ?? (rect?.height || entry?.contentRect.height || 0);
+      const clientHeight = scrolls ? element.clientHeight : 0;
+      const height = scrolls && element.offsetHeight > clientHeight ? clientHeight : borderHeight;
+      setBox(previous => {
+        if (previous?.key === key && (width === 0 || (previous.width === width && previous.height === height))) return previous;
+        return { key, width, height };
+      });
+    }, scrolls ? 'content-box' : 'border-box');
+  }, [area, key, scrolls]);
   const canWrite = exposed && current && !failure;
   const downloadReportedFor = useRef<string | null>(null);
   const source = JSON.stringify([owner, revision]);
@@ -180,7 +186,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     kind: exposed.kind, places: pairPlaces(exposed.side), share: exposed.share,
     ...sideSplit(exposed.box.width, exposed.tab === null ? null : { tab: exposed.tab, side: exposed.side }, exposed.share, resize ? (canWrite ? resize : ignoreLayoutWrite) : null),
   } : exposed.kind === 'dock' ? {
-    kind: exposed.kind, places: exposed.layout.places,
+    kind: exposed.kind, places: exposed.layout.places, width: exposed.layout.width, scrolls,
     cardBox: exposed.layout.cardBoxes, cardOf: (pane: string) => part?.placedCard(exposed.layout.places[pane]?.lone),
     corner: (!failure && part?.sizeButton(exposed, onMaximized)) || null, writeDock, onMaximized, closePane: canWrite ? closePane : undefined,
   } : { kind: exposed.kind, places: ALONE };
@@ -190,6 +196,9 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
 
   // The boundary can reject the dock in the same commit that presents the cards.
   const dockCommitted = () => !dock || failure !== null || committed.current === dock;
+  const reveal = (pane: HTMLElement) => {
+    if (scrolls && area.current) part?.revealPane(area.current, pane);
+  };
 
   /** The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. */
   const lost = useRef<readonly string[] | null>(null);
@@ -218,7 +227,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
 
   // A closing menu returns focus in its cleanup. Answer after that and retry on each render.
   useEffect(() => {
-    if (dockCommitted() && request && sideFocus?.get() === request && settled && answer(settled, request) && (!differs || failure)) {
+    if (dockCommitted() && request && sideFocus?.get() === request && settled && answer(settled, request, reveal) && (!differs || failure)) {
       onWork?.(request.pane);
       sideFocus.end(request);
     }
@@ -232,6 +241,12 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
     shown, loseFocus, onPersonActs,
+    onFocusCapture: scrolls ? ({ currentTarget, target }: FocusEvent<HTMLElement>) => {
+      const card = target.closest<HTMLElement>('#platform-main, [data-side-screen]');
+      const group = target.closest<HTMLElement>('[data-dock-group]');
+      if (card?.parentElement === currentTarget) reveal(card);
+      else if (group?.closest('[data-pane-dock]')?.parentElement === currentTarget) reveal(group);
+    } : undefined,
     loading,
     skipToContent: (cover: HTMLElement | null) => {
       if (cover) {

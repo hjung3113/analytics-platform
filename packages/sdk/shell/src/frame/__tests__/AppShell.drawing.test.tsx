@@ -742,6 +742,37 @@ it('restores the previous drawing when only the incoming dock throws', async () 
   await waitFor(() => { expect(side('new')).toBeVisible(); });
 });
 
+it('draws a scrolling dock at client height and keeps its width and breakpoint', async () => {
+  // jsdom cannot place the groups. Leave the first projected card boxes in place.
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return this.hasAttribute('data-dock-group') ? new DOMRect() : new DOMRect(0, 0, geometry.width, 700);
+  });
+  const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!.get!;
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute('data-board-window-area')) return this.classList.contains('overflow-x-auto') ? 688 : 700;
+    return clientHeight.call(this);
+  });
+  const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!.get!;
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-board-window-area') ? 700 : offsetHeight.call(this);
+  });
+  geometry.width = 1400;
+  seed(split(group(['p0']), group(['s1']), group(['s2']), group(['s3'])), ['s1', 's2', 's3']);
+  const sizes = (edge: 'width' | 'height') => [first(), side('s3')].map(card => card.style.getPropertyValue(`--pane-${edge}`));
+  await waitFor(() => { expect(sizes('height')).toEqual(['684px', '684px']); });
+
+  resize(1148);
+  await waitFor(() => { expect(sizes('height')).toEqual(['672px', '672px']); });
+  const widths = sizes('width');
+  expect(dock()?.querySelectorAll('[data-dock-group]')).toHaveLength(4);
+  resize(1148);
+  expect(sizes('height')).toEqual(['672px', '672px']);
+  expect(sizes('width')).toEqual(widths);
+
+  resize(1400);
+  await waitFor(() => { expect(sizes('height')).toEqual(['684px', '684px']); });
+});
+
 it.each([[1208, 1208], [1208, 500], [500, 1208]])(
   'keeps pair chrome with its cards through review from %i to %i', async (before, after) => {
     drawingLog.commits = [];
