@@ -519,7 +519,8 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     async function lockForSave(tx: Tx) {
       const survey = await lockSurvey(tx, workspaceId, a.surveyId);
       if (!survey) throw new HttpError('not_found.record', 'survey not found');
-      const system = await lockManagedSystem(tx, workspaceId, survey.primary_managed_system_id);
+      // A sign-in holding the Actor must be able to insert a grant referencing this System.
+      const system = await lockManagedSystem(tx, workspaceId, survey.primary_managed_system_id, 'no key update');
       if (!system) throw new HttpError('not_found.record', 'managed system not found');
       // Wait for the operator's Actor update while allowing grant commands' NO KEY UPDATE lock.
       const current = await lockWorkspaceActor(tx, actorIdentity, 'key share');

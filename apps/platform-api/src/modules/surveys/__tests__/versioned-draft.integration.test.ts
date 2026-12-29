@@ -4,6 +4,7 @@ import {
   type SurveyDetailDto,
   surveyDetailDtoSchema,
 } from '@ap/feature-shared';
+import { sql } from 'drizzle-orm';
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setActorRole } from '../../../cli/set-actor-role.js';
@@ -11,7 +12,7 @@ import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb, dbOnClient } from '../../../db/client.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
-import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
+import { SESSION_COOKIE_NAME, extractSessionCookie, loginAs, testClientAddress } from '../../../test-support/auth.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { defined } from '../../../test-support/defined.js';
 import { uid } from '../../../test-support/ids.js';
@@ -22,6 +23,8 @@ import {
   deleteRecoveryFixtureParents,
 } from '../../../test-support/recovery-fixtures.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
+import { FakeOidcIdp } from '../../auth/__tests__/fake-oidc-idp.js';
+import * as departmentRuleModule from '../../permissions/department-rule-service.js';
 
 const appUrl = process.env.DATABASE_URL ?? '';
 const migrateUrl = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -41,6 +44,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
   let systemId: string;
   let slug: string;
   const actorIds: string[] = [];
+  const ruleGroupIds: string[] = [];
 
   beforeAll(async () => {
     appDb = createDb(appUrl);
@@ -81,6 +85,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
       await migrate.pool.query('delete from task.tasks where workspace_id=$1 and primary_managed_system_id=$2', [workspaceId, systemId]);
       await migrate.pool.query('delete from core.idempotency_keys where actor_id=any($1::uuid[])', [actorIds]);
       await migrate.pool.query('delete from permission.permission_grants where workspace_id=$1 and managed_system_id=$2', [workspaceId, systemId]);
+      await migrate.pool.query('delete from permission.department_rules where group_id=any($1::uuid[])', [ruleGroupIds]);
+      await migrate.pool.query('delete from permission.permission_groups where id=any($1::uuid[])', [ruleGroupIds]);
       await migrate.pool.query('delete from core.sessions where actor_id=any($1::uuid[])', [actorIds]);
       await migrate.pool.query('delete from core.rate_limits where key=any($1::text[])', [actorIds.map((id) => `${workspaceId}:${id}`)]);
       await migrate.pool.query('delete from core.actors where id=any($1::uuid[])', [actorIds]);
@@ -194,6 +200,188 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
   function demoteAdmin() {
     return setActorRole(migrate, { workspaceId, externalId: adminExternalId, role: 'user' });
   }
+
+  it.each(['unkeyed save', 'keyed first save', 'matched replay'] as const)(
+    'completes a %s alongside an email-changing sign-in with a System grant',
+    { timeout: 20_000 },
+    async (mode) => {
+      const draft = await createDraft();
+      // Keep the version ahead of the clock so a single update advances it by exactly one millisecond.
+      await migrate.pool.query("update survey.surveys set updated_at=now() + interval '1 hour' where id=$1", [draft.id]);
+      const survey = await get(draft.id);
+      const added = question();
+      const body = { ...draftBody, title: 'Saved alongside sign-in', questions: [added] };
+      const key = mode === 'unkeyed save' ? false : randomUUID();
+      const saveDraft = () => request('PUT', `/surveys/${survey.id}/draft`, { body, version: survey.updated_at, key });
+      const first = mode === 'matched replay' ? await saveDraft() : undefined;
+      if (first) expect(first.statusCode, first.body).toBe(200);
+
+      const authorExternalId = uid('mock-rule-author');
+      const author = await insertActorRow(migrate, { workspaceId, externalId: authorExternalId, roleLevel: 'admin' });
+      actorIds.push(author.id);
+      const authorCookie = await loginAs(app, authorExternalId);
+      const department = uid('draft-sign-in');
+      const group = await request('POST', '/permission-groups', {
+        cookie: authorCookie, body: { name: department, kind: 'operator', capabilities: ['finding.read'] },
+      });
+      expect(group.statusCode, group.body).toBe(201);
+      const groupId = group.json<{ id: string }>().id;
+      ruleGroupIds.push(groupId);
+      const rule = await request('POST', '/permissions/department-rules', {
+        cookie: authorCookie, body: { department, permission_group_id: groupId, managed_system_id: systemId },
+      });
+      expect(rule.statusCode, rule.body).toBe(201);
+      const ruleId = rule.json<{ id: string }>().id;
+
+      const draftAudits = async () => (await migrate.pool.query(
+        `select id, event_type, subject_id from core.audit_log
+         where workspace_id=$1 and (subject_id=$2 and event_type='survey_updated' or subject_id=$3)
+         order by event_type, id`,
+        [workspaceId, survey.id, added.id],
+      )).rows;
+      const beforeAudits = await draftAudits();
+      const clientId = 'draft-sign-in-test';
+      const clientSecret = 'draft-sign-in-test-secret';
+      const redirectUri = 'http://127.0.0.1:3011/auth/callback';
+      const idp = await FakeOidcIdp.start({ clientId, clientSecret, redirectUri });
+      let oidc: FastifyInstance | undefined;
+      let pending: ReturnType<typeof saveDraft> | undefined;
+      let attempts = 0;
+      let observedActorWait = false;
+      try {
+        const createRules = departmentRuleModule.createDepartmentRuleService;
+        const factory = vi.spyOn(departmentRuleModule, 'createDepartmentRuleService').mockImplementationOnce((deps) => {
+          const service = createRules(deps);
+          const applyAtLogin: typeof service.applyAtLogin = async (tx, login) => {
+            attempts += 1;
+            if (attempts === 1) {
+              const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+              const pid = defined(rows[0]).pid;
+              pending = saveDraft();
+              pending.catch(() => undefined);
+              await vi.waitFor(async () => {
+                const blocked = await migrate.pool.query(
+                  'select pid from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))', [pid],
+                );
+                expect(blocked.rowCount, 'draft save blocked by sign-in').toBe(1);
+              }, { timeout: LOCK_OBSERVATION_MS, interval: 20 });
+              observedActorWait = true;
+            }
+            await service.applyAtLogin(tx, login);
+          };
+          return { ...service, applyAtLogin };
+        });
+        try {
+          oidc = await buildServer({
+            config: {
+              ...loadConfig(), AUTH_PROVIDER: 'oidc', OIDC_ISSUER_URL: idp.issuer,
+              OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret,
+              OIDC_REDIRECT_URI: redirectUri, OIDC_DEPARTMENT_CLAIM: 'team_name',
+            },
+            dbHandle: appDb,
+          });
+        } finally {
+          factory.mockRestore();
+        }
+        const email = `${adminExternalId}@example.test`;
+        idp.setProfile({ sub: adminExternalId, email, name: adminExternalId });
+        idp.nextIdToken({ departmentClaims: { team_name: department } });
+        const remoteAddress = testClientAddress(adminExternalId);
+        const start = await oidc.inject({ url: '/auth/login', remoteAddress });
+        const callback = new URL(idp.authorize(defined(start.headers.location)));
+        const signedIn = await oidc.inject({
+          url: `/auth/callback${callback.search}`, remoteAddress,
+          cookies: Object.fromEntries(start.cookies.map(({ name, value }) => [name, value])),
+        });
+        const saved = await defined(pending, 'draft save started by the rule step');
+
+        expect(observedActorWait, 'PostgreSQL observed the save waiting for sign-in').toBe(true);
+        expect(attempts, 'department rule attempts').toBe(1);
+        expect(signedIn.statusCode, signedIn.body).toBe(302);
+        const newSession = defined(extractSessionCookie(signedIn.headers['set-cookie']), 'sign-in session cookie');
+        const me = await oidc.inject({ url: '/me', cookies: { [SESSION_COOKIE_NAME]: newSession }, remoteAddress });
+        expect(me.statusCode, me.body).toBe(200);
+        expect(me.json()).toMatchObject({ actor: { id: adminId, email } });
+        const grants = await migrate.pool.query(
+          `select department_rule_id from permission.permission_grants
+           where workspace_id=$1 and actor_id=$2 and managed_system_id=$3 and capability='finding.read'
+             and revoked_at is null and superseded_at is null and (expires_at is null or expires_at > now())`,
+          [workspaceId, adminId, systemId],
+        );
+        expect(grants.rows).toEqual([{ department_rule_id: ruleId }]);
+
+        expect(saved.statusCode, saved.body).toBe(200);
+        const committed = saved.json<DraftDetail>();
+        expect(committed).toMatchObject({ title: body.title, questions: [added] });
+        expect(Date.parse(committed.updated_at) - Date.parse(survey.updated_at)).toBe(1);
+        expect(await get(survey.id)).toEqual(committed);
+        const audits = await draftAudits();
+        expect(audits).toMatchObject([
+          { event_type: 'survey_question_created', subject_id: added.id },
+          { event_type: 'survey_updated', subject_id: survey.id },
+        ]);
+        if (first) {
+          expect(committed).toEqual(first.json());
+          expect(audits).toEqual(beforeAudits);
+        }
+      } finally {
+        await pending?.catch(() => undefined);
+        try {
+          await oidc?.close();
+        } finally {
+          await idp.close();
+        }
+      }
+    },
+  );
+
+  it('refuses a draft save after an in-flight Managed System archive commits', async () => {
+    const archivedSystem = await insertMsDirectly(migrate, workspaceId, uid(slug), 'System to archive');
+    try {
+      const created = await request('POST', '/surveys', {
+        key: true,
+        body: {
+          type: 'outcome', title: draftBody.title, primary_managed_system_id: archivedSystem,
+          responses_identity_protected: true,
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const survey = created.json<{ id: string; updated_at: string }>();
+      const before = await get(survey.id);
+      const added = question();
+      const response = await whileLockHeld(
+        migrate.pool,
+        ['update core.managed_systems set archived_at=now() where workspace_id=$1 and id=$2', [workspaceId, archivedSystem]],
+        async ({ waitForBlocked, commit, release }) => {
+          const pending = save(survey, { ...draftBody, title: 'Must not persist', questions: [added] });
+          pending.catch(() => undefined);
+          try {
+            await waitForBlocked(1);
+            await commit();
+          } finally {
+            await release();
+            await pending;
+          }
+          return pending;
+        },
+      );
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'conflict.parent_archived' });
+      expect(await get(survey.id)).toEqual(before);
+      expect(await surveyUpdateAudits(survey.id)).toEqual([]);
+      const questionAudits = await migrate.pool.query(
+        'select id from core.audit_log where workspace_id=$1 and subject_id=$2', [workspaceId, added.id],
+      );
+      expect(questionAudits.rows).toEqual([]);
+    } finally {
+      await migrate.pool.query(
+        'delete from survey.survey_questions where survey_id in (select id from survey.surveys where primary_managed_system_id=$1)',
+        [archivedSystem],
+      );
+      await migrate.pool.query('delete from survey.surveys where primary_managed_system_id=$1', [archivedSystem]);
+      await deleteRecoveryFixtureParents(migrate, 'delete from core.managed_systems where id=$1', [archivedSystem]);
+    }
+  });
 
   it('replays the original committed draft save without advancing its version or auditing twice', async () => {
     const survey = await createDraft();
