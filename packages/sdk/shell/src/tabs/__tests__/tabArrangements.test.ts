@@ -31,6 +31,15 @@ import { planMove, type MenuFacts } from '../tabMoves';
 
 /** Per-set arrangements of a live tab (#4523 PR 2): one arrangement per set of pane ids, no parked empty panes. */
 const OWNER = 'https://site.example/ u1';
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 const BOARD_KEY = 'platform:board:v2:u1';
 const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
 const group = (active: string, ...others: string[]): LayoutNode => ({ type: 'group', panes: [active, ...others], active });
@@ -483,16 +492,6 @@ describe('one arrangement per set of screens (#4523)', () => {
   });
 
   describe('seeded generated model test', () => {
-    function mulberry32(seed: number) {
-      let a = seed >>> 0;
-      return () => {
-        a |= 0; a = (a + 0x6d2b79f5) | 0;
-        let t = Math.imul(a ^ (a >>> 15), 1 | a);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-      };
-    }
-
     it('matches the plain set -> last arrangement model across random history, edits and reloads', () => {
       const rand = mulberry32(45232026);
       const pickInt = (max: number) => Math.floor(rand() * max);
@@ -706,7 +705,7 @@ describe('one arrangement per set of screens (#4523)', () => {
     const loadSheet = (sheet: Sheet, closed: boolean): LiveTabs => {
       const raw = closed
         ? { board: { v: 2, activeSheetId: 'other', sheets: [otherTab()] }, closed: [{ sheet, index: 0 }] }
-        : { board: { v: 2, activeSheetId: sheet.id, sheets: [sheet] }, closed: [] };
+        : { board: { v: sheet.panes.length > 4 ? 3 : 2, activeSheetId: sheet.id, sheets: [sheet] }, closed: [] };
       const loaded = storeRaw(raw);
       expect(loaded).not.toBeNull();
       return loaded!;
@@ -879,6 +878,52 @@ describe('one arrangement per set of screens (#4523)', () => {
         expect(tabOf(doc, 't1').tree).toEqual(
           branch('row', [70, 30], { type: 'group', panes: ['first', 'b'], active: 'b' }, group('c')),
         );
+      });
+
+      it('gives back an old arrangement as main had it, and from the next step on follows the rules of this version', () => {
+        const legacy: Sheet = {
+          id: 't1', name: '', selectedPaneId: 'p0',
+          tree: branch('row', [20, 30, 50], group('p0'), group('b'), group('c')),
+          panes: [{ id: 'p0', screen: screen('a'), previous: null }, { id: 'b', screen: null, previous: null }, { id: 'c', screen: null, previous: null }],
+        };
+        const pair = show(loadSheet(legacy, closed), [['b', 'mb']], 'a', 't1');
+        expect(shareOf(tabOf(pair, 't1'))).toBeCloseTo(40);
+        // Main would give A/C 28.6 here, from the one tree it had. The last pair width is the rule now.
+        const next = show(show(pair, [], 'a', 't1'), [['c', 'mc']], 'a', 't1');
+        expect(shareOf(tabOf(next, 't1'))).toBeCloseTo(40);
+      });
+
+      it('loses no screen and no condition of a stored list of main, whatever steps follow', () => {
+        const rand = mulberry32(closed ? 4524 : 4523);
+        const ids = ['b', 'c', 'd', 'e'];
+        const treeOf = (panes: string[], depth: number): LayoutNode => {
+          if (panes.length === 1 || depth === 2 || rand() < 0.2) return { type: 'group', panes, active: panes[Math.floor(rand() * panes.length)] };
+          const at = 1 + Math.floor(rand() * (panes.length - 1)), share = 20 + Math.floor(rand() * 60);
+          return branch(rand() < 0.5 ? 'row' : 'column', [share, 100 - share], treeOf(panes.slice(0, at), depth + 1), treeOf(panes.slice(at), depth + 1));
+        };
+        const conditions = (id: string) => screen(`m-${id}`, `?from=${id}&eq=${id}-1`);
+        let steps = 0;
+        for (let trial = 0; trial < 60; trial += 1) {
+          const sides = ids.slice(0, 2 + Math.floor(rand() * 3));
+          const parked = sides.filter((_, i) => i === 0 || rand() < 0.6);
+          const legacy: Sheet = {
+            id: 't1', name: '', selectedPaneId: 'p0', tree: treeOf(['p0', ...sides], 0),
+            panes: [{ id: 'p0', screen: screen('a', '?eq=first'), previous: null }, ...sides.map(id => ({ id, screen: parked.includes(id) ? null : conditions(id), previous: null }))],
+          };
+          let doc = loadSheet(legacy, closed);
+          const read = closed ? doc.closed[0].sheet : tabOf(doc, 't1');
+          expect(screensOf(read)).toEqual([screen('a', '?eq=first'), ...sides.filter(id => !parked.includes(id)).map(conditions)]);
+          expect(read.arrangements).toEqual([legacy.tree]);
+          for (let step = 0; step < 6; step += 1, steps += 1) {
+            const asked = sides.filter(() => rand() < 0.5);
+            const screens = [screen('a', '?eq=first'), ...asked.map(conditions)];
+            doc = showTab(doc, { tab: 't1', screens, sideIds: asked });
+            const sheet = tabOf(doc, 't1');
+            expect(screensOf(sheet)).toEqual(screens);
+            expect(treeIds(sheet.tree).sort()).toEqual(['p0', ...asked].sort());
+          }
+        }
+        expect(steps).toBe(360);
       });
 
       it('storedArrangement returns null (not new) for s1 in a converted three-screen tree, and agrees or returns null across the table', () => {

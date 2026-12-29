@@ -46,7 +46,10 @@ function withoutEmpty(sheet: Sheet): Sheet | null {
   return tree === pruned.tree ? pruned : { ...pruned, tree };
 }
 
-/** Normalizes a stored tab sheet: a legacy sheet with parked empty panes contributes its whole old tree as one remembered arrangement, and `arrangements` is parsed. */
+/**
+ * Normalizes a stored tab sheet and parses its `arrangements`. A list of an older version keeps closed screens as empty panes of one tree: it gives
+ * back what is shown and that whole old tree as one remembered arrangement, and from the first step after that only the rules of `liveTabs.ts` hold.
+ */
 function readTabSheet(raw: unknown, sheet: Sheet): Sheet | null {
   if (!isWhole(sheet)) return null;
   const parked = sheet.panes.some(pane => pane.screen === null);
