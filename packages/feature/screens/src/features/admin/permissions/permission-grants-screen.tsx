@@ -1,12 +1,12 @@
 import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed } from '@ap/ui';
-import { useQueryClient } from '@tanstack/react-query';
+import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed, useDetachFocusFallback } from '@ap/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
-import { useSettledQuery } from '../../../lib/query/useSettledQuery';
+import { readEnded } from '../../../lib/query/read-ended';
 import { useMeBridge } from '../../../lib/api/me';
 import { grantTargetRefusal } from './permission-grant-target';
 import { canReadAdminLists } from '../../../lib/api/admin-read-denial';
@@ -148,18 +148,43 @@ export function PermissionGrantsScreen({
     navigationAttempted: boolean;
   } | null>(null);
   const directGrantTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const prefillDismissRef = React.useRef<HTMLButtonElement | null>(null);
+  const watchPrefillRetry = useDetachFocusFallback(() => {
+    prefillDismissRef.current?.focus({ preventScroll: true });
+  });
+  const watchPrefillDismiss = useDetachFocusFallback(() => {
+    directGrantTriggerRef.current?.focus({ preventScroll: true });
+  });
+  const attachPrefillDismiss = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      prefillDismissRef.current = node;
+      watchPrefillDismiss(node);
+    },
+    [watchPrefillDismiss],
+  );
   // The prefilled direct grant a blocked place links to (#3764): the reader is the recipient, the server's grant options decide whether
   // the form opens (a candidate under an allowed self policy), and nothing is submitted for the reader. Otherwise a notice says why.
   const me = useMeBridge();
   const meId = me.data?.actor.id ?? null;
-  const prefillTarget = grantTarget !== null && grantTarget !== 'invalid' ? grantTarget : null;
-  const prefillOptions = useSettledQuery({
+  const pendingPrefill =
+    admin.allowed && meId !== null && !directGrantOpen && grantTarget !== 'invalid'
+      ? grantTarget
+      : null;
+  const prefillOptions = useQuery({
     queryKey: permissionGrantOptionsKey(meId ?? ''),
     queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
-    enabled: admin.allowed && prefillTarget !== null && meId !== null,
+    enabled: pendingPrefill !== null,
     retry: false,
   });
+  const prefillEnded = readEnded(prefillOptions);
+  const prefillRetrying = pendingPrefill !== null && prefillOptions.fetchStatus !== 'idle';
   const [grantNotice, setGrantNotice] = React.useState<keyof typeof ADMIN_PERMISSIONS_COPY.directGrant.prefill | null>(null);
+  function openDirectGrant(draft: DirectGrantDraft | null): void {
+    setGrantNotice(null);
+    setDirectGrantDraft(draft);
+    setDirectGrantOpen(true);
+    if (grantTarget !== null) clearGrantTarget();
+  }
   const grantTargetKey = JSON.stringify(grantTarget);
   React.useEffect(() => {
     if (grantTarget === null) return;
@@ -168,26 +193,24 @@ export function PermissionGrantsScreen({
       clearGrantTarget();
       return;
     }
-    if (!admin.allowed || meId === null || prefillOptions.outcome.status === 'waiting') return;
-    if (prefillOptions.outcome.status === 'failed') {
+    if (pendingPrefill === null || meId === null || !prefillEnded) return;
+    if (prefillOptions.isError || !prefillOptions.isSuccess) {
       setGrantNotice('unavailable');
       return;
     }
-    const refusal = grantTargetRefusal(grantTarget, prefillOptions.outcome.data);
-    clearGrantTarget();
+    const refusal = grantTargetRefusal(pendingPrefill, prefillOptions.data);
     if (refusal !== null) {
+      clearGrantTarget();
       setGrantNotice(refusal);
       return;
     }
-    setGrantNotice(null);
-    setDirectGrantDraft({
-      actorId: meId, capability: grantTarget.capability, managedSystemId: grantTarget.managedSystemId,
-      ...(grantTarget.scope ? { scope: grantTarget.scope } : {}), reason: '', expirationDate: '',
+    openDirectGrant({
+      actorId: meId, capability: pendingPrefill.capability, managedSystemId: pendingPrefill.managedSystemId,
+      ...(pendingPrefill.scope ? { scope: pendingPrefill.scope } : {}), reason: '', expirationDate: '',
     });
-    setDirectGrantOpen(true);
     // grantTargetKey stands for grantTarget; clearGrantTarget is a fresh closure each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: the effect runs per target, not per render
-  }, [grantTargetKey, admin.allowed, meId, prefillOptions.outcome]);
+  }, [grantTargetKey, pendingPrefill === null, meId, prefillEnded, prefillOptions.isError, prefillOptions.isSuccess, prefillOptions.data]);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
     if (!admin.allowed) setDirectGrantOpen(false);
@@ -282,14 +305,13 @@ export function PermissionGrantsScreen({
       {...(readFollowUpForSelection
         ? {
             onGrantReadFollowUp: () => {
-              setDirectGrantDraft({
+              openDirectGrant({
                 actorId: readFollowUpForSelection.actorId,
                 capability: 'voc.read',
                 managedSystemId: readFollowUpForSelection.managedSystemId,
                 reason: readFollowUpForSelection.reason,
                 expirationDate: readFollowUpForSelection.expirationDate,
               });
-              setDirectGrantOpen(true);
             },
           }
         : {})}
@@ -369,8 +391,7 @@ export function PermissionGrantsScreen({
                 type="button"
                 size="sm"
                 onClick={() => {
-                  setDirectGrantDraft(null);
-                  setDirectGrantOpen(true);
+                  openDirectGrant(null);
                 }}
               >
                 {copy.directGrant.action}
@@ -411,25 +432,30 @@ export function PermissionGrantsScreen({
                 size="compact"
                 action={
                   <div className="flex items-center gap-1">
-                    {grantNotice === 'unavailable' && prefillTarget !== null ? (
+                    {grantNotice === 'unavailable' && pendingPrefill !== null ? (
                       <Button
+                        ref={watchPrefillRetry}
                         type="button"
                         size="sm"
                         variant="secondary"
+                        aria-disabled={prefillRetrying || undefined}
+                        aria-busy={prefillRetrying || undefined}
                         onClick={() => {
-                          void prefillOptions.refetch();
+                          if (pendingPrefill === null || prefillRetrying) return;
+                          void prefillOptions.refetch({ cancelRefetch: false });
                         }}
                       >
                         {copy.directGrant.retry}
                       </Button>
                     ) : null}
                     <Button
+                      ref={attachPrefillDismiss}
                       type="button"
                       size="sm"
                       variant="ghost"
                       onClick={() => {
                         setGrantNotice(null);
-                        if (prefillTarget !== null) clearGrantTarget();
+                        if (grantTarget !== null) clearGrantTarget();
                       }}
                     >
                       {copy.directGrant.prefillDismiss}

@@ -208,6 +208,7 @@ describe('access request slot: the direct-grant link for a self-approving admin 
 
       releaseOptions!();
       await waitFor(() => expect(grantLink()).toBeNull());
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: '권한 요청' }));
     } finally {
       featureQueryClient.unmount();
     }

@@ -37,5 +37,4 @@ export { meBridgeQueryOptions, meCanOpenGrantedScreen } from '../lib/api/me';
 export { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../lib/api/permission-admin';
 export { workspaceAdminApproved } from '../lib/api/admin-read-denial';
 export { grantTargetRefusal, type GrantTarget } from '../features/admin/permissions/permission-grant-target';
-export { useSettledQuery, type SettledQueryOutcome } from '../lib/query/useSettledQuery';
 export { SESSION_ACTOR_HEADER, isCapability, managedSystemScopeOf, roleLevelMayHold, VOC_VIEW_MENUS } from '@ap/feature-shared';

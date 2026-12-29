@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'r
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold, useSettledQuery } from '@ap/feature-screens/global-screens/core';
+import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
 import { permissionRequestsHistoryPage } from './feature/links';
 import { isReachable } from './feature/reachable';
@@ -38,7 +38,8 @@ const GRANTS_MENU_ID = 'permission-grants';
 
 /**
  * The console link of a blocked place (#3764 owner decision): only for an admin (`workspace.admin`) whose workspace allows self approval
- * and whose own grant options offer the target. Nothing while a read runs or after one failed: the place keeps its request as it is.
+ * and whose own grant options offer the target. Passed after this place's first read ends, kept during a later refresh so the link does
+ * not vanish and lose focus on tab return, and judged again by the grant screen after its own read ends.
  * The admin check comes first, so a reader who is not an admin never reads the grant options (an admin-only route).
  */
 function useDirectGrantHref(target: GrantTarget | null): string | undefined {
@@ -49,13 +50,21 @@ function useDirectGrantHref(target: GrantTarget | null): string | undefined {
   const isAdmin = ready && admin.isSuccess && workspaceAdminApproved(admin.data);
   const me = useQuery({ ...meBridgeQueryOptions(), enabled: isAdmin, retry: false }, featureQueryClient);
   const meId = isAdmin ? me.data?.actor.id : undefined;
-  const options = useSettledQuery({
+  const options = useQuery({
     queryKey: permissionGrantOptionsKey(meId ?? ''),
     queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
     enabled: meId !== undefined,
     retry: false,
   }, featureQueryClient);
-  if (target === null || meId === undefined || options.outcome.status !== 'settled' || grantTargetRefusal(target, options.outcome.data) !== null) return undefined;
+  if (
+    target === null ||
+    meId === undefined ||
+    !options.isFetchedAfterMount ||
+    !options.isSuccess ||
+    grantTargetRefusal(target, options.data) !== null
+  ) {
+    return undefined;
+  }
   const page: Record<string, string> = { grantCapability: target.capability };
   if (target.managedSystemId !== null) page.grantSystem = target.managedSystemId;
   if (target.scope !== null) {
