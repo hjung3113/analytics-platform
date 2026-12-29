@@ -922,3 +922,65 @@ it('gives nothing back to a last holder that only held the focus of a removed co
     for (const button of [control, first, second]) button.remove();
   }
 });
+
+describe('a control that gets its focus back after its request', () => {
+  /** Row a sends its request with Enter: its button is disabled, and the home holds the focus until the button is enabled again. */
+  const send = async () => {
+    const pressed = vi.fn();
+    // A browser marks the clicks a person causes, also one that an assistive technology sends alone; jsdom can not, so it is told here.
+    const clicks: ((event: Pick<MouseEvent, 'target' | 'isTrusted'>) => void)[] = [];
+    const add = document.addEventListener.bind(document);
+    vi.spyOn(document, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      if (type === 'click') clicks.push(listener as (typeof clicks)[number]);
+      add(type, listener, options);
+    });
+    render(<Home name="home"><button type="button" onClick={pressed}>a</button><button type="button">b</button></Home>);
+    const a = button('a') as HTMLButtonElement;
+    a.focus();
+    a.disabled = true;
+    a.dispatchEvent(new FocusEvent('blur'));
+    const next = a.nextSibling;
+    a.remove();
+    screen.getByTestId('home').insertBefore(a, next);
+    await settle();
+    expect(hasFocus(screen.getByTestId('home'))).toBe(true);
+    return {
+      pressed,
+      click: (target: Element, isTrusted: boolean) => { for (const listener of clicks) listener({ target, isTrusted }); },
+      answer: async () => { a.disabled = false; await settle(); },
+    };
+  };
+  /** The default action of Enter on a button, which jsdom leaves out. */
+  const enter = (repeat: boolean) => {
+    const target = document.activeElement!;
+    if (fireEvent.keyDown(target, { key: 'Enter', repeat })) fireEvent.click(target);
+  };
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each([false, true])('is not pressed again by the key still held, only by a new press (a repeat came before the answer: %s)', async early => {
+    const { pressed, answer } = await send();
+    if (early) enter(true);
+    await answer();
+    expect(hasFocus(button('a'))).toBe(true);
+    enter(true);
+    enter(true);
+    expect(pressed).not.toHaveBeenCalled();
+    enter(false);
+    expect(pressed).toHaveBeenCalledTimes(1);
+    enter(true);
+    expect(pressed).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a person clicked another control', 'b', true, false],
+    ['code clicked something, as for a download', 'b', false, true],
+  ] as const)('after %s without a press', async (_, target, isTrusted, back) => {
+    const { click, answer } = await send();
+    click(button(target), isTrusted);
+    // The hold stands: whoever hands the focus on next still finds it free.
+    expect(isFocusUnclaimed()).toBe(true);
+    await answer();
+    expect(hasFocus(button('a'))).toBe(back);
+    expect(isFocusUnclaimed()).toBe(!back);
+  });
+});

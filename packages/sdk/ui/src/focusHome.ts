@@ -1,3 +1,5 @@
+import { ignoreHeldPress } from './heldPress';
+
 /** Keys that do nothing alone: the modifier keys of UI Events, the locks among them. */
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
 /** Whether the key is pressed anew: the repeats of a held key belong to the press that began it, which can be the one that lost the focus. */
@@ -67,6 +69,8 @@ function createFocusHome(doc: Document) {
         else doc.removeEventListener(type, handler as EventListener, true);
       }
     }
+    if (next === 'loss') doc.addEventListener('click', onClick, true);
+    else if (resources === 'loss') doc.removeEventListener('click', onClick, true);
     if (resources === 'watch' || resources === 'loss') observer.disconnect();
     resources = next;
     if (watching) observer.observe(doc, {
@@ -124,6 +128,13 @@ function createFocusHome(doc: Document) {
   }
   function onKey(event: KeyboardEvent) {
     if (isKeyPress(event)) onPress();
+  }
+  /**
+   * A person can click without a press, as with an assistive technology. They are at what they clicked, so nothing is given back to the
+   * control that began the loss; the hold stands for whoever hands the focus on. Code clicks too, as to start a download.
+   */
+  function onClick(event: MouseEvent) {
+    if (loss && event.isTrusted) loss.restore = null;
   }
   function onBlur(event: FocusEvent) {
     const target = event.target as Element | null;
@@ -183,6 +194,8 @@ function createFocusHome(doc: Document) {
     if (canTakeFocus(current.restore)) {
       const original = current.restore;
       current.restore = null;
+      // The key that pressed it can still be held, and would press it again.
+      ignoreHeldPress(doc);
       moveFocus(original);
       if (loss !== current || active()) return;
     }
