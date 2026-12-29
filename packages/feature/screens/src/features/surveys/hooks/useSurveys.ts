@@ -253,13 +253,14 @@ export async function confirmSurveyWrite(
   const query = client.getQueryCache().find<SurveyRead<SurveyDetailWithOutcomeLink>>({ queryKey, exact: true });
   const current = query?.state.data;
   const denial = client.getQueryData<SurveyReadDenial>(surveyKeys.resultsReadDenial(id));
-  if (hasCurrentSurveyReadDenial(denial, readStartedAt) || withdrawsRecord(query?.state.error)) {
-    throw query?.state.error ?? new Error('Survey access changed');
+  if (!current || hasCurrentSurveyReadDenial(denial, readStartedAt) || withdrawsRecord(query?.state.error)) {
+    // A result already in flight cannot restore a withdrawn shared answer.
+    return data;
   }
   const version = Date.parse(data.updated_at);
-  const currentVersion = current ? Date.parse(current.data.updated_at) : null;
+  const currentVersion = Date.parse(current.data.updated_at);
   if (
-    !current || currentVersion === null || currentVersion < version ||
+    currentVersion < version ||
     (currentVersion === version && current.readStartedAt < readStartedAt)
   ) {
     // The shared fetch may have captured its response before this one completed.

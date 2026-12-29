@@ -505,7 +505,11 @@ function PersistedBuilder({ id }: { id: string }) {
     selectSurvey,
   );
   return survey.data ? (
-    <SurveyBuilder survey={survey.data} confirmedSurvey={confirmed} canManage onBack={vi.fn()} />
+    <SurveyBuilder
+      sharedRead={confirmed.state === 'known' ? confirmed : { ...confirmed, value: survey.data }}
+      canManage
+      onBack={vi.fn()}
+    />
   ) : null;
 }
 

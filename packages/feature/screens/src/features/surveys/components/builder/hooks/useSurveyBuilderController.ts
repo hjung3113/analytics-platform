@@ -2,7 +2,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../../../lib/api/types';
 import { mapUnknownError } from '../../../../../lib/api/errorMapper';
 import { SURVEY_BUILDER_COPY } from '../../../../../lib/copy/surveys';
-import type { ConfirmedQueryValue } from '../../../../../lib/query/useConfirmedQueryValue';
 import type { RereadFailure } from '../../../../../components/RereadFailedNotice';
 import * as React from 'react';
 import { useSelectedOutcomeTask } from '../../../hooks/useSelectedOutcomeTask';
@@ -16,6 +15,7 @@ import {
   builderReducer,
   canOpenComparison,
   createInitialBuilderState,
+  drawnSurvey,
   isDefiniteClientRejection,
   isDisplayableRejection,
 } from '../lib/builderReducer';
@@ -54,9 +54,12 @@ function formatSaveError(cause: unknown): string | null {
   return cause instanceof ApiError ? mapUnknownError(cause).message : SURVEY_BUILDER_COPY.saveFailed;
 }
 
+export type BuilderSharedRead =
+  | { state: 'known'; value: Survey }
+  | { state: 'unknown'; value: Survey; pending: boolean };
+
 export function useSurveyBuilderController(args: {
-  survey: Survey;
-  confirmedSurvey: ConfirmedQueryValue<Survey>;
+  sharedRead: BuilderSharedRead;
   writeInFlight?: boolean | undefined;
   canManage: boolean;
   gateState?: 'loading' | 'error' | 'absent' | undefined;
@@ -122,8 +125,7 @@ export function useSurveyBuilderController(args: {
   save: () => void;
 } {
   const {
-    survey,
-    confirmedSurvey,
+    sharedRead,
     writeInFlight = false,
     canManage,
     gateState,
@@ -131,9 +133,9 @@ export function useSurveyBuilderController(args: {
     onDirtyChange,
   } = args;
 
-  const storedSurvey = confirmedSurvey.state === 'known' ? confirmedSurvey.value : survey;
-
   const [state, dispatch] = React.useReducer(builderReducer, undefined, createInitialBuilderState);
+  const storedSurvey = drawnSurvey(state, sharedRead.value);
+  const surveyId = storedSurvey.id;
   const [selectedId, setSelectedId] = React.useState<string | null>(
     () => storedSurvey.questions?.[0]?.id ?? null,
   );
@@ -144,27 +146,27 @@ export function useSurveyBuilderController(args: {
   } | null>(null);
 
   const client = useQueryClient();
-  const { mutateAsync: saveDraft, isPending: savePending } = useSaveSurveyDraft(survey.id);
-  const { mutateAsync: openSurvey, isPending: openPending } = useOpenSurvey(survey.id);
+  const { mutateAsync: saveDraft, isPending: savePending } = useSaveSurveyDraft(surveyId);
+  const { mutateAsync: openSurvey, isPending: openPending } = useOpenSurvey(surveyId);
 
   const { step: activeStep, edit: activeEdit, attempt, startNotice } = state;
   const attemptRunning = attempt !== null;
   const choiceOwed = canOpenComparison(state, storedSurvey);
-  const confirmedValue = confirmedSurvey.state === 'known' ? confirmedSurvey.value : null;
-
-  const dialog = activeStep.kind === 'editing' ? activeStep.dialog : undefined;
-  if (
-    dialog &&
-    confirmedValue !== null &&
-    (confirmedValue.status !== 'draft' || confirmedValue.updated_at !== dialog.version)
-  ) {
-    dispatch({ type: 'stored_changed', survey: confirmedValue });
-  }
-  React.useEffect(() => {
-    if (activeStep.kind === 'editing' && confirmedValue !== null) {
+  const editing = activeStep.kind === 'editing';
+  // A shared read can dismiss a stale dialog or withdraw a linked Task. While
+  // waiting, its version is reconciled only when the attempt returns to editing.
+  const waiting = activeStep.kind === 'waiting';
+  const [seenShared, setSeenShared] = React.useState<{ value: Survey | null; waiting: boolean }>({
+    value: null,
+    waiting,
+  });
+  const confirmedValue = sharedRead.state === 'known' ? sharedRead.value : null;
+  if (waiting !== seenShared.waiting || (confirmedValue && confirmedValue !== seenShared.value)) {
+    setSeenShared({ value: confirmedValue, waiting });
+    if (confirmedValue && (confirmedValue !== seenShared.value || editing)) {
       dispatch({ type: 'stored_changed', survey: confirmedValue });
     }
-  }, [activeStep.kind, confirmedValue, dialog]);
+  }
 
   const attemptRef = React.useRef<{ id: number; owner: AbortController } | null>(null);
   React.useLayoutEffect(() => () => attemptRef.current?.owner.abort(), []);
@@ -191,7 +193,7 @@ export function useSurveyBuilderController(args: {
       }
       if (!isCurrent()) {
         // A write can still land after Back. A newly mounted observer needs a read of its own.
-        const detail = { queryKey: surveyKeys.detail(survey.id), exact: true };
+        const detail = { queryKey: surveyKeys.detail(surveyId), exact: true };
         void client.cancelQueries(detail);
         void client.invalidateQueries(detail);
         return;
@@ -199,7 +201,7 @@ export function useSurveyBuilderController(args: {
 
       let read: Extract<BuilderEvent, { type: 'attempt_settled' }>['read'];
       try {
-        read = { kind: 'ok', survey: await confirmSurveyWrite(client, survey.id, owner.signal) };
+        read = { kind: 'ok', survey: await confirmSurveyWrite(client, surveyId, owner.signal) };
       } catch {
         read = { kind: 'failed' };
       }
@@ -207,7 +209,7 @@ export function useSurveyBuilderController(args: {
     }
 
     void runAttempt(attempt);
-  }, [client, openSurvey, saveDraft, attempt, survey.id]);
+  }, [client, openSurvey, saveDraft, attempt, surveyId]);
 
   const onBackRef = React.useRef(onBack);
   React.useEffect(() => {
@@ -226,7 +228,7 @@ export function useSurveyBuilderController(args: {
   }, [dirty, onDirtyChange]);
 
   const editable = canManage && storedSurvey.status === 'draft' && !gateState;
-  const inputLocked = activeStep.kind !== 'editing' || dialog !== undefined;
+  const inputLocked = !editing;
   const displayedDraft = activeEdit ? activeEdit.draft : draftFromSurvey(storedSurvey);
   const { title, description, questions } = displayedDraft;
 
@@ -245,7 +247,7 @@ export function useSurveyBuilderController(args: {
   const waitingOpenConfirm = activeStep.kind === 'waiting' && activeStep.sent === 'open' && !isOpening;
   const checking = activeStep.kind === 'waiting'
     ? attemptRunning
-    : confirmedSurvey.state === 'unknown' && confirmedSurvey.pending;
+    : editing && sharedRead.state === 'unknown' && sharedRead.pending;
   const confirmationFailure = activeStep.kind === 'waiting' && state.confirmationFailures > 0
     ? {
         count: state.confirmationFailures,
@@ -254,7 +256,7 @@ export function useSurveyBuilderController(args: {
       }
     : undefined;
   const sendLocked =
-    confirmedSurvey.state !== 'known' ||
+    sharedRead.state !== 'known' ||
     activeStep.kind === 'waiting' ||
     activeStep.kind === 'leaving' ||
     attemptRunning ||
@@ -303,7 +305,7 @@ export function useSurveyBuilderController(args: {
     dispatch({
       type: 'edit_draft',
       survey: storedSurvey,
-      confirmed: confirmedSurvey.state === 'known',
+      confirmed: sharedRead.state === 'known',
       update: updater,
     });
   };
@@ -359,7 +361,7 @@ export function useSurveyBuilderController(args: {
   const add = (kind: QuestionKind = 'single_choice') => {
     if (inputLocked) return;
     const existingIds = new Set(questions.map((question) => question.id));
-    const question = newQuestion(survey.id, questions.length, kind, existingIds);
+    const question = newQuestion(surveyId, questions.length, kind, existingIds);
     mutateDraft((current) => ({
       ...current,
       questions: denseQuestions([...current.questions, question]),
@@ -373,7 +375,7 @@ export function useSurveyBuilderController(args: {
       type: 'remove_question',
       id,
       survey: storedSurvey,
-      confirmed: confirmedValue !== null,
+      confirmed: sharedRead.state === 'known',
     });
   };
 
@@ -471,7 +473,6 @@ export function useSurveyBuilderController(args: {
     const valid = validateCurrentDraft();
     dispatch({
       type: 'save_mine_from_comparison',
-      survey: confirmedValue,
       sendLocked,
       valid,
     });
@@ -525,7 +526,7 @@ export function useSurveyBuilderController(args: {
     hasLeftoverEditOnNonDraft: storedSurvey.status !== 'draft' && activeEdit !== null,
     discardLeftoverEdit,
     choiceOwed,
-    comparing: dialog?.kind === 'choosing',
+    comparing: activeStep.kind === 'choosing',
     openComparison,
     closeComparison,
     useStoredDraft,
@@ -553,7 +554,7 @@ export function useSurveyBuilderController(args: {
     clearOutcomeTask,
     preview,
     setPreview,
-    launchOpen: dialog?.kind === 'asking',
+    launchOpen: activeStep.kind === 'asking',
     closeLaunch,
     requestStart,
     confirmLaunch,

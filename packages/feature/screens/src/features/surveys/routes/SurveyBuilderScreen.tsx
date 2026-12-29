@@ -22,7 +22,7 @@ import { useManagedSystemNamesResult } from '../../../lib/cross-system/useManage
 import { useHostUnsavedGuard } from '../../../lib/host/host-seam';
 import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
 import { DirtyConfirmation, PermissionBlockedPanel } from '@ap/ui';
-import { useIsMutating } from '@tanstack/react-query';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 export type SurveyBuilderLeaveGuard = ReturnType<typeof useBuilderDirtyGuard>;
@@ -70,10 +70,14 @@ export function SurveyBuilderView({
     SurveyRead<SurveyDetailWithOutcomeLink>,
     SurveyDetailWithOutcomeLink
   >(surveyKeys.detail(effectiveId), selectSurvey);
+  // The cache drops the refused answer before the host's query observer can
+  // deliver the error. Retire the editor as soon as that answer is withdrawn.
+  const client = useQueryClient();
+  const hasCachedAnswer = client.getQueryData(surveyKeys.detail(effectiveId)) !== undefined;
 
   const [openedId, setOpenedId] = React.useState<string | null>(null);
   const canStayOpen =
-    !unread && Boolean(query.data) && gate.canManage && gate.gateState === undefined;
+    hasCachedAnswer && !unread && Boolean(query.data) && gate.canManage && gate.gateState === undefined;
   if (!canStayOpen && openedId !== null) {
     setOpenedId(null);
   } else if (
@@ -140,8 +144,7 @@ export function SurveyBuilderView({
     <BuilderEditor key={query.data.id} guard={guard} hostOwnsGuard={leaveGuard !== undefined} onBack={onBack}>
       {(handlers) => (
         <SurveyBuilder
-          survey={confirmed.state === 'known' ? confirmed.value : query.data}
-          confirmedSurvey={confirmed}
+          sharedRead={confirmed.state === 'known' ? confirmed : { ...confirmed, value: query.data }}
           writeInFlight={writeInFlight}
           canManage
           focusOnMount={focusEditorOnMount}

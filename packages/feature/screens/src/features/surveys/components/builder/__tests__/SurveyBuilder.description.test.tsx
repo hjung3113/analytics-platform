@@ -60,8 +60,7 @@ function ReadBackedBuilder({ surveyId }: { surveyId: string }) {
   if (!opened || !query.data) return null;
   return (
     <SurveyBuilder
-      survey={confirmed.state === 'known' ? confirmed.value : query.data}
-      confirmedSurvey={confirmed}
+      sharedRead={confirmed.state === 'known' ? confirmed : { ...confirmed, value: query.data }}
       canManage
       onBack={vi.fn()}
     />

@@ -3,12 +3,11 @@ import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { SURVEY_QUESTION_KIND_LABELS, SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
 import { SURVEY_BUILDER_COPY as SURVEY_BUILDER_ERROR_COPY } from '../../../../lib/copy/surveys';
-import type { ConfirmedQueryValue } from '../../../../lib/query/useConfirmedQueryValue';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
 import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell, isFocusUnclaimed } from '@ap/ui';
 import { ArrowLeft, Check, Megaphone, TriangleAlert } from 'lucide-react';
 import { type ComponentProps, useEffect, useRef, useState } from 'react';
-import type { QuestionKind, Survey } from '../../types';
+import type { QuestionKind } from '../../types';
 import { ReadAgainButton, RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge, surveyStatusLabel } from '../SurveyStatusBadge';
@@ -18,7 +17,7 @@ import { PreviewPane } from './PreviewPane';
 import { QuestionEditor } from './QuestionEditor';
 import { QuestionList } from './QuestionList';
 import { SurveySettings } from './SurveySettings';
-import { useSurveyBuilderController } from './hooks/useSurveyBuilderController';
+import { type BuilderSharedRead, useSurveyBuilderController } from './hooks/useSurveyBuilderController';
 
 function FirstQuestionOnboarding({
   disabled,
@@ -69,8 +68,7 @@ function DraftToolbarButton(props: ComponentProps<typeof Button>) {
 }
 
 export function SurveyBuilder({
-  survey,
-  confirmedSurvey,
+  sharedRead,
   writeInFlight,
   canManage,
   gateState,
@@ -80,8 +78,7 @@ export function SurveyBuilder({
   onBack,
   onDirtyChange,
 }: {
-  survey: Survey;
-  confirmedSurvey: ConfirmedQueryValue<Survey>;
+  sharedRead: BuilderSharedRead;
   writeInFlight?: boolean;
   canManage: boolean;
   gateState?: 'loading' | 'error' | 'absent';
@@ -152,8 +149,7 @@ export function SurveyBuilder({
     reorder,
     save,
   } = useSurveyBuilderController({
-    survey,
-    confirmedSurvey,
+    sharedRead,
     writeInFlight,
     canManage,
     gateState,

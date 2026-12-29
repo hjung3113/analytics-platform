@@ -80,7 +80,7 @@ const start: BuilderEvent = { type: 'press_start', survey: original, sendLocked:
 const confirm: BuilderEvent = { type: 'confirm_start', sendLocked: false };
 const compare: BuilderEvent = { type: 'open_comparison', survey: moved };
 const useStored: BuilderEvent = { type: 'use_stored_draft', sendLocked: false };
-const useMine: BuilderEvent = { type: 'save_mine_from_comparison', survey: moved, sendLocked: false, valid: true };
+const useMine: BuilderEvent = { type: 'save_mine_from_comparison', sendLocked: false, valid: true };
 const remove: BuilderEvent = { type: 'remove_question', id: Q1_ID, survey: original, confirmed: true };
 const showStored: BuilderEvent = { type: 'show_stored', survey: opened };
 const askingClean = builderReducer(clean, start);
@@ -142,6 +142,19 @@ describe('builder reducer decisions', () => {
   });
 
   it.each([
+    ['clean Start', askingClean],
+    ['dirty Start', askingDirty],
+    ['comparison', choosing],
+  ] as const)('%s ignores draft edits and question removals while the dialog owns the step', (_label, current) => {
+    const queuedEdit: BuilderEvent = {
+      ...editTitle,
+      update: (draft) => ({ ...draft, title: '다시 수정한 제목' }),
+    };
+    expect.soft(builderReducer(current, queuedEdit), 'edit_draft').toBe(current);
+    expect.soft(builderReducer(current, remove), 'remove_question').toBe(current);
+  });
+
+  it.each([
     ['no edit to save', clean, save],
     ['locked Save', dirty, { ...save, sendLocked: true }],
     ['invalid Save', dirty, { ...save, valid: false }],
@@ -152,7 +165,6 @@ describe('builder reducer decisions', () => {
     ['locked confirmation', askingDirty, { ...confirm, sendLocked: true }],
     ['locked stored choice', choosing, { ...useStored, sendLocked: true }],
     ['locked local choice', choosing, { ...useMine, sendLocked: true }],
-    ['local choice without a read', choosing, { ...useMine, survey: null }],
     ['view stored while still a draft', dirty, { ...showStored, survey: original }],
     ['missing question', dirty, { ...remove, id: 'missing' }],
     ['retry before failure', saving, retry],
@@ -165,19 +177,20 @@ describe('builder reducer decisions', () => {
   });
 
   it.each([
-    ['Save', dirty, save, false, V1],
-    ['confirmed dirty Start', askingDirty, confirm, true, V1],
-    ['save mine', choosing, useMine, false, V2],
-  ] as const)('%s emits one Save carrying its version and the exact edited body', (_label, current, event, thenStart, ifMatch) => {
+    ['Save', dirty, save, false, original],
+    ['confirmed dirty Start', askingDirty, confirm, true, original],
+    ['save mine', choosing, useMine, false, moved],
+  ] as const)('%s emits one Save carrying its version and the exact edited body', (_label, current, event, thenStart, survey) => {
     const next = builderReducer(current, event);
-    expect(next.step).toEqual({ kind: 'waiting', sent: 'save', thenStart });
+    const ifMatch = survey.updated_at;
+    expect(next.step).toEqual({ kind: 'waiting', sent: 'save', thenStart, survey });
     expect(next.edit).toEqual({ ...savedEdit, basedOn: ifMatch });
     expect(next.attempt).toEqual({ kind: 'save', id: 1, ifMatch, body: commandBody });
     expect(next.nextAttemptId).toBe(2);
   });
 
   it('confirms a clean Start against the version that was asked about', () => {
-    expect(opening.step).toEqual({ kind: 'waiting', sent: 'open', version: V1 });
+    expect(opening.step).toEqual({ kind: 'waiting', sent: 'open', survey: original });
     expect(opening.edit).toBeNull();
     expect(opening.attempt).toEqual({ kind: 'open', id: 1, ifMatch: V1 });
   });
@@ -190,7 +203,7 @@ describe('builder reducer decisions', () => {
     expect(canOpenComparison(dirty, moved)).toBe(true);
     expect(canOpenComparison(saving, moved)).toBe(false);
     expect(builderReducer(dirty, event)).toEqual(choosing);
-    expect(choosing.step).toEqual({ kind: 'editing', dialog: { kind: 'choosing', version: V2 } });
+    expect(choosing.step).toEqual({ kind: 'choosing', survey: moved });
     expect(choosing.edit).toEqual(savedEdit);
     expect(choosing.attempt).toEqual(noAttempt);
   });
@@ -239,7 +252,7 @@ describe('builder reducer decisions', () => {
 
   it('matching confirmation emits Start using the read version and a new attempt ID', () => {
     const next = builderReducer(savingToStart, settle(1, { kind: 'lost', cause: lost }, matching));
-    expect(next.step).toEqual({ kind: 'waiting', sent: 'open', version: V2 });
+    expect(next.step).toEqual({ kind: 'waiting', sent: 'open', survey: matching });
     expect(next.edit).toBeNull();
     expect(next.savedAt).toBe(V2);
     expect(next.attempt).toEqual({ kind: 'open', id: 2, ifMatch: V2 });
@@ -264,7 +277,7 @@ describe('builder reducer decisions', () => {
     ['failed read', waitingAfterFailure, SURVEY_BUILDER_COPY.startDroppedByReadErrorNotice],
     ['Back', builderReducer(savingToStart, { type: 'back' }), SURVEY_BUILDER_COPY.startCancelledByBackNotice],
   ] as const)('%s removes the intent but retains the Save lock', (_label, current, notice) => {
-    expect(current.step).toEqual({ kind: 'waiting', sent: 'save', thenStart: false });
+    expect(current.step).toEqual({ kind: 'waiting', sent: 'save', thenStart: false, survey: original });
     expect(current.edit).toEqual(savedEdit);
     expect(current.startNotice).toBe(notice);
   });
@@ -297,13 +310,13 @@ describe('builder reducer decisions', () => {
     ['lost', { kind: 'lost', cause: lost }, lost],
   ] satisfies Array<[string, WriteOutcome, ApiError | null]>)('Start %s with a failed read stays locked until its own retry', (_label, write, cause) => {
     const waiting = builderReducer(opening, settle(1, write));
-    expect(waiting.step).toEqual({ kind: 'waiting', sent: 'open', version: V1 });
+    expect(waiting.step).toEqual({ kind: 'waiting', sent: 'open', survey: original });
     expect(waiting.attempt).toEqual(noAttempt);
     expect(waiting.writeFailure).toEqual(cause ? { write: 'open', cause } : null);
     const reread = builderReducer(waiting, retry);
     expect(reread.attempt).toEqual({ kind: 'retry', id: 2 });
     const next = builderReducer(reread, settle(2, { kind: 'skipped' }, opened));
-    expect(next.step).toEqual({ kind: 'leaving' });
+    expect(next.step).toEqual({ kind: 'leaving', survey: opened });
     expect(next.attempt).toEqual(noAttempt);
   });
 

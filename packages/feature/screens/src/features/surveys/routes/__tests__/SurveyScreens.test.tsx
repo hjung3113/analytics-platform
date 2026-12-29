@@ -293,16 +293,16 @@ const survey: Survey = {
 let hostServerState: { survey: Survey; version: number } | null = null;
 
 function SurveyBuilder(
-  props: Omit<React.ComponentProps<typeof RawSurveyBuilder>, 'confirmedSurvey'>,
+  { survey, ...props }: Omit<React.ComponentProps<typeof RawSurveyBuilder>, 'sharedRead'> & { survey: Survey },
 ) {
-  const surveyId = props.survey.id;
+  const surveyId = survey.id;
   const initializedRef = React.useRef<Survey | null>(null);
-  if (initializedRef.current !== props.survey) {
-    initializedRef.current = props.survey;
+  if (initializedRef.current !== survey) {
+    initializedRef.current = survey;
     hostServerState = {
       survey: {
-        ...props.survey,
-        ...(props.survey.status === 'draft' && props.survey.outcome_task_link === undefined
+        ...survey,
+        ...(survey.status === 'draft' && survey.outcome_task_link === undefined
           ? { outcome_task_link: null }
           : {}),
       },
@@ -321,8 +321,7 @@ function SurveyBuilder(
   return (
     <RawSurveyBuilder
       {...props}
-      survey={confirmed.state === 'known' ? confirmed.value : query.data}
-      confirmedSurvey={confirmed}
+      sharedRead={confirmed.state === 'known' ? confirmed : { ...confirmed, value: query.data }}
     />
   );
 }

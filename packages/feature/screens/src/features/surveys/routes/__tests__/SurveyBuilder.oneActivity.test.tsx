@@ -1,3 +1,4 @@
+import { ApiError } from '../../../../lib/api/types';
 import { MS_1, S1, installSurveysFetch } from '../../__tests__/surveys-seam-fixtures';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -5,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EntityLinkDto } from '@ap/feature-shared';
 import { surveyKeys } from '../../hooks/useSurveys';
+import { recordSurveyReadDenialError } from '../../policy/resultsReadDenial';
 import type { Survey, SurveyQuestion } from '../../types';
 import { SurveyBuilderScreen } from '../SurveyBuilderScreen';
 
@@ -799,6 +801,116 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     expect(client.getQueryData<{ data: Survey }>(key)?.data.title).toBe('새 초안');
   });
 
+  it('C38: a shared open read preserves the focused draft fields until Start is confirmed', async () => {
+    const server = new FakeSurveyServer();
+    const confirmation = deferred<Response>();
+    server.install();
+    mountScreen();
+    const title = await screen.findByLabelText('설문 제목');
+    const description = screen.getByLabelText('설명 (선택)');
+    server.onGet = () => confirmation.promise;
+
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    fireEvent.click(within(await screen.findByTestId('survey-open-confirmation')).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.gets).toBe(2));
+    await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+    expect(title).toHaveAttribute('readonly');
+    description.focus();
+    expect(description).toHaveFocus();
+
+    const queryKey = surveyKeys.detail(SURVEY_ID);
+    server.onGet = null;
+    await act(async () => {
+      await client.refetchQueries({ queryKey, exact: true });
+    });
+    expect(client.getQueryData<{ data: Survey }>(queryKey)?.data.status).toBe('open');
+    const toolbar = within(screen.getByTestId('survey-builder-toolbar'));
+    expect(toolbar.getByText('초안', { exact: true })).toBeInTheDocument();
+    expect(screen.getByLabelText('설문 제목')).toBe(title);
+    expect(screen.getByLabelText('설명 (선택)')).toBe(description);
+    expect(description).toHaveFocus();
+
+    await act(async () => confirmation.resolve(json({ code: 'internal.unexpected', message: 'boom' }, 503)));
+    expect(within(screen.getByRole('alert')).getByText('시작됐는지 확인하지 못했습니다')).toBeInTheDocument();
+    expect(toolbar.getByText('초안', { exact: true })).toBeInTheDocument();
+    expect(screen.getByLabelText('설문 제목')).toBe(title);
+    expect(screen.getByLabelText('설명 (선택)')).toBe(description);
+    expect(description).toHaveFocus();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('C38: a shared draft is reconciled when Save returns to editing', async () => {
+    const server = new FakeSurveyServer();
+    const confirmation = deferred<Response>();
+    server.onPut = () => json({ code: 'conflict.stale_write', message: 'stale' }, 409);
+    server.install();
+    mountScreen();
+    const title = await screen.findByLabelText('설문 제목');
+    const previous = structuredClone(server.survey);
+    server.onGet = () => confirmation.promise;
+    fireEvent.change(title, { target: { value: '수정한 제목' } });
+    const save = screen.getByRole('button', { name: '초안 저장' });
+    fireEvent.click(save);
+    await waitFor(() => expect(server.gets).toBe(2));
+
+    server.onGet = null;
+    server.survey.title = '수정한 제목';
+    server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: surveyKeys.detail(SURVEY_ID), exact: true });
+    });
+    expect(title).toHaveAttribute('readonly');
+
+    await act(async () => confirmation.resolve(json(previous)));
+    await waitFor(() => expect(title).not.toHaveAttribute('readonly'));
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', { name: '비교하고 고르기' })).toBeNull();
+  });
+
+  it('C38: a shared Survey refusal ends Start before its late confirmation can publish', async () => {
+    const server = new FakeSurveyServer();
+    const confirmation = deferred<Response>();
+    server.install();
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    server.onGet = () => confirmation.promise;
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    fireEvent.click(within(await screen.findByTestId('survey-open-confirmation')).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.gets).toBe(2));
+
+    const queryKey = surveyKeys.detail(SURVEY_ID);
+    server.onGet = () => json({ code: 'permission.denied', message: 'forbidden' }, 403);
+    await act(async () => {
+      await client.refetchQueries({ queryKey, exact: true });
+      confirmation.resolve(json(server.survey));
+    });
+    expect(await screen.findByText('설문을 찾을 수 없습니다.')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-builder')).toBeNull();
+    expect(client.getQueryData(queryKey)).toBeUndefined();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('C38: a Results read denial does not turn a successful Start confirmation into a failure', async () => {
+    const server = new FakeSurveyServer();
+    const confirmation = deferred<Response>();
+    server.install();
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    server.onGet = () => confirmation.promise;
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    fireEvent.click(within(await screen.findByTestId('survey-open-confirmation')).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.gets).toBe(2));
+
+    await act(async () => {
+      recordSurveyReadDenialError(client, SURVEY_ID, new ApiError(403, {
+        code: 'permission.denied',
+        message: 'forbidden',
+      }));
+      confirmation.resolve(json(server.survey));
+    });
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+  });
+
   it('C33: comparison is withheld while Save and its confirming read are held', async () => {
     const server = new FakeSurveyServer();
     const holdPut = deferred<Response>();
@@ -943,7 +1055,7 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
       expect(qs?.data?.data.status).toBe('open');
     });
 
-    expect(screen.getByTestId('survey-builder')).toHaveFocus();
+    expect(save).toHaveFocus();
 
     // While PUT is still pending: retained title stays, «저장된 설문 보기» is NOT offered.
     expect(screen.getByLabelText('설문 제목')).toHaveValue('보류 중 제목');
@@ -954,6 +1066,7 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
       holdPut.resolve(new Response(null, { status: 200 }));
     });
     const viewStoredBtn = await screen.findByRole('button', { name: '저장된 설문 보기' });
+    expect(screen.getByTestId('survey-builder')).toHaveFocus();
     expect(screen.getByLabelText('설문 제목')).toHaveValue('보류 중 제목');
     // Both the non-draft callout and the rejected-save reason alert are shown once settled.
     expect(screen.getAllByText(/설문이 더 이상 초안 상태가 아닙니다/).length).toBeGreaterThanOrEqual(2);
