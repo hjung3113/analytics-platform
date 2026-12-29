@@ -178,6 +178,7 @@ async function asRole<T>(role: RoleId, check: () => Promise<T>): Promise<T> {
 describeMockScope(samples, adapter, new Set(EQUIPMENT.map(row => row.equipmentId)), SAMPLE_CONTEXT, check => asRole('admin', check));
 
 it('serves a dense 48-hour MCC summary and the same bars when an interior chunk is read alone', () => asRole('admin', async () => {
+  // PHOTO0108 is the measuring equipment of the MCC synthetic source; every other equipment, PHOTO0103 included, is ordinary.
   const context = { scopeId: 'MEM', from: '2026-09-24T09:00:00', to: '2026-09-26T09:00:00', selection: ['PHOTO0108'] };
   const summary = await adapter.menuQuery({ endpoint: 'mcc.summary', context, params: {} });
   expect(summary.outcome).toBe('ok');
