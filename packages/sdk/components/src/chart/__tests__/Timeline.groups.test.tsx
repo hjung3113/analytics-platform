@@ -2625,6 +2625,16 @@ describe('kept Timeline row', () => {
     expect(() => { vi.advanceTimersByTime(0); }).toThrow('mounted boom');
   });
 
+  it.each(['mounted', 'unmounted'])('C64 a move made inside a move notice keeps no start or end from a later listener while %s', mode => {
+    const view = new TimelineViewStore(), later = vi.fn();
+    if (mode === 'mounted') mount({ view });
+    view.onMove(move => { if (move.phase === 'start' && move.by === 'person') view.set({ topRowId: 'r7' }); });
+    view.onMove(move => { later(`${move.by} ${move.phase}`); });
+    act(() => { view.set({ topRowId: 'r2' }, { by: 'person' }); });
+    // Which of the two moves is told first is not promised.
+    expect(later.mock.calls.flat().sort()).toEqual(['code end', 'code start', 'person end', 'person start']);
+  });
+
   it('C62 a listener that removes a later one and adds one during a notice skips the removed one and tells the added one next', () => {
     const view = new TimelineViewStore(), removed = vi.fn(), added = vi.fn();
     let stopLater = () => {};
