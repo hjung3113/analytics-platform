@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
-import { isFocusUnclaimed } from '@ap/ui';
+import { isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 
 export function getListDenialFocusTarget(card: HTMLDivElement | null) {
   return card?.querySelector<HTMLElement>('a[href], button:not([disabled])') ?? card;
@@ -25,10 +25,10 @@ export function useDenialFocusReturn(denied: boolean, cardRef: RefObject<HTMLDiv
         }
       });
     };
-    document.addEventListener('focusin', record);
+    const stopListening = listenForFocusClaim(document, record);
     document.addEventListener('focusout', release);
     return () => {
-      document.removeEventListener('focusin', record);
+      stopListening();
       document.removeEventListener('focusout', release);
     };
   }, []);

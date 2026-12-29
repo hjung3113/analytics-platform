@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from '../components/shadcn/alert-dialog';
 import { Dialog, DialogContent, DialogTitle } from '../components/shadcn/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/shadcn/dropdown-menu';
-import { isFocusUnclaimed } from '../focusHome';
+import { isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder } from '../focusHome';
 import { useFocusHome } from '../useFocusHome';
 
 afterEach(cleanup);
@@ -503,3 +503,169 @@ it('holds focus when a second move without a destination happens in the same tur
   await settle();
   expect(hasFocus(screen.getByTestId('home'))).toBe(true);
 });
+
+// jsdom does not send the native blur when a focused element changes eligibility.
+function loseFocus(control: HTMLElement, change: () => void) {
+  control.blur();
+  change();
+}
+
+it.each(['hidden', 'inert', 'disabled', 'display', 'visibility'])('holds focus when a control becomes %s without leaving its home', async attribute => {
+  render(<Home name="home"><section><button type="button">control</button></section></Home>);
+  const control = button('control');
+  control.focus();
+  loseFocus(control, () => {
+    if (attribute === 'display') control.closest('section')!.style.display = 'none';
+    else if (attribute === 'visibility') control.style.visibility = 'hidden';
+    else if (attribute === 'inert') control.parentElement!.setAttribute(attribute, '');
+    else control.setAttribute(attribute, '');
+  });
+  await settle();
+  expect(hasFocus(screen.getByTestId('home'))).toBe(true);
+});
+
+it.each(['none', 'Shift', 'Tab', 'pointerdown', 'mousedown', 'focus'] as const)(
+  'returns an enabled control only while its transferred hold stands (%s)', async interaction => {
+    render(<><Home name="outer">
+      <Home name="inner"><fieldset><button type="button">control</button></fieldset></Home>
+    </Home><button type="button">outside</button></>);
+    const control = button('control');
+    const fieldset = control.closest('fieldset')!;
+    const inner = screen.getByTestId('inner');
+    const outer = screen.getByTestId('outer');
+    control.focus();
+    loseFocus(control, () => { fieldset.disabled = true; });
+    await settle();
+    expect(hasFocus(inner)).toBe(true);
+    // The inner home becomes inert while the control still waits to be enabled.
+    loseFocus(inner, () => inner.setAttribute('inert', ''));
+    await settle();
+    expect(hasFocus(outer)).toBe(true);
+    if (interaction === 'Shift' || interaction === 'Tab') fireEvent.keyDown(outer, { key: interaction });
+    if (interaction === 'pointerdown') fireEvent.pointerDown(outer);
+    if (interaction === 'mousedown') fireEvent.mouseDown(outer);
+    if (interaction === 'focus') button('outside').focus();
+    inner.removeAttribute('inert');
+    fieldset.disabled = false;
+    await settle();
+    expect(hasFocus(interaction === 'focus' ? button('outside') : interaction === 'none' || interaction === 'Shift' ? control : outer)).toBe(true);
+  },
+);
+
+it.each(['hidden', 'inert', 'aria-hidden', 'layout'] as const)(
+  'asks the last holder again when %s settles after a loss outside any home', async covering => {
+    render(<><button type="button">control</button><section><button type="button">fallback</button></section></>);
+    const fallback = button('fallback');
+    const layer = fallback.parentElement!;
+    if (covering !== 'layout') layer.setAttribute(covering, 'true');
+    let candidate = covering === 'layout' ? null : fallback;
+    const choose = vi.fn(() => candidate);
+    const remove = setLastFocusHolder(choose);
+    const report = vi.fn();
+    const stop = listenForFocusClaim(document, report, true);
+    try {
+      const control = button('control');
+      control.focus();
+      loseFocus(control, () => { control.hidden = true; });
+      await Promise.resolve();
+      expect(choose).not.toHaveBeenCalled();
+      await settle();
+      expect(choose).toHaveBeenCalledTimes(1);
+      expect(hasFocus(document.body)).toBe(true);
+      if (covering === 'layout') {
+        candidate = fallback;
+        notifyFocusLayoutSettled();
+      } else layer.removeAttribute(covering);
+      await settle();
+      expect(choose).toHaveBeenCalledTimes(2);
+      expect(hasFocus(fallback)).toBe(true);
+      expect(isFocusUnclaimed()).toBe(true);
+      expect(report).toHaveBeenCalledTimes(1);
+    } finally { stop(); remove(); }
+  },
+);
+
+it('does not replay an old loss when the last holder is installed or replaced', async () => {
+  render(<><button type="button">control</button><button type="button">fallback</button></>);
+  const control = button('control');
+  const choose = vi.fn(() => button('fallback'));
+  control.focus();
+  loseFocus(control, () => { control.hidden = true; });
+  const removeFirst = setLastFocusHolder(choose);
+  const removeSecond = setLastFocusHolder(choose);
+  removeFirst();
+  try {
+    notifyFocusLayoutSettled();
+    await settle();
+    expect(choose).not.toHaveBeenCalled();
+    control.hidden = false;
+    control.focus();
+    loseFocus(control, () => { control.hidden = true; });
+    removeSecond();
+    await settle();
+    expect(choose).not.toHaveBeenCalled();
+  } finally { removeSecond(); }
+});
+
+it.each(['none', 'mousedown', 'claim'] as const)(
+  'classifies capture blur after removal and gives the next focus arrival priority (%s)', async interaction => {
+    render(<><button type="button">fallback</button><button type="button">outside</button></>);
+    const fallback = button('fallback');
+    const outside = button('outside');
+    const choose = vi.fn(() => fallback);
+    const remove = setLastFocusHolder(choose);
+    const control = document.body.appendChild(document.createElement('button'));
+    try {
+      control.focus();
+      loseFocus(control, () => control.remove());
+      if (interaction === 'mousedown') fireEvent.mouseDown(document.body);
+      if (interaction === 'claim') outside.focus();
+      await settle();
+      expect(choose).toHaveBeenCalledTimes(interaction === 'none' ? 1 : 0);
+      expect(hasFocus(interaction === 'none' ? fallback : interaction === 'claim' ? outside : document.body)).toBe(true);
+    } finally { remove(); }
+  },
+);
+
+it('watches the current control when the last holder is installed, and watches a held control once claimed', async () => {
+  render(<><button type="button">control</button><button type="button">fallback</button><button type="button">next</button></>);
+  const control = button('control');
+  const fallback = button('fallback');
+  const next = button('next');
+  control.focus();
+  let candidate = fallback;
+  const remove = setLastFocusHolder(() => candidate);
+  try {
+    loseFocus(control, () => { control.hidden = true; });
+    await settle();
+    expect(hasFocus(fallback)).toBe(true);
+    fireEvent.keyDown(fallback, { key: 'Enter' });
+    expect(isFocusUnclaimed()).toBe(false);
+    candidate = next;
+    loseFocus(fallback, () => { fallback.hidden = true; });
+    await settle();
+    expect(hasFocus(next)).toBe(true);
+  } finally { remove(); }
+  expect(isFocusUnclaimed()).toBe(false);
+});
+
+it.each(['Shift', 'Tab', 'mousedown'] as const)(
+  'keeps a waiting disabled-control return only while the loss stands (%s)', async interaction => {
+    render(<button type="button">control</button>);
+    const control = button('control');
+    const choose = vi.fn(() => null);
+    const remove = setLastFocusHolder(choose);
+    try {
+      control.focus();
+      loseFocus(control, () => control.setAttribute('disabled', ''));
+      await settle();
+      expect(choose).toHaveBeenCalledTimes(1);
+      expect(hasFocus(document.body)).toBe(true);
+      if (interaction === 'mousedown') fireEvent.mouseDown(document.body);
+      else fireEvent.keyDown(document.body, { key: interaction });
+      control.removeAttribute('disabled');
+      await settle();
+      expect(hasFocus(interaction === 'Shift' ? control : document.body)).toBe(true);
+    } finally { remove(); }
+  },
+);

@@ -5,7 +5,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEve
 import { useI18n, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, PlatformPage, QueryView, type OrderedTrackLoadState } from '@ap/components';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
-import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, isFocusUnclaimed } from '@ap/ui';
+import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { CHART_KINDS, chartCatalogEndpoint, isCatalogKind, type CatalogData } from '../../endpoints';
 import { BreakdownNodeRejection, invalidBreakdownNode } from './BreakdownBars';
 import { CatalogChart } from './CatalogChart';
@@ -110,8 +110,7 @@ function CatalogWorkspace({ query, rejectedNode, onSequenceLoad }: { query: Quer
         closeSupport({ returnFocus: false });
       }
     };
-    doc.addEventListener('focusin', dismissOnFocusOutside, true);
-    return () => doc.removeEventListener('focusin', dismissOnFocusOutside, true);
+    return listenForFocusClaim(doc, dismissOnFocusOutside, true);
   }, [closeSupport, overlayOpen]);
   function resize(next: number) { setPreference(old => ({ ...old, width: Math.max(SUPPORT_MIN_WIDTH, Math.min(maxWidth, next)) })); }
   function separatorKey(event: KeyboardEvent) {

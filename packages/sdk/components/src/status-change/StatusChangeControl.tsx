@@ -4,6 +4,7 @@ import {
   Button, DecisionReasonField, FormSurfaceHost, FormSurfaceSubmit, useFormSurface, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
   requiredDecisionReasonError, type Tone,
   isFocusUnclaimed,
+  listenForFocusClaim,
 } from '@ap/ui';
 import { useDetailReading } from '../drawer/DetailRegions';
 import { STATUS_CHANGE_MESSAGES } from './messages';
@@ -316,8 +317,7 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
     };
     trackFocus();
     // Remember a move even if that control later loses focus.
-    control.ownerDocument.addEventListener('focusin', trackFocus, true);
-    return () => control.ownerDocument.removeEventListener('focusin', trackFocus, true);
+    return listenForFocusClaim(control.ownerDocument, trackFocus, true);
   }, [reading]);
 
   useLayoutEffect(() => {

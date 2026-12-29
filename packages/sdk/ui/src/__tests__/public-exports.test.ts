@@ -61,7 +61,7 @@ const PUBLIC_EXPORTS = [
   'Textarea', 'ToggleGroup', 'ToggleGroupItem', 'DialogContentBare', 'TabsListBase', 'TabsTriggerBase',
   'KeyboardShortcut', 'SkeletonBlocks', 'SkeletonRows',
   'FORM_SURFACE_MESSAGES', 'FormSurfaceHost', 'FormSurfaceSubmit', 'requestFormExit', 'useFormSurface',
-  'DIALOG_CONTENT_MOTION', 'POPPER_CONTENT_MOTION', 'SCRIM_MOTION', 'SELECT_CONTENT_MOTION', 'SHEET_CONTENT_MOTION', 'readMotionTiming', 'useListMotion', 'useIsTruncated', 'isToastTarget', 'useMovableHost', 'isFocusUnclaimed', 'useFocusHome',
+  'DIALOG_CONTENT_MOTION', 'POPPER_CONTENT_MOTION', 'SCRIM_MOTION', 'SELECT_CONTENT_MOTION', 'SHEET_CONTENT_MOTION', 'readMotionTiming', 'useListMotion', 'useIsTruncated', 'isToastTarget', 'useMovableHost', 'canTakeFocus', 'isFocusUnclaimed', 'listenForFocusClaim', 'notifyFocusLayoutSettled', 'setLastFocusHolder', 'useFocusHome',
 ];
 
 it('pins the @ap/ui public export names', () => {

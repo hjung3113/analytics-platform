@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel, isFocusUnclaimed } from '@ap/ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel, isFocusUnclaimed, listenForFocusClaim } from '@ap/ui';
 import { ChevronDown } from 'lucide-react';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { isClosedProjectStage, STAGE_TEXT, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type Page, type ProjectEvent, type ReadState, type RoundDetail, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
@@ -137,7 +137,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
     if (doc.activeElement !== button) focus.abort();
     // Native disabling or detaching the opener may leave focus on body. A newer interaction ends our claim to focus.
     const cancel = () => focus.abort();
-    doc.addEventListener('focusin', cancel, { capture: true, signal: focus.signal });
+    listenForFocusClaim(doc, cancel, { capture: true, signal: focus.signal });
     doc.addEventListener('pointerdown', cancel, { capture: true, signal: focus.signal });
     return cancel;
   }

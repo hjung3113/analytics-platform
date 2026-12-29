@@ -41,6 +41,7 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, b
     // Decided once a move of focus is over: a control may send it back to the row. Captured, so one that stops the event still counts.
     let timer = 0;
     const moved = () => { clearTimeout(timer); timer = window.setTimeout(check); };
+    // eslint-disable-next-line ap/no-raw-focusin -- Row retention follows the actual focus location, including a temporary hold.
     document.addEventListener('focusin', moved, true);
     document.addEventListener('focusout', moved, true);
     return () => { clearTimeout(timer); document.removeEventListener('focusin', moved, true); document.removeEventListener('focusout', moved, true); };

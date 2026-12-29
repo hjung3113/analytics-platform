@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { PRODUCTIVITY } from './contract-helpers';
 import { expect, test } from './origin-guard';
-import { mainHeading } from './support';
+import { evidence, mainHeading } from './support';
 
 // #5033: lost focus when a focused control disappears or a closing dialog returns focus to a hidden card.
 type Node = { type: 'group'; panes: string[]; active: string } | { type: 'branch'; dir: 'row' | 'column'; sizes: number[]; children: Node[] };
@@ -84,4 +84,68 @@ test('나란히 둔 두 화면의 너비 조절 손잡이에 포커스를 둔 �
   await expect(divider).toHaveCount(0);
 
   await expect.poll(() => focusState(page)).toEqual({ onBody: false, inVisibleCard: true });
+});
+
+test.describe('포커스를 잃은 작업 영역 컨트롤', () => {
+  const panel = (page: Page) => page.locator('[data-dock-panel="motion-breakdown"][data-dock-visible="true"]');
+  const probe = (page: Page) => panel(page).locator('[data-focus-probe]');
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto(SOURCE);
+    await expect(panel(page)).toBeVisible();
+    await expect(panel(page).getByRole('button').first()).toBeVisible();
+    await panel(page).evaluate(element => {
+      const wrap = document.createElement('div');
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.dataset.focusProbe = '';
+      control.textContent = '포커스 점검';
+      wrap.append(control);
+      element.prepend(wrap);
+    });
+    await probe(page).focus();
+    await expect(probe(page)).toBeFocused();
+  });
+
+  for (const attribute of ['hidden', 'inert', 'disabled'] as const) {
+    test(`${attribute} 상태가 되면 작업 영역 패널이 포커스를 받는다`, async ({ page }, testInfo) => {
+      await probe(page).evaluate((control, attribute) => {
+        (attribute === 'inert' ? control.parentElement! : control).setAttribute(attribute, '');
+      }, attribute);
+      await expect(panel(page)).toBeFocused();
+      await evidence(page, testInfo, `focus-home-${attribute}`);
+    });
+  }
+
+  for (const tab of [false, true]) {
+    test(`다시 활성화된 컨트롤의 포커스 복귀 (Tab 이동=${tab})`, async ({ page }, testInfo) => {
+      await probe(page).evaluate(control => control.setAttribute('disabled', ''));
+      await expect(panel(page)).toBeFocused();
+      if (tab) {
+        await page.keyboard.press('Tab');
+        await expect(panel(page)).not.toBeFocused();
+      }
+      await probe(page).evaluate(control => control.removeAttribute('disabled'));
+      if (tab) await expect(probe(page)).not.toBeFocused();
+      else await expect(probe(page)).toBeFocused();
+      await evidence(page, testInfo, tab ? 'focus-home-after-tab' : 'focus-home-restored');
+    });
+  }
+
+  // A press inside a panel focuses the panel itself (tabindex -1), so the empty ground is outside the app.
+  test('빈 곳을 누르면 포커스가 본문에 남는다', async ({ page }, testInfo) => {
+    await page.evaluate(() => {
+      const pad = document.createElement('div');
+      pad.dataset.focusProbePad = '';
+      pad.style.cssText = 'position:fixed;inset:0 auto auto 0;width:24px;height:24px;z-index:9999';
+      document.body.append(pad);
+    });
+    await page.locator('[data-focus-probe-pad]').click();
+    // Two frames: a holder that took the press for a loss would have acted by then.
+    const onBody = await page.evaluate(() => new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => resolve(document.activeElement === document.body), 0)));
+    }));
+    expect(onBody).toBe(true);
+    await evidence(page, testInfo, 'focus-home-empty-press');
+  });
 });

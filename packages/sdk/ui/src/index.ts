@@ -29,7 +29,7 @@ export { readLocalStorage, writeLocalStorage } from './utils/storage';
 export { DetailPanelSlotProvider, useDetailPanelSlot, useDetailPanelSlotHost } from './DetailPanelSlot';
 export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 export { useMovableHost } from './useMovableHost';
-export { isFocusUnclaimed } from './focusHome';
+export { canTakeFocus, isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder } from './focusHome';
 export { useFocusHome } from './useFocusHome';
 
 // Layout shells (ADR-0020 — exactly three shells), panel, toolbar, forms, feedback: moved from FeedbackOps (#442, ADR-0046).

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
+import { setLastFocusHolder } from '@ap/ui';
+import { act } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -225,3 +227,26 @@ it.each(['Cancel', 'Escape', 'outside focus then blur', 'stage navigation'] as c
     expect(screen.getByRole('textbox', { name: '받는 사람' })).toHaveValue('합성 검증팀');
   },
 );
+
+
+it.each(['hold', 'move'])('preserves Send dismissal recovery only while outside focus is a %s', async kind => {
+  const outside = document.body.appendChild(document.createElement('button'));
+  const remove = setLastFocusHolder(() => outside);
+  const form = (suspended: boolean) => <WorkspaceSendForm roundId={roundId} sentLabel="보냄" submitLabel="보냄 기록" suspended={suspended} />;
+  try {
+    const view = render(form(false));
+    const { dialog, recipient } = openSend();
+    view.rerender(form(true));
+    expect(recipient).toHaveFocus();
+    // jsdom does not dispatch the blur when React removes the dialog.
+    act(() => {
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      fireEvent.blur(recipient);
+    });
+    expect(dialog).not.toBeInTheDocument();
+    if (kind === 'hold') await waitFor(() => expect(outside).toHaveFocus());
+    else outside.focus();
+    view.rerender(form(false));
+    expect(kind === 'hold' ? screen.getByRole('button', { name: '보냄 기록' }) : outside).toHaveFocus();
+  } finally { remove(); outside.remove(); }
+});

@@ -10,7 +10,7 @@ import type {
   VocClusterSuggestionItem,
   VocClusterSuggestionsResponse,
 } from '@ap/feature-shared';
-import { Button, ObjectRow, PermissionBlockedPanel, SkeletonRows } from '@ap/ui';
+import { Button, ObjectRow, PermissionBlockedPanel, SkeletonRows, listenForFocusClaim } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clusterSuggestionsKey, useClusterSuggestions } from '../../hooks/useClusterSuggestions';
@@ -181,10 +181,10 @@ export function ClusterSuggestionSession({
       listNode.current?.focus();
       setFocus(null);
     }, 1000);
-    document.addEventListener('focusin', onFocusIn);
+    const stopListening = listenForFocusClaim(document, onFocusIn);
     return () => {
       clearTimeout(fallback);
-      document.removeEventListener('focusin', onFocusIn);
+      stopListening();
     };
   }, [focus]);
 

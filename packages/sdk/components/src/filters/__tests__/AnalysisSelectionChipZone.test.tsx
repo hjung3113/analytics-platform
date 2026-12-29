@@ -1,3 +1,4 @@
+import { setLastFocusHolder } from '@ap/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { groupId, NO_FEATURES, spaceId } from '@ap/contracts';
@@ -718,4 +719,30 @@ it('opens and clears from the action menu inside the folded chip list', async ()
   await user.click(screen.getByRole('menuitem', { name: '지우기' }));
   expect(new URLSearchParams(window.location.search).has('equip')).toBe(false);
   expect(zone().getByRole('button', { name: 'module 선택 지우기' })).toHaveFocus();
+});
+
+it.each(['hold', 'move'])('keeps the deferred chip clear recovery only while outside focus is a %s', async kind => {
+  let apply: (() => void) | undefined;
+  function DeferredPane({ children }: { children: ReactNode }) {
+    const [pane, setPane] = useState<PaneScreen>({ menuId: 'home', params: {}, query: '?v=1&equip=E1&mod=M1' });
+    return <PaneScreenProvider paneId="pane" screen={pane} onLeave={vi.fn()} onChange={next => { apply = () => setPane(next); }}>
+      {children}
+    </PaneScreenProvider>;
+  }
+  const outside = document.body.appendChild(document.createElement('button'));
+  const remove = setLastFocusHolder(() => outside);
+  try {
+    await mountSelections('', [equipment, module], undefined, children => <DeferredPane>{children}</DeferredPane>);
+    const control = zone().getByRole('button', { name: 'module 선택 지우기' });
+    control.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(apply).toBeTypeOf('function');
+    if (kind === 'hold') {
+      control.blur();
+      control.hidden = true;
+      await waitFor(() => expect(outside).toHaveFocus());
+    } else outside.focus();
+    act(() => apply!());
+    expect(kind === 'hold' ? zone().getByRole('button', { name: 'equipment 선택 지우기' }) : outside).toHaveFocus();
+  } finally { remove(); outside.remove(); }
 });
