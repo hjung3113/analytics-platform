@@ -67,7 +67,7 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
       onOpenAutoFocus={event => {
         event.preventDefault();
         // §26: the control that started the move, whatever usage `via` it carries (a link, a button, a drawer control). A
-        // history move and a move nothing focused started fall back to main.
+        // history move and a move nothing focused started have none.
         opener.current = request.via !== 'history' ? starterOf(document.activeElement) : null;
         safe.current?.focus();
       }}
