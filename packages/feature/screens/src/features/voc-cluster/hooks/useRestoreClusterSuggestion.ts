@@ -15,6 +15,7 @@ export function useRestoreClusterSuggestion() {
       actorContext?: string | undefined;
       body: RestoreVocClusterSuggestionRequest;
       idempotencyKey: string;
+      onSaved?: (() => void) | undefined;
     }) =>
       (
         await apiRequest(
@@ -27,9 +28,10 @@ export function useRestoreClusterSuggestion() {
           },
         )
       ).data,
-    onError: (error, intent) => evictDeniedClusterSuggestion(client, error, intent),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['voc-cluster-suggestions'] });
+    onError: (error, intent) => { void evictDeniedClusterSuggestion(client, error, intent); },
+    onSuccess: (_result, intent) => {
+      intent.onSaved?.();
+      void client.invalidateQueries({ queryKey: ['voc-cluster-suggestions'] });
     },
   });
 }

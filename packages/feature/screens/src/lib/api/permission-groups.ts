@@ -47,5 +47,5 @@ export function usePermissionGroups(query: ListPermissionGroupsQuery = {}, enabl
 }
 export function usePermissionGroupWrite<T, R>(write: (args: T) => Promise<R>) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: write, retry: false, onSuccess: () => client.invalidateQueries({ queryKey: permissionGroupsKey }) });
+  return useMutation({ mutationFn: write, retry: false, onSuccess: () => { void client.invalidateQueries({ queryKey: permissionGroupsKey }); } });
 }

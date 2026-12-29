@@ -962,11 +962,7 @@ describe('TaskRequestsRoute conversion milestone picker', () => {
     });
   });
 
-  it.each([
-    ['actor', '담당 개발자'],
-    ['team', '팀 · 실행팀'],
-    ['none', '담당자 없음'],
-  ])('reports returned automatic assignee %s and links the Task', async (kind, expected) => {
+  it.each(['actor', 'team', 'none'])('acknowledges conversion and links the Task with automatic assignment %s', async (kind) => {
     api.convertTaskRequest.mockReset().mockResolvedValue({
       id: taskRequest.id,
       display_id: 'TASK-7',
@@ -986,11 +982,7 @@ describe('TaskRequestsRoute conversion milestone picker', () => {
     await openConvertForm();
     expect(screen.getByText('자동 배정은 설정된 기본값을 사용합니다.')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('task-request-convert-submit'));
-    await waitFor(() =>
-      expect(toast.success.mock.calls[0]?.[0]).toEqual(
-        `Task TASK-7로 전환했습니다. 담당자: ${expected}`,
-      ),
-    );
+    await waitFor(() => expect(toast.success.mock.calls[0]?.[0]).toEqual('Task를 만들었습니다.'));
     const body = convertTaskRequestRequestSchema.parse(api.convertTaskRequest.mock.calls[0]?.[1]);
     expect(body).not.toHaveProperty('assignee_actor_id');
     expect(toast.success.mock.calls[0]?.[1]).toMatchObject({

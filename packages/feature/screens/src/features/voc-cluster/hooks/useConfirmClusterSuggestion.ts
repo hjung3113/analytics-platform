@@ -17,6 +17,7 @@ export function useConfirmClusterSuggestion() {
       actorContext?: string | undefined;
       body: ConfirmVocClusterSuggestionRequest;
       idempotencyKey: string;
+      onSaved?: (() => void) | undefined;
     }) =>
       (
         await apiRequest(
@@ -29,10 +30,11 @@ export function useConfirmClusterSuggestion() {
           },
         )
       ).data,
-    onError: (error, intent) => evictDeniedClusterSuggestion(client, error, intent),
-    onSuccess: async () => {
+    onError: (error, intent) => { void evictDeniedClusterSuggestion(client, error, intent); },
+    onSuccess: (_result, intent) => {
+      intent.onSaved?.();
       invalidateNavCounts(client);
-      await Promise.all([
+      void Promise.all([
         client.invalidateQueries({ queryKey: ['voc-clusters'] }),
         invalidateRecovery(client),
         client.invalidateQueries({ queryKey: ['voc-cluster-suggestions'] }),

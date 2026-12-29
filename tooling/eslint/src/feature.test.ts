@@ -35,6 +35,36 @@ const SCREENS = 'packages/feature/screens' as const;
 // The feature UI primitives live in the screens package since #2211 (src/ui); the shared-policy tests below probe the same package directory.
 const UI = SCREENS;
 
+describe('save and read ownership', () => {
+  it.each([
+    'useMutation({ onSuccess: async () => { await client.invalidateQueries({}); } });',
+    'useMutation({ onSuccess: () => client.refetchQueries({}) });',
+    'useMutation({ onSuccess: () => Promise.all([client.invalidateQueries({})]) });',
+  ])('detects a save coupled to a read: %s', async (code) => {
+    expect(await lint(SCREENS, 'src/save-probe.ts', code)).toContain('ap/no-save-read-wait');
+  });
+
+  it.each([
+    'useMutation({ onSuccess: (answer) => client.setQueryData(["row"], answer) });',
+    'useMutation({ onMutate: () => client.setQueriesData({}, (previous) => previous) });',
+  ])('detects a cache edit: %s', async (code) => {
+    expect(await lint(SCREENS, 'src/save-probe.ts', code)).toContain('ap/no-screen-cache-write');
+  });
+
+  it('permits staling queries and an independent explicit reread', async () => {
+    const rules = await lint(SCREENS, 'src/save-probe.ts', `
+      useMutation({ onSuccess: () => { void client.invalidateQueries({}); } });
+      export const retry = async () => { await client.refetchQueries({}); };
+    `);
+    expect(rules).not.toContain('ap/no-save-read-wait');
+  });
+
+  it('requires deleting spent exceptions', async () => {
+    const rules = await lint(SCREENS, 'src/features/findings/hooks/useFindingStatusMutation.ts', 'export {};');
+    expect(rules).toContain('ap/no-screen-cache-write');
+  });
+});
+
 describe('feature full-source presets: correctness policy carried over from the Biome lint', () => {
   it.each([
     ['non-null assertion', 'export const f = (a?: string) => a!;\n', '@typescript-eslint/no-non-null-assertion'],

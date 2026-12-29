@@ -22,9 +22,9 @@ export function useVocNoFollowUp() {
             : {}),
         },
       ),
-    onSuccess: async (_, intent) => {
+    onSuccess: (_, intent) => {
       invalidateNavCounts(client);
-      await Promise.all([
+      void Promise.all([
         client.invalidateQueries({ queryKey: vocDetailQueryKey(intent.vocId) }),
         client.invalidateQueries({ queryKey: ['vocs'] }),
         invalidateRecovery(client),

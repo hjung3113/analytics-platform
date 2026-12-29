@@ -1,234 +1,120 @@
-// What this screen knows from its own triage writes: the newest saved record a PATCH answered per VOC, and the command that has no answer
-// yet. Owned by TriageScreen beside the kept picks, so it outlives the panel, the tab and the system the command was pressed on.
 import type { VocListItem } from '@ap/feature-shared';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { hashKey, type QueryKey } from '@tanstack/react-query';
+import { useRef } from 'react';
+import { useSaveFrame } from '../../../lib/query/useSaveFrame';
 import { isOlderUpdatedAt } from '../../../lib/updated-at';
-import { type TriageInput, type TriageOutput, isTriageFullOutput } from '../lib/triage-types';
+import { isTriageFullOutput, type TriageInput, type TriageOutput } from '../lib/triage-types';
 
-interface RunningCommand {
+type Look = {
   input: TriageInput;
-  /** The saved record the command was pressed on. */
-  base: VocListItem;
-  undone: boolean;
-  /** True while this unanswered command keeps the VOC off the queue. */
   excludes: boolean;
-  /** What the queue row shows until the answer. Absent: the row's own value. */
   postponed?: string | null;
-  /** The answer of a command undone before it, kept for a refused undo. */
-  forward?: VocListItem;
-  /** Access to the VOC ended: the command still holds it, but its answer is not kept. */
-  dropped?: boolean;
-}
+  /** Transport-only version for the next command. */
+  version?: string;
+  undoPostponement?: string | null;
+};
+type Handle = { saved(): void; failed(): void; change(target: Look): void };
+type Step = { handle: Handle; target: Look };
+type Steps = { forward: Step; undo?: Step };
 
-interface State {
-  saved: Readonly<Record<string, VocListItem>>;
-  running: Readonly<Record<string, readonly RunningCommand[]>>;
-}
-
-const EMPTY: State = { saved: {}, running: {} };
-
-type Action =
-  | { type: 'begin'; input: TriageInput; base: VocListItem; undone: boolean; excludes: boolean }
-  | { type: 'undo'; input: TriageInput }
-  | { type: 'answer'; input: TriageInput; output: TriageOutput | null | undefined }
-  | { type: 'end'; input: TriageInput; output?: TriageOutput | null | undefined }
-  | { type: 'conflict'; vocId: string; currentUpdatedAt: unknown }
-  | { type: 'drop'; vocId?: string };
-
-function omit<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
-  const { [key]: _removed, ...rest } = record;
-  return rest;
-}
-
-/** The later of two saved records; the first when they are equal. Returns the object it was given. */
+/** Both candidates came from reads. */
 export function newerRecord(first: VocListItem, second: VocListItem | undefined): VocListItem {
   return second !== undefined && isOlderUpdatedAt(first.updated_at, second.updated_at) ? second : first;
 }
 
-function answeredRecord(
-  { input, base, undone, dropped }: RunningCommand,
-  output: TriageOutput | null | undefined,
-): VocListItem | undefined {
-  if (
-    dropped ||
-    output == null ||
-    !isTriageFullOutput(output) ||
-    typeof output.triage_state !== 'string'
-  ) {
-    return undefined;
+export function useTriageOwnWrites(scope = '') {
+  const frame = useSaveFrame<Look>(scope);
+  const commands = useRef(new WeakMap<TriageInput, Steps>());
+  const matchesQueue = (key: QueryKey) => {
+    if (key[0] !== 'vocs' || key[1] !== 'triage' || key[2] === 'more') return false;
+    if (scope === '') return true;
+    const filters = key[5] as { 'filter.analytics_area'?: string[] } | undefined;
+    return hashKey([key[3], key[2], filters?.['filter.analytics_area']?.[0]]) === scope;
+  };
+  const looks: Record<string, Look> = {};
+  const running: Record<string, true> = {};
+  const visibleSteps = new Map<TriageInput, Look>();
+  for (const { id, answeredAt } of frame.owned) if (answeredAt === null) running[id] = true;
+  for (const { target } of frame.commands) visibleSteps.set(target.input, target);
+  for (const target of visibleSteps.values()) {
+    const id = target.input.vocId;
+    const prior = looks[id];
+    looks[id] = { ...prior, ...target, excludes: prior?.excludes === true || target.excludes };
   }
-  // The server writes review_postponed_at and updated_at with one NOW();
-  // every other command keeps the click-time postponement or clears it.
-  const postponed = input.kind === 'skip' && !undone ? output.updated_at : base.review_postponed_at;
-  return {
-    ...base,
-    id: output.id,
-    display_id: output.display_id ?? base.display_id,
-    title: output.title ?? base.title,
-    primary_managed_system_id: output.primary_managed_system_id ?? base.primary_managed_system_id,
-    reporter_id: output.reporter_id ?? base.reporter_id,
-    severity: output.severity !== undefined ? output.severity : base.severity,
-    analytics_area_id:
-      output.analytics_area_id !== undefined ? output.analytics_area_id : base.analytics_area_id,
-    owner_user_id: output.owner_user_id !== undefined ? output.owner_user_id : base.owner_user_id,
-    owner_team_id: output.owner_team_id !== undefined ? output.owner_team_id : base.owner_team_id,
-    reporter_facing_status: output.reporter_facing_status ?? base.reporter_facing_status,
-    triage_state: output.triage_state,
-    source_context: output.source_context ?? base.source_context,
-    created_at: output.created_at ?? base.created_at,
-    updated_at: output.updated_at,
-    review_postponed_at: output.triage_state === 'untriaged' ? postponed : null,
-  };
-}
 
-function updateEntries(
-  running: State['running'],
-  vocId: string,
-  entries: readonly RunningCommand[],
-): State['running'] {
-  return entries.length === 0 ? omit(running, vocId) : { ...running, [vocId]: entries };
-}
+  function start(target: Look): Step {
+    const { input, excludes } = target;
+    const confirmation = excludes ? matchesQueue : (key: QueryKey) =>
+      matchesQueue(key) || (key[0] === 'voc' && key[1] === input.vocId);
+    const handle = frame.begin(input.vocId, target, [confirmation], false);
+    return { target, handle };
+  }
 
-function removeEntry(running: State['running'], vocId: string, input: TriageInput): State['running'] {
-  const entries = running[vocId];
-  if (!entries) return running;
-  return updateEntries(
-    running,
-    vocId,
-    entries.filter((entry) => entry.input !== input),
-  );
-}
-
-function finish(state: State, command: RunningCommand, record: VocListItem | undefined): State {
-  const { vocId } = command.input;
-  const known = state.saved[vocId];
-  return {
-    running: removeEntry(state.running, vocId, command.input),
-    saved: record === undefined ? state.saved : { ...state.saved, [vocId]: newerRecord(record, known) },
-  };
-}
-
-function reducer(state: State, action: Action): State {
-  if (action.type === 'drop') {
-    const ids = action.vocId === undefined ? Object.keys({ ...state.saved, ...state.running }) : [action.vocId];
-    return ids.reduce((next, id) => {
-      const entries = next.running[id];
-      if (entries === undefined && !(id in next.saved)) return next;
-      return {
-        saved: omit(next.saved, id),
-        running: entries
-          ? {
-              ...next.running,
-              [id]: entries.map((entry) => ({
-                input: entry.input,
-                base: entry.base,
-                undone: entry.undone,
-                excludes: entry.excludes,
-                dropped: true,
-              })),
-            }
-          : next.running,
+  function begin(input: TriageInput, base: VocListItem, undone = false, excludes = false) {
+    const existing = commands.current.get(input);
+    if (undone && existing) {
+      const target: Look = {
+        input,
+        excludes: existing.undo ? false : existing.forward.target.excludes,
+        postponed: base.review_postponed_at ?? null,
       };
-    }, state);
+      if (existing.undo) {
+        existing.undo.target = target;
+        existing.undo.handle.change(target);
+      } else existing.undo = start(target);
+      return;
+    }
+    const target: Look = { input, excludes };
+    if (input.kind === 'skip') target.postponed = new Date().toISOString();
+    if (undone) {
+      target.excludes = false;
+      target.postponed = base.review_postponed_at ?? null;
+    }
+    const step = start(target);
+    commands.current.set(input, undone ? { forward: step, undo: step } : { forward: step });
   }
-  if (action.type === 'conflict') {
-    // A write without If-Match can commit later with an earlier time. The server then holds an older version than this one.
-    const known = state.saved[action.vocId];
-    const stale = known && typeof action.currentUpdatedAt === 'string' && isOlderUpdatedAt(action.currentUpdatedAt, known.updated_at);
-    return stale ? { ...state, saved: omit(state.saved, action.vocId) } : state;
-  }
-  const { vocId } = action.input;
-  const entries = state.running[vocId] ?? [];
-  const index = entries.findIndex((entry) => entry.input === action.input);
-  if (action.type === 'begin') {
-    if (index !== -1) return state;
-    const { input, base, undone, excludes } = action;
-    const postponed = input.kind === 'skip' && !undone ? { postponed: new Date().toISOString() } : {};
-    return {
-      ...state,
-      running: { ...state.running, [vocId]: [...entries, { input, base, undone, excludes, ...postponed }] },
-    };
-  }
-  const command = index === -1 ? undefined : entries[index];
-  if (!command) return state;
-  const replace = (nextCommand: RunningCommand): State => {
-    const nextEntries = [...entries];
-    nextEntries[index] = nextCommand;
-    return { ...state, running: { ...state.running, [vocId]: nextEntries } };
-  };
-  switch (action.type) {
-    case 'undo':
-      return replace({
-        ...command,
-        undone: true,
-        excludes: false,
-        postponed: command.base.review_postponed_at,
+
+  function settle(input: TriageInput, output: TriageOutput | null | undefined, undone: boolean) {
+    const command = commands.current.get(input);
+    if (!command) return;
+    const step = undone ? (command.undo ?? command.forward) : command.forward;
+    if (output == null) {
+      step.handle.failed();
+      if (!undone) command.undo?.handle.failed();
+      return;
+    }
+    if (isTriageFullOutput(output)) {
+      const transport = input.kind === 'skip'
+        ? { undoPostponement: undone ? null : output.updated_at }
+        : {};
+      step.handle.change({
+        ...step.target, ...transport,
+        excludes: undone ? false : step.target.excludes,
+        version: output.updated_at,
       });
-    case 'answer': {
-      if (!command.undone) return finish(state, command, answeredRecord(command, action.output));
-      const forward = answeredRecord({ ...command, undone: false }, action.output);
-      return forward ? replace({ ...command, forward }) : state;
     }
-    case 'end': {
-      if (action.output != null && !isTriageFullOutput(action.output)) {
-        return {
-          saved: omit(state.saved, vocId),
-          running: removeEntry(state.running, vocId, command.input),
-        };
-      }
-      return finish(state, command, answeredRecord(command, action.output) ?? command.forward);
-    }
+    step.handle.saved();
   }
+
+  return {
+    running,
+    looks,
+    begin,
+    undo: (input: TriageInput) => {
+      const command = commands.current.get(input);
+      if (command && !command.undo) command.undo = start({ input, excludes: false, postponed: null });
+    },
+    answer: (input: TriageInput, output?: TriageOutput | null) => settle(input, output, false),
+    end: (input: TriageInput, output?: TriageOutput | null) => settle(input, output, true),
+    dropVoc: frame.drop,
+    dropAll: frame.drop,
+    unconfirmed: frame.unconfirmed,
+  };
 }
 
-export interface TriageOwnWrites extends State {
-  begin: (input: TriageInput, base: VocListItem, undone?: boolean, excludes?: boolean) => void;
-  undo: (input: TriageInput) => void;
-  answer: (input: TriageInput, output: TriageOutput | null | undefined) => void;
-  end: (input: TriageInput, output?: TriageOutput | null) => void;
-  conflict: (vocId: string, currentUpdatedAt: unknown) => void;
-  dropVoc: (vocId: string) => void;
-  dropAll: () => void;
-  isExcluded: (vocId: string) => boolean;
-}
+export type TriageOwnWrites = ReturnType<typeof useTriageOwnWrites>;
 
-export function useTriageOwnWrites(): TriageOwnWrites {
-  const [state, setState] = useState<State>(EMPTY);
-  const stateRef = useRef<State>(EMPTY);
-  const update = useCallback((action: Action) => {
-    const next = reducer(stateRef.current, action);
-    stateRef.current = next;
-    setState(next);
-  }, []);
-  const actions = useMemo(
-    () => ({
-      begin: (input: TriageInput, base: VocListItem, undone = false, excludes = false) =>
-        update({ type: 'begin', input, base, undone, excludes }),
-      undo: (input: TriageInput) => update({ type: 'undo', input }),
-      answer: (input: TriageInput, output: TriageOutput | null | undefined) => update({ type: 'answer', input, output }),
-      end: (input: TriageInput, output?: TriageOutput | null) => update({ type: 'end', input, output }),
-      conflict: (vocId: string, currentUpdatedAt: unknown) => update({ type: 'conflict', vocId, currentUpdatedAt }),
-      dropVoc: (vocId: string) => update({ type: 'drop', vocId }),
-      dropAll: () => update({ type: 'drop' }),
-      isExcluded: (vocId: string) => stateRef.current.running[vocId]?.some((entry) => entry.excludes) ?? false,
-    }),
-    [update],
-  );
-  return useMemo(() => ({ ...state, ...actions }), [state, actions]);
-}
-
-/** The queue row as this screen shows it: the newer saved record, under what a command without an answer says about it. */
-export function shownRow(row: VocListItem, { saved, running }: State): VocListItem {
-  const record = newerRecord(row, saved[row.id]);
-  const entries = running[row.id];
-  let postponed: string | null | undefined;
-  if (entries) {
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      if (entries[i]?.postponed !== undefined) {
-        postponed = entries[i]?.postponed;
-        break;
-      }
-    }
-  }
-  return postponed === undefined ? record : { ...record, review_postponed_at: postponed };
+export function shownRow(row: VocListItem, { looks }: TriageOwnWrites): VocListItem {
+  const postponed = looks[row.id]?.postponed;
+  return postponed === undefined ? row : { ...row, review_postponed_at: postponed };
 }

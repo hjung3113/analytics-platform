@@ -1,4 +1,3 @@
-import { resolveActors } from '../../../../lib/api/actors';
 import { GENERIC_ERROR_MESSAGE, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { listMilestones } from '../../../../lib/api/milestones';
@@ -442,40 +441,17 @@ export function useTaskRequestConversion({
   const convertMutation = useMutation({
     mutationFn: ({ requestId, body }: ConversionSubmission) =>
       convertTaskRequest(requestId, body, mintIdempotencyKey()),
-    onSuccess: async (task) => {
+    onSuccess: (task) => {
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
       void queryClient.invalidateQueries({ queryKey: ['task-request'] });
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
       void queryClient.invalidateQueries({ queryKey: ['home-pending-task-requests'] });
       void queryClient.invalidateQueries({ queryKey: ['home-my-tasks'] });
-      let assignee = TASK_REQUEST_COPY.unassigned;
-      if (task.assignee_actor_id || task.assignee_team_id) {
-        // Resolve the server's actual recipient through the same read seam as the editor.
-        const actorIds = task.assignee_actor_id ? [task.assignee_actor_id] : [];
-        const teamIds = task.assignee_team_id ? [task.assignee_team_id] : [];
-        const identities = await queryClient
-          .fetchQuery({
-            queryKey: ['actors-resolve', actorIds, teamIds],
-            queryFn: ({ signal }) => resolveActors({ actorIds, teamIds }, signal),
-            staleTime: 60_000,
-          })
-          .catch(() => null);
-        const resolvedAssignee = task.assignee_actor_id
-          ? identities?.actors.find((actor) => actor.id === task.assignee_actor_id)
-          : undefined;
-        assignee = task.assignee_actor_id
-          ? personFallbackLabel({
-              id: task.assignee_actor_id,
-              displayName: resolvedAssignee?.display_name,
-              email: resolvedAssignee?.email,
-            })
-          : `팀 · ${identities?.teams.find((team) => team.id === task.assignee_team_id)?.name ?? TASK_REQUEST_COPY.unknownTeam}`;
-      }
       const href = searchHref('/tasks', { view: 'backlog', param: task.id });
       notify({
         tone: 'success',
-        message: TASK_REQUEST_COPY.converted(task.display_id, assignee),
+        message: 'Task를 만들었습니다.',
         durationMs: Number.POSITIVE_INFINITY,
         ...(canLink(href)
           ? {

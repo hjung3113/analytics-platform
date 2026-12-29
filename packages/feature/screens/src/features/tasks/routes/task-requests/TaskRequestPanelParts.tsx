@@ -149,7 +149,7 @@ export function TaskRequestPanelBody({
   }, [decision.result, onDecisionComplete, fullscreen]);
 
   const system = names.managedSystemsById[item.primary_managed_system_id];
-  const { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome } =
+  const { sourceFindingQuery, conversion, link, taskForOutcome } =
     useTaskRequestPanelController({ item, currentRole });
   const showDecisionSummary = item.status === 'converted' || item.status === 'rejected';
   // Known-team candidates for the conversion form's team picker: the Managed
@@ -216,7 +216,6 @@ export function TaskRequestPanelBody({
           <TaskRequestDecisionSection
             headingRef={decisionHeadingRef}
             names={names}
-            resultingTask={resultingTask}
             decision={decision}
             conversion={conversion}
             link={link}

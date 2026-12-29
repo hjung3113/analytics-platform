@@ -144,7 +144,7 @@ export function useInboxReadState() {
     } finally {
       unsubscribe();
       // A cancelled write may already have committed. Refresh only within the original session.
-      if (generation() === owner) await client.invalidateQueries({ queryKey: notificationsQueryKey });
+      if (generation() === owner) void client.invalidateQueries({ queryKey: notificationsQueryKey });
       if (signal.aborted) result = idle.bulk;
       publish(result);
       if (ownedRun.current === controller) ownedRun.current = null;

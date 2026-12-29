@@ -3,14 +3,12 @@ import {
   TASK_REQUEST_NEXT_COPY,
   TASK_REQUEST_REVIEW_DECISION_LABEL,
 } from '../../../../lib/copy/task-requests';
-import type { TaskDto } from '@ap/feature-shared';
 import { InternalTaskBadge, UnassignedBadge } from '../../../../ui/index';
 import { Button, ObjectRow, PanelSectionTitle, personFallbackLabel } from '@ap/ui';
 import { Check, FileSearch, Link2, XCircle } from 'lucide-react';
 import * as React from 'react';
 
 import { TaskRequestConversionForm } from './TaskRequestConversionForm';
-import { TaskRequestLinkedTask } from './TaskRequestLinkedTask';
 import { type NameMaps, dot } from './TaskRequestRow';
 import type { UseTaskRequestConversionResult } from './useTaskRequestConversion';
 import type { UseTaskRequestDecisionResult } from './useTaskRequestDecision';
@@ -19,7 +17,6 @@ import type { UseTaskRequestLinkResult } from './useTaskRequestLink';
 export function TaskRequestDecisionSection({
   headingRef,
   names,
-  resultingTask,
   decision,
   conversion,
   link,
@@ -30,7 +27,6 @@ export function TaskRequestDecisionSection({
 }: {
   headingRef?: React.Ref<HTMLHeadingElement>;
   names: NameMaps;
-  resultingTask: TaskDto | null;
   decision: UseTaskRequestDecisionResult;
   conversion: UseTaskRequestConversionResult;
   link: UseTaskRequestLinkResult;
@@ -47,13 +43,7 @@ export function TaskRequestDecisionSection({
         {TASK_REQUEST_REVIEW_DECISION_LABEL}
       </PanelSectionTitle>
       <div className="flex flex-col gap-2">
-        {resultingTask && (
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-text-muted">연결된 Task</span>
-            <TaskRequestLinkedTask task={resultingTask} />
-          </div>
-        )}
-        {!resultingTask && (decision.canApprove || conversion.canConvert) && (
+        {(decision.canApprove || conversion.canConvert) && (
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
             <legend className="sr-only">주요 결정</legend>
             {decision.canApprove && (
@@ -86,8 +76,7 @@ export function TaskRequestDecisionSection({
             )}
           </fieldset>
         )}
-        {!resultingTask &&
-          (recentlyApproved || link.canLinkExisting || decision.canRequestEvidence || decision.canReject) && (
+        {(recentlyApproved || link.canLinkExisting || decision.canRequestEvidence || decision.canReject) && (
             <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
               <legend className="sr-only">보조 결정</legend>
               {recentlyApproved && (
@@ -166,7 +155,7 @@ export function TaskRequestDecisionSection({
               )}
             </fieldset>
           )}
-        {!resultingTask && link.open && (
+        {link.open && (
           <div className="max-h-52 overflow-y-auto rounded border border-border-subtle bg-surface-card">
             {link.isTasksLoading && (
               <div className="p-3 text-xs text-text-muted">Task 불러오는 중...</div>
@@ -205,7 +194,7 @@ export function TaskRequestDecisionSection({
             )}
           </div>
         )}
-        {!resultingTask && conversion.open && (
+        {conversion.open && (
           <TaskRequestConversionForm
             conversion={conversion}
             names={names}

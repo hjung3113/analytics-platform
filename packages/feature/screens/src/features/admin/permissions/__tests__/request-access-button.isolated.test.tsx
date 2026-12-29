@@ -402,6 +402,7 @@ describe('<RequestAccessButton>', () => {
   });
 
   test('the dialog scope summaries show the Managed System name, not the UUID', async () => {
+    const requestId = 'e8e8e8e8-e8e8-48e8-88e8-e8e8e8e8e8e8';
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), 'http://localhost').pathname;
       if (path === '/managed-systems') {
@@ -410,7 +411,16 @@ describe('<RequestAccessButton>', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      return success();
+      if (path === `/permission-requests/${requestId}`) return Response.json({
+        id: requestId, requester_actor_id: requestId, revision: 1, status: 'pending',
+        requested_capability: CAPABILITY, requested_managed_system_id: MANAGED_SYSTEM_ID,
+        requested_expiration: null, reason: REASON,
+        requested_object_type: null, requested_object_id: null, source_object_type: null,
+        source_object_id: null, source_action_id: null, source_summary: null, return_route_intent: null,
+        created_at: CREATED_AT, updated_at: CREATED_AT,
+        latest_admin_question: null, editable_scope_candidates: [], allowed_actions: ['withdraw'],
+      });
+      return success(requestId);
     });
     globalThis.fetch = fetchMock as typeof globalThis.fetch;
     wrap();
@@ -422,7 +432,7 @@ describe('<RequestAccessButton>', () => {
     fillReasonAndSubmit();
 
     expect(await screen.findByText('권한 요청 완료')).toBeInTheDocument();
-    expect(screen.getByText('Tableau')).toBeInTheDocument();
+    expect(await screen.findByText('Tableau')).toBeInTheDocument();
     expect(screen.queryByText(MANAGED_SYSTEM_ID)).not.toBeInTheDocument();
   });
 
@@ -469,8 +479,14 @@ describe('<RequestAccessButton>', () => {
     expect(requestBody(fetchMock).requested_expiration).toBe('2026-09-30T23:59:59.000Z');
   });
 
-  test('AC-D8f successful submit shows the request identifier and submitted content', async () => {
-    const fetchMock = vi.fn(async () => success('PR-D8-IDENTIFIABLE'));
+  test('AC-D8f successful submit acknowledges the write before its receipt GET settles', async () => {
+    const requestId = 'd8d8d8d8-d8d8-48d8-88d8-d8d8d8d8d8d8';
+    let finishRead!: (response: Response) => void;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith(`/permission-requests/${requestId}`)
+        ? new Promise<Response>((resolve) => { finishRead = resolve; })
+        : success(requestId),
+    );
     globalThis.fetch = fetchMock as typeof globalThis.fetch;
     wrap();
     openForm();
@@ -481,7 +497,18 @@ describe('<RequestAccessButton>', () => {
     fillReasonAndSubmit();
 
     expect(await screen.findByText('권한 요청 완료')).toBeInTheDocument();
-    expect(screen.getByTestId('permission-request-id')).toHaveTextContent('PR-D8-IDENTIFIABLE');
+    await waitFor(() => expect(finishRead).toBeTypeOf('function'));
+    expect(screen.queryByTestId('permission-request-id')).toBeNull();
+    finishRead(Response.json({
+      id: requestId, requester_actor_id: requestId, revision: 1, status: 'pending',
+      requested_capability: CAPABILITY, requested_managed_system_id: MANAGED_SYSTEM_ID,
+      requested_expiration: '2026-09-30T23:59:59.000Z', reason: REASON,
+      requested_object_type: null, requested_object_id: null, source_object_type: null,
+      source_object_id: null, source_action_id: null, source_summary: null, return_route_intent: null,
+      created_at: '2026-09-03T00:00:00.000Z', updated_at: '2026-09-03T00:00:00.000Z',
+      latest_admin_question: null, editable_scope_candidates: [], allowed_actions: ['withdraw'],
+    }));
+    expect(await screen.findByTestId('permission-request-id')).toHaveTextContent(requestId);
     expect(screen.getByText(CAPABILITY_LABEL)).toBeInTheDocument();
     expect(screen.queryByText(CAPABILITY)).not.toBeInTheDocument();
     expect(screen.getByText('권한')).toBeInTheDocument();
@@ -493,7 +520,7 @@ describe('<RequestAccessButton>', () => {
     expect(screen.getByText('만료일')).toBeInTheDocument();
     expect(screen.getByText('검토 중')).toBeInTheDocument();
     expect(screen.queryByText('pending')).not.toBeInTheDocument();
-    expect(screen.getByText(`summary:${CREATED_AT}`)).toHaveAttribute('datetime', CREATED_AT);
+    expect(screen.getByText('summary:2026-09-03T00:00:00.000Z')).toHaveAttribute('datetime', '2026-09-03T00:00:00.000Z');
     expect(screen.queryByText(CREATED_AT)).not.toBeInTheDocument();
   });
 
@@ -615,7 +642,7 @@ describe('<RequestAccessButton>', () => {
     );
     fireEvent.submit(screen.getByTestId('permission-request-form'));
     await waitFor(() =>
-      expect(screen.getByTestId('permission-request-id')).toHaveTextContent('PR-D8-RETRY'),
+      expect(screen.getByText('권한 요청 완료')).toBeInTheDocument(),
     );
     fireEvent.click(screen.getByRole('button', { name: '다른 권한 요청' }));
     fillReasonAndSubmit('A distinct second intent after the successful request.');

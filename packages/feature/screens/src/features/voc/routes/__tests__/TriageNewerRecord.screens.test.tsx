@@ -1245,6 +1245,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     });
 
     let highReads = 0;
+    let detailReads = 0;
     const heldList = deferred<Response>();
     installTransport({
       triage: (url) => {
@@ -1254,7 +1255,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
         if (highReads === 1) return json({ items: [rowV1], page: { has_more: false } });
         return heldList.promise;
       },
-      detail: () => json(detailV1),
+      detail: () => ++detailReads === 1 ? json(detailV1) : new Promise<Response>(() => {}),
       patch: (id, body) =>
         json(
           flatPatchEnvelope(id, '행 제목', {
@@ -1277,7 +1278,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
 
     // Switch back to high tab while reads wait -> remounts TriagePanel with cached AT_1 row,
-    // yet confirm is enabled at once and sends AT_3 from the own saved record.
+    // yet confirm is enabled at once and sends AT_3 from the command version.
     fireEvent.mouseDown(screen.getByRole('tab', { name: /높음/ }));
     const remountedPanel = await screen.findByTestId('triage-panel-column');
     const confirmBtn = within(remountedPanel).getByRole('button', { name: /확정/ });
@@ -1428,6 +1429,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
 
     const heldDetailOnReturn = deferred<Response>();
     let returnFromEmpty = false;
+    let stored = row1;
     let replaceHighList = false;
     installTransport({
       triage: (url) => {
@@ -1435,7 +1437,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
           return json({ items: [], page: { has_more: false } });
         }
         return json({
-          items: replaceHighList ? [row2] : [row1],
+          items: replaceHighList ? [row2] : [stored],
           page: { has_more: false },
         });
       },
@@ -1445,6 +1447,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
       },
       patch: (id, body) => {
         if (body.postpone_review === true) {
+          stored = { ...stored, updated_at: AT_2, review_postponed_at: AT_2 };
           return json(
             flatPatchEnvelope(id, '원래 VOC', {
               updated_at: AT_2,
@@ -1471,9 +1474,11 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     const panel = await screen.findByTestId('triage-panel-column');
     await screen.findByText('원래 VOC 본문');
 
-    // Postpone answers AT_2 so the own saved record carries review_postponed_at: AT_2.
+    // Postpone answers AT_2 and the list reads review_postponed_at: AT_2.
     fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
+
+    await waitFor(() => expect(within(panel).getByRole('button', { name: /보류/ })).toBeDisabled());
 
     // Visit empty unassigned tab, then return to high while VOC_1 detail read stays running.
     fireEvent.mouseDown(screen.getByRole('tab', { name: /미배정/ }));
@@ -1720,11 +1725,14 @@ describe('triage screen follows its own saved record and holds a running command
     const comp = deferred<Response>();
     let lists = 0;
     let committed = false;
+    let restored = false;
     installTransport({
       triage: () =>
         ++lists === 1
           ? list(v(AT_1))
-          : committed
+          : restored
+            ? list(v(AT_3))
+            : committed
             ? list(v(AT_2, { review_postponed_at: AT_2 }))
             : list(v(AT_1)),
       detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
@@ -1752,6 +1760,7 @@ describe('triage screen follows its own saved record and holds a running command
     fireEvent.click(btn(/확정/));
     await quiet();
     expect(patchCalls).toHaveLength(2);
+    restored = true;
     await act(async () => comp.resolve(ans(AT_3, 'untriaged')));
     await waitFor(() => expect(btn(/확정/)).toBeEnabled(), fast);
     expect(btn(/보류/)).toBeEnabled();
@@ -1790,15 +1799,16 @@ describe('triage screen follows its own saved record and holds a running command
 
   it('P4. undoing a confirm that followed an own postpone restores the answered postponement timestamp', async () => {
     let lists = 0;
+    let restored = false;
     installTransport({
-      triage: () => (++lists === 1 ? list(v(AT_1)) : never()),
+      triage: () => restored ? list(v(AT_4, { review_postponed_at: AT_2 })) : (++lists === 1 ? list(v(AT_1)) : never()),
       detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
-      patch: (_id, b) =>
-        b.postpone_review
-          ? ans(AT_2, 'untriaged')
-          : b.triage_state === 'triaged'
-            ? ans(AT_3, 'triaged')
-            : ans(AT_4, 'untriaged'),
+      patch: (_id, b) => {
+        if (b.postpone_review) return ans(AT_2, 'untriaged');
+        if (b.triage_state === 'triaged') return ans(AT_3, 'triaged');
+        restored = true;
+        return ans(AT_4, 'untriaged');
+      },
     });
     mountNav({ view: 'triage', tab: 'high', managedSystem: MS_A });
     await screen.findByText(`${T0} 본문`);
@@ -1815,7 +1825,7 @@ describe('triage screen follows its own saved record and holds a running command
     expect(within(row()).getByText('보류')).toBeInTheDocument();
   });
 
-  it('P5. a stale-write conflict naming an older current version clears the own saved record so the next confirm follows the server version', async () => {
+  it('P5. a successful post-save read supplies the next version even if it is older than the write answer', async () => {
     let server = v(AT_1);
     let n = 0;
     installTransport({
@@ -1846,15 +1856,12 @@ describe('triage screen follows its own saved record and holds a running command
     await quiet();
     fireEvent.click(btn(/확정/));
     await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
-    expect(patchCalls[1]?.ifMatch).toBe(AT_3);
-    await quiet();
-    fireEvent.click(btn(/확정/));
-    await waitFor(() => expect(patchCalls).toHaveLength(3), fast);
-    expect(patchCalls[2]?.ifMatch).toBe(AT_2);
+    expect(patchCalls[1]?.ifMatch).toBe(AT_2);
   });
 
   it('P6. switching to another Managed System and back while reads wait keeps the own saved version for confirm', async () => {
     let lists = 0;
+    let details = 0;
     const OTHER = '10000000-0000-4000-8000-000000000002';
     installTransport({
       triage: (u) =>
@@ -1863,7 +1870,7 @@ describe('triage screen follows its own saved record and holds a running command
           : ++lists === 1
             ? list(v(AT_1))
             : never(),
-      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      detail: () => ++details === 1 ? json(detailEnvelope(VOC_1, T0, v(AT_1))) : never(),
       patch: (_id, b) => (b.postpone_review ? ans(AT_2, 'untriaged') : ans(AT_3, 'triaged')),
     });
     mountNav(HIGH);
@@ -1884,9 +1891,10 @@ describe('triage screen follows its own saved record and holds a running command
   it('P7. an unanswered postpone keeps the VOC held across an older list read and a remounted panel until its answer arrives', async () => {
     const OTHER = '10000000-0000-4000-8000-000000000002';
     const first = deferred<Response>();
+    let serverRow = v(AT_1);
     installTransport({
-      triage: (u) => (u.searchParams.get('managed_system_id') === OTHER ? list() : list(v(AT_1))),
-      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      triage: (u) => (u.searchParams.get('managed_system_id') === OTHER ? list() : list(serverRow)),
+      detail: () => json(detailEnvelope(VOC_1, T0, serverRow)),
       patch: () => first.promise,
     });
     mountNav(HIGH);
@@ -1902,6 +1910,7 @@ describe('triage screen follows its own saved record and holds a running command
     fireEvent.click(btn(/확정/));
     await quiet();
     expect(patchCalls).toHaveLength(1);
+    serverRow = v(AT_2, { review_postponed_at: AT_2 });
     await act(async () => first.resolve(ans(AT_2, 'untriaged')));
     await waitFor(() => expect(btn(/확정/)).toBeEnabled(), fast);
     fireEvent.click(btn(/확정/));
@@ -1971,9 +1980,10 @@ describe('triage screen follows its own saved record and holds a running command
   it('P10. switching to an unavailable Managed System and back keeps cached rows aligned with the own saved record', async () => {
     const OTHER = '10000000-0000-4000-8000-000000000002';
     let lists = 0;
+    let details = 0;
     installTransport({
       triage: () => (++lists === 1 ? list(v(AT_1)) : never()),
-      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      detail: () => ++details === 1 ? json(detailEnvelope(VOC_1, T0, v(AT_1))) : never(),
       patch: (_id, b) => (b.postpone_review ? ans(AT_2, 'untriaged') : ans(AT_3, 'triaged')),
     });
     const base = globalThis.fetch;
@@ -2003,12 +2013,19 @@ describe('triage screen follows its own saved record and holds a running command
 
   it('C9a. after panel remount, undo of answered A answering before unanswered B keeps row hidden until B ends and keeps A’s saved version', async () => {
     const confirmB = deferred<Response>();
+    let persisted = v(AT_1);
     installTransport({
-      triage: (url) => (url.searchParams.get('tab') === 'unassigned' ? list() : list(v(AT_1))),
-      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      triage: (url) => (url.searchParams.get('tab') === 'unassigned' ? list() : list(persisted)),
+      detail: () => json(detailEnvelope(VOC_1, T0, persisted)),
       patch: (_id, b) => {
-        if (b.postpone_review === true) return ans(AT_2, 'untriaged');
-        if (b.postpone_review === false) return ans(AT_3, 'untriaged');
+        if (b.postpone_review === true) {
+          persisted = v(AT_2, { review_postponed_at: AT_2 });
+          return ans(AT_2, 'untriaged');
+        }
+        if (b.postpone_review === false) {
+          persisted = v(AT_3);
+          return ans(AT_3, 'untriaged');
+        }
         if (b.triage_state === 'triaged' && patchCalls.length === 2) return confirmB.promise;
         return ans(AT_4, 'triaged');
       },
@@ -2060,12 +2077,16 @@ describe('triage screen follows its own saved record and holds a running command
 
   it('C9b. after panel remount, unanswered B failing before undo of answered A finishes keeps the VOC held until A answers and sends A’s version', async () => {
     const confirmB = deferred<Response>();
+    let persisted = v(AT_1);
     const undoA = deferred<Response>();
     installTransport({
-      triage: (url) => (url.searchParams.get('tab') === 'unassigned' ? list() : list(v(AT_1))),
-      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      triage: (url) => (url.searchParams.get('tab') === 'unassigned' ? list() : list(persisted)),
+      detail: () => json(detailEnvelope(VOC_1, T0, persisted)),
       patch: (_id, b) => {
-        if (b.postpone_review === true) return ans(AT_2, 'untriaged');
+        if (b.postpone_review === true) {
+          persisted = v(AT_2, { review_postponed_at: AT_2 });
+          return ans(AT_2, 'untriaged');
+        }
         if (b.postpone_review === false) return undoA.promise;
         if (b.triage_state === 'triaged' && patchCalls.length === 2) return confirmB.promise;
         return ans(AT_4, 'triaged');
@@ -2103,6 +2124,7 @@ describe('triage screen follows its own saved record and holds a running command
     expect(btn(/보류/)).toBeDisabled();
 
     // Now Undo A answers v3 -> hold releases and next Confirm sends v3.
+    persisted = v(AT_3);
     await act(async () => undoA.resolve(ans(AT_3, 'untriaged')));
     await waitFor(() => expect(btn(/확정/)).toBeEnabled(), fast);
     fireEvent.click(btn(/확정/));
@@ -2237,7 +2259,7 @@ describe('triage screen follows its own saved record and holds a running command
   );
 
   it.each(['forward', 'settled undo', 'early undo'] as const)(
-    'C12 (%s). summary answer applies the summary view, leaves the queue, and asks counts once when both re-reads fail',
+    'C12 (%s). a summary write answer withdraws the VOC even if both confirming reads fail',
     async (mode) => {
       const forward = deferred<Response>();
       const comp = deferred<Response>();
@@ -2304,10 +2326,9 @@ describe('triage screen follows its own saved record and holds a running command
       await waitFor(() => expect(listFails).toBeGreaterThanOrEqual(1), fast);
       await quiet();
 
-      const panel = await screen.findByTestId('triage-panel-column');
-      expect(within(panel).getByText(/권한 요청이 필요/)).toBeInTheDocument();
-      expect(within(panel).queryByRole('button', { name: /확정/ })).toBeNull();
-      expect(within(panel).queryByText(`${T0} 본문`)).toBeNull();
+      expect(screen.queryByText(/권한 요청이 필요/)).toBeNull();
+      expect(screen.queryByRole('button', { name: /확정/ })).toBeNull();
+      expect(screen.queryByText(`${T0} 본문`)).toBeNull();
       expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
       expect(navCountReads - countsBeforeSummary).toBe(1);
     },
@@ -2447,7 +2468,7 @@ describe('triage screen follows its own saved record and holds a running command
   );
 
   it.each(['forward', 'settled undo', 'early undo'] as const)(
-    'C12 first read (%s). while the first detail read is pending, a summary answer removes the row, picks and actions and shows the summary view when recovery fails',
+    'C12 first read (%s). a summary write answer withdraws the pending VOC and its actions even when recovery fails',
     async (mode) => {
       const firstDetail = deferred<Response>();
       const forward = deferred<Response>();
@@ -2524,11 +2545,10 @@ describe('triage screen follows its own saved record and holds a running command
       await waitFor(() => expect(listFails).toBeGreaterThanOrEqual(1), fast);
       await quiet();
 
-      const panel = await screen.findByTestId('triage-panel-column');
-      expect(within(panel).getByText(/권한 요청이 필요/)).toBeInTheDocument();
-      expect(within(panel).queryByRole('button', { name: /확정/ })).toBeNull();
-      expect(within(panel).queryByRole('button', { name: /보류/ })).toBeNull();
-      expect(within(panel).queryByRole('button', { name: /심각/ })).toBeNull();
+      expect(screen.queryByText(/권한 요청이 필요/)).toBeNull();
+      expect(screen.queryByRole('button', { name: /확정/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /보류/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /심각/ })).toBeNull();
       expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
       expect(navCountReads - countsBeforeSummary).toBe(1);
     },

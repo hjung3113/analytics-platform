@@ -1,3 +1,4 @@
+import { refreshSaveRead, useSaveFrame } from '../../../../lib/query/useSaveFrame';
 import { resolveActors } from '../../../../lib/api/actors';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { useMeBridge } from '../../../../lib/api/me';
@@ -5,11 +6,10 @@ import { fetchTaskRequests, getTaskRequest } from '../../../../lib/api/task-requ
 import { ApiError } from '../../../../lib/api/types';
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
-import type { ListTaskRequestsResponse } from '@ap/feature-shared';
 import type { TaskRequestDto, TaskRequestStatus } from '@ap/feature-shared';
 import type { ListToolbarTab } from '@ap/ui';
 import {
-  type InfiniteData,
+  hashKey,
   useInfiniteQuery,
   useQuery,
   useQueryClient,
@@ -23,7 +23,6 @@ import type { NameMaps } from './TaskRequestRow';
 import { isPermissionDenied } from './predicates';
 import {
   applyTaskRequestVocSource,
-  recordTaskRequestDecision,
   recordTaskRequestDenial,
   recordTaskRequestReads,
   startTaskRequestRead,
@@ -107,20 +106,21 @@ export function useTaskRequestsQueue({
   const meQuery = useMeBridge();
   const [activeTab, setActiveTab] = React.useState<TaskRequestTab>('pending_review');
   const [completedDecision, setCompletedDecision] = React.useState<{
-    item: TaskRequestDto;
+    id: string;
     context: string;
     originParam: string | null;
     selectionId: string | null;
     retained: boolean;
     nextRequestId: string | null;
-    overlayData: InfiniteData<ListTaskRequestsResponse> | undefined;
   } | null>(null);
   const decisionContext = JSON.stringify([activeTab, managedSystem, reviewer, reviewerTeam]);
+  const { begin: beginSave, commands } = useSaveFrame<'hide'>(decisionContext);
   const scope = managedSystem === undefined ? {} : { managed_system_id: managedSystem };
-  const reviewerKey =
-    reviewer === undefined && reviewerTeam === undefined
-      ? []
-      : [reviewer, reviewerTeam, reviewer === 'me' ? meQuery.data?.actor.id : null];
+  const reviewerActorId = reviewer === 'me' ? meQuery.data?.actor.id ?? null : null;
+  const reviewerKey = React.useMemo(
+    () => reviewer === undefined && reviewerTeam === undefined ? [] : [reviewer, reviewerTeam, reviewerActorId],
+    [reviewer, reviewerTeam, reviewerActorId],
+  );
   const reviewerFiltersActive = reviewer !== undefined || reviewerTeam !== undefined;
   const summaryQuery = useQuery({
     queryKey: ['task-requests', managedSystem, 'summary'] as const,
@@ -167,19 +167,13 @@ export function useTaskRequestsQueue({
     getNextPageParam: (last) => (last.page?.has_more ? last.page.cursor : undefined),
   });
   const readStates = useTaskRequestReadStates();
-  // Pages own row membership. After denial, carry the latest VOC source
-  // projection across cached pages and the decision overlay.
-  const items = React.useMemo(
+  const readItems = React.useMemo(
     () =>
-      (taskRequestsQuery.data?.pages.flatMap((page) => page.items) ?? []).flatMap((item) => {
-        const overlay = completedDecision?.context === decisionContext &&
-          completedDecision.overlayData === taskRequestsQuery.data &&
-          completedDecision.item.id === item.id ? completedDecision.item : undefined;
-        if (overlay && activeTab !== 'all' && overlay.status !== activeTab) return [];
-        return [applyTaskRequestVocSource(overlay ?? item, readStates?.[taskRequestReadStateKey(item.id)])];
-      }),
-    [taskRequestsQuery.data, completedDecision, decisionContext, activeTab, readStates],
+      (taskRequestsQuery.data?.pages.flatMap((page) => page.items) ?? [])
+        .map((item) => applyTaskRequestVocSource(item, readStates?.[taskRequestReadStateKey(item.id)])),
+    [taskRequestsQuery.data, readStates],
   );
+  const items = readItems.filter((item) => !commands.some(({ id }) => id === item.id));
   const { selectedId, linkMissing, setLocalSelectedId, selectRow, closePanel, markLinkMissing } =
     useTaskPanelSelection({
       selectedParam,
@@ -197,12 +191,12 @@ export function useTaskRequestsQueue({
     [closePanel, selectRow],
   );
   const detailId = detailOnly ? selectedParam ?? null : selectedId;
-  const listedItem = items.find((item) => item.id === selectedId);
+  const listedItem = readItems.find((item) => item.id === selectedId);
   const trackDetachedDenial = keepMissingSelection && !detailOnly;
   const readState = keepMissingSelection && detailId !== null
     ? readStates?.[taskRequestReadStateKey(detailId)] : undefined;
   const detachedReadDenied = trackDetachedDenial && readState?.denied === true;
-  const canReadDetached = taskRequestsQuery.isSuccess && (listedItem === undefined || readState !== undefined);
+  const canReadDetached = taskRequestsQuery.isSuccess && (!items.some((item) => item.id === selectedId) || readState !== undefined);
   const selectedDetail = useQuery({
     queryKey: detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId],
     queryFn: async ({ signal }) => {
@@ -258,15 +252,7 @@ export function useTaskRequestsQueue({
   const selected =
     !linkMissing &&
     !(keepMissingSelection && selectedMissing) &&
-    selectedId &&
-    !(
-      completedDecision?.context === decisionContext &&
-      completedDecision.overlayData === taskRequestsQuery.data &&
-      completedDecision.item.id === selectedId &&
-      activeTab !== 'all' &&
-      completedDecision.item.status !== activeTab &&
-      !completedDecision.retained
-    )
+    selectedId
       ? selectedItem
       : null;
   React.useEffect(() => {
@@ -413,32 +399,9 @@ export function useTaskRequestsQueue({
 
   const onDecisionComplete = React.useCallback(
     (updatedItem: TaskRequestDto) => {
-      recordTaskRequestDecision(queryClient, updatedItem);
-      queryClient.setQueryData(['task-request', updatedItem.id], updatedItem);
-      // Patch each cached status according to membership, retaining all-tab order.
-      for (const query of queryClient
-        .getQueryCache()
-        .findAll({ queryKey: ['task-requests', managedSystem, 'pages'] })) {
-        const tab = query.queryKey[3];
-        queryClient.setQueryData<InfiniteData<ListTaskRequestsResponse>>(
-          query.queryKey,
-          (current) =>
-            current
-              ? {
-                  ...current,
-                  pages: current.pages.map((page) => ({
-                    ...page,
-                    items: page.items.flatMap((item) =>
-                      item.id !== updatedItem.id
-                        ? [item]
-                        : tab === 'all' || tab === updatedItem.status
-                          ? [updatedItem]
-                          : [],
-                    ),
-                  })),
-                }
-              : current,
-        );
+      const listKey = ['task-requests', managedSystem, 'pages', activeTab, ...reviewerKey];
+      if (activeTab !== 'all' && activeTab !== updatedItem.status) {
+        beginSave(updatedItem.id, 'hide', [listKey]).saved();
       }
       // A late result may update caches, but cannot take a newer selection's focus.
       if (selectedId === updatedItem.id) {
@@ -454,28 +417,25 @@ export function useTaskRequestsQueue({
             ? updatedItem.id
             : (items[index + 1]?.id ?? items[index - 1]?.id ?? null);
         setCompletedDecision({
-          item: updatedItem,
+          id: updatedItem.id,
           context: decisionContext,
           originParam: selectedParam ?? null,
           selectionId: nextId,
           retained,
           nextRequestId,
-          overlayData: queryClient.getQueryData<InfiniteData<ListTaskRequestsResponse>>([
-            'task-requests',
-            managedSystem,
-            'pages',
-            activeTab,
-            ...(reviewer === undefined && reviewerTeam === undefined
-              ? []
-              : [reviewer, reviewerTeam, reviewer === 'me' ? meQuery.data?.actor.id : null]),
-          ]),
+
         });
         if (nextId !== selectedId) {
           setLocalSelectedId(nextId);
           onSelectionChange?.(nextId, true);
         }
       }
-      void queryClient.invalidateQueries({ queryKey: ['task-requests', managedSystem] });
+      void queryClient.invalidateQueries({
+        queryKey: ['task-requests', managedSystem],
+        predicate: (query) => query.queryHash !== hashKey(listKey),
+      });
+      refreshSaveRead(queryClient, listKey);
+      void queryClient.invalidateQueries({ queryKey: ['task-request', updatedItem.id] });
     },
     [
       managedSystem,
@@ -487,16 +447,15 @@ export function useTaskRequestsQueue({
       decisionContext,
       setLocalSelectedId,
       selectedParam,
-      reviewer,
-      reviewerTeam,
-      meQuery.data?.actor.id,
+      reviewerKey,
+      beginSave,
     ],
   );
 
   const { fetchNextPage } = taskRequestsQuery;
   const recentlyApprovedRequestId =
     completedDecision?.context === decisionContext && completedDecision.retained
-      ? completedDecision.item.id
+      ? completedDecision.id
       : null;
   const hasNextRequest =
     recentlyApprovedRequestId !== null &&

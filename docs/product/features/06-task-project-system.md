@@ -72,6 +72,11 @@ Select keeps the current value readable when disabled; its visible permission
 reason is connected with `aria-describedby`, and pending or failed writes show
 inline feedback.
 
+The board draws a move from the card that was read when the move began. Column
+totals always come from their last successful reads. A failed move clears the
+projection immediately. A successful move keeps the projection until the affected
+columns are read successfully by requests started after the write answer.
+
 Standalone Tasks are valid. A Task may be created from internal planning without VOC, Survey, Finding, Evidence, or reporter-facing context. Every Task requires exactly one Primary Managed System in MVP.
 
 A Task converted from an approved Task Request starts in Backlog by default. A Backlog Task may have an assignee, but execution does not start until the Task moves to Todo or Doing.

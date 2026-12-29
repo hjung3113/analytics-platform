@@ -19,13 +19,10 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 import { captureApiSessionUser } from '../../../lib/api/client';
 import { withRequestedId } from '../../../lib/api/path';
 import { ApiError } from '../../../lib/api/types';
-import {
-  type VocDetailCommandSnapshot,
-  applyVocDetailCommandAnswer,
-  snapshotVocDetailForCommand,
-} from '../../../lib/cross-system/useVocDetail';
+import { captureVocDetailWithdrawal } from '../../../lib/cross-system/useVocDetail';
 import { vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
 import { getMountedHostNotice, useHostNotice } from '../../../lib/host/host-seam';
+import { refreshSaveRead } from '../../../lib/query/useSaveFrame';
 import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import type { VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
@@ -53,6 +50,7 @@ import { type CallToken, useUndoableMutation } from './useUndoableMutation';
 export interface UseTriageCommandArgs {
   voc: VocListItem;
   ownWrites: TriageOwnWrites;
+  undoPostponement?: string | null | undefined;
   onConfirmSuccess?: ((voc: VocListItem) => void) | undefined;
   onProcessed?: ((delta: 1 | -1) => void) | undefined;
   onMutationFailure?: ((vocId: string) => void) | undefined;
@@ -89,6 +87,7 @@ function parseTriageSummary(vocId: string, output: TriageOutput): VocSummaryEnve
 export function useTriageCommand({
   voc,
   ownWrites,
+  undoPostponement,
   onConfirmSuccess,
   onOptimisticRestore,
   onOptimisticRollback,
@@ -104,13 +103,16 @@ export function useTriageCommand({
   const undoneRef = React.useRef(new WeakSet<TriageInput>());
   const failuresRef = React.useRef(new WeakMap<TriageInput, () => void>());
   const invalidateTriageLists = () => {
-    void queryClient.invalidateQueries({ queryKey: ['vocs', 'triage'] });
+    void queryClient.invalidateQueries({ queryKey: ['vocs', 'triage'], refetchType: 'none' });
+    for (const query of queryClient.getQueryCache().findAll({ queryKey: ['vocs', 'triage'], type: 'active' })) {
+      refreshSaveRead(queryClient, query.queryKey);
+    }
   };
   const settleAnswer = (
     boundary: 'forward' | 'compensate',
     input: TriageInput,
     output: TriageOutput | null | undefined,
-    detailSnapshot?: VocDetailCommandSnapshot,
+    withdraw?: () => boolean,
   ): boolean => {
     let summaryApplied = false;
     let settledOutput = output;
@@ -118,12 +120,8 @@ export function useTriageCommand({
       const validatedSummary = parseTriageSummary(input.vocId, output);
       settledOutput = validatedSummary;
       if (validatedSummary !== null) {
-        summaryApplied = applyVocDetailCommandAnswer(
-          queryClient,
-          input.vocId,
-          validatedSummary,
-          detailSnapshot,
-        );
+        summaryApplied = withdraw?.() ?? false;
+        if (summaryApplied) ownWrites.dropVoc(input.vocId);
       }
       void queryClient.invalidateQueries({
         queryKey: vocDetailQueryKey(input.vocId),
@@ -136,7 +134,6 @@ export function useTriageCommand({
   };
   const recoverStaleWrite = (vocId: string, err: unknown): boolean => {
     if (!(err instanceof ApiError && err.code === 'conflict.stale_write')) return false;
-    ownWrites.conflict(vocId, err.detail?.current_updated_at);
     invalidateTriageLists();
     void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vocId), exact: true });
     return true;
@@ -191,10 +188,10 @@ export function useTriageCommand({
     // are likewise not tied to the forward call's lifetime.
     mutationFn: async (input, { isCommandUserActive }) => {
       try {
-        const detailSnapshot = snapshotVocDetailForCommand(queryClient, input.vocId);
+        const withdraw = captureVocDetailWithdrawal(queryClient, input.vocId);
         const output = await patchVocTriage(input);
         if (!isCommandUserActive()) return output;
-        const summaryApplied = settleAnswer('forward', input, output, detailSnapshot);
+        const summaryApplied = settleAnswer('forward', input, output, withdraw);
         onDraftDiscardRef.current?.(input);
         refreshInboxIfOwnerChanged(input, {
           ownerUserId: voc.owner_user_id ?? null,
@@ -214,7 +211,7 @@ export function useTriageCommand({
       } catch (err) {
         if (isCommandUserActive()) {
           failuresRef.current.get(input)?.();
-          ownWrites.end(input);
+          ownWrites.answer(input);
           recoverStaleWrite(input.vocId, err);
         }
         throw err;
@@ -230,7 +227,7 @@ export function useTriageCommand({
     snapshot: (input: TriageInput) => ({
       ...buildTriageSnapshot(input, {
         triageState: voc.triage_state,
-        reviewPostponedAt: voc.review_postponed_at,
+        reviewPostponedAt: undoPostponement === undefined ? voc.review_postponed_at : undoPostponement,
         severity: voc.severity ?? null,
         ownerUserId: voc.owner_user_id ?? null,
         ownerTeamId: voc.owner_team_id ?? null,
@@ -243,16 +240,19 @@ export function useTriageCommand({
     compensateFn: async (snapshot, output: TriageOutput | null) => {
       const { isCommandUserActive } = snapshot;
       if (!isCommandUserActive()) return;
-      ownWrites.begin(snapshot.input, snapshot.base, true);
+      const restore = snapshot.wasConfirm
+        ? { ...snapshot.base, review_postponed_at: snapshot.reviewPostponedAt }
+        : snapshot.base;
+      ownWrites.begin(snapshot.input, restore, true);
       try {
-        let detailSnapshot: VocDetailCommandSnapshot | undefined;
+        let withdraw: (() => boolean) | undefined;
         const compensated = await runTriageCompensation({
           queryClient,
           snapshot,
           output,
           isCommandUserActive,
           beforePatch: () => {
-            detailSnapshot = snapshotVocDetailForCommand(queryClient, snapshot.vocId);
+            withdraw = captureVocDetailWithdrawal(queryClient, snapshot.vocId);
           },
           restore: (vocId) => {
             if (!isCommandUserActive()) return;
@@ -264,7 +264,7 @@ export function useTriageCommand({
           },
         });
         if (!isCommandUserActive()) return;
-        const summaryApplied = settleAnswer('compensate', snapshot.input, compensated, detailSnapshot);
+        const summaryApplied = settleAnswer('compensate', snapshot.input, compensated, withdraw);
         void invalidateRecovery(queryClient);
         if (!summaryApplied) invalidateNavCounts(queryClient);
         invalidateTriageLists();

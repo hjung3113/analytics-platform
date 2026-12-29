@@ -56,18 +56,6 @@ export function recordTaskRequestReads(
   });
 }
 
-export function recordTaskRequestDecision(client: QueryClient, item: TaskRequestDto): void {
-  const key = taskRequestReadStateKey(item.id);
-  client.setQueryData<TaskRequestReadStates>(readKey, (states) => {
-    const state = states?.[key];
-    if (!state || state.denied) return undefined;
-    if (Date.parse(item.updated_at) < Date.parse(state.latest.item.updated_at)) return undefined;
-    // The decision updates the request fields. Its payload does not project source access.
-    const latest = { ...state.latest, item: { ...item, source: state.latest.item.source } };
-    return { ...states, [key]: { denied: false, latest } };
-  });
-}
-
 export function applyTaskRequestVocSource(item: TaskRequestDto, state: TaskRequestReadState | undefined): TaskRequestDto {
   if (item.source_type !== 'voc' || !state) return item;
   const source = state.denied ? undefined : state.latest.item.source;

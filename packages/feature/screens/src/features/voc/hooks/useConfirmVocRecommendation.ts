@@ -42,16 +42,16 @@ export function useConfirmVocRecommendation(
       );
       return res.data;
     },
-    onSuccess: async (data) => {
+    onSuccess: (data) => {
       invalidateNavCounts(qc);
-      await qc.invalidateQueries({ queryKey: vocRecommendationsQueryKey(vocId) });
-      await qc.invalidateQueries({ queryKey: ['voc-clusters'] });
-      await qc.invalidateQueries({ queryKey: ['voc-cluster', data.voc_cluster_id] });
-      await qc.invalidateQueries({ queryKey: vocDetailQueryKey(vocId) });
+      void qc.invalidateQueries({ queryKey: vocRecommendationsQueryKey(vocId) });
+      void qc.invalidateQueries({ queryKey: ['voc-clusters'] });
+      void qc.invalidateQueries({ queryKey: ['voc-cluster', data.voc_cluster_id] });
+      void qc.invalidateQueries({ queryKey: vocDetailQueryKey(vocId) });
     },
-    onError: async (err) => {
+    onError: (err) => {
       if (err.status === 404) {
-        await qc.invalidateQueries({ queryKey: vocRecommendationsQueryKey(vocId) });
+        void qc.invalidateQueries({ queryKey: vocRecommendationsQueryKey(vocId) });
       }
     },
   });

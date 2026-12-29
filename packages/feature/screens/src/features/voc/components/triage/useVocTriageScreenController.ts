@@ -1,12 +1,10 @@
 import type { FindingSeverity, VocListItem } from '@ap/feature-shared';
 import { useEffect, useRef, useState } from 'react';
-import { useTriageQueue } from '../../hooks/useTriageQueue';
 
 export interface VocTriageScreenControllerArgs {
   items: VocListItem[];
   selectedId: string | null;
-  queueContext: string;
-  queueSettled: boolean;
+  liveQueue: VocListItem[];
   activeTab: string;
   onAdvanceVoc: (id: string | null) => void;
 }
@@ -35,24 +33,16 @@ export interface VocTriageScreenController {
   handleOptimisticRemove: (vocId: string) => void;
   handleOptimisticPostpone: (vocId: string) => boolean;
   handleOptimisticRestore: (vocId: string) => void;
-  handleArchived: (vocId: string) => void;
-  handleOptimisticRollback: (vocId: string) => void;
   closeCreateFinding: () => void;
 }
 
 export function useVocTriageScreenController({
   items,
   selectedId,
-  queueContext,
-  queueSettled,
+  liveQueue,
   activeTab,
   onAdvanceVoc,
 }: VocTriageScreenControllerArgs): VocTriageScreenController {
-  const { liveQueue, optimisticRemove, optimisticRestore } = useTriageQueue(
-    items,
-    queueContext,
-    queueSettled,
-  );
   const [createFindingTarget, setCreateFindingTarget] = useState<{
     vocId: string;
     managedSystemId: string;
@@ -116,7 +106,6 @@ export function useVocTriageScreenController({
 
   function handleOptimisticRemove(vocId: string): void {
     advance(vocId, true);
-    if (items.some((voc) => voc.id === vocId)) optimisticRemove(vocId);
   }
 
   function handleOptimisticPostpone(vocId: string): boolean {
@@ -136,14 +125,11 @@ export function useVocTriageScreenController({
     handleAct,
     handleOptimisticRemove,
     handleOptimisticPostpone,
-    handleArchived: optimisticRemove,
-    handleOptimisticRollback: optimisticRestore,
     // Undo does not reselect or refocus the restored VOC (owner, 2026-10-10: cost > gain).
     // Restore closes the Finding creation dialog only when it targets this VOC (#1030).
     // To reinstate, see #957 (reselection) and #964 (focus correction after sonner's focus return).
     handleOptimisticRestore: (vocId) => {
       setCreateFindingTarget((current) => (current?.vocId === vocId ? null : current));
-      optimisticRestore(vocId);
     },
     closeCreateFinding: () => setCreateFindingTarget(null),
   };

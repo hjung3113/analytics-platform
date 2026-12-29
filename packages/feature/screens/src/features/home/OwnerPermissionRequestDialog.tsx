@@ -1,3 +1,4 @@
+import { refreshSaveRead } from '../../lib/query/useSaveFrame';
 import { mapUnknownError } from '../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../lib/api/idempotency';
 import {
@@ -46,8 +47,10 @@ import { permissionCheckRootKey } from '../../lib/cross-system/usePermissionChec
 export function OwnerPermissionRequestDialog({
   id,
   onClose,
+  onWithdrawn,
 }: {
   id: string;
+  onWithdrawn?: ((id: string) => void) | undefined;
   onClose: (options?: { removed?: boolean }) => void;
 }) {
   const query = useQuery({
@@ -87,6 +90,7 @@ export function OwnerPermissionRequestDialog({
             refreshing={query.isFetching}
             refresh={() => query.refetch()}
             onClose={onClose}
+            onWithdrawn={onWithdrawn}
             onPending={setPending}
             exitRef={exitRef}
           />
@@ -112,6 +116,7 @@ function OwnerForm({
   refreshing,
   refresh,
   onClose,
+  onWithdrawn,
   onPending,
   exitRef,
 }: {
@@ -120,6 +125,7 @@ function OwnerForm({
   readFailed: boolean;
   refreshing: boolean;
   refresh: () => Promise<unknown>;
+  onWithdrawn?: ((id: string) => void) | undefined;
   onClose: (options?: { removed?: boolean }) => void;
   onPending: (pending: boolean) => void;
   exitRef?: FormExitRef;
@@ -173,7 +179,7 @@ function OwnerForm({
       args.action === 'withdraw'
         ? withdrawPermissionRequest(detail.id, args.body, args.key)
         : updateOwnPermissionRequest(detail.id, args.action, args.body, args.key),
-    onSuccess: async (result, variables) => {
+    onSuccess: (result, variables) => {
       notifySuccess(
         variables.action === 'edit'
           ? COPY.editSaved
@@ -181,14 +187,11 @@ function OwnerForm({
             ? COPY.supplementSent
             : COPY.withdrawn,
       );
-      if (result.status === 'cancelled')
-        qc.setQueryData<{ requests: Array<{ id: string }> }>(permissionRequestsMineKey, (old) =>
-          old ? { ...old, requests: old.requests.filter((row) => row.id !== result.id) } : old,
-        );
+      if (result.status === 'cancelled') onWithdrawn?.(result.id);
       markSavedRef.current();
       if (mounted.current) onClose(result.status === 'cancelled' ? { removed: true } : undefined);
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: permissionRequestsMineKey }),
+      refreshSaveRead(qc, permissionRequestsMineKey);
+      void Promise.all([
         qc.invalidateQueries({ queryKey: permissionRequestOwnerDetailKey(detail.id) }),
         qc.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(detail.id) }),
         qc.invalidateQueries({ queryKey: ['permission-requests', 'review'] }),
@@ -206,7 +209,7 @@ function OwnerForm({
         // Reconciliation needs the edit fields mounted; the confirmation
         // replaces them, so it yields to the stale comparison.
         setWithdrawConfirm(false);
-        await Promise.all([
+        void Promise.all([
           refresh(),
           qc.invalidateQueries({ queryKey: permissionRequestsMineKey }),
           qc.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(detail.id) }),

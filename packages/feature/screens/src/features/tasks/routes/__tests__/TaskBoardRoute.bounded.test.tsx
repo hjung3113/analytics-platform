@@ -499,24 +499,23 @@ describe('bounded Task board (#1178)', () => {
     ]);
   });
 
-  it('moves a card across columns, adjusts both totals, and restores both when the write fails', async () => {
+  it('moves a card across columns while keeping server totals before and after a write failure', async () => {
     mount();
     await screen.findByLabelText('대기 열');
     await waitFor(() => expect(headerCount('todo')).toHaveTextContent('2'));
     const moved = backlog[0] as TaskDto;
     server.hold(moved.id);
     await drag(moved, 'todo');
-    await waitFor(() => expect(headerCount('todo')).toHaveTextContent('3'));
-    expect(headerCount('backlog')).toHaveTextContent('59');
-    expect(
-      within(column('todo')).getByRole('button', { name: new RegExp(`${moved.display_id}:`) }),
-    ).toBeInTheDocument();
+    await within(column('todo')).findByRole('button', { name: new RegExp(`${moved.display_id}:`) });
+    expect(headerCount('todo')).toHaveTextContent('2');
+    expect(headerCount('backlog')).toHaveTextContent('60');
     server.holds.lists = true;
     await act(async () => {
       server.holds.release.get(moved.id)?.(true);
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    await waitFor(() => expect(headerCount('todo')).toHaveTextContent('2'));
+    await within(column('backlog')).findByRole('button', { name: new RegExp(`${moved.display_id}:`) });
+    expect(headerCount('todo')).toHaveTextContent('2');
     expect(headerCount('backlog')).toHaveTextContent('60');
   });
 
@@ -529,8 +528,8 @@ describe('bounded Task board (#1178)', () => {
     server.hold(moved.id);
     await drag(moved, 'todo');
     await within(column('todo')).findByRole('button', card);
-    expect(headerCount('backlog')).toHaveTextContent('59');
-    expect(headerCount('todo')).toHaveTextContent('3');
+    expect(headerCount('backlog')).toHaveTextContent('60');
+    expect(headerCount('todo')).toHaveTextContent('2');
 
     server.holds.lists = true;
     const beforeLoadMore = server.lists.length;
@@ -566,15 +565,17 @@ describe('bounded Task board (#1178)', () => {
     server.hold(b.id);
     await drag(a, 'todo');
     await drag(b, 'todo');
-    await waitFor(() => expect(headerCount('todo')).toHaveTextContent('4'));
-    expect(headerCount('backlog')).toHaveTextContent('58');
+    await within(column('todo')).findByRole('button', { name: new RegExp(`${b.display_id}:`) });
+    expect(headerCount('todo')).toHaveTextContent('2');
+    expect(headerCount('backlog')).toHaveTextContent('60');
     server.holds.lists = true;
     await act(async () => {
       server.holds.release.get(a.id)?.(true);
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    await waitFor(() => expect(headerCount('todo')).toHaveTextContent('3'));
-    expect(headerCount('backlog')).toHaveTextContent('59');
+    await within(column('backlog')).findByRole('button', { name: new RegExp(`${a.display_id}:`) });
+    expect(headerCount('todo')).toHaveTextContent('2');
+    expect(headerCount('backlog')).toHaveTextContent('60');
     expect(
       within(column('todo')).getByRole('button', { name: new RegExp(`${b.display_id}:`) }),
     ).toBeInTheDocument();
@@ -597,7 +598,9 @@ describe('bounded Task board (#1178)', () => {
       server.hold(b.id);
       await drag(a, 'todo');
       await drag(b, 'todo');
-      await waitFor(() => expect(headerCount('todo')).toHaveTextContent('4'));
+      await within(column('todo')).findByRole('button', { name: new RegExp(`${b.display_id}:`) });
+      expect(headerCount('todo')).toHaveTextContent('2');
+      const beforeFirstRefresh = server.boardLists().length;
       await act(async () => {
         server.holds.release.get(order === 'success first' ? b.id : a.id)?.(
           order === 'rejection first',
@@ -606,10 +609,11 @@ describe('bounded Task board (#1178)', () => {
       });
       await waitFor(() => expect(client.isMutating()).toBe(1));
       // Allow the first settlement's reads to finish before the other write settles.
+      await waitFor(() => expect(server.boardLists().length).toBeGreaterThan(beforeFirstRefresh), { timeout: 3000 });
       await waitFor(() => expect(client.isFetching()).toBe(0));
       if (order === 'rejection first') {
-        expect(headerCount('backlog')).toHaveTextContent('59');
-        expect(headerCount('todo')).toHaveTextContent('3');
+        expect(headerCount('backlog')).toHaveTextContent('60');
+        expect(headerCount('todo')).toHaveTextContent('2');
         expect(
           within(column('todo')).getByRole('button', { name: new RegExp(`${b.display_id}:`) }),
         ).toBeInTheDocument();
@@ -625,8 +629,8 @@ describe('bounded Task board (#1178)', () => {
       });
       await waitFor(() => expect(client.isMutating()).toBe(0));
       await waitFor(() => expect(server.boardLists().length).toBeGreaterThan(beforeRefresh));
-      expect(headerCount('backlog')).toHaveTextContent('59');
-      expect(headerCount('todo')).toHaveTextContent('3');
+      expect(headerCount('backlog')).toHaveTextContent(order === 'success first' ? '59' : '60');
+      expect(headerCount('todo')).toHaveTextContent(order === 'success first' ? '3' : '2');
       for (const [task, status, absent] of [
         [a, 'backlog', 'todo'],
         [b, 'todo', 'backlog'],
@@ -667,12 +671,12 @@ describe('bounded Task board (#1178)', () => {
       expect(refreshed.filter((query) => query.limit === 1)).toHaveLength(3);
       expect(client.isMutating()).toBe(2);
       expect(stat('진행 중')).toHaveTextContent('4');
-      expect(headerCount('doing')).toHaveTextContent('6');
+      expect(headerCount('doing')).toHaveTextContent('4');
       await act(async () => {
         server.holds.release.get((moving[3] as TaskDto).id)?.(true);
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(headerCount('doing')).toHaveTextContent('5');
+      expect(headerCount('doing')).toHaveTextContent('4');
       expect(
         within(column('doing')).getByRole('button', {
           name: new RegExp(`${moving[4]?.display_id}:`),
@@ -718,7 +722,7 @@ describe('bounded Task board (#1178)', () => {
 
   it.each([
     ['excluded', 0, '50', '2'],
-    ['matching but unloaded', 59, '50', '3'],
+    ['matching but unloaded', 59, '51', '2'],
   ] as const)(
     'moves the %s detail fallback without inventing filtered membership',
     async (_label, index, sourceTotal, targetTotal) => {

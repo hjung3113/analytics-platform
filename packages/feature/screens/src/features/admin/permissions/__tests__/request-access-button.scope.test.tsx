@@ -35,6 +35,21 @@ beforeEach(() => {
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
     });
     if (path === '/permission-requests/scope-candidates') return json(scopeCandidatesBody());
+    if (path === `/permission-requests/${REQUEST_ID}` && method === 'GET') {
+      const submitted = calls.findLast(({ method }) => method === 'POST')?.body as Record<string, unknown>;
+      const { requested_scope_kind, requested_scope_site, requested_scope_room } = submitted;
+      return json({
+        id: REQUEST_ID, requester_actor_id: REQUEST_ID, revision: 1, status: 'pending',
+        requested_scope_kind, requested_scope_site, requested_scope_room,
+        requested_capability: submitted.requested_capability,
+        requested_managed_system_id: null, requested_expiration: null,
+        requested_object_type: null, requested_object_id: null, source_object_type: null,
+        source_object_id: null, source_action_id: null, source_summary: null,
+        reason: submitted.reason, return_route_intent: null,
+        created_at: '2026-11-13T00:00:00.000Z', updated_at: '2026-11-13T00:00:00.000Z',
+        latest_admin_question: null, editable_scope_candidates: [], allowed_actions: ['withdraw'],
+      });
+    }
     if (path === '/permission-requests' && method === 'POST') return created();
     return new Response('not mocked', { status: 500 });
   }) as typeof fetch;
@@ -100,8 +115,8 @@ describe('<RequestAccessButton> Site·공정 target', () => {
 
     // Advisor major 2: the existing completion step, not a silent close.
     expect(await screen.findByText('권한 요청 완료')).toBeInTheDocument();
-    expect(screen.getByTestId('permission-request-id')).toHaveTextContent(REQUEST_ID);
-    expect(screen.getByText('Site SITE-B · 공정 RB4')).toBeInTheDocument();
+    expect(await screen.findByTestId('permission-request-id')).toHaveTextContent(REQUEST_ID);
+    expect(await screen.findByText('Site SITE-B · 공정 RB4')).toBeInTheDocument();
     expect(screen.getByText('검토 중')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '확인' })).toBeInTheDocument();
   });
@@ -188,7 +203,7 @@ describe('<RequestAccessButton> Site·공정 target', () => {
     expect(await screen.findByText('권한 요청 완료')).toBeInTheDocument();
     expect(posts()).toHaveLength(1);
     expect(posts()[0]?.body).toMatchObject({ requested_scope_room: 'RB4', reason: '공정 확인' });
-    expect(screen.getByText('Site SITE-B · 공정 RB4')).toBeInTheDocument();
+    expect(await screen.findByText('Site SITE-B · 공정 RB4')).toBeInTheDocument();
     expect(screen.getByText('공정 확인')).toBeInTheDocument();
   });
 
@@ -214,9 +229,9 @@ describe('<RequestAccessButton> Site·공정 target', () => {
     expect(await screen.findByText('Site SITE-B · 공정 RB4')).toBeInTheDocument();
 
     view.rerender(node('en'));
-    expect(screen.getByText('Site SITE-B · Process RB4')).toBeInTheDocument();
+    expect(await screen.findByText('Site SITE-B · Process RB4')).toBeInTheDocument();
     expect(screen.queryByText('Site SITE-B · 공정 RB4')).not.toBeInTheDocument();
-    expect(screen.getByTestId('permission-request-id')).toHaveTextContent(REQUEST_ID);
+    expect(await screen.findByTestId('permission-request-id')).toHaveTextContent(REQUEST_ID);
     expect(posts()).toHaveLength(1);
   });
 

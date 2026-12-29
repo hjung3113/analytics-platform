@@ -49,7 +49,7 @@ export function PermissionRequestDetail({
   discardedReason?: string;
   onDraftChanged?: (draft: { revision: number; nonEmpty: boolean; reason: string }) => void;
   onStaleConflict?: () => void;
-  onDecisionSucceeded?: (result: { id: string; revision: number }) => void;
+  onDecisionSucceeded?: () => void;
   onActionPicked?: () => void;
   onClose: () => void;
   /** Absent = the standalone panel. Present = the host draws the parts (its own header, close and fullscreen). */

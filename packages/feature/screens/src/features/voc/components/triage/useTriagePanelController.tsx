@@ -1,3 +1,4 @@
+import { isOlderUpdatedAt } from '../../../../lib/updated-at';
 import { fetchVocOwnerCandidates } from '../../../../lib/api/voc-owner-candidates';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
@@ -73,13 +74,14 @@ export function useTriagePanelController({
   const localOwnWrites = useTriageOwnWrites();
   const ownWrites = sharedOwnWrites ?? localOwnWrites;
   const vocDetailQuery = useVocDetail(row.id);
-  // One saved record: the newest of the queue row, the detail and what this screen's own write answered.
+  // Use the newest record read from the queue or detail.
   const detail = vocDetailQuery.data;
-  const voc = newerRecord(
-    newerRecord(row, isFullDetailForRow(row, detail) ? detail : undefined),
-    ownWrites.saved[row.id],
-  );
+  const voc = newerRecord(row, isFullDetailForRow(row, detail) ? detail : undefined);
   const running = voc.id in ownWrites.running;
+  const commandLook = ownWrites.looks[voc.id];
+  const writeVersion = commandLook?.version !== undefined && isOlderUpdatedAt(voc.updated_at, commandLook.version)
+    ? commandLook.version : voc.updated_at;
+  const postponed = commandLook?.postponed === undefined ? voc.review_postponed_at : commandLook.postponed;
   const { panelState, baseline, dispatch, take, restore, discard, dirty } = useTriagePanelState(
     voc,
     panelDrafts,
@@ -170,6 +172,7 @@ export function useTriagePanelController({
   const { panelLocked, isSubmitting, commit, undoLast } = useTriageCommand({
     voc,
     ownWrites,
+    undoPostponement: commandLook?.undoPostponement,
     onConfirmSuccess: handleConfirmSuccess,
     onProcessed,
     onOptimisticRestore,
@@ -199,7 +202,7 @@ export function useTriagePanelController({
       const input: TriageInput = {
         kind,
         vocId: voc.id,
-        ifMatch: voc.updated_at,
+        ifMatch: writeVersion,
         severity: panelState.severity,
         ownerUserId: panelState.ownerUserId,
         ownerTeamId: panelState.ownerTeamId,
@@ -255,6 +258,7 @@ export function useTriagePanelController({
     [
       panelLocked,
       running,
+      writeVersion,
       ownWrites,
       voc,
       panelState,
@@ -270,11 +274,11 @@ export function useTriagePanelController({
   );
 
   const handleSkip = React.useCallback(() => {
-    if (panelLocked || running || voc.triage_state !== 'untriaged' || voc.review_postponed_at != null) return;
+    if (panelLocked || running || voc.triage_state !== 'untriaged' || postponed != null) return;
     const input: TriageInput = {
       kind: 'skip',
       vocId: voc.id,
-      ifMatch: voc.updated_at,
+      ifMatch: writeVersion,
     };
 
     take(input);
@@ -312,6 +316,8 @@ export function useTriagePanelController({
   }, [
     panelLocked,
     running,
+    writeVersion,
+    postponed,
     ownWrites,
     voc,
     take,
@@ -327,6 +333,7 @@ export function useTriagePanelController({
   return {
     voc,
     running,
+    postponed,
     panelState,
     baseline,
     dispatch,

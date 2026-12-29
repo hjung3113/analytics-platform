@@ -23,7 +23,7 @@ export function useMilestoneStatusEdit({
   >({
     mutationFn: async ({ id, status, ifMatch }) =>
       updateMilestone(id, { status }, { ifMatch, idempotencyKey: mintIdempotencyKey() }),
-    onSuccess: async (updated, { id, ifMatch, titleSession }) => {
+    onSuccess: (updated, { id, ifMatch, titleSession }) => {
       setStatusError(null);
       // R2 — the draft token is advanced ONLY when the status PATCH started
       // from the same version the open draft was composed against: the two
@@ -34,10 +34,10 @@ export function useMilestoneStatusEdit({
       if (titleSession !== undefined) {
         reconcileTitleDraft(titleSession, { from: ifMatch, to: updated.updated_at });
       }
-      await queryClient.invalidateQueries({ queryKey: ['milestone', id] });
-      await queryClient.invalidateQueries({ queryKey: ['milestones'] });
+      void queryClient.invalidateQueries({ queryKey: ['milestone', id] });
+      void queryClient.invalidateQueries({ queryKey: ['milestones'] });
     },
-    onError: async (err, { id, titleSession }) => {
+    onError: (err, { id, titleSession }) => {
       if (err instanceof ApiError && err.status === 409 && err.code === 'conflict.stale_write') {
         setStatusError(null);
         // B2e-status fixup (midreview P2) — the refetched row carries a new
@@ -47,7 +47,7 @@ export function useMilestoneStatusEdit({
         // branch: discard the editor, draft, and captured version before the
         // refetch. A generic failure keeps the editor and draft untouched.
         reconcileTitleDraft(titleSession);
-        await queryClient.refetchQueries({ queryKey: ['milestone', id], exact: true });
+        void queryClient.refetchQueries({ queryKey: ['milestone', id], exact: true });
       } else {
         setStatusError(mapUnknownError(err).message);
       }

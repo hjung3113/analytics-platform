@@ -31,10 +31,10 @@ export function useLinkExistingFindingToVocCluster(args?: {
       );
       return response.data;
     },
-    onSuccess: async (_finding, { clusterId }) => {
+    onSuccess: (_finding, { clusterId }) => {
       invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
-      await queryClient.invalidateQueries({
+      void queryClient.invalidateQueries({
         queryKey: ['voc-cluster', clusterId],
       });
     },

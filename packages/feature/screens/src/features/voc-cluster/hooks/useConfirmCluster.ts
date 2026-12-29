@@ -17,10 +17,10 @@ export function useConfirmCluster(): UseMutationResult<VocClusterDto, ApiError, 
       });
       return res.data;
     },
-    onSuccess: async (_data, clusterId) => {
+    onSuccess: (_data, clusterId) => {
       invalidateNavCounts(qc);
-      await qc.invalidateQueries({ queryKey: ['voc-cluster', clusterId] });
-      await qc.invalidateQueries({ queryKey: ['voc-clusters'] });
+      void qc.invalidateQueries({ queryKey: ['voc-cluster', clusterId] });
+      void qc.invalidateQueries({ queryKey: ['voc-clusters'] });
     },
   });
 }

@@ -30,6 +30,7 @@ import {
 import { GLOSSARY } from '../../lib/copy/glossary';
 import { HOME_COPY, HOME_KPI_COPY, HOME_QUEUE_COPY, homeSeverityLabel } from '../../lib/copy/home';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
+import { useSaveFrame } from '../../lib/query/useSaveFrame';
 import { HostLink, useHostSeam } from '../../lib/host/host-seam';
 import { AnswerableSurveysSection } from './AnswerableSurveysSection';
 import { OwnerPermissionRequestDialog } from './OwnerPermissionRequestDialog';
@@ -259,12 +260,14 @@ function MyVocsHostLink(): React.ReactElement | null {
 }
 
 function OpenRequestsPanel({
-  requests,
+  requests: readRequests,
 }: { requests: MinePermissionRequestRow[] }): React.ReactElement {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const rowRefs = React.useRef(new Map<string, HTMLButtonElement>());
   const headingRef = React.useRef<HTMLHeadingElement>(null);
   const openedIndex = React.useRef(0);
+  const frame = useSaveFrame<'hide'>();
+  const requests = readRequests.filter((request) => !frame.commands.some(({ id }) => id === request.id));
   const [returnFocus, setReturnFocus] = React.useState<{
     id: string;
     removed: boolean;
@@ -310,6 +313,7 @@ function OpenRequestsPanel({
         <OwnerPermissionRequestDialog
           key={selectedId}
           id={selectedId}
+          onWithdrawn={(id) => frame.begin(id, 'hide', [permissionRequestsMineKey]).saved()}
           onClose={(options) => closeDialog(selectedId, options?.removed === true)}
         />
       ) : null}
@@ -322,6 +326,7 @@ function OpenRequestsPanel({
           {HOME_COPY.openRequests}
         </h2>
       </div>
+      {frame.unconfirmed ? <p role="status">요청 목록을 다시 확인하지 못했습니다.</p> : null}
       {requests.length === 0 ? (
         <div className="rounded-md border border-border-subtle bg-surface-card">
           <p className="px-4 py-5 text-sm text-text-muted">{HOME_COPY.noOpenRequests}</p>

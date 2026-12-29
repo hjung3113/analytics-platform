@@ -41,7 +41,7 @@ async function openForm(candidates: object[], groups: object[] = [], sites: () =
     throw new Error(url);
   }));
   const client = new QueryClient();
-  render(<QueryClientProvider client={client}><HostSeamProvider value={seam}><PermissionDirectGrantForm open selectionContext="test" managedSystemNames={{}} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></HostSeamProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><HostSeamProvider value={seam}><PermissionDirectGrantForm open selectionContext="test" managedSystemNames={{}} activeGrants={[]} trackSavedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></HostSeamProvider></QueryClientProvider>);
   const user = userEvent.setup();
   const pick = async (name: string, option: string | RegExp) => {
     fireEvent.keyDown(await screen.findByRole('combobox', { name }), { key: 'ArrowDown' });

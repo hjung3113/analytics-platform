@@ -1,3 +1,4 @@
+import { useSaveFrame } from '../../../../lib/query/useSaveFrame';
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
@@ -8,10 +9,8 @@ import { searchHref } from '../../../../lib/host/search';
 import type {
   DiscardVocClusterSuggestionResponse,
   VocClusterSuggestionItem,
-  VocClusterSuggestionsResponse,
 } from '@ap/feature-shared';
 import { Button, ObjectRow, PermissionBlockedPanel, SkeletonRows } from '@ap/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clusterSuggestionsKey, useClusterSuggestions } from '../../hooks/useClusterSuggestions';
 import { useConfirmClusterSuggestion } from '../../hooks/useConfirmClusterSuggestion';
@@ -59,7 +58,7 @@ export function ClusterSuggestionSession({
   children: (slots: { list: ReactNode; panel: ReactNode; count: number | undefined }) => ReactNode;
 }) {
   const query = useClusterSuggestions(managedSystemId, actorContext);
-  const client = useQueryClient();
+  const { begin: beginSave, commands, unconfirmed } = useSaveFrame<'hide' | 'keep'>(JSON.stringify([managedSystemId, actorContext]));
   const { notify } = useHostNotice();
   const { canLink } = useHostSeam();
   const navigate = useHostNavigate();
@@ -76,7 +75,6 @@ export function ClusterSuggestionSession({
   const readError = query.isError;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [undos, setUndos] = useState<UndoRecord[]>([]);
-  const [removed, setRemoved] = useState<Set<string>>(new Set());
   const [{ message: notice, eventId: noticeId }, setNoticeEvent] = useState<{
     message: string | null;
     eventId: number;
@@ -98,8 +96,8 @@ export function ClusterSuggestionSession({
   const listNode = useRef<HTMLDivElement>(null);
   const readDenied = query.isError && denied(query.error);
   const items = useMemo(
-    () => (readDenied ? [] : (query.data?.items ?? []).filter((item) => !removed.has(item.id))),
-    [readDenied, query.data, removed],
+    () => (readDenied ? [] : (query.data?.items ?? []).filter((item) => !commands.some(({ id, target }) => id === item.id && target === 'hide'))),
+    [readDenied, query.data, commands],
   );
   const rows = useMemo(() => {
     const rows: SuggestionRow[] = items
@@ -188,20 +186,6 @@ export function ClusterSuggestionSession({
     };
   }, [focus]);
 
-  const removePair = useCallback(
-    (id: string) => {
-      setRemoved((current) => new Set(current).add(id));
-      setUndos((current) => current.filter((entry) => entry.item.id !== id));
-      client.setQueryData<VocClusterSuggestionsResponse>(
-        clusterSuggestionsKey(managedSystemId, actorContext),
-        (data) =>
-          data?.available
-            ? { ...data, items: data.items.filter((entry) => entry.id !== id) }
-            : data,
-      );
-    },
-    [client, managedSystemId, actorContext],
-  );
   const actOn = useCallback(
     async (
       action: 'confirm' | 'discard' | 'restore',
@@ -227,15 +211,22 @@ export function ClusterSuggestionSession({
       intents.current.set(captured.id, { fingerprint, key });
       const position = rows.findIndex((entry) => entry.item.id === captured.id);
       try {
-        const intent = { id: captured.id, idempotencyKey: key, actorContext };
+        const intent = {
+          id: captured.id, idempotencyKey: key, actorContext,
+          onSaved: () => {
+            if (alive.current) beginSave(captured.id, action === 'restore' ? 'keep' : 'hide', [
+              clusterSuggestionsKey(managedSystemId, actorContext),
+            ]).saved();
+          },
+        };
         if (action === 'confirm') {
           const result = await confirmSuggestion({ ...intent, body: reviewedBody(captured) });
           if (!alive.current) return;
-          removePair(captured.id);
+          setUndos((current) => current.filter((entry) => entry.item.id !== captured.id));
           setSelectedId(null);
           setNotice(null);
           const nextId = items.find((entry) => entry.id !== captured.id)?.id;
-          setFocus(nextId ? { kind: 'row', id: nextId } : null);
+          setFocus(nextId ? { kind: 'row', id: nextId } : { kind: 'list', id: '' });
           const clusterPath = `/voc-clusters/${result.voc_cluster_id}`;
           const { notify, canLink, navigate, search } = host.current;
           notify({
@@ -257,7 +248,6 @@ export function ClusterSuggestionSession({
             body: { expected_revision: captured.revision },
           });
           if (!alive.current) return;
-          setRemoved((current) => new Set(current).add(captured.id));
           setSelectedId(null);
           setNotice(null);
           if (Date.parse(result.undo_until) > Date.now()) {
@@ -284,11 +274,6 @@ export function ClusterSuggestionSession({
           if (!alive.current) return;
           const undoHadFocus = undoNodes.current.get(captured.id) === document.activeElement;
           setUndos((current) => current.filter((entry) => entry.item.id !== captured.id));
-          setRemoved((current) => {
-            const next = new Set(current);
-            next.delete(captured.id);
-            return next;
-          });
           if (undoHadFocus) setFocus({ kind: 'row', id: captured.id, restored: true });
         }
         intents.current.delete(captured.id);
@@ -301,7 +286,7 @@ export function ClusterSuggestionSession({
           void refetch();
         }
         if (denied(error)) {
-          removePair(captured.id);
+          setUndos((current) => current.filter((entry) => entry.item.id !== captured.id));
           setSelectedId(null);
         }
         if (
@@ -332,7 +317,8 @@ export function ClusterSuggestionSession({
       confirmSuggestion,
       discardSuggestion,
       restoreSuggestion,
-      removePair,
+      beginSave,
+      managedSystemId,
       refetch,
       setNotice,
     ],
@@ -340,6 +326,7 @@ export function ClusterSuggestionSession({
 
   const list = (
     <div ref={listNode} tabIndex={-1} aria-label={COPY.tab}>
+      {unconfirmed ? <p role="status">{COPY.error}</p> : null}
       {query.isPending ? (
         <SkeletonRows count={3} size="compact" />
       ) : readDenied ? (
@@ -349,7 +336,7 @@ export function ClusterSuggestionSession({
           reason={COPY.denied}
           className="m-4"
         />
-      ) : query.isError ? (
+      ) : query.isError && query.data === undefined ? (
         <ListStateMessage
           variant="error"
           title={COPY.error}
@@ -442,9 +429,7 @@ export function ClusterSuggestionSession({
       ) : null,
     [item, notice, noticeId, readDenied, pending, blocked, readError, actOn, refetch, setNotice],
   );
-  const count = query.isSuccess
-    ? items.filter((entry) => !undos.some((undo) => undo.item.id === entry.id)).length
-    : undefined;
+  const count = readDenied ? undefined : query.data?.items.length;
   useEffect(() => {
     onSlots?.({ panel, count });
   }, [onSlots, panel, count]);

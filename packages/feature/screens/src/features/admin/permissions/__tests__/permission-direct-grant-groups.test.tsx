@@ -25,7 +25,7 @@ it('applies a dual-scope survey preset only to the selected system', async () =>
     ] });
     throw new Error(url);
   }));
-  render(<QueryClientProvider client={new QueryClient()}><PermissionDirectGrantForm open selectionContext="test" managedSystemNames={{ [system]: 'Alpha' }} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><PermissionDirectGrantForm open selectionContext="test" managedSystemNames={{ [system]: 'Alpha' }} activeGrants={[]} trackSavedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></QueryClientProvider>);
   const user = userEvent.setup();
   fireEvent.keyDown(screen.getByRole('combobox', { name: '대상자' }), { key: 'ArrowDown' });
   await user.click(await screen.findByRole('option', { name: /요청자/ }));
@@ -51,7 +51,7 @@ it.each([false, true])('expands operator preset for a system, shows missing item
     ] });
     throw new Error(url);
   }));
-  render(<QueryClientProvider client={new QueryClient()}><PermissionDirectGrantForm open selectionContext="test" draft={{ actorId: actor, capability: 'voc.read', managedSystemId: null, reason: '', expirationDate: '' }} managedSystemNames={{ [system]: 'Alpha' }} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><PermissionDirectGrantForm open selectionContext="test" draft={{ actorId: actor, capability: 'voc.read', managedSystemId: null, reason: '', expirationDate: '' }} managedSystemNames={{ [system]: 'Alpha' }} activeGrants={[]} trackSavedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></QueryClientProvider>);
   const user = userEvent.setup();
   fireEvent.keyDown(screen.getByRole('combobox', { name: '대상자' }), { key: 'ArrowDown' });
   await user.click(await screen.findByRole('option', { name: /요청자/ }));
@@ -82,7 +82,7 @@ it('a Site·공정 draft from a blocked place opens on that scope with the site 
     throw new Error(url);
   }));
   const client = new QueryClient();
-  const form = (open: boolean) => <QueryClientProvider client={client}><PermissionDirectGrantForm open={open} selectionContext="test" draft={{ actorId: actor, capability: 'scope.read', managedSystemId: null, scope: { kind: 'site_room', site: 'SITE-B', room: 'RB4' }, reason: '', expirationDate: '' }} managedSystemNames={{}} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></QueryClientProvider>;
+  const form = (open: boolean) => <QueryClientProvider client={client}><PermissionDirectGrantForm open={open} selectionContext="test" draft={{ actorId: actor, capability: 'scope.read', managedSystemId: null, scope: { kind: 'site_room', site: 'SITE-B', room: 'RB4' }, reason: '', expirationDate: '' }} managedSystemNames={{}} activeGrants={[]} trackSavedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></QueryClientProvider>;
   // The screen opens the form with the draft set, as it does for the read follow-up.
   const view = render(form(false));
   view.rerender(form(true));

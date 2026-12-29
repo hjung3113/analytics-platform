@@ -19,9 +19,9 @@ export function useCreateVocCluster(): UseMutationResult<
       if (res.status === 304) throw new ApiParseError(res.status, 'POST /voc-clusters', [], res.requestId);
       return res.data;
     },
-    onSuccess: async () => {
+    onSuccess: () => {
       invalidateNavCounts(qc);
-      await qc.invalidateQueries({ queryKey: ['voc-clusters'] });
+      void qc.invalidateQueries({ queryKey: ['voc-clusters'] });
     },
   });
 }

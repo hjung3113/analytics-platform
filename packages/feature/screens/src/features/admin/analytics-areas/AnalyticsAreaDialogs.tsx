@@ -36,7 +36,7 @@ export function RegisterDialog({
   ctx: { open: boolean; msId: string | null };
   msOptions: PickerOption[];
   onOpenChange: (v: boolean) => void;
-  onSaved: () => Promise<void>;
+  onSaved: () => void;
 }) {
   return (
     <Dialog open={ctx.open} onOpenChange={onOpenChange}>
@@ -61,7 +61,7 @@ function RegisterForm({
 }: {
   msOptions: PickerOption[];
   initialMsId: string | null;
-  onSaved: () => Promise<void>;
+  onSaved: () => void;
 }) {
   const ime = useImeEnterGuard();
   const [msId, setMsId] = useState<string | null>(initialMsId);
@@ -192,7 +192,7 @@ export function EditDialog({
   target: AnalyticsAreaDto | null;
   onOpenChange: (v: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
-  onSaved: () => Promise<void>;
+  onSaved: () => void;
 }) {
   return (
     <Dialog open={target !== null} onOpenChange={onOpenChange}>
@@ -211,7 +211,7 @@ function EditForm({
   onSaved,
 }: {
   target: AnalyticsAreaDto;
-  onSaved: () => Promise<void>;
+  onSaved: () => void;
 }) {
   const ime = useImeEnterGuard();
   const [name, setName] = useState(target.name);

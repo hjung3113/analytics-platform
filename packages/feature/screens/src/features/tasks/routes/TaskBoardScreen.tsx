@@ -48,7 +48,7 @@ import {
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -68,7 +68,6 @@ import { useTaskBoardDragGeometry } from '../components/task-board/useTaskBoardD
 import {
   type TaskBoardServerFilters,
   taskBoardColumnKey,
-  taskBoardColumnOptions,
   taskMatchesBoardPopulation,
   useTaskBoardData,
   useTaskBoardSummary,
@@ -223,7 +222,6 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   );
   const requestsHref = searchHref('/tasks', { view: REQUESTS_VIEW, managedSystem });
   const requestsLinkable = canLink(requestsHref);
-  const queryClient = useQueryClient();
   const writeSearch = React.useCallback(
     (draft: string) => {
       const next = draft.trim();
@@ -275,13 +273,9 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
             includesFallback: (task: TaskDto) =>
               taskMatchesBoardPopulation(task, scope, serverFilters),
             columnKey: (status: TaskStatus) => taskBoardColumnKey(scope, serverFilters, status),
-            ensureColumn: (status: TaskStatus) =>
-              queryClient.ensureInfiniteQueryData(
-                taskBoardColumnOptions(scope, serverFilters, status),
-              ),
           } as const)
         : ({ mode: 'open', openKey: data.openKey, summaryScope: scope } as const),
-    [statusGrouping, scope, serverFilters, queryClient, data.openKey],
+    [statusGrouping, scope, serverFilters, data.openKey],
   );
   const mutation = useTaskStatusTransition(
     caches,
@@ -301,7 +295,13 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     () => actorLabelsById(actors),
     [actors],
   );
-  const items = data.loaded;
+  const items = React.useMemo(() => {
+    const moving = new Set(mutation.moves.map(({ id }) => id));
+    const projected = mutation.moves.flatMap(({ target: { card, status } }) =>
+      statusGrouping || (status !== 'done' && status !== 'released') ? [{ ...card, status }] : [],
+    );
+    return [...projected, ...data.loaded.filter(({ id }) => !moving.has(id))];
+  }, [data.loaded, mutation.moves, statusGrouping]);
   const teamNames = useTaskTeamNames(items);
 
   // Selection: URL param or a click only (no first-item auto-selection); a Task that no loaded
@@ -577,6 +577,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     ],
     [actors, actorNames, milestoneOptions],
   );
+  const { forgetMoves } = mutation;
+  React.useEffect(() => { if (denied) forgetMoves(); }, [denied, forgetMoves]);
   if (denied) {
     return (
       <ScopedListDenialCard
@@ -607,7 +609,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     : data.openSet.isSuccess
       ? data.openItems.length
       : undefined;
-  const boardEmpty = settled && totalCount === 0 && !hasPersonalFilters;
+  const boardEmpty = settled && totalCount === 0 && items.length === 0 && !hasPersonalFilters;
   const activeAssignee = activeTask
     ? resolveTaskAssignee(activeTask.assignee_actor_id, actorNames)
     : null;
@@ -696,6 +698,9 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
           </div>
         ) : (
           <>
+            {mutation.unconfirmed ? (
+              <p role="status" className="px-5 py-2 text-sm text-text-muted">Task 보드를 다시 확인하지 못했습니다.</p>
+            ) : null}
             {!statusGrouping ? (
               <p className="border-b border-border-subtle px-5 py-1.5 text-xs text-text-muted">
                 {TASK_BOARD_COPY.openOnlyNote}
@@ -783,8 +788,9 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                   {columns.map((column, index) => {
                     const source = statusGrouping ? data.columns[index] : undefined;
                     const query = source?.query;
+                    const columnItems = items.filter((task) => groupValue(task, groupBy) === column.key);
                     const state =
-                      query === undefined || query.data !== undefined
+                      query === undefined || query.data !== undefined || columnItems.length > 0
                         ? 'ready'
                         : query.isError
                           ? 'error'
@@ -794,11 +800,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
                         key={column.key}
                         id={column.key}
                         label={column.label}
-                        tasks={
-                          source
-                            ? source.items
-                            : items.filter((task) => groupValue(task, groupBy) === column.key)
-                        }
+                        tasks={columnItems}
                         {...(source
                           ? { total: source.total ?? (state === 'ready' ? undefined : null) }
                           : {})}

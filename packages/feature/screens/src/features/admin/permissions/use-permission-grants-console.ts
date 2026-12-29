@@ -3,7 +3,6 @@ import {
   canReadAdminLists,
   readAdminList,
   useWorkspaceAdmin,
-  writeAdminList,
 } from '../../../lib/api/admin-read-denial';
 import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
 import { classifyActorDirectory } from '../../../lib/cross-system/actorDirectoryState';
@@ -16,14 +15,13 @@ import * as React from 'react';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
 import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostLang } from '../../../lib/host/host-seam';
+import { useSaveFrame } from '../../../lib/query/useSaveFrame';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import {
   type PermissionGrantTab,
   validatePermissionGrantsSearch,
 } from './permission-grants-search.js';
 import {
-  carryReturnedGrant,
-  dropReturnedGrant,
   permissionDeniesListKey,
   permissionGrantsListKey,
   permissionGrantsListQuery,
@@ -50,8 +48,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   actorNames: Record<string, string>;
   resolveActorName: (id: string) => string;
   managedSystemNames: Record<string, string>;
-  cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
-  discardReturnedGrant: (id: string) => void;
+  trackSavedGrant: (id: string) => void;
+  hideRevokedGrant: (id: string) => void;
   handleCreatedGrant: (id: string) => void;
   admin: ReturnType<typeof useWorkspaceAdmin>;
   listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
@@ -129,7 +127,10 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const grantTarget = grantTargetOf(search, Object.keys(search).filter(key => (search as Record<string, unknown>)[key] === undefined));
   const selectedId = search.selected ?? null;
   const activeQuery = activeTab === 'grants' ? grantsQuery : deniesQuery;
-  const grants = admin.allowed ? (grantsQuery.data ?? []) : [];
+  const frame = useSaveFrame<'created' | 'revoked'>();
+  const grants = admin.allowed
+    ? (grantsQuery.data ?? []).filter((grant) => !frame.commands.some(({ id, target }) => id === grant.id && target === 'revoked'))
+    : [];
   const denies = admin.allowed ? (deniesQuery.data ?? []) : [];
   const visiblePermissions: ActivePermission[] =
     activeTab === 'grants'
@@ -138,21 +139,12 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   const selected = visiblePermissions.find(({ item }) => item.id === selectedId) ?? null;
   const initializedTabs = React.useRef(new Set<PermissionGrantTab>());
 
-  function cacheReturnedGrant(item: PermissionGrantAdminItem): void {
-    // A grant that settles after a denied read must not repopulate the list before an authorized read.
-    if (!canReadAdminLists(queryClient)) return;
-    carryReturnedGrant(queryClient, item);
-    writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) => [
-      item,
-      ...(current ?? []).filter((grant) => grant.id !== item.id),
-    ]);
+  function trackSavedGrant(id: string): void {
+    frame.begin(id, 'created', [permissionGrantsListKey]).saved();
   }
 
-  function discardReturnedGrant(id: string): void {
-    dropReturnedGrant(queryClient, id);
-    writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) =>
-      current?.filter((grant) => grant.id !== id),
-    );
+  function hideRevokedGrant(id: string): void {
+    frame.begin(id, 'revoked', [permissionGrantsListKey]).saved();
   }
 
   function handleTabChange(next: PermissionGrantTab): void {
@@ -195,6 +187,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     if (!activeQuery.isSuccess || !admin.allowed) return;
 
     const isFirstTabReconcile = !initializedTabs.current.has(activeTab);
+    if (activeTab === 'grants' && frame.commands.some(({ id, target }) => id === selectedId && target === 'created')) return;
     if (selectedId !== null && !visiblePermissions.some(({ item }) => item.id === selectedId)) {
       const fallbackId =
         autoSelect && isFirstTabReconcile ? (visiblePermissions[0]?.item.id ?? null) : null;
@@ -214,7 +207,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
         write((prev) => ({ ...prev, selected: firstVisibleId }), { replace: true });
       }
     }
-  }, [activeQuery.isSuccess, activeTab, autoSelect, admin.allowed, selectedId, visiblePermissions, write]);
+  }, [activeQuery.isSuccess, activeTab, autoSelect, admin.allowed, frame.commands, selectedId, visiblePermissions, write]);
 
   return {
     grants,
@@ -226,8 +219,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     actorNames,
     resolveActorName,
     managedSystemNames,
-    cacheReturnedGrant,
-    discardReturnedGrant,
+    trackSavedGrant,
+    hideRevokedGrant,
     handleCreatedGrant,
     admin,
     listQuery: activeQuery,

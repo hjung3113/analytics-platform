@@ -34,7 +34,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     refetch: () => Promise<{ data?: { items: ManagedSystemDto[]; total: number } | undefined; isError: boolean }>;
   };
   diagnosticsQuery: ReturnType<typeof useDefaultDiagnostics>;
-  invalidate: () => Promise<void>;
+  invalidate: () => void;
 } {
   const queryClient = useQueryClient();
 
@@ -87,8 +87,8 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
     retry: false,
   });
 
-  async function invalidate() {
-    await Promise.all([
+  function invalidate() {
+    void Promise.all([
       queryClient.invalidateQueries({ queryKey: managedSystemsQueryKey }),
       queryClient.invalidateQueries({ queryKey: ['managed-system-default-diagnostics'] }),
       queryClient.invalidateQueries({ queryKey: ['managed-system-default-candidates'] }),

@@ -60,13 +60,14 @@ export function DepartmentRuleCapabilities({ capabilities, declared }: {
   </section>;
 }
 
-export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, denied, onClose, renderDetail }: DrawerProps & {
+export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, denied, onClose, onDeleted, renderDetail }: DrawerProps & {
   rule: DepartmentRuleItem | undefined;
   creator: string;
   scope: string;
   pending: boolean;
   failed: boolean;
   denied: boolean;
+  onDeleted: (id: string) => void;
 }) {
   const lang = useHostLang();
   const COPY = DEPARTMENT_RULE_TEXT[lang];
@@ -74,7 +75,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
   const { data, isPending, isError, refetch } = usePermissionGroups({ kind: 'operator' }, rule !== undefined);
   const declared = useDeclaredCapabilities(rule !== undefined);
   const group = data?.find(item => item.id === rule?.permission_group_id && item.kind === 'operator');
-  const writes = useDeleteDepartmentRule();
+  const writes = useDeleteDepartmentRule(onDeleted);
   const deleting = useRef(false);
   const close = () => { if (!deleting.current) onClose(); };
   function remove(id: string) {

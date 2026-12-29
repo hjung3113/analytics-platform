@@ -169,7 +169,7 @@ export function PermissionRequestDecisionForm({
   discardedReason?: string;
   onDraftChanged?: (draft: { revision: number; nonEmpty: boolean; reason: string }) => void;
   onStaleConflict?: () => void;
-  onDecisionSucceeded?: (result: { id: string; revision: number }) => void;
+  onDecisionSucceeded?: () => void;
   onActionPicked?: () => void;
   onReviewCompleted?: () => void;
   exitRef?: FormExitRef;
@@ -315,7 +315,7 @@ export function PermissionRequestDecisionForm({
       intent.current = null;
       onStaleConflict?.();
     },
-    (result) => onDecisionSucceeded?.(result),
+    onDecisionSucceeded,
   );
   const hasDraft =
     action !== DECISION_DRAFT_START.action ||

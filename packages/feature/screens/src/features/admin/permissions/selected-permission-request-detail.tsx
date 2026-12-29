@@ -19,17 +19,11 @@ export function usePermissionReviewState(members: ReviewMember[]) {
     key: string; nonEmpty: boolean; reason: string;
   } | null>(null);
   const [discardedReason, setDiscardedReason] = React.useState<string | null>(null);
-  const [ownDecision, setOwnDecision] = React.useState<Record<string, number> | null>(null);
   const onDraftChanged = React.useCallback((next: { revision: number; nonEmpty: boolean; reason: string }) => {
     setDraft({ ...next, key: revisionKey });
   }, [revisionKey]);
   if (draft && draft.key !== revisionKey) {
-    // Member queries may settle separately. A member is this panel's own transition when it is unchanged since the
-    // draft (still unrefreshed, or closed and never sent) or sits at the exact revision this panel's decision returned.
-    const previousMembers = new Set(draft.key.split('|'));
-    const ownRevision = ownDecision !== null && members.length === previousMembers.size && members.every(item =>
-      previousMembers.has(`${item.id}:${item.revision}`) || ownDecision[item.id] === item.revision);
-    if (draft.nonEmpty && !ownRevision) setDiscardedReason(draft.reason);
+    if (draft.nonEmpty) setDiscardedReason(draft.reason);
     setDraft(null);
   }
   return {
@@ -41,7 +35,7 @@ export function usePermissionReviewState(members: ReviewMember[]) {
       setStaleReview(true);
       if (draft?.nonEmpty) setDiscardedReason(draft.reason);
     },
-    onDecisionSucceeded: (result: ReviewMember & { reviewRevisions?: Record<string, number> }) => setOwnDecision(result.reviewRevisions ?? { [result.id]: result.revision }),
+    onDecisionSucceeded: () => setDraft(null),
     onActionPicked: () => { setStaleReview(false); setDiscardedReason(null); },
   };
 }

@@ -1,5 +1,5 @@
 import { ApiError } from '../../../../lib/api/types';
-import type { ListTasksResponse, TaskDto } from '@ap/feature-shared';
+import type { TaskDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -72,105 +72,28 @@ function setupDetail() {
 }
 
 describe('useTaskStatusTransition session lifecycle', () => {
-  it('stops awaited detail preparation when its captured feature session ends', async () => {
-    const { result, client } = setupDetail();
-    const currentSessionTask = { ...task, status: 'released', updated_at: '2026-12-01T00:00:00.000Z' } as TaskDto;
-    let finishCancellation!: () => void;
-    vi.spyOn(client, 'cancelQueries').mockImplementation(
-      () => new Promise((resolve) => { finishCancellation = resolve; }),
-    );
-    let pending!: Promise<unknown>;
-    act(() => { pending = result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
-    await waitFor(() => expect(finishCancellation).toBeTypeOf('function'));
-
+  it.each(['detail', 'status', 'open'] as const)('never starts a %s write after its captured session ends', async (mode) => {
+    const client = new QueryClient();
+    const columnKey = (status: TaskDto['status']) => ['tasks', 'board-fixture', status] as const;
+    const openKey = ['tasks', 'open-fixture'] as const;
+    const caches = mode === 'detail' ? { mode, detailKey } as const
+      : mode === 'open' ? { mode, openKey } as const
+      : { mode, columnKey, includesFallback: () => true } as const;
+    const hook = renderHook(() => useTaskStatusTransition(caches), { wrapper: withClient(client) });
     sessionState.current = false;
     client.clear();
+    const currentSessionTask = { ...task, status: 'released' } as TaskDto;
     client.setQueryData(detailKey, currentSessionTask);
     const setQueryData = vi.spyOn(client, 'setQueryData');
 
     await act(async () => {
-      finishCancellation();
-      await pending;
+      await hook.result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined);
     });
 
     expect(updateTaskStatusMock).not.toHaveBeenCalled();
     expect(setQueryData).not.toHaveBeenCalled();
     expect(client.getQueryData(detailKey)).toEqual(currentSessionTask);
     expect(invalidateRecoveryMock).not.toHaveBeenCalled();
-  });
-
-  it('stops awaited board destination loading when its captured feature session ends', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const columnKey = (status: TaskDto['status']) => ['tasks', 'board-fixture', status] as const;
-    client.setQueryData(columnKey('todo'), {
-      pages: [{ items: [task], page: { total: 1, cursor: 'next', has_more: false } }],
-      pageParams: [undefined],
-    });
-    let finishEnsure!: () => void;
-    const hook = renderHook(() => useTaskStatusTransition({
-      mode: 'status',
-      includesFallback: () => true,
-      columnKey,
-      ensureColumn: () => new Promise((resolve) => { finishEnsure = () => resolve(undefined); }),
-    }), { wrapper: withClient(client) });
-    let pending!: Promise<unknown>;
-    act(() => { pending = hook.result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
-    await waitFor(() => expect(finishEnsure).toBeTypeOf('function'));
-
-    sessionState.current = false;
-    client.clear();
-    const currentSessionTask = { ...task, id: 'current-session-task', status: 'doing' } as TaskDto;
-    const currentTarget = {
-      pages: [{ items: [currentSessionTask], page: { total: 1, cursor: 'next', has_more: false } }],
-      pageParams: [undefined],
-    };
-    client.setQueryData(columnKey('doing'), currentTarget);
-    const setQueryData = vi.spyOn(client, 'setQueryData');
-
-    await act(async () => {
-      finishEnsure();
-      await pending;
-    });
-
-    expect(updateTaskStatusMock).not.toHaveBeenCalled();
-    expect(setQueryData).not.toHaveBeenCalled();
-    expect(client.getQueryData(columnKey('doing'))).toEqual(currentTarget);
-  });
-
-  it('stops awaited open-list cancellation when its captured feature session ends', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const openKey = ['tasks', 'open-fixture'] as const;
-    client.setQueryData<ListTasksResponse>(openKey, {
-      items: [task],
-      page: { total: 1, has_more: false },
-    });
-    const hook = renderHook(
-      () => useTaskStatusTransition({ mode: 'open', openKey }),
-      { wrapper: withClient(client) },
-    );
-    let finishCancellation!: () => void;
-    vi.spyOn(client, 'cancelQueries').mockImplementation(
-      () => new Promise((resolve) => { finishCancellation = resolve; }),
-    );
-    let pending!: Promise<unknown>;
-    act(() => { pending = hook.result.current.mutateAsync({ task, status: 'doing' }).catch(() => undefined); });
-    await waitFor(() => expect(finishCancellation).toBeTypeOf('function'));
-
-    sessionState.current = false;
-    client.clear();
-    const currentSessionTask = { ...task, status: 'released', updated_at: '2026-12-01T00:00:00.000Z' } as TaskDto;
-    const currentOpen = { items: [currentSessionTask], page: { total: 1, has_more: false } };
-    client.setQueryData<ListTasksResponse>(openKey, currentOpen);
-    const setQueryData = vi.spyOn(client, 'setQueryData');
-
-    await act(async () => {
-      finishCancellation();
-      await pending;
-    });
-
-    expect(updateTaskStatusMock).not.toHaveBeenCalled();
-    expect(setQueryData).not.toHaveBeenCalled();
-    expect(client.getQueryData(openKey)).toEqual(currentOpen);
   });
 
   it.each(['success', '401'] as const)(
@@ -225,7 +148,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
       await pending;
     });
 
-    expect(client.getQueryData(detailKey)).toEqual(returned);
+    expect(client.getQueryData(detailKey)).toEqual(task);
     expect(invalidateRecoveryMock).toHaveBeenCalledOnce();
   });
 
@@ -280,7 +203,7 @@ describe('useTaskStatusTransition session lifecycle', () => {
       await result.current.mutateAsync({ task, status: 'doing' });
     });
 
-    expect(client.getQueryData(detailKey)).toEqual(returned);
+    expect(client.getQueryData(detailKey)).toEqual(task);
     expect(invalidateRecoveryMock).toHaveBeenCalledOnce();
   });
 });

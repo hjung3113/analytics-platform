@@ -91,8 +91,8 @@ export function PermissionGrantsScreen({
     actorNames,
     resolveActorName,
     managedSystemNames,
-    cacheReturnedGrant,
-    discardReturnedGrant,
+    trackSavedGrant,
+    hideRevokedGrant,
     handleCreatedGrant,
     admin,
     listQuery,
@@ -104,7 +104,7 @@ export function PermissionGrantsScreen({
     grantTarget,
     clearGrantTarget,
   } = usePermissionGrantsConsole({ autoSelect });
-  const batchRevoke = useBatchRevokePermission(discardReturnedGrant, REVOKE_REASON_MAX_LENGTH);
+  const batchRevoke = useBatchRevokePermission(hideRevokedGrant, REVOKE_REASON_MAX_LENGTH);
   // ADR-0157 decision 9: one declaration read for the whole list, issued only when a row names a declared capability.
   const declared = useDeclaredCapabilities(
     visiblePermissions.some((permission) => isDeclaredCapabilityId(permission.item.capability)),
@@ -240,18 +240,17 @@ export function PermissionGrantsScreen({
     // library has nothing to restore focus to. The navigation to the created
     // grant settles asynchronously: wait for it, then return focus to the
     // selected row, falling back to the trigger while no row is mounted.
-    const settled = pending.navigationAttempted ? pending.id === selectedId : true;
+    const settled = !pending.navigationAttempted || pending.id === selectedId || selectedId === null;
     if (!settled) return;
+    if (selectedId === pending.id && selected === null && !listQuery.isError) return;
     setFocusGrantIdAfterClose(null);
+    const active = document.activeElement;
+    if (!isFocusUnclaimed() && active !== directGrantTriggerRef.current) return;
     const panel = document.getElementById(PERMISSION_GRANTS_PANEL_ID);
     const selectedBar = panel?.querySelector('[data-testid="object-row-selected-bar"]');
     const selectedRow = selectedBar?.closest<HTMLElement>('[role="button"]');
-    if (selectedRow) {
-      selectedRow.focus();
-      return;
-    }
-    directGrantTriggerRef.current?.focus();
-  }, [directGrantOpen, focusGrantIdAfterClose, selectedId]);
+    (selectedRow ?? directGrantTriggerRef.current)?.focus();
+  }, [directGrantOpen, focusGrantIdAfterClose, listQuery.isError, selected, selectedId]);
 
   const readFollowUpForSelection =
     selected?.kind === 'grants' &&
@@ -287,7 +286,7 @@ export function PermissionGrantsScreen({
       scopeTarget={scopeTarget(selected)}
       permissionName={permissionDisplayName(selected.item, declared, lang)}
       onClose={handleClose}
-      onGrantRevoked={discardReturnedGrant}
+      onGrantRevoked={hideRevokedGrant}
       onSuccess={handleClose}
       {...(renderDetail ? { renderDetail } : {})}
       {...(readFollowUpForSelection
@@ -390,7 +389,7 @@ export function PermissionGrantsScreen({
               selectionContext={selectionContext}
               managedSystemNames={managedSystemNames}
               activeGrants={grants}
-              cacheReturnedGrant={cacheReturnedGrant}
+              trackSavedGrant={trackSavedGrant}
               onOpenChange={setDirectGrantOpen}
               onCreated={handleDirectGrantCreated}
               {...(directGrantDraft ? { draft: directGrantDraft } : {})}

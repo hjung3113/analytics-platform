@@ -22,6 +22,7 @@ import formFieldAction from './form-field-action.js';
 import noRawFocusBody from './no-raw-focus-body.js';
 import noDirectLocaleFormat from './no-direct-locale-format.js';
 import requireApiPath from './require-api-path.js';
+import { noSaveReadWait, noScreenCacheWrite } from './save-reads.js';
 import { featureServer, featureShared, featureUi, featureScreenPaths } from './feature.js';
 import { switchExhaustiveness } from './switch-exhaustiveness.js';
 
@@ -925,7 +926,7 @@ const eqvBanOnlyFor = (allowEqvPackages = []) => ({
   // One `ap` plugin per preset array: flat config rejects a second definition of the same plugin name. The screens-only
   // `no-browser-random-uuid`, `require-api-path` and `ime-enter-guard` are registered here (dormant in every other feature preset)
   // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` and `no-raw-focus-body` likewise.
-  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction } } },
+  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction, 'no-save-read-wait': noSaveReadWait, 'no-screen-cache-write': noScreenCacheWrite } } },
   rules: {
     'no-restricted-imports': ['error', { patterns: [{ regex: eqvRegex([], allowEqvPackages), message: EQV_MESSAGE }] }],
     'ap/restricted-import-source': ['error', { eqvOnly: true, eqvMessage: EQV_MESSAGE, allowEqvPackages }],
@@ -952,6 +953,11 @@ export const featureSharedPreset = [...featureShared(), eqvBanOnly, directLocale
 // checks included, so `no-restyle` and `require-static-classes` stay on (only packages that define the primitives turn them
 // off). The screens also render the feature components of the feature UI package, which the old config named as its `ui` alias.
 const screensDesign = designSystem();
+const SCREEN_SAVE_READS = {
+  files: ['src/**/*.{ts,tsx}'],
+  ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}', 'src/test/**'],
+  rules: { 'ap/no-save-read-wait': 'error', 'ap/no-screen-cache-write': 'error' },
+};
 /** @type {import('eslint').Linter.Config[]} */
 export const featureScreensPreset = [...featureUi({
   reactHooks: REACT_HOOKS,
@@ -965,7 +971,7 @@ export const featureScreensPreset = [...featureUi({
       },
     },
   },
-}), switchExhaustiveness, eqvBanOnly, featureScreenPaths, {
+}), switchExhaustiveness, eqvBanOnly, featureScreenPaths, SCREEN_SAVE_READS, {
   // #2017: `crypto.randomUUID` does not exist outside a secure context (plain HTTP on a non-localhost origin), so a direct
   // call throws and the write never leaves. Only the browser call is reported — the global receivers `crypto`,
   // `globalThis.crypto` and `window.crypto` — so feature detection (`crypto.randomUUID === undefined`) and Node test

@@ -1,3 +1,7 @@
+import { isApiPathId } from '../lib/api/path';
+import { captureApiSession } from '../lib/api/client';
+import { fetchPermissionRequestOwnerDetail, permissionRequestOwnerDetailKey } from '../lib/api/permission-requests';
+import { withdrawOnRefusal } from '../lib/query/refused-read';
 // Slice 1 #5: functional Request access button.
 //
 // Generates a stable `Idempotency-Key` per logical intent — the key is
@@ -47,6 +51,7 @@ import {
   fetchPermissionRequestsMine,
   permissionRequestsMineAllKey,
   permissionRequestsMineKey,
+
 } from '../lib/api/permission-requests';
 import { permissionRequestProgress } from '../lib/api/permission-request-progress';
 import { permissionScopeCandidatesKey, usePermissionScopeCandidates } from '../lib/api/permission-scope-candidates';
@@ -278,15 +283,20 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
     scopeTarget && scopeKind !== ''
       ? formatPermissionScopeTarget(scopeKind, scopeTarget.site, scopeRoom, lang)
       : null;
-  const [submitted, setSubmitted] = useState<{
-    id: string;
-    status: CreatePermissionRequestSuccess['status'];
-    createdAt: string;
-    reason: string;
-    expiration?: string;
-    scope: Parameters<typeof scopeTargetLabelOf>[0];
-  } | null>(null);
-  const submittedScopeLabel = submitted ? scopeTargetLabelOf(submitted.scope, lang) : null;
+  const [submitted, setSubmitted] = useState<string | null>(null);
+  const receipt = useQuery({
+    queryKey: permissionRequestOwnerDetailKey(submitted ?? ''),
+    queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(submitted ?? '', signal),
+    enabled: open && isApiPathId(submitted),
+    retry: false,
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
+  });
+  const receiptDetail = receipt.data;
+  const submittedScopeLabel = receiptDetail ? scopeTargetLabelOf({
+    scope_kind: receiptDetail.requested_scope_kind,
+    scope_site: receiptDetail.requested_scope_site,
+    scope_room: receiptDetail.requested_scope_room,
+  }, lang) : null;
   // Bumping `attempt` rotates the memoized Idempotency-Key, which we do
   // only after a successful submit (a new logical intent). Concurrent
   // clicks / TanStack Query retries within one intent share the same key.
@@ -296,6 +306,8 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
   // fallback while the name is unresolved (#1170). Fetched when the dialog
   // opens so a blocked panel mount costs no extra request.
   const managedSystemNames = useManagedSystemNames({ enabled: open && !scopeTarget });
+  const receiptSystemId = receiptDetail?.requested_managed_system_id;
+  const receiptSystemName = receiptSystemId ? managedSystemNames.get(receiptSystemId) : undefined;
   const managedSystemName = props.managedSystemId
     ? managedSystemNames.get(props.managedSystemId)
     : undefined;
@@ -387,8 +399,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
           }),
         });
 
-  // The submitted body travels as a mutation variable so edits during the POST cannot change the receipt.
-  const mutation = useMutation<CreatePermissionRequestSuccess, unknown, PermissionRequestSubmission>({
+  const mutation = useMutation<CreatePermissionRequestSuccess, unknown, PermissionRequestSubmission, () => boolean>({
     // Disable React Query's silent retries on this mutation — server-side
     // idempotency reconciliation is the only retry path we honor, and the
     // user explicitly clicks again if they want a new attempt.
@@ -396,40 +407,20 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
     mutationFn: async ({ body, idempotencyKey: key }) => {
       return await createPermissionRequest(body, { idempotencyKey: key });
     },
-    onSuccess: async (result, submission) => {
+    onMutate: () => captureApiSession(),
+    onSuccess: (result, _submission, current) => {
+      if (!current?.()) return;
       discardDraft();
       setErrorMessage(null);
       setConflict(null);
-      const showReceipt = () => {
-        surface.markSaved();
-        setSubmitted({
-          id: result.id,
-          status: result.status,
-          createdAt: result.created_at,
-          reason: submission.body.reason,
-          ...(submission.body.requested_expiration
-            ? { expiration: submission.body.requested_expiration }
-            : {}),
-          scope: {
-            scope_kind: submission.body.requested_scope_kind,
-            scope_site: submission.body.requested_scope_site,
-            scope_room: submission.body.requested_scope_room,
-          },
-        });
-      };
-      if (!card || tracksEligibility) showReceipt();
-      // Successful submit — rotate the key so a future click counts as a
-      // new logical intent.
+      surface.markSaved();
+      setSubmitted(result.id);
       setAttempt((n) => n + 1);
-      await Promise.all([
-        invalidateCheck(),
-        qc.invalidateQueries({ queryKey: permissionRequestsMineKey }),
-      ]);
-      // The card's replacement action comes from the refreshed server state.
-      if (card && !tracksEligibility) showReceipt();
+      void invalidateCheck();
+      void qc.invalidateQueries({ queryKey: permissionRequestsMineKey });
       props.onRequestSubmitted?.();
     },
-    onError: async (err) => {
+    onError: (err) => {
       if (err instanceof ApiError && RECOVERABLE_CONFLICT_CODES.has(err.envelope.code)) {
         // "The world has moved on": refetch so the gate re-renders with the truth, and tell the user
         // why nothing was created (the dialog stays open).
@@ -441,7 +432,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
             : mapUnknownError(err, { lang }).message,
           duplicate,
         });
-        await Promise.all([
+        void Promise.all([
           invalidateCheck(),
           qc.invalidateQueries({ queryKey: permissionRequestsMineKey }),
         ]);
@@ -540,10 +531,10 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                 <DialogTitle>{dialogCopy.submittedTitle}</DialogTitle>
                 <DialogDescription>{dialogCopy.submittedDescription}</DialogDescription>
               </DialogHeader>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
+              {receiptDetail ? <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
                 <dt className="text-text-muted">{dialogCopy.requestId}</dt>
                 <dd className="font-mono text-text-primary" data-testid="permission-request-id">
-                  {submitted.id}
+                  {receiptDetail.id}
                 </dd>
                 {submittedScopeLabel !== null ? (
                   <>
@@ -553,36 +544,36 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                 ) : (
                   <>
                     <dt className="text-text-muted">{dialogCopy.permission}</dt>
-                    <dd className="text-text-primary">{getCapabilityDisplayLabel(capability, [], lang)}</dd>
+                    <dd className="text-text-primary">{getCapabilityDisplayLabel(receiptDetail.requested_capability, [], lang)}</dd>
                     <dt className="text-text-muted">{dialogCopy.system}</dt>
                     <dd
                       className={
-                        props.managedSystemId && !managedSystemName
+                        receiptSystemId && !receiptSystemName
                           ? 'font-mono text-text-primary'
                           : 'text-text-primary'
                       }
                     >
-                      {props.managedSystemId === undefined
+                      {receiptSystemId == null
                         ? dialogCopy.all
-                        : (managedSystemName ?? props.managedSystemId)}
+                        : (receiptSystemName ?? receiptSystemId)}
                     </dd>
                   </>
                 )}
                 <dt className="text-text-muted">{dialogCopy.reason}</dt>
-                <dd className="text-text-primary">{submitted.reason}</dd>
+                <dd className="text-text-primary">{receiptDetail.reason}</dd>
                 <dt className="text-text-muted">{dialogCopy.status}</dt>
                 <dd className="text-text-primary">
-                  {permissionRequestStatusText[submitted.status][lang]}
+                  {permissionRequestStatusText[receiptDetail.status][lang]}
                 </dd>
                 <dt className="text-text-muted">{dialogCopy.requestedAt}</dt>
-                <dd className="text-text-primary"><FeatureTimestamp at={submitted.createdAt} notation="summary" /></dd>
-                {submitted.expiration ? (
+                <dd className="text-text-primary"><FeatureTimestamp at={receiptDetail.created_at} notation="summary" /></dd>
+                {receiptDetail.requested_expiration ? (
                   <>
                     <dt className="text-text-muted">{dialogCopy.expiration}</dt>
-                    <dd className="text-text-primary">{submitted.expiration}</dd>
+                    <dd className="text-text-primary">{receiptDetail.requested_expiration}</dd>
                   </>
                 ) : null}
-              </dl>
+              </dl> : receipt.isError ? <p role="status">{mapUnknownError(receipt.error, { lang }).message}</p> : null}
               {holdNotice}
               <DialogFooter>
                 <Button

@@ -206,7 +206,7 @@ describe('1. RequestAccessButton unsent text (#4801)', () => {
 
     // Successful submit clears the guard.
     fireEvent.click(screen.getByRole('button', { name: '요청 제출' }));
-    await screen.findByTestId('permission-request-id');
+    await screen.findByText('권한 요청 완료');
     expect(reloadAsks()).toBe(false);
   });
 });
@@ -363,7 +363,7 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
         selectionContext="grants:"
         managedSystemNames={{ [SYSTEM]: 'MARS' }}
         activeGrants={[]}
-        cacheReturnedGrant={vi.fn()}
+        trackSavedGrant={vi.fn()}
         onOpenChange={onOpenChange}
         onCreated={vi.fn()}
       />,
@@ -425,7 +425,7 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
       selectionContext: 'grants:',
       managedSystemNames: { [SYSTEM]: 'MARS' },
       activeGrants: [],
-      cacheReturnedGrant: vi.fn(),
+      trackSavedGrant: vi.fn(),
       onOpenChange,
       onCreated: vi.fn(),
     };
@@ -531,7 +531,7 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
       selectionContext: 'grants:',
       managedSystemNames: { [SYSTEM]: 'MARS' },
       activeGrants: [],
-      cacheReturnedGrant: vi.fn(),
+      trackSavedGrant: vi.fn(),
       onOpenChange,
       onCreated: vi.fn(),
     };
@@ -607,7 +607,7 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
         selectionContext="grants:"
         managedSystemNames={{ [SYSTEM]: 'MARS' }}
         activeGrants={[]}
-        cacheReturnedGrant={vi.fn()}
+        trackSavedGrant={vi.fn()}
         onOpenChange={onOpenChange}
         onCreated={vi.fn()}
       />,
@@ -651,7 +651,7 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
         selectionContext="grants:"
         managedSystemNames={{ [SYSTEM]: 'MARS' }}
         activeGrants={[]}
-        cacheReturnedGrant={vi.fn()}
+        trackSavedGrant={vi.fn()}
         onOpenChange={onOpenChange}
         onCreated={vi.fn()}
       />,
@@ -697,7 +697,7 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
         selectionContext="grants:"
         managedSystemNames={{ [SYSTEM]: 'MARS' }}
         activeGrants={[]}
-        cacheReturnedGrant={vi.fn()}
+        trackSavedGrant={vi.fn()}
         onOpenChange={vi.fn()}
         onCreated={vi.fn()}
       />,
@@ -737,7 +737,7 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
       selectionContext: 'grants:',
       managedSystemNames: { [SYSTEM]: 'MARS' },
       activeGrants: [],
-      cacheReturnedGrant: vi.fn(),
+      trackSavedGrant: vi.fn(),
       onOpenChange: vi.fn(),
       onCreated: vi.fn(),
     };
@@ -828,7 +828,7 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
         selectionContext: 'grants:',
         managedSystemNames: { [SYSTEM]: 'MARS' },
         activeGrants: [],
-        cacheReturnedGrant: vi.fn(),
+        trackSavedGrant: vi.fn(),
         onCreated: vi.fn(),
       };
       const renderForm = (open: boolean, onOpenChange = vi.fn()) => (

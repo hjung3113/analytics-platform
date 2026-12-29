@@ -129,6 +129,7 @@ export function TriagePanel({
   const {
     voc,
     running,
+    postponed,
     panelState,
     baseline,
     dispatch,
@@ -314,7 +315,7 @@ export function TriagePanel({
         skipDisabledReason={
           voc.triage_state !== 'untriaged'
             ? VOC_POSTPONE_INVALID_STATE_LABEL
-            : voc.review_postponed_at != null
+            : postponed != null
               ? VOC_ALREADY_POSTPONED_LABEL
               : undefined
         }

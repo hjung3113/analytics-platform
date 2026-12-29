@@ -313,13 +313,13 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         { idempotencyKey: key },
       );
     },
-    onSuccess: async (_result, items) => {
+    onSuccess: (_result, items) => {
       markConsumed();
       notifySuccess(COPY.sent);
       setSubmittedKind(targetKind);
       surface.markSaved();
       resetRequest();
-      await Promise.all([
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: permissionRequestsMineKey }),
         queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
         ...items.map(item => queryClient.invalidateQueries({
@@ -777,6 +777,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
     { kind: 'cancel' } | { kind: 'withdraw' | 'row'; id: string } | null
   >(null);
   const panelRef = React.useRef<HTMLElement>(null);
+  const withdrawnFocus = React.useRef<HTMLElement | null>(null);
   const rowRefs = React.useRef(new Map<string, HTMLTableRowElement>());
   const withdrawRefs = React.useRef(new Map<string, HTMLButtonElement>());
   const cancelRef = React.useRef<HTMLButtonElement>(null);
@@ -787,9 +788,18 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
     if (focusTarget.kind === 'cancel') cancelRef.current?.focus();
     else {
       const map = focusTarget.kind === 'row' ? rowRefs.current : withdrawRefs.current;
-      (map.get(focusTarget.id) ?? panelRef.current)?.focus();
+      const target = map.get(focusTarget.id) ?? panelRef.current;
+      if (focusTarget.kind === 'row') withdrawnFocus.current = target;
+      target?.focus();
     }
   }, [focusTarget]);
+
+  React.useEffect(() => {
+    const previous = withdrawnFocus.current;
+    if (!previous || previous.isConnected) return;
+    withdrawnFocus.current = null;
+    if (isFocusUnclaimed()) panelRef.current?.focus();
+  }, [list.data, list.isError]);
 
   const closeConfirm = (id: string) => {
     setConfirmingId(null);
@@ -801,13 +811,13 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
     retry: false,
     mutationFn: (row: MinePermissionRequestRow) =>
       withdrawPermissionRequest(row.id, { expected_revision: row.revision }, mintIdempotencyKey()),
-    onSuccess: async (_data, row) => {
+    onSuccess: (_data, row) => {
       notifySuccess(homeCopy.withdrawn);
-      await refetch();
+      void refetch();
       setConfirmingId(null);
       setFocusTarget({ kind: 'row', id: row.id });
     },
-    onError: async (error, row) => {
+    onError: (error, row) => {
       // Once the session is over the host shows the expiry state, not an error. A 401 alone does not end it (#4342).
       if (error instanceof ApiError && error.status === 401 && !isSessionCurrent()) {
         setConfirmingId(null);
@@ -818,7 +828,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
           ? COPY.staleWrite
           : mapHostedError(error, { lang }).message,
       );
-      await refetch();
+      void refetch();
       closeConfirm(row.id);
     },
   });
@@ -974,7 +984,7 @@ function BatchMoreInfo({ batchId, rowId }: { batchId: string; rowId: string }) {
   const rows = (membership.data?.requests ?? []).filter(row => row.batch_id === batchId && row.status === 'needs_more_info');
   const ready = !membership.isFetching && !membership.isError && rows.some(row => row.id === rowId);
   const { key } = useIdempotencyKey(JSON.stringify({ batchId, rows: rows.map(row => [row.id, row.revision]), note }));
-  const mutation = useMutation({ mutationFn: () => submitMoreInfoPermissionRequestBatch(batchId, { note: note.trim(), expected_revisions: Object.fromEntries(rows.map(row => [row.id, row.revision])) }, key), onSuccess: async () => { setNote(''); notifySuccess(groupCopy.answered); await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); await client.invalidateQueries({ queryKey: ['permission-requests'] }); }, onError: async error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') await client.invalidateQueries({ queryKey: permissionRequestsMineKey }); } });
+  const mutation = useMutation({ mutationFn: () => submitMoreInfoPermissionRequestBatch(batchId, { note: note.trim(), expected_revisions: Object.fromEntries(rows.map(row => [row.id, row.revision])) }, key), onSuccess: () => { setNote(''); notifySuccess(groupCopy.answered); void client.invalidateQueries({ queryKey: permissionRequestsMineKey }); void client.invalidateQueries({ queryKey: ['permission-requests'] }); }, onError: error => { if (error instanceof ApiError && error.code === 'conflict.stale_write') void client.invalidateQueries({ queryKey: permissionRequestsMineKey }); } });
   return <div className="flex flex-col gap-2"><Label htmlFor={`batch-answer-${rowId}`}>{groupCopy.answer}</Label><Textarea id={`batch-answer-${rowId}`} value={note} maxLength={REASON_MAX} disabled={mutation.isPending} onChange={event => setNote(event.target.value)} /><Button type="button" disabled={mutation.isPending || !note.trim() || !ready} onClick={() => { if (ready) mutation.mutate(); }}>{groupCopy.batchAnswer}</Button>{membership.isError ? <p role="alert">{homeCopy.loadError}<Button type="button" onClick={() => void membership.refetch()}>{homeCopy.retry}</Button></p> : null}{mutation.isError ? <p role="alert">{mapHostedError(mutation.error, { lang }).message}</p> : null}</div>;
 }
 

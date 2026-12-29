@@ -112,11 +112,11 @@ export function ApiTokensScreen({ service = false, canManageService = false, ren
   async function confirmRevoke() {
     if (!revoke || revokeLock.current) return;
     revokeLock.current = true; setRevoking(true); setRevokeError(null);
-    try { await revokeApiToken(service, revoke.id); setRevoke(null); await refresh(); }
+    try { await revokeApiToken(service, revoke.id); setRevoke(null); void refresh(); }
     catch (error) {
       setRevokeError(mapUnknownError(error).message);
       // Already revoked or gone: the row on screen is stale, so re-read the list.
-      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh().catch(() => undefined);
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) void refresh();
     }
     finally { revokeLock.current = false; setRevoking(false); }
   }

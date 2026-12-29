@@ -61,6 +61,9 @@ const decidedNames = {
 };
 const actions = ['승인', '근거 추가 요청', '반려', 'Task로 전환', '기존 Task 연결'];
 const decidedAt = '2026-07-10T12:30:00.000Z';
+const convertedTaskRead = vi.hoisted(() => vi.fn());
+vi.mock('../useTaskRequestConvertedTaskLink', () => ({ useTaskRequestConvertedTaskLink: convertedTaskRead }));
+
 const resultingTask: TaskDto = {
   id: '10000000-0000-0000-0000-000000000099',
   workspace_id: request.workspace_id,
@@ -104,6 +107,7 @@ function renderInRouter(item: TaskRequestDto, panelProps: { titleInHeader?: bool
 }
 
 beforeEach(() => {
+  convertedTaskRead.mockReturnValue({ data: null });
   useFindingDetail.mockReturnValue({ data: undefined });
   useDecision.mockImplementation(({ item }: { item: TaskRequestDto }) => ({
     dialog: null,
@@ -484,7 +488,7 @@ describe('TaskRequestPanel next actions', () => {
   );
 
   it.each(['conversion', 'existing Task link'] as const)(
-    'shows the resulting Task link when a converted request has a %s result',
+    'draws a converted Task after its read answers following a %s',
     async (resultSource) => {
       if (resultSource === 'conversion') {
         useConversion.mockReturnValue({
@@ -508,6 +512,11 @@ describe('TaskRequestPanel next actions', () => {
         });
       }
 
+      convertedTaskRead.mockReturnValue({ data: null });
+      const panel = renderInRouter({ ...request, status: 'converted' });
+      expect(screen.queryByRole('link', { name: /TASK-901/ })).not.toBeInTheDocument();
+      panel.unmount();
+      convertedTaskRead.mockReturnValue({ data: resultingTask });
       renderInRouter({ ...request, status: 'converted' });
 
       const taskLink = await screen.findByRole('link', { name: /TASK-901/ });
@@ -533,6 +542,7 @@ describe('TaskRequestPanel next actions', () => {
       setOpen: vi.fn(),
     });
 
+    convertedTaskRead.mockReturnValue({ data: resultingTask });
     renderInRouter({ ...request, source_type: 'finding', status: 'converted' });
 
     const taskDisplayId = await screen.findByText('TASK-901');

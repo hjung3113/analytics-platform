@@ -85,18 +85,6 @@ export function TriageScreen(): React.ReactElement {
   const queryClient = useQueryClient();
   const panelDrafts = useTriagePanelDrafts();
   const { dropAll: dropAllDrafts, dropVoc: dropVocDraft } = panelDrafts;
-  const ownWrites = useTriageOwnWrites();
-  const { dropAll: dropAllOwnWrites, dropVoc: dropVocOwnWrite } = ownWrites;
-  useEffect(() => {
-    return queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== 'updated') return;
-      const key = event.query.queryKey;
-      if (key.length !== 2 || key[0] !== 'voc' || typeof key[1] !== 'string') return;
-      if (!detailActionDropsKeptValues(event.action)) return;
-      dropVocDraft(key[1]);
-      dropVocOwnWrite(key[1]);
-    });
-  }, [queryClient, dropVocDraft, dropVocOwnWrite]);
   const [processedCount, setProcessedCount] = useState(0);
   const moreButtonRef = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;
@@ -128,6 +116,23 @@ export function TriageScreen(): React.ReactElement {
   // Active tab defaults to 'unassigned' when not set in URL
   const activeTab: TriageTab = (search.tab as TriageTab | undefined) ?? 'unassigned';
   const area = search['filter.analytics_area'];
+  const queueContext = JSON.stringify([activeTab, search.managedSystem, area]);
+  const ownWrites = useTriageOwnWrites(queueContext);
+  const { dropAll: dropAllOwnWrites, dropVoc: dropVocOwnWrite } = ownWrites;
+  useEffect(() => {
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated') return;
+      const key = event.query.queryKey;
+      if (key.length !== 2 || key[0] !== 'voc' || typeof key[1] !== 'string') return;
+      const action = event.action.type === 'setState' && event.action.state.status === 'error'
+        ? { type: 'error', error: event.action.state.error }
+        : event.action;
+      if (!detailActionDropsKeptValues(action)) return;
+      dropVocDraft(key[1]);
+      dropVocOwnWrite(key[1]);
+    });
+  }, [queryClient, dropVocDraft, dropVocOwnWrite]);
+
 
   // Which reads gate the screen, and which only feed it: see `useTriageGate`.
   const gate = useTriageGate(search.managedSystem);
@@ -160,7 +165,6 @@ export function TriageScreen(): React.ReactElement {
       enabled: isApproved,
     });
 
-  const queueContext = JSON.stringify([activeTab, search.managedSystem, area]);
   const queueKey = JSON.stringify([queueContext, search.selected]);
   const instance = useId();
   const [lastDenial, setLastDenial] = useState<{ queueKey: string; error: typeof error; generation: number }>({

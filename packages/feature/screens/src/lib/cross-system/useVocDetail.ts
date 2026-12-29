@@ -1,13 +1,13 @@
 import type { ConversationPage } from '@ap/feature-shared';
 import {
-  type Query,
   type QueryClient,
   type QueryFunctionContext,
   type UseQueryResult,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
+import { ApiError } from '../api/types';
+import { isFinalAnswer, settleRefused, withdrawOnRefusal } from '../query/refused-read';
 import {
   clearVocConversations,
   resetNarrowedVocConversations,
@@ -29,18 +29,9 @@ export {
   vocPublicQueryKey,
 } from './vocQueryKeys';
 
-export interface VocDetailCommandSnapshot {
-  query: Query<VocDetailResult> | undefined;
-  statusAtSend: Query<VocDetailResult>['state']['status'] | undefined;
-  dataAtSend: VocDetailResult | undefined;
-  dataUpdateCountAtSend: number;
-  errorUpdateCountAtSend: number;
-  pagesBefore: ReadonlySet<ConversationPage>;
-}
-
 /**
  * Runs post-commit list and conversation reconciliation for a validated VOC detail answer.
- * Shared by both detail reads and conversation commands so they follow the same rules.
+ * Runs only after a detail read commits.
  */
 export function reconcileVocDetailAnswer(
   client: QueryClient,
@@ -57,57 +48,21 @@ export function reconcileVocDetailAnswer(
   clearVocConversations(client, normalizedId);
 }
 
-/** Captures the cached detail query and conversation pages at the moment a VOC command starts. */
-export function snapshotVocDetailForCommand(client: QueryClient, vocId: string): VocDetailCommandSnapshot {
-  const normalizedId = normalizeVocId(vocId);
-  const query = client.getQueryCache().find<VocDetailResult>({
-    queryKey: vocDetailQueryKey(normalizedId),
-    exact: true,
-  });
-  return {
-    query,
-    statusAtSend: query?.state.status,
-    dataAtSend: query?.state.data,
-    dataUpdateCountAtSend: query?.state.dataUpdateCount ?? 0,
-    errorUpdateCountAtSend: query?.state.errorUpdateCount ?? 0,
-    pagesBefore: snapshotVocConversationPages(client, normalizedId),
-  };
-}
-
-/**
- * Applies a command's validated `voc` answer to an existing `['voc', id]` query, using the same
- * post-commit list and conversation reconciliation as a detail read.
- */
-export function applyVocDetailCommandAnswer(
-  client: QueryClient,
-  vocId: string,
-  answer: VocDetailResult,
-  snapshot: VocDetailCommandSnapshot | undefined,
-): boolean {
-  const normalizedId = normalizeVocId(vocId);
-  const query = client.getQueryCache().find<VocDetailResult>({
-    queryKey: vocDetailQueryKey(normalizedId),
-    exact: true,
-  });
-  if (!query || !snapshot || query !== snapshot.query) return false;
-  const currentData = query.state.data;
-  if (currentData !== snapshot.dataAtSend || query.state.dataUpdateCount !== snapshot.dataUpdateCountAtSend) {
-    return false;
-  }
-  if (currentData === undefined) {
-    if ('title' in answer) return false;
-    if (
-      snapshot.statusAtSend !== 'pending' ||
-      query.state.errorUpdateCount !== snapshot.errorUpdateCountAtSend
-    ) {
-      return false;
+/** A summary acknowledgement withdraws full values from the command's own read generation. */
+export function captureVocDetailWithdrawal(client: QueryClient, vocId: string): () => boolean {
+  const id = normalizeVocId(vocId);
+  const read = client.getQueryCache().find({ queryKey: vocDetailQueryKey(id), exact: true });
+  const version = read?.state.dataUpdateCount;
+  return () => {
+    const current = client.getQueryCache().find({ queryKey: vocDetailQueryKey(id), exact: true });
+    if (current !== read || current?.state.dataUpdateCount !== version) return false;
+    if (current) {
+      settleRefused(current, new ApiError(403, { code: 'permission.denied', message: 'VOC read access changed' }));
     }
-  }
-
-  void query.cancel({ silent: true });
-  query.setData(answer);
-  reconcileVocDetailAnswer(client, normalizedId, answer, snapshot.pagesBefore);
-  return true;
+    removeVocFromLists(client, id, OPERATOR_VOC_LIST_FAMILIES);
+    clearVocConversations(client, id);
+    return true;
+  };
 }
 
 /**

@@ -267,7 +267,7 @@ export function PermissionDirectGrantForm({
   selectionContext,
   managedSystemNames,
   activeGrants,
-  cacheReturnedGrant,
+  trackSavedGrant,
   onOpenChange,
   onCreated,
 }: {
@@ -276,7 +276,7 @@ export function PermissionDirectGrantForm({
   selectionContext: string;
   managedSystemNames: Record<string, string>;
   activeGrants: PermissionGrantAdminItem[];
-  cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
+  trackSavedGrant: (id: string) => void;
   onOpenChange: (open: boolean) => void;
   onCreated: (
     item: PermissionGrantAdminItem,
@@ -568,7 +568,7 @@ export function PermissionDirectGrantForm({
               recipientDirectoryActor={selectedActor}
               recipientActorPending={actors.isPending}
               selectionContext={selectionContext}
-              cacheReturnedGrant={cacheReturnedGrant}
+              trackSavedGrant={trackSavedGrant}
               onClose={() => surface.requestExit()}
               onCreated={handleCreated}
               onPendingChange={setPendingFor}
@@ -608,7 +608,7 @@ function DirectGrantFields({
   recipientActorPending,
   activeGrants,
   selectionContext,
-  cacheReturnedGrant,
+  trackSavedGrant,
   onClose,
   onCreated,
   onPendingChange,
@@ -629,7 +629,7 @@ function DirectGrantFields({
   recipientActorPending: boolean;
   activeGrants: PermissionGrantAdminItem[];
   selectionContext: string;
-  cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
+  trackSavedGrant: (id: string) => void;
   onClose: () => void;
   onCreated: (
     item: PermissionGrantAdminItem,
@@ -685,8 +685,8 @@ function DirectGrantFields({
   const governanceId = React.useId();
   const policyCitationId = React.useId();
   const peerReviewerAbsenceId = React.useId();
-  const mutation = useDirectPermissionGrant(cacheReturnedGrant);
-  const batchMutation = useDirectPermissionGrantBatch(cacheReturnedGrant);
+  const mutation = useDirectPermissionGrant(trackSavedGrant);
+  const batchMutation = useDirectPermissionGrantBatch(trackSavedGrant);
   const pending = mutation.isPending || batchMutation.isPending;
 
   React.useEffect(() => {

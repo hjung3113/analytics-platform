@@ -1,3 +1,5 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import type { VocListItem } from '@ap/feature-shared';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -24,6 +26,16 @@ const voc: VocListItem = {
   attachment_count: 0,
 };
 
+function setup() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return {
+    client,
+    ...renderHook(() => useTriageOwnWrites(), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    }),
+  };
+}
+
 describe('useTriageOwnWrites — own record and running command lifetime', () => {
   it('failed repeat-postpone drops the running look immediately and restores the original marker', () => {
     const original: VocListItem = {
@@ -32,7 +44,7 @@ describe('useTriageOwnWrites — own record and running command lifetime', () =>
       review_postponed_at: '2026-10-09T00:00:00.000Z',
     };
     const input: TriageInput = { kind: 'skip', vocId: voc.id, ifMatch: original.updated_at };
-    const { result } = renderHook(() => useTriageOwnWrites());
+    const { result } = setup();
 
     act(() => result.current.begin(input, original));
     expect(shownRow(original, result.current).review_postponed_at).not.toBeNull();
@@ -44,11 +56,12 @@ describe('useTriageOwnWrites — own record and running command lifetime', () =>
     expect(shownRow(voc, result.current).review_postponed_at).toBeNull();
   });
 
-  it('undo clears a postponed marker and a newer server postponement still wins afterward', () => {
+  it('undo clears a postponed marker until the next successful queue read', async () => {
     const postponeInput: TriageInput = { kind: 'skip', vocId: voc.id, ifMatch: voc.updated_at };
-    const { result } = renderHook(() => useTriageOwnWrites());
+    const { result, client } = setup();
 
     act(() => result.current.begin(postponeInput, voc));
+    const optimistic = shownRow(voc, result.current).review_postponed_at;
     act(() =>
       result.current.answer(postponeInput, {
         id: voc.id,
@@ -56,7 +69,7 @@ describe('useTriageOwnWrites — own record and running command lifetime', () =>
         updated_at: '2026-10-09T00:00:00.000Z',
       }),
     );
-    expect(shownRow(voc, result.current).review_postponed_at).toBe('2026-10-09T00:00:00.000Z');
+    expect(shownRow(voc, result.current).review_postponed_at).toBe(optimistic);
 
     // Settled undo begins, answers at a newer updated_at, and clears review_postponed_at.
     act(() => result.current.begin(postponeInput, voc, true));
@@ -75,45 +88,26 @@ describe('useTriageOwnWrites — own record and running command lifetime', () =>
       updated_at: '2026-10-10T00:00:00.000Z',
       review_postponed_at: '2026-10-10T00:00:00.000Z',
     };
+    await act(async () => {
+      await client.fetchQuery({ queryKey: ['vocs', 'triage', 'system'], queryFn: async () => [laterServer] });
+    });
     expect(shownRow(laterServer, result.current).review_postponed_at).toBe(
       '2026-10-10T00:00:00.000Z',
     );
   });
 
-  it('an older own answer never replaces a newer own saved record', () => {
-    const firstInput: TriageInput = { kind: 'skip', vocId: voc.id, ifMatch: voc.updated_at };
-    const secondInput: TriageInput = {
-      kind: 'confirm',
-      vocId: voc.id,
-      ifMatch: '2026-10-09T00:00:00.000Z',
-      severity: 'high',
-      ownerUserId: null,
-      ownerTeamId: null,
-      analyticsAreaId: null,
+  it('keeps the read fields when the write answer contains different values', () => {
+    const input: TriageInput = {
+      kind: 'confirm', vocId: voc.id, ifMatch: voc.updated_at, severity: 'high',
+      ownerUserId: null, ownerTeamId: null, analyticsAreaId: null,
     };
-    const { result } = renderHook(() => useTriageOwnWrites());
+    const { result } = setup();
 
-    act(() => result.current.begin(firstInput, voc));
-    act(() =>
-      result.current.answer(firstInput, {
-        id: voc.id,
-        triage_state: 'untriaged',
-        severity: 'high',
-        updated_at: '2026-10-10T00:00:00.000Z',
-      }),
-    );
-    expect(result.current.saved[voc.id]?.updated_at).toBe('2026-10-10T00:00:00.000Z');
-
-    act(() => result.current.begin(secondInput, voc));
-    act(() =>
-      result.current.answer(secondInput, {
-        id: voc.id,
-        triage_state: 'triaged',
-        severity: 'low',
-        updated_at: '2026-10-09T00:00:00.000Z',
-      }),
-    );
-    expect(result.current.saved[voc.id]?.updated_at).toBe('2026-10-10T00:00:00.000Z');
-    expect(result.current.saved[voc.id]?.triage_state).toBe('untriaged');
+    act(() => result.current.begin(input, voc));
+    act(() => result.current.answer(input, {
+      id: voc.id, triage_state: 'triaged', severity: 'high', updated_at: '2026-10-10T00:00:00.000Z',
+    }));
+    expect(shownRow(voc, result.current)).toEqual(voc);
   });
+
 });

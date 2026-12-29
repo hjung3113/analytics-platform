@@ -47,8 +47,8 @@ export function useResolvePublicUpdateReviewCandidate(vocId: string) {
       );
       return resolvePublicUpdateReviewCandidateResponseSchema.parse(response.data);
     },
-    onSuccess: async () => {
-      await Promise.all([
+    onSuccess: () => {
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['voc-public-update-candidates', normalizeVocId(vocId)] }),
         queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vocId) }),
       ]);

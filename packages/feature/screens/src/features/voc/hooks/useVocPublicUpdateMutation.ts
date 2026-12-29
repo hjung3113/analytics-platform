@@ -20,7 +20,6 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 
 import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
-import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { parseConversationReceipt } from './parseConversationReceipt';
 import { useVocConversationMutation } from './useVocConversationMutation';
@@ -101,13 +100,10 @@ export function useVocPublicUpdateMutation(
       );
       return res.data;
     },
-    afterApply: (queryClient, data, variables, applied) => {
+    afterSave: (queryClient) => {
       void invalidateRecovery(queryClient);
-      void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(variables.vocId) });
       void queryClient.invalidateQueries({ queryKey: ['vocs'] });
-      if (!applied || (data?.voc !== undefined && 'title' in data.voc)) {
-        invalidateNavCounts(queryClient);
-      }
+      invalidateNavCounts(queryClient);
     },
     ...(onSuccess ? { onSuccess } : {}),
     ...(onError ? { onError } : {}),

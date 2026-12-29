@@ -15,7 +15,6 @@ import { permissionScopeCandidatesKey } from '../../../lib/api/permission-scope-
 import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import { decidePermissionRequestBatch } from '../../../lib/api/permission-groups';
-import { fetchPermissionRequestAdminDetail } from '../../../lib/api/permission-admin';
 import { PERMISSION_DECISION_TEXT } from '../../../lib/copy/admin-permissions';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import type { ApprovePermissionRequest, PermissionDecisionResult } from '@ap/feature-shared';
@@ -23,7 +22,7 @@ import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/r
 import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
 export const permissionRequestsReviewKey = ['permission-requests', 'review'] as const;
-type ReviewDecisionResult = PermissionDecisionResult & { reviewRevisions?: Record<string, number> };
+type ReviewDecisionResult = PermissionDecisionResult | Awaited<ReturnType<typeof decidePermissionRequestBatch>>;
 
 export interface DecidePermissionRequestArgs {
   batch?: { id: string; revisions: Record<string, number>; approveIds: string[] };
@@ -41,7 +40,7 @@ export interface DecidePermissionRequestArgs {
 export function useDecidePermissionRequest(
   onSettled?: (succeeded: boolean) => void,
   onStale?: () => void,
-  onSucceeded?: (result: ReviewDecisionResult) => void,
+  onSucceeded?: () => void,
 ): UseMutationResult<ReviewDecisionResult, ApiError, DecidePermissionRequestArgs> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
@@ -66,19 +65,14 @@ export function useDecidePermissionRequest(
     }: DecidePermissionRequestArgs) => {
       if (batch) {
         if (action === 'deny') throw new Error('Batch deny is not supported');
-        const result = await decidePermissionRequestBatch(batch.id, {
+        return decidePermissionRequestBatch(batch.id, {
           action, expected_revisions: batch.revisions, reason,
           ...(action === 'approve' ? { approve_ids: batch.approveIds } : {}),
           ...(expiration !== undefined ? { expiration } : {}),
           ...(selfApproval ? { self_approval: selfApproval } : {}),
           ...(grantedManagedSystemId !== undefined ? { granted_managed_system_id: grantedManagedSystemId } : {}),
         }, idempotencyKey);
-        const members = await Promise.all(Object.keys(batch.revisions).map(memberId => fetchPermissionRequestAdminDetail(memberId)));
-        const fresh = members.find(item => item.id === id);
-        if (!fresh) throw new Error('Batch response omitted the selected request');
-        const outcome = result.items.find(item => item.id === id);
-        if (!outcome) throw new Error('Batch response omitted the selected request');
-        return { id, revision: fresh.revision, status: outcome.status, updated_at: fresh.updated_at, reviewRevisions: Object.fromEntries(members.map(item => [item.id, item.revision])) };
+
       }
       return decidePermissionRequest(
         id,
@@ -97,15 +91,15 @@ export function useDecidePermissionRequest(
       onSettled?.(data !== undefined && canAcceptAdminWrite(queryClient, boundary));
     },
     onMutate: () => adminDataBoundary(queryClient),
-    onSuccess: async (data, args, boundary) => {
+    onSuccess: (_data, args, boundary) => {
       if (!canAcceptAdminWrite(queryClient, boundary)) return;
-      onSucceeded?.(data);
+      onSucceeded?.();
       notify({ tone: 'success', message: args.batch && args.action === 'approve' ? groupCopy.decided(args.batch.approveIds.length, Object.keys(args.batch.revisions).length - args.batch.approveIds.length) : decisionCopy.decided });
-      await Promise.all([
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: permissionRequestsReviewKey }),
         queryClient.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(args.id) }),
         queryClient.invalidateQueries({ queryKey: permissionRequestOwnerDetailKey(args.id) }),
-        ...(args.batch ? [queryClient.invalidateQueries({ queryKey: ['permission-requests'] }), queryClient.invalidateQueries({ queryKey: ['permission-grants'] }), queryClient.invalidateQueries({ queryKey: ['permission-grant-options'] })] : []),
+        ...(args.batch ? [...Object.keys(args.batch.revisions).map(id => queryClient.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(id) })), queryClient.invalidateQueries({ queryKey: ['permission-requests'] }), queryClient.invalidateQueries({ queryKey: ['permission-grants'] }), queryClient.invalidateQueries({ queryKey: ['permission-grant-options'] })] : []),
         queryClient.invalidateQueries({ queryKey: permissionRequestsMineKey }),
         queryClient.invalidateQueries({ queryKey: permissionCheckRootKey }),
         invalidateRecovery(queryClient),
@@ -114,13 +108,13 @@ export function useDecidePermissionRequest(
         queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
       ]);
     },
-    onError: async (error: ApiError, args, boundary) => {
+    onError: (error: ApiError, args, boundary) => {
       if (!isCurrentAdminData(queryClient, boundary)) return;
       adminWriteDenied(queryClient, permissionRequestsReviewKey, error);
       notify({ tone: 'error', message: mapUnknownError(error, { lang }).message });
       if (error.code === 'conflict.stale_write') {
         onStale?.();
-        await Promise.all([
+        void Promise.all([
           queryClient.invalidateQueries({ queryKey: permissionRequestsReviewKey }),
           queryClient.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(args.id) }),
           ...(args.batch ? Object.keys(args.batch.revisions).flatMap(id => [queryClient.invalidateQueries({ queryKey: permissionRequestAdminDetailKey(id) }), queryClient.invalidateQueries({ queryKey: permissionRequestOwnerDetailKey(id) })]) : []),

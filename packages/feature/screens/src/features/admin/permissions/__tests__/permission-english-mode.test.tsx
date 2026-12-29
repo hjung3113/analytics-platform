@@ -179,7 +179,7 @@ describe('Permission screens English localization', () => {
         selectionContext="test"
         managedSystemNames={{}}
         activeGrants={[]}
-        cacheReturnedGrant={vi.fn()}
+        trackSavedGrant={vi.fn()}
         onOpenChange={vi.fn()}
         onCreated={vi.fn()}
       />,

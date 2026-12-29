@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
-import { adminDataBoundary, adminListDenied, canAcceptAdminWrite, canReadAdminLists, isAdminForbidden, useWorkspaceAdmin, writeAdminList } from '../../../lib/api/admin-read-denial';
+import { adminDataBoundary, adminListDenied, canAcceptAdminWrite, canReadAdminLists, isAdminForbidden, useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../lib/api/voc-create-targets';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { type UpdateManagedSystemBody, updateManagedSystem } from '../../../lib/api/registry-writes';
@@ -13,7 +13,6 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
 import { BATCH_WRITE_UNCONFIRMED_COPY } from '../../../lib/copy/admin-permissions';
 import { useHostLang } from '../../../lib/host/host-seam';
-import { isOlderUpdatedAt } from '../../../lib/updated-at';
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
 import { permissionGrantsListKey, permissionGrantsListQuery, useRevokePermission } from '../permissions/useRevokePermission';
@@ -34,7 +33,7 @@ const BUSY = '다른 변경을 저장하고 있습니다. 끝난 뒤 다시 시�
 
 /** The server answered, but with another mode than the one asked for: never a saved state. */
 class OtherModeAnswered extends Error {
-  constructor(answered: VocMode | undefined) { super(`서버가 다른 등록 모드(${vocModeLabel(answered)})를 반환했습니다.`); }
+  constructor() { super('요청한 등록 모드가 저장되지 않았습니다.'); }
 }
 const failureMessage = (error: unknown) => error instanceof OtherModeAnswered ? error.message : envelopeMessage(error);
 /** Both answers mean another admin changed or archived the system first, and that this write did not happen. */
@@ -122,9 +121,8 @@ export function useVocPermissions() {
     if (!key) { key = mintIdempotencyKey(); intents.current.set(intent, key); }
     return key;
   };
-  const cacheGrant = (item: PermissionGrantAdminItem) => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => [...(current ?? []).filter(g => g.id !== item.id), item]);
-  const add = useDirectPermissionGrant(cacheGrant);
-  const remove = useRevokePermission(id => writeAdminList<PermissionGrantAdminItem[]>(client, permissionGrantsListKey, current => (current ?? []).filter(g => g.id !== id)));
+  const add = useDirectPermissionGrant();
+  const remove = useRevokePermission();
   const grantList = admin.allowed ? grants.data : undefined;
   const activeGrants = useMemo(() => (grantList ?? []).filter(g => g.capability === 'voc.create' && (g.expires_at === null || Date.parse(g.expires_at) > Date.now())), [grantList]);
   const scopedGrants = useCallback((id: string) => activeGrants.filter(g => g.managed_system_id === id), [activeGrants]);
@@ -224,14 +222,6 @@ export function useVocPermissions() {
     const [, freshSystems, freshGrants] = await Promise.all([admin.refetch(), systems.refetch(), grants.refetch()]);
     return { systems: freshSystems, grants: freshGrants };
   };
-  /** Merges a server DTO into the shared systems cache only if the send boundary still holds and the answer is not older than what is cached. */
-  function mergeSystemIntoCache(id: string, result: ManagedSystemDto, boundary: object, signal?: AbortSignal) {
-    if (signal?.aborted || !canAcceptAdminWrite(client, boundary)) return;
-    client.setQueryData<ManagedSystemDto[]>(systemsKey, current =>
-      current?.map(s => (s.id === id && !isOlderUpdatedAt(result.updated_at, s.updated_at) ? { ...s, ...result } : s)),
-    );
-  }
-  /** Writes one mode. The cache takes what the server answered when the boundary holds and the version is not older; another mode is a failure. */
   async function patchMode(
     id: string,
     mode: VocMode,
@@ -244,8 +234,7 @@ export function useVocPermissions() {
       ...(expectedUpdatedAt !== undefined ? { expected_updated_at: expectedUpdatedAt } : {}),
     };
     const result = await updateManagedSystem(id, body, { idempotencyKey, ...(options.signal ? { signal: options.signal } : {}) });
-    mergeSystemIntoCache(id, result, options.boundary, options.signal);
-    if (result.voc_create_mode !== mode) throw new OtherModeAnswered(result.voc_create_mode);
+    if (result.voc_create_mode !== mode) throw new OtherModeAnswered();
     return result;
   }
   /** The same write under a key its retry reuses until the server has answered. */
@@ -281,6 +270,7 @@ export function useVocPermissions() {
     let liveDelta = delta;
     try {
       const latestBefore = await systems.refetch();
+      if (!canAcceptAdminWrite(client, boundary)) return;
       const serverBefore = latestBefore.data?.find(s => s.id === id);
       if (latestBefore.isError || !serverBefore) throw latestBefore.error ?? new Error('시스템의 현재 등록 모드를 확인하지 못했습니다');
       if (serverBefore.archived_at !== null) {
@@ -289,6 +279,7 @@ export function useVocPermissions() {
       step = '저장된 사람 확인';
       // Refresh before applying the admin's own people delta. A retry never repeats a confirmed add/revoke.
       const fresh = await grants.refetch();
+      if (!canAcceptAdminWrite(client, boundary)) return;
       if (fresh.isError || !fresh.data || !canReadAdminLists(client)) throw fresh.error ?? new Error('저장된 사람을 확인하지 못했습니다');
       let current = activeScopedGrants(fresh.data, id);
       const settled = settlePeopleFromGrants(id, current, liveDelta);
@@ -298,6 +289,7 @@ export function useVocPermissions() {
         step = '사람 추가';
         const intent = `add:${id}:${actorId}`;
         const created = await add.mutateAsync({ body: { actor_id: actorId, capability: 'voc.create', managed_system_id: id, reason: '시스템 VOC 등록 권한 설정' }, idempotencyKey: keyFor(intent) });
+        if (!canAcceptAdminWrite(client, boundary)) return;
         completed.push('사람 추가 1건');
         current = [...current.filter(g => g.id !== created.id), created];
         liveDelta = settlePeopleFromGrants(id, current, liveDelta).nextDelta;
@@ -306,6 +298,7 @@ export function useVocPermissions() {
         step = '사람 제거';
         const intent = `remove:${id}:${grant.id}`;
         await remove.mutateAsync({ kind: 'grants', id: grant.id, reason: '시스템 VOC 등록 권한 설정에서 제거', idempotencyKey: keyFor(intent) });
+        if (!canAcceptAdminWrite(client, boundary)) return;
         completed.push('사람 제거 1건');
         current = current.filter(g => g.id !== grant.id);
         liveDelta = settlePeopleFromGrants(id, current, liveDelta).nextDelta;
@@ -313,6 +306,7 @@ export function useVocPermissions() {
       step = '등록 모드 저장';
       // Compare with the latest server mode, never the cached one; write it only when the admin changed it from where the draft started.
       const latest = toAdd.length > 0 || toRemove.length > 0 ? await systems.refetch() : latestBefore;
+      if (!canAcceptAdminWrite(client, boundary)) return;
       const server = latest.data?.find(s => s.id === id);
       if (latest.isError || !server) throw latest.error ?? new Error('시스템의 현재 등록 모드를 확인하지 못했습니다');
       if (server.archived_at !== null) {
@@ -340,27 +334,30 @@ export function useVocPermissions() {
       const baseError = `${step} 실패: ${reason} 완료: ${completed.join(', ') || '없음'}. 일부 변경이 반영되었을 수 있습니다. 초안을 유지했습니다.`;
       const retryGuidance = isArchived ? '' : ' 저장을 눌러 다시 시도하세요.';
       setErrors(current => ({ ...current, [id]: `${baseError}${retryGuidance}` }));
-      const { systems: freshSystems, grants: freshGrants } = await refresh();
-      if (!freshGrants.isError && freshGrants.data && canReadAdminLists(client)) {
-        liveDelta = settlePeopleFromGrants(id, activeScopedGrants(freshGrants.data, id), liveDelta).nextDelta;
-      }
-      const refreshed = !freshSystems.isError ? freshSystems.data?.find(s => s.id === id) : undefined;
-      if (!isArchived && refreshed && refreshed.archived_at !== null) {
-        setErrors(current => ({ ...current, [id]: baseError }));
-      }
-      if (error instanceof ApiError && error.code === 'conflict.stale_write') {
-        for (const intent of [...intents.current.keys()]) {
-          if (intent.startsWith(`mode:${id}:`)) intents.current.delete(intent);
+      const failedDraft = baselines.current.get(id);
+      void refresh().then(({ systems: freshSystems, grants: freshGrants }) => {
+        if (running.current || !canAcceptAdminWrite(client, boundary) || baselines.current.get(id) !== failedDraft) return;
+        if (!freshGrants.isError && freshGrants.data && canReadAdminLists(client)) {
+          liveDelta = settlePeopleFromGrants(id, activeScopedGrants(freshGrants.data, id), liveDelta).nextDelta;
         }
-        const currentBaseline = baselines.current.get(id);
-        if (refreshed && currentBaseline) {
-          baselines.current.set(id, {
-            mode: refreshed.voc_create_mode ?? currentBaseline.mode,
-            updatedAt: refreshed.updated_at,
-          });
+        const refreshed = !freshSystems.isError ? freshSystems.data?.find(s => s.id === id) : undefined;
+        if (!isArchived && refreshed && refreshed.archived_at !== null) {
+          setErrors(current => ({ ...current, [id]: baseError }));
         }
-      }
-    } finally { invalidate(); running.current = null; setBusy(false); }
+        if (error instanceof ApiError && error.code === 'conflict.stale_write') {
+          for (const intent of [...intents.current.keys()]) {
+            if (intent.startsWith(`mode:${id}:`)) intents.current.delete(intent);
+          }
+          const currentBaseline = baselines.current.get(id);
+          if (refreshed && currentBaseline) {
+            baselines.current.set(id, {
+              mode: refreshed.voc_create_mode ?? currentBaseline.mode,
+              updatedAt: refreshed.updated_at,
+            });
+          }
+        }
+      });
+    } finally { if (canAcceptAdminWrite(client, boundary)) invalidate(); running.current = null; setBusy(false); }
   }
 
   /** The modes the server holds now, never the cached ones; null when the read failed. */
@@ -423,7 +420,7 @@ export function useVocPermissions() {
         runReads.current.delete(signal);
         return { kind: 'retry-after', seconds: rateLimitWaitSeconds(error), message } as const;
       }
-      if (isAdminForbidden(error)) await admin.refetch();
+      if (isAdminForbidden(error)) void admin.refetch();
       if (changedByOthers(error)) {
         recordStaleWrite(id, rowName);
         return { kind: 'gone' } as const;
@@ -496,7 +493,7 @@ export function useVocPermissions() {
             undoneIds.push(id);
           }
         } catch (error) {
-          if (isAdminForbidden(error)) await admin.refetch();
+          if (isAdminForbidden(error)) void admin.refetch();
           if (changedByOthers(error)) {
             unconfirmedUndos.current.delete(id);
             intents.current.delete(intent);

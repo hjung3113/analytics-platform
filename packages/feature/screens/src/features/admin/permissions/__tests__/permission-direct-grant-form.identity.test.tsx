@@ -73,7 +73,7 @@ function renderForm(props?: Partial<React.ComponentProps<typeof PermissionDirect
     selectionContext: 'test',
     managedSystemNames: {},
     activeGrants: [],
-    cacheReturnedGrant: () => undefined,
+    trackSavedGrant: () => undefined,
     onOpenChange: () => undefined,
     onCreated: () => undefined,
     ...props,
@@ -201,7 +201,7 @@ describe('PermissionDirectGrantForm identity & full-email rule (#4085 row 5)', (
           selectionContext="test"
           managedSystemNames={{}}
           activeGrants={[]}
-          cacheReturnedGrant={() => undefined}
+          trackSavedGrant={() => undefined}
           onOpenChange={() => undefined}
           onCreated={() => undefined}
         />

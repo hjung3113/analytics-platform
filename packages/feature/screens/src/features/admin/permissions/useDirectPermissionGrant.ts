@@ -1,6 +1,7 @@
 import { type QueryClient, type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, isCurrentAdminData } from '../../../lib/api/admin-read-denial';
+import { refreshSaveRead } from '../../../lib/query/useSaveFrame';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { createDirectPermissionGrant, createDirectPermissionGrantBatch } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
@@ -16,8 +17,9 @@ import { permissionDeniesListKey, permissionGrantsListKey } from './useRevokePer
 import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
 function invalidateGrantQueries(queryClient: QueryClient) {
+  refreshSaveRead(queryClient, permissionGrantsListKey);
   return Promise.all([
-    permissionGrantsListKey, permissionDeniesListKey, permissionRequestsMineKey, permissionRequestsReviewKey,
+    permissionDeniesListKey, permissionRequestsMineKey, permissionRequestsReviewKey,
     permissionCheckRootKey, ['managed-system-scope'], permissionScopeKey, permissionScopeCandidatesKey, ['permission-grant-options'],
   ].map(queryKey => queryClient.invalidateQueries({ queryKey })));
 }
@@ -27,7 +29,7 @@ export interface DirectPermissionGrantArgs {
   idempotencyKey: string;
 }
 
-export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: PermissionGrantAdminItem) => void) {
+export function useDirectPermissionGrantBatch(trackSavedGrant?: (id: string) => void) {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
   const copy = PERMISSION_GRANTS_COPY[useHostLang()].directGrant;
@@ -39,9 +41,9 @@ export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: Permiss
     retry: false,
     onMutate: () => adminDataBoundary(queryClient),
     onSuccess: (result, _args, boundary) => {
-      // A late answer after a session reset or a denial must not add rows to the lists of that later state.
+      // A late answer after a session reset or a denial must not affect the selection in that later state.
       if (!canAcceptAdminWrite(queryClient, boundary)) return;
-      result.items.forEach(cacheReturnedGrant);
+      for (const { id } of result.items) trackSavedGrant?.(id);
       notify({ tone: 'success', message: copy.batchSuccess(result.items.length) });
       void invalidateGrantQueries(queryClient);
     },
@@ -52,7 +54,7 @@ export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: Permiss
 }
 
 export function useDirectPermissionGrant(
-  cacheReturnedGrant: (item: PermissionGrantAdminItem) => void,
+  trackSavedGrant?: (id: string) => void,
 ): UseMutationResult<PermissionGrantAdminItem, ApiError, DirectPermissionGrantArgs> {
   const queryClient = useQueryClient();
   const { notify } = useHostNotice();
@@ -67,7 +69,7 @@ export function useDirectPermissionGrant(
     onMutate: () => adminDataBoundary(queryClient),
     onSuccess: (item, _args, boundary) => {
       if (!canAcceptAdminWrite(queryClient, boundary)) return;
-      cacheReturnedGrant(item);
+      trackSavedGrant?.(item.id);
       notify({ tone: 'success', message: copy.success });
       void invalidateGrantQueries(queryClient);
     },

@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { useFindingStatusMutation } from '../../../findings/hooks/useFindingStatusMutation';
@@ -48,4 +48,26 @@ it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as co
   const { result } = renderHook(() => useMutation(), { wrapper });
   await act(async () => { await result.current.mutateAsync({ clusterId: id, vocId: other }); });
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+});
+
+it.each([['add', useAddClusterMember], ['remove', useRemoveClusterMember]] as const)('finishes member %s at the write answer while the detail read is pending', async (_name, useMutation) => {
+  const { client, wrapper } = setup();
+  const key = ['voc-cluster', id];
+  client.setQueryData(key, { id });
+  let finishRead!: (value: { id: string }) => void;
+  const { result } = renderHook(() => ({
+    write: useMutation(),
+    read: useQuery({
+      queryKey: key,
+      staleTime: Infinity,
+      queryFn: () => new Promise<{ id: string }>((resolve) => { finishRead = resolve; }),
+    }),
+  }), { wrapper });
+  try {
+    act(() => result.current.write.mutate({ clusterId: id, vocId: other }));
+    await waitFor(() => expect(result.current.read.isFetching).toBe(true));
+    expect(result.current.write.isSuccess).toBe(true);
+  } finally {
+    await act(async () => finishRead({ id }));
+  }
 });

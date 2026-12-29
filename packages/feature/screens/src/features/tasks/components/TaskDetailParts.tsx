@@ -181,12 +181,6 @@ export function useTaskDetailParts({
   const { canLink, useNavigate } = useHostSeam();
   const navigate = useNavigate?.();
   const queryClient = useQueryClient();
-  const [savedLabel, setSavedLabel] = React.useState<{
-    taskId: string;
-    id: string | null;
-    label: string | null;
-    at: number;
-  } | null>(null);
   const taskQuery = useQuery({
     queryKey: ['task', taskId] as const,
     queryFn: ({ signal }) => getTask(taskId, signal),
@@ -318,27 +312,13 @@ export function useTaskDetailParts({
   const vocLink = (vocId: string) =>
     hostLink(searchHref('/vocs', { view: 'inbox', selected: vocId }));
   const findingLink = (findingId: string) => hostLink(`/findings/${findingId}`);
-  // #1181 fix round 1: after a successful Milestone save the row keeps the
-  // submitted choice's label until the refetched Task and the new Milestone
-  // detail have settled, so it never flashes the old value or `—` in between.
-  // A failed save must not pin the row, so the label is recorded on success
-  // only; entries from another Task are inert.
-  const savedMilestone = savedLabel !== null && savedLabel.taskId === task.id ? savedLabel : null;
-  const taskSaveSettled = savedMilestone === null || taskQuery.dataUpdatedAt >= savedMilestone.at;
-  const destinationPending =
-    savedMilestone !== null &&
-    savedMilestone.id !== null &&
-    task.milestone_id === savedMilestone.id &&
-    milestoneQuery.data === undefined;
-  const milestoneLabel =
-    savedMilestone !== null && (!taskSaveSettled || destinationPending)
-      ? savedMilestone.label
-      : milestoneQuery.data && milestoneQuery.error === null
-        ? `${milestoneQuery.data.display_id} ${milestoneQuery.data.title}`
-        : null;
+  const milestoneLabel = milestoneQuery.data && milestoneQuery.error === null
+    ? `${milestoneQuery.data.display_id} ${milestoneQuery.data.title}`
+    : null;
+  const displayedStatus = statusTransition.moves.find(({ id }) => id === task.id)?.target.status ?? task.status;
   const overviewBadges = (
     <>
-      <InternalTaskBadge status={task.status} />
+      <InternalTaskBadge status={displayedStatus} />
       <SeverityBadge
         severity={PRIORITY_SEVERITY[task.priority]}
         label={TASK_PRIORITY_LABELS[task.priority]}
@@ -378,8 +358,8 @@ export function useTaskDetailParts({
               <FieldRow label={TASK_STATUS_CONTROL_COPY.select}>
                 <div className="flex flex-col gap-1">
                   <Select
-                    value={task.status}
-                    disabled={!canManageAssignment || statusTransition.isPending}
+                    value={displayedStatus}
+                    disabled={!canManageAssignment || statusTransition.isPending || taskQuery.isFetching || taskQuery.isError}
                     onValueChange={(status) =>
                       statusTransition.mutate({ task, status: status as TaskStatus })
                     }
@@ -412,6 +392,7 @@ export function useTaskDetailParts({
                       {TASK_STATUS_CONTROL_COPY.updating}
                     </span>
                   )}
+                  {statusTransition.unconfirmed ? <span role="status">Task 상태를 다시 확인하지 못했습니다.</span> : null}
                   {statusTransition.isError && (
                     <span role="alert" className="text-xs text-accent-danger">
                       {mapUnknownError(statusTransition.error).message}
@@ -471,30 +452,12 @@ export function useTaskDetailParts({
                   valueLabel={milestoneLabel}
                   canEdit={canManageAssignment}
                   onSave={(nextMilestoneId, key, ifMatch) => {
-                    const options = queryClient.getQueryData<{
-                      items: Array<{ id: string; display_id: string; title: string }>;
-                    }>(['milestones', 'task-options', task.primary_managed_system_id]);
-                    const chosen =
-                      nextMilestoneId === null
-                        ? null
-                        : (options?.items.find((milestone) => milestone.id === nextMilestoneId) ??
-                          null);
-                    const chosenLabel =
-                      chosen === null ? null : `${chosen.display_id} ${chosen.title}`;
                     return assignTaskMilestone(
                       task.id,
                       { milestone_id: nextMilestoneId },
                       key,
                       ifMatch,
-                    ).then((saved) => {
-                      setSavedLabel({
-                        taskId: task.id,
-                        id: nextMilestoneId,
-                        label: chosenLabel,
-                        at: Date.now(),
-                      });
-                      return saved;
-                    });
+                    );
                   }}
                 />
               </FieldRow>

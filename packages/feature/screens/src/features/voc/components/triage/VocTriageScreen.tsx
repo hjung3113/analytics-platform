@@ -268,6 +268,8 @@ export function VocTriageScreen({
     setPendingFocus(null);
     onSelectVoc(id);
   }
+  const localOwnWrites = useTriageOwnWrites(queueContext ?? activeTab);
+  const ownWrites = sharedOwnWrites ?? localOwnWrites;
   const {
     liveQueue,
     selectedVoc,
@@ -277,19 +279,14 @@ export function VocTriageScreen({
     handleOptimisticRemove,
     handleOptimisticPostpone,
     handleOptimisticRestore,
-    handleOptimisticRollback,
-    handleArchived,
     closeCreateFinding,
   } = useVocTriageScreenController({
     items,
     selectedId,
     activeTab,
     onAdvanceVoc: handleAdvanceVoc,
-    queueContext: queueContext ?? activeTab,
-    queueSettled: queueSettled === true,
+    liveQueue: items.filter(({ id }) => !ownWrites.looks[id]?.excludes),
   });
-  const localOwnWrites = useTriageOwnWrites();
-  const ownWrites = sharedOwnWrites ?? localOwnWrites;
   const queueRows = useMemo(() => liveQueue.map((voc) => shownRow(voc, ownWrites)), [liveQueue, ownWrites]);
   // The VOC whose panel is on screen: the selected one, or the first of the queue. If its row
   // leaves by a server answer of the queue while its own detail read is running, keep it on screen
@@ -303,7 +300,15 @@ export function VocTriageScreen({
     const data = detailState(id)?.data;
     return data !== undefined && !('title' in data);
   };
-  const isDetailFetching = (id: string): boolean => detailState(id)?.fetchStatus === 'fetching';
+  const hasWithdrawnDetail = (id: string): boolean => {
+    const detail = detailState(id);
+    return detail !== undefined && detail.data === undefined && detail.errorUpdateCount > 0 &&
+      !items.some((item) => item.id === id);
+  };
+  const canWaitForDetail = (id: string): boolean => {
+    const detail = detailState(id);
+    return detail?.fetchStatus === 'fetching' && (detail.data !== undefined || detail.errorUpdateCount === 0);
+  };
   const [shown, setShown] = useState<{
     id: string;
     voc: VocListItem | null;
@@ -323,9 +328,9 @@ export function VocTriageScreen({
     shown.voc !== null &&
     !items.some((voc) => voc.id === shown.id) &&
     !holdsSummary(shown.id) &&
-    isDetailFetching(shown.id);
-  const keepsShownSummary = keepsShown && holdsSummary(shown.id);
-  const keepsSelectedSummary = selectedId !== null && holdsSummary(selectedId);
+    canWaitForDetail(shown.id);
+  const keepsShownSummary = keepsShown && (holdsSummary(shown.id) || hasWithdrawnDetail(shown.id));
+  const keepsSelectedSummary = selectedId !== null && (holdsSummary(selectedId) || hasWithdrawnDetail(selectedId));
   const shownId =
     waitingForDetail || keepsShownSummary
       ? shown.id
@@ -349,7 +354,7 @@ export function VocTriageScreen({
     );
   }
   const shownDetailQuery = useVocDetail(
-    shownId !== null && (waitingForDetail || holdsSummary(shownId)) ? shownId : null,
+    shownId !== null && (waitingForDetail || holdsSummary(shownId) || hasWithdrawnDetail(shownId)) ? shownId : null,
   );
   // Read fetchStatus so TanStack Query tracks it and re-renders when a waited-on read settles
   // with unchanged data or a transient error.
@@ -358,7 +363,8 @@ export function VocTriageScreen({
     shownId !== null && shownDetailQuery.data !== undefined && !('title' in shownDetailQuery.data)
       ? shownDetailQuery.data
       : null;
-  const panelVoc = selectedSummary !== null ? null : nextShownVoc;
+  const withdrawnDetail = shownId !== null && hasWithdrawnDetail(shownId);
+  const panelVoc = selectedSummary !== null || withdrawnDetail ? null : nextShownVoc;
 
   const { isFullscreen, toggle, close } = useFullscreenPanel();
   useEffect(() => {
@@ -606,6 +612,7 @@ export function VocTriageScreen({
           }
           hidden={isFullscreen}
         >
+          {ownWrites.unconfirmed ? <p role="status">분류 대기열을 다시 확인하지 못했습니다.</p> : null}
           <TriageQueue
             animationContext={queueContext ?? activeTab}
             {...(queueSettled !== undefined ? { queueSettled } : {})}
@@ -644,7 +651,7 @@ export function VocTriageScreen({
 
         {/* Right: the detail panel, or the summary view when the VOC on screen answered with a summary. One frame for both, so that it can
             take the focus when the control that had it goes away with the other content. */}
-        {(selectedSummary !== null || panelVoc !== null) && (
+        {(selectedSummary !== null || panelVoc !== null || withdrawnDetail) && (
           <PanelFrame
             className={isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0'}
             tab={() => rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')}
@@ -670,6 +677,8 @@ export function VocTriageScreen({
                       <SummaryPermissionBody data={selectedSummary} />
                     </div>
                   </PanelContent>
+                ) : withdrawnDetail ? (
+                  <p role="status" className="p-4 text-sm text-text-muted">VOC를 다시 확인하지 못했습니다.</p>
                 ) : panelVoc !== null ? (
                   <PanelContent key="detail">
                     <TriagePanel
@@ -690,13 +699,7 @@ export function VocTriageScreen({
                         return handleOptimisticPostpone(id);
                       }}
                       onMutationFailure={handleSelectVoc}
-                      onArchived={handleArchived}
-                      onOptimisticRollback={(id) => {
-                        if (!ownWrites.isExcluded(id)) handleOptimisticRollback(id);
-                      }}
-                      onOptimisticRestore={(id) => {
-                        if (!ownWrites.isExcluded(id)) handleOptimisticRestore(id);
-                      }}
+                      onOptimisticRestore={handleOptimisticRestore}
                       {...(onProcessed !== undefined ? { onProcessed } : {})}
                     />
                   </PanelContent>

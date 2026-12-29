@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { Button, ListShell, ObjectRow, personFallbackLabel } from '@ap/ui';
 import { resolveActors } from '../../../lib/api/actors';
 import { useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
-import { useDepartmentRules } from '../../../lib/api/department-rules';
+import { departmentRulesKey, useDepartmentRules } from '../../../lib/api/department-rules';
 import { isApiPathId } from '../../../lib/api/path';
 import { DEPARTMENT_RULE_TEXT } from '../../../lib/copy/department-rules';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
@@ -12,6 +12,7 @@ import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import { useHostSeam } from '../../../lib/host/host-seam';
+import { useSaveFrame } from '../../../lib/query/useSaveFrame';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { PermissionListNotice, permissionListState } from './permission-list-notice';
 import { DepartmentRuleCreate } from './department-rule-create';
@@ -41,7 +42,11 @@ export function DepartmentRulesScreen({ renderDetail }: {
   const rules = useDepartmentRules();
   const admin = useWorkspaceAdmin();
   const listState = permissionListState(admin, rules);
-  const rows = admin.allowed ? (rules.data ?? []) : [];
+  const frame = useSaveFrame<'hide'>();
+  const addRule = useRef<HTMLButtonElement>(null);
+  const rows = admin.allowed
+    ? (rules.data ?? []).filter((rule) => !frame.commands.some(({ id }) => id === rule.id))
+    : [];
   // A denial also drops the create intent, so a later authorized read leaves the drawer closed.
   useEffect(() => { if (!admin.allowed) setCreating(false); }, [admin.allowed]);
   const actorIds = [...new Set(rows.map(rule => rule.created_by_actor_id))].sort();
@@ -70,7 +75,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
     if (search.selected) write(() => ({}));
   }
 
-  const action = <Button size="sm" onClick={() => {
+  const action = <Button ref={addRule} size="sm" onClick={() => {
     if (search.selected) write(() => ({}));
     setCreating(true);
   }}><Plus className="size-3.5" aria-hidden />{COPY.add}</Button>;
@@ -79,12 +84,17 @@ export function DepartmentRulesScreen({ renderDetail }: {
   else if (search.selected) detail = <DepartmentRuleDetail key={search.selected} rule={selected}
     creator={selected ? creatorLabel(selected.created_by_actor_id) : COPY.actorUnavailable}
     scope={selected ? departmentRuleScopeLabel(selected, systemNames, lang) : ''}
-    pending={listState === 'loading'} failed={listState === 'error'} denied={listState === 'denied'} renderDetail={drawer} onClose={close} />;
+    pending={listState === 'loading'} failed={listState === 'error'} denied={listState === 'denied'} renderDetail={drawer} onClose={close}
+    onDeleted={(id) => {
+      frame.begin(id, 'hide', [departmentRulesKey]).saved();
+      addRule.current?.focus();
+    }} />;
 
   const list = <section aria-label={COPY.title}>
     <PermissionListNotice layout="inline" admin={admin} query={rules} empty={rows.length === 0}
       copy={{ ...COPY, error: COPY.loadError }}
       retry={{ label: COPY.retry, run: () => { void (admin.failed ? admin.refetch() : rules.refetch()); } }} />
+    {frame.unconfirmed ? <p role="status">{COPY.loadError}</p> : null}
     {rows.map(rule => <ObjectRow
       key={rule.id} title={rule.department}
       selected={rule.id === selected?.id}

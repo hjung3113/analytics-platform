@@ -80,14 +80,14 @@ export function useTaskRequestLink({
     mutationFn: async ({ taskId, taskRequestId }) => {
       return linkExistingTask(taskRequestId, { task_id: taskId }, mintIdempotencyKey());
     },
-    onSuccess: (task) => {
+    onSuccess: () => {
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
       void queryClient.invalidateQueries({ queryKey: ['task-request'] });
       void queryClient.invalidateQueries({ queryKey: ['home-pending-task-requests'] });
       void queryClient.invalidateQueries({ queryKey: ['home-my-tasks'] });
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
-      notifySuccess(`Task ${task.display_id}을 연결했습니다.`);
+      notifySuccess('Task를 연결했습니다.');
       setLinkOpen(false);
     },
     onError: (err) => {

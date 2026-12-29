@@ -68,7 +68,7 @@ describe('#168 recommendation hooks', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  it('dismiss POSTs to the candidate dismiss URL and drops that candidate from the cached list', async () => {
+  it('dismiss POSTs to the candidate dismiss URL and hides the row without changing the cached total', async () => {
     let capturedUrl = '';
     let capturedMethod = '';
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -105,8 +105,9 @@ describe('#168 recommendation hooks', () => {
     const cached = qc.getQueryData<{ items: unknown[]; total: number }>(
       vocRecommendationsQueryKey(VOC_ID),
     );
-    expect(cached?.items).toHaveLength(0);
-    expect(cached?.total).toBe(0);
+    expect(result.current.hidden).toEqual([CANDIDATE_ID]);
+    expect(cached?.items).toHaveLength(1);
+    expect(cached?.total).toBe(1);
   });
 
   it('confirm POSTs to the confirm URL and invalidates cluster state as well as the recommendation list', async () => {

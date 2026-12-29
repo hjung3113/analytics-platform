@@ -51,6 +51,16 @@ it('posts and receipts the exact query denial even when the Scope has another re
       return json({ sites: [{ site: SITE, label: SITE, siteGranted: false,
         rooms: [{ room: 'RB3', granted: false }, { room: ROOM, granted: false }] }] });
     }
+    if (path.endsWith(`/permission-requests/${REQUEST_ID}`)) return json({
+      id: REQUEST_ID, requester_actor_id: REQUEST_ID, revision: 1, status: 'pending',
+      requested_capability: 'scope.read', requested_managed_system_id: null, requested_expiration: null,
+      requested_scope_kind: 'site_room', requested_scope_site: SITE, requested_scope_room: ROOM,
+      requested_object_type: null, requested_object_id: null, source_object_type: null,
+      source_object_id: null, source_action_id: null, source_summary: null,
+      reason: '공정 데이터 확인', return_route_intent: null,
+      created_at: '2026-11-12T00:00:00.000Z', updated_at: '2026-11-12T00:00:00.000Z',
+      latest_admin_question: null, editable_scope_candidates: [], allowed_actions: ['withdraw'],
+    });
     if (path.endsWith('/permission-requests') && init?.method === 'POST') {
       posts.push(JSON.parse(String(init.body)));
       return json({ id: REQUEST_ID, status: 'pending', created_at: '2026-11-12T00:00:00.000Z',
@@ -91,5 +101,5 @@ it('posts and receipts the exact query denial even when the Scope has another re
     requested_scope_room: ROOM, reason: '공정 데이터 확인', return_route_intent: '/mars/home?v=1&scopeId=SITE-B&roomNames=RB4',
   }]));
   expect(await screen.findByText('권한 요청 완료')).toBeTruthy();
-  expect(screen.getByTestId('permission-request-id').textContent).toBe(REQUEST_ID);
+  expect((await screen.findByTestId('permission-request-id')).textContent).toBe(REQUEST_ID);
 });

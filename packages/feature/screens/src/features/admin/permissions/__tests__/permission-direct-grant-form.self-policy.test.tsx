@@ -116,7 +116,7 @@ describe('PermissionDirectGrantForm self-grant policy confirmation (C18, #4989)'
           selectionContext="grants:"
           managedSystemNames={{ [MANAGED_SYSTEM_ID]: 'System Alpha' }}
           activeGrants={[]}
-          cacheReturnedGrant={() => undefined}
+          trackSavedGrant={() => undefined}
           onOpenChange={() => undefined}
           onCreated={() => undefined}
         />
@@ -130,7 +130,7 @@ describe('PermissionDirectGrantForm self-grant policy confirmation (C18, #4989)'
           selectionContext="grants:"
           managedSystemNames={{ [MANAGED_SYSTEM_ID]: 'System Alpha' }}
           activeGrants={[]}
-          cacheReturnedGrant={() => undefined}
+          trackSavedGrant={() => undefined}
           onOpenChange={() => undefined}
           onCreated={() => undefined}
         />

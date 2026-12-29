@@ -191,7 +191,6 @@ export function InternalCommentComposer({
   const mutation = useVocInternalCommentMutation({
     onSuccess: (_data, vars) => {
       draftRevision.markSucceeded(vars.idempotencyKey);
-      queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
       const linkedIds = sentAttachmentIdsRef.current;
       if (linkedIds.length > 0) {
         setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));

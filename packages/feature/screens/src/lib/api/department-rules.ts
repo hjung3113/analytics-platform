@@ -10,15 +10,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, isCurrentAdminData, readAdminList } from './admin-read-denial';
 import { apiRequest } from './client';
 import { apiPath } from './path';
+import { refreshSaveRead } from '../query/useSaveFrame';
 
 const path = '/permissions/department-rules';
-const queryKey = ['permission-department-rules'] as const;
+export const departmentRulesKey = ['permission-department-rules'] as const;
 
 export function useDepartmentRules() {
   const client = useQueryClient();
   return useQuery({
-    queryKey,
-    queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, queryKey, async () =>
+    queryKey: departmentRulesKey,
+    queryFn: ({ signal }): Promise<DepartmentRuleItem[]> => readAdminList(client, departmentRulesKey, async () =>
       (await apiRequest('GET', path, departmentRulesResponseSchema, { signal })).data.items, { signal }),
     retry: false,
   });
@@ -41,35 +42,27 @@ export function useDepartmentRuleWrite<T, R>(write: (value: T) => Promise<R>) {
     retry: false,
     onMutate: () => adminDataBoundary(client),
     onSuccess: (_result, _args, boundary) => {
-      if (canAcceptAdminWrite(client, boundary)) void client.invalidateQueries({ queryKey });
+      if (canAcceptAdminWrite(client, boundary)) void client.invalidateQueries({ queryKey: departmentRulesKey });
     },
     onError: (error, _args, boundary) => {
-      if (isCurrentAdminData(client, boundary)) adminWriteDenied(client, queryKey, error);
+      if (isCurrentAdminData(client, boundary)) adminWriteDenied(client, departmentRulesKey, error);
     },
   });
 }
 
-/**
- * After a confirmed DELETE, removes only that rule from the cached rows before the caller closes, so a failed refresh
- * cannot leave the deleted row rendered. The cache update requires the originating session and admin approval.
- */
-export function useDeleteDepartmentRule() {
+export function useDeleteDepartmentRule(onDeleted: (id: string) => void) {
   const client = useQueryClient();
-  const list = { queryKey, exact: true };
   return useMutation({
     mutationFn: deleteDepartmentRule,
     retry: false,
     onMutate: () => adminDataBoundary(client),
-    onSuccess: async (_result, id, boundary) => {
+    onSuccess: (_result, id, boundary) => {
       if (!canAcceptAdminWrite(client, boundary)) return;
-      // Non-reverting: a reverted cancel would restore the rows the cancelled read started from.
-      await client.cancelQueries(list, { revert: false });
-      if (!canAcceptAdminWrite(client, boundary)) return;
-      client.setQueryData<DepartmentRuleItem[]>(queryKey, current => current?.filter(rule => rule.id !== id));
-      void client.invalidateQueries(list);
+      onDeleted(id);
+      refreshSaveRead(client, departmentRulesKey);
     },
     onError: (error, _args, boundary) => {
-      if (isCurrentAdminData(client, boundary)) adminWriteDenied(client, queryKey, error);
+      if (isCurrentAdminData(client, boundary)) adminWriteDenied(client, departmentRulesKey, error);
     },
   });
 }

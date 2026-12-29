@@ -1629,8 +1629,8 @@ describe('/admin/permissions/grants screen', () => {
     );
   });
 
-  test('does not restore a returned grant after revoking it from a stale list', async () => {
-    const api = installApi({ initialGrants: [], deferGrantRefetch: true });
+  test('does not restore a grant after revoking a row read from the server', async () => {
+    const api = installApi({ initialGrants: [] });
     const user = userEvent.setup();
     const { router } = renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
 
@@ -1674,7 +1674,6 @@ describe('/admin/permissions/grants screen', () => {
         }),
       ).not.toBeInTheDocument(),
     );
-    await act(async () => api.releaseGrantRefetch());
 
     await waitFor(() => expect(router.state.location.search).not.toHaveProperty('selected'));
     await waitFor(() =>
@@ -1981,7 +1980,7 @@ describe('/admin/permissions/grants screen', () => {
     { name: 'empty', initialGrants: [] },
     { name: 'expired grant reissue', initialGrants: [EXPIRED_MATCHING_GRANT] },
   ])(
-    'selects the returned grant from the denies tab when the $name grants list refetch is stale',
+    'clears the saved grant selection when the $name list read omits it',
     async ({ initialGrants }) => {
       const api = installApi({ initialGrants, deferGrantRefetch: true });
       const { router, queryClient } = renderScreen(
@@ -2017,35 +2016,26 @@ describe('/admin/permissions/grants screen', () => {
         expires_at: '2027-01-31T23:59:59.000Z',
         reason: 'Payments Finding 운영을 맡깁니다.',
       });
-      const detail = screen.getByTestId('permission-grants-detail-panel');
-      expect(detail).toHaveTextContent('Actor One · Finding 관리');
-      expect(detail).toHaveTextContent('Payments');
-      expect(detail).toHaveTextContent('2027. 1. 31.');
+      expect(screen.queryByTestId('permission-grants-detail-panel')).toBeNull();
 
       await act(async () => api.releaseGrantRefetch());
-      await waitFor(() =>
-        expect(screen.getByTestId('permission-grants-detail-panel')).toHaveTextContent(
-          '2027. 1. 31.',
-        ),
-      );
+      await waitFor(() => expect(router.state.location.search).toEqual({}));
       expect(
         queryClient
           .getQueryData<typeof GRANTS>(['permission-grants', 'admin'])
           ?.some((grant) => grant.id === CREATED_GRANT_ID),
-      ).toBe(true);
+      ).toBe(false);
 
       await act(async () => router.history.back());
       await waitFor(() =>
         expect(router.state.location.search).toEqual({ tab: 'denies', selected: DENY_ID }),
       );
       await act(async () => router.history.forward());
-      await waitFor(() =>
-        expect(router.state.location.search).toEqual({ selected: CREATED_GRANT_ID }),
-      );
+      await waitFor(() => expect(router.state.location.search).toEqual({}));
     },
   );
 
-  test('keeps the returned grant through a stale refetch while another screen reads the same grants list (#3305 Q6)', async () => {
+  test('keeps the shared grants list read-only when the post-save read omits the grant (#3305 Q6)', async () => {
     const api = installApi({ initialGrants: [], deferGrantRefetch: true });
     function SharedGrantsReader() {
       const client = useQueryClient();
@@ -2079,8 +2069,9 @@ describe('/admin/permissions/grants screen', () => {
       queryClient
         .getQueryData<typeof GRANTS>(['permission-grants', 'admin'])
         ?.some((grant) => grant.id === CREATED_GRANT_ID),
-    ).toBe(true);
-    expect(screen.getByTestId('permission-grants-detail-panel')).toHaveTextContent('Actor One · Finding 관리');
+    ).toBe(false);
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(screen.queryByTestId('permission-grants-detail-panel')).toBeNull();
   });
 
   test('keeps the current selection when a delayed grant completes after changing tabs', async () => {

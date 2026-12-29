@@ -342,7 +342,6 @@ describe('TaskRequestDecisionSection and TaskRequestConversionForm unchecked per
             },
             managedSystemsById: {},
           }}
-          resultingTask={null}
           decision={{
             canApprove: false,
             canReject: false,

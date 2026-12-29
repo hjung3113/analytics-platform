@@ -161,8 +161,9 @@ export function InboxPanel({
       !recent && lastPage.page.has_more ? lastPage.page.cursor : undefined,
     retry: false,
   });
-  const invalidateNotifications = (): Promise<void> =>
-    queryClient.invalidateQueries({ queryKey: notificationsQueryKey }).then(() => undefined);
+  const invalidateNotifications = () => {
+    void queryClient.invalidateQueries({ queryKey: notificationsQueryKey });
+  };
   const updatePendingActionCount = (id: string, change: number): void => {
     setPendingActionCounts((current) => {
       const nextCount = (current[id] ?? 0) + change;
@@ -206,7 +207,7 @@ export function InboxPanel({
       updatePendingActionCount(id, -1);
       read.finish();
     },
-    onSuccess: (_data, { read }) => read.isCurrent() ? invalidateNotifications() : undefined,
+    onSuccess: (_data, { read }) => { if (read.isCurrent()) invalidateNotifications(); },
     onError: (error, { read }) => {
       forgetFocus();
       if (read.isCurrent()) reportMutationError(error);

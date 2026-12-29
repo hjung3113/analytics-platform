@@ -1,58 +1,50 @@
-import type { VocListItem } from '@ap/feature-shared';
-import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { useTriageQueue } from '../useTriageQueue';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { expect, it, vi } from 'vitest';
+import { useSaveFrame } from '../../../../lib/query/useSaveFrame';
 
-const voc: VocListItem = {
-  id: 'voc-a',
-  display_id: 'VOC-A',
-  title: 'VOC A',
-  primary_managed_system_id: 'ms-1',
-  analytics_area_id: null,
-  reporter_id: 'reporter-1',
-  owner_user_id: null,
-  owner_team_id: null,
-  severity: null,
-  reporter_facing_status: 'received',
-  triage_state: 'untriaged',
-  source_context: 'direct_use',
-  created_at: '2026-01-01T00:00:00.000Z',
-  updated_at: '2026-01-01T00:00:00.000Z',
-  similar_count: 0,
-  review_postponed_at: null,
-  attachment_count: 0,
-};
-describe('useTriageQueue — exclusion lifetime', () => {
-  it.each(['waiting:ms-1', 'untriaged:ms-2', 'other-context'])(
-    'expires exclusions on context change to %s and keeps the restored VOC visible',
-    (context) => {
-      const { result, rerender } = renderHook(
-        ({ context }) => useTriageQueue([voc], context, true),
-        { initialProps: { context: 'untriaged:ms-1' } },
-      );
-      act(() => result.current.optimisticRemove(voc.id));
-      expect(result.current.liveQueue).toEqual([]);
+const listKey = ['rows'];
 
-      rerender({ context });
-      expect(result.current.liveQueue).toEqual([voc]);
-      act(() => result.current.optimisticRestore(voc.id));
-      expect(result.current.liveQueue).toEqual([voc]);
-    },
-  );
-
-  it('expires an absent VOC only on a successful settled read, allowing later server returns', () => {
-    const { result, rerender } = renderHook(
-      ({ items, settled }) => useTriageQueue(items, 'untriaged:ms-1', settled),
-      { initialProps: { items: [voc], settled: true } },
-    );
-    act(() => result.current.optimisticRemove(voc.id));
-    // Pending/error reads can temporarily supply no rows; they are not settlement.
-    rerender({ items: [], settled: false });
-    rerender({ items: [voc], settled: false });
-    expect(result.current.liveQueue).toEqual([]);
-
-    rerender({ items: [], settled: true });
-    rerender({ items: [voc], settled: true });
-    expect(result.current.liveQueue).toEqual([voc]);
+it('keeps a saved command through an earlier read and a failed confirmation until a fresh read succeeds', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const read = vi.fn<() => Promise<string[]>>();
+  let finishEarlier!: (rows: string[]) => void;
+  read.mockResolvedValueOnce(['removed']).mockImplementationOnce(() => new Promise((resolve) => { finishEarlier = resolve; }));
+  const { result } = renderHook(() => ({
+    read: useQuery({ queryKey: listKey, queryFn: read }),
+    frame: useSaveFrame<'hide'>(),
+  }), {
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
+  await waitFor(() => expect(result.current.read.isSuccess).toBe(true));
+  act(() => { void result.current.read.refetch(); });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  act(() => result.current.frame.begin('removed', 'hide', [listKey]).saved());
+
+  await act(async () => finishEarlier(['removed']));
+  await waitFor(() => expect(result.current.read.isFetching).toBe(false));
+  expect(result.current.frame.commands.map(({ id }) => id)).toEqual(['removed']);
+
+  read.mockRejectedValueOnce(new Error('Unavailable'));
+  await act(async () => { await result.current.read.refetch(); });
+  expect(result.current.frame.unconfirmed).toBe(true);
+  expect(result.current.frame.commands.map(({ id }) => id)).toEqual(['removed']);
+
+  read.mockResolvedValueOnce([]);
+  await act(async () => { await result.current.read.refetch(); });
+  expect(result.current.frame.commands).toEqual([]);
+  expect(result.current.frame.unconfirmed).toBe(false);
+});
+
+it('scopes draw-time commands to the queue where they were pressed', () => {
+  const client = new QueryClient();
+  const { result, rerender } = renderHook(({ scope }) => useSaveFrame<'hide'>(scope), {
+    initialProps: { scope: 'a' },
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  act(() => { result.current.begin('removed', 'hide', [listKey]); });
+  expect(result.current.commands.map(({ id }) => id)).toEqual(['removed']);
+  rerender({ scope: 'b' });
+  expect(result.current.commands).toEqual([]);
 });

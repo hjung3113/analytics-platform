@@ -2413,13 +2413,18 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
 
       const conversationsBefore = conversationRequests;
       const detailsBefore = detailRequests;
-      detailAnswer = () => json(detailWith([ownEntry, firstEntry]));
+      const followingRead = deferred<Response>();
+      const readEntry = entry(uid(122), entryKind, '다시 읽은 항목', '2026-07-22T04:00:00.000Z');
+      detailAnswer = (_path, init) => abortableResponse(followingRead, init?.signal);
       fireEvent.change(screen.getByTestId(internal ? 'editor-internal-comment' : 'editor-public-update'), {
         target: { value: '방금 쓴 항목' },
       });
       fireEvent.click(screen.getByRole('button', { name: internal ? '내부 코멘트 추가' : '답변 공개' }));
 
-      await screen.findByText('방금 쓴 항목', { selector: '.rich-content *' });
+      await waitFor(() => expect(detailRequests).toBe(detailsBefore + 1));
+      expect(screen.queryByText('방금 쓴 항목', { selector: '.rich-content *' })).toBeNull();
+      followingRead.resolve(json(detailWith([readEntry, firstEntry])));
+      await screen.findByText('다시 읽은 항목', { selector: '.rich-content *' });
       expect(internal ? commentPosts : publicUpdatePostCount).toBe(1);
       expect(detailRequests).toBe(detailsBefore + 1);
       expect(screen.getByText('이전 페이지 항목')).toBeInTheDocument();

@@ -150,8 +150,7 @@ function mountCommand() {
     const states = cacheKeys.map((key) => queryClient.getQueryState(key));
     return () => {
       expect.soft(result.current.command.isSubmitting).toBe(submitting);
-      expect.soft(result.current.ownWrites.saved).toBe(writes.saved);
-      expect.soft(result.current.ownWrites.running).toBe(writes.running);
+      expect.soft(result.current.ownWrites.running).toEqual(writes.running);
       expect.soft(cacheKeys.map((key) => queryClient.getQueryState(key))).toEqual(states);
       expectSilence();
     };

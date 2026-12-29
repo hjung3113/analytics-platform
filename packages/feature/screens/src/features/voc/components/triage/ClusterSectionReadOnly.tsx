@@ -76,10 +76,13 @@ export function ClusterSectionReadOnly({
   const dismiss = useDismissVocRecommendation(vocId);
   const confirm = useConfirmVocRecommendation(vocId);
 
+  const visibleItems = data?.available ? data.items.filter((item) => !dismiss.hidden.includes(item.voc_id)) : [];
+  const stateRef = React.useRef<HTMLDivElement>(null);
   const busy = dismiss.isPending || confirm.isPending;
 
   const handleDismiss = React.useCallback(
     (item: VocRecommendationItem) => {
+      stateRef.current?.focus();
       dismiss.mutate(item.voc_id, {
         onSuccess: () => {
           setFeedback({ tone: 'ok', text: `${item.display_id} 추천을 무시했습니다.` });
@@ -118,7 +121,7 @@ export function ClusterSectionReadOnly({
   let stateLine: React.ReactNode;
   if (isPending) {
     stateLine = '추천을 불러오는 중입니다…';
-  } else if (isError || !data) {
+  } else if (!data) {
     stateLine = '추천을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
   } else if (!data.available) {
     stateLine =
@@ -130,7 +133,7 @@ export function ClusterSectionReadOnly({
   } else {
     stateLine = (
       <>
-        유사한 VOC <strong className="text-text-primary">{data.items.length}</strong>건이
+        유사한 VOC <strong className="text-text-primary">{data.total}</strong>건이
         발견됐어요.
       </>
     );
@@ -157,13 +160,16 @@ export function ClusterSectionReadOnly({
         </p>
 
         <div
+          ref={stateRef}
+          tabIndex={-1}
           data-testid="cluster-recommendation-state"
           className="text-sm text-text-muted leading-relaxed"
         >
           {stateLine}
+          {isError && data ? <p role="status">추천 목록을 다시 확인하지 못했습니다.</p> : null}
         </div>
 
-        {data?.available === true && data.items.length > 0 && (
+        {visibleItems.length > 0 && (
           <>
             <ul
               key={vocId}
@@ -171,7 +177,7 @@ export function ClusterSectionReadOnly({
               data-testid="cluster-recommendation-list"
               className="flex flex-col gap-2 list-none p-0 m-0"
             >
-              {data.items.map((item) => (
+              {visibleItems.map((item) => (
                 <li
                   key={item.voc_id}
                   data-testid={`cluster-recommendation-row-${item.voc_id}`}
