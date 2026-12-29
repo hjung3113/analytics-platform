@@ -2,7 +2,7 @@ import { useId, useRef } from 'react';
 import type { Survey } from '../../types';
 import { ReadAgainButton } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
-import { SurveyOutcomeTaskSection } from '../detail/SurveyOutcomeTaskSection';
+import { SurveyOutcomeTaskSection } from '../SurveyOutcomeTaskSection';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/copy/survey-builder';
 import { Button, Combobox } from '@ap/ui';
 import { useOutcomeTaskPicker } from '../../hooks/useOutcomeTaskPicker';

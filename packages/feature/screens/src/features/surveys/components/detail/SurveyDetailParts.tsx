@@ -24,7 +24,7 @@ import type { Survey } from '../../types';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge } from '../SurveyStatusBadge';
 import { SurveyStatusConfirmationDialog } from '../SurveyStatusConfirmationDialog';
-import { SurveyOutcomeTaskSection } from './SurveyOutcomeTaskSection';
+import { SurveyOutcomeTaskSection } from '../SurveyOutcomeTaskSection';
 
 export type SurveyDetailView =
   | { kind: 'loading' }

@@ -1,8 +1,8 @@
 import type { EntityLinkDto } from '@ap/feature-shared';
-import { fetchEntityLinksBySource } from '../../../../lib/api/entity-links';
-import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/copy/survey-builder';
-import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
-import { searchHref } from '../../../../lib/host/search';
+import { fetchEntityLinksBySource } from '../../../lib/api/entity-links';
+import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
+import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
+import { searchHref } from '../../../lib/host/search';
 import { useQuery } from '@tanstack/react-query';
 
 export function SurveyOutcomeTaskSection({
