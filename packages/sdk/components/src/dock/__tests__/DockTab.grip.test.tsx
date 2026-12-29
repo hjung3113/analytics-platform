@@ -33,7 +33,7 @@ describe('dock title handle', () => {
   });
 
   it('has no handle on the narrow display', async () => {
-    mountDock({ layout: layout(), props: { stackBelow: 1200 } });
+    mountDock({ layout: layout(), props: { narrow: true } });
     await screen.findByRole('tab', { name: '패널 a' });
     expect(tabs().length).toBeGreaterThan(0);
     expect(grips()).toHaveLength(0);

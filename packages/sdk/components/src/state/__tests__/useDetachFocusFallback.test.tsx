@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { StrictMode, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { cleanup, render, screen } from '@testing-library/react';
+import { useFocusHome } from '@ap/ui';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useDetachFocusFallback } from '../useDetachFocusFallback';
 
@@ -45,4 +46,17 @@ it('leaves focus that is elsewhere, already lost, or in a layer it was not told 
   screen.getByRole('button', { name: 'in the layer' }).focus();
   view.rerender(<Owner shown={false} mode="uncounted" onFallback={onFallback} />);
   expect(onFallback).not.toHaveBeenCalled();
+});
+
+it('leaves focus to the enclosing home when the named neighbour is gone too', async () => {
+  function Area({ shown }: { shown: boolean }) {
+    const home = useFocusHome<HTMLDivElement>();
+    const neighbour = useRef<HTMLButtonElement>(null);
+    const watch = useDetachFocusFallback(() => neighbour.current?.focus());
+    return <div data-testid="home" {...home}>{shown && <><button ref={neighbour} type="button">neighbour</button><button ref={watch} type="button">leaves</button></>}</div>;
+  }
+  const view = render(<Area shown />);
+  screen.getByRole('button', { name: 'leaves' }).focus();
+  view.rerender(<Area shown={false} />);
+  await waitFor(() => expect(screen.getByTestId('home')).toHaveFocus());
 });

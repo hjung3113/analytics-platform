@@ -118,32 +118,23 @@ function readParts(parts: Parts | undefined, summary: MccSummary, info: ReturnTy
 }
 
 export function describeFailures(failures: readonly ChunkAnswer[]) {
-  const byRecovery = new Map<string, { id: string; response: ApiResponse<ColumnarRows>; keys: string[] }>();
-  let reload = false;
-  for (const { key, response } of failures) {
-    if (response.message === 'chunk_version_changed') {
-      reload = true;
-      continue;
-    }
-    const locallyRetryable = response.outcome === 'error' || response.outcome === 'timeout';
-    // Keep the source's envelope when it supplies recovery. The SDK binds evidence to its identity.
-    const presented = locallyRetryable && !readQueryRecovery(response.recovery)
-      ? { ...response, recovery: { ...response.recovery, retryable: true } }
-      : response;
-    const recovery = readQueryRecovery(presented.recovery);
+  const byRecovery = new Map<string, [ChunkAnswer, ...ChunkAnswer[]]>();
+  for (const window of failures) {
+    const { response } = window;
+    const recovery = readQueryRecovery(response.recovery);
     const id = JSON.stringify([response.outcome, response.message, recovery]);
-    let entry = byRecovery.get(id);
-    if (!entry) byRecovery.set(id, entry = { id, response: presented, keys: [] });
-    if (locallyRetryable && recovery?.retryable) entry.keys.push(key);
+    const windows = byRecovery.get(id);
+    if (windows) windows.push(window);
+    else byRecovery.set(id, [window]);
   }
-  return { reload, outcomes: [...byRecovery.values()] };
+  return Array.from(byRecovery, ([id, windows]) => ({ id, windows }));
 }
 
 function qualityKey({ trust, assessments }: Pick<ApiResponse<unknown>, 'trust' | 'assessments'>) {
-  const basis = trust && [trust.source, trust.provisional, trust.coverage, trust.metricVersion,
+  const basis = trust && [trust.source, trust.provisional, trust.coverage, trust.metricVersion, trust.updatedAt, trust.dataThrough,
     trust.sourceLogicVersions && [...trust.sourceLogicVersions].sort()];
-  const evidence = assessments.map(({ kind, state, reason, statusSource, explainsEmpty, detail }) =>
-    [kind, state, reason, statusSource, explainsEmpty, detail]).sort();
+  const evidence = assessments.map(({ kind, state, reason, statusSource, observedAt, explainsEmpty, detail }) =>
+    [kind, state, reason, statusSource, observedAt, explainsEmpty, detail]).sort();
   return JSON.stringify([basis, evidence]);
 }
 

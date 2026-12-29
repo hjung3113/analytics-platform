@@ -16,7 +16,8 @@
       "@ap/contracts": ["../contracts/dist/index.d.ts"],
       "@ap/kernel": ["../kernel/dist/index.d.ts"],
       "@ap/ui": ["../ui/dist/index.d.ts"],
-      "@ap/components": ["../components/dist/index.d.ts"]
+      "@ap/components": ["../components/dist/index.d.ts"],
+      "@ap/components/host": ["../components/dist/host.d.ts"]
     }
   },
   "include": ["src"],

@@ -187,6 +187,32 @@ describe('the personal settings window (#4648)', () => {
     expect(escape).not.toHaveBeenCalled();
   });
 
+  it('uses up a repeated Escape and closes with the next press', async () => {
+    start(OPEN);
+    await loaded();
+    await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape', repeat: true }); });
+    expect(page()).toBeInTheDocument();
+    await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the rest of the press that closed it from the screen below, which gets the next press', async () => {
+    start(OPEN);
+    await loaded();
+    const below = vi.fn();
+    try {
+      await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      // As a chart drag that starts now listens: before every other layer.
+      window.addEventListener('keydown', below, true);
+      await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape', repeat: true }); });
+      expect(below).not.toHaveBeenCalled();
+      await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+      await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape', repeat: true }); });
+      expect(below).toHaveBeenCalledTimes(2);
+    } finally { window.removeEventListener('keydown', below, true); }
+  });
+
   it('stops that Escape before it reaches the focused title', async () => {
     start(OPEN);
     await loaded();

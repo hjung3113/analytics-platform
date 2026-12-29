@@ -1,7 +1,7 @@
 import { useHostIds } from '../../lib/host/host-seam';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { Button, Callout, StatusBadge, ToggleGroup, ToggleGroupItem, personFallbackLabel } from '@ap/ui';
+import { Button, Callout, StatusBadge, ToggleGroup, ToggleGroupItem, personFallbackLabel, useFocusHome } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { LifecycleApi, ReadState, ScreenProps, TableParts } from './contracts';
 import { ReadView } from './presentation';
@@ -201,7 +201,8 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
 
   const scanning = writes.postSave?.kind === 'scanning' ? writes.postSave : null;
   const linked = !!itemId && drawerAvailable;
-  return <div className="grid min-w-0 grid-cols-1 gap-3 break-keep" data-testid="vf-review-items">
+  const home = useFocusHome<HTMLDivElement>();
+  return <div className="grid min-w-0 grid-cols-1 gap-3 break-keep outline-hidden" data-testid="vf-review-items" {...home}>
     {scanning ? <VfNextPendingScan
       key={scanning.scanId}
       api={api}
@@ -215,7 +216,7 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
       onError={() => writes.scanFailed(scanning.scanId)}
       onWithdraw={onWithdraw}
     /> : null}
-    <VfListRead key={`${browse.read}:${writes.reads}`} generation={browse.read} api={api} params={{ ...target, limit: VF_REVIEW_PAGE_SIZE, filter, exceptions, ...(cursor ? { cursor } : {}) }}
+    <div key={`${browse.read}:${writes.reads}`} className="contents"><VfListRead generation={browse.read} api={api} params={{ ...target, limit: VF_REVIEW_PAGE_SIZE, filter, exceptions, ...(cursor ? { cursor } : {}) }}
       paged={cursor !== undefined} onAnswer={handleListAnswer} onWithdraw={onWithdraw} onRestart={restart}>{data => {
       if (data.verdictRevision === null) return !linked ? <p role="status" className="text-sm text-text-secondary">{tx(vfText.noSnapshot)}</p> : null;
       const { counts, nextCursor } = data;
@@ -247,7 +248,7 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
         <VfFollowupSection useReading={useReading} api={api} target={target} review={data} roundOpen={roundOpen} writes={writes}
           resolveVfReport={resolveVfReport} applyShortcut={applyShortcut} onWithdraw={onWithdraw} />
       </>;
-    }}</VfListRead>
+    }}</VfListRead></div>
     {!linked && itemMissing ? <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p> : null}
     {/* The menu draws the item and owns its protected detail read; the Round lends its write owner and after-save receipt. */}
     {linked ? ui.vfItemDetail?.({

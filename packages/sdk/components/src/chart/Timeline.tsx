@@ -257,16 +257,31 @@ export function Timeline(props: TimelineProps) {
     const { rowHeight } = view.get();
     engine.current?.setRowHeight(rowHeight === 'all' ? view.handHeight : 'all');
   }
+  // Escape ends one thing at a time, and never the finished range. Each says whether there was something to end.
+  function endDrag(): boolean {
+    const at = engine.current; if (!at?.dragging()) return false;
+    at.dropDrag(); at.clearHover(); setHover(null);
+    return true;
+  }
+  function endPlace(): boolean {
+    const at = engine.current; if (!at || (selectedId === null && !at.focus())) return false;
+    at.clearFocus(); if (selectedId !== null) select(null);
+    at.clearHover(); setHover(null);
+    return true;
+  }
+  const escape = useRef({ endDrag, endPlace });
+  useLayoutEffect(() => { escape.current = { endDrag, endPlace }; });
+  useLayoutEffect(() => view.onEscape({
+    endDrag: () => escape.current.endDrag(),
+    endPlace: () => root.current !== null && root.current.contains(document.activeElement) && escape.current.endPlace(),
+  }), [view]);
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     const at = engine.current, { target, currentTarget, key, code } = event;
     if (event.defaultPrevented || !at || !ownsTarget(target) || isEditable(target)) return;
     const onPlot = target === currentTarget;
     if (onPlot && key === 'Escape') {
-      // One thing at a time, and never the finished range. With nothing to end the key is left to the panel around it.
-      if (at.dragging()) at.dropDrag();
-      else if (selectedId !== null || at.focus()) { at.clearFocus(); if (selectedId !== null) select(null); }
-      else return;
-      event.preventDefault(); event.stopPropagation(); at.clearHover(); setHover(null);
+      // With nothing to end the key is left to the panel around it.
+      if (endDrag() || endPlace()) { event.preventDefault(); event.stopPropagation(); }
       return;
     }
     if (!onPlot && (key === ' ' || key === 'Enter' || code === 'Space' || code === 'NumpadEnter')) return;

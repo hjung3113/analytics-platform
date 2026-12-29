@@ -46,7 +46,8 @@ import { SelectAllBar } from './selectAllBar';
 import { RowLock, SelectionBar } from './selectionBar';
 import { buildGroupedItems, groupKeyOf } from './rowGroups';
 import { collapsedControls, TableToolbar, ToolbarDescription, ToolbarTitle } from './tableToolbar';
-import { BASE_ROW_HEIGHT, TABLE_SIZE_STEPS, useTableSize } from './tableSize';
+import { BASE_ROW_HEIGHT, DENSE_ROW_HEIGHT, TABLE_SIZE_STEPS, useTableSize } from './tableSize';
+import { rowInView, useRevealRow } from './useRevealRow';
 import { useRegisterPageBound } from '../pageFlow';
 import { type MatrixCellTone } from '../matrix/tones';
 import { useTableCellNavigation } from './useTableCellNavigation';
@@ -188,6 +189,9 @@ type TableBaseProps<T> = {
   hideTitle?: boolean;
   /** Compact frame. Share the title and result summary band, group table actions under Table settings, and omit the built-in pager for a single page. With externalPagination, the caller supplies controls only when navigation is available. Default false. */
   compact?: boolean;
+  /** `dense`: rows start from 28px instead of 32px with 12px side padding, for a table beside a chart. The reader's table size still
+   *  applies: 24px, 28px or 36px. Default: the standard baseline. */
+  rowSize?: 'dense';
   /** Visible description below the compact toolbar and before the table body. Wraps as needed. Omit to keep the existing frame. Ignored outside compact mode. */
   compactDescription?: ReactNode;
   /** The page supplies the toolbar, result summary and column visibility. Unspecified columns are visible. */
@@ -236,6 +240,13 @@ type TableBaseProps<T> = {
   /** Table-owned export and copy. Omit to make the table un-exportable. */
   export?: TableExportOptions<T>;
   activeRowId?: string | null;
+  /**
+   * Bring this row into view when the id changes, e.g. the row of a bar pressed in a chart beside the table. Once per id: `null` in between
+   * asks for the same row again. A row already in view does not move. With `rows` the table also goes to the row's page (the address is
+   * replaced); it opens the collapsed group that holds the row. A row that filters hide, or that a server page lacks, does nothing.
+   * Focus, selection and the active row stay as they are, unless the page change removes the focused row.
+   */
+  revealRowId?: string | null;
   /** Passively emphasize rows by getRowId. Omit to leave all row surfaces at their defaults. */
   highlightedRowIds?: readonly string[];
   /**
@@ -376,6 +387,8 @@ export function PlatformDataTable<T>({ selectedCell, activeRowId, ...props }: Pl
   </CellSelection.Provider></ActiveRow.Provider>;
 }
 
+const groupKeyOfRow = <T,>(column: PlatformColumn<T>, row: T) => groupKeyOf(column.value ? column.value(row) : (row as Record<string, unknown>)[column.id]);
+
 function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T> & { columnPreferences: ReturnType<typeof useColumnPreferences> }) {
   const preview = usePanelPreview();
   const watch = useEndpointWatchSnapshot((props.refreshOn ?? []).map(e => e.id));
@@ -402,7 +415,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   // One per-user density adjusts geometry; all sizes share the same text roles.
   const [tableSize, setTableSize] = useTableSize();
   const step = TABLE_SIZE_STEPS[tableSize];
-  const rowHeight = BASE_ROW_HEIGHT + step.rowDelta;
+  const rowHeight = (props.rowSize === 'dense' ? DENSE_ROW_HEIGHT : BASE_ROW_HEIGHT) + step.rowDelta;
   const widthScale = step.widthScale;
   const sizeVars = { '--ap-table-row-h': `${rowHeight}px` } as CSSProperties;
   const embedded = useEmbeddedChrome();
@@ -677,7 +690,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   // #556d: group header rows are virtual items mixed into the list; null = flat, exactly as before (no groupBy, or a response without `groups`).
   const groupColumn = groupBy ? groupColumns.find(c => c.id === groupBy) : undefined;
   const groupedItems = useMemo(() => groupColumn
-    ? buildGroupedItems(rows, data.groups, row => groupKeyOf(groupColumn.value ? groupColumn.value(row.original) : (row.original as Record<string, unknown>)[groupColumn.id]), collapsed)
+    ? buildGroupedItems(rows, data.groups, row => groupKeyOfRow(groupColumn, row.original), collapsed)
     : null, [groupColumn, rows, data.groups, collapsed]);
   const pinnedRow = groupedItems || p.pinnedRowId == null ? undefined : rows.find(row => row.id === p.pinnedRowId);
   const items = useMemo(() => groupedItems ?? rows.filter(row => row !== pinnedRow).map(row => ({ kind: 'row' as const, key: row.id, row })),
@@ -696,6 +709,33 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     const mountedRows = new Set([...(pinnedRow ? [pinnedRow.id] : []), ...mounted]);
     return { mountedRows, visibleColumns: new Set(cellColumnIds), fallbackRow: cellRowIds.find(id => mountedRows.has(id)), fallbackColumn: cellColumnIds[0], focus: selectionFocus };
   };
+  const toggleGroup = (key: string) => setCollapsed(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
+  const scrollRow = (id: string) => {
+    const index = items.findIndex(item => item.kind === 'row' && item.row.id === id);
+    if (index >= 0) rowsHandle.current?.scrollToIndex(index);
+    return index >= 0;
+  };
+  useRevealRow({
+    rowId: p.revealRowId, ready: !preview && !withholding && !loading && success && !outOfRange, page: shownPage,
+    scope: JSON.stringify([tableContext.contextIdentity, effectiveFilters, activeSorting, groupBy, pageSize]),
+    show: id => {
+      if (rowInView(viewport, id) || scrollRow(id)) return 'shown';
+      const row = rows.find(candidate => candidate.id === id);
+      if (!row) return 'absent';
+      const group = groupColumn && groupKeyOfRow(groupColumn, row.original);
+      if (group === undefined || !collapsed.has(group)) return 'shown';
+      rowsHandle.current?.holdFocusedRow();
+      toggleGroup(group);
+      return 'opening';
+    },
+    pageOf: id => {
+      if (source.pageSource.kind !== 'local' || p.externalPagination || !p.rows) return null;
+      const all = source.pageSource.read({ page: 0, pageSize: Math.max(1, p.rows.length), sorting: activeSorting, filters: effectiveFilters, ...(groupBy ? { groupBy } : {}) }, 'reveal');
+      const index = all.data?.rows.findIndex(row => p.getRowId(row) === id) ?? -1;
+      return index < 0 ? null : Math.floor(index / pageSize);
+    },
+    goToPage: page => view.change({ page }, 'clamp'),
+  });
   const cellNavigation = useTableCellNavigation({
     viewport, pending: tableContext.pending, focusedCell: tableContext.focusedCell,
     enabled: grid, rows: cellRowIds, columns: cellColumnIds,
@@ -705,7 +745,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     } : p.onSelectCell,
     onActivate: p.onActivateCell,
     pinnedWidths: () => ({ left: displayedSize(table.getLeftVisibleLeafColumns()), right: displayedSize(table.getRightVisibleLeafColumns()) }),
-    scrollRow: id => { const index = items.findIndex(item => item.kind === 'row' && item.row.id === id); if (index >= 0) rowsHandle.current?.scrollToIndex(index); },
+    scrollRow,
     // Rows that scroll under the sticky block (header bands and a pinned row); its rendered height, one row before it mounts.
     pageRows: () => {
       const port = viewport.current;
@@ -733,7 +773,6 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     setGroupChoice(id); setCollapsed(new Set());
     view.change({ page: 0 }, 'reset');
   };
-  const toggleGroup = (key: string) => setCollapsed(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
   const [compactPagerShown, setCompactPagerShown] = useState(false);
   // A new Context can clear the page count while a read is pending. Keep the pager mounted until focus can move on settle.
   const showCompactPager = !!p.compact && !p.externalPagination && (pageCount > 1 || (loading && compactPagerShown));

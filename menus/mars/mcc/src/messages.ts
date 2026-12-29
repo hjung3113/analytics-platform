@@ -15,6 +15,8 @@ export const MCC_MESSAGES = {
   gapDetail: { ko: '{module} {from} ~ {to}', en: '{module} {from} to {to}' },
   allModules: { ko: '전체', en: 'All Modules' },
   moreGaps: { ko: '외 {count}곳', en: 'and {count} more' },
+  failedWindows: { ko: '읽지 못한 시간', en: 'Unreadable windows' },
+  windowQuality: { ko: '시간별 데이터 신뢰', en: 'Data Trust by time' },
   malformedSummary: { ko: '기간 요약을 읽지 못했습니다.', en: 'The period summary could not be read.' },
   changedChunk: { ko: '일부 시간의 데이터가 바뀌었습니다.', en: 'Data changed for part of the period.' },
   refreshSummary: { ko: '기간 요약 다시 읽기', en: 'Reload period summary' },

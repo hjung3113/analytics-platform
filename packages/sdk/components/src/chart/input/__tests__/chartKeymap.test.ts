@@ -203,8 +203,8 @@ describe('actionOf', () => {
     // Holding an unrelated letter still falls back to time.zoom or the Mod+Wheel owner
     expect(actionOf(lettersMap, { kind: 'wheel', ctrlKey: true }, 'KeyQ')).toBe('time.zoom');
     expect(actionOf(reassigned, { kind: 'wheel', ctrlKey: true }, 'KeyQ')).toBe('both.zoom');
-    // An exact held-letter binding with Mod wins over the bare Mod+Wheel fallback
+    // No letter is held with Mod, so a stored binding of both is refused and the default of the set stands
     const heldMod = chartKeymap({ v: 1, set: 'ctrl', own: { 'rows.zoom': 'Mod+KeyQ+Wheel' } });
-    expect(actionOf(heldMod, { kind: 'wheel', ctrlKey: true }, 'KeyQ')).toBe('rows.zoom');
+    expect(heldMod.bindings.get('rows.zoom')).toBe('Mod+Shift+Wheel');
   });
 });

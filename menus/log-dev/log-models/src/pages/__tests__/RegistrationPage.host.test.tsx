@@ -1802,3 +1802,22 @@ it('submits the current admitted registration kind', async () => {
   click('등록');
   await waitFor(() => expect(actions.map(action => action.input)).toEqual([expect.objectContaining({ modelId, kind: 'redevelopment' })]));
 });
+
+it.each([
+  ['staged documents', '.pdf', 'spec.pdf', '다시 선택', false],
+  ['staged logs', '.gz,.zip', logNames[0]!, '선택한 파일 모두 지우기', false],
+  ['documents that were not taken', '.pdf', 'spec.pdf', '다시 선택', true],
+] as const)('keeps the focus of the button that clears %s in the attachments, one Tab before the file chooser (#4971)', async (_what, accept, name, label, failed) => {
+  mount(failed ? { uploadOverride: file => ({ ...saved(null), data: { id: 'not-a-receipt', name: file, size: 9, mimeType: 'application/pdf' } }) } : {});
+  await ready();
+  if (accept !== '.pdf') click('다음');
+  pick(accept, [name]);
+  const clear = await screen.findByRole('button', { name: label });
+  clear.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(clear).not.toBeInTheDocument();
+  await waitFor(() => expect(document.activeElement === document.body).toBe(false));
+  expect(document.activeElement?.contains(button('파일 선택'))).toBe(true);
+  await userEvent.tab();
+  expect(button('파일 선택')).toHaveFocus();
+});

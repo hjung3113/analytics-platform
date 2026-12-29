@@ -22,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
+  useFocusHome,
 } from '@ap/ui';
 import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../messages';
 import {
@@ -103,6 +104,8 @@ export default function MyQueuePage(_props: PageProps) {
   const m = useMessages(messages);
   const title = m('title');
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
+  // A new read takes the whole content away, with the control that started it.
+  const listHome = useFocusHome<HTMLDivElement>();
   const list = useProtectedCursorList(vfMyQueue, {
     stacks: STACKS,
     empty: EMPTY_RESPONSE,
@@ -280,14 +283,16 @@ export default function MyQueuePage(_props: PageProps) {
 
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
-      {list.status === 'denied' ? (
-        <DeniedNotice />
-      ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
-          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
-          {renderContent()}
-        </div>
-      )}
+      <div className="min-w-0 outline-hidden" data-testid="vf-my-queue-frame" {...listHome}>
+        {list.status === 'denied' ? (
+          <DeniedNotice />
+        ) : (
+          <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
+            {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
+            {renderContent()}
+          </div>
+        )}
+      </div>
       {vfItem.view}
     </PlatformPage>
   );

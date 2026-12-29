@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CircleGauge } from 'lucide-react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { preloadWorkspaceEngines } from '@ap/components';
-import { groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
+import { formatInstant, groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { MCC_BASES } from '../basis';
@@ -82,13 +82,14 @@ function SummaryReload() {
   const { refetch } = useMenuQuery(mcc.summary, {});
   return <button type="button" onClick={refetch}>Refresh fixture summary</button>;
 }
-function load(menuQuery: PlatformAdapter['menuQuery'], equipment = [EQ], extras: { to?: string; basis?: string; reload?: boolean } = {}) {
+function load(menuQuery: PlatformAdapter['menuQuery'], equipment = [EQ], extras: { to?: string; basis?: string; reload?: boolean; queryBar?: boolean } = {}) {
   const params = new URLSearchParams({ v: '1', scopeId, from: FROM, to: extras.to ?? TO });
   for (const id of equipment) params.append('selectedEquipmentIds', id);
   if (extras.basis) params.set('basis', extras.basis);
   window.history.replaceState(null, '', `/mars/mcc?${params}`);
   const adapter = testAdapter({ menuQuery, session: () => session });
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+  const slots = extras.queryBar ? { contextBar: <section aria-label="조회 조건"><button type="button">기간 선택</button></section> } : undefined;
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} slots={slots}>
     <Controls />
     {extras.reload && <SummaryReload />}
     <MccPage />
@@ -107,6 +108,8 @@ const plot = () => host.querySelector<HTMLElement>('section[role="region"][tabin
 const drawn = () => Number(plot()?.querySelector<HTMLCanvasElement>('canvas[role="img"]')?.getAttribute('width')) > 0;
 const key = (value: string) => act(() => { plot()?.dispatchEvent(new KeyboardEvent('keydown', { key: value, code: value, bubbles: true })); });
 const namedButton = (name: string) => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === name || button.getAttribute('aria-label') === name);
+const resultHome = () => plot()?.closest('[aria-busy]')?.parentElement;
+const panelHome = () => plot()?.closest('[role="tabpanel"]');
 
 it.each([[[]], [[EQ, NEXT_EQ]]])('prompts for exactly one equipment and sends no read with %j', (equipment) => {
   const read = vi.fn(async req => fixture(req));
@@ -184,6 +187,41 @@ it.each([
   });
 });
 
+it('tells a null ok chunk as a failure with its original trace', async () => {
+  load(async req => req.endpoint === 'mcc.bars'
+    ? { ...good(null), correlationId: 'synthetic-null-body' } : fixture(req), [EQ], { to: SHORT_TO });
+  await wait(() => {
+    expect(contains('[role="alert"]', '데이터를 불러오지 못했습니다')).toBe(true);
+    expect(contains('[role="alert"]', 'synthetic-null-body')).toBe(true);
+    expect(namedButton('다시 시도')).toBeUndefined();
+  });
+});
+
+it('shows the shared pending state while reloading a bodyless summary', async () => {
+  let finish: (() => void) | undefined;
+  let first = true;
+  load(async req => {
+    if (req.endpoint !== 'mcc.summary') return fixture(req);
+    if (first) {
+      first = false;
+      return { ...answer('empty'), assessments: assessment };
+    }
+    return new Promise(resolve => { finish = () => resolve(fixture(req)); });
+  }, [EQ], { to: SHORT_TO });
+  await wait(() => expect(contains('[role="status"]', '기간 요약을 읽지 못했습니다')).toBe(true));
+  act(() => namedButton('기간 요약 다시 읽기')?.click());
+  await wait(() => {
+    expect(finish).toBeDefined();
+    expect(contains('[aria-busy="true"]', '같은 조건으로 갱신 중')).toBe(true);
+    expect(namedButton('기간 요약 다시 읽기')?.getAttribute('aria-disabled')).toBe('true');
+  });
+  await act(async () => finish?.());
+  await wait(() => {
+    expect(drawn()).toBe(true);
+    expect(contains('[role="status"]', '기간 요약을 읽지 못했습니다')).toBe(false);
+  });
+});
+
 it('names missing data in the status line instead of treating it as empty', async () => {
   load(async req => fixture(req, 'gap'), [EQ], { to: SHORT_TO });
   await wait(() => {
@@ -234,7 +272,8 @@ it('shows chunk refusal without a timeline', async () => {
 
 it('marks a failed chunk and retries it from the outcome action', async () => {
   let fails = true;
-  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => req.endpoint === 'mcc.bars' && fails ? answer('error') : fixture(req));
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => req.endpoint === 'mcc.bars' && fails
+    ? { ...answer('error'), recovery: { retryable: true } } : fixture(req));
   load(read, [EQ], { to: SHORT_TO });
   await wait(() => {
     expect(contains('[role="alert"]', '데이터를 불러오지 못했습니다')).toBe(true);
@@ -247,6 +286,36 @@ it('marks a failed chunk and retries it from the outcome action', async () => {
     expect(contains('[role="alert"]', '데이터를 불러오지 못했습니다')).toBe(false);
     expect(read.mock.calls.map(([req]) => req.endpoint)).toEqual(['mcc.summary', 'mcc.bars', 'mcc.bars']);
   });
+});
+
+it('shows no Retry for an HTTP 400 reply without recovery evidence', async () => {
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => req.endpoint === 'mcc.bars'
+    ? { ...answer('error'), message: 'http_400' } : fixture(req));
+  load(read, [EQ], { to: SHORT_TO });
+  await wait(() => {
+    expect(contains('[role="alert"]', '데이터를 불러오지 못했습니다')).toBe(true);
+    expect(namedButton('다시 시도')).toBeUndefined();
+    expect(read.mock.calls.map(([req]) => req.endpoint)).toEqual(['mcc.summary', 'mcc.bars']);
+  });
+});
+
+it('lists both traces with their own windows under one failure notice', async () => {
+  load(async req => req.endpoint === 'mcc.summary' ? fixture(req) : {
+    ...answer('timeout'),
+    correlationId: (req.params as MccBarsParams).from === FROM ? 'synthetic-first' : 'synthetic-second',
+    recovery: { retryable: true },
+  }, [EQ], { to: '2026-09-25T10:00:00' });
+  await wait(() => expect(host.querySelectorAll('.border-dashed').length).toBeGreaterThanOrEqual(2));
+  expect([...host.querySelectorAll('[role="alert"]')].filter(node => node.textContent?.includes('조회 시간이 초과되었습니다'))).toHaveLength(1);
+  expect([...host.querySelectorAll('button')].filter(node => node.textContent === '다시 시도')).toHaveLength(1);
+  const disclosure = namedButton('읽지 못한 시간');
+  expect(disclosure).toBeDefined();
+  act(() => disclosure?.click());
+  const rows = [...document.querySelectorAll('[role="dialog"][aria-label="읽지 못한 시간"] li')].map(node => node.textContent);
+  expect(rows).toEqual([
+    expect.stringMatching(/09:00.*09:30.*synthetic-first/u),
+    expect.stringMatching(/09:30.*10:00.*synthetic-second/u),
+  ]);
 });
 
 it('refreshes the summary before trying a changed chunk again', async () => {
@@ -374,6 +443,140 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
   });
 });
 
+it.each([
+  ['timeout', 'plot'],
+  ['malformed', 'plot'],
+  ['forbidden', 'plot'],
+  ['timeout', 'popover'],
+  ['timeout', 'query bar'],
+  ['ok', 'plot'],
+  ['ok', 'reload'],
+] as const)('settles a %s summary refresh with focus on the %s', async (kind, target) => {
+  let reload = false;
+  let finish: (() => void) | undefined;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') {
+      const reply = fixture(req);
+      if (!reload) return reply;
+      return new Promise(resolve => {
+        finish = () => resolve(kind === 'ok' ? good((reply.data as MccSummaryRow[]).map(row =>
+          row.from === '2026-09-25T10:00:00' ? { ...row, version: 'fixture-v2' } : row))
+          : kind === 'malformed' ? good([]) : answer(kind));
+      });
+    }
+    const params = req.params as MccBarsParams;
+    return params.from === '2026-09-25T10:00:00' && params.version === 'fixture-v1'
+      ? { ...answer('error'), message: 'chunk_version_changed' } : fixture(req);
+  }, [EQ], { queryBar: target === 'query bar' });
+  const reloadButton = () => namedButton('기간 요약 다시 읽기');
+  await wait(() => {
+    expect(drawn()).toBe(true);
+    expect(reloadButton()).toBeDefined();
+  });
+  const result = resultHome();
+  const panel = panelHome();
+  const reloadControl = reloadButton();
+  reload = true;
+  act(() => {
+    reloadControl?.focus();
+    reloadControl?.click();
+  });
+  await wait(() => expect(finish).toBeDefined());
+  if (target === 'reload') expect(document.activeElement === reloadControl).toBe(true);
+  if (target === 'popover') act(() => namedButton('읽지 못한 시간')?.click());
+  const focused = target === 'plot' ? plot()
+    : target === 'popover' ? document.querySelector<HTMLElement>('[role="dialog"][aria-label="읽지 못한 시간"]')
+      : target === 'query bar' ? namedButton('기간 선택') : reloadControl;
+  expect(focused != null).toBe(true);
+  act(() => focused?.focus());
+  expect(document.activeElement === focused).toBe(true);
+  await act(async () => finish?.());
+  await wait(() => {
+    expect(plot() === null).toBe(kind !== 'ok');
+    if (target === 'popover') expect(focused?.isConnected).toBe(false);
+    if (kind === 'ok') expect(reloadButton()).toBeUndefined();
+    const destination = target === 'reload' ? panel : target === 'query bar' || kind === 'ok' ? focused : result;
+    expect(document.activeElement === destination).toBe(true);
+  });
+});
+
+it('keeps the malformed-summary reload focused while busy and recovers focus when it disappears', async () => {
+  let summaries = 0;
+  let finish: (() => void) | undefined;
+  load(async req => {
+    if (req.endpoint !== 'mcc.summary') return fixture(req);
+    if (++summaries === 1) return good([]);
+    return new Promise(resolve => { finish = () => resolve(fixture(req)); });
+  }, [EQ], { to: SHORT_TO });
+  await wait(() => expect(namedButton('기간 요약 다시 읽기')).toBeDefined());
+  const button = namedButton('기간 요약 다시 읽기');
+  const result = button?.closest('[aria-busy]')?.parentElement;
+  act(() => {
+    button?.focus();
+    button?.click();
+  });
+  await wait(() => {
+    expect(finish).toBeDefined();
+    expect(button?.getAttribute('aria-disabled')).toBe('true');
+    expect(button?.disabled).toBe(false);
+    expect(document.activeElement === button).toBe(true);
+  });
+  act(() => button?.click());
+  expect(summaries).toBe(2);
+  await act(async () => finish?.());
+  await wait(() => {
+    expect(drawn()).toBe(true);
+    expect(button?.isConnected).toBe(false);
+    expect(document.activeElement === result).toBe(true);
+  });
+});
+
+it('moves focus from the plot to the result when a pending chunk is refused', async () => {
+  let refuse: (() => void) | undefined;
+  load(async req => req.endpoint === 'mcc.bars' && (req.params as MccBarsParams).from === FROM
+    ? new Promise(resolve => { refuse = () => resolve(answer('forbidden')); })
+    : fixture(req));
+  await wait(() => {
+    expect(drawn()).toBe(true);
+    expect(refuse).toBeDefined();
+  });
+  const result = resultHome();
+  act(() => plot()?.focus());
+  expect(document.activeElement === plot()).toBe(true);
+  await act(async () => refuse?.());
+  await wait(() => {
+    expect(contains('[role="status"]', '권한')).toBe(true);
+    expect(plot() === null).toBe(true);
+    expect(document.activeElement === result).toBe(true);
+  });
+});
+
+it.each([true, false])('recovers focus when chunk Retry disappears with surviving bars: %s', async surviving => {
+  let requested = false;
+  load(async req => {
+    if (req.endpoint !== 'mcc.bars' || (req.params as MccBarsParams).from !== FROM) return fixture(req);
+    if (requested) return new Promise(() => {});
+    requested = true;
+    return { ...answer('error'), recovery: { retryable: true } };
+  }, [EQ], { to: surviving ? TO : SHORT_TO });
+  await wait(() => {
+    expect(drawn()).toBe(true);
+    expect(namedButton('다시 시도')).toBeDefined();
+  });
+  const result = resultHome();
+  const panel = panelHome();
+  const retry = namedButton('다시 시도');
+  act(() => {
+    retry?.focus();
+    retry?.click();
+  });
+  await wait(() => {
+    expect(retry?.isConnected).toBe(false);
+    expect(panel?.isConnected).toBe(surviving);
+    expect(document.activeElement === (surviving ? panel : result)).toBe(true);
+  });
+});
+
 it.each(['timeout', 'malformed', 'forbidden', 'removed'] as const)('reconciles the selected bar and keeps recovery focus after %s on summary reload', async kind => {
   let summaries = 0;
   const middle = '2026-09-25T09:30:00';
@@ -415,13 +618,14 @@ it.each(['timeout', 'malformed', 'forbidden', 'removed'] as const)('reconciles t
   key('Enter');
   expect(chosen()).toContain('09:55:00');
   const before = overview();
+  const result = resultHome();
   await press('기간 요약 다시 읽기');
   if (kind === 'forbidden') {
     await wait(() => {
       expect(contains('[role="status"]', '권한')).toBe(true);
       expect(plot() === null).toBe(true);
       expect(contains('[role="status"]', 'Motion 3건')).toBe(false);
-      expect(document.activeElement?.getAttribute('role')).toBe('status');
+      expect(document.activeElement === result).toBe(true);
     });
     await press('Refresh fixture summary');
     await wait(() => {
@@ -440,7 +644,7 @@ it.each(['timeout', 'malformed', 'forbidden', 'removed'] as const)('reconciles t
   await wait(() => {
     expect(overview()).toBe(before);
     expect(chosen()).toContain(kind === 'removed' ? '선택 없음' : '09:55:00');
-    expect(document.activeElement?.getAttribute('role')).toBe('status');
+    expect(document.activeElement === result).toBe(true);
   });
   if (kind === 'removed') {
     const fullyLoaded = () => {
@@ -456,39 +660,54 @@ it.each(['timeout', 'malformed', 'forbidden', 'removed'] as const)('reconciles t
   }
 });
 
-it.each([false, true])('reports all chunk failures and retries only the allowed key (reversed: %s)', async reversed => {
-  const keys = [FROM, '2026-09-25T09:30:00', '2026-09-25T10:00:00', TO] as const;
-  const permanent = keys[reversed ? 1 : 0], transient = keys[reversed ? 0 : 1];
+it.each([false, true])('reports all chunk failures and retries the entire chosen group (reversed: %s)', async reversed => {
+  const end = '2026-09-25T12:00:00';
+  const chunks = splitMccChunks(wallClockEpochMs(FROM)!, wallClockEpochMs(end)!);
+  const [permanent, transient, secondTransient, other, limit, changed] = [
+    FROM, '2026-09-25T09:30:00', '2026-09-25T10:00:00', TO, '2026-09-25T11:00:00', '2026-09-25T11:30:00',
+  ];
+  const eligible = new Set([transient, secondTransient]);
   const finish = new Map<string, () => void>();
   let retry = false;
   const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
     if (req.endpoint === 'mcc.summary' || retry) return fixture(req);
     const { from } = req.params as MccBarsParams;
-    if (from === permanent || from === transient) await new Promise<void>(resolve => finish.set(from, resolve));
-    if (from === permanent) return { ...answer('error'), recovery: { retryable: false } };
-    if (from === transient) return answer('timeout');
-    if (from === keys[2]) return answer('too_large');
-    return { ...answer('error'), message: 'chunk_version_changed' };
+    if (from === permanent || eligible.has(from)) await new Promise<void>(resolve => finish.set(from, resolve));
+    if (from === permanent) return { ...answer('error'), correlationId: 'synthetic-permanent', recovery: { retryable: false } };
+    if (eligible.has(from)) return { ...answer('timeout'), recovery: { retryable: true } };
+    if (from === other) return { ...answer('error'), message: 'http_503', recovery: { retryable: true } };
+    if (from === limit) return answer('too_large');
+    if (from === changed) return { ...answer('error'), message: 'chunk_version_changed' };
+    throw new Error('Unexpected fixture window');
   });
-  load(read, [EQ], { to: '2026-09-25T11:00:00' });
-  await wait(() => expect(finish.size).toBe(2));
-  const order = reversed ? [transient, permanent] : [permanent, transient];
+  load(read, [EQ], { to: end });
+  await wait(() => expect(finish.size).toBe(3));
+  const order = reversed ? [transient, secondTransient, permanent] : [permanent, transient, secondTransient];
   for (const from of order) {
     await act(async () => finish.get(from)?.());
-    await wait(() => expect(contains('[role="alert"]', from === transient ? '조회 시간이 초과되었습니다' : '데이터를 불러오지 못했습니다')).toBe(true));
+    const evidence = from === permanent ? 'synthetic-permanent' : '조회 시간이 초과되었습니다';
+    await wait(() => expect(contains('[role="alert"]', evidence)).toBe(true));
   }
   await wait(() => {
     expect(contains('[role="alert"]', '데이터를 불러오지 못했습니다')).toBe(true);
     expect(contains('[role="alert"]', '조회 시간이 초과되었습니다')).toBe(true);
     expect(host.textContent).toContain('조회 범위가 너무 큽니다');
     expect(namedButton('기간 요약 다시 읽기')).toBeDefined();
-    expect(namedButton('다시 시도')).toBeDefined();
+    expect([...host.querySelectorAll('button')].filter(button => button.textContent === '다시 시도')).toHaveLength(2);
   });
+  const timeoutAlert = [...host.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes('조회 시간이 초과되었습니다'));
+  const action = [...(timeoutAlert?.querySelectorAll('button') ?? [])].find(button => button.textContent === '다시 시도');
+  expect(action).toBeDefined();
+  const originalReads = read.mock.calls.length;
   retry = true;
-  act(() => namedButton('다시 시도')?.click());
+  act(() => action?.click());
   await wait(() => {
+    const resent = read.mock.calls.slice(originalReads).map(([req]) => ({ endpoint: req.endpoint, params: req.params as MccBarsParams }));
+    expect(resent.sort((a, b) => a.params.from.localeCompare(b.params.from))).toEqual(
+      chunks.filter(chunk => eligible.has(chunk.from))
+        .map(({ from, to }) => ({ endpoint: 'mcc.bars', params: { from, to, version: 'fixture-v1' } })),
+    );
     expect(contains('[role="alert"]', '조회 시간이 초과되었습니다')).toBe(false);
-    expect(read.mock.calls.slice(5).map(([req]) => [req.endpoint, (req.params as MccBarsParams).from])).toEqual([['mcc.bars', transient]]);
   });
 });
 
@@ -523,14 +742,54 @@ it('shows provisional coverage for the accepted summary and confirmed coverage l
     assessments: req.endpoint === 'mcc.summary' ? assessment
       : [{ kind: 'collection', state: 'clear' }, { kind: 'coverage', state: 'confirmed', statusSource: 'fixture', observedAt: trust.updatedAt }],
   }), [EQ], { to: SHORT_TO });
+  await wait(() => expect(namedButton('시간별 데이터 신뢰')).toBeDefined());
+  act(() => namedButton('시간별 데이터 신뢰')?.click());
   await wait(() => {
     expect(host.textContent).toContain('잠정');
-    expect(host.textContent).toContain('일부 데이터 빠짐');
+    expect(document.body.textContent).toContain('일부 데이터 빠짐');
   });
-  const buttons = [...host.querySelectorAll('button')].filter(button => button.getAttribute('aria-label')?.startsWith('데이터 신뢰'));
+  const buttons = [...document.querySelectorAll('button')].filter(button => button.getAttribute('aria-label')?.startsWith('데이터 신뢰'));
   expect(buttons).toHaveLength(2);
   act(() => buttons[0]?.click());
   expect(document.body.textContent).toContain('98.7%');
+});
+
+it.each(['dataThrough', 'updatedAt', 'observedAt'] as const)('exposes a chunk with only a %s difference', async field => {
+  const current = '2026-09-25T09:10:00Z', earlier = '2026-09-25T09:05:00Z';
+  load(async req => {
+    const isChunk = req.endpoint === 'mcc.bars';
+    return {
+      ...fixture(req),
+      trust: { provisional: false, coverage: 1, source: 'synthetic',
+        updatedAt: isChunk && field === 'updatedAt' ? earlier : current,
+        dataThrough: isChunk && field === 'dataThrough' ? earlier : current },
+      assessments: [{ kind: 'collection', state: 'clear' },
+        { kind: 'coverage', state: 'clear', observedAt: isChunk && field === 'observedAt' ? earlier : current }],
+    };
+  }, [EQ], { to: SHORT_TO });
+  await wait(() => expect(namedButton('시간별 데이터 신뢰')).toBeDefined());
+  act(() => namedButton('시간별 데이터 신뢰')?.click());
+  const buttons = document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button[aria-label^="데이터 신뢰"]');
+  expect(buttons).toHaveLength(1);
+  act(() => buttons[0]?.click());
+  const expected = formatInstant(earlier, 'ko', undefined, field === 'observedAt' ? 'monthDayMinute' : 'minute');
+  expect(document.querySelector('[role="dialog"][aria-label^="데이터 신뢰"]')?.textContent).toContain(expected);
+});
+
+it('names two Trust buttons with the same warning by their own times', async () => {
+  load(async req => req.endpoint === 'mcc.summary' ? fixture(req) : {
+    ...fixture(req), assessments: [{ kind: 'collection', state: 'clear' },
+      { kind: 'coverage', state: 'confirmed', statusSource: 'synthetic', observedAt: '2026-09-25T09:10:00Z' }],
+  }, [EQ], { to: '2026-09-25T10:00:00' });
+  await wait(() => expect(namedButton('시간별 데이터 신뢰')).toBeDefined());
+  act(() => namedButton('시간별 데이터 신뢰')?.click());
+  await wait(() => {
+    const names = [...document.querySelectorAll('[role="dialog"] button[aria-label^="데이터 신뢰"]')].map(node => node.getAttribute('aria-label'));
+    expect(names).toEqual([
+      expect.stringMatching(/일부 데이터 빠짐.*09:00.*09:30/u),
+      expect.stringMatching(/일부 데이터 빠짐.*09:30.*10:00/u),
+    ]);
+  });
 });
 
 it.each(['module-motion', 'type-motion'])('merges an all-Module gap across chunks and discloses the missing-only Module on %s', async basis => {
