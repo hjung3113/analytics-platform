@@ -3,6 +3,7 @@ import { type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef } from '@ap/kernel';
 import { manifests } from '../index';
 import { MENU_IDS } from '../menu-ids';
+import { SCREENS, type ScreenId } from '../messages';
 
 describe('manifest', () => {
   const lessons = manifests[0];
@@ -28,6 +29,14 @@ describe('manifest', () => {
       expect(menu.permission).toBe('platform:view');
       expect(menu.requiresScope).toBe(false);
       expect(menu.component).toBeDefined();
+    }
+  });
+
+  it('keeps each sidebar label and description equal to the screen text the pages show', () => {
+    for (const [screen, id] of Object.entries(MENU_IDS) as [ScreenId, string][]) {
+      const menu = registry.menuById(id);
+      expect(menu.label).toEqual(SCREENS[screen].label);
+      expect(menu.description).toEqual(SCREENS[screen].description);
     }
   });
 });
