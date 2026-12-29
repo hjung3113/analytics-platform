@@ -889,3 +889,35 @@ it('settles every three-event sequence and releases idle resources', async () =>
     vi.useRealTimers();
   }
 }, 20_000);
+
+it('gives nothing back to a last holder that only held the focus of a removed control', async () => {
+  const [control, first, second] = ['control', 'first', 'second'].map(name => {
+    const button = document.createElement('button');
+    button.textContent = name;
+    document.body.append(button);
+    return button;
+  }) as [HTMLButtonElement, HTMLButtonElement, HTMLButtonElement];
+  const lose = async (button: HTMLButtonElement, how: () => void) => {
+    how();
+    // jsdom sends no blur for a control that goes or is disabled, and a disabled one keeps the focus.
+    button.dispatchEvent(new FocusEvent('blur'));
+    if (button.isConnected) { const next = button.nextSibling; button.remove(); document.body.insertBefore(button, next); }
+    await new Promise(resolve => { setTimeout(resolve, 5); });
+  };
+  let choice = first;
+  const stop = setLastFocusHolder(() => choice);
+  try {
+    control.focus();
+    await lose(control, () => { control.remove(); });
+    expect(first).toHaveFocus();
+    choice = second;
+    await lose(first, () => { first.disabled = true; });
+    expect(second).toHaveFocus();
+    first.disabled = false;
+    await new Promise(resolve => { setTimeout(resolve, 5); });
+    expect(second).toHaveFocus();
+  } finally {
+    stop();
+    for (const button of [control, first, second]) button.remove();
+  }
+});

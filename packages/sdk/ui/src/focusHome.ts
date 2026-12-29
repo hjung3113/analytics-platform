@@ -44,27 +44,27 @@ function createFocusHome(doc: Document) {
   let lastHolder: LastHolder | null = null;
   let focusing: Watch | null = null;
   let task: ReturnType<typeof setTimeout> | undefined;
-  let resources: 'off' | 'arrivals' | 'watch' | 'tree' | 'loss' = 'off';
+  let resources: 'off' | 'arrivals' | 'watch' | 'loss' = 'off';
 
   const active = () => doc.activeElement === doc.body ? null : doc.activeElement;
-  // A press, a key or a blur matters only to a watched or lost focus; whoever just listens for claims needs arrivals.
+  // A press, a key or a blur matters only to a loss or to a focus somebody would take over; claims alone need arrivals.
   const watchListeners = { blur: onBlur, pointerdown: onPress, mousedown: onPress, keydown: onKey } as const;
   function sync() {
-    const next = loss ? 'loss' : watch ? watch.homes.length || (lastHolder && watch.fallback === lastHolder) ? 'tree' : 'watch'
+    const next = loss ? 'loss' : watch && (watch.homes.length || (lastHolder && watch.fallback === lastHolder)) ? 'watch'
       : lastHolder || claims.size ? 'arrivals' : 'off';
     if (next === resources) return;
     if (resources === 'off') doc.addEventListener('focusin', onFocusIn, true);
     else if (next === 'off') doc.removeEventListener('focusin', onFocusIn, true);
-    const watches = (state: typeof resources) => state !== 'off' && state !== 'arrivals';
-    if (watches(next) !== watches(resources)) {
+    const watching = next === 'watch' || next === 'loss';
+    if (watching !== (resources === 'watch' || resources === 'loss')) {
       for (const [type, handler] of Object.entries(watchListeners)) {
-        if (watches(next)) doc.addEventListener(type, handler as EventListener, true);
+        if (watching) doc.addEventListener(type, handler as EventListener, true);
         else doc.removeEventListener(type, handler as EventListener, true);
       }
     }
-    if (resources === 'tree' || resources === 'loss') observer.disconnect();
+    if (resources === 'watch' || resources === 'loss') observer.disconnect();
     resources = next;
-    if (next === 'tree' || next === 'loss') observer.observe(doc, {
+    if (watching) observer.observe(doc, {
       childList: true, subtree: true,
       ...(next === 'loss' && {
         attributes: true, attributeOldValue: true,
@@ -162,11 +162,12 @@ function createFocusHome(doc: Document) {
         loss = {
           homes: leaving.homes,
           fallback: leaving.fallback,
-          restore: previous?.restore ?? (origin.isConnected && origin.matches(':disabled') && 'focus' in origin ? origin as HTMLElement : null),
+          // Only the control that began the loss is given back to, never a home or holder in between.
+          restore: previous ? previous.restore
+            : origin.isConnected && origin.matches(':disabled') && 'focus' in origin ? origin as HTMLElement : null,
         };
         watch = null;
         sync();
-        retry = true;
       }
     }
 
