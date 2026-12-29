@@ -11,7 +11,7 @@ import type { Plugin, Rollup } from 'vite';
  * The start may not exceed this, gzip, in whole KB. It only goes down: lower it to the size a cut reaches, never raise it. CI's Linux x64
  * reading decides. The same bytes compress about 1.6 KB smaller on macOS arm64, so set the budget at least 2 KB above a reading taken there.
  */
-export const START_BUDGET_GZIP_KB = 484;
+export const START_BUDGET_GZIP_KB = 456;
 
 /** A `start-text.ts` holds the few words the start reads; a table over this size carries a screen's words under that name (#4648). */
 export const START_TEXT_LIMIT_KB = 4;
@@ -26,6 +26,8 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/(SavedViewControl\.tsx|text\.ts)$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/((ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx|text\.ts)$/.test(id) },
   // Their readers are lazy already, so a static import of these words is the only way back into the start (#4648, #4900).
   { label: 'component words', test: id => /\/packages\/sdk\/components\/src\/((table|file-attach|chart|filters|drawer|activity|action-outcome|status-change|people|dock|workspace\/panels)\/messages|chart\/nextAnalysisMessages|state\/statCardMessages)\.ts$/.test(id) },
+  // The shell reads a few contexts of the page frame (`pageHost.ts`); the frame itself loads with the first page. New files of the folder too.
+  { label: 'page frame', test: id => /\/packages\/sdk\/components\/src\/archetypes\/(?!(pageHost|headerYield)\.ts$|(HeaderOverflowItem|Panel|AnalysisSectionContext)\.tsx$)/.test(id) },
   { label: 'chart drawing', test: id => /\/packages\/sdk\/components\/src\/chart\/chartMarks\.ts$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },
