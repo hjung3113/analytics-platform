@@ -96,17 +96,16 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const wantsDock = kind === 'dock' || (kind === 'unknown' && ids.length > 1);
   const measured = box !== null && box.key === key ? box : null;
   const [drawn, setDrawn] = useState<{ view: Picture | null; failure: Failure | null }>({ view: null, failure: null });
-  const kept = drawn.view?.owner === owner && drawn.view.tab === tab ? drawn.view : null;
-  const rollback = drawn.failure?.rollback;
-  const previous = kept ?? (rollback?.owner === owner && rollback.tab === tab ? rollback : null);
+  const last = drawn.view ?? drawn.failure?.rollback;
+  const kept = last?.owner === owner && last.tab === tab ? last : null;
   const alone = (): Picture => ({ owner, tab, kind: 'one' });
   const needsNoDock = kind === 'one' || kind === 'pair';
   let failure = drawn.failure;
   if (failure && (needsNoDock || failure.revision !== revision || failure.rollback.owner !== owner || failure.rollback.tab !== tab)) failure = null;
-  const snapshot = useScreenModule((key !== null && wantsDock) || kept?.kind === 'dock' || failure?.rollback.kind === 'dock' ? tabDockModule : undefined);
+  const snapshot = useScreenModule((key !== null && wantsDock) || kept?.kind === 'dock' ? tabDockModule : undefined);
   const part = snapshot.status === 'ready' ? snapshot.value : null;
   if (!failure && key !== null && wantsDock && snapshot.status === 'failed') {
-    failure = { kind: 'download', error: snapshot.error, revision, rollback: previous ?? alone() };
+    failure = { kind: 'download', error: snapshot.error, revision, rollback: kept ?? alone() };
   }
   const requested = request && (request.pane === MAIN_PANE || ids.includes(request.pane)) ? request.pane : null;
   let view = kept;
@@ -127,7 +126,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       const sheet = listed?.sheet ?? null;
       if (kept?.kind !== 'dock' || kept.box !== measured || kept.sheet !== sheet
         || kept.requested !== requested || kept.working !== working) {
-        const before = previous?.kind === 'dock' ? previous.layout : null;
+        const before = kept?.kind === 'dock' ? kept.layout : null;
         view = { owner, tab, kind, box: measured, sheet, ids: [MAIN_PANE, ...ids], requested, working,
           layout: part.draw({ sheet, paneIds: [MAIN_PANE, ...ids] }, measured, before, requested, working) };
       }

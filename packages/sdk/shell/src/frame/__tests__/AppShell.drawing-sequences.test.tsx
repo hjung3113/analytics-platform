@@ -1,4 +1,4 @@
-import { address, drawingLog, first, geometry, group, probe, pushSides, readDrawing, resize, reviewer, seed, side, split } from './test-support';
+import { address, drawingLog, first, geometry, group, MAIN_CARD_ID, probe, pushSides, readDrawing, resize, reviewer, seed, side, split } from './test-support';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -194,6 +194,39 @@ it.each([...named, ...rows])('$name', async ({ name, start, path }) => {
   }
   view.unmount();
 }, 10_000);
+
+it('keeps the last drawing when renewal precedes the grouped pair report', async () => {
+  const basis = 'calc((100% - 8px) * 0.5)';
+  drawingLog.commits = [];
+  vi.spyOn(tabDockModule, 'status').mockReturnValue({ status: 'failed', error: new Error('fixture dock download failed') });
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), addresses.three,
+    [group(['p0', 's1']), split(group(['p0']), group(['s2']))], 'p0', false, addresses.plain);
+  await waitFor(() => expect(readDrawing().splitter).toBe(true));
+  drawingLog.commits.length = 0;
+
+  probe.holdList = true;
+  await act(async () => { pushSides([{ id: 's1', screen: address('b') }, { id: 's2', screen: address('c') }]); });
+  await waitFor(() => expect(readDrawing()).toMatchObject({ basis, retry: true }));
+  probe.releaseList = undefined;
+  await act(async () => { pushSides([{ id: 's1', screen: address('b') }]); });
+  await waitFor(() => expect(probe.releaseList).toBeTypeOf('function'));
+  expect(readDrawing()).toMatchObject({ basis, retry: true });
+
+  shell.publish();
+  await shell.settle();
+  expect(readDrawing().visibleNotice).toBe(false);
+
+  probe.holdList = false;
+  await act(async () => { probe.releaseList?.(); });
+  const current = readDrawing();
+  expect(drawingLog.commits.length).toBeGreaterThan(0);
+  for (const commit of drawingLog.commits) {
+    expect(commit).toMatchObject({ basis, loading: false });
+    expect(commit.cards.find(card => card.id === MAIN_CARD_ID)?.hidden).toBe(false);
+  }
+  expect(current).toMatchObject({ basis, splitter: true, visibleNotice: true, retry: true });
+  expect(current.cards.filter(card => !card.hidden).map(card => card.id)).toEqual([MAIN_CARD_ID]);
+});
 
 const skipLink = () => screen.getByRole('link', { name: '본문으로 건너뛰기' });
 const cover = () => document.querySelector('[data-pane-loading]');
