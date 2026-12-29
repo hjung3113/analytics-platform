@@ -31,7 +31,7 @@ function Row({ id, label, onDelete, removeRef }: { id: string; label: string; on
 
 function Section({ title, count, children, empty, emptyRef }: { title: string; count: number; children: ReactNode; empty?: ReactNode; emptyRef?: Ref<HTMLParagraphElement> }) {
   return <section aria-label={title} className="space-y-2"><PanelSectionTitle>{title} · {count}</PanelSectionTitle>
-    {count > 0 ? <ul className="divide-y divide-border-subtle">{children}</ul> : empty ?? <p ref={emptyRef} tabIndex={-1} className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-focus-ring text-xs text-text-muted">선언된 항목 없음</p>}</section>;
+    {count > 0 ? <ul className="divide-y divide-border-subtle">{children}</ul> : empty ?? <p ref={emptyRef} tabIndex={-1} className="rounded-sm forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring text-xs text-text-muted">선언된 항목 없음</p>}</section>;
 }
 
 /**
@@ -102,7 +102,7 @@ function AddForms({ layout, component, actions }: { layout: LayoutDocument; comp
     </section>
     <section aria-label="포트" className="space-y-2">
       <PanelSectionTitle>포트 · {component.ports.length}</PanelSectionTitle>
-      {component.ports.length === 0 ? <p ref={portEmpty} tabIndex={-1} className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-focus-ring text-xs text-text-muted">포트가 없습니다.</p> : <ul className="divide-y divide-border-subtle">{component.ports.map(p => <Row key={p.id} id={p.id} label={component.id} onDelete={() => actions.removePort(component.id, p.id)} removeRef={portFocus} />)}</ul>}
+      {component.ports.length === 0 ? <p ref={portEmpty} tabIndex={-1} className="rounded-sm forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring text-xs text-text-muted">포트가 없습니다.</p> : <ul className="divide-y divide-border-subtle">{component.ports.map(p => <Row key={p.id} id={p.id} label={component.id} onDelete={() => actions.removePort(component.id, p.id)} removeRef={portFocus} />)}</ul>}
     </section>
     <section aria-label="Holding Site 추가" className="space-y-2">
       <PanelSectionTitle>Holding Site 추가</PanelSectionTitle>
