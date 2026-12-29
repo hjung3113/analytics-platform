@@ -13,7 +13,7 @@ const menu = { id: 'home', group: groupId('overview'), primary: true, path: '/',
 const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: menu.label, icon: House, space: spaceId('mars') }], menus: [menu] });
 const endpoint = defineEndpoint<{}, null>({ id: 'fixture.history', menuId: 'home', permission: 'platform:view', requiresScope: true, context: { time: 'apply' }, paramKeys: {}, kinds: [], mergeTimeDomain: false });
 const global = (scopeId: string) => ({ ...emptyGlobal, scopeId, from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' });
-const saved = (scopeId: string, id: string, lastAppliedAt = 1): QueryHistoryEntry => ({ id, query: buildQuery(global(scopeId), [['filter', id]]), schemaVersion: 1, count: 1, lastAppliedAt });
+const saved = (scopeId: string, id: string, lastAppliedAt = 1, roomNames: string[] | null = null): QueryHistoryEntry => ({ id, query: buildQuery({ ...global(scopeId), roomNames }, [['filter', id]]), schemaVersion: 1, count: 1, lastAppliedAt });
 
 let history: ReturnType<typeof useQueryHistory>;
 let screen: ReturnType<typeof useHostPlatform>;
@@ -22,10 +22,14 @@ afterEach(cleanup);
 
 type Call = { scope: string | null; settle: (how: 'ok' | 'fail') => Promise<void> };
 /** A store whose answers come one at a time, in the order a case asks for. `free` answers every read at once. */
-async function open(scope = 'MEM') {
-  const lists: Record<string, QueryHistoryEntry[]> = { MEM: [saved('MEM', 'mem-1', 2), saved('MEM', 'mem-2')], DIE: [saved('DIE', 'die-1', 2), saved('DIE', 'die-2')] };
+async function open(scope = 'MEM', mem = [saved('MEM', 'mem-1', 2), saved('MEM', 'mem-2')]) {
+  const lists: Record<string, QueryHistoryEntry[]> = { MEM: mem, DIE: [saved('DIE', 'die-1', 2), saved('DIE', 'die-2')] };
   const held = { reads: [] as Call[], records: [] as Call[], removes: [] as Call[], clears: [] as Call[] };
   let free = true;
+  let scopeAnswer: Promise<void> | null = null;
+  const grant = { rooms: ['PHOTO'] };
+  const listeners = new Set<() => void>();
+  let session = testSession(['platform:view']);
   const hold = <T,>(calls: Call[], scopeId: string | null, answer: () => T) => new Promise<T>((resolve, reject) => {
     calls.push({ scope: scopeId, settle: how => act(async () => { if (how === 'ok') resolve(answer()); else reject(new Error('refused')); }) });
   });
@@ -35,15 +39,25 @@ async function open(scope = 'MEM') {
     remove: ({ scopeId }) => hold(held.removes, scopeId, () => undefined),
     clear: ({ scopeId }) => hold(held.clears, scopeId, () => undefined),
   };
-  const session = testSession(['platform:view']);
   window.history.replaceState(null, '', '/' + buildQuery(global(scope)));
-  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: [] }) })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, validateScope: async () => { await scopeAnswer; return { status: 'valid', grantedRooms: grant.rooms }; } })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
   await waitFor(() => expect(screen.scope.status).toBe('valid'));
   await act(async () => { history.open(); });
-  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: [`${scope.toLowerCase()}-1`, `${scope.toLowerCase()}-2`] }));
+  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: (lists[scope] ?? []).map(row => row.id) }));
   free = false;
   return {
-    held,
+    held, grant,
+    /** The same Scope is validated again; the answer waits for the returned function. */
+    recheck: async () => {
+      let answer!: () => void;
+      scopeAnswer = new Promise(resolve => { answer = resolve; });
+      await act(async () => { screen.retryScope(); });
+      expect(screen.scope.status).toBe('validating');
+      return async () => { scopeAnswer = null; await act(async () => { answer(); }); await waitFor(() => expect(screen.scope.status).toBe('valid')); };
+    },
+    /** Every check of the Scope waits for the returned function. */
+    holdChecks: () => { let answer!: () => void; scopeAnswer = new Promise(resolve => { answer = resolve; }); return () => { scopeAnswer = null; answer(); }; },
+    replaceSession: async () => { await act(async () => { session = { ...session }; listeners.forEach(listener => { listener(); }); }); await waitFor(() => expect(screen.scope.status).toBe('valid')); },
     /** Another screen changed the list of MEM, so this one reads it again. */
     reread: async (now: QueryHistoryEntry[]) => { lists.MEM = now; await act(async () => { historyChanged(store, { userId: session.user.id, menuId: 'home', scopeId: 'MEM' }); }); },
     apply: async (filter: string) => { act(() => screen.queryDraft.setDraftPage({ filter })); await act(async () => { screen.queryDraft.apply(); }); await waitFor(() => expect(held.records).toHaveLength(1)); },
@@ -111,4 +125,90 @@ it.each([[0, 1], [1, 0]])('the newest of two reads decides when they are answere
   await page.reread([saved('MEM', 'mem-2')]);
   for (const at of order) await page.held.reads[at]?.settle(at === 0 ? 'fail' : 'ok');
   expect(shown()).toEqual({ status: 'ready', rows: ['mem-2'] });
+});
+
+describe.each(['record', 'remove', 'clear'] as const)('a %s of an earlier visit of the same Scope (#5092)', write => {
+  it('that fails says nothing in the list of the new visit', async () => {
+    const page = await open();
+    const call = await start(page, write);
+    await page.go('DIE');
+    await page.go('MEM');
+    await last(page.held.reads).settle('ok');
+    await call.settle('fail');
+    expect(history.status).toBe('ready');
+    expect(history.entries.map(row => row.id)).toEqual(['mem-1', 'mem-2']);
+  });
+
+  it.each(['a new visit', 'a new session'] as const)('that succeeds is read by the list of %s, because the stored rows changed', async owner => {
+    const page = await open();
+    const call = await start(page, write);
+    if (owner === 'a new visit') { await page.go('DIE'); await page.go('MEM'); } else await page.replaceSession();
+    await last(page.held.reads).settle('ok');
+    const reads = page.held.reads.length;
+    await call.settle('ok');
+    expect(page.held.reads).toHaveLength(reads + 1);
+  });
+});
+
+describe('the Scope is validated again while the list is open (#5092)', () => {
+  it('checks the rows for the new answer without reading the list again, and shows no value of a room that was taken away', async () => {
+    const page = await open('MEM', [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')]);
+    const answer = await page.recheck();
+    page.grant.rooms = [];
+    await answer();
+    await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['unavailable', 'plain'] }));
+    page.grant.rooms = ['PHOTO'];
+    await (await page.recheck())();
+    await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['photo', 'plain'] }));
+    expect(page.held.reads).toHaveLength(0);
+  });
+
+  it('checks the rows of a read that ended meanwhile, also when a failure is told', async () => {
+    const page = await open();
+    const call = await start(page, 'remove');
+    const answer = await page.recheck();
+    await page.reread([saved('MEM', 'mem-2')]);
+    await call.settle('fail');
+    await last(page.held.reads).settle('ok');
+    expect(shown()).toEqual({ status: 'unavailable', rows: ['loading'] });
+    await answer();
+    await waitFor(() => expect(shown()).toEqual({ status: 'unavailable', rows: ['mem-2'] }));
+  });
+
+  it('refuses a restore that was held from before', async () => {
+    const page = await open();
+    const { restore, entries } = history;
+    const [row] = entries;
+    if (!row) throw new Error('no row');
+    const answer = await page.recheck();
+    await act(async () => { expect(await restore(row)).toBe(false); });
+    await answer();
+    expect(screen.queryDraft.draft.page).toEqual([]);
+  });
+});
+
+it.each(['before', 'after'] as const)('refuses to restore a row when the list is read again %s the person asked (#5092)', async when => {
+  const page = await open();
+  const { restore, entries } = history;
+  const [row] = entries;
+  if (!row) throw new Error('no row');
+  const answer = page.holdChecks();
+  let restored!: Promise<boolean>;
+  const ask = async () => { await act(async () => { restored = restore(row); }); };
+  const reread = () => page.reread([saved('MEM', 'mem-2')]);
+  if (when === 'before') { await reread(); await ask(); await last(page.held.reads).settle('fail'); } else { await ask(); await reread(); }
+  await act(async () => { answer(); });
+  expect(await restored).toBe(false);
+  expect(screen.queryDraft.draft.page).toEqual([]);
+});
+
+it('a failure told while a row is being restored does not stop it (#5092)', async () => {
+  const page = await open();
+  const call = await start(page, 'remove');
+  const [row] = history.entries;
+  if (!row) throw new Error('no row');
+  let restored!: Promise<boolean>;
+  act(() => { restored = history.restore(row); });
+  await call.settle('fail');
+  expect(await restored).toBe(true);
 });

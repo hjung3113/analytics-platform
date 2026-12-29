@@ -241,14 +241,38 @@ it('keeps the rows and tells the failure beside them when a removal is refused (
   expect(screen.getAllByRole('listitem')).toHaveLength(2);
 });
 
-it('does not say that a row is being checked after the read that would check it failed (#5092)', async () => {
+it('keeps the rows of the last read usable when the read of an opened list fails (#5092)', async () => {
   const store = mount();
   await waitFor(() => expect(store.list).toHaveBeenCalled());
   await act(async () => {});
   vi.mocked(store.list).mockRejectedValue(new Error('refused'));
   await openHistory(userEvent.setup());
-  await waitFor(() => expect(screen.getAllByRole('button', { name: /현재 사용할 수 없음/ })).toHaveLength(2));
+  expect(await screen.findByText('최근 조건을 불러오거나 바꾸지 못했습니다.')).toBeVisible();
+  expect(await screen.findByRole('button', { name: historyPeriodName })).not.toHaveAttribute('aria-disabled');
   expect(screen.queryByText('확인 중', { exact: false })).toBeNull();
+});
+
+it.each(['removed', 'read again'] as const)('does not replace the draft with a row that was %s while the question stood (#5092)', async change => {
+  const rows = [entries[0], { ...entries[0], id: 'c', query: buildQuery(global, [['filter', 'other']]), lastAppliedAt: 1 }].flatMap(row => row ? [row] : []);
+  const store = mount(true, rows);
+  await openHistory(userEvent.setup());
+  const [row] = await screen.findAllByRole('button', { name: historyPeriodName });
+  act(() => draft.setDraftPage({ filter: 'unapplied' }));
+  if (row) fireEvent.click(row);
+  const replace = screen.getByRole('button', { name: '바꾸기' });
+  let answer!: () => void;
+  vi.mocked(store.list).mockImplementation(() => new Promise(resolve => { answer = () => { resolve(rows.slice(change === 'removed' ? 1 : 0)); }; }));
+  fireEvent.click(screen.getByRole('button', { name: change === 'removed' ? '1번째 조건 삭제' : '2번째 조건 삭제' }));
+  await waitFor(() => expect(replace).toHaveAttribute('aria-disabled', 'true'));
+  fireEvent.click(replace);
+  await act(async () => {});
+  expect(draft.draft.page).toEqual([['filter', 'unapplied']]);
+  await act(async () => { answer(); });
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(change === 'removed' ? 1 : 2));
+  if (change === 'read again') await waitFor(() => expect(replace).not.toHaveAttribute('aria-disabled'));
+  fireEvent.click(replace);
+  await act(async () => {});
+  await waitFor(() => expect(draft.draft.page).toEqual([['filter', change === 'removed' ? 'unapplied' : 'own-history']]));
 });
 
 it('removes one history row while Enter is held', async () => {

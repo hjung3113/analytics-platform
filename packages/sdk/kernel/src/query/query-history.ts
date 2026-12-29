@@ -21,13 +21,21 @@ export type QueryHistory = {
 };
 export function useQueryHistory(): QueryHistory { return useHostPlatform().queryHistory; }
 
-// Store ports remain swappable; an app-local bus refreshes screens after accepted mutations.
+// Store ports remain swappable; an app-local bus refreshes screens after accepted mutations. An accepted one changed the stored rows,
+// so every list of its key reads them again, whichever visit or session sent it.
 const changes = new WeakMap<QueryHistoryStore, Set<(key: QueryHistoryKey) => void>>();
 export function historyChanged(port: QueryHistoryStore, key: QueryHistoryKey) { changes.get(port)?.forEach(listener => listener(key)); }
 type Tag = { port: QueryHistoryStore | undefined; session: Session; revision: number; identity: string; scope: string; axes: DraftInputs['axes']; allowed: boolean };
+type HistoryState = ReturnType<typeof createHistoryState>;
+/** Who shows the list now. A visit has its own object, so one that comes back to the same Scope is another owner. */
+export const historyOwner = (history: Pick<HistoryState, 'get'>) => history.get().tag;
+/** Tells a refused save or removal beside the rows of the owner that sent it, and of no other. The rows and a read under way stay. */
+export function historyFailed(history: Pick<HistoryState, 'get' | 'put'>, owner: Tag | null) {
+  if (owner !== null && historyOwner(history) === owner) history.put({ ...history.get(), status: 'unavailable' });
+}
 type HeldEntry = QueryHistoryEntry & { key: string };
-/** `raw` and `rows` are the last read that succeeded for `tag`. `read` is the newest read until its rows are checked; an older one lands nowhere. */
-type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; rows: readonly QueryHistoryRow[]; opened: boolean; read: object | null };
+/** `raw` and `rows` are the last read that succeeded for `tag`; a row is `loading` until it is checked. `read` is the newest read of the list, or check of its rows, until it ends; an older one lands nowhere. */
+type HistorySnapshot = { tag: Tag | null; status: QueryHistory['status']; raw: readonly HeldEntry[]; rows: readonly QueryHistoryRow[]; opened: boolean; read: { of: 'list' | 'rows' } | null };
 /** Counts for every tab together: a list that shows another tab's rows must not take them for its own. */
 let issued = 0;
 export function createHistoryState() {
@@ -88,18 +96,22 @@ function candidate(input: DraftInputs, entry: QueryHistoryEntry, normalize: (val
 }
 function base(entry: Pick<HeldEntry, 'key' | 'id' | 'lastAppliedAt' | 'count'>) { return { key: entry.key, id: entry.id, lastAppliedAt: entry.lastAppliedAt, count: entry.count }; }
 
+const unchecked = (entries: readonly Pick<HeldEntry, 'key' | 'id' | 'lastAppliedAt' | 'count'>[]) => entries.map((entry): QueryHistoryRow => ({ ...base(entry), status: 'loading', reason: 'checking' }));
+
 export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: DraftStore, normalize: (values: DraftValues) => DraftValues, replace: (values: DraftValues) => void, snapshot: ReturnType<DraftStore['history']['get']>) {
   const history = store.history;
   const scopeKey = JSON.stringify(input.global.scopeId);
   const tag = derive<Tag>('query-history/tag', [input.history, input.session, input.revision, input.identity, scopeKey, input.axes, input.allowed], () => ({ port: input.history, session: input.session, revision: input.revision, identity: input.identity, scope: scopeKey, axes: input.axes, allowed: input.allowed }));
-  const checks = derive('query-history/checks', [tag], () => new Set<AbortController>());
   const enabled = input.menu?.query?.mode === 'apply' && input.history !== undefined;
   const userId = input.session.user.id; const menuId = input.menu?.id ?? ''; const scopeId = input.global.scopeId;
   const key = derive('query-history/key', [userId, menuId, scopeId], (): QueryHistoryKey => ({ userId, menuId, scopeId }));
   // The history actions depend on the stable draft inputs (#824).
   const historyCurrent = derive('query-history/historyCurrent', [history, tag, input, store], () => () => history.active() && sameTag(history.get().tag, tag) && input.adapter.session() === input.session && input.currentRevision() === input.revision && store.get()?.identity === input.identity && store.get()?.session === input.session);
   const authorizedScope = derive('query-history/authorizedScope', [input, key], () => () => input.allowed && (!(input.menu?.requiresScope || key.scopeId !== null) || (input.scope.status === 'valid' && input.scope.scopeId === key.scopeId && input.scope.validatedFor === input.session)));
-  const validate = derive('query-history/validate', [input, normalize, authorizedScope, checks, historyCurrent, key], () => async (entries: readonly HeldEntry[]): Promise<QueryHistoryRow[]> => {
+  const authorized = authorizedScope();
+  // What a check finds holds for one answer about the Scope: it is dropped, and a check under way is aborted, when that answer ends.
+  const checks = derive('query-history/checks', [tag, authorized], () => new Set<AbortController>());
+  const validate = derive('query-history/validate', [input, normalize, authorizedScope, checks, historyCurrent, key], () => async (entries: readonly HeldEntry[]): Promise<QueryHistoryRow[] | null> => {
     if (!entries.length) return [];
     const candidates = entries.map(entry => candidate(input, entry, normalize));
     if (!authorizedScope()) return entries.map(entry => ({ ...base(entry), status: input.scope.status === 'validating' ? 'loading' : 'unavailable', reason: input.scope.status === 'validating' ? 'checking' : 'permission' }));
@@ -110,11 +122,12 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
       if (key.scopeId !== null) {
         try {
           const result = await input.adapter.validateScope(key.scopeId, controller.signal);
+          if (controller.signal.aborted) return null;
           if (result.status !== 'valid') return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' }));
           rooms = new Set(result.grantedRooms);
-        } catch { return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' })); }
+        } catch { return controller.signal.aborted ? null : entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' })); }
       }
-      if (controller.signal.aborted || !historyCurrent()) return entries.map(entry => ({ ...base(entry), status: 'unavailable', reason: 'permission' }));
+      if (controller.signal.aborted || !historyCurrent()) return null;
       const allowed = candidates.map(value => value !== null && (value.global.roomNames ?? []).every(room => rooms.has(room)));
       const ids = [...new Set(candidates.flatMap((value, index) => allowed[index] ? value?.global.selection ?? [] : []))];
       let resolved: Map<string, string> | null = new Map();
@@ -127,6 +140,7 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
           }
         } catch { resolved = null; }
       }
+      if (controller.signal.aborted) return null;
       return entries.map((entry, index) => {
         const value = candidates[index];
         if (!value) return { ...base(entry), status: 'unavailable', reason: 'invalid' };
@@ -135,36 +149,44 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
       });
     } finally { checks.delete(controller); }
   });
-  // A failure is told beside the rows: they stay as the last read left them, and a read under way still lands.
-  const fail = derive('query-history/fail', [historyCurrent, history], () => () => { if (historyCurrent()) history.put({ ...history.get(), status: 'unavailable' }); });
-  const load = derive('query-history/load', [input, history, historyCurrent, validate, fail, key], () => () => {
+  const begin = derive('query-history/begin', [history, historyCurrent], () => (of: 'list' | 'rows') => {
+    const read = { of }; const view = history.get();
+    history.put({ ...view, status: of === 'list' ? 'loading' : view.status, read });
+    return () => historyCurrent() && history.get().read === read;
+  });
+  const check = derive('query-history/check', [input, history, begin, validate], () => async () => {
+    const newest = begin('rows');
+    const { raw, opened } = history.get();
+    // Revisit checks only the newest; opening checks every displayed entry in one batch.
+    const rows = await validate(opened ? raw : raw.slice(0, 1));
+    if (newest()) history.put({ ...history.get(), rows: rows ? [...rows, ...unchecked(raw.slice(rows.length))] : unchecked(raw), read: null });
+  });
+  const load = derive('query-history/load', [input, history, historyCurrent, begin, key], () => () => {
     const store = input.history;
     if (!store || !historyCurrent()) return;
-    const read = {};
-    const newest = () => historyCurrent() && history.get().read === read;
-    history.put({ ...history.get(), status: 'loading', read });
-    void Promise.resolve().then(() => store.list(key)).then(async entries => {
+    const newest = begin('list');
+    void Promise.resolve().then(() => store.list(key)).then(entries => {
       if (!newest()) return;
       const raw = history.hold([...entries].sort(compareQueryHistory).slice(0, 10));
-      const checking: QueryHistoryRow[] = raw.map(entry => ({ ...base(entry), status: 'loading', reason: 'checking' }));
       const view = history.get();
       // A save or a removal that failed since this read began is still to be told.
-      history.put({ ...view, status: view.status === 'unavailable' ? 'unavailable' : 'ready', raw, rows: checking });
-      // Revisit checks only the newest; opening checks every displayed entry in one batch.
-      const rows = await validate(view.opened ? raw : historyEmpty(input) ? raw.slice(0, 1) : []);
-      if (newest()) history.put({ ...history.get(), rows: [...rows, ...checking.slice(rows.length)], read: null });
+      history.put({ ...view, status: view.status === 'unavailable' ? 'unavailable' : 'ready', raw, rows: unchecked(raw), read: null });
     }).catch(() => { if (newest()) history.put({ ...history.get(), status: 'unavailable', read: null }); });
   });
   function refresh() {
     if (!enabled) return;
     const view = history.get();
     if (sameTag(view.tag, tag)) {
-      if (view.status === 'ready' && view.read === null && view.rows[0]?.status === 'loading' && authorizedScope() && (view.opened || historyEmpty(input))) load();
+      if (view.read === null && view.rows[0]?.status === 'loading' && input.scope.status !== 'validating' && (view.opened || historyEmpty(input))) void check();
       return;
     }
     history.put({ tag, status: enabled ? 'loading' : 'disabled', raw: [], rows: [], opened: false, read: null });
     if (enabled) load();
   }
+  const forget = derive('query-history/forget', [history, tag, authorized], () => () => {
+    const view = history.get();
+    if (sameTag(view.tag, tag) && view.rows.some(row => row.status !== 'loading')) history.put({ ...view, rows: unchecked(view.rows) });
+  });
   function listen() {
     const port = input.history;
     if (!port || !enabled) return;
@@ -186,12 +208,11 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   }
   const status = enabled ? visible?.status ?? 'loading' : 'disabled';
   // A masked row keeps one identity while its inputs are equal, so the render converges (#824).
-  const authorized = authorizedScope();
   const rows = visible?.rows;
   // The rows of the last read stay while the list is read again, unchecked, so only the row that was removed leaves.
-  const shown = authorized && visible?.read === null;
+  const shown = authorized && visible?.read?.of !== 'list';
   const entries = derive('query-history/entries', [enabled, rows, shown], () => enabled ? (rows ?? []).map(row => row.status !== 'ready' || shown ? row : { ...base(row), status: 'loading' as const, reason: 'checking' as const }) : []);
-  const queryHistory = derive('query-history/queryHistory', [status, entries, historyCurrent, enabled, history, load, authorizedScope, store, validate, replace, input.history, key, fail], (): QueryHistory => ({
+  const queryHistory = derive('query-history/queryHistory', [status, entries, historyCurrent, enabled, history, load, authorizedScope, store, validate, replace, input.history, key], (): QueryHistory => ({
     status, entries,
     open() {
       if (!historyCurrent() || !enabled || history.get().opened) return;
@@ -199,36 +220,40 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
     },
     async restore(row) {
       if (!historyCurrent() || !authorizedScope()) return false;
+      // Only a row drawn now: a row held from before a read or an earlier check is not in the list any more. The row itself is checked below.
       const source = history.get(); const index = source.rows.indexOf(row);
-      if (index < 0 || row.status !== 'ready') return false;
+      if (index < 0 || source.read?.of === 'list' || row.status === 'unavailable') return false;
       const entry = source.raw[index];
       if (entry === undefined) return false;
       const revision = store.get()?.editRevision;
       const addressGeneration = store.get()?.addressGeneration;
       const checked = await validate([entry]);
-      if (!historyCurrent() || history.get() !== source || store.get()?.editRevision !== revision || store.get()?.addressGeneration !== addressGeneration) return false;
+      if (!checked || !historyCurrent() || history.get().raw !== source.raw || history.get().read?.of === 'list' || store.get()?.editRevision !== revision || store.get()?.addressGeneration !== addressGeneration) return false;
       const [next] = checked;
       if (next === undefined || next.status !== 'ready') {
-        if (next !== undefined) history.put({ ...source, rows: source.rows.map((old, i) => i === index ? next : old) });
+        if (next !== undefined) history.put({ ...history.get(), rows: history.get().rows.map((old, i) => i === index ? next : old) });
         return false;
       }
       replace(next.candidate); return true;
     },
     async remove(id) {
       if (!historyCurrent() || !input.history) return;
-      try { await input.history.remove(key, id); if (historyCurrent()) historyChanged(input.history, key); } catch { fail(); }
+      const owner = historyOwner(history);
+      try { await input.history.remove(key, id); historyChanged(input.history, key); } catch { historyFailed(history, owner); }
     },
     async clear() {
       if (!historyCurrent() || !input.history) return;
-      try { await input.history.clear(key); if (historyCurrent()) historyChanged(input.history, key); } catch { fail(); }
+      const owner = historyOwner(history);
+      try { await input.history.clear(key); historyChanged(input.history, key); } catch { historyFailed(history, owner); }
     },
   }));
-  return { history, checks, queryHistory, refresh, listen, initializeDraft };
+  return { history, checks, queryHistory, forget, refresh, listen, initializeDraft };
 }
 
-export function useScreenHistoryEffects({ history, checks, refresh, listen, initializeDraft }: ReturnType<typeof deriveScreenHistory>) {
+export function useScreenHistoryEffects({ history, checks, forget, refresh, listen, initializeDraft }: ReturnType<typeof deriveScreenHistory>) {
   useLayoutEffect(() => history.retain(), [history]);
   useLayoutEffect(() => () => { checks.forEach(controller => controller.abort()); checks.clear(); }, [checks]);
+  useLayoutEffect(forget, [forget]);
   useLayoutEffect(refresh);
   useLayoutEffect(listen);
   useLayoutEffect(initializeDraft);

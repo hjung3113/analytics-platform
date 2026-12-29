@@ -2,7 +2,7 @@ import { decodePageConditions, PageConditionError } from './page-conditions';
 import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './condition-preset';
 import { useLayoutEffect } from 'react';
 import { buildQuery, calendarPeriod, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, missingRequiredContext, pageConditionKeys, parseQuery, sameGlobal, shift, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair, type PlatformAdapter, type Session } from '@ap/contracts';
-import { createHistoryState, deriveScreenHistory, useScreenHistoryEffects, canonicalHistoryQuery, historyChanged } from './query-history';
+import { createHistoryState, deriveScreenHistory, useScreenHistoryEffects, canonicalHistoryQuery, historyChanged, historyFailed, historyOwner } from './query-history';
 import { queryHistoryId, type QueryHistoryStore, type QueryHistoryKey, type QueryHistoryEntry } from '@ap/contracts';
 import { classifyMetricInit } from '../registry/metric-init';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
@@ -235,13 +235,8 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
       const event = pending.record;
       void Promise.resolve().then(async () => {
         if (input.adapter.session() !== input.session) return;
-        await event.port.record(event.key, event.entry);
-        historyChanged(event.port, event.key);
-      }).catch(() => {
-        // The failure is told where the condition was applied: another Scope has another list.
-        const view = store.history.get();
-        if (view.tag?.session === input.session && view.tag.revision === input.revision && view.tag.identity === input.identity && view.tag.port === event.port
-          && view.tag.scope === JSON.stringify(event.key.scopeId)) store.history.put({ ...view, status: 'unavailable' });
+        const owner = historyOwner(store.history);
+        try { await event.port.record(event.key, event.entry); historyChanged(event.port, event.key); } catch { historyFailed(store.history, owner); }
       });
     }
   }
