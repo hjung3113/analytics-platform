@@ -199,7 +199,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
     [seconds % 60, 'seconds'],
   ] as const;
   const duration = span.flatMap(([n, unit]) => n ? [m(unit, { count: formatNumber(n, lang) })] : []).join(' ');
-  const status = <div ref={statusRef} role="status" tabIndex={-1} className="mb-2 flex shrink-0 flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
+  const status = <div ref={statusRef} role="status" tabIndex={-1} className="mb-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
     <span>{m('period', { ...statusTimes(period.fromMs, period.toMs), duration })}</span>
     <span>{m(count === 1 ? 'oneMotion' : 'count', { count: formatNumber(count, lang) })}</span>
     <DataTrustIndicator trust={response.trust} assessments={response.assessments} showWithoutTrust />

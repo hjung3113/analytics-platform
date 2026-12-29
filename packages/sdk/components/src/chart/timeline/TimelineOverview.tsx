@@ -17,7 +17,7 @@ const backgrounds = {
 
 export const TIMELINE_OVERVIEW_END_INSET = 'pe-2';
 const shortTime = (time: number) => exactTime(time).replace(/:00$/u, '');
-const TICK_PITCH = 240;
+const TICK_PITCH = 160;
 const LABEL_GAP = 12;
 // The diagonal hatch repeats roughly every 11px along the time axis.
 const STATUS_MIN_WIDTH = '12px';
