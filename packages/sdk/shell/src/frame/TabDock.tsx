@@ -85,7 +85,10 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
       });
     };
   }, [pane]);
-  return <Button ref={button} type="button" variant="ghost" size="icon-sm" data-pane-maximize aria-label={name} title={name} onClick={() => { onMaximized(on ? null : pane); }}>
+  return <Button ref={button} type="button" variant="ghost" size="icon-sm" data-pane-maximize aria-label={name} title={name} onClick={event => {
+    event.currentTarget.focus({ preventScroll: true });
+    onMaximized(on ? null : pane);
+  }}>
     {on ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}</Button>;
 }
 
@@ -137,21 +140,16 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
   const canMaximize = !narrow && groupsOf(tree).length > 1;
   const maximized = enlargedPanel(tree, enlarged);
   const loseFocus = useContext(LoseFocusContext);
-  const restored = useRef(false);
-  const was = useRef<string | null>(null);
+  const restoreFocus = useRef<string | null>(null);
   // Runs after the dock's own effect, which gives a lost focus, and one in the dock, to the pane's tab.
   useEffect(() => {
-    const before = was.current;
-    was.current = maximized;
-    if (before === null || maximized !== null) return;
-    const byPerson = restored.current;
-    restored.current = false;
-    if (!canMaximize) return;
-    const pane = before === first ? MAIN_PANE : before;
-    const card = document.getElementById(paneElementId(pane));
+    const pane = restoreFocus.current;
+    restoreFocus.current = null;
+    if (pane === null || maximized !== null || !canMaximize) return;
+    const card = document.getElementById(paneElementId(pane === first ? MAIN_PANE : pane));
     const button = card?.querySelector<HTMLElement>('[data-pane-maximize]');
     const area = root.current?.parentElement;
-    if (byPerson) button?.focus({ preventScroll: true });
+    button?.focus({ preventScroll: true });
     if (area && card && button && document.activeElement === button) revealPane(area, card, button);
   }, [maximized, canMaximize, first]);
   const outside = useMemo<DockOutside>(() => {
@@ -228,7 +226,7 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
         onClose(id, () => { closing.current = id; });
       }}
       maximizedPanelId={maximized} onMaximizedChange={id => {
-        restored.current = id === null;
+        restoreFocus.current = id === null ? maximized : null;
         const group = groupsOf(tree).find(({ panes }) => id !== null && panes.includes(id));
         onMaximized(group ? group.panes.map(cellOf) : null);
       }}

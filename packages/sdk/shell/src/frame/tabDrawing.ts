@@ -44,6 +44,7 @@ type TabDrawing = {
   width: number;
   scrolls: boolean;
   enlarged: readonly string[] | null;
+  placesKey: string;
   places: PanePlaces;
   cardBoxes: Readonly<Partial<Record<string, CardBox>>>;
 };
@@ -108,6 +109,8 @@ function project(first: string, ids: readonly string[], box: Box, arrangement: A
   const entries = projection.places.map(({ panelId, ...place }) => [panelId === first ? MAIN_PANE : panelId, place] as const);
   return {
     tree, narrow, enlarged, width: projection.width, scrolls: projection.width > width,
+    // Keep tab order as well as the geometry of the groups that are drawn.
+    placesKey: JSON.stringify(projection.places.filter(place => place.box !== null)),
     places: Object.fromEntries(entries.map(([pane, { visible, lone, group }]) => [pane, { visible, lone, group }])),
     cardBoxes: Object.fromEntries(entries.flatMap(([pane, { visible, box }]) => visible && box
       ? [[pane, frameCardBox(box)]] : [])),

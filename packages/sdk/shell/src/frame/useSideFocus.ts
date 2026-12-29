@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { isProgrammaticFocus } from '@ap/components';
 import type { useMainTabOptional } from '@ap/kernel/host';
 import { isFocusUnclaimed } from '@ap/ui';
@@ -28,8 +28,9 @@ function focusedPane(working: string | null): string | null {
  * a dialog or a review that closes gives the focus back late, and no person did that. `usePanes` gives the focus. `drawn` is the tab whose screens are on the
  * page, null at an address without a menu: every tab has cells of its own.
  */
-export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
+export function useSideFocus({ mainTab, drawn, working, onPersonActs, pressed }: {
   mainTab: ReturnType<typeof useMainTabOptional>; drawn: string | null; working: string; /** With a press, a key or a move of the focus. */ onPersonActs: () => void;
+  pressed?: RefObject<Set<number>>;
 }) {
   const sideFocus = mainTab?.sideFocus;
   const page = useLatestRef({ drawn, working });
@@ -44,11 +45,14 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
       const now = sideFocus.get();
       if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
     };
-    const onBlur = () => { lastKey.current = false; };
+    const pointers = pressed?.current;
+    const onBlur = () => { lastKey.current = false; pointers?.clear(); };
     const onPointerDown = (event: PointerEvent) => {
       lastKey.current = false;
+      pointers?.add(event.pointerId);
       onPress(event);
     };
+    const onRelease = (event: PointerEvent) => { pointers?.delete(event.pointerId); };
     const onKey = (event: KeyboardEvent) => {
       if (MODIFIERS.has(event.key)) return;
       lastKey.current = true;
@@ -62,16 +66,21 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
       if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now);
     };
     document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointerup', onRelease, true);
+    document.addEventListener('pointercancel', onRelease, true);
     window.addEventListener('blur', onBlur);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
     return () => {
       detach();
       document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('pointerup', onRelease, true);
+      document.removeEventListener('pointercancel', onRelease, true);
+      pointers?.clear();
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocus, true);
     };
-  }, [sideFocus, page, onPersonActs]);
+  }, [sideFocus, page, onPersonActs, pressed]);
   return () => lastKey.current;
 }

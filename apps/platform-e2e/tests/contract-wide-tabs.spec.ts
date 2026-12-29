@@ -475,6 +475,26 @@ test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이
   await expect(right).toBeInViewport({ ratio: 1 });
 });
 
+test('뒤로 가기로 넷째 화면의 크기 단추가 밀려나면 포커스를 유지하며 다시 보인다 (#5067 C11)', async ({ page }) => {
+  await open(page, 4, FOUR_ACROSS);
+  await page.keyboard.press('[');
+  const area = paneArea(page);
+  const size = card(page, 'p3').locator('[data-pane-maximize]');
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+  await closeOf(page, 'p2').click();
+  await expect(card(page, 'p2')).toHaveCount(0);
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await size.evaluate(element => (element as HTMLElement).focus({ preventScroll: true }));
+  await expect(size).toBeFocused();
+  await expect(size).toBeInViewport({ ratio: 1 });
+
+  await page.goBack();
+  await expect(card(page, 'p2')).toBeVisible();
+  await expect(size).toBeFocused();
+  await expect(size).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => area.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+});
+
 test('다른 메뉴를 옆에 열면 새 화면이 포커스를 받고 오른쪽에 보인다 (#5067 C3)', async ({ page }) => {
   const selectedRange = '?v=1&scopeId=MEM&roomNames=ETCH&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00'
     + '&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-22/09-23';

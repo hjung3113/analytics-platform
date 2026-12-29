@@ -1,4 +1,4 @@
-import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Component, cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
@@ -27,6 +27,61 @@ type Picture = Scope & (
   | { kind: 'dock'; box: Box; sheet: NonNullable<Arranged['dock']>['sheet'] | null;
       ids: readonly string[]; requested: string | null; working: string; layout: DockView; part: typeof import('./TabDock'); fitted?: true }
 );
+
+function paneAround(area: HTMLElement, element: Element) {
+  const card = element.closest<HTMLElement>('#platform-main, [data-side-screen]');
+  if (card?.parentElement === area) return card;
+  const dock = element.closest('[data-pane-dock]');
+  if (dock?.parentElement === area) return element.closest<HTMLElement>('[data-dock-separator], [data-dock-group]');
+  return null;
+}
+
+function horizontallyVisible(area: HTMLElement, element: Element, width = area.clientWidth) {
+  const start = area.getBoundingClientRect().left + area.clientLeft;
+  const end = start + width;
+  const rect = element.getBoundingClientRect();
+  if (rect.width === 0 || width <= 0) return false;
+  return rect.width > width ? rect.right > start && rect.left < end : rect.left > start - 1 && rect.right < end + 1;
+}
+
+type FocusFrameProps = {
+  area: RefObject<HTMLElement | null>;
+  picture: Picture | null;
+  pressed: RefObject<ReadonlySet<number>>;
+  dockCommitted: () => boolean;
+  children: ReactNode;
+};
+
+/** Reads the live scroll position just before the draw, then checks focus after cards and dock have been placed. */
+export class PaneLayoutFocus extends Component<FocusFrameProps, object, Element | null> {
+  getSnapshotBeforeUpdate(previous: FocusFrameProps) {
+    const { area: { current: area }, picture: next, pressed } = this.props;
+    const before = previous.picture;
+    if (!area || !before || next?.kind !== 'dock' || !next.layout.scrolls || pressed.current.size
+      || before.owner !== next.owner || before.tab !== next.tab) return null;
+    if (area.querySelector('[data-pane-dock] [data-dock-dragging]')) return null;
+    if (before.kind === 'dock' && before.box.width === next.box.width && before.layout.width === next.layout.width
+      && before.layout.placesKey === next.layout.placesKey) return null;
+    const at = area.ownerDocument.activeElement;
+    if (!at) return null;
+    const pane = paneAround(area, at);
+    if (!pane || pane.closest('[hidden], [inert]')) return null;
+    // ResizeObserver reports after the viewport resized. The old cards still stand in their previous places.
+    const width = before.kind !== 'one' && before.box.width > 0 && area.offsetWidth > 0
+      ? area.clientWidth + before.box.width - area.offsetWidth : area.clientWidth;
+    return horizontallyVisible(area, at, width) ? at : null;
+  }
+
+  componentDidUpdate(_previous: FocusFrameProps, _state: object, at: Element | null) {
+    const { area: { current: area }, picture, pressed, dockCommitted } = this.props;
+    if (!at || !area || picture?.kind !== 'dock' || pressed.current.size || !dockCommitted()
+      || area.ownerDocument.activeElement !== at || horizontallyVisible(area, at)) return;
+    const pane = paneAround(area, at);
+    if (pane && !pane.closest('[hidden], [inert]')) picture.part.revealPane(area, pane, at);
+  }
+
+  render() { return this.props.children; }
+}
 
 type Failure = { rollback: Picture; revision: number } & (
   | { kind: 'download'; error: unknown }
@@ -254,12 +309,10 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   if ((mainVisible || earlyMain) && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
-    shown, loseFocus, onPersonActs,
+    shown, loseFocus, onPersonActs, picture: exposed, dockCommitted,
     onFocusCapture: scrolls ? ({ currentTarget, target }: FocusEvent<HTMLElement>) => {
-      const card = target.closest<HTMLElement>('#platform-main, [data-side-screen]');
-      const group = target.closest<HTMLElement>('[data-dock-group]');
-      if (card?.parentElement === currentTarget) reveal(card, target);
-      else if (group?.closest('[data-pane-dock]')?.parentElement === currentTarget) reveal(group, target);
+      const pane = paneAround(currentTarget, target);
+      if (pane) reveal(pane, target);
     } : undefined,
     loading,
     skipToContent: (cover: HTMLElement | null) => {
