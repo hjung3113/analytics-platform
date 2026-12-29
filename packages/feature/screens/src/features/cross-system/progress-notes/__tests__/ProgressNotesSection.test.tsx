@@ -6,9 +6,7 @@
 
 import { ApiError } from '../../../../lib/api/types';
 import type { FindingStatus } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
-import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Module mocks ─────────────────────────────────────────────────────────────
@@ -30,18 +28,11 @@ vi.mock('../ProgressNotesComposer', () => ({
 import { listFindingComments } from '../../../../lib/api/findings-comments';
 import { listTaskComments } from '../../../../lib/api/tasks-comments';
 import { ProgressNotesSection } from '../ProgressNotesSection';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 // Untyped items: assignable to either surface's list response.
 function emptyPage() {
   return { items: [], page: { has_more: false } };
-}
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
 }
 
 beforeEach(() => {
@@ -53,7 +44,7 @@ describe('<ProgressNotesSection>', () => {
   it('renders the Korean empty state and hides the composer without manage permission (finding)', async () => {
     vi.mocked(listFindingComments).mockResolvedValue(emptyPage());
     render(<ProgressNotesSection resource={{ kind: 'finding', id: 'f1' }} canCompose={false} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     expect(await screen.findByText('아직 진행 메모가 없습니다.')).toBeInTheDocument();
@@ -63,7 +54,7 @@ describe('<ProgressNotesSection>', () => {
   it('shows the composer when canCompose is true (task, Korean copy)', async () => {
     vi.mocked(listTaskComments).mockResolvedValue(emptyPage());
     render(<ProgressNotesSection resource={{ kind: 'task', id: 't1' }} canCompose={true} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     expect(await screen.findByText('아직 진행 메모가 없습니다.')).toBeInTheDocument();
@@ -110,7 +101,7 @@ describe('<ProgressNotesSection>', () => {
           />
         );
 
-      render(section, { wrapper: makeWrapper() });
+      render(section, { wrapper: makeQueryWrapper() });
 
       expect(await screen.findByText('이름 확인 불가')).toBeInTheDocument();
     },
@@ -138,7 +129,7 @@ describe('<ProgressNotesSection>', () => {
         canCompose={false}
         renderStatusBadge={(status: FindingStatus) => <span data-testid={`badge-${status}`} />}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(await screen.findByText('상태 변경')).toBeInTheDocument();
@@ -155,7 +146,7 @@ describe('<ProgressNotesSection>', () => {
       }),
     );
     render(<ProgressNotesSection resource={{ kind: 'task', id: 't1' }} canCompose={false} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     expect(await screen.findByText('진행 메모')).toBeInTheDocument();

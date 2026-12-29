@@ -1,14 +1,14 @@
 import { lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, type CustomGroupTarget, type GlobalContext, type SavedViewEntry, type ViewGroupEntry } from '@ap/contracts';
 import { CONTEXT_LABELS, customGroupMembers, useEquipmentAxes, useEquipmentFacts, useI18n, useMessages } from '@ap/kernel';
-import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform } from '@ap/kernel/host';
+import { createFirstSave, hasRequiredContextAlternative, TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformSelector, type FirstSave } from '@ap/kernel/host';
 import type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from '@ap/components';
 import { Button, Input, Label, cn } from '@ap/ui';
 import { VisibilityOptionsPicker } from '@ap/components';
 import { ChevronDown, X } from 'lucide-react';
 import { CONTEXT_CHIP, CONTEXT_CHIP_TONE } from './contextChip';
 import { MeasuringContext } from './ContextBarLayout';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 import { MembershipBasis } from './MembershipBasis';
 import { useSessionKey } from '../frame/sessionKey';
 import { useCustomGroupOptions, type CustomGroupOptions, type GroupOption } from './customGroupOptions';
@@ -19,7 +19,19 @@ const globalFacet = (id: string) => `global:${id}`;
 const axisFacet = (id: string) => `axis:${id}`;
 const ownPicks = (rule: FacetedSetValue['rule'], id: string) => Object.hasOwn(rule, id) ? rule[id] : undefined;
 type PendingGroupSave = { fingerprint: string; entry: SavedViewEntry };
-type GroupSaveState = 'closed' | 'editing' | 'pending' | 'error' | 'saved';
+/** One open dialog's save; it goes with the form when the dialog closes. A save already sent still finishes, share included. */
+type GroupSaveSession = { firstSave: FirstSave; pending: PendingGroupSave | null };
+type GroupSaveFailure = 'save-failed' | 'save-unknown' | 'share-failed' | 'share-unknown';
+type GroupSaveOutcome =
+  | { ok: true; selected: { facetId: string; value: string } }
+  | { ok: false; failure: GroupSaveFailure };
+type GroupSaveState = 'closed' | 'editing' | 'pending' | 'saved';
+const GROUP_SAVE_FAILURE_MESSAGE = {
+  'save-failed': 'targetGroupSaveFailed',
+  'save-unknown': 'targetGroupSaveUnknown',
+  'share-failed': 'targetGroupShareFailed',
+  'share-unknown': 'targetGroupShareUnknown',
+} as const satisfies Record<GroupSaveFailure, keyof typeof CONDITION_MESSAGES>;
 type GroupSaveSlotProps = {
   value: FacetedSetValue;
   ready: boolean;
@@ -27,7 +39,7 @@ type GroupSaveSlotProps = {
   onSaved(selection: { facetId: string; value: string }): void;
   disabledReason?: string;
   shareOptions: readonly { value: string; label: string }[];
-  onSave(input: { name: string; share: string; value: FacetedSetValue }): Promise<{ selected: { facetId: string; value: string } }>;
+  onSave(input: { name: string; share: string; value: FacetedSetValue }, saveSession: GroupSaveSession): Promise<GroupSaveOutcome>;
 };
 const EMPTY_GROUP_IDS: readonly string[] = [];
 function savedRuleAxis(facetId: string): string | null {
@@ -69,15 +81,15 @@ type Props = {
 };
 
 export function TargetPicker(props: Props) {
-  const { paneId, route, revision } = useHostPlatform();
+  const { paneId, route, revision } = useHostPlatformSelector(({ paneId, route, revision }) => ({ paneId, route, revision }), 'shallow');
   const sessionKey = useSessionKey();
   return <TargetPickerSession key={JSON.stringify([sessionKey, revision, paneId, route?.menu.id, props.global.scopeId, props.presetAxes])} {...props} />;
 }
 
 function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, compact, disabled, reasonId, openRequest, onRequestHandled, groups, children }: Props) {
-  const { adapter, route, queryDraft, savedViewStore, session, revision, scope, url } = useHostPlatform();
+  const { adapter, route, queryDraft, savedViewStore, session, revision, scope, url } = useHostPlatformSelector(({ adapter, route, queryDraft, savedViewStore, session, revision, scope, url }) => ({ adapter, route, queryDraft, savedViewStore, session, revision, scope, url }), 'shallow');
   const { t, tx } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const axes = useEquipmentAxes();
   const dialogId = useId();
   const facts = useEquipmentFacts(g.scopeId ?? '');
@@ -322,10 +334,12 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
     { value: 'private', label: m('targetGroupSharePrivate') },
     ...shareGroups.filter(entry => entry.group.kind === 'custom' && entry.capabilities.canView).map(entry => ({ value: `group:${entry.group.id}`, label: m('targetGroupShareGroup', { name: entry.group.name }) })),
   ];
-  const pendingSave = useRef<PendingGroupSave | null>(null);
-  const saveGroup = async (input: { name: string; share: string; value: FacetedSetValue }) => {
-    if (!savedViewStore || !g.scopeId || !canSaveGroup) throw new Error('Custom-group saving is unavailable');
-    if (!input.value.fixed?.length && Object.hasOwn(input.value.rule, axisFacet('roomNames'))) throw new Error('An injected roomNames axis can only be saved as fixed IDs');
+  const saveGroup = async (
+    input: { name: string; share: string; value: FacetedSetValue },
+    saveSession: GroupSaveSession,
+  ): Promise<GroupSaveOutcome> => {
+    if (!savedViewStore || !g.scopeId || !canSaveGroup) return { ok: false, failure: 'save-failed' };
+    if (!input.value.fixed?.length && Object.hasOwn(input.value.rule, axisFacet('roomNames'))) return { ok: false, failure: 'save-failed' };
     const target: CustomGroupTarget = input.value.fixed?.length
       ? { fixed: [...new Set(input.value.fixed)] }
       : { rule: Object.fromEntries(Object.entries(input.value.rule).flatMap(([facetId, values]) => {
@@ -333,36 +347,65 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
         return axis === null ? [] : [[axis, [...new Set(values)]]];
       })) };
     const sharedGroupId = input.share.startsWith('group:') ? input.share.slice('group:'.length) : null;
-    if (input.share !== 'private' && !shareOptions.some(option => option.value === input.share)) throw new Error('Selected shared group is unavailable');
-    const fingerprint = JSON.stringify({ scopeId: g.scopeId, name: input.name, share: input.share, target });
-    let saved = pendingSave.current?.fingerprint === fingerprint ? pendingSave.current.entry : null;
+    if (input.share !== 'private' && !shareOptions.some(option => option.value === input.share)) return { ok: false, failure: 'save-failed' };
+    const fingerprint = JSON.stringify({ scopeId: g.scopeId, name: input.name, target });
+    let saved = saveSession.pending?.fingerprint === fingerprint ? saveSession.pending.entry : null;
     if (!saved) {
-      const result = await savedViewStore.save({ schemaVersion: 1, kind: 'custom-group', name: input.name, savedScopeId: g.scopeId, target });
-      if (!result.ok) throw new Error(result.reason);
+      const { result, unknown } = await saveSession.firstSave.send(savedViewStore, { schemaVersion: 1, kind: 'custom-group', name: input.name, savedScopeId: g.scopeId, target });
+      if (!result.ok) {
+        if (unknown) {
+          groupSource.refresh();
+          return { ok: false, failure: 'save-unknown' };
+        }
+        return { ok: false, failure: 'save-failed' };
+      }
       saved = result.value;
-      pendingSave.current = { fingerprint, entry: saved };
+      saveSession.pending = { fingerprint, entry: saved };
       groupSource.remember(saved);
-    } else if (sharedGroupId !== null) {
-      const latest = await savedViewStore.get(saved.view.id);
-      if (!latest || ('denied' in latest && latest.denied) || latest.view.kind !== 'custom-group') throw new Error('Saved group is unavailable');
+    } else {
+      let latest: Awaited<ReturnType<typeof savedViewStore.get>>;
+      try {
+        latest = await savedViewStore.get(saved.view.id);
+      } catch {
+        return { ok: false, failure: 'share-unknown' };
+      }
+      if (latest === null) {
+        saveSession.pending = null;
+        return { ok: false, failure: 'save-failed' };
+      }
+      if (('denied' in latest && latest.denied) || latest.view.kind !== 'custom-group') {
+        return { ok: false, failure: 'share-unknown' };
+      }
       saved = latest;
     }
-    if (sharedGroupId !== null) {
-      const wanted = { kind: 'groups' as const, groupIds: [sharedGroupId] };
-      if (!(saved.view.visibility.kind === 'groups' && saved.view.visibility.groupIds.length === 1 && saved.view.visibility.groupIds[0] === sharedGroupId)) {
-        const shared = await savedViewStore.setVisibility(saved.view.id, wanted, { expectedVersion: saved.view.version });
-        if (!shared.ok) throw new Error(shared.reason);
-        saved = shared.value;
+    const wanted = sharedGroupId === null
+      ? { kind: 'private' as const }
+      : { kind: 'groups' as const, groupIds: [sharedGroupId] };
+    const matchesWanted = sharedGroupId === null
+      ? saved.view.visibility.kind === 'private'
+      : saved.view.visibility.kind === 'groups'
+        && saved.view.visibility.groupIds.length === 1
+        && saved.view.visibility.groupIds[0] === sharedGroupId;
+    if (!matchesWanted) {
+      let shared: Awaited<ReturnType<typeof savedViewStore.setVisibility>>;
+      try {
+        shared = await savedViewStore.setVisibility(saved.view.id, wanted, { expectedVersion: saved.view.version });
+      } catch {
+        return { ok: false, failure: 'share-unknown' };
       }
+      if (!shared.ok) {
+        return { ok: false, failure: shared.reason === 'unavailable' ? 'share-unknown' : 'share-failed' };
+      }
+      saved = shared.value;
     }
-    pendingSave.current = null;
+    saveSession.pending = null;
     groupSource.remember(saved);
-    return { selected: { facetId: groupFacet, value: saved.view.id } };
+    return { ok: true, selected: { facetId: groupFacet, value: saved.view.id } };
   };
   const groupSaveDisabledReason = (slot: { value: FacetedSetValue; invalid: boolean }): string | undefined => {
     if (slot.invalid) return m('targetGroupAllOff');
     if (slot.value.fixed?.length) return undefined;
-    if (Object.hasOwn(slot.value.rule, axisFacet('roomNames'))) return m('targetGroupRoomAxisSaveDisabled');
+    if (Object.hasOwn(slot.value.rule, axisFacet('roomNames'))) return m('targetGroupRoomAxisSaveDisabled', { axis: facets.find(facet => facet.id === axisFacet('roomNames'))?.label ?? t('roomNames') });
     if (ownPicks(slot.value.rule, groupFacet)?.length) return m('targetGroupSaveDisabled');
     return undefined;
   };
@@ -372,28 +415,42 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
     disabledReason={groupSaveDisabledReason(slot)}
     onSave={saveGroup}
   /> : undefined;
-  return <>{children ? children(button, open, disabled ? undefined : openEditor) : button}{opened && <Suspense fallback={null}><TargetPickerDialog dialogId={dialogId} open={open && !disabled} onOpenChange={close} title={m('targetLabel')} facets={facets} items={items} value={{ rule, fixed }} onApply={apply} applyMode="direct" initialFacet={initialFacet} allowFixed={cap.selection === 'apply'} selectAllResults resultColumns={facets.map(facet => facet.id)} valueLabel={(facetId, value) => facetId === groupFacet ? optionsById.get(value)?.label ?? value : value} itemKindLabel={m('targetEquipment')} formatCount={count => m('targetCount', { count })} status={facts.status === 'done' ? 'ready' : facts.status} onRetry={facts.retry} errorDetail={adapter.listEquipmentFacts ? m('targetFactsError') : m('targetFactsMissing')} note={!canEditBasis && g.membershipBasis === 'asOf' ? m('targetAsOfNote') : undefined} saveSlot={saveSlot} settingsSlot={settingsSlot} /></Suspense>}</>;
+  const groupListNote = canEditCondition && groupSource.status === 'error'
+    ? m(groupSource.hasLoaded && readableGroups.length > 0 ? 'targetGroupListStale' : 'targetGroupListError')
+    : null;
+  const asOfNote = !canEditBasis && g.membershipBasis === 'asOf' ? m('targetAsOfNote') : null;
+  const dialogNote = [groupListNote, asOfNote].filter(Boolean).join(' ') || undefined;
+  return <>{children ? children(button, open, disabled ? undefined : openEditor) : button}{opened && <Suspense fallback={null}><TargetPickerDialog dialogId={dialogId} open={open && !disabled} onOpenChange={close} title={m('targetLabel')} facets={facets} items={items} value={{ rule, fixed }} onApply={apply} applyMode="direct" initialFacet={initialFacet} allowFixed={cap.selection === 'apply'} selectAllResults resultColumns={facets.map(facet => facet.id)} valueLabel={(facetId, value) => facetId === groupFacet ? optionsById.get(value)?.label ?? value : value} itemKindLabel={m('targetEquipment')} formatCount={count => m('targetCount', { count })} status={facts.status === 'done' ? 'ready' : facts.status} onRetry={facts.retry} errorDetail={adapter.listEquipmentFacts ? m('targetFactsError') : m('targetFactsMissing')} note={dialogNote} saveSlot={saveSlot} settingsSlot={settingsSlot} /></Suspense>}</>;
 }
 
 function TargetGroupSaveSlot({ value, ready, invalid, onSaved, disabledReason, shareOptions, onSave }: GroupSaveSlotProps) {
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   const [state, setState] = useState<GroupSaveState>('closed');
+  const [failure, setFailure] = useState<GroupSaveFailure | null>(null);
   const [name, setName] = useState('');
   const [share, setShare] = useState('private');
+  const [saveSession] = useState<GroupSaveSession>(() => ({ firstSave: createFirstSave(), pending: null }));
   const saveStarted = useRef(false);
   const pending = state === 'pending';
   const canSubmit = ready && !invalid && !disabledReason && name.trim().length > 0 && shareOptions.some(option => option.value === share) && !pending && state !== 'saved';
   const submit = async () => {
     if (!canSubmit || saveStarted.current) return;
     saveStarted.current = true;
+    setFailure(null);
     setState('pending');
     try {
-      const saved = await onSave({ name: name.trim(), share, value });
-      onSaved(saved.selected);
-      setState('saved');
+      const outcome = await onSave({ name: name.trim(), share, value }, saveSession);
+      if (outcome.ok) {
+        onSaved(outcome.selected);
+        setState('saved');
+      } else {
+        setFailure(outcome.failure);
+        setState('editing');
+      }
     } catch {
-      setState('error');
+      setFailure('save-failed');
+      setState('editing');
     } finally {
       saveStarted.current = false;
     }
@@ -402,15 +459,19 @@ function TargetGroupSaveSlot({ value, ready, invalid, onSaved, disabledReason, s
     <Button type="button" variant="secondary" disabled={!ready || invalid || !!disabledReason} onClick={() => setState('editing')}>{m('targetGroupSaveAction')}</Button>
     {disabledReason && <span role="note" className="text-xs text-text-secondary">{disabledReason}</span>}
   </span>;
-  return <form aria-busy={pending} className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void submit(); }}>
+  return <form aria-busy={pending} className="flex min-w-0 flex-col gap-1" onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset disabled={pending || state === 'saved'} className="flex flex-wrap items-end gap-2">
       <div className="space-y-1"><Label htmlFor={`${id}-name`}>{m('targetGroupName')}</Label><Input id={`${id}-name`} value={name} onChange={event => setName(event.target.value)} required /></div>
       <VisibilityOptionsPicker label={m('targetGroupVisibility')} value={share} onChange={setShare} options={shareOptions} />
       <Button type="submit" disabled={!canSubmit}>{pending ? m('targetGroupSaving') : m('targetGroupSubmit')}</Button>
     </fieldset>
-    {disabledReason && state !== 'saved' && <span role="note" className="text-xs text-text-secondary">{disabledReason}</span>}
-    {state === 'error' && <span role="alert" className="text-xs text-text-danger-label">{m('targetGroupSaveFailed')}</span>}
-    {state === 'saved' && <span role="status" className="text-xs">{m('targetGroupSaved')}</span>}
+    <div className="flex min-h-4 flex-col text-xs leading-4">
+      {state === 'saved'
+        ? <span role="status">{m('targetGroupSaved')}</span>
+        : disabledReason
+          ? <span role="note" className="text-text-secondary">{disabledReason}</span>
+          : failure && <span role="alert" className="text-text-danger-label">{m(GROUP_SAVE_FAILURE_MESSAGE[failure])}</span>}
+    </div>
   </form>;
 }
 

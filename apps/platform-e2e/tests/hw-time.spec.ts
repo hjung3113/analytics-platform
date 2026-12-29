@@ -24,19 +24,63 @@ async function drill(page: Page, id: string) {
 }
 async function add(page: Page, title: string) {
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-  // With categories (#2744) «패널 추가» is a popover dialog of named row buttons, not a dropdown menu.
-  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: title, exact: true }).click();
+  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: title, exact: true }).click();
 }
-async function selectPoint(page: Page, row: string) {
-  await chartMore(page, 'current').click();
+async function selectPoint(page: Page, row: string, panelId = 'current') {
+  await chartMore(page, panelId).click();
   const tools = page.getByRole('dialog', { name: / 더보기 메뉴$/ });
   const picker = tools.getByRole('combobox', { name: '차트 지점 선택' });
   const option = picker.locator('option').filter({ hasText: row }).first();
   await picker.selectOption({ value: (await option.getAttribute('value'))! });
   return tools;
 }
+/** The closed ⋯ menu gives focus back to its button a moment later. A key sent to the plot before that goes to the button. */
+async function closeTools(page: Page, tools: Locator, panelId = 'current') {
+  await page.keyboard.press('Escape');
+  await expect(tools).toBeHidden();
+  await expect(chartMore(page, panelId)).toBeFocused();
+}
 
 test.describe('HW Time workspace layout (#701, #690k)', () => {
+  test('HW Time 열기: Scope를 확인하는 동안과 끝난 직후에 접힌 조회 막대가 본문을 밀지 않는다 (#4443)', async ({ page }) => {
+    // The in-process mock has no hook that holds its replies. Hold the Scope check and the screen's reads through the mock assembly's
+    // adapter seam, so the folded bar is measured in both Scope states however fast the screen loads.
+    await page.addInitScript(() => {
+      const gate = () => { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
+      const heldReplies = { scope: gate(), reads: gate() };
+      const holding: string[] = [];
+      type Call = (...args: unknown[]) => Promise<unknown>;
+      const hold = (call: Call, name: 'scope' | 'reads'): Call => async (...args) => { const reply = await call(...args); holding.push(name); await heldReplies[name].promise; return reply; };
+      Object.assign(window, { heldReplies, holding, __apE2E: { adapter: (inner: { validateScope: Call; menuQuery: Call }) => ({
+        ...inner,
+        validateScope: hold(inner.validateScope, 'scope'),
+        menuQuery: hold(inner.menuQuery, 'reads'),
+      }) } });
+    });
+    const release = (gate: 'scope' | 'reads') => page.evaluate(name =>
+      (window as unknown as { heldReplies: Record<string, { release(): void }> }).heldReplies[name].release(), gate);
+    // A missing hold would let this pass on timing alone, so each state first waits until the app's reply is really held.
+    const isHeld = (gate: 'scope' | 'reads') => expect.poll(() => page.evaluate(name => (window as unknown as { holding: string[] }).holding.includes(name), gate)).toBe(true);
+    const bar = queryBar(page);
+    const height = () => bar.evaluate(element => element.getBoundingClientRect().height);
+    const checking = bar.getByText('Scope 권한을 확인하고 있습니다.', { exact: true });
+
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}`);
+    await expect(bar.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
+    await expect(checking.first()).toBeAttached();
+    await isHeld('scope');
+    const during = await height();
+
+    await release('scope');
+    await expect(checking).toHaveCount(0);
+    await expect(workspace(page)).toHaveCount(0);
+    expect(await height()).toBe(during);
+
+    await isHeld('reads');
+    await release('reads');
+    await expect(workspace(page)).toBeVisible();
+  });
+
   test('HW Time 단계 패널: 맞춤으로 시작하고 첫 줄 패널 안이 넘치지 않는다', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(TARGETED_SCREEN);
@@ -84,7 +128,8 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
     const panelX = (await tablePanel.boundingBox())!.x;
     const nameX = (await notice.getByText('단계 요약', { exact: true }).boundingBox())!.x;
     expect(nameX - panelX).toBeGreaterThanOrEqual(8);
-    await expect(tablePanel.getByLabel('스크롤 가능한 행 영역').getByRole('row').nth(2)).toBeInViewport();
+    // The selection summary line above the panels (#4390) leaves room for the first data row beside this notice.
+    await expect(tablePanel.getByLabel('스크롤 가능한 행 영역').getByRole('row').nth(1)).toBeInViewport();
     const table = tablePanel.getByRole('region', { name: 'HW Time 동작시간 표', exact: true });
     await expect.poll(async () => {
       const noticeBox = (await notice.boundingBox())!;
@@ -624,19 +669,203 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
   });
 
-  test('the point menu lists the next drill step before trend, and trend opens without drilling', async ({ page }) => {
+  test('the point menu lists the next screens and the drill step before trend, and trend opens without drilling', async ({ page }) => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM`);
     const trendTools = await selectPoint(page, MOTION_ROW);
     await trendTools.getByRole('button', { name: '지점 동작' }).click();
     const trendAction = page.getByRole('menuitem', { name: 'HTM 추세 열기', exact: true });
     const actions = page.getByRole('menu').filter({ has: trendAction }).getByRole('menuitem');
-    await expect(actions.nth(0)).toHaveAccessibleName('Chuck로 내려가기');
-    await expect(actions.nth(1)).toHaveAccessibleName('HTM 추세 열기');
+    await expect(actions.nth(0)).toHaveAccessibleName('모듈 상세');
+    await expect(actions.nth(1)).toHaveAccessibleName('회차 원본');
+    await expect(actions.nth(2)).toHaveAccessibleName('Chuck로 내려가기');
+    await expect(actions.nth(3)).toHaveAccessibleName('HTM 추세 열기');
     await trendAction.click();
     if (await trendTools.isVisible()) await page.keyboard.press('Escape');
     await expect(panel(page, 'trend').getByRole('img', { name: /^추세:/ })).toBeVisible();
     expect(query(page).get('drillMotion')).toBeNull();
     expect(query(page).get('drillModule')).toBeNull();
+  });
+
+  test('a point opens its source runs with the focus, and «최근 본 화면» goes back with the checks', async ({ page }) => {
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&module=PM1`);
+    const tools = await selectPoint(page, MOTION_ROW);
+    await tools.getByRole('button', { name: '지점 동작' }).click();
+    await page.getByRole('menuitem', { name: '회차 원본', exact: true }).click();
+    const runs = page.getByRole('region', { name: '회차 원본', exact: true });
+    await expect(runs).toBeVisible();
+    await expect.poll(() => query(page).get('tableView')).toBe('runs');
+    const runsTab = workspace(page).locator('[role="tab"][data-tab-panel-id="run-source"]');
+    const focusOnRuns = () => page.evaluate(() => !!document.activeElement?.closest('[role="tab"][data-tab-panel-id="run-source"], [data-dock-panel="run-source"]'));
+    await expect(panel(page, 'run-source')).toBeVisible();
+    await expect.poll(focusOnRuns).toBe(true);
+    // The person's own sizes stay when the hidden table comes back.
+    const separator = workspace(page).locator('[data-dock-row-separator]').first();
+    const size = await separator.getAttribute('aria-valuenow');
+    await separator.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(separator).not.toHaveAttribute('aria-valuenow', size!);
+    const place = async () => {
+      const [neighbour, root] = await Promise.all([panel(page, 'current').boundingBox(), workspace(page).boundingBox()]);
+      return [neighbour!.x - root!.x, neighbour!.y - root!.y, neighbour!.width, neighbour!.height].map(Math.round);
+    };
+    const kept = await place();
+    await runsTab.focus();
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: '숨기기', exact: true }).click();
+    await expect(runs).toBeHidden();
+
+    await page.getByRole('button', { name: '최근 본 화면' }).click();
+    const row = page.getByRole('menuitem', { name: /^PM\s*선택한 Module: PM1/ });
+    await expect(row).toContainText('선택한 Module: PM1');
+    await row.click();
+    await expect(runs).toBeHidden();
+    expect(query(page).get('drillModule')).toBeNull();
+    // Back never takes the focus, not even for a moment: every focus is recorded, not only the last one.
+    await page.evaluate(() => {
+      const runsPart = '[role="tab"][data-tab-panel-id="run-source"], [data-dock-panel="run-source"]';
+      document.addEventListener('focusin', event => { if ((event.target as Element).closest(runsPart)) document.documentElement.dataset.runsFocused = ''; });
+    });
+    await page.goBack();
+    await expect(panel(page, 'run-source').getByRole('region', { name: '회차 원본', exact: true })).toBeVisible();
+    await expect(runsTab).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(place).toEqual(kept);
+    expect(await focusOnRuns()).toBe(false);
+    expect(await page.evaluate(() => 'runsFocused' in document.documentElement.dataset)).toBe(false);
+  });
+
+  test('equipment comparison opens in two actions and uses the pointer and keyboard targets', async ({ page }, testInfo) => {
+    await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM`);
+    const label = '다른 설비와 비교';
+    const current = panel(page, 'current');
+    const plot = current.getByRole('group', { name: '차트 지점', exact: true });
+    const moveToBar = async (row: string) => {
+      const tools = await selectPoint(page, row);
+      await tools.getByRole('button', { name: '선택 지점 실행' }).click();
+      const basis = page.getByRole('menu', { name: '나누기 기준', exact: true });
+      await expect(basis).toBeVisible();
+      const mark = await plot.locator('[aria-haspopup="menu"][style*="--basis-left"]').boundingBox();
+      if (!mark) throw new Error(`No Motion bar target for ${row}`);
+      await page.keyboard.press('Escape');
+      await expect(basis).toBeHidden();
+      if (await tools.isVisible()) await page.keyboard.press('Escape');
+      return { x: mark.x + mark.width / 2, y: mark.y + mark.height / 2 };
+    };
+
+    const first = await moveToBar(MOTION_ROW);
+    const comparison = page.getByRole('region', { name: label, exact: true });
+    await page.mouse.click(first.x, first.y);
+    await expect(comparison).toHaveCount(0);
+    await current.getByRole('group', { name: '다음 분석', exact: true }).getByRole('button', { name: label, exact: true }).click();
+    const tab = (equipment: string) => comparison.getByRole('tab', { name: `${equipment} · PM1 · Chuck`, exact: true });
+    await expect(tab('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    const prior = query(page).getAll('markFrame');
+    expect(prior).toHaveLength(1);
+
+    const target = await moveToBar('PHOTO0105 · PM1');
+    await page.mouse.click(target.x, target.y, { button: 'right' });
+    await page.getByRole('menuitem', { name: label, exact: true }).click();
+    await expect(tab('PHOTO0105')).toHaveAttribute('aria-selected', 'true');
+    expect(query(page).getAll('markFrame')).toEqual(prior);
+
+    await tab('PHOTO0103').click();
+    await closeTools(page, await selectPoint(page, 'PHOTO0105 · PM1'));
+    await plot.press('Shift+F10');
+    const keyboardAction = page.getByRole('menuitem', { name: label, exact: true });
+    await keyboardAction.press('Enter');
+    await expect(tab('PHOTO0105')).toHaveAttribute('aria-selected', 'true');
+    await tab('PHOTO0103').click();
+    await expect(tab('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    await expect(tab('PHOTO0105')).toBeVisible();
+    expect(query(page).getAll('markFrame')).toEqual(prior);
+    await evidence(page, testInfo, 'equipment-comparison-targets');
+  });
+
+  test('equipment comparison coexists with the scoped distribution and restores an earlier subject', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'admin');
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=distribution&pins=table&trendRange=12-05/12-06&motionEquipment=PHOTO0105`);
+    const label = '다른 설비와 비교';
+    const original = panel(page, 'motion-distribution');
+    const population = page.getByRole('region', { name: '분석 선택 요약' }).locator('[aria-live="polite"]');
+    await expect(population).toHaveText(/2026-12-\d{2} · [\d,]+회차$/);
+    const priorChip = page.getByRole('button', { name: '설비 PHOTO0105', exact: true });
+    await expect(priorChip).toBeVisible();
+    await workspace(page).locator('[data-tab-panel-id="current"]').click();
+
+    const comparison = page.getByRole('region', { name: label, exact: true });
+    const subject = (equipment: string) => comparison.getByRole('tab', { name: `${equipment} · PM1 · Pump`, exact: true });
+    const current = panel(page, 'current');
+    const next = current.getByRole('group', { name: '다음 분석', exact: true });
+    const rows = next.getByRole('button', { name: '원본 행', exact: true });
+    async function checkSourceRows(equipment: string) {
+      await rows.click();
+      const sourceRows = page.getByRole('dialog', { name: '원본 행', exact: true });
+      await expect(sourceRows).toContainText(equipment);
+      await page.keyboard.press('Escape');
+      await expect(sourceRows).toBeHidden();
+    }
+    async function publishEquipment(equipment: string) {
+      const tools = await selectPoint(page, equipment);
+      await tools.getByRole('button', { name: '이 지점만 선택', exact: true }).click();
+      if (await tools.isVisible()) await page.keyboard.press('Escape');
+      await expect.poll(() => query(page).getAll('motionEquipment')).toEqual([equipment]);
+    }
+    await checkSourceRows('PHOTO0105');
+    await publishEquipment('PHOTO0103');
+    await publishEquipment('PHOTO0105');
+    // The count reloads for the newly published equipment.
+    await expect(population).toHaveText(/ · [\d,]+회차$/);
+    const originalPopulation = await population.textContent();
+
+    const canvas = current.locator('canvas').first();
+    for (const [index, equipment] of ['PHOTO0103', 'PHOTO0105'].entries()) {
+      // These two seeded rows are adjacent with a 28 px row pitch in the desktop canvas.
+      const position = { x: 132, y: 30 + 28 * index };
+      await expect(async () => {
+        await canvas.hover({ position });
+        await expect(current.getByText(new RegExp(`${equipment} · Pump:.*초`)).last()).toBeVisible({ timeout: 1000 });
+      }).toPass();
+      await canvas.click({ position });
+      await expect(priorChip).toBeVisible();
+      const action = next.getByRole('button', { name: label, exact: true });
+      await action.click();
+      await expect(subject(equipment)).toHaveAttribute('aria-selected', 'true');
+      await expect(comparison.getByRole('img', { name: '설비별 실행 시간 분포', exact: true })).toBeVisible();
+      await expect.poll(async () => {
+        const [actionBox, sourceBox, distributionBox, comparisonBox] = await Promise.all([
+          action.boundingBox(), panel(page, 'current').boundingBox(), original.boundingBox(), comparison.boundingBox(),
+        ]);
+        if (!actionBox || !sourceBox || !distributionBox || !comparisonBox) return false;
+        return [actionBox, sourceBox, distributionBox].every(box => box.y + box.height <= comparisonBox.y);
+      }).toBe(true);
+      await expect(comparison.getByText('다른 설비 9대 · 표시 270/270회', { exact: true })).toBeVisible();
+      await expect(population).toHaveText(originalPopulation!);
+      expect(query(page).get('trendRange')).toBe('12-05/12-06');
+      expect(query(page).getAll('motionEquipment')).toEqual(['PHOTO0105']);
+    }
+    await subject('PHOTO0103').click();
+    await expect(comparison.getByText('선택값 3.16 초', { exact: true })).toBeVisible();
+    await expect(subject('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => query(page).getAll('compareSource')).toEqual(['PHOTO0103/PM/PM1/Pump', 'PHOTO0105/PM/PM1/Pump']);
+    await expect.poll(() => query(page).get('compareActive')).toBe('PHOTO0103/PM/PM1/Pump');
+    await expect(subject('PHOTO0105')).toBeVisible();
+    await expect(population).toHaveText(originalPopulation!);
+    await expect(population).toBeInViewport();
+    await evidence(page, testInfo, 'equipment-comparison-and-scoped-distribution');
+    await checkSourceRows('PHOTO0105');
+    await publishEquipment('PHOTO0103');
+    await expect(subject('PHOTO0103')).toHaveAttribute('aria-selected', 'true');
+    const close = comparison.getByRole('button', { name: '설비 비교 닫기', exact: true });
+    await close.click();
+    await expect(subject('PHOTO0105')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => query(page).get('compareActive')).toBe('PHOTO0105/PM/PM1/Pump');
+    await close.click();
+    await expect(comparison).toBeHidden();
+    expect(query(page).has('compareSource')).toBe(false);
+    expect(query(page).has('compareActive')).toBe(false);
+    await checkSourceRows('PHOTO0103');
+    await publishEquipment('PHOTO0105');
+    await expect(population).toHaveText(originalPopulation!);
   });
 
   test('an added panel stays a tab of the main chart group through drill and reload', async ({ page }) => {
@@ -677,10 +906,10 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect(check).toHaveAttribute('aria-checked', 'false');
     await page.goto(TARGETED_SCREEN);
     await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-    const heatmap = page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /설비 × Module 히트맵/ });
+    const heatmap = page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /설비 × Module 히트맵/ });
     await expect(heatmap).toHaveAttribute('aria-disabled', 'true');
-    // The categorized picker shows a short status in the row; the full reason is the row's accessible description (layout §12.8).
-    await expect(heatmap).toHaveAccessibleDescription(/Module 타입을 고르면 볼 수 있음/);
+    await expect(heatmap).toContainText('Module 타입 선택 시 표시');
+    await expect(heatmap).toHaveAccessibleDescription(/Module 타입 선택 시 표시/);
   });
 
   test('malformed drill is rejected before any data read', async ({ page }) => {
@@ -797,7 +1026,7 @@ test.describe('HW Time kept placement (#3451)', () => {
     const [current, distribution] = [await box(page, 'current'), await box(page, 'distribution')];
     expect(distribution.y).toBeGreaterThanOrEqual(current.y + current.height - 2);
     expect(Math.abs(distribution.x - current.x)).toBeLessThan(4);
-    await expect(panel(page, 'distribution').getByText('PM1 · Chuck 회차 240개 · 설비 10', { exact: true })).toBeVisible();
+    await expect(panel(page, 'distribution').getByText('PM1 · Chuck 회차 70개 · 설비 10', { exact: true })).toBeVisible();
     await evidence(page, testInfo, 'hw-time-kept-placement');
   });
 });
@@ -826,23 +1055,7 @@ test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
 
       const drawn = () => Promise.all(rows.map(([id]) => workspace(page).locator(`[data-tab-panel-id="${id}"]`)
         .evaluate((tab) => tab.closest('.dv-groupview')!.getBoundingClientRect().height)));
-      if (count < 3) {
-        await expect.poll(drawn).toEqual(px);
-      } else if (count === 3) {
-        // Two 8px gaps span three tracks. The first track gets the remainder pixel before
-        // Dockview subtracts the equally divided gaps. Allow for browser subpixel rounding.
-        const tenths = (height: number) => Math.round(height * 10) / 10;
-        await expect.poll(async () => (await drawn()).map(tenths))
-          .toEqual(px.map((height, index) => tenths(height + Number(index === 0) - 1 / count)));
-      } else {
-        // Dockview rounds fractional tracks at these row counts. Record the gaps for the issue.
-        const height = await drawn();
-        expect(height.every((value) => value > 0)).toBe(true);
-        await testInfo.attach('stack-row-px', {
-          body: JSON.stringify({ stored: px, drawn: height, difference: height.map((value, index) => value - px[index]!) }),
-          contentType: 'application/json',
-        });
-      }
+      await expect.poll(drawn).toEqual(px);
       await evidence(page, testInfo, `workspace-stack-track-gaps-${count}-rows`);
     });
   }
@@ -884,7 +1097,8 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     // The heatmap shares a dock group with other panels; its tab is not the selected one on entry.
     await workspace(page).getByRole('tab', { name: /^설비 × Module 히트맵/ }).click();
     await heat.getByRole('button', { name: '표로 보기', exact: true }).click();
-    const firstRows = table.locator(`tbody tr:nth-child(-n+${FIRST_ROWS})`);
+    // The cells are the first row group; columns and rows without a cell follow in groups of their own.
+    const firstRows = table.locator(`tbody:first-of-type > tr:nth-child(-n+${FIRST_ROWS})`);
     await expect(firstRows).toHaveCount(FIRST_ROWS);
     // Reproduction conditions first: the detail drawer is open and the table sits in a narrow panel (~270px).
     const scroller = table.locator('..');
@@ -932,5 +1146,87 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     expect(controls).toHaveLength(2);
     expect(Math.abs(centre(controls[0]!) - centre(controls[1]!))).toBeLessThanOrEqual(SAME_LINE_PX);
     await evidence(page, testInfo, 'narrow-heatmap-table-spacing');
+  });
+});
+
+test.describe('HW Time compact workspace front tab (#4754)', () => {
+  test('keeps «현재 단계» and its «원본 행» drawer open when the compact arrangement changes beside another screen (#4754 A)', async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25&motionEquipment=PHOTO0105`);
+    const openBeside = page.getByRole('button', { name: '옆에 열기', exact: true }).first();
+    await expect(openBeside).toBeVisible();
+    await openBeside.click();
+    await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
+    await expect(page.locator('[data-side-screen]')).toBeVisible();
+
+    const mainWorkspace = page.locator('#platform-main').getByRole('region', { name: 'HW Time 분석 영역', exact: true });
+    const currentTab = mainWorkspace.getByRole('tab', { name: '현재 단계', exact: true });
+    await currentTab.click();
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+
+    const currentPanel = mainWorkspace.locator('[data-dock-panel="current"]');
+    const nextAnalysis = currentPanel.getByRole('group', { name: '다음 분석', exact: true });
+    await nextAnalysis.getByRole('button', { name: '원본 행', exact: true }).click();
+    const rawRowsDrawer = page.getByRole('dialog', { name: '원본 행', exact: true });
+    await expect(rawRowsDrawer).toBeVisible();
+
+    // Open the first raw table: compact layout switches (`trendInTab` false -> true).
+    await nextAnalysis.getByRole('button', { name: '새 패널', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('option', { name: '원본 표', exact: true }).click();
+    const rawTableTab = mainWorkspace.getByRole('tab', { name: '원본 표', exact: true });
+    await expect(rawTableTab).toBeVisible();
+    // «현재 단계» stays in front and its «원본 행» drawer stays open.
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+    await expect(rawRowsDrawer).toBeVisible();
+    await evidence(page, testInfo, 'compact-front-after-raw-table-open');
+
+    // Remove the raw table: compact layout switches back (`trendInTab` true -> false).
+    await rawTableTab.click();
+    await mainWorkspace.getByRole('button', { name: '원본 표 동작', exact: true }).click();
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await expect(rawTableTab).toHaveCount(0);
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+    await expect(rawRowsDrawer).toBeVisible();
+    await evidence(page, testInfo, 'compact-front-after-raw-table-remove');
+  });
+
+  test('keeps «앞 단계» in front in the side screen after switching to another main tab and returning (#4754 B)', async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'engineer');
+    // Open HW Time in the main screen with a selected range, then open HW Time beside it in the side screen.
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25`);
+    const openBeside = page.getByRole('button', { name: '옆에 열기', exact: true }).first();
+    await expect(openBeside).toBeVisible();
+    await openBeside.click();
+    await page.getByRole('menuitem', { name: /HW Time/ }).click();
+
+    const side = page.locator('[data-side-screen]');
+    await expect(side).toBeVisible();
+    const sideWorkspace = side.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
+    // Drill to Module in the side screen so «앞 단계» shares a compact tab group, then bring «앞 단계» to the front.
+    await sideWorkspace.locator('[data-dock-panel="tree"] [role="treeitem"][data-id="PM"]').first().getByText('PM', { exact: true }).click();
+    await sideWorkspace.locator('[data-dock-panel="tree"] [role="treeitem"][data-id="PM/Pump"]').first().getByText('Pump', { exact: true }).click();
+    await sideWorkspace.locator('[data-dock-panel="tree"] [role="treeitem"][data-id="PM/Pump/PM1"]').first().getByText('PM1', { exact: true }).click();
+    const previousTab = sideWorkspace.getByRole('tab', { name: '앞 단계', exact: true });
+    await expect(previousTab).toBeVisible();
+    // Select another tab first if Part A carried «앞 단계» in front, then explicitly bring «앞 단계» to the front.
+    const tableTab = sideWorkspace.getByRole('tab', { name: '설비 목록', exact: true });
+    await tableTab.click();
+    await expect(previousTab).toHaveAttribute('aria-selected', 'false');
+    await previousTab.click();
+    await expect(previousTab).toHaveAttribute('aria-selected', 'true');
+
+    // Open another main tab via the primary navigation, then switch back to the first tab.
+    await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '생산성 분석', exact: true }).click();
+    await page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name: '생산성 개요', exact: true }).click();
+    const strip = page.getByRole('tablist', { name: '열린 탭', exact: true });
+    await expect(strip.getByRole('tab', { name: /^생산성 개요/ })).toHaveAttribute('aria-selected', 'true');
+
+    await strip.getByRole('tab', { name: /^HW Time/ }).click();
+    await expect(sideWorkspace).toBeVisible();
+    await expect(sideWorkspace.getByRole('tab', { name: '앞 단계', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await evidence(page, testInfo, 'compact-front-side-after-tab-return');
   });
 });

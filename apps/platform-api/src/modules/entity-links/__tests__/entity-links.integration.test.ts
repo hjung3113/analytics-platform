@@ -473,6 +473,25 @@ describe.skipIf(!runIntegration)('POST/GET /entity-links (#112)', () => {
     expect(res.statusCode).toBe(404);
   });
 
+  it('POST returns 404 for an archived VOC on either end and writes no link', async () => {
+    const { sourceVoc, targetVoc } = await seedVocPair();
+    await migrateHandle.pool.query('update voc.vocs set archived_at = now() where id = $1', [targetVoc.id]);
+
+    for (const [sourceId, targetId] of [
+      [sourceVoc.id, targetVoc.id],
+      [targetVoc.id, sourceVoc.id],
+    ] as const) {
+      const res = await postEntityLink(adminCookie, sourceId, targetId);
+      expect(res.statusCode).toBe(404);
+      expect(res.json<{ code: string }>().code).toBe('not_found.record');
+    }
+    const links = await migrateHandle.pool.query(
+      'select 1 from core.entity_links where source_id = any($1::uuid[])',
+      [[sourceVoc.id, targetVoc.id]],
+    );
+    expect(links.rowCount).toBe(0);
+  });
+
   it('POST rejects self-link', async () => {
     const { sourceVoc } = await seedVocPair();
     const res = await postEntityLink(adminCookie, sourceVoc.id, sourceVoc.id);

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { AlertTriangle, Check, Clock3, Minus, X } from 'lucide-react';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
-  AlertDialogTitle, Button, Callout, DecisionReasonField, FieldList, FieldRow, StatusBadge, type Tone, useImeEnterGuard,
+  AlertDialogTitle, Button, Callout, DecisionReasonField, FieldList, FieldRow, StatusBadge, type Tone, useFormSurface,
 } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { LifecycleApi, ReadState, ScreenProps, WriteResult } from './contracts';
@@ -12,6 +12,7 @@ import { requestsText, sharedText } from './messages';
 import { useHostIds } from '../../lib/host/host-seam';
 import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { vfText } from './VfReview.messages';
+import { vfItemLabels } from './vf-item-labels';
 import type { VfFollowup, VfReference, VfReview, VfRow, VfTarget } from './VfReview.types';
 import type { VfFollowupWrite, VfWriteController } from './VfWriteController';
 import { useHostText } from '../../lib/host/host-text';
@@ -201,12 +202,13 @@ function VfMissingExcludedItems({ api, visible, target, missingCount, verdictRev
   useLayoutEffect(() => { onStatus(state.status); }, [state.status, onStatus]);
   useLayoutEffect(() => { if (stale) onStale(); }, [stale, onStale]);
   const remaining = Math.max(0, missingCount - state.rows.length);
+  const labels = visible ? vfItemLabels(state.rows, shortUuidsIn) : null;
   return <>
     {state.status === 'loading' && !stale ? <MissingPageRead key={state.step} api={api}
       params={{ ...target, exceptions: ['missing'], limit: MISSING_PAGE_LIMIT, ...(state.cursor ? { cursor: state.cursor } : {}) }}
       onWithdraw={onWithdraw} onPage={onPage} onError={onError} /> : null}
     {visible ? <>
-    {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs" title={row.itemId}>{shortUuidsIn(row.itemId)}</span> · {tx(vfText.kindLabel[row.reviewKind])} · {tx(vfText.filters.missing)}</li>)}
+    {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs" title={row.itemId}>{labels?.get(row.itemId)}</span> · {tx(vfText.kindLabel[row.reviewKind])} · {tx(vfText.filters.missing)}</li>)}
     {remaining > 0 ? <li className="text-text-secondary">{tx(vfText.missingExcludedCount(remaining))}</li> : null}
     {state.status === 'loading' ? <li role="status" className="text-text-secondary">{tx(vfText.missingLoading)}</li> : null}
     {state.status === 'failed' ? <li role="alert" className="flex flex-wrap items-center gap-2 text-text-danger-label">
@@ -314,6 +316,7 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
   applyShortcut?: { trigger: HTMLElement | null; seq: number } | null | undefined;
   onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
+  /** Watched from outside: every answer to a follow-up reads the list again, which rebuilds this section. */
 }) {
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
@@ -325,7 +328,6 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
   }, [reading]);
   const disabledReasonId = useId();
   const cancelReasonId = useId();
-  const ime = useImeEnterGuard();
 
   const followups = review.followups;
   const open = followups?.open ?? null;
@@ -435,11 +437,14 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
   }
 
   const cancelReasonError = vfReasonValidationError(cancelReason, lang, vfText.cancelReasonRequired, 'codePoint');
-  function handleConfirmCancel(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!visible.current || !canRequestFollowup) return;
-    setCancelChecked(true);
-    if (!cancelTarget || cancelReasonError || writes.followupLocked) return;
+  const cancelForm = useFormSurface({
+    values: { reason: cancelReason }, dirty: cancelReason.trim() !== '', active: cancelTarget !== null, modal: true,
+    onSubmitAttempt: () => { if (visible.current && canRequestFollowup) setCancelChecked(true); },
+    validate: () => cancelReasonError ? { reason: cancelReasonError } : {},
+    onClose: () => setCancelTarget(null), onSubmit: handleConfirmCancel,
+  });
+  function handleConfirmCancel() {
+    if (!visible.current || !canRequestFollowup || !cancelTarget || writes.followupLocked) return;
     writes.cancelFollowup(cancelTarget.followupId, cancelReason);
     setCancelTarget(null);
     setCancelReason('');
@@ -517,12 +522,12 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
       </AlertDialogContent>
     </AlertDialog>
 
-    <AlertDialog open={cancelTarget !== null} onOpenChange={nextOpen => { if (!nextOpen && !writes.followupPending) setCancelTarget(null); }}>
+    <AlertDialog open={cancelTarget !== null} onOpenChange={nextOpen => { if (!writes.followupPending) cancelForm.onOpenChange(nextOpen); }}>
       <AlertDialogContent className="break-keep" onCloseAutoFocus={event => {
         event.preventDefault();
         if (visible.current) opener.current?.focus();
       }}>
-        <form noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4" onSubmit={handleConfirmCancel}>
+        <form {...cancelForm.formProps} className="grid gap-4">
           <AlertDialogHeader>
             <AlertDialogTitle>{tx(vfText.cancelTitle)}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -547,5 +552,6 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
         </form>
       </AlertDialogContent>
     </AlertDialog>
+    {cancelForm.confirmation}
   </section>;
 }

@@ -28,7 +28,7 @@ const env = (await import(pathToFileURL(require.resolve('zrender/lib/core/env.js
 /** A panel narrower than the long tooltip of #3496 (measured ≈ 680–1125 px) but wider than a short one. */
 const CHART_WIDTH = 320;
 const CHART_HEIGHT = 240;
-/** The one-line width of a tooltip such as «ID: p1 · 이름: p1 · 그룹: G · 설비: … · 소요 시간 (s): 4 s · HTM 하한: … · HTM 상한: …» at 14px. */
+/** The one-line width of a tooltip such as «ID: p1 · 이름: p1 · 그룹: G · 설비: … · 소요 시간: 4 s · HTM 하한: … · HTM 상한: …» at 14px. */
 const LONG_TOOLTIP_WIDTH = 681;
 const SHORT_TOOLTIP_WIDTH = 120;
 /** ECharts' gap between the pointer and an item tooltip (`TooltipView` `refixTooltipPosition`). */
@@ -69,7 +69,7 @@ const scatter: ScatterSpec = {
   points: [{ id: 'p1', category: 'c1', x: null, y: 4, group: 'g' }, { id: 'p2', category: 'c2', x: null, y: 6, group: 'g' }],
   xCategories: { order: ['c1', 'c2'], jitter: 0, groups: { header: '설비', byCategory: new Map([['c1', { group: 'EQ-0103', label: 'PM1' }], ['c2', { group: 'EQ-0104', label: 'PM1' }]]) } },
 };
-const SCATTER_TIP = 'ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0103 · 모듈: PM1 · 소요 시간 (s): 4 s';
+const SCATTER_TIP = 'ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0103 · 모듈: PM1 · 소요 시간: 4 s';
 
 const declared = (spec: ChartSpec) => (
   <I18nProvider>
@@ -213,6 +213,7 @@ describe('a long chart tooltip stays inside its chart and wraps to its width (#3
     { kind: 'top-N bar', spec: { kind: 'topNBar', expanded: true, items: [{ id: 'a', label: 'A', value: 3, colorToken: 'chart-blue' }] } as ChartSpec },
     { kind: 'donut', spec: { kind: 'donut', slices: [{ id: 'a', label: 'A', value: 3 }] } as ChartSpec },
     { kind: 'histogram', spec: { kind: 'histogram', xUnit: 's', xLabel: 'Time', bins: [{ start: 0, end: 1, count: 2 }, { start: 1, end: 2, count: 3 }] } as ChartSpec },
+    { kind: 'sankey', spec: { kind: 'sankey', items: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], paths: [{ steps: ['a', 'b'], value: 3 }] } as ChartSpec },
   ])('$kind: the resolved tooltip option confines and carries the wrap rule', async ({ spec }) => {
     render(declared(spec));
     await act(() => vi.dynamicImportSettled());

@@ -26,6 +26,24 @@ describe('contract error copy (#304)', () => {
     expect(errorGuidance(message)).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorAction', label: 'sharedOutcomeError', blocked: false });
   });
 
+  it.each([undefined, 'Upstream mart query failed'])('does not ask to retry a general error whose recovery says retrying will not help (%s, #4702)', message => {
+    expect(errorGuidance(message, { retryable: false })).toEqual({ code: null, cause: 'stateErrorCause', action: 'stateErrorFinalAction', label: 'sharedOutcomeError', blocked: false });
+    const action = userFacingEntries().find(entry => entry.key === 'stateErrorFinalAction');
+    expect(action?.ko).toBe('다시 시도해도 결과가 같습니다. 관리자에게 아래 추적 번호를 전달하세요.');
+    expect(action?.en).toBe('Retrying will not help. Share the Trace ID below with your system administrator.');
+  });
+
+  it.each([
+    ['Upstream mart query failed', { retryable: true }],
+    ['Upstream mart query failed', {}],
+    ['contract_violation: x', { retryable: false }],
+    ['time_domain_mismatch: TD-A, TD-B', { retryable: false }],
+    ['customGroup blocked: g1 (not-found)', { retryable: false }],
+    ['customGroup expansion blocked: x', { retryable: false }],
+  ])('keeps the sentences of %s with recovery %j', (message, recovery) => {
+    expect(errorGuidance(message, recovery)).toEqual(errorGuidance(message));
+  });
+
   it.each([
     ['time_domain_unverified', 'sharedOutcomeCannotAggregate'],
     ['time_domain_mismatch', 'sharedOutcomeCannotAggregate'],
@@ -73,6 +91,15 @@ describe('contract error copy (#304)', () => {
     'invalid_envelope',
   ])('gives the unverified-reply cause to %s and keeps it the general error (#3640 U04)', message => {
     expect(errorGuidance(message)).toEqual({ code: null, cause: 'contractViolationCause', action: 'contractViolationAction', label: 'sharedOutcomeError', blocked: false });
+  });
+
+  it('says a stale-declarations answer is a version difference: reload, then the administrator (#4459)', () => {
+    const entry = (key: string) => userFacingEntries().find(item => item.key === key);
+    const guide = errorGuidance(`declarations_stale: web sha256:${'a'.repeat(64)}, server sha256:${'b'.repeat(64)}`);
+    expect(guide).toEqual({ code: null, cause: 'declarationsStaleCause', action: 'declarationsStaleAction', label: 'sharedOutcomeError', blocked: false });
+    expect(entry(guide.cause)).toMatchObject({ ko: '화면과 서버의 버전이 다릅니다.', en: 'This page and the server are different versions.' });
+    for (const word of ['새로고침', '관리자에게', '추적 번호']) expect(entry(guide.action)?.ko).toContain(word);
+    for (const word of ['Reload', 'system administrator', 'Trace ID']) expect(entry(guide.action)?.en).toContain(word);
   });
 
   it('says a malformed response could not be read, not that the server sent nothing, and names the next step (#3640 U04)', () => {

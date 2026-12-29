@@ -1,10 +1,10 @@
 import { compareNaturalText, formatNumber, isRecord, LOG_ARCHIVE_REFUSALS, randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type PlatformAdapter, type Text, type UploadedFile, type UploadFileProfile } from '@ap/contracts';
 import { formatFileSize, useI18n, useMessages } from '@ap/kernel';
-import { useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
+import { useHostPlatformSelector, useScreenIdentity } from '@ap/kernel/host';
 import { Button, cn, ProgressMeter } from '@ap/ui';
 import { CircleAlert, File, Loader2, Paperclip, RotateCw, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { FILE_ATTACH_MESSAGES } from './messages';
 import { readDroppedFiles } from './droppedFiles';
 import { UploadBatchStatus } from './UploadBatchStatus';
 import { compareUploadNames, createUploadQueue, type UploadEntry, type UploadPause, type UploadSettled } from './uploadQueue';
@@ -200,7 +200,7 @@ function batchFileLimit(limit: number | undefined): number {
 }
 
 export function FileAttachButton(props: FileAttachButtonProps) {
-  const { adapter, isCurrentGeneration } = useHostPlatform();
+  const { adapter, isCurrentGeneration } = useHostPlatformSelector(({ adapter, isCurrentGeneration }) => ({ adapter, isCurrentGeneration }), 'shallow');
   const screen = useScreenIdentity();
   const [stagedClaims] = useState(() => new WeakMap<object, StagedClaim>());
   const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.onBatchHandoff, !!props.dropZone?.waitStatus, props.dropZone?.sortPending, props.dropZone && 'includeSelection' in props.dropZone && props.dropZone.includeSelection === true]);
@@ -210,7 +210,7 @@ export function FileAttachButton(props: FileAttachButtonProps) {
 function FileUploadSession({
   profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, disabledReasonPlacement, canPickFile, label, children, adapter, isCurrentGeneration, stagedClaims,
 }: FileAttachButtonProps & { adapter: PlatformAdapter; isCurrentGeneration: () => boolean; stagedClaims: WeakMap<object, StagedClaim> }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILE_ATTACH_MESSAGES);
   const { t, tx, lang } = useI18n();
   const baseId = useId();
   const picker = useRef<HTMLInputElement>(null);
@@ -323,7 +323,7 @@ function FileUploadSession({
   if (!canPick && dragOver) setDragOver(false);
 
   const rowId = (id: string) => `${baseId}-${id}`;
-  const refusalMessages: Record<Exclude<ServerRefusal, 'profile-size'>, keyof typeof COMPONENTS_MESSAGES> = {
+  const refusalMessages: Record<Exclude<ServerRefusal, 'profile-size'>, keyof typeof FILE_ATTACH_MESSAGES> = {
     format: 'fileAttachFormatRefused', content: 'fileAttachWrongContent', name: 'fileAttachBadName', archive: 'fileAttachArchiveRefused', 'archive-content': 'fileAttachArchiveWrongContent',
   };
   const refusalMessage = (refusal: Refusal) => {
@@ -781,7 +781,7 @@ function FileUploadSession({
 
   const capacitySummary = [...new Set(retryable.map(row => row.reason))]
     .filter(reason => reason === 'busy' || reason === 'rate_limit').map(reason => m(FAILURE_MESSAGE[reason])).join(' ');
-  if (handoffStatus) button = <>{button}<div ref={restorePanelFocus} tabIndex={-1} className="flex flex-wrap items-center gap-2">
+  const handoffNotice = handoffStatus ? <div ref={restorePanelFocus} tabIndex={-1} className="flex flex-wrap items-center gap-2">
     <p className="t-caption text-text-secondary">{held ? holdReason : m('fileAttachHandoffChecking')}</p>
     {held && <>
       <Button type="button" size="toolbar" variant="secondary" disabled={!canPick} onClick={() => {
@@ -790,7 +790,7 @@ function FileUploadSession({
       }}>{m('fileAttachHandoffContinue')}</Button>
       <Button type="button" size="toolbar" variant="outline" onClick={cancelBatch}>{m('fileAttachHandoffDiscard')}</Button>
     </>}
-  </div></>;
+  </div> : null;
 
   const orderedRows = sortByName ? [...rows].sort((left, right) => {
     const leftPending = left.state === 'queued' || left.state === 'uploading';
@@ -857,6 +857,7 @@ function FileUploadSession({
   const noticeAfterRows = atomic && dropZone?.noticePlacement === 'after-rows';
   const visibleNotice = notice && <p className="t-caption break-keep text-text-secondary">{notice}</p>;
   const warning = storageWarning && <p role={dropZone ? undefined : 'status'} className="t-caption break-keep text-text-secondary">{storageWarning}</p>;
+  const hasButtonSiblings = !!(dropZone?.onBatchHandoff || waitStatus);
   function renderSlots(announcement: ReactNode, waitSummary: ReactNode) {
     const rows = (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
       {!noticeAfterRows && visibleNotice}
@@ -865,7 +866,7 @@ function FileUploadSession({
       {warning}
     </div> : uploadRows;
     return children({
-      button: announcement ? <>{button}{announcement}{!noticeAfterRows && waitSummary}</> : button,
+      button: hasButtonSiblings ? <>{button}{handoffNotice}{announcement}{announcement && !noticeAfterRows && waitSummary}</> : button,
       rows: reasonInRows && (reason || rows) ? <>{reason}{rows}</> : rows,
     });
   }

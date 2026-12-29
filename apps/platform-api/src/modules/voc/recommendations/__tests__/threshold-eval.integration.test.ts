@@ -33,6 +33,7 @@ import {
   cosineSimilarity,
   evaluateFixture,
 } from '../../../../test-support/recommendations-eval/harness.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../../core/audit/audit-service.js';
 import { createIdempotencyService } from '../../../core/idempotency/idempotency-service.js';
 import { createCheckService } from '../../../permissions/check-service.js';
@@ -109,7 +110,7 @@ describe.skipIf(!runIntegration)('voc recommendation threshold evaluation (#168)
   });
 
   function buildService(overrides?: { threshold?: number }): VocRecommendationsService {
-    const auditService = createAuditService();
+    const auditService = createAuditService(SHIPPED_AUDIT_EVENTS);
     const checkService = createCheckService({ db: appHandle.db });
     const idempotencyService = createIdempotencyService();
     return createVocRecommendationsService({

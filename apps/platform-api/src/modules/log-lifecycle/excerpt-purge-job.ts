@@ -14,6 +14,7 @@ import type { PgBoss } from 'pg-boss';
 import type { Db } from '../../db/client.js';
 import { type JobLog, JOB_WORK_OPTIONS, withJobLogging } from '../../lib/job-log.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { EXCERPT_ERASE_BATCH, eraseExcerpts, getQueueSettings } from './repositories/queue-write.js';
 
 /** Queue name. Format: `<module>.<action>` per FO ADR-0009. Pre-created in migration 0108. */
@@ -34,7 +35,7 @@ export interface ExcerptPurgeResult {
 export async function purgeExpiredExcerpts(deps: { db: Db; now?: () => Date; batchSize?: number; log?: JobLog }): Promise<ExcerptPurgeResult> {
   const now = deps.now ?? (() => new Date());
   const batch = deps.batchSize ?? EXCERPT_ERASE_BATCH;
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   const found = await deps.db.execute(sql`select workspace_id from log_lifecycle.rule_result_excerpt where deleted_at is null union select workspace_id from log_lifecycle.attempt_diagnostic_item where erased_at is null union select workspace_id from log_lifecycle.vf_review_item where recommendation is not null and log_lifecycle.vf_recommendation_has_text(recommendation)`);
   const workspaceIds = (found as unknown as { rows: { workspace_id: string }[] }).rows.map((r) => r.workspace_id);
   let erased = 0;

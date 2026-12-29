@@ -97,6 +97,22 @@ function mount(ui: ReactNode, adapter: PlatformAdapter, url = `/main?scopeId=MEM
 }
 const flush = async () => { await act(async () => { await new Promise(r => setTimeout(r, 0)); }); };
 
+describe('the settings window’s key is taken out where an address enters a pane (#4648)', () => {
+  const key = 'personal-settings=1';
+  it.each<[string, string, (pane: Platform) => void, PaneScreen]>([
+    ['a move on its own route', `?${window1}`, pane => { pane.navigate(`/mars/board-a?${window1}&tab=a%2Bb+c&${key}&expand=1`); }, screenA(`?${window1}&tab=a%2Bb+c&expand=1`)],
+    ['a move to another board menu', `?${window1}`, pane => { pane.navigate(`/mars/board-b?${window1}&${key}&tab=a%2Bb+c`); }, { menuId: 'board-b', params: {}, query: `?${window1}&tab=a%2Bb+c` }],
+    ['a page write on a screen given with it', `?v=1&${key}&${window1}`, pane => { pane.setPage({ tab: 'x' }); }, screenA(expect.not.stringContaining(key) as string)],
+  ])('%s', async (_name, query, write, next) => {
+    const s = spies();
+    mount(<Pane id="one" initial={screenA(query)} spies={s} />, fixture().adapter);
+    await flush();
+    expect([at('one').url, at('one').settingsOpen]).toEqual([expect.not.stringContaining(key), false]);
+    act(() => { write(at('one')); });
+    expect(s.onChange.mock.lastCall?.[0]).toEqual(next);
+  });
+});
+
 describe('main screen writes in one event (#2821)', () => {
   it('keeps both page patches and their push entries', async () => {
     mount(<Probe id="main" />, fixture().adapter);
@@ -417,6 +433,24 @@ describe('PaneScreenProvider — navigation and links', () => {
     let same = true;
     act(() => { same = at('p').navigate(at('p').url); });
     expect(same).toBe(false);
+  });
+
+  it('runs a same-pane navigation’s `run` once before the proposal, and proposes nothing when it returns false (#4584)', async () => {
+    const a = spies();
+    mount(<Pane id="p1" initial={screenA()} spies={a} />, fixture().adapter);
+    await flush();
+    const before = at('p1').url;
+    const target = `${before}&page=2`;
+    const refuse = vi.fn(() => false);
+    act(() => { expect(at('p1').navigate(target, { run: refuse })).toBe(false); });
+    expect(refuse).toHaveBeenCalledOnce();
+    expect(a.onChange).not.toHaveBeenCalled();
+    expect(at('p1').url).toBe(before);
+    const run = vi.fn(() => { expect(a.onChange).not.toHaveBeenCalled(); return true; });
+    act(() => { expect(at('p1').navigate(target, { run })).toBe(true); });
+    expect(run).toHaveBeenCalledOnce();
+    expect(a.onChange).toHaveBeenCalledOnce();
+    expect(at('p1').pageParam('page')).toBe('2');
   });
 
   it('linkTo/resolveLink only build hrefs: no commit, no leave, the pane Context is carried and returnTo is the pane address', async () => {

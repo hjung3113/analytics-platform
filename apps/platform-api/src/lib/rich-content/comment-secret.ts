@@ -1,4 +1,4 @@
-import { richContentPlainText, type RichContentDocument } from '@ap/contract-schemas/rich-content';
+import { COMMENT_ALLOWLIST, richContentPlainText, type RichContentDocument } from '@ap/contract-schemas/rich-content';
 import { looksSecret } from '../secret-text.js';
 import { sanitizeTipTap } from './sanitize.js';
 
@@ -19,7 +19,7 @@ export function commentSecretField(
   raw: unknown,
   normalized: { body: string; bodyRichContent: RichContentDocument },
 ): 'body' | 'bodyRichContent' | null {
-  const sanitized = sanitizeTipTap({ surface: 'comment', doc: raw });
+  const sanitized = sanitizeTipTap({ allowlist: COMMENT_ALLOWLIST, doc: raw });
   const before = sanitized.ok ? richContentPlainText(sanitized.doc) : '';
   if (looksSecret(before) || looksSecret(normalized.body)) return 'body';
   if (documentHasSecret(normalized.bodyRichContent)) return 'bodyRichContent';

@@ -62,9 +62,13 @@ describe('manifest', () => {
       expect(entry.pageKeys).toEqual(expect.arrayContaining(['trend', 'pins', 'barsSort', 'barsGroup', 'barsMinMax']));
       expect(entry.pageKeys).not.toEqual(expect.arrayContaining(['minmax']));
     }
-    expect(menu.contextResetKeys).toEqual(['date', 'moduleType', 'drillMotion', 'motionBasis', 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', 'motionEquipment', 'trendRange', ...CHART_MARK_PAGE_KEYS]);
+    expect(menu.contextResetKeys).toEqual(['date', 'moduleType', 'drillMotion', 'motionBasis', 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', 'motionEquipment', 'trendRange', ...CHART_MARK_PAGE_KEYS, 'compareSource', 'compareActive', 'distributionLink', 'tableView']);
     expect(menu.drill?.levels.map(level => level.key)).toEqual(['moduleType', 'drillMotion', 'drillModule']);
-    expect(menu.drill?.resetKeys).toEqual(['row', 'focus', 'sort', 'page', 'trend', 'trendRange', ...CHART_MARK_PAGE_KEYS]);
+    expect(menu.drill?.resetKeys).toEqual(['row', 'focus', 'sort', 'page', 'trend', 'trendRange', ...CHART_MARK_PAGE_KEYS, 'distributionLink', 'tableView']);
+    expect(menu.drill?.viewKeys).toEqual(['tableView']);
+    // The runs are those of a drilled Module or of a trend target, so a page without either is not named after them, nor is one whose trend the page refuses (#4748).
+    expect([[], [['drillModule', '1']], [['trend', 'PM1/Chuck']], [['trend', 'PM1']], [['drillModule', 'PM1'], ['trend', 'PM1']], [['drillModule', 'PM1'], ['trend', 'PM1/Chuck']]].map(steps => menu.drill?.viewLabel?.([...steps, ['tableView', 'runs']] as [string, string][], 'ko'))).toEqual([undefined, '회차 원본', '회차 원본', undefined, undefined, '회차 원본']);
+    expect(menu.savedViewSupport?.pageKeys).not.toContain('tableView');
     expect(menu.repeatedPageKeys).toContain('pins');
     expect(menu.hiddenPageKeys).toEqual(expect.arrayContaining(['pins', 'trend', 'barsSort', 'barsGroup', 'barsMinMax']));
     const spaces: SpaceDef[] = [{ id: spaceId('mars'), label: { ko: '공간', en: 'Space' }, description: { ko: '목적', en: 'Purpose' }, homeMenuId: menu.id }];

@@ -1,0 +1,98 @@
+// The import boundary of this project's scripts, the first step of `pnpm check`. It refuses three things, because each reaches a file the
+// platform may move in any release: a path into node_modules, a path out of the project, and an @ap/* entry the installed package's
+// `exports` does not offer. Everything it cannot place (an alias, a missing file or package) passes; tsc and the build answer for that.
+// It reads no style sheet: the build resolves those (README «지킬 것»).
+// Usage: node check-imports.mjs   (after install: the installed packages' `exports` are the list of entries)
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const SCRIPT = /\.[cm]?[jt]sx?$/;
+const NOT_SOURCE = new Set(['node_modules', 'dist', 'vendor', 'patches']);
+
+/** Scripts of the project. The top `public/` is served as it is: nothing resolves the paths inside it. */
+function sourceFiles(directory, skip) {
+  return readdirSync(directory, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((entry) => {
+    if (entry.name.startsWith('.') || NOT_SOURCE.has(entry.name) || entry.name === skip) return [];
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return sourceFiles(path);
+    return SCRIPT.test(entry.name) ? [path] : [];
+  });
+}
+
+/** Every literal module specifier of a script: import, export … from, import type, import x = require(), import() and reference paths. */
+function scriptImports(source) {
+  const found = source.referencedFiles.map(({ fileName, pos }) => ({ specifier: /^\./.test(fileName) || isAbsolute(fileName) ? fileName : `./${fileName}`, pos }));
+  const add = (node) => { if (node && ts.isStringLiteralLike(node)) found.push({ specifier: node.text, pos: node.getStart(source) }); };
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) add(node.moduleSpecifier);
+    else if (ts.isExternalModuleReference(node)) add(node.expression);
+    else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) add(node.argument.literal);
+    else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) add(node.arguments[0]);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+const offered = (target) => typeof target === 'string' || (target !== null && typeof target === 'object' && Object.values(target).some(offered));
+
+/** Whether `exports` offers `subpath` ('.' or './x'): the exact key, else the pattern (one `*`) with the longest text before it, as Node picks it. */
+function isEntry(exports, subpath) {
+  if (exports === undefined) return true;
+  const keys = typeof exports === 'object' && exports !== null && Object.keys(exports).some((key) => key.startsWith('.')) ? exports : { '.': exports };
+  if (Object.hasOwn(keys, subpath) && !subpath.includes('*')) return offered(keys[subpath]);
+  const [pattern] = Object.keys(keys).filter((key) => {
+    const [before, after, extra] = key.split('*');
+    return after !== undefined && extra === undefined && subpath.length >= key.length && subpath.startsWith(before) && subpath.endsWith(after);
+  }).sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length);
+  return pattern !== undefined && offered(keys[pattern]);
+}
+
+/** Whether `path` names a file the way Vite looks it up: as written, with an extension added, or as a folder index. */
+const isFile = (path) => ['', '/index'].some((index) => ['', '.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
+  .some((extension) => statSync(path + index + extension, { throwIfNoEntry: false })?.isFile()));
+
+function filePath(url) {
+  try { return fileURLToPath(url); } catch { return undefined; }
+}
+
+/** Why `specifier` may not be imported from `file`, or undefined. */
+function refusal(root, file, specifier) {
+  const target = specifier.replace(/(?<=.)[?#].*$/, '');
+  const entry = /^(@ap\/[^/]+)(\/.*)?$/.exec(target);
+  if (entry) {
+    const manifest = join(root, 'node_modules', entry[1], 'package.json');
+    if (!existsSync(manifest) || isEntry(JSON.parse(readFileSync(manifest, 'utf8')).exports, `.${entry[2] ?? ''}`)) return undefined;
+    return `is not an entry of ${entry[1]} (see "exports" in its package.json)`;
+  }
+  let path;
+  if (/^file:/i.test(target)) path = filePath(target);
+  else if (/^([a-z][a-z\d+.-]+:|\/\/)/i.test(target)) return undefined; // Another scheme or host; a Windows drive is one letter.
+  // To Vite a leading slash is the project root or public/, and a path of the machine only when neither has the file.
+  else if (isAbsolute(target)) path = isFile(target) && ![root, join(root, 'public')].some((base) => isFile(join(base, target))) ? target : join(root, target);
+  else if (/^\.\.?(\/|$)/.test(target)) path = resolve(dirname(file), target);
+  if (path === undefined) return undefined;
+  const steps = relative(root, path).split(sep);
+  if (steps.includes('node_modules')) return 'reaches into node_modules; import the package entry instead';
+  return steps[0] === '..' || isAbsolute(relative(root, path)) ? 'leaves the project' : undefined;
+}
+
+export function importFailures(root) {
+  return sourceFiles(root, 'public').flatMap((file) => {
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    return scriptImports(source).flatMap(({ specifier, pos }) => {
+      const reason = refusal(root, file, specifier);
+      return reason ? [`${relative(root, file).split(sep).join('/')}:${source.getLineAndCharacterOfPosition(pos).line + 1}: "${specifier}" ${reason}`] : [];
+    });
+  });
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const failures = importFailures(dirname(realpathSync(fileURLToPath(import.meta.url))));
+  if (failures.length > 0) {
+    process.stderr.write(`check-imports FAILED:\n${failures.join('\n')}\n`);
+    process.exitCode = 1;
+  }
+}

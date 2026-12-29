@@ -8,6 +8,7 @@ import { HW_TIME_LENT_EQUIPMENT_LIMIT, type HwTimeRuns } from '../../../endpoint
 import { lentTrendPanel } from '../../../lent-panels';
 import { registry, session, answer } from '../test-support';
 import LentTrendPanel from '../LentTrendPanel';
+import { drawn } from '../../../shared/test-support';
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
@@ -33,7 +34,7 @@ it.each([
   window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=${from}&to=${to}`);
   const adapter = testAdapter({ session: () => session, menuQuery });
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><LentTrendPanel inputs={inputs} /></PlatformProvider></I18nProvider>);
-  expect(await screen.findByText(label)).toBeTruthy();
+  expect(await drawn(() => screen.getByText(label))).toBeTruthy();
   expect(screen.queryByTestId('hw-time-lent-trend')).toBeNull();
 });
 
@@ -60,7 +61,7 @@ it('uses the bound props for the run query and plots both server HTM bounds with
   window.history.replaceState(null, '', url);
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><LentTrendPanel {...props} /></PlatformProvider></I18nProvider>);
 
-  const chart = await screen.findByTestId('hw-time-lent-trend');
+  const chart = await drawn(() => screen.getByTestId('hw-time-lent-trend'));
   expect(chart.textContent).toContain('"kind":"line"');
   expect(chart.textContent).toContain('"id":"scope-equipment","name":"scope-equipment"');
   expect(chart.textContent).toContain('"bounds":[["09-20",{"lower":2,"upper":4}],["09-21",{"lower":2,"upper":4}]]');
@@ -143,7 +144,7 @@ it.each([
   window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=${from}&to=${to}`);
   render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session, menuQuery })} registry={registry}><LentTrendPanel {...props} /></PlatformProvider></I18nProvider>);
 
-  const chart = await screen.findByTestId('hw-time-lent-trend');
+  const chart = await drawn(() => screen.getByTestId('hw-time-lent-trend'));
   for (const [id, label] of Object.entries(equipmentLabels)) {
     if (selection.slice(0, returned).includes(id)) expect(chart.textContent).toContain(`"id":"${id}","name":"${label}"`);
   }

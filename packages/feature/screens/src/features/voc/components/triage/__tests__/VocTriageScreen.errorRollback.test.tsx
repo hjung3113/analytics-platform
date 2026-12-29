@@ -13,9 +13,7 @@
 // lives on.
 
 import { noticeHost, registerNoticeHost } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type * as React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
@@ -28,6 +26,8 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { VocTriageScreen } from '../VocTriageScreen';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const VOC_A_ID = '00000000-0000-4000-8000-00000000000a';
 const VOC_B_ID = '00000000-0000-4000-8000-00000000000b';
@@ -72,22 +72,6 @@ const VOC_B: VocListItem = {
   attachment_count: 0,
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
 function clickSeverity() {
   const chips = screen.getAllByRole('button', { name: /낮음|중간|높음|심각/ });
   if (chips[0]) fireEvent.click(chips[0]);
@@ -123,7 +107,7 @@ describe('VocTriageScreen — error rollback after auto-advance (REV-1 #5)', () 
     const { fetchFn, release } = makeDeferredErrorFetch(409, 'conflict.stale_write');
     globalThis.fetch = fetchFn;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -179,7 +163,7 @@ describe('VocTriageScreen — error rollback after auto-advance (REV-1 #5)', () 
     const { fetchFn, release } = makeDeferredErrorFetch(403, 'permission.denied');
     globalThis.fetch = fetchFn;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>

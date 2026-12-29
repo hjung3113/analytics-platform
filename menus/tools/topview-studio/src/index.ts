@@ -1,8 +1,7 @@
 /** @ap/menu-topview-studio — the Top View authoring group: Layouts (#1654) and 설비 온보딩 (#1658). Manifest only: the screens are lazy, so `@eqv/*` stays out of this import graph. */
-import { lazy } from 'react';
 import { ClipboardList, PenTool } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { PlatformMenuEntry } from '@ap/kernel';
+import { screenModule, type PlatformMenuEntry } from '@ap/kernel';
 import { STUDIO_VIEW_PERMISSION } from './endpoints';
 
 const VIEW_CAPABILITY = {
@@ -29,7 +28,7 @@ export const manifests: PlatformMenuEntry[] = [
     requiresScope: false,
     context: contextCapabilities({ time: 'unsupported', roomNames: 'unsupported', condition: 'unsupported', selection: 'unsupported' }),
     pageType: 'catalog', features: NO_FEATURES, pageKeys: [...PAGE_KEYS],
-    component: lazy(() => import('./pages/EqvStudio')),
+    component: screenModule(() => import('./pages/EqvStudio')),
   },
   {
     id: 'eqv-onboarding', group: groupId('topviewStudio'),
@@ -40,6 +39,6 @@ export const manifests: PlatformMenuEntry[] = [
     requiresScope: false,
     context: contextCapabilities({ time: 'unsupported', roomNames: 'unsupported', condition: 'unsupported', selection: 'unsupported' }),
     pageType: 'management', features: NO_FEATURES, pageKeys: [...ONBOARDING_PAGE_KEYS],
-    component: lazy(() => import('./pages/onboarding/EqvOnboarding')),
+    component: screenModule(() => import('./pages/onboarding/EqvOnboarding')),
   },
 ];

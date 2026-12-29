@@ -91,7 +91,7 @@ describe('category value marks', () => {
     expect(categoryMark()).toMatchObject({
       symbol: 'diamond', data: [[950, 'R1'], [12, 'R2'], [0, 'R4']],
     });
-    expect(screen.getByRole('columnheader', { name: marks.label })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: `${marks.label} (s)` })).toBeVisible();
     expect(screen.getAllByRole('row')[1]?.lastElementChild).toHaveTextContent('950');
     expect(screen.getAllByRole('row')[3]?.lastElementChild).toHaveTextContent('—');
   });
@@ -165,7 +165,7 @@ it.each(['full', 'standard'] as const)('shows a single min/max key when outlines
   view.update({ horizontal: { minMax: true } });
   const label = screen.getByText(key);
   expect(label).toBeVisible();
-  const [max, min] = label.parentElement!.querySelectorAll('path');
+  const [max, min] = label.parentElement!.querySelectorAll('line');
   expect(max).toHaveAttribute('stroke', readColorToken('chart-status-critical'));
   expect(max).not.toHaveAttribute('stroke-dasharray');
   expect(min).toHaveAttribute('stroke', readColorToken('chart-status-good'));

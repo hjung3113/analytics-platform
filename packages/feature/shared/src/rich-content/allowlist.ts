@@ -27,7 +27,7 @@ export type AttrSchema =
 
 // ── SurfaceAllowlist ─────────────────────────────────────────────────────────
 
-// DoS caps — see surface-allowlists.ts header for rationale.
+// The max* fields are DoS caps.
 export interface SharedSurfaceAllowlist {
   nodes: ReadonlySet<string>;
   leafNodes: ReadonlySet<string>;

@@ -22,8 +22,9 @@ const mutationMock = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../hooks/useVocPublicUpdateMutation', () => ({
-  useVocPublicUpdateMutation: vi.fn((args: { onSuccess?: (data: PublicUpdateSuccess) => void }) => {
-    mutationMock.onSuccess = args.onSuccess;
+  useVocPublicUpdateMutation: vi.fn((args: { onSuccess?: (data: PublicUpdateSuccess, vars: { vocId: string }) => void }) => {
+    // The mutation hook always hands the sent variables back.
+    mutationMock.onSuccess = (data) => args.onSuccess?.(data, { vocId: data.voc.id });
     return {
       mutate: mutationMock.mutate,
       isPending: false,
@@ -60,6 +61,7 @@ vi.mock('@ap/ui', async (importActual) => {
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import { type VocDetailEnvelope, vocSummaryEnvelopeSchema } from '@ap/feature-shared';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 async function chooseReporterStatus(label: string): Promise<void> {
   fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
@@ -152,14 +154,6 @@ const ME_ADMIN: MeResponse = {
   workspace_id: 'ws-1111',
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 function present<T>(value: T | null | undefined): T {
@@ -176,7 +170,7 @@ describe('<PublicUpdateComposer>', () => {
   it('signals public only after a successful Public Update', () => {
     const onPosted = vi.fn();
     render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} onPosted={onPosted} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     fireEvent.click(screen.getByRole('textbox'));
     fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
@@ -188,7 +182,7 @@ describe('<PublicUpdateComposer>', () => {
   });
 
   it('renders ReporterStatusChangeBlock for body+status path (status change)', () => {
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     // ReporterStatusChangeBlock should always be visible in the public composer.
     expect(screen.getByTestId('reporter-status-change-block')).toBeInTheDocument();
   });
@@ -201,7 +195,7 @@ describe('<PublicUpdateComposer>', () => {
     } as unknown as VocDetailEnvelope;
 
     render(<PublicUpdateComposer voc={vocNoTransitions} me={ME_ADMIN} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     expect(screen.getByTestId('reporter-status-change-block')).toBeInTheDocument();
   });
@@ -215,7 +209,7 @@ describe('<PublicUpdateComposer>', () => {
       },
     } as unknown as VocDetailEnvelope;
 
-    render(<PublicUpdateComposer voc={vocGated} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<PublicUpdateComposer voc={vocGated} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     // The Publish button must be disabled when gate blocks the staged next status.
     const publishBtn = screen.getByRole('button', { name: /답변 공개/ });
@@ -232,7 +226,7 @@ describe('<PublicUpdateComposer>', () => {
           content: [{ type: 'paragraph', content: [{ type: 'text', text: '   ' }] }],
         }}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(screen.getByTestId('public-update-composer')).toBeInTheDocument();
@@ -252,7 +246,7 @@ describe('<PublicUpdateComposer>', () => {
           content: [{ type: 'paragraph', content: [{ type: 'text', text: 'update' }] }],
         }}
       />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
 
     expect(screen.getByTestId('public-update-composer')).toBeInTheDocument();
@@ -381,7 +375,7 @@ describe('<PublicUpdateComposer>', () => {
   async function renderThenMoveVoc() {
     const { rerender } = render(
       <PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} draftDoc={STALE_DRAFT} />,
-      { wrapper: makeWrapper() },
+      { wrapper: makeQueryWrapper() },
     );
     await chooseReporterStatus('검토 중');
     rerender(<PublicUpdateComposer voc={MOVED_VOC} me={ME_ADMIN} draftDoc={STALE_DRAFT} />);
@@ -451,4 +445,218 @@ describe('<PublicUpdateComposer>', () => {
       body: { next_reporter_facing_status: 'resolved' },
     });
   });
+
+  // ── #4801: stagedStatus keeps main rule; moves only on own publish ───────
+
+  it('keeps staged status, shows the notice, and blocks publish when another person moves the VOC with nothing picked, before and after an own success', async () => {
+    const REVIEWING_FORBID_RECEIVED = {
+      ...BASE_VOC,
+      reporter_facing_status: 'reviewing',
+      updated_at: '2026-05-01T00:01:00Z',
+      next_reporter_states: {
+        allowed: ['progress'],
+        forbidden: { received: '접수됨으로 되돌릴 수 없습니다.' },
+      },
+    } as unknown as VocDetailEnvelope;
+    const PROGRESS_VOC = {
+      ...BASE_VOC,
+      reporter_facing_status: 'progress',
+      updated_at: '2026-05-01T00:02:00Z',
+      next_reporter_states: { allowed: ['prep', 'resolved'], forbidden: {} },
+    } as unknown as VocDetailEnvelope;
+    const RESOLVED_FORBID_PROGRESS = {
+      ...BASE_VOC,
+      reporter_facing_status: 'resolved',
+      updated_at: '2026-05-01T00:03:00Z',
+      next_reporter_states: {
+        allowed: ['closed'],
+        forbidden: { progress: '해결됨에서 처리 중으로 되돌릴 수 없습니다.' },
+      },
+    } as unknown as VocDetailEnvelope;
+
+    const { rerender } = render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
+      wrapper: makeQueryWrapper(),
+    });
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('received');
+
+    // Another person moves VOC with nothing picked -> staged status stays, notice shows, Publish blocked.
+    rerender(<PublicUpdateComposer voc={REVIEWING_FORBID_RECEIVED} me={ME_ADMIN} />);
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('received');
+    expect(screen.getByText('선택한 상태로는 더 이상 전환할 수 없습니다')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('textbox'));
+    expect(screen.getByRole('button', { name: /^답변 공개$/ })).toBeDisabled();
+
+    // Person picks an allowed status ('progress') and publishes; own publish moves stagedStatus.
+    await chooseReporterStatus('처리 중');
+    const publish = screen.getByRole('button', { name: /^답변 공개$/ });
+    expect(publish).not.toBeDisabled();
+    fireEvent.click(publish);
+    act(() => {
+      mutationMock.onSuccess?.({ ...PUBLIC_UPDATE_ENVELOPE, voc: PROGRESS_VOC });
+    });
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+    rerender(<PublicUpdateComposer voc={PROGRESS_VOC} me={ME_ADMIN} />);
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+    expect(
+      screen.queryByText('선택한 상태로는 더 이상 전환할 수 없습니다'),
+    ).not.toBeInTheDocument();
+
+    // Another person moves VOC again with nothing picked -> staged status ('progress') stays, notice shows, Publish blocked.
+    rerender(<PublicUpdateComposer voc={RESOLVED_FORBID_PROGRESS} me={ME_ADMIN} />);
+    expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+    expect(screen.getByText('선택한 상태로는 더 이상 전환할 수 없습니다')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('textbox'));
+    expect(screen.getByRole('button', { name: /^답변 공개$/ })).toBeDisabled();
+  });
+
+  it.each(['answer-first', 'reread-first-own', 'reread-first-newer'] as const)(
+    'ends on the right status across answer and re-read orders after an own publish (%s)',
+    async (order) => {
+      const PROGRESS_VOC = {
+        ...BASE_VOC,
+        reporter_facing_status: 'progress',
+        updated_at: '2026-05-01T00:05:00Z',
+        next_reporter_states: { allowed: ['prep', 'resolved'], forbidden: {} },
+      } as unknown as VocDetailEnvelope;
+      const PREP_VOC = {
+        ...BASE_VOC,
+        reporter_facing_status: 'prep',
+        updated_at: '2026-05-01T00:06:00Z',
+        next_reporter_states: { allowed: ['resolved'], forbidden: {} },
+      } as unknown as VocDetailEnvelope;
+
+      const { rerender } = render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
+        wrapper: makeQueryWrapper(),
+      });
+      fireEvent.click(screen.getByRole('textbox'));
+      await chooseReporterStatus('검토 중');
+      fireEvent.click(screen.getByRole('button', { name: /^답변 공개$/ }));
+
+      if (order === 'answer-first') {
+        act(() => {
+          mutationMock.onSuccess?.(PUBLIC_UPDATE_ENVELOPE);
+        });
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+        rerender(<PublicUpdateComposer voc={UPDATED_VOC} me={ME_ADMIN} />);
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+        // A later re-read from another actor does not move stagedStatus.
+        rerender(<PublicUpdateComposer voc={PROGRESS_VOC} me={ME_ADMIN} />);
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+      } else if (order === 'reread-first-own') {
+        rerender(<PublicUpdateComposer voc={UPDATED_VOC} me={ME_ADMIN} />);
+        act(() => {
+          mutationMock.onSuccess?.(PUBLIC_UPDATE_ENVELOPE);
+        });
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+        // A later re-read from another actor does not move stagedStatus.
+        rerender(<PublicUpdateComposer voc={PROGRESS_VOC} me={ME_ADMIN} />);
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('reviewing');
+      } else {
+        // Newer detail re-read already arrived before own publish response.
+        rerender(<PublicUpdateComposer voc={PROGRESS_VOC} me={ME_ADMIN} />);
+        act(() => {
+          mutationMock.onSuccess?.(PUBLIC_UPDATE_ENVELOPE);
+        });
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+        // A later re-read alone does not move stagedStatus.
+        rerender(<PublicUpdateComposer voc={PREP_VOC} me={ME_ADMIN} />);
+        expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue('progress');
+      }
+    },
+  );
+
+  // ── #4801: published status against a detail read before the answer ──
+
+  it.each([
+    {
+      name: 'older-reread-before-answer',
+      rereadStatus: 'prep' as const,
+      rereadUpdatedAt: '2026-05-01T00:00:30Z',
+      answerVoc: {
+        ...BASE_VOC,
+        reporter_facing_status: 'resolved' as const,
+        updated_at: '2026-05-01T00:01:00Z',
+        next_reporter_states: {
+          allowed: ['closed', 'reopened'],
+          forbidden: { prep: '해결됨에서 해결 준비 중으로 되돌릴 수 없습니다.' },
+        },
+      } as unknown as VocDetailEnvelope,
+      expectedStatus: 'resolved' as const,
+    },
+    {
+      name: 'later-reread-before-answer',
+      rereadStatus: 'closed' as const,
+      rereadUpdatedAt: '2026-05-01T00:02:00Z',
+      answerVoc: {
+        ...BASE_VOC,
+        reporter_facing_status: 'resolved' as const,
+        updated_at: '2026-05-01T00:01:00Z',
+        next_reporter_states: { allowed: ['closed', 'reopened'], forbidden: {} },
+      } as unknown as VocDetailEnvelope,
+      expectedStatus: 'closed' as const,
+    },
+    {
+      name: 'equal-version-different-offset',
+      rereadStatus: 'prep' as const,
+      // Same instant as 2026-05-01T00:01:00Z, but lexicographically greater as a string.
+      rereadUpdatedAt: '2026-05-01T09:01:00+09:00',
+      answerVoc: {
+        ...BASE_VOC,
+        reporter_facing_status: 'resolved' as const,
+        updated_at: '2026-05-01T00:01:00Z',
+        next_reporter_states: { allowed: ['closed', 'reopened'], forbidden: {} },
+      } as unknown as VocDetailEnvelope,
+      expectedStatus: 'resolved' as const,
+    },
+    {
+      name: 'summary-answer-without-updated-at',
+      rereadStatus: 'prep' as const,
+      rereadUpdatedAt: '2026-05-01T00:00:30Z',
+      answerVoc: vocSummaryEnvelopeSchema.parse({
+        ...SUMMARY_VOC,
+        reporter_facing_status: 'resolved',
+      }),
+      expectedStatus: 'resolved' as const,
+    },
+  ])(
+    'C5j: published status wins unless detail updated_at is later as an instant ($name)',
+    async ({ rereadStatus, rereadUpdatedAt, answerVoc, expectedStatus }) => {
+      const START_VOC = {
+        ...BASE_VOC,
+        reporter_facing_status: 'progress',
+        updated_at: '2026-05-01T00:00:00Z',
+        next_reporter_states: { allowed: ['prep', 'resolved'], forbidden: {} },
+      } as unknown as VocDetailEnvelope;
+      const REREAD_VOC = {
+        ...START_VOC,
+        reporter_facing_status: rereadStatus,
+        updated_at: rereadUpdatedAt,
+        next_reporter_states: { allowed: ['resolved', 'closed'], forbidden: {} },
+      } as unknown as VocDetailEnvelope;
+
+      const { rerender } = render(<PublicUpdateComposer voc={START_VOC} me={ME_ADMIN} />, {
+        wrapper: makeQueryWrapper(),
+      });
+      fireEvent.click(screen.getByRole('textbox'));
+      await chooseReporterStatus('해결됨');
+      fireEvent.click(screen.getByRole('button', { name: /^답변 공개$/ }));
+
+      // Detail re-read arrives before the publish answer.
+      rerender(<PublicUpdateComposer voc={REREAD_VOC} me={ME_ADMIN} />);
+      act(() => {
+        mutationMock.onSuccess?.({
+          ...PUBLIC_UPDATE_ENVELOPE,
+          public_update: {
+            ...PUBLIC_UPDATE_ENVELOPE.public_update,
+            reporter_facing_status_after: 'resolved',
+          },
+          voc: answerVoc,
+        });
+      });
+
+      expect(screen.getByRole('combobox', { name: '다음 공개 상태 선택' })).toHaveValue(
+        expectedStatus,
+      );
+    },
+  );
 });

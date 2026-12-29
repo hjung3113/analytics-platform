@@ -9,7 +9,7 @@ import type { Box, DepartureRecord, CornerAlignment, Edge, Fraction, PanelIntent
 const positiveInteger = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const natural = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isString = (value: unknown): value is string => typeof value === 'string';
-const isEdge = (value: unknown): value is Edge => value === 'left' || value === 'right' || value === 'top' || value === 'bottom';
+export const isEdge = (value: unknown): value is Edge => value === 'left' || value === 'right' || value === 'top' || value === 'bottom';
 const enumerable = (raw: object, key: string): boolean => Object.prototype.propertyIsEnumerable.call(raw, key);
 
 function arrayOf<T>(value: unknown, read: (item: unknown) => item is T): value is T[] {
@@ -267,21 +267,58 @@ function readSharedRow(raw: unknown): SharedRowMemory | undefined {
   });
 }
 
+/** A layout this code could have written: readable without repair, in canonical form, each panel once. */
+function readCanonicalLayout(raw: unknown): { layout: Layout; ids: ReadonlySet<string> } | undefined {
+  const layout = readLayout(raw, () => undefined);
+  if (!layout || layout !== raw) return undefined;
+  const nodes = layout.mode === 'fit' ? [layout.root] : layout.rows.map(row => row.node);
+  if (nodes.some(node => normalizeTree(node) !== node)) return undefined;
+  const ids = nodes.flatMap(panelOrder);
+  const unique = new Set(ids);
+  return unique.size === ids.length ? { layout, ids: unique } : undefined;
+}
+
+/** The kept other-mode layout: both layouts canonical, of opposite modes, over the same panels. */
+function readOtherMode(raw: Record<string, unknown>, layout: Layout): WorkspaceState['otherMode'] {
+  try {
+    if (!Object.hasOwn(raw, 'otherMode')) return undefined;
+    const value = raw.otherMode;
+    if (!isRecord(value) || !isString(value.preset) || (value.placed !== undefined && !arrayOf(value.placed, isString))) return undefined;
+    const kept = readCanonicalLayout(value.layout);
+    const entered = readCanonicalLayout(value.entered);
+    if (!kept || !entered || kept.layout.mode === layout.mode || entered.layout.mode !== layout.mode
+      || kept.ids.size !== entered.ids.size || [...kept.ids].some(id => !entered.ids.has(id))) return undefined;
+    return fields(value, {
+      preset: value.preset, layout: kept.layout, entered: entered.layout, ...(value.placed ? { placed: value.placed } : {}),
+    });
+  } catch {
+    // This optional record can be discarded independently of the saved layout.
+    return undefined;
+  }
+}
+
 function readHiddenLayout(raw: Record<string, unknown>, layout: Layout, panels: WorkspaceState['panels']): WorkspaceState['hiddenLayout'] {
   try {
     if (!Object.hasOwn(raw, 'hiddenLayout')) return undefined;
     const value = raw.hiddenLayout;
     if (!isRecord(value) || !arrayOf(value.hidden, isString) || !value.hidden.length) return undefined;
-    const base = readLayout(value.base, () => undefined);
-    if (!base || base !== value.base || base.mode !== layout.mode || !panels) return undefined;
-    const nodes = base.mode === 'fit' ? [base.root] : base.rows.map(row => row.node);
-    if (nodes.some(node => normalizeTree(node) !== node)) return undefined;
-    const ids = nodes.flatMap(panelOrder);
-    const baseIds = new Set(ids);
+    const base = readCanonicalLayout(value.base);
+    if (!base || base.layout.mode !== layout.mode || !panels) return undefined;
     const hiddenIds = new Set(value.hidden);
-    if (baseIds.size !== ids.length || hiddenIds.size !== value.hidden.length
-      || !value.hidden.every(id => baseIds.has(id) && Object.hasOwn(panels, id) && panels[id]?.place.at === 'hidden')) return undefined;
-    return fields(value, { base, hidden: value.hidden });
+    if (hiddenIds.size !== value.hidden.length
+      || !value.hidden.every(id => base.ids.has(id) && Object.hasOwn(panels, id) && panels[id]?.place.at === 'hidden')) return undefined;
+    return fields(value, { base: base.layout, hidden: value.hidden });
+  } catch {
+    // This optional record can be discarded independently of the saved layout.
+    return undefined;
+  }
+}
+
+/** The places of the panels that are not on screen. Whether they still belong to `layout` needs the declaration (`agreesWithLayout`). */
+function readWholeLayout(raw: Record<string, unknown>, layout: Layout): Layout | undefined {
+  try {
+    const whole = Object.hasOwn(raw, 'wholeLayout') ? readCanonicalLayout(raw.wholeLayout)?.layout : undefined;
+    return whole?.mode === layout.mode ? whole : undefined;
   } catch {
     // This optional record can be discarded independently of the saved layout.
     return undefined;
@@ -304,11 +341,14 @@ function fromV2(
   const sharedRows = mapRecord(raw.sharedRows, readSharedRow);
   const preferredSeen = mapRecord(raw.preferredSeen, (value) => positiveInteger(value) ? value : undefined);
   const hiddenLayout = readHiddenLayout(raw, layout, panels);
+  const otherMode = readOtherMode(raw, layout);
+  const wholeLayout = readWholeLayout(raw, layout);
   return fields<WorkspaceState>(raw, {
     version: 2, preset, layout,
     ...(panels ? { panels } : {}), ...(shell ? { shell } : {}), ...(maximized ? { maximized } : {}),
     ...(memory ? { memory } : {}), ...(sharedRows ? { sharedRows } : {}), ...(preferredSeen ? { preferredSeen } : {}),
-    ...(hiddenLayout ? { hiddenLayout } : {}),
+    ...(hiddenLayout ? { hiddenLayout } : {}), ...(otherMode ? { otherMode } : {}),
+    ...(wholeLayout ? { wholeLayout } : {}),
   });
 }
 

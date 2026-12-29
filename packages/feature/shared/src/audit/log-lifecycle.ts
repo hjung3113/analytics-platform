@@ -1,12 +1,11 @@
 // Log lifecycle audit detail schemas (#1444 c, design docs/design/features/log-lifecycle/README.md §4). Non-sensitive
 // and body-free: ids, stage names, counts, changed field names and the pinned VF decision-set digest.
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
 
 import { EVIDENCE_REF_ORIGIN_KINDS, GATE_DECISIONS, OPEN_PROJECT_STAGES, PROJECT_KINDS, PROJECT_STAGES, VALIDATION_ISSUE_FIELDS, VALIDATION_ISSUE_STATES } from '../enums/log-lifecycle.js';
 import { PROJECT_MATERIALS_PER_ATTACH } from '../project-materials.js';
-import { attachmentDeletedDetail } from './attachments.js';
+import { attachmentDeletedDetail } from '../core/audit/attachments.js';
 
 import { VALIDATION_ISSUE_FILES_PER_ATTACH } from '../validation-issue-limits.js';
 import { VF_DECISION_CLASSES, VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';

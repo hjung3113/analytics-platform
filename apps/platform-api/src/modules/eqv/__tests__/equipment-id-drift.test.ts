@@ -30,7 +30,7 @@ const CASES = [
   '설비1',
 ] as const;
 
-// Server runtime and @ap/feature-shared may not import @ap/contracts (boundary rule 11); this test pins both copies to the contract.
+// Server runtime and @ap/feature-shared may not import values from @ap/contracts (boundary rule 11); this test pins both copies to the contract.
 describe('equipment ID rule drift against @ap/contracts (#3448)', () => {
   it('pins the server EQV copy to @ap/contracts', () => {
     expect(SERVER_MAX).toBe(EQUIPMENT_ID_MAX);

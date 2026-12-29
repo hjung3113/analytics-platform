@@ -3,10 +3,9 @@
  * The feature operator Findings screen through the bridge; the page keys equal the route table in `@ap/feature-bridge` (`findingsRoute`, `evidenceRoute`; pinned by the page tests),
  * and the app-declared carry set carries `managedSystem` (#1099b, replacing ADR-0081 decision 4). `focus` is the selected Finding or Evidence (06 §13); the pages draw their detail drawer.
  */
-import { lazy } from 'react';
 import { FileBarChart, ListChecks } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, carrySetId, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 
 /** The app's `features` carry set (`managedSystem` list scope + `returnTo`); declared in the app's registry call, joined here per menu. */
 const FEATURES_CARRY_SET = carrySetId('features');
@@ -28,7 +27,7 @@ export const manifests: MenuEntry[] = [
     requiredCapability: FINDING_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'q', 'area', 'status', 'execution', 'assignment', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureFindings')),
+    component: screenModule(() => import('./pages/FeatureFindings')),
   },
   {
     id: 'evidence', group: GROUP, label: { ko: '근거', en: 'Evidence' },
@@ -37,6 +36,6 @@ export const manifests: MenuEntry[] = [
     requiredCapability: FINDING_CAPABILITY,
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'source', 'q', 'cursor', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureEvidence')),
+    component: screenModule(() => import('./pages/FeatureEvidence')),
   },
 ];

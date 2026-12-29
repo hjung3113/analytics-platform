@@ -214,7 +214,8 @@ describe('overview server projections', () => {
   });
   it('an explicit empty resolved population returns empty datasets without inventing equipment', () => {
     for (const endpoint of hwTimeOverviewMock) {
-      const data = endpoint.handle({ equipment: [], context, actor: 'engineer', params: { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' } });
+      // `hwTime.runRows` pages; the other overview endpoints ignore these keys.
+      const data = endpoint.handle({ equipment: [], context, actor: 'engineer', params: { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump', page: 0, pageSize: 20, sorting: [] } });
       expect(endpoint.isEmpty?.(data)).toBe(true);
     }
   });

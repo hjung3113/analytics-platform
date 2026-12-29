@@ -722,8 +722,8 @@ export type ImportJobView = {
 export type ImportRowView = {
   rowNo: number; raw: Record<string, string>; normalized: unknown; errors: { field: string; code: string }[];
   planState: ImportPlanState; targetId: string | null; targetVersion: number | null;
-  /** The resolution written for the job's current validation (a stale one is not shown). */
-  resolution: ImportResolution | null; mapTargetId: string | null;
+  /** The stored resolution for the job's current validation, including legacy `abort`. */
+  resolution: ImportResolution | 'abort' | null; mapTargetId: string | null;
   applyStatus: ImportApplyStatus | null; applyError: string | null; resultTargetId: string | null;
   /** Model rows: the maker and processes this row creates when they do not exist yet (`null` when none). */
   creates: { vendor?: string; processes: string[] } | null;

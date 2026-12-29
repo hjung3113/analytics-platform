@@ -8,14 +8,13 @@
 
 import { z } from 'zod';
 
+import { SPEC_CHANGE_KINDS, SPEC_TARGET_KINDS, type SpecChangeDocument, type SpecChangeKind, type SpecTargetKind } from '../../../db/schema/knowledge-spec-values.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { NAME_MAX, toCodeKey } from './code-key.js';
 import { MODULE_EVENT_TARGET_SCHEMAS, canonical, isRecord, kindEnum, nameText, optionalText, refText, under, uuidText as uuid } from './input-kit.js';
 import { fieldErrors, specFieldSchema, storedField } from './spec-input.js';
-import { SPEC_TARGET_KINDS, TARGET_KEY_MAX, type SpecTargetKind, type SpecTargetRef, buildTargetKey } from './spec-target-key.js';
+import { TARGET_KEY_MAX, type SpecTargetRef, buildTargetKey } from './spec-target-key.js';
 
-export const SPEC_CHANGE_KINDS = ['added', 'removed', 'changed', 'behavior'] as const;
-export type SpecChangeKindValue = (typeof SPEC_CHANGE_KINDS)[number];
 export const SPEC_CHANGE_JSON_MAX_BYTES = 16 * 1024;
 export const SPEC_CHANGE_NOTE_MAX = 1000;
 export const SPEC_CHANGE_EVIDENCE_MAX = 500;
@@ -46,8 +45,8 @@ export interface ChangeFields {
   targetKind: SpecTargetKind;
   target: SpecTargetRef;
   targetKey: string;
-  changeKind: SpecChangeKindValue;
-  change: { before?: Record<string, unknown>; after?: Record<string, unknown> };
+  changeKind: SpecChangeKind;
+  change: SpecChangeDocument;
   note: string | null;
   evidenceRef: string | null;
 }

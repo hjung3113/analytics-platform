@@ -6,8 +6,8 @@ import type { FastifyRequest } from 'fastify';
 // decision routes (modules/permissions/routes.ts).
 //
 // The key generator is injected by the caller: it closes over
-// sessionService and the rate-limit actor cache, which stay in server.ts
-// (lib/ must not import modules/auth).
+// sessionService and the rate-limit actor cache, which stay in
+// composition/core-transport.ts (lib/ must not import modules/auth).
 export type AddressStatePutTier = {
   max: number;
   timeWindow: string;
@@ -16,6 +16,8 @@ export type AddressStatePutTier = {
 
 const ATTACHMENT_MUTATION_MAX = 20;
 const RECEIVED_LOG_UPLOAD_MAX = 120;
+// One day in 30-minute chunks is 49 reads; downstream sources are protected by per-target concurrency.
+export const SESSION_MENU_QUERY_MAX = 600;
 
 export function buildRateLimitTiers(
   keyGenerator: (req: FastifyRequest) => Promise<string>,

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { hwTime, hwTimeOverview, type HwTimeMatrix, type HwTimeRuns } from '../../../endpoints';
 import { manifests } from '../../../index';
 import { answer, fixtureMatrix, openPanelPicker, registry, renderOverview, requests, session } from '../test-support';
+import { drawn } from '../../../shared/test-support';
 
 const canvas = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 
@@ -163,26 +164,27 @@ const panelAddress = (key: string) => screen.getByRole('status', { name: key }).
 
 async function addMotionPanel() {
   await renderOverview(drill, respond, { realChart: 'hw-module-motions', children: <PanelAddress /> });
-  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: 'PM1 · Motion별' }));
+  fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: 'PM1 · Motion별' }));
   const panel = within(await screen.findByRole('region', { name: 'panel moduleMotions' }));
   await panel.findByRole('region', { name: '선택 요약' });
   return panel;
 }
 
 it('opens a shared address from a user-built chart without errors or stray selection', async () => {
-  await renderOverview(drill, respond, { realChart: 'hw-chart-1' });
+  await renderOverview(drill, respond, { realChart: 'made:hw-time:chart-1:moduleSeconds:equipment' });
   const picker = within(await openPanelPicker());
+  fireEvent.click(picker.getByRole('button', { name: '종류로 만들기' }));
   fireEvent.click(picker.getByRole('radio', { name: '막대' }));
   fireEvent.click(picker.getByRole('radio', { name: 'Module 평균 동작시간' }));
   fireEvent.click(picker.getByRole('radio', { name: '설비' }));
   fireEvent.click(picker.getByRole('button', { name: '더하기' }));
-  const original = within(await screen.findByRole('region', { name: 'hw-chart-1' }));
+  const original = within(await screen.findByRole('region', { name: 'made:hw-time:chart-1:moduleSeconds:equipment' }));
   fireEvent.click(await original.findByRole('button', { name: '이 지점만 선택' }));
   expect(params().getAll('chart-1.selection')).toHaveLength(1);
   const address = copiedPage();
   cleanup();
   const reopened = await mount('hw-current', 'current', address);
-  expect(screen.queryByTestId('hw-chart-1')).toBeNull();
+  expect(screen.queryByTestId('made:hw-time:chart-1:moduleSeconds:equipment')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(reopened.queryByText(/ · /, { selector: 'p[aria-live="polite"]:not([aria-atomic])' })).toBeNull();
 });
@@ -270,7 +272,7 @@ it.each([
   await renderOverview('&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck&' + new URLSearchParams([['markFrame', otherMark]]), frameReply, { realChart: chart, children: <PanelAddress /> });
   fireEvent.click(await screen.findByRole('button', { name: 'pin trend' }));
   const trend = within(await screen.findByRole('region', { name: 'panel trend' }));
-  const frame = within(await trend.findByRole('region', { name: chart }));
+  const frame = within(await drawn(() => trend.getByRole('region', { name: chart })));
   const [series] = frameSeries(frame, chart);
   await emit(frame, 'click', { seriesId: series!.id, dataIndex: 0 });
   await emit(frame, 'brushEnd', { areas: [{ coordRange: [0, 1] }] });
@@ -292,7 +294,7 @@ it.each(['hw-overview-runs-trend', 'hw-overview-runs-trend-verdicts'])('removes 
   fireEvent.click(await screen.findByRole('button', { name: 'pin trend' }));
   const trend = within(await screen.findByRole('region', { name: 'panel trend' }));
   const select = async () => {
-    const frame = within(await trend.findByRole('region', { name: chart }));
+    const frame = within(await drawn(() => trend.getByRole('region', { name: chart })));
     const [series] = frameSeries(frame, chart);
     await emit(frame, 'click', { seriesId: series!.id, dataIndex: 0 });
   };
@@ -392,6 +394,19 @@ it.each([
   expect(summary(await open(rangeAddress)).textContent).toBe(range);
 });
 
+// Links already sent out are fixed text. They are written here as literals, not built with the helpers that read them,
+// so a change to the slot id or the mark target cannot move the writer and the reader together.
+const storedTrendMark = String.raw`["[\"trend\",\"trend\",\"PM1/Chuck\"]","point","[\"PHOTO0103\",\"09-19\"]"]`;
+it.each([
+  ['the Module step', '&moduleType=PM&drillMotion=Chuck&drillModule=PM1&markFrame=%5B%22%5B%5C%22trend%5C%22%2C%5C%22trend%5C%22%2C%5C%22PM1%2FChuck%5C%22%5D%22%2C%22point%22%2C%22%5B%5C%22PHOTO0103%5C%22%2C%5C%2209-19%5C%22%5D%22%5D'],
+  ['an earlier step with its trend', '&moduleType=PM&drillMotion=Chuck&trend=PM1%2FChuck&markFrame=%5B%22%5B%5C%22trend%5C%22%2C%5C%22trend%5C%22%2C%5C%22PM1%2FChuck%5C%22%5D%22%2C%22point%22%2C%22%5B%5C%22PHOTO0103%5C%22%2C%5C%2209-19%5C%22%5D%22%5D'],
+])('emphasizes the trend point of a stored link at %s', async (_step, link) => {
+  await renderOverview(link, frameReply, { realChart: 'hw-overview-runs-trend', showDetail: true });
+  expect(params().getAll('markFrame')).toEqual([storedTrendMark]);
+  const trend = within(await screen.findByRole('region', { name: 'hw-overview-runs-trend' }));
+  expect(pointText(trend).textContent).toBe('09-19 · PHOTO0103 · 9.00 초');
+});
+
 it('drops bounded Frame marks from Context and drill transitions and excludes them from saved views', async () => {
   function Transitions() {
     const { setGlobal, setPage } = usePlatform();
@@ -459,7 +474,7 @@ it.each(cases)('$panel table selection restores its checkbox and exact summary f
 });
 
 it.each(cases)('$panel plot selection writes its mark without repurposing link filters', async item => {
-  const panel = await mount(item.chart, item.panel, item.address);
+  const panel = await mount(item.chart, item.panel, item.address + '&distributionLink=detached');
   const count = requests.length;
   const push = vi.spyOn(window.history, 'pushState');
   await emit(panel, 'click', { componentType: 'series', seriesIndex: 0, dataIndex: item.point ?? 0 });
@@ -471,6 +486,7 @@ it.each(cases)('$panel plot selection writes its mark without repurposing link f
   expect(push).toHaveBeenCalledTimes(1);
   const pushed = new URL(String(push.mock.calls[0]?.[2]), window.location.origin);
   expect(pushed.searchParams.get(item.key)).toBe(params().get(item.key));
+  expect(pushed.searchParams.has('distributionLink')).toBe(!item.daily);
   if (item.daily) expect(pushed.searchParams.get('date')).toBe(date);
   else expect(requests).toHaveLength(count);
 });
@@ -573,7 +589,7 @@ it('deletes a marked and pinned catalog panel in one write and restores both on 
   }
   const pins = () => screen.getByRole('status', { name: 'pins' }).textContent;
   await renderOverview(drill, respond, { realChart: 'hw-overview-matrix', children: <PinState /> });
-  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '설비 × Module 히트맵' }));
+  fireEvent.click(within(await openPanelPicker()).getByRole('option', { name: '설비 × Module 히트맵' }));
   const panel = within(await screen.findByRole('region', { name: 'panel heatmap' }));
   fireEvent.click((await table(panel)).getAllByRole('checkbox')[0]!);
   const selected = summary(panel).textContent;

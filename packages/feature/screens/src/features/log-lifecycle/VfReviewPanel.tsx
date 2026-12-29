@@ -1,7 +1,7 @@
 import { useHostIds } from '../../lib/host/host-seam';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { Button, Callout, StatusBadge, ToggleGroup, ToggleGroupItem, personFallbackLabel } from '@ap/ui';
+import { Button, Callout, StatusBadge, ToggleGroup, ToggleGroupItem, personFallbackLabel, useFocusHome } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { LifecycleApi, ReadState, ScreenProps, TableParts } from './contracts';
 import { ReadView } from './presentation';
@@ -9,6 +9,7 @@ import { followupBlockedReasons, VfFollowupSection } from './VfFollowupSection';
 import { postSaveItemId, type VfPostSave, type VfWriteController } from './VfWriteController';
 import { sharedText } from './messages';
 import { vfText } from './VfReview.messages';
+import { vfItemLabels } from './vf-item-labels';
 import { VF_EXCEPTIONS, type VfBlock, type VfException, type VfFilter, type VfOverview, type VfReview, type VfRow, type VfTarget } from './VfReview.types';
 import { useHostText } from '../../lib/host/host-text';
 
@@ -113,13 +114,13 @@ export function restartBrowse(old: Browse, generation: number): Browse {
  * The VF tab panel owns its list read: it mounts with the tab, so every entry reads afresh. Each browse step (filter, chip,
  * page) is a new read instance, so returning to an earlier page never replays its cached answer, also offline.
  */
-export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roundSeq, attemptNo, roundOpen, ruleLabels, issueLabels, drawerAvailable, resolveVfReport, onItem, onOpenRule, onOpenIssue, onIssueChanged, onAnswer, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
+export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roundSeq, attemptNo, roundOpen, ruleLabels, issueLabels, drawerAvailable, resolveVfReport, onItem, onOpenRule, onOpenIssue, onAnswer, onWithdraw }: Pick<ScreenProps, 'api' | 'ui'> & {
   /** The Round-owned draft and write owner of this target's generation: drafts, writes and retries outlive this panel. */
   writes: VfWriteController;
   projectId: string; target: VfTarget; itemId: string; roundSeq: number; attemptNo?: number | undefined; roundOpen: boolean;
   ruleLabels: Record<string, string>; issueLabels: Record<string, string>; drawerAvailable: boolean;
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
-  onItem(id: string): void; onOpenRule(id: string): void; onOpenIssue(issueId: string): void; onIssueChanged(): void;
+  onItem(id: string): void; onOpenRule(id: string): void; onOpenIssue(issueId: string): void;
   onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
   const useReading = ui.useReading ?? useVisibleReading;
@@ -181,9 +182,9 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
   const handler = useRef(openItem);
   useLayoutEffect(() => { handler.current = openItem; });
 
-  const columns = useMemo<TableParts<VfRow & { id: string }>['columns']>(() => [
+  const columns = useMemo<TableParts<VfRow & { id: string; label: string }>['columns']>(() => [
     // Reserved column slot: roundState (차수 상태), #3933 k8.
-    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs" title={row.itemId}>{shortUuidsIn(row.itemId)}</span></Button> },
+    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs" title={row.itemId}>{row.label}</span></Button> },
     { id: 'decision', header: vfText.decision[lang], size: VF_REVIEW_COL_SIZE[lang].decision, sortable: false, cell: row => <VfDecisionBadges item={row} /> },
     { id: 'kind', header: vfText.kind[lang], size: VF_REVIEW_COL_SIZE[lang].kind, sortable: false, cell: row => vfText.kindLabel[row.reviewKind][lang] },
     { id: 'actor', header: vfText.decidedBy[lang], size: VF_REVIEW_COL_SIZE[lang].actor, sortable: false, cell: row => {
@@ -196,11 +197,12 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
       });
     } },
     { id: 'at', header: vfText.decidedAt[lang], size: VF_REVIEW_COL_SIZE[lang].at, sortable: false, cell: row => <FeatureTimestamp at={(row.currentDecision ?? row.previousDecision)?.recordedAt} notation="list" /> },
-  ], [lang, shortUuidsIn]);
+  ], [lang]);
 
   const scanning = writes.postSave?.kind === 'scanning' ? writes.postSave : null;
   const linked = !!itemId && drawerAvailable;
-  return <div className="grid min-w-0 grid-cols-1 gap-3 break-keep" data-testid="vf-review-items">
+  const home = useFocusHome<HTMLDivElement>();
+  return <div className="grid min-w-0 grid-cols-1 gap-3 break-keep outline-hidden" data-testid="vf-review-items" {...home}>
     {scanning ? <VfNextPendingScan
       key={scanning.scanId}
       api={api}
@@ -214,7 +216,7 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
       onError={() => writes.scanFailed(scanning.scanId)}
       onWithdraw={onWithdraw}
     /> : null}
-    <VfListRead key={`${browse.read}:${writes.reads}`} generation={browse.read} api={api} params={{ ...target, limit: VF_REVIEW_PAGE_SIZE, filter, exceptions, ...(cursor ? { cursor } : {}) }}
+    <div key={`${browse.read}:${writes.reads}`} className="contents"><VfListRead generation={browse.read} api={api} params={{ ...target, limit: VF_REVIEW_PAGE_SIZE, filter, exceptions, ...(cursor ? { cursor } : {}) }}
       paged={cursor !== undefined} onAnswer={handleListAnswer} onWithdraw={onWithdraw} onRestart={restart}>{data => {
       if (data.verdictRevision === null) return !linked ? <p role="status" className="text-sm text-text-secondary">{tx(vfText.noSnapshot)}</p> : null;
       const { counts, nextCursor } = data;
@@ -232,8 +234,9 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
           </Button>)}
         </div>
       </div>;
+      const labels = vfItemLabels(data.rows, shortUuidsIn);
       return <>
-        {ui.table({ title: tx(vfText.title), rows: data.rows.map(row => ({ ...row, id: row.itemId })), columns, activeRowId: itemId, pageControls,
+        {ui.table({ title: tx(vfText.title), rows: data.rows.map(row => ({ ...row, id: row.itemId, label: labels.get(row.itemId) ?? row.itemId })), columns, activeRowId: itemId, pageControls,
           emptyAction: filtered ? <Button size="toolbar" variant="secondary" onClick={() => step({ filter: 'all', exceptions: [], cursors: [] })}>{tx(vfText.filters.all)}</Button> : null,
           pagination: <div className="flex items-center justify-end gap-2 text-xs">
             <span>{tx(vfText.page(cursors.length + 1))}</span>
@@ -245,11 +248,11 @@ export function VfReviewPanel({ api, ui, writes, projectId, target, itemId, roun
         <VfFollowupSection useReading={useReading} api={api} target={target} review={data} roundOpen={roundOpen} writes={writes}
           resolveVfReport={resolveVfReport} applyShortcut={applyShortcut} onWithdraw={onWithdraw} />
       </>;
-    }}</VfListRead>
+    }}</VfListRead></div>
     {!linked && itemMissing ? <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p> : null}
     {/* The menu draws the item and owns its protected detail read; the Round lends its write owner and after-save receipt. */}
     {linked ? ui.vfItemDetail?.({
-      projectId, target, itemId, roundSeq, attemptNo, writes, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged,
+      projectId, target, itemId, roundSeq, attemptNo, writes, ruleLabels, issueLabels, onOpenRule, onOpenIssue,
       onWithdraw: withdrawItem, onMissing: closeMissingItem, returnFocusRef: opener, onClose: closeItem,
       postSave: detail => <VfPostSaveBanner useReading={useReading} postSave={writes.postSave} itemId={itemId} listPending={listPending}
         detailQuery={detail} roundOpen={roundOpen} followupLocked={writes.followupLocked}

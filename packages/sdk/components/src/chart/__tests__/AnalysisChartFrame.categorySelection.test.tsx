@@ -92,7 +92,7 @@ describe('category projection (#2020)', () => {
     fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
     fireEvent.click(await screen.findByRole('button', { name: /표로 보기/ }));
     const row = screen.getByRole('cell', { name: 'b' }).closest('tr')!;
-    expect(within(row).getAllByRole('cell').map(c => c.textContent)).toEqual(['b', '2', '—']);
+    expect(within(row).getAllByRole('cell').map(c => c.textContent)).toEqual(['b', '2', '데이터 없음']);
     brush([1, 1]);
     expect(summary().textContent).toContain('B: n=0');
   });

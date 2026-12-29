@@ -26,7 +26,7 @@ function setup(options: { opinionCount?: number; undeclared?: boolean; grades?: 
     if (!enabled) return null;
     if (name === 'roundDetail') return round;
     if (name === 'requests') return { rows: [{ id: 'request' }], total: 1 };
-    if (name === 'requestDetail') return { id: String(params.requestId), roundId: 'round', attempts: [{ ...attempt, opinionCount: options.opinionCount ?? 3 }] } as RequestDetail;
+    if (name === 'requestDetail') return { id: String(params.requestId), roundId: round.id, projectId: round.projectId, attempts: [{ ...attempt, opinionCount: options.opinionCount ?? 3 }] } as RequestDetail;
     if (name === 'opinionScale') return { grades: options.undeclared ? [] : options.grades ?? [{ key: 'g2', label: '등급 2' }, { key: 'g1', label: '등급 1' }], marks: [] };
     if (name === 'ruleResults') { const rows = (options.ruleRows ?? rules).filter(r => !params.opinionGrade || (params.opinionGrade === 'none' ? !r.opinion : r.opinion?.grade.key === params.opinionGrade)); return { rows, total: rows.length }; }
     if (name === 'opinions') return params.unlinked ? { rows: options.unlinkedRows ?? [{ itemKey: 'extra', ...summary }], total: 1 } : { rows: options.history ?? history, total: 2 };

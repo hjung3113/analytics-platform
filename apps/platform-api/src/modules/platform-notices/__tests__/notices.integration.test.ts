@@ -16,7 +16,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { uid } from '../../../test-support/ids.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import type { CheckService } from '../../permissions/check-service.js';
 import { createPlatformNoticeService } from '../service.js';
@@ -339,7 +339,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
           ['platform_notice', id],
         )
       ).rows as Array<{ event_type: string; detail: Record<string, unknown> }>;
-    // Its own actors: the global limiter gives an actor 100 requests a minute (server.ts), and these tests would
+    // Its own actors: the global limiter gives an actor 100 requests a minute (composition/core-transport.ts), and these tests would
     // spend the shared `admin`'s share, so every later test would answer 429.
     let owner: Person;
     let reader: Person;
@@ -1147,7 +1147,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
       const service = createPlatformNoticeService({
         db: dbHandle.db,
         checkService: {} as CheckService,
-        audit: createAuditService(),
+        audit: createAuditService(CORE_AUDIT_EVENTS),
         now: () => at,
       });
       const result = await service.homeNotices(

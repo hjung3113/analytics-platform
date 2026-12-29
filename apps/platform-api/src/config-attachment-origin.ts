@@ -1,6 +1,6 @@
 // PUBLIC_ATTACHMENT_ORIGIN validation (issue #402).
 //
-// The value is interpolated verbatim into the CSP (server.ts img-src and
+// The value is interpolated verbatim into the CSP (composition/core-transport.ts img-src and
 // connect-src), so anything beyond a strict origin is a header-injection or
 // breakage risk. Accepted values:
 //   - the quoted literal 'self' (the default; everything same-origin), or

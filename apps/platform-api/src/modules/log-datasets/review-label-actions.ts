@@ -12,6 +12,7 @@ import type { Tx } from '../../db/tx.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type UntypedActionHandlerResult, type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
+import { LOG_DATASETS_AUDIT_EVENTS } from './audit-events.js';
 import { DATASET_MANAGE_MENU_PERMISSION, DATASET_MANAGE_PERMISSION } from './dataset-actions.js';
 import type { LogDatasetsDeps } from './deps.js';
 import { REVIEW_LABEL_INPUT_KEYS, parseReviewLabelInput, validateReviewLabelInput } from './domain/review-label-input.js';
@@ -21,7 +22,7 @@ import { baselineRuleIds, findLabelTarget, insertLabel, runVisibleTo } from './r
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
 export function reviewLabelActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_DATASETS_AUDIT_EVENTS);
 
   const reviewLabelAdd: MenuActionDeclaration = {
     receiptPaths: { targets: ['labelId'], fixed: ['at'] },

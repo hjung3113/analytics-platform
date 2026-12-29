@@ -13,8 +13,6 @@ export type {
   CountVocsQuery,
   VocCountReader,
   VocDetailReader,
-  VocAttachmentReader,
-  VocPublicAttachmentReader,
   VocDisplayIdReader,
   VocGroupedCountArgs,
   VocGroupedCountReader,
@@ -42,10 +40,15 @@ export {
   createVocEmbeddingEnqueuer,
   type VocEmbeddingEnqueuer,
 } from './embedding/enqueue.js';
-export { registerVocJobs, type VocJobDeps } from './jobs/index.js';
+export { VOC_JOB_QUEUES, registerVocJobs, type VocJobDeps } from './jobs/index.js';
 export { insertVocScaleFixture, selectVocForUpdate } from './repo.js';
 export { permissionVocSourceSummary } from './permission-source-projection.js';
 
+export {
+  resolveVocEndpoint,
+  selectEligibleVocLinksForReleasedTask,
+  type ReleasedTaskVocLink,
+} from './link-queries.js';
 export { readVocEvidenceSources } from './evidence-projection.js';
 export {
   vocRecoveryProjection,

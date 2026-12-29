@@ -1,15 +1,8 @@
 import type { Text } from '@ap/kernel';
+import { CYCLE_PANEL_LABELS, cycleVersionNote } from './manifestLabels';
 
-/** Local copy of the host mock-server definitions; mock tests keep both languages aligned. */
-export const CYCLE_VERSION_TEXT = {
-  '3': { ko: 'PRC 구간만, 큐 대기 제외', en: 'Process interval only, queue wait excluded' },
-  '4': { ko: 'PRC 구간과 큐 대기 포함', en: 'Process interval plus queue wait included' },
-} as const;
-
-const cycleVersionNote = {
-  ko: `완료 Job 건수는 버전과 무관하고, 적용된 조건(Context)이 같을 때 두 화면에서 같습니다. Lot은 사이클타임 상세에만 적용되므로 Lot이 걸려 있으면 건수가 다를 수 있습니다. 생산성 개요는 cycle_time v4 (${CYCLE_VERSION_TEXT['4'].ko}), 사이클타임 상세 기본값은 v3 (${CYCLE_VERSION_TEXT['3'].ko})입니다. 그래서 P50·P95는 다를 수 있습니다.`,
-  en: `Completed-job counts ignore version and match across the two screens only when the applied Context is the same; Lot applies on cycle-time detail only, so a Lot filter makes the counts differ. Productivity uses cycle_time v4 (${CYCLE_VERSION_TEXT['4'].en}); cycle-time detail defaults to v3 (${CYCLE_VERSION_TEXT['3'].en}), so P50/P95 can differ.`,
-};
+/** `CYCLE_VERSION_TEXT` lives in `./manifestLabels`: the endpoint declarations name it before any screen mounts. */
+export { CYCLE_VERSION_TEXT } from './manifestLabels';
 
 export const ANALYTICS_MESSAGES = {
 
@@ -53,7 +46,7 @@ export const ANALYTICS_MESSAGES = {
   cycleTimeDrilldownBalanced: { ko: "기본", en: "Balanced" },
   cycleTimeDrilldownFocus: { ko: "집중", en: "Focus" },
   cycleTimeDrilldownStacked: { ko: "세로", en: "Stacked" },
-  cycleTimeDrilldownCycleTimeSummary: { ko: "사이클타임 요약", en: "Cycle time summary" },
+  ...CYCLE_PANEL_LABELS,
   cycleTimeDrilldownCycleTimeSummary2: { ko: "사이클타임 요약", en: "Cycle time summary" },
   cycleTimeDrilldownMin: { ko: "분", en: "min" },
   cycleTimeDrilldownMin2: { ko: "분", en: "min" },
@@ -62,7 +55,6 @@ export const ANALYTICS_MESSAGES = {
   cycleTimeDrilldownAtOrAboveTheDisplayedP95: { ko: "표시된 P95 이상", en: "At or above the displayed P95" },
   cycleTimeDrilldownAppliedPopulationCompletedSyntheticJobs: { ko: "적용 모집단: 완료된 합성 Job", en: "Applied population: completed synthetic jobs" },
   cycleTimeDrilldownRoundedTo01MinCompletedJobs: { ko: "0.1분 반올림 · 완료 Job만 · 느린 실행 = P95 이상(같은 값 포함) · 증감: 직전 같은 길이 기간 대비, 감소가 개선 · 빈 구간 = 데이터 없음", en: "Rounded to 0.1 min · completed jobs only · slow = at or above P95 (including ties) · deltas: previous equal-length period, decreases improve · empty bucket = no data" },
-  cycleTimeDrilldownCycleTimeTrend: { ko: "사이클타임 추세", en: "Cycle time trend" },
   cycleTimeDrilldownCycleTimeTrend2: { ko: "사이클타임 추세", en: "Cycle time trend" },
   cycleTimeDrilldownCycleTimeTrend3: { ko: "사이클타임 추세", en: "Cycle time trend" },
   cycleTimeDrilldownP50P95ByBucketMinutes: { ko: "버킷별 P50/P95 · {grain} · 단위 분", en: "P50/P95 by bucket · {grain} · minutes" },
@@ -71,14 +63,12 @@ export const ANALYTICS_MESSAGES = {
   cycleTimeDrilldownP95PreviousPeriod: { ko: "P95 이전 기간", en: "P95 previous period" },
   cycleTimeDrilldownPreviousPeriodPointsAreForComparisonThe: { ko: "이전 기간 점은 비교용입니다. 목록은 현재 전역 기간의 버킷만 필터합니다.", en: "Previous-period points are for comparison. The list only filters buckets in the current global period." },
   cycleTimeDrilldownTheGrainIsChangingClickAPoint: { ko: "집계 단위를 바꾸는 중입니다. 새 추세가 나타난 뒤 점을 더블클릭하세요.", en: "The grain is changing. Double-click a point once the new trend is shown." },
-  cycleTimeDrilldownCycleTimeDistribution: { ko: "사이클타임 분포", en: "Cycle time distribution" },
   cycleTimeDrilldownCycleTimeDistribution2: { ko: "사이클타임 분포", en: "Cycle time distribution" },
   cycleTimeDrilldownCycleTimeDistribution3: { ko: "사이클타임 분포", en: "Cycle time distribution" },
   cycleTimeDrilldownSplitIntoBinsOnlyShowExecutionsIn: { ko: "구간으로 나눕니다. “이 구간 실행 보기”만 목록을 줄입니다.", en: "Split into bins. Only “Show executions in this range” filters the list." },
   cycleTimeDrilldownJobs: { ko: "건", en: "jobs" },
   cycleTimeDrilldownExecutions2: { ko: "실행 수", en: "Executions" },
   cycleTimeDrilldownShowExecutionsInThisRange: { ko: "이 구간 실행 보기", en: "Show executions in this range" },
-  cycleTimeDrilldownSlowExecutions2: { ko: "느린 실행", en: "Slow executions" },
   cycleTimeDrilldownSlowExecutions3: { ko: "느린 실행", en: "Slow executions" },
   cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation: { ko: "페이지 조건 적용 목록입니다. 느린 실행 기준 {predicate} · 모집단 {population}.", en: "Page-filtered list. Slow-execution predicate {predicate} · population {population}." },
   cycleTimeDrilldownSlowExecutions4: { ko: "느린 실행 목록", en: "Slow executions" },
@@ -111,11 +101,12 @@ export const ANALYTICS_MESSAGES = {
   // ExecutionDetail
   executionDetailCreateVocPlanned: { ko: "VOC 생성(예정)", en: "Create VOC (planned)" },
   executionDetailExecution: { ko: "실행", en: "Execution" },
-  executionDetailAnOccurrenceIsIdentifiedOnlyByEquipmentid: { ko: "occurrence는 (equipmentId, entityType, anchor)로만 식별합니다. 위 Context는 출발 분석의 참조이며 객체 구간을 자르지 않습니다.", en: "An occurrence is identified only by (equipmentId, entityType, anchor). The context above is the source analysis reference and does not clip the object." },
-  executionDetailTimeRoomConditionSelectionLotPpidRecipe: { ko: "Time·room·condition·selection·lot·ppid·recipe·metric은 참조입니다. 상세에서 본 설비로 전역 Selection을 바꾸지 않습니다. VOC 메뉴에는 occurrence page key가 없어 전역 Context만 전달됩니다.", en: "Time, room, condition, selection, lot, ppid, recipe and metric are reference only. This page does not rewrite the global selection to the equipment it shows. VOC has no occurrence page key, so only the global context is carried." },
-  executionDetailReturntoIsAbsentSoBackOpensCycle: { ko: " returnTo가 없어 사이클타임 분석의 현재 Context로 돌아갑니다.", en: " returnTo is absent, so Back opens cycle time with the current context." },
-  executionDetailOccurrenceIdentity: { ko: "Occurrence 식별", en: "Occurrence identity" },
+  executionDetailAnOccurrenceIsIdentifiedOnlyByEquipmentid: { ko: "실행 하나의 상세입니다. 위 기간과 대상 조건은 실행 구간을 자르지 않습니다.", en: "Details of one execution. The time and target conditions above do not clip it." },
+  executionDetailTimeRoomConditionSelectionLotPpidRecipe: { ko: "출발한 화면의 기간과 대상 조건은 실행 구간을 자르지 않습니다. 이 화면의 설비로 다른 메뉴의 설비 선택을 바꾸지 않습니다. VOC 메뉴에는 이 실행이 아니라 조회 조건만 전달됩니다.", en: "The time and target conditions of the source analysis do not clip the execution. This page does not change the equipment selection of other menus. VOC receives the conditions, not this execution." },
+  executionDetailReturntoIsAbsentSoBackOpensCycle: { ko: " 현재 조회 조건으로 사이클타임 분석을 엽니다.", en: " Back opens cycle time with the current conditions." },
   executionDetailIdentityKeySeparateFromTheAnalysisContext: { ko: "분석 Context와 별도인 식별 키 · Lot은 검색 보조", en: "Identity key separate from the analysis context · Lot is a search aid" },
+  executionDetailExecutionKind: { ko: "실행 종류", en: "Execution kind" },
+  executionDetailExecutionKey: { ko: "실행 키", en: "Execution key" },
   executionDetailStartTime: { ko: "시작 시각", en: "Start time" },
   executionDetailLookupRequiresAValidIdentityKey: { ko: "조회에 올바른 식별 키 필요", en: "Lookup requires a valid identity key" },
   executionDetailExecutionDetails: { ko: "실행 상세", en: "Execution details" },
@@ -132,7 +123,7 @@ export const ANALYTICS_MESSAGES = {
   executionDetailProcessSegmentBars: { ko: "공정 구간 막대", en: "Process segment bars" },
   executionDetailBarPositionsUseSecondLengthsTheStart: { ko: "막대 위치는 초 단위 길이입니다. 시작 시각은 식별 키와 별도 필드에서 가져와 그대로 표시합니다. 정확한 값은 아래 표입니다.", en: "Bar positions use second lengths. The start time comes from a field separate from the identity key and is shown as is. Exact values are in the table below." },
   executionDetailSegmentTable: { ko: "구간 표", en: "Segment table" },
-  executionDetailTheParentOccurrenceIsTheIdentityAbove: { ko: "부모 occurrence는 위 식별 키입니다. 별도 조인 키를 만들지 않습니다.", en: "The parent occurrence is the identity above. No extra join key is invented." },
+  executionDetailTheParentOccurrenceIsTheIdentityAbove: { ko: "위에 표시된 실행의 구간입니다.", en: "Segments of the execution shown above." },
   executionDetailStart: { ko: "시작", en: "Start" },
   executionDetailEnd: { ko: "끝", en: "End" },
   executionDetailDurationMin: { ko: "길이 (분)", en: "Duration (min)" },
@@ -145,11 +136,12 @@ export const ANALYTICS_MESSAGES = {
   executionDetailUnconfirmedExecutionsWithoutVerdictEvidenceReviewFlags: { ko: "미확정: 판정 근거가 없는 실행 · 검토 표시: 사람이 확인할 실행", en: "Unconfirmed: executions without verdict evidence · Review flags: executions for human review" },
   executionDetailLineage: { ko: "리니지", en: "Lineage" },
   executionDetailAnExampleLogicalPathTheSourcePath: { ko: "논리 경로 예시입니다. 원천 경로와 지표 버전을 섞지 않습니다.", en: "An example logical path. The source path is not mixed with the metric version." },
-  executionDetailTheKeyAnchorIsOpaqueAndIs: { ko: "식별 키 anchor {anchor}는 불투명한 값이며 시각으로 읽지 않습니다. 서버 envelope의 source는 프로토타입이 모든 조회에 찍는 값입니다.", en: "The key anchor {anchor} is opaque and is not read as a time. The envelope source is the value this prototype stamps on every query." },
+  executionDetailLineagePath: { ko: "실행 기록 → 생산성 집계 → 실행 상세", en: "Execution records → Productivity summary → Execution detail" },
+  executionDetailTheKeyAnchorIsOpaqueAndIs: { ko: "실행 키 {anchor}는 구분하기 위한 값이며 시각이 아닙니다. 출처는 프로토타입이 모든 조회에 똑같이 적는 값입니다.", en: "The execution key {anchor} only tells executions apart and is not a time. The source is the value this prototype writes on every query." },
   executionDetailTheExecutionKindIsMissingFromThe: { ko: "실행 종류가 주소에 없습니다. 목록에서 실행을 다시 여세요.", en: "The execution kind is missing from the address. Open the execution again from the list." },
   executionDetailThisKindOfDetailCannotBeOpened: { ko: "이 종류의 상세는 열 수 없습니다. 실행(job)만 열 수 있습니다.", en: "This kind of detail cannot be opened. Only an execution (job) can be opened." },
-  executionDetailTheExecutionKeyAnchorIsMissingOpen: { ko: "실행 키(anchor)가 없습니다. 목록에서 실행을 다시 여세요.", en: "The execution key (anchor) is missing. Open the execution again from the list." },
-  executionDetailTheExecutionKeyAnchorIsNotIn: { ko: "실행 키(anchor)의 형식이 올바르지 않습니다. 목록에서 실행을 다시 여세요.", en: "The execution key (anchor) is not in the expected form. Open the execution again from the list." },
+  executionDetailTheExecutionKeyAnchorIsMissingOpen: { ko: "실행 키가 없습니다. 목록에서 실행을 다시 여세요.", en: "The execution key is missing. Open the execution again from the list." },
+  executionDetailTheExecutionKeyAnchorIsNotIn: { ko: "실행 키의 형식이 올바르지 않습니다. 목록에서 실행을 다시 여세요.", en: "The execution key is not in the expected form. Open the execution again from the list." },
 
   // ProductivityOverview
   productivityOverviewMetric: { ko: "지표", en: "Metric" },
@@ -339,6 +331,8 @@ export const ANALYTICS_MESSAGES = {
   supportBoxPlot: { ko: "상자그림", en: "Box plot" },
   supportPareto: { ko: "파레토", en: "Pareto" },
   supportBreakdownBar: { ko: "분해 막대", en: "Breakdown bar" },
+  supportSankey: { ko: "생키", en: "Sankey" },
+  supportSplitAnItemByItsParts: { ko: "부분이 있는 항목을 선택해 부분별로 나누기", en: "Select an item that has parts and split it" },
   supportSupported: { ko: "지원", en: "Supported" },
   supportConditional: { ko: "조건부", en: "Conditional" },
   supportUnsupported: { ko: "미지원", en: "Unsupported" },

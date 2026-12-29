@@ -1,8 +1,5 @@
 import { z } from 'zod/v4';
 
-// eslint-disable-next-line ap/no-relative-package-escape -- Emit the shared Round declaration beside the private runtime schemas.
-export { ROUND_RESULT_SEND_ID, ROUND_RESULT_SEND_KEYS, type RoundResultSendInput, type RoundResultSendReceipt, ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from '../../contracts/src/round-workspace.ts';
-
 const uuid = z.guid();
 const nullableText = z.string().nullable();
 const natural = z.number().int().nonnegative();
@@ -44,6 +41,8 @@ export const roundWorkspaceSchema = z.strictObject({
     resultSent: z.strictObject({ at: instant, recipient: z.string(), actorId: z.string().min(1) }).nullable().optional(),
     latestRequestCreatedAt: instant.nullable(),
     latestCompletedVerdict: nullableText.optional(),
+    latestCompletedRequiredUnchecked: natural.nullable().optional(),
+    latestCompletedRequiredUncheckedSubject: z.strictObject({ requestId: uuid, attemptId: uuid }).nullable().optional(),
     latestAttempt: z.strictObject({
       id: uuid, outcome: z.string(), verdict: nullableText, workerKind: nullableText, workerName: nullableText, executorVersion: nullableText,
       startedAt: instant, endedAt: instant.nullable(),

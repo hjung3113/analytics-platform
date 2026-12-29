@@ -104,13 +104,13 @@ it('measures drawn row labels with the display font and reserves room for the wi
   expect(gridRight(option)).toBeGreaterThanOrEqual(20 + 105 + 4);
 });
 
-it('bounds an oversized bar-end label to a narrow chart', () => {
+it('draws no bar-end label that a narrow chart cannot hold whole, and gives its room to the bars (#4747)', () => {
   setChartTextMeasurer(() => 1000);
   const option = build({ stacked: false, valueLabels: undefined, chartWidth: 320,
     rowLabels: { name: 'Runs and share', byCategory: new Map([['R1', 'Long text']]) },
   });
-  expect(gridRight(option)).toBeLessThan(320);
-  expect(option.series).toContainEqual(expect.objectContaining({ label: expect.objectContaining({ overflow: 'truncate' }) }));
+  expect(gridRight(option)).toBe(gridRight(build({ stacked: false, valueLabels: undefined, chartWidth: 320 })));
+  expect(JSON.stringify(option.series)).not.toMatch(/Long text|truncate/);
 });
 
 function grid({ grid: value }: ReturnType<typeof build>) {

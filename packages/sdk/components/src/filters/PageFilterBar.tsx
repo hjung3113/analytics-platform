@@ -4,9 +4,10 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformOptional } from '@ap/kernel/host';
 import { WorkspacePageFilterSummaryContext } from '../archetypes/WorkspaceQueryBar';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { FILTER_MESSAGES } from './messages';
 import { PageFilterExpandedContext } from './pageFilterPresentation';
 import { useCollapsePreference } from './useCollapsePreference';
-import { Button, cn, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
+import { Button, cn, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, isFocusUnclaimed } from '@ap/ui';
 
 export type PageFilterOption = { value: string; label: string };
 
@@ -162,7 +163,8 @@ function CollapsiblePageFilterBar({ mode, defaultCollapsed = false, label, field
   defaultCollapsed?: boolean;
 }) {
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
+  const shared = useMessages(COMPONENTS_MESSAGES);
   const id = useId();
   const panelId = `${id}-panel`;
   // While the first-entry automatic decision is pending (#2502), the arriving applied address resets the draft, so an edit here would vanish (#2515).
@@ -191,7 +193,7 @@ function CollapsiblePageFilterBar({ mode, defaultCollapsed = false, label, field
   useLayoutEffect(() => {
     const cleared = clearedFocus.current;
     clearedFocus.current = null;
-    if (!cleared || appliedChips?.some(chip => chip.key === cleared.key) || document.activeElement !== document.body) return;
+    if (!cleared || appliedChips?.some(chip => chip.key === cleared.key) || !isFocusUnclaimed()) return;
     // A removed clear button must not strand keyboard focus on the document body.
     const buttons = barRef.current?.querySelectorAll<HTMLButtonElement>('[data-page-filter-chip-clear]');
     const firstField = expandedByParent ? fieldsRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]') : null;
@@ -234,7 +236,7 @@ function CollapsiblePageFilterBar({ mode, defaultCollapsed = false, label, field
     {appliedChips && appliedChips.length > 0 && <div role="group" aria-label={m('pageFilterAppliedRegion')}
       className="mt-3 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-subtle pt-2 text-xs">
       <span className="text-text-secondary">{m('pageFilterAppliedLabel')}</span>
-      {appliedChips.map(chip => <AppliedConditionChip key={chip.key} chip={chip} clearLabel={m('tableFilterClearOne', { label: chip.label })} onClear={clearChip} />)}
+      {appliedChips.map(chip => <AppliedConditionChip key={chip.key} chip={chip} clearLabel={shared('tableFilterClearOne', { label: chip.label })} onClear={clearChip} />)}
     </div>}
     {/* Always mounted; carries only real summary changes that happened while collapsed (see the baseline effect above). */}
     <div aria-live="polite" className="sr-only">{liveText}</div>

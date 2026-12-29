@@ -1,14 +1,14 @@
 // EvidenceRef: a pointer to a source line, never the line (design §3.2, ADR-0119 §3). `{ fileRef, line, fileSha256, note? }` and nothing
 // else: an extra key such as `text` or `excerpt` is refused, not dropped, so a caller cannot smuggle a body into stored state. Pure.
 
+import type { EvidenceRef as SharedEvidenceRef } from '@ap/feature-shared';
+
 export const EVIDENCE_FILE_REF_MAX = 1024;
 export const EVIDENCE_NOTE_MAX = 500;
 export const EVIDENCE_REFS_MAX = 100;
 
-export interface EvidenceRef {
-  fileRef: string;
-  line: number;
-  fileSha256: string;
+/** The shared location plus the explorer's own note. */
+export interface EvidenceRef extends SharedEvidenceRef {
   note?: string;
 }
 

@@ -1,4 +1,4 @@
-import { OPEN_PERMISSION_REQUEST_STATUS_VALUES, type PermissionRequestStatus } from '@ap/feature-shared/enums';
+import { OPEN_PERMISSION_REQUEST_STATUS_VALUES, type PermissionRequestStatus } from '@ap/feature-shared/core';
 import { stateLiteral } from '../../db/schema/check-values.js';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';

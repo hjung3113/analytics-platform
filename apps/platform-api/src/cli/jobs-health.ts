@@ -1,9 +1,8 @@
 // Read-only health of scheduled pg-boss queues. Never selects job/schedule payloads.
 // Usage: node dist/cli/jobs-health.js [--queue <name>]
 // Environment: DATABASE_URL (runtime role). Exit 0: all ok; 1: unhealthy/error; 2: usage.
-import pg from 'pg';
-
 import { type Queryable, UsageError, parseInventoryArgs } from './jobs-inventory.js';
+import { createCliPool } from './pool.js';
 
 // Include queues with missing cron registrations: absence must not silently pass health checks.
 export const SCHEDULED_QUEUES = [
@@ -111,7 +110,7 @@ async function main(): Promise<void> {
   if (filter.state !== undefined) throw new UsageError('Only --queue is supported.');
   const url = process.env.DATABASE_URL;
   if (!url) throw new UsageError('DATABASE_URL is required.');
-  const pool = new pg.Pool({ connectionString: url, max: 1, statement_timeout: 30_000, connectionTimeoutMillis: 10_000 });
+  const pool = createCliPool({ connectionString: url, max: 1, statement_timeout: 30_000, connectionTimeoutMillis: 10_000 });
   try {
     const rows = await collectHealth(pool, filter.queue);
     console.info(JSON.stringify(rows, null, 2));

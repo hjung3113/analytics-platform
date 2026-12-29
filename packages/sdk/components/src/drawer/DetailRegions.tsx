@@ -5,7 +5,7 @@ import { cn, TransientOverlayScope, useSurfacePaused } from '@ap/ui';
 import { createPortal } from 'react-dom';
 import { PageHeldStatusContext } from '../archetypes/pageHeldStatus';
 import { HeldScrollContext, ScrollOwner } from '../heldScroll';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { DRAWER_MESSAGES } from './messages';
 import { LoadingSkeletonLines } from '../state/LoadingSkeletonLines';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { HeldRegionGeometry } from './HeldRegionGeometry';
@@ -126,7 +126,7 @@ function PageRegionAnswer({ root, identity, reading, standIn, announce, children
   const paused = useSurfacePaused();
   const { t } = useI18n();
   const platform = useHostPlatformOptional();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DRAWER_MESSAGES);
   const parts = useLoadingParts();
   const [answer, setAnswer] = useState<ReactNode>(reading ? null : children);
   if (!reading && answer !== children) setAnswer(children);
@@ -150,7 +150,7 @@ function PageRegionAnswer({ root, identity, reading, standIn, announce, children
       waitWhile={() => parts.size > 0} onGaveUp={() => platform?.toast(m('detailPlaceNotRestored'))} />
     {reading && <div ref={placeholder} data-detail-reading-stand-in className={holding ? 'sticky top-[var(--held-stand-in-top,var(--page-sticky-offset,0px))]' : undefined}>
       {relocate ? createPortal(status, destination) : status}
-      <div aria-hidden="true" inert data-detail-default-stand-in={standIn == null ? '' : undefined} className={standIn == null ? 'space-y-2 brightness-95' : undefined}>
+      <div aria-hidden="true" inert data-detail-default-stand-in={standIn == null ? '' : undefined} className={standIn == null ? 'space-y-2 brightness-(--stand-in-brightness)' : undefined}>
         {standIn ?? <LoadingSkeletonLines rows={3} appearance="panel" />}
       </div>
     </div>}
@@ -311,7 +311,7 @@ function ReadingScrollKeeper(props: ReadingScrollProps) {
 function ComposedReadingScrollKeeper({ regionsRoot, mainOf, parts, reading, parent }: ReadingScrollProps & { parent: ScrollOwner }) {
   const owner = useMemo(() => new ScrollOwner(regionsRoot, parent, 'region'), [regionsRoot, parent]);
   const platform = useHostPlatformOptional();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DRAWER_MESSAGES);
   useEffect(() => { owner.connect(); }, [owner]);
   return <HeldRegionGeometry owner={owner} holding={reading}
     areas={root => AREAS.map(area => areaOf(root, area, mainOf))}
@@ -332,7 +332,7 @@ function LegacyReadingScrollKeeper({ regionsRoot, mainOf, parts, reading }: Read
   const place = useRef<Offsets>({ main: 0, properties: 0 });
   const phase = useRef<Phase>({ kind: 'tracking' });
   const platform = useHostPlatformOptional();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DRAWER_MESSAGES);
   // The shell's status notice, read when a restore gives up (the effect keeps no stale copy of it).
   const notice = useRef<() => void>(() => undefined);
   useLayoutEffect(() => { notice.current = () => platform?.toast(m('detailPlaceNotRestored')); });

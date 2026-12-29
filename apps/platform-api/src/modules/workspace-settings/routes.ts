@@ -1,5 +1,8 @@
-import { PERMISSION_SELF_APPROVAL_VALUES } from '@ap/feature-shared/enums';
-import { coverageThresholdsPatchSchema, coverageThresholdsSchema } from '@ap/feature-shared';
+import {
+  PERMISSION_SELF_APPROVAL_VALUES,
+  coverageThresholdsPatchSchema,
+  coverageThresholdsSchema,
+} from '@ap/feature-shared/core';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 

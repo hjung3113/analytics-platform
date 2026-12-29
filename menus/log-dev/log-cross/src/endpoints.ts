@@ -15,6 +15,7 @@ export type VfReviewState = 'decidable' | 'hold' | 'missing';
 export type VfDecisionSummary = {
   decisionId: string;
   choice: VfDecisionChoice;
+  classification: 'defect' | 'practice' | 'false_positive' | 'close_unverified' | 'legacy_reject';
   version: number;
   actor: { id: string; displayName: string };
   recordedAt: string;
@@ -37,6 +38,7 @@ export type VfQueueRowBase = {
   softwareLabel: string | null;
   roundSeq: number;
   itemId: string;
+  title?: string;
   itemKind: string;
   reviewKind: VfReviewKind;
   reviewState: VfReviewState;

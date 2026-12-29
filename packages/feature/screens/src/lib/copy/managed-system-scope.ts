@@ -1,6 +1,6 @@
 export const SCOPE_SELECTOR_COPY = {
   allLabel: '전체 시스템',
-  disabledReason: '이 화면은 모든 시스템을 함께 봅니다',
+  disabledReason: '전체 시스템을 보는 화면이라 선택 불가',
   workspaceAll: '전체',
   assignedPrefix: '내 담당:',
   assignedCountPrefix: '내 담당',

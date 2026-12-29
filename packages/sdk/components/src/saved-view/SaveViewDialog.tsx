@@ -2,7 +2,7 @@ import { useId, useRef, useState, type RefObject } from 'react';
 import type { Result, SavedViewContext, SavedViewKind } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, Checkbox, FormSurfaceHost, FormSurfaceSubmit, useFormSurface, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { failureText, panelBadgeText, summarizeContext } from './text';
 import { VisibilityOptionsPicker, type VisibilityOption } from './VisibilityOptionsPicker';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
@@ -32,6 +32,7 @@ export type SaveViewDialogProps = {
   /** Where focus goes when the dialog closes (e.g. the save menu button). Without it, the element focused when the dialog opened is used if it is still on the page. */
   returnFocusRef?: RefObject<HTMLElement | null>;
   saveBlock?: SaveBlock;
+  newMenuViewBlock?: SaveBlock;
   onSubmit: (input: SaveViewSubmit) => Promise<Result<unknown>>;
 };
 
@@ -41,9 +42,9 @@ export function SaveViewDialog(props: SaveViewDialogProps) {
   return props.open ? <FormSurfaceHost lang={lang}><DialogBody {...props} lang={lang} opener={opener} /></FormSurfaceHost> : null;
 }
 
-function DialogBody({ units, updatable, initialMode, initialName = '', showMyMenus, context, hasDraft, panels, visibilityOptions = [], onSubmit, onOpenChange, returnFocusRef, saveBlock, lang, opener }: SaveViewDialogProps & { lang: 'ko' | 'en'; opener: RefObject<HTMLElement | null> }) {
+function DialogBody({ units, updatable, initialMode, initialName = '', showMyMenus, context, hasDraft, panels, visibilityOptions = [], onSubmit, onOpenChange, returnFocusRef, saveBlock, newMenuViewBlock, lang, opener }: SaveViewDialogProps & { lang: 'ko' | 'en'; opener: RefObject<HTMLElement | null> }) {
   const { t, tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const [defaults] = useState(() => ({
     mode: updatable && initialMode !== 'new' ? 'update' as const : 'new' as const,
     unit: units[0] ?? 'menu-view',
@@ -68,8 +69,9 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
 
   const values = { mode, unit, name, visibility, myMenu };
   const close = () => onOpenChange(false);
+  const activeBlock = saveBlock ?? (!updating && unit === 'menu-view' ? newMenuViewBlock : undefined);
   let disabledReason: string | { describedBy: string } | undefined;
-  if (saveBlock) disabledReason = { describedBy: saveBlockId };
+  if (activeBlock) disabledReason = { describedBy: saveBlockId };
   else if (nameMissing) disabledReason = m('svNameRequired');
   const surface = useFormSurface({
     modal: true,
@@ -85,6 +87,10 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
         if (result.ok) {
           surface.markSaved();
           close();
+        } else if (updating && result.reason === 'conflict') {
+          setFailure(m('svFailureOverwriteConflict') + (result.detail ? ` (${result.detail})` : ''));
+        } else if (result.detail && 'code' in result && (result.code === 'save-unknown' || result.code === 'gone' || (updating && result.code === 'list-unread'))) {
+          setFailure(result.detail);
         } else setFailure(failureText(result, tx) + (result.detail ? ` (${result.detail})` : ''));
       } catch {
         setFailure(m('svFailureUnavailable'));
@@ -154,7 +160,7 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
             </ul>
           </section>
           {failure && <p role="alert" className="text-xs text-text-danger-label">{failure}</p>}
-          {saveBlock && <SaveBlockNotice id={saveBlockId} block={saveBlock} />}
+          {activeBlock && <SaveBlockNotice id={saveBlockId} block={activeBlock} />}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => surface.requestExit()}>{t('cancel')}</Button>
             <FormSurfaceSubmit {...surface.submitProps}>{m('svSubmit')}</FormSurfaceSubmit>

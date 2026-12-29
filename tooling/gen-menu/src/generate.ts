@@ -11,6 +11,7 @@ import {
 } from './templates.ts';
 import { writeAppFile } from './app-write.ts';
 import { CODEOWNERS, insertCodeowner } from './codeowners.ts';
+import { OWNERS_JSON, insertOwnerRow } from './owners-json.ts';
 
 export { GenMenuError };
 
@@ -580,6 +581,7 @@ export type GeneratePlan = {
   packageRel: string;
   edits: FileEdit[];
   codeownerLine?: string;
+  ownerRowLine?: string;
 };
 
 export type GenerateArgs = {
@@ -643,7 +645,7 @@ export function planGenerate(args: GenerateArgs): GeneratePlan {
   // F9: every path this generator reads or writes must resolve inside the real root.
   const realRoot = realpathSync(root);
   for (const consumerRoot of ['menus', 'platform']) checkInsideRoot(realRoot, join(root, consumerRoot), `${consumerRoot}/`);
-  for (const rel of [MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS, APP_PKG, CODEOWNERS]) checkInsideRoot(realRoot, join(root, rel), rel);
+  for (const rel of [MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS, APP_PKG, CODEOWNERS, OWNERS_JSON]) checkInsideRoot(realRoot, join(root, rel), rel);
 
   const menusText = readText(root, MENUS_TS);
   const stylesText = readText(root, STYLE_CSS);
@@ -770,6 +772,11 @@ export function planGenerate(args: GenerateArgs): GeneratePlan {
     { relPath: APP_PKG, after: pkgEdit },
   ];
   if (ownerEdit !== undefined) edits.push({ relPath: CODEOWNERS, after: ownerEdit.after });
+  // The architecture gate refuses a package without an owner role; a root without the list has no gate.
+  const roleEdit = existsSync(join(root, OWNERS_JSON))
+    ? insertOwnerRow(readText(root, OWNERS_JSON), packageRel, placement === 'platform' ? 'platform-feature' : 'menu')
+    : undefined;
+  if (roleEdit !== undefined) edits.push({ relPath: OWNERS_JSON, after: roleEdit.after });
 
   return {
     root,
@@ -779,6 +786,7 @@ export function planGenerate(args: GenerateArgs): GeneratePlan {
     packageRel,
     edits,
     codeownerLine: ownerEdit?.line,
+    ownerRowLine: roleEdit?.line,
   };
 }
 
@@ -865,5 +873,6 @@ export function editSummary(plan: GeneratePlan): string[] {
     `${STYLE_CSS}: ${styleLine(plan.inputs)}`,
     `${APP_PKG}: ${depLine(plan.inputs)}`,
     ...(plan.codeownerLine === undefined ? [] : [`${CODEOWNERS}: ${plan.codeownerLine}`]),
+    ...(plan.ownerRowLine === undefined ? [] : [`${OWNERS_JSON}: ${plan.ownerRowLine}`]),
   ];
 }

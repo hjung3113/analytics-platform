@@ -1,14 +1,16 @@
-// #1871: test files run in parallel only when no database variable is set. Integration suites share one Postgres and
-// clean up each other's fixtures, so any DB variable (some suites gate on DATABASE_URL_MIGRATE alone) keeps the run serial.
+// #1871: suites that share one Postgres clean up each other's fixtures, so any DB variable (some suites gate on
+// DATABASE_URL_MIGRATE alone) keeps the run serial. Only a run whose files have their own clones is parallel (#4451,
+// `test-support/__tests__/vitest-config-serial.test.ts`); it needs CI_PG_ADMIN_URL, which these cases leave out.
 import { afterEach, expect, it, vi } from 'vitest';
 
 // The config sits outside `src` (tsc rootDir), so it is imported by a runtime path, not a static specifier.
 const CONFIG_PATH = '../../vitest.config.ts';
 const DB_VARS = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID'] as const;
-const saved = Object.fromEntries(DB_VARS.map((name) => [name, process.env[name]]));
+const TOUCHED = [...DB_VARS, 'CI_PG_ADMIN_URL'] as const;
+const saved = Object.fromEntries(TOUCHED.map((name) => [name, process.env[name]]));
 
 afterEach(() => {
-  for (const name of DB_VARS) {
+  for (const name of TOUCHED) {
     if (saved[name] === undefined) delete process.env[name];
     else process.env[name] = saved[name];
   }
@@ -16,7 +18,7 @@ afterEach(() => {
 });
 
 async function fileParallelism(env: Partial<Record<(typeof DB_VARS)[number], string>>): Promise<boolean | undefined> {
-  for (const name of DB_VARS) delete process.env[name];
+  for (const name of TOUCHED) delete process.env[name];
   Object.assign(process.env, env);
   vi.resetModules();
   const { default: config } = (await import(/* @vite-ignore */ CONFIG_PATH)) as { default: { test?: { fileParallelism?: boolean } } };

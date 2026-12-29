@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { workspaceSettingsUpdatedDetailSchema } from '../workspace-settings.js';
+import { workspaceSettingsUpdatedDetailSchema } from '../../core/audit/workspace-settings.js';
 
 const pair = { good_min_percent: 80, warn_min_percent: 50 };
 const diff = { from: { good_min_percent: 75, warn_min_percent: 40 }, to: pair };

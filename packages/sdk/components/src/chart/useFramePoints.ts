@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ANALYSIS_SELECTION_MAX_VALUES } from '@ap/kernel';
 import type { AnalysisSelection } from '@ap/contracts';
 import type { AnalysisChartFrameProps, ChartPoint, ChartPointAction, ChartSeries } from './AnalysisChartFrame';
-import { isNotApplicable } from './chartApplicability';
+import { classifySlot, indexSeriesSlot } from './chartApplicability';
 import { chartPointKey } from './chartStatus';
 import type { chartBasisAnchor, drillBasisChoices } from './ChartDrillBasisMenu';
 import { useChartPositionTracking } from './useChartPositionTracking';
@@ -39,17 +39,18 @@ export function useFramePointEntries(
   const pointEntries = useMemo(() => {
     if (zoomOnly) return [];
     return realSeries.flatMap((series, i) => {
-      // A missing category is projected as null for the plot and table, but it has no point to select.
-      const sourceCategories = xType === 'category' ? new Set(itemAt(visible, i).points.map(([x]) => x)) : null;
+      // A missing category or split row is projected as null for the plot and table, but it has no record to select.
+      const slotIndex = indexSeriesSlot(series);
       return series.points.flatMap(([x, value], index) => {
-        if (isNotApplicable(series, x, value)) return [];
+        const state = classifySlot(slotIndex, x);
+        if (state === 'not-applicable' || state === 'none') return [];
         const point = { x, seriesId: series.id, value };
-        if ((sourceCategories && !sourceCategories.has(x)) || isPointSelectable?.(point) === false) return [];
+        if (isPointSelectable?.(point) === false) return [];
         const plotValue = itemPercentSeries ? itemAt(itemAt(itemPercentSeries, i).points, index)[1] : value;
         return [{ key: chartPointKey(point), point, series, plotValue }];
       });
     });
-  }, [realSeries, visible, xType, zoomOnly, isPointSelectable, itemPercentSeries]);
+  }, [realSeries, zoomOnly, isPointSelectable, itemPercentSeries]);
   return pointEntries;
 }
 
@@ -200,11 +201,13 @@ export function useFramePointSelection(
     setPicker(previous => key === previous.key ? previous : { ...previous, key });
   }, []);
   const selectedPoint = (pickedPoint ?? restored)?.point ?? points[0];
-  const choosePoint = useCallback((point: ChartPoint, { add }: { add: boolean }) => {
+  const pointChosen = Boolean(pickedPoint ?? restored) || selectedPointKeys.length > 0;
+  const choosePoint = useCallback((point: ChartPoint, { add, publish = true }: { add: boolean; publish?: boolean }) => {
     const key = chartPointKey(point);
     setSelectedPointKey(key);
+    const publishSet = publish ? selectSet : undefined;
     let outputWritten = false;
-    if (selectSet) {
+    if (publishSet) {
       const previous = urlSet?.values ?? [];
       let values = [point.x];
       if (add) {
@@ -212,12 +215,12 @@ export function useFramePointSelection(
         else if (previous.length >= ANALYSIS_SELECTION_MAX_VALUES) return;
         else values = [...previous, point.x];
       }
-      outputWritten = selectSet(values.length ? { shape: 'set', values } : null) === 'written';
+      outputWritten = publishSet(values.length ? { shape: 'set', values } : null) === 'written';
     }
     if (markSelection) {
       let next = [key];
       if (add) next = selectedPointKeys.includes(key) ? selectedPointKeys.filter(value => value !== key) : [...selectedPointKeys, key];
-      if (selectSet && add && urlSet?.values.includes(point.x)) {
+      if (publishSet && add && urlSet?.values.includes(point.x)) {
         const removed = new Set(pointEntries.filter(entry => entry.point.x === point.x).map(entry => entry.key));
         next = selectedPointKeys.filter(value => !removed.has(value));
       }
@@ -226,7 +229,7 @@ export function useFramePointSelection(
       markSelection.onChange({ pointKeys: next }, { replace: outputWritten });
       return;
     }
-    if (selectSet) return;
+    if (publishSet) return;
     setSelectedPointKeys(previous => {
       if (add) return previous.includes(key) ? previous : [...previous, key];
       return previous.length === 1 && previous[0] === key ? previous : [key];
@@ -239,7 +242,7 @@ export function useFramePointSelection(
   const resetPointSelection: (empty: readonly []) => void = setSelectedPointKeys;
   return {
     pointKeys, points, canSelectPoint, pointControls, pointToolsInMore, setSelectedPointKey, selectedPointKeys,
-    chosenPoints, selectedPoint, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
+    chosenPoints, selectedPoint, pointChosen, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
   };
 }
 

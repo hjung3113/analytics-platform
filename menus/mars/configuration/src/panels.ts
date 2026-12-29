@@ -1,6 +1,6 @@
 import type { PanelDeclaration } from '@ap/contracts';
 import { AXIS_KEY, CONFIGURATION_CONTEXT_KEYS, HW_DAYS_KEY, configurationDetailEndpoint, configurationExportEndpoint, configurationHistoryEndpoint, configurationLendingEndpoint, configurationPivotEndpoint, configurationTreeEndpoint, configurationTreeNavigationEndpoint, TREND_ITEM_KEY } from './endpoints';
-import { MESSAGES } from './messages';
+import { CONFIGURATION_LABELS as MESSAGES } from './manifestLabels';
 
 const context = CONFIGURATION_CONTEXT_KEYS;
 const comparison = [{ key: 'mode' }, { key: 'ref' }] as const;

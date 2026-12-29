@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useI18n, usePlatform, type MenuEntry } from '@ap/kernel';
+import { placeableMenus } from '@ap/kernel/host';
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@ap/ui';
-import { placeableMenus } from './boardMenus';
 import { boardText } from './text';
 
 /** `분석 화면 넣기`: the board-declared menus the user can open, grouped by business system (docs/16 §4). */

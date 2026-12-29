@@ -1,10 +1,6 @@
-/** Internal native engine presentation. Module constants keep theme/options identity across renders. */
-export const dockTheme = {
-  name: 'ap', className: 'ap-dock', gap: 8,
-  dndOverlayBorder: '2px solid var(--color-accent-primary)',
-  dndTabIndicator: 'line' as const,
-  dndPanelOverlay: 'group' as const,
-};
-export const dockDndEdges = { size: { type: 'percentage' as const, value: 50 }, activationSize: { type: 'pixels' as const, value: 30 } };
-const contentOverlay = { size: { type: 'percentage' as const, value: 50 }, smallWidthBoundary: 0, smallHeightBoundary: 0 };
-export const dockDropOverlayModel = ({ location }: { location: string }) => location === 'content' ? contentOverlay : undefined;
+/** Activation bands are independent of the painted half-group split target. */
+export const DOCK_EDGE_BAND = 30;
+export const DOCK_CONTENT_BAND = 0.2;
+
+/** The dock canvas and detached add-panel preview use the same stylesheet. */
+export const DOCK_SURFACE_CLASS = 'ap-dock';

@@ -37,10 +37,10 @@ describe('chart theme defaults (#2725)', () => {
       expect([x.get(['axisLabel', 'fontSize']), y.get(['nameTextStyle', 'fontSize'])]).toEqual([12, 12]);
     });
   });
-  it('lays bars out at most 40px wide with 35% category and 12% bar gaps', () => {
+  it('lays upright Frame columns out at most 64px wide (theme default 40px) with 35% category and 12% bar gaps', () => {
     resolved(frame([series('a', 'bar')]), model => {
       const bar = model.getSeriesByIndex(0);
-      expect([bar.get('barMaxWidth'), bar.get('barCategoryGap'), bar.get('barGap')]).toEqual([40, '35%', '12%']);
+      expect([bar.get('barMaxWidth'), bar.get('barCategoryGap'), bar.get('barGap')]).toEqual([64, '35%', '12%']);
     });
   });
 });
@@ -79,7 +79,9 @@ describe('axis break and heights (#2725)', () => {
   it('draws the break mark at the baseline start of a fitted line chart only', () => {
     const [mark] = frame([high('line')], { yFit: true, axisBreak: 'bottom' }).graphic!;
     expect(mark).toMatchObject({ left: 47, bottom: 40, silent: true });
-    expect(frame([high('line')], { yFit: true, axisBreak: 'top' }).graphic![0]).toMatchObject({ top: 12 });
+    expect(frame([high('line')], { yFit: true, axisBreak: 'top' }).graphic![0]).toMatchObject({ top: 23 });
+    // Without a unit no name stands above the plot, so the plot starts higher (#4605).
+    expect(frame([high('line')], { unit: '', yFit: true, axisBreak: 'top' }).graphic![0]).toMatchObject({ top: 12 });
     expect(frame([high('line')], { yFit: true }).graphic).toBeUndefined();
     expect(frame([high('line')], { axisBreak: 'bottom' }).graphic).toBeUndefined();
     expect(frame([high('bar')], { yFit: true, axisBreak: 'bottom' }).graphic).toBeUndefined();

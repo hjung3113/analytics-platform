@@ -6,6 +6,7 @@ import { type SQL, sql } from 'drizzle-orm';
 
 import { itemCommentReferences } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
+import type { ParsedRowReference } from '../../../lib/input/row-references.js';
 import { attachmentArchivedSql } from '../../attachments/index.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import type { Viewer } from './access-visibility.js';
@@ -30,7 +31,7 @@ export async function insertItemCommentReferences(
   tx: Tx,
   viewer: Viewer,
   comment: { id: string; itemId: string },
-  refs: readonly RowReference[],
+  refs: readonly ParsedRowReference[],
 ): Promise<void> {
   if (refs.length === 0) return;
   await tx.insert(itemCommentReferences).values(refs.map((ref, i) => ({

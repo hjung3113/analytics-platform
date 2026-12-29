@@ -6,6 +6,7 @@ import { testAdapter } from '@ap/kernel/testing';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import HwTimePage from '../../../HwTimePage';
 import { answer, registry, renderOverview, requests, session } from '../test-support';
+import { drawn } from '../../../shared/test-support';
 
 beforeEach(() => { requests.length = 0; });
 afterEach(cleanup);
@@ -30,7 +31,7 @@ it('shows no hierarchy nodes before applying a query', async () => {
 
 it('shows a queried type outside the former catalog and its returned Motion and Module', async () => {
   await renderOverview('&selectedEquipmentIds=CVD0150&moduleType=AL&drillMotion=Equalize', selectedEquipment, { waitForData: false });
-  const tree = await screen.findByRole('tree', { name: '계층' });
+  const tree = await drawn(() => screen.getByRole('tree', { name: '계층' }));
   expect(types()).toContain('AL');
   expect(within(tree).getByRole('treeitem', { name: 'Equalize' })).toBeTruthy();
   expect(within(tree).getByRole('treeitem', { name: 'AL1' })).toBeTruthy();

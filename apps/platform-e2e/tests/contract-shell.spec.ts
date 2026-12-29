@@ -24,6 +24,14 @@ async function expectContextBounds(page: Page) {
     expect(box!.x + box!.width).toBeLessThanOrEqual(row!.x + row!.width);
   }
 }
+/** Opens the personal settings window from the user menu and waits for its items. */
+async function openPersonalSettings(page: Page) {
+  await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '사용자 메뉴' }).click();
+  await page.getByRole('menuitem', { name: '개인 설정' }).click();
+  const settings = page.getByRole('dialog', { name: '개인 설정' });
+  await expect(settings.getByRole('radiogroup', { name: '언어' })).toBeVisible();
+  return settings;
+}
 async function overflowCount(page: Page) {
   const trigger = contextBar(page).getByRole('button', { name: /^조건 \d+개 더 보기$/ });
   return await trigger.count() ? Number((await trigger.innerText()).slice(1)) : 0;
@@ -267,28 +275,27 @@ test.describe('페이지 머리 신뢰 표시 양보 (#4036)', () => {
   for (const width of [1280, 1440]) for (const lang of ['ko', 'en'] as const) for (const state of states) {
     test(`${width}px ${lang} ${state.name}: 상세 패널이 열려도 머리가 넘치지 않는다`, async ({ page }, testInfo) => {
       // The in-process mock has no response interception hook for assessments and logic versions.
-      // Replace only the equipment drill reply in this test's served module, keeping its data and all other replies.
-      await page.route(/\/src\/dev\/mock-assembly\.tsx(?:\?|$)/, async route => {
-        const response = await route.fetch();
-        const body = await response.text();
-        const original = 'return adapter.menuQuery(request, signal);';
-        expect(body.split(original)).toHaveLength(2);
-        await route.fulfill({ response, body: body.replace(original, `
-          return adapter.menuQuery(request, signal).then(reply => {
+      // Replace only the equipment drill reply through the mock assembly's adapter seam, keeping its data and all other replies.
+      await page.addInitScript(({ confirmedKinds, mixed }) => {
+        type Reply = { outcome: string; trust?: { source: string; updatedAt: string }; assessments: { kind: string }[] };
+        type Request = { endpoint: string; params: { level?: string } };
+        type Adapter = { menuQuery(request: Request, signal?: AbortSignal): Promise<Reply> };
+        Object.assign(window, { __apE2E: { adapter: (inner: Adapter): Adapter => ({
+          ...inner,
+          menuQuery: (request, signal) => inner.menuQuery(request, signal).then(reply => {
             if (request.endpoint !== 'analytics.productivity.drill' || request.params.level !== 'equipment' ||
                 reply.outcome !== 'ok' || !reply.trust) return reply;
-            const confirmed = ${JSON.stringify(state.confirmed)};
-            const sourceLogicVersions = ${state.mixed} ? ['v1', 'v2'] : undefined;
+            const trust = reply.trust;
             return {
               ...reply,
-              trust: { ...reply.trust, provisional: true, sourceLogicVersions },
-              assessments: reply.assessments.map(({ kind }) => confirmed.includes(kind)
-                ? { kind, state: 'confirmed', statusSource: reply.trust.source, observedAt: reply.trust.updatedAt }
+              trust: { ...trust, provisional: true, sourceLogicVersions: mixed ? ['v1', 'v2'] : undefined },
+              assessments: reply.assessments.map(({ kind }) => confirmedKinds.includes(kind)
+                ? { kind, state: 'confirmed', statusSource: trust.source, observedAt: trust.updatedAt }
                 : { kind, state: 'clear' })
             };
-          });
-        `) });
-      });
+          })
+        }) } });
+      }, { confirmedKinds: [...state.confirmed] as string[], mixed: !!state.mixed });
       await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${PRODUCTIVITY.replace('&roomNames=PHOTO', '')}&drillRoom=CVD&drillStgroup=STG-CVD-A&drillEquipment=CVD0149`);
@@ -863,7 +870,7 @@ test.describe('플랫폼 홈 · 전역 화면 (ADR-0028, ADR-0070)', () => {
     await evidence(page, testInfo, 'viewer-home-global');
   });
 
-  test('mock 홈 첫 줄은 내 담당·최근 방문이고 빈 최근 방문도 빈 안내로 남으며 즐겨찾기·시스템 목록은 아래에 있다 (#1998)', async ({ page }) => {
+  test('mock 홈에서 내 담당 아래에 즐겨찾기를, 오른쪽에 최근 방문을 표시한다 (#4380)', async ({ page }) => {
     await signInAs(page, 'viewer');
     await page.goto('/home');
     await expect(page.getByRole('heading', { name: '플랫폼 홈' })).toBeVisible();
@@ -885,12 +892,13 @@ test.describe('플랫폼 홈 · 전역 화면 (ADR-0028, ADR-0070)', () => {
     const systems = await page.getByRole('region', { name: '업무 시스템' }).boundingBox();
     const assigned = await page.getByRole('region', { name: '내 담당 개선 아이템' }).boundingBox();
     const recent = await page.getByRole('heading', { name: '최근 방문' }).locator('xpath=ancestor::section[1]').boundingBox();
-    const favorites = await page.getByRole('heading', { name: '즐겨찾기' }).boundingBox();
+    const favorites = await page.getByRole('heading', { name: '즐겨찾기' }).locator('xpath=ancestor::section[1]').boundingBox();
     expect(Math.abs(assigned!.y - recent!.y)).toBeLessThan(2);
     expect(assigned!.x + assigned!.width).toBeLessThanOrEqual(recent!.x);
     expect(assigned!.y + assigned!.height).toBeLessThanOrEqual(favorites!.y);
-    expect(recent!.y + recent!.height).toBeLessThanOrEqual(favorites!.y);
-    expect(favorites!.y).toBeLessThan(systems!.y);
+    expect(Math.abs(assigned!.x - favorites!.x)).toBeLessThan(2);
+    expect(favorites!.x + favorites!.width).toBeLessThanOrEqual(recent!.x);
+    expect(Math.max(favorites!.y + favorites!.height, recent!.y + recent!.height)).toBeLessThanOrEqual(systems!.y);
   });
 
   test('홈의 도구 진입은 설비 Top View라는 이름의 목록 링크다 (#1998)', async ({ page }) => {
@@ -900,7 +908,7 @@ test.describe('플랫폼 홈 · 전역 화면 (ADR-0028, ADR-0070)', () => {
     const tools = systems.getByRole('link', { name: /^설비 Top View / });
     await expect(tools).toBeVisible();
     await expect(tools).toHaveAttribute('href', /^\/tools\/eqv-topview(?:\?|$)/);
-    await expect(systems.locator('svg')).toHaveCount(0);
+    await expect(tools.locator(':scope > svg[aria-hidden="true"]')).toHaveCount(1);
     await expect(tools.locator('..')).toHaveJSProperty('tagName', 'LI');
   });
 
@@ -1066,27 +1074,39 @@ test.describe('전역 기능 자리 (ADR-0070, 06 §9.1·§10)', () => {
     await expect.poll(() => new URL(page.url()).pathname).toBe('/permission-requests');
   });
 
-  test('사용자 메뉴의 언어 항목이 화면 언어를 바꾼다', async ({ page }) => {
+  test('사용자 메뉴의 개인 설정 창에서 화면 언어를 바꾼다', async ({ page }) => {
     await signInAs(page, 'viewer');
     await page.goto('/home');
-    const rail = page.getByRole('navigation', { name: '시스템 레일' });
-    await rail.getByRole('button', { name: '사용자 메뉴' }).click();
-    await page.getByRole('menuitem', { name: /^언어/ }).click();
+    const korean = await openPersonalSettings(page);
+    await korean.getByRole('radiogroup', { name: '언어' }).getByRole('radio', { name: 'English' }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-    await page.getByRole('menuitem', { name: /^Language/ }).click();
+    const english = page.getByRole('dialog', { name: 'Personal settings' });
+    await english.getByRole('radiogroup', { name: 'Language' }).getByRole('radio', { name: '한국어' }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
   });
 
-  test('움직임 하위 메뉴는 화면 아래 가장자리에서 12px 띄워 연다', async ({ page }, testInfo) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+  test('개인 설정 창에서 움직임을 바꾸고, 뒤로 가기로 닫으면 아래 화면이 그대로다', async ({ page }, testInfo) => {
     await signInAs(page, 'viewer');
     await page.goto('/home');
-    await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '사용자 메뉴' }).click();
-    await page.getByRole('menuitem', { name: /^움직임/ }).click();
-    const submenu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') });
-    await expect(submenu).toBeVisible();
-    await expect.poll(async () => { const box = await settledBox(submenu); return box && Math.round(box.y + box.height); }).toBeLessThanOrEqual(888);
-    await evidence(page, testInfo, 'motion-submenu-1440');
+    await expect(mainHeading(page)).toBeVisible();
+    const address = page.url();
+    // A mark on the element itself: a screen that was mounted again does not have it.
+    const main = page.locator('#platform-main');
+    await main.evaluate(element => { element.setAttribute('data-e2e-kept', ''); });
+    const settings = await openPersonalSettings(page);
+    const motion = settings.getByRole('radiogroup', { name: '움직임' });
+    await expect(motion.getByRole('radio', { name: '컴퓨터 설정 따르기' })).toBeChecked();
+    await motion.getByRole('radio', { name: '움직임 줄이기' }).click();
+    await expect(motion.getByRole('radio', { name: '움직임 줄이기' })).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
+    await evidence(page, testInfo, 'personal-settings');
+    await page.goBack();
+    await expect(settings).toHaveCount(0);
+    await expect(page).toHaveURL(address);
+    await expect(main).toHaveAttribute('data-e2e-kept', '');
+    await expect(mainHeading(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: '사용자 메뉴' })).toBeFocused();
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
   });
 
   for (const width of [1440, 1024]) {
@@ -1140,7 +1160,8 @@ test.describe('화면 오류 격리 (06 §4 전역 Error Boundary)', () => {
   });
 
   test('배포 뒤 낡은 셸 조각(알림 팝오버 청크)이 404여도 현재 화면·내비게이션·알림 단추는 남고, 조각 안에서 다시 시도를 보인다 (#1981)', async ({ page }, testInfo) => {
-    await page.route('**/pages/RecentInbox.tsx*', route => route.abort());
+    // The chunk by its source name: `RecentInbox.tsx` on the dev server, `RecentInbox-<hash>.js` in the built app.
+    await page.route(/\/RecentInbox(\.tsx|-[\w-]+\.js)/, route => route.abort());
     await page.goto(PRODUCTIVITY);
     await expect(mainHeading(page)).toHaveText('생산성 개요');
     const rail = page.getByRole('navigation', { name: '시스템 레일' });
@@ -1509,11 +1530,11 @@ test.describe('메뉴 이동 포커스 (06 §26)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(mainHeading(page)).toBeFocused();
     await evidence(page, testInfo, 'palette-menu-heading-focus');
-    // Rail section button, by keyboard: the new title takes the focus.
+    // Rail section button, by keyboard: its menu is open already, so its tab comes back as it was left and focus stays on the button (ADR-0190).
     await railSection(page, '설비관리').focus();
     await page.keyboard.press('Enter');
     await expect(mainHeading(page)).toHaveText('설비 마스터');
-    await expect(mainHeading(page)).toBeFocused();
+    await expect(railSection(page, '설비관리')).toBeFocused();
     await evidence(page, testInfo, 'rail-section-heading-focus');
     // System switcher, by keyboard: open focuses the current card, Tab stays inside, a real choice closes it and the title takes the focus.
     await systemSwitcher(page).focus();

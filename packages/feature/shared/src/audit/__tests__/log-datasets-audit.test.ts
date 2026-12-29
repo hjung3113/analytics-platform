@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import { LOG_DATASETS_AUDIT_EVENT_DETAIL_SCHEMAS } from '../log-datasets.js';
+import { LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS } from '../log-lifecycle.js';
+
+// The Dataset events and the Log lifecycle event a suite run leads to.
+const AUDIT_EVENT_DETAIL_SCHEMAS = { ...LOG_DATASETS_AUDIT_EVENT_DETAIL_SCHEMAS, ...LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS };
 
 const ID = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
 const DIGEST = 'a'.repeat(64);

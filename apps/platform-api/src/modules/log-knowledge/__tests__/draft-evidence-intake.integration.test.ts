@@ -274,6 +274,26 @@ describe.skipIf(!runIntegration)('knowledge draft evidence intake (#1474 X-h)', 
     expect(await revisions(first.draftId)).toHaveLength(1);
   });
 
+  it('projects the latest own open draft for the handoff picker', async () => {
+    const actor = await person('developer', ['knowledge.draft.create']);
+    const closed = await own(actor);
+    await sql(`update knowledge.draft set status = 'withdrawn', closed_at = now(), closed_by = $2, row_version = row_version + 1, updated_at = now() where id = $1`, [closed.draftId, actor.actor_id]);
+    const other = await own(stranger);
+    const title = `${TAG} picker`;
+    const open = await own(actor, { title });
+    const update = await run(tx => intake.append(tx, actor, {
+      draftId: open.draftId, expectedVersion: open.version, refs: [ref({ line: 2 })] as never,
+      sourceOwner: 'fab-team', origin: ORIGIN,
+    }));
+
+    const rows = await run(tx => intake.listOwnOpen(tx, actor, { limit: 50 }));
+    expect(rows.map(row => row.draftId)).not.toContain(other.draftId);
+    expect(rows).toEqual([{
+      draftId: open.draftId, title, ownerLabel: `${TAG}-m`, status: 'draft',
+      evidenceCount: 2, version: update.version, updatedAt: expect.any(String),
+    }]);
+  });
+
   it('append: the same pointer with a padded fileRef is a no-op, also at 20 stored pointers (not too_many)', async () => {
     const first = await own(author, { refs: Array.from({ length: 20 }, (_, i) => ref({ line: i + 1 })) });
     const again = await run((tx) =>

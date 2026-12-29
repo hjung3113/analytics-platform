@@ -23,11 +23,12 @@
 | 작업 | 1. 계약 | 2. 폴더 지침 | 3. 코드 |
 | --- | --- | --- | --- |
 | 패널 빌려주기·원본 메뉴에서 열기 | [Kernel §5 패널 빌려주기](contract/kernel/05-01-panel-declaration.md#패널-빌려주기-s2) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/registry/LentPanel.tsx` |
-| 패널 추가·패널 설정 서랍·따라가기/붙잡기 | [차트 §16 종류별 상호작용](contract/chart/16-05-interaction-by-chart-type.md#종류별-상호작용) | [components](../packages/sdk/components/AGENTS.md) | `packages/sdk/components/src/workspace/PanelSettingsDrawer.tsx` |
+| 패널 추가·패널 설정 서랍·따라가기/선택 유지 | [차트 §16 종류별 상호작용](contract/chart/16-05-interaction-by-chart-type.md#종류별-상호작용) | [components](../packages/sdk/components/AGENTS.md) | `packages/sdk/components/src/workspace/PanelSettingsDrawer.tsx` |
 | 코어 서버 시간 도메인 판정 | [Kernel §6.3](contract/kernel/06-04-time-contract.md#ctx-time) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/menu-dispatch/time-domain.ts` |
 | 코어 서버 배포판 실행·업그레이드·롤백 | [배포판 실행 안내](../ops/platform-api/docs/release/run-guide.md) | [운영 도구](../ops/platform-api/README.md) | `ops/platform-api/scripts/release` |
 | 메뉴 화면 추가·수정 | [06 플랫폼 계약](contract/platform-ui-contract.md)(§5·§29) | [menus](../menus/AGENTS.md) | `menus/<space>/<group>/src/index.ts` |
 | HW Time 계층·행렬·분석 차트 | [차트 §16](contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract) | [hw-time](../menus/mars/hw-time/AGENTS.md) | `menus/mars/hw-time/src/pages/analysis` |
+| MCC 시간선·시간 조각 조회 | [MCC 메뉴 명세](../menus/mars/mcc/docs/mcc.md) | [menus](../menus/AGENTS.md) | `menus/mars/mcc/src/endpoints.ts` |
 | Kernel 동작(Registry·Context·URL·Scope·조회) | [Kernel §4–6](contract/kernel.md) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/platform/platform.tsx` |
 | 서버 계약·어댑터(실서버 전환 포함) | [실서버 연결 체크리스트](integration/real-server-checklist.md) | [http-adapter](../packages/host/http-adapter/AGENTS.md) | `packages/host/http-adapter/src` |
 | 현재 조건 공유·짧은 공유 링크 | [Cross-menu §22](contract/cross-menu-links.md#22-cross-menu-context-link) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/contracts/src/links` |
@@ -83,7 +84,10 @@
 | 16 | [design/analysis-board.md](design/analysis-board.md) |
 | 17 | [product/platform-requirements.md](product/platform-requirements.md) |
 | 18 | [design/user-analysis-menu-direction.md](design/user-analysis-menu-direction.md) |
+| 19 | [design/platform-functions-by-menu.md](design/platform-functions-by-menu.md) (Deferred) |
+| 20 | [design/mcc-timeline-analysis.md](design/mcc-timeline-analysis.md) |
+| 21 | [design/conditional-highlight.md](design/conditional-highlight.md) |
 
 ## 상태 표기
 
-문서는 Decided / Candidate / Open / Deferred를 구분한다. 규칙은 [docs/AGENTS.md](AGENTS.md). `.agents/`의 스킬·명령·외부 레퍼런스는 tooling 자산이며 제품 설계를 확정하지 않는다([`.agents/README.md`](../.agents/README.md)). 조사·리뷰 기록(`docs/research/`, `docs/reviews/`)은 권위 문서가 아니라 읽기 경로에 두지 않는다(#4007).
+문서는 Decided / Candidate / Open / Deferred를 구분한다. 규칙은 [docs/AGENTS.md](AGENTS.md). `.agents/`의 스킬과 작업 흐름 설정은 tooling 자산이며 제품 설계를 확정하지 않는다([`.agents/README.md`](../.agents/README.md)). 조사·리뷰 기록(`docs/research/`, `docs/reviews/`)은 권위 문서가 아니라 읽기 경로에 두지 않는다(#4007).

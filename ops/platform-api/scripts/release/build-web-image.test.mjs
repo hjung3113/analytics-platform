@@ -42,6 +42,34 @@ test('edge packaging rejects mock and empty-snapshot dist before Docker, and acc
   }
 });
 
+// #4550: a file the Dockerfile copies but the temporary context lacks breaks only the --dist form.
+test('the --dist context holds every file the Dockerfile copies', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ap-web-context-'));
+  try {
+    const dist = join(root, 'dist');
+    const bin = join(root, 'bin');
+    mkdirSync(dist);
+    mkdirSync(bin);
+    writeFileSync(join(dist, 'index.html'), '<html>fixture</html>');
+    writeFileSync(join(dist, 'menu-declarations.snapshot.json'), '{"version":1}');
+    const sources = [...dockerfile.matchAll(/^COPY (?!--from)(\S+) \S+$/gm)].map((m) => m[1]);
+    assert.ok(sources.includes('ops/platform-api/edge/precompress-brotli.mjs'));
+    // The context is docker's last argument and is deleted when the script ends, so the stub looks at it.
+    writeFileSync(
+      join(bin, 'docker'),
+      '#!/bin/sh\nfor ctx; do :; done\nfor f in $SOURCES; do test -e "$ctx/$f" || { echo "missing $f" >&2; exit 1; }; done\n',
+      { mode: 0o755 },
+    );
+    const run = spawnSync('bash', [script, '--dist', dist], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SOURCES: sources.join(' ') },
+    });
+    assert.equal(run.status, 0, run.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('the Dockerfile itself checks the production declaration snapshot', () => {
   const root = mkdtempSync(join(tmpdir(), 'ap-dockerfile-check-'));
   try {

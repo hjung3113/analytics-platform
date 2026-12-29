@@ -10,6 +10,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { executionAttempts, executionRequests } from '../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { DEFAULT_MAX_ATTEMPTS } from './domain/queue-input.js';
 import type { SampleSet } from './domain/sample-set.js';
 import { insertRequest } from './repositories/queue-write.js';
@@ -55,7 +56,7 @@ export function suiteRequestDigest(suiteRunItemId: string, sampleManifestDigest:
 }
 
 const q = executionRequests;
-const audit = createAuditService();
+const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
 export const lifecycleSuiteRequests: SuiteRequestPort = {
   async lockRunQuota(tx, workspaceId, actorId) {

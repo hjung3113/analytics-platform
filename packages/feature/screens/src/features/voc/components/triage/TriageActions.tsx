@@ -65,10 +65,10 @@ export function TriageActions({
       </button>
 
       {/* Secondary actions row.
-          REV-2 #2 / NEW-1: disable secondary buttons while a mutation is pending
-          so the user cannot start a second mutation that would mark the first
-          call — its optimistic row is restored at once, the request keeps
-          running, and it is compensated if it succeeds. */}
+          Confirm, Finding and postpone stay disabled while the shown VOC has an
+          unanswered command (including undo) or while the panel's previous
+          command has no answer yet, protecting the pending command from being
+          preempted. */}
       <div className="flex gap-2">
         {/* Finding 만들기 */}
         <button

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type ScatterSpec } from '../AnalysisChart';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 
 // The chunk behind `EChart` is loaded with the file, outside any test's wait (#3597).
@@ -19,8 +19,6 @@ echarts.use([SVGRenderer]);
  * wait stretched to 2.1 s beside another vitest run on the 16-core WSL2 host (#3597). Under 2× the slowest measured.
  */
 const FIRST_CHART_MOUNT_WAIT = { timeout: 4000 } as const;
-/** The warm-up mount's wait plus the test's own: the default 5 s was reached (5.4 s) beside another vitest run and a saturated CPU (#3597). */
-const CHART_TEST_TIMEOUT = 10_000;
 
 type ChartLike = {
   setOption: (option: object, opts?: unknown) => void;
@@ -138,7 +136,7 @@ describe('scatter category groups keep tooltips and labels current after renames
 
     expect(drawnTexts(plot)).toEqual(expect.arrayContaining(['EQ-0103', 'EQ-0104', 'PM1', 'PM2']));
     act(() => hoverPoint(chart, [0, 4]));
-    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0103 · 모듈: PM1 · 소요 시간 (s): 4 s');
+    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0103 · 모듈: PM1 · 소요 시간: 4 s');
 
     const callsBeforeGroupRename = state.setOptionCalls;
     await act(async () => { view.rerender(declared(specOf('설비', 'EQ-0999'))); });
@@ -146,30 +144,29 @@ describe('scatter category groups keep tooltips and labels current after renames
     expect(drawnTexts(plot)).toContain('EQ-0999');
     expect(drawnTexts(plot)).not.toContain('EQ-0103');
     act(() => hoverPoint(chart, [0, 4]));
-    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0999 · 모듈: PM1 · 소요 시간 (s): 4 s');
+    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0999 · 모듈: PM1 · 소요 시간: 4 s');
 
     const callsBeforeHeaderRename = state.setOptionCalls;
     await act(async () => { view.rerender(declared(specOf('장비', 'EQ-0999'))); });
     expect(state.setOptionCalls).toBeGreaterThan(callsBeforeHeaderRename);
     act(() => hoverPoint(chart, [0, 4]));
-    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 장비: EQ-0999 · 모듈: PM1 · 소요 시간 (s): 4 s');
+    expect(tooltipText(plot)).toBe('ID: p1 · 이름: p1 · 그룹: G · 장비: EQ-0999 · 모듈: PM1 · 소요 시간: 4 s');
 
     const callsBeforeEqual = state.setOptionCalls;
     await act(async () => { view.rerender(declared(specOf('장비', 'EQ-0999'))); });
     expect(state.setOptionCalls).toBe(callsBeforeEqual);
-  }, CHART_TEST_TIMEOUT);
+  });
 
-  it('reads hovered point tooltip and axis group text from option data rather than stale closures', () => {
-    type Datum = { value: number[]; tooltipText?: string; name?: string; header?: string };
+  it('reads axis group text from option data rather than stale closures', () => {
+    type Datum = { value: number[]; name?: string; header?: string };
     type Series = { id?: string; data: Datum[]; renderItem?: (p: { dataIndex: number; coordSys: unknown }, api: unknown) => { children: { type: string; style?: { text?: string } }[] } };
-    type Option = { series: Series[]; tooltip: { formatter: (p: { seriesIndex?: number; dataIndex?: number; data?: Datum }) => string } };
+    type Option = { series: Series[]; tooltip: { formatter: (p: { seriesIndex?: number; dataIndex?: number }) => string } };
 
     const before = scatterData(specOf('Rack', 'R1'), 'en', 's').option([]) as Option;
-    const after = scatterData(specOf('Tool', 'R9'), 'en', 's').option([]) as Option;
 
-    // Point tooltip formatter must read the hovered datum rather than closed-over headers/tableValues.
-    expect(before.tooltip.formatter({ seriesIndex: 0, dataIndex: 0, data: after.series[0]!.data[0] })).toBe(
-      'ID: p1 · Name: p1 · Group: G · Tool: R9 · 모듈: PM1 · 소요 시간 (s): 4 s',
+    // The tooltip is written when it opens, for the hovered point. A held drawing asks the newest formatter (the test above).
+    expect(before.tooltip.formatter({ seriesIndex: 0, dataIndex: 0 })).toBe(
+      'ID: p1 · Name: p1 · Group: G · Rack: R1 · 모듈: PM1 · 소요 시간: 4 s',
     );
 
     // __scatterGroups custom series must store name/header on its data and render from that datum.

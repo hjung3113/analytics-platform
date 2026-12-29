@@ -11,6 +11,7 @@ import type { HwTimeTrendData } from '../../endpoints';
 import { manifests } from '../../index';
 import { useHwTimeTrend } from '../data';
 import { TrendPanel } from './TrendPanel';
+import { drawn } from '../test-support';
 
 vi.mock('@ap/components', async importOriginal => {
   const actual = await importOriginal<typeof import('@ap/components')>();
@@ -70,7 +71,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(
 describe('TrendPanel with keepPrevious (#2077 MEN-48)', () => {
   it('keeps showing the previous result without labelling an added ID unavailable until the current result arrives', async () => {
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Harness /></PlatformProvider></I18nProvider>);
-    await waitFor(() => expect(screen.getByTestId('trend-series').textContent).toBe('PHOTO0103.H1'));
+    await drawn(() => expect(screen.getByTestId('trend-series').textContent).toBe('PHOTO0103.H1'));
     expect(screen.queryByText('현재 Scope·조건에 없는 행')).toBeNull();
 
     holdNext = true;
@@ -88,7 +89,7 @@ describe('TrendPanel with keepPrevious (#2077 MEN-48)', () => {
 
   it('shows both rows with no unavailable label once the current result includes the added ID', async () => {
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Harness /></PlatformProvider></I18nProvider>);
-    await waitFor(() => expect(screen.getByTestId('trend-series').textContent).toBe('PHOTO0103.H1'));
+    await drawn(() => expect(screen.getByTestId('trend-series').textContent).toBe('PHOTO0103.H1'));
 
     holdNext = true;
     fireEvent.click(screen.getByRole('button', { name: 'add-b' }));

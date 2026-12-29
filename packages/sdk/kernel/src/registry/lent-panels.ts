@@ -5,7 +5,8 @@ import {
 import { messageText, queryMissingSentence } from '../i18n';
 import { lentOutputProblem, menuAnalysisSelections } from './analysis-selections';
 import type { RegisteredPanel } from './panels';
-import { CONTEXT_LABELS, type MenuEntry } from './registry';
+import { CONTEXT_LABELS } from '../context/contextLabels';
+import type { MenuEntry } from './registry';
 import { isIdShape } from './shapes';
 
 export type LentPanelBindingValues = {

@@ -1,23 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { useVocList } from '../useVocList';
-
-function makeWrapper() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
+import { jsonResponse } from '../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 const ITEM = {
   id: 'voc-1',
@@ -53,7 +39,7 @@ describe('useVocList', () => {
     const { result, rerender } = renderHook(
       (params: Parameters<typeof useVocList>[0]) => useVocList(params),
       {
-        wrapper: makeWrapper(),
+        wrapper: makeQueryWrapper(),
         initialProps: { view: 'triage', limit: 1, pinVocId: 'voc-1' },
       },
     );
@@ -80,7 +66,7 @@ describe('useVocList', () => {
     });
     const { result, rerender } = renderHook(
       (params: Parameters<typeof useVocList>[0]) => useVocList(params),
-      { wrapper: makeWrapper(), initialProps: { view: 'triage', pinVocId: 'voc-1' } },
+      { wrapper: makeQueryWrapper(), initialProps: { view: 'triage', pinVocId: 'voc-1' } },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     const page = result.current.data;

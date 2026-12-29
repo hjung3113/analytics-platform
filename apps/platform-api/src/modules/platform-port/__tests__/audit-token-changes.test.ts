@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PlatformAuditRow } from '../../core/audit/index.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { toAuditEvent } from '../audit-service.js';
 
 const row = (over: Partial<PlatformAuditRow>): PlatformAuditRow => ({
@@ -16,14 +17,14 @@ const row = (over: Partial<PlatformAuditRow>): PlatformAuditRow => ({
 
 describe('toAuditEvent changes (#1690)', () => {
   it('releases the scopes of an issued token as [null, "a, b"]', () => {
-    expect(toAuditEvent(row({ scopes: ['voc.read', 'task.read'] })).changes).toEqual({
+    expect(toAuditEvent(row({ scopes: ['voc.read', 'task.read'] }), SHIPPED_AUDIT_ACTIONS).changes).toEqual({
       scopes: [null, 'voc.read, task.read'],
     });
   });
 
   it('releases the scopes of a revoked token as ["a, b", null]', () => {
     expect(
-      toAuditEvent(row({ eventType: 'api_token.revoke', scopes: ['voc.read', 'task.read'] })).changes,
+      toAuditEvent(row({ eventType: 'api_token.revoke', scopes: ['voc.read', 'task.read'] }), SHIPPED_AUDIT_ACTIONS).changes,
     ).toEqual({ scopes: ['voc.read, task.read', null] });
   });
 
@@ -33,6 +34,6 @@ describe('toAuditEvent changes (#1690)', () => {
     ['another subject carrying scopes', row({ subjectType: 'voc', eventType: 'voc_created', scopes: ['x'] })],
     ['a non-issue/revoke token event', row({ eventType: 'api_token.auth_failed', scopes: ['x'] })],
   ])('has no changes key for %s', (_name, input) => {
-    expect(Object.hasOwn(toAuditEvent(input), 'changes')).toBe(false);
+    expect(Object.hasOwn(toAuditEvent(input, SHIPPED_AUDIT_ACTIONS), 'changes')).toBe(false);
   });
 });

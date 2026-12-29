@@ -1,6 +1,8 @@
 import type { ScatterSeriesOption } from 'echarts/charts';
 import { chartReferenceLineTheme, type chartTheme } from './EChart';
-import type { ScatterSpec } from './AnalysisChart';
+import { chartMarkFontSize } from './chartMarks';
+import type { ScatterSpec, TimeScatterSpec } from './AnalysisChart';
+import type { FitText } from './chartTextLayout';
 import { statusColor, type ChartStatus } from './chartStatus';
 
 export type ChartReferenceAxis = 'x' | 'y';
@@ -35,10 +37,8 @@ export type ChartReferenceOptions = {
 };
 
 type Theme = ReturnType<typeof chartTheme>;
-type MarkLine = NonNullable<ScatterSeriesOption['markLine']>;
-type MarkArea = NonNullable<ScatterSeriesOption['markArea']>;
-// ECharts MarkLineModel defaults to two decimals before MarkLineView checks the axis extent.
-const MARK_LINE_PRECISION = 2;
+type MarkLine = NonNullable<ScatterSeriesOption['markLine']> & { fitText?: FitText };
+type MarkArea = NonNullable<ScatterSeriesOption['markArea']> & { fitText?: FitText };
 
 export function isFiniteReferenceMark(mark: ChartReferenceMark) {
   return mark.type === 'line' ? Number.isFinite(mark.value) : Number.isFinite(mark.from) && Number.isFinite(mark.to);
@@ -48,10 +48,7 @@ export function referenceValues(marks: readonly ChartReferenceMark[] | undefined
   const valid = (marks ?? []).filter(mark => mark.axis === axis && isFiniteReferenceMark(mark));
   const hasBandExtent = bandExtent !== undefined && valid.some(mark => mark.type === 'band');
   if (bandExtent === 'required' && !hasBandExtent) return [];
-  return valid.flatMap(mark => {
-    if (mark.type === 'band') return [mark.from, mark.to];
-    return hasBandExtent ? [mark.value, Number(mark.value.toFixed(MARK_LINE_PRECISION))] : [mark.value];
-  });
+  return valid.flatMap(mark => mark.type === 'band' ? [mark.from, mark.to] : [mark.value]);
 }
 
 type FrameMarkLine = { y: number; label: string; unit?: string; metricVersion?: string };
@@ -60,32 +57,52 @@ export function frameReferenceLines(lines: readonly FrameMarkLine[], axis: Chart
   return lines.map(({ y, ...line }) => ({ ...line, type: 'line', axis, value: y }));
 }
 
-export function scatterReferenceMarks(spec: ScatterSpec) {
+export function scatterReferenceMarks(spec: ScatterSpec | TimeScatterSpec) {
   return (spec.referenceMarks ?? spec.referenceLines?.map<ChartReferenceMark>(line => ({ ...line, type: 'line' })))?.filter(isFiniteReferenceMark);
 }
 
-type LinePlacement = { scatterX?: boolean; histogramMidpoint?: number };
+/** One row of reference-label text above a histogram plot. Two rows fit the histogram grid's 32px top margin. */
+const histogramLabelRow = () => Math.ceil(chartMarkFontSize() * 1.1);
+
+/** Vertical reference lines in value order. */
+export const verticalLines = (marks: readonly ChartReferenceMark[]) => marks
+  .filter((mark): mark is ChartReferenceLine => mark.type === 'line' && mark.axis === 'x').sort((a, b) => a.value - b.value);
+
+type LinePlacement = {
+  scatterX?: boolean;
+  histogramMidpoint?: number;
+  axisSide?: 'left' | 'right';
+};
 
 export function referenceLineOption(theme: Theme, marks: readonly ChartReferenceMark[] | undefined, placement: LinePlacement = {}): MarkLine {
   const style = theme.referenceLine;
   const histogram = placement.histogramMidpoint !== undefined;
+  // Labels of neighbouring limits point at each other, so they alternate between two rows.
+  const ranked = histogram ? verticalLines(marks ?? []) : [];
   return {
     ...style,
+    fitText: 'reference',
+    // The engine would round a value to two decimals: a limit of milliseconds in seconds then stands beside its place, or off an axis that ends on it.
+    precision: -1,
     ...(histogram ? { symbol: ['none', 'none'] } : {}),
     data: marks?.flatMap<NonNullable<MarkLine['data']>[number]>(mark => {
       if (mark.type !== 'line') return [];
       const color = mark.tone ? statusColor({ tone: mark.tone, label: mark.label }) : style.lineStyle.color;
       if (mark.axis === 'x' && placement.histogramMidpoint !== undefined) {
         return [{ name: mark.label, xAxis: mark.value, lineStyle: { type: style.lineStyle.type, color },
-          label: chartReferenceLineTheme.histogramXLabel(style.label.position, color, mark.label, mark.value < placement.histogramMidpoint) }];
+          label: chartReferenceLineTheme.histogramXLabel(style.label.position, color, mark.label, mark.value < placement.histogramMidpoint,
+            ranked.indexOf(mark) % 2 ? -histogramLabelRow() : 0) }];
       }
+      const sidePosition = mark.axis === 'y' && placement.axisSide === 'left' ? 'insideStartTop' as const : undefined;
       return [{
         name: mark.label,
         [mark.axis === 'x' ? 'xAxis' : 'yAxis']: mark.value,
         ...(mark.tone ? { lineStyle: { color } } : {}),
         ...(mark.axis === 'x' && placement.scatterX
           ? { label: { ...chartReferenceLineTheme.scatterXLabel, ...(mark.tone ? { color } : {}) } }
-          : mark.tone ? { label: { color } } : {}),
+          : (sidePosition || mark.tone)
+            ? { label: { ...(sidePosition ? { position: sidePosition } : {}), ...(mark.tone ? { color } : {}) } }
+            : {}),
       }];
     }),
   };
@@ -101,11 +118,11 @@ export function referenceBandData(theme: Theme, marks?: readonly ChartReferenceM
   });
 }
 
-export function referenceMarkOptions(theme: Theme, marks?: readonly ChartReferenceMark[]): { markLine?: MarkLine; markArea?: MarkArea } {
+export function referenceMarkOptions(theme: Theme, marks?: readonly ChartReferenceMark[], placement: LinePlacement = {}): { markLine?: MarkLine; markArea?: MarkArea } {
   const valid = marks?.filter(isFiniteReferenceMark);
   const bands = referenceBandData(theme, valid);
   return {
-    ...(valid?.some(mark => mark.type === 'line') ? { markLine: referenceLineOption(theme, valid) } : {}),
-    ...(bands.length ? { markArea: { silent: true, data: bands } } : {}),
+    ...(valid?.some(mark => mark.type === 'line') ? { markLine: { ...referenceLineOption(theme, valid, placement), fitText: 'reference' as const } } : {}),
+    ...(bands.length ? { markArea: { silent: true, fitText: 'reference' as const, data: bands } } : {}),
   };
 }

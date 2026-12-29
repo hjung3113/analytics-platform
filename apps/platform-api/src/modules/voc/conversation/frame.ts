@@ -1,7 +1,9 @@
 // Shared lock, permission, sanitization, and idempotency frames for VOC conversations.
+import { type FeatureSurface, SHARED_ALLOWLISTS } from '@ap/feature-shared';
 import type { Db } from '../../../db/client.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
+import { pgError } from '../../../lib/pg-unique-violation.js';
 import { sanitizeRichContentOrThrow } from '../../../lib/rich-content/sanitize-or-throw.js';
 import type { RoleLevel } from '../../auth/session-service.js';
 import type { IdempotencyService } from '../../core/idempotency/idempotency-service.js';
@@ -36,19 +38,33 @@ export async function lockVocForConversationCommand(
   return row;
 }
 
-export function runConversationCommand<TBody>(args: {
+// 128 KiB stored-response bound for the three VOC conversation commands: the
+// stored payload is the single entry receipt (without `voc`), and one large
+// rich-content entry can exceed the 16 KiB default. Matches platform-notices/service.ts.
+export const CONVERSATION_REPLAY_MAX_BYTES = 128 * 1024;
+
+export function runConversationCommand<TBody, TStored = TBody>(args: {
   db: Db;
   idempotencyService: Pick<IdempotencyService, 'lookup' | 'record'>;
   actorId: string;
   idempotencyKey: string;
   requestHash: string;
   recoveryWorkspaceId?: string;
+  toStoredBody?: (body: TBody) => TStored;
+  onReplay: (
+    tx: Tx,
+    stored: { status: number; body: TStored },
+  ) => Promise<TBody>;
   work: (tx: Tx) => Promise<TBody>;
 }): Promise<{ status: number; body: TBody }> {
-  return runIdempotentCommand({ ...args, status: 201 });
+  return runIdempotentCommand({
+    ...args,
+    status: 201,
+    responseBodyMaxBytes: CONVERSATION_REPLAY_MAX_BYTES,
+  });
 }
 
-// ── Permission helper (reused from service.ts pattern) ────────────────────────
+// ── Permission helpers (shared by first run and idempotent replay) ────────────
 
 /**
  * Re-evaluates voc.triage capability for the actor on the given MS inside `tx`.
@@ -66,6 +82,37 @@ export async function checkTriageCapability(
     { workspace_id: actor.workspace_id, managed_system_id: managedSystemId },
     { tx },
   );
+}
+
+/**
+ * Enforces voc.triage write access (admin or MS-scoped developer grant).
+ * Shared by the first run and `onReplay` of public update and internal comment.
+ */
+export async function assertTriageWriteAccess(
+  checkService: CheckService,
+  tx: Tx,
+  actor: ConversationActor,
+  managedSystemId: string,
+): Promise<void> {
+  const decision = await checkTriageCapability(checkService, tx, actor, managedSystemId);
+  if (decision.allow !== true) {
+    throw mapTriageDenyToHttpError(decision.reason, actor.role_level, managedSystemId);
+  }
+}
+
+/**
+ * Enforces reporter-only write access.
+ * Shared by the first run and `onReplay` of reporter reply.
+ */
+export function assertReporterWriteAccess(
+  actor: ConversationActor,
+  reporterId: string,
+): void {
+  if (actor.actor_id !== reporterId) {
+    throw new HttpError('permission.denied', 'only the reporter may post a reporter reply', {
+      reason: 'not_reporter',
+    });
+  }
 }
 
 /**
@@ -97,11 +144,11 @@ export function mapTriageDenyToHttpError(
 // ── Sanitize helper ───────────────────────────────────────────────────────────
 
 export function sanitizeOrThrow(
-  surface: 'public-update' | 'reporter-reply' | 'internal-comment',
+  surface: Exclude<FeatureSurface, 'voc-description'>,
   doc: unknown,
 ): unknown {
   return sanitizeRichContentOrThrow({
-    surface,
+    allowlist: SHARED_ALLOWLISTS[surface],
     doc,
     fieldPath: ['body_rich_content'],
   });
@@ -115,27 +162,13 @@ export function sanitizeOrThrow(
  * expected Postgres error code for application-level RAISE EXCEPTION.
  */
 export function isTriggerActorMismatchError(err: unknown): boolean {
-  if (err === null || typeof err !== 'object') return false;
-  const e = err as Record<string, unknown>;
-  // pg-node surfaces the message on `message` and the sqlstate on `code`.
+  const e = pgError(err);
+  if (!e) return false;
   // The trigger RAISE EXCEPTION message is 'voc_reporter_reply_actor_must_be_reporter'
   // (migration 0010 function voc_reporter_reply_actor_check).
-  if (
-    typeof e.message === 'string' &&
-    e.message.includes('voc_reporter_reply_actor_must_be_reporter')
-  ) {
-    return true;
-  }
+  if (e.message.includes('voc_reporter_reply_actor_must_be_reporter')) return true;
   // Belt-and-suspenders: also match on legacy message variant.
-  if (
-    typeof e.message === 'string' &&
-    e.message.includes('voc_reporter_reply.actor_must_match_reporter')
-  ) {
-    return true;
-  }
+  if (e.message.includes('voc_reporter_reply.actor_must_match_reporter')) return true;
   // Belt-and-suspenders: also match on routine / constraint name if present.
-  if (typeof e.routine === 'string' && e.routine.includes('enforce_reporter_reply_actor')) {
-    return true;
-  }
-  return false;
+  return e.routine?.includes('enforce_reporter_reply_actor') === true;
 }

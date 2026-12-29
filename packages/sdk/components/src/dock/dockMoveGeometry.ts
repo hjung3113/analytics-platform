@@ -1,29 +1,54 @@
 import type { DragPoint } from '../workspace/usePointerDrag';
-import { dockDndEdges } from './dockPresentation';
+import { DOCK_EDGE_BAND, DOCK_CONTENT_BAND } from './dockPresentation';
 import type { DockDrop, DockEdit } from './dockTypes';
 
 export type MoveEdit = Extract<DockEdit, { kind: 'drop' }>;
 export type Point = { x: number; y: number };
 export type MoveBox = Point & { width: number; height: number };
 export type TabBox = { id: string; box: MoveBox };
-export type GroupBox = { box: MoveBox; header: MoveBox; tabs: TabBox[]; locked: boolean };
+export type GroupBox = { box: MoveBox; header: MoveBox; tabs: TabBox[]; clip?: MoveBox };
 export type MoveGeometry = { bounds: MoveBox; groups: GroupBox[]; floating: MoveBox[] };
 
 export const DOCK_MOVE_TAB = '[role="tab"][data-tab-panel-id]';
 export const DOCK_MOVE_POSITIONS = ['left', 'right', 'top', 'bottom', 'center'] as const;
 const CAPTION_GAP = 6;
 
-export function movableDockTab(target: EventTarget | null, root: HTMLElement | null) {
+export function ownedDockElements(root: HTMLElement, selector: string) {
+  return [...root.querySelectorAll<HTMLElement>(selector)].filter(element => element.closest('[data-dock-layout]') === root);
+}
+
+export function dockTabChoice(target: EventTarget | null, root: HTMLElement | null) {
   if (!(target instanceof Element) || target.closest('[data-dock-layout]') !== root
     || target.closest('button, a, input, [data-dock-tab-action]')) return null;
-  const tab = target.closest<HTMLElement>(DOCK_MOVE_TAB);
-  return tab && !tab.closest('[data-dock-floating], .dv-locked-groupview') ? tab : null;
+  return target.closest<HTMLElement>(DOCK_MOVE_TAB);
+}
+
+export function movableDockTab(target: EventTarget | null, root: HTMLElement | null) {
+  const tab = dockTabChoice(target, root);
+  return tab && !tab.closest('[data-dock-floating]') ? tab : null;
+}
+
+export function dockTabById(root: HTMLElement, panelId: string) {
+  return ownedDockElements(root, DOCK_MOVE_TAB).find(tab => tab.dataset.tabPanelId === panelId);
 }
 
 export const boxOf = (element: HTMLElement): MoveBox => {
   const { x, y, width, height } = element.getBoundingClientRect();
   return { x, y, width, height };
 };
+
+export function dockLineClip(root: HTMLElement, element: Element | null): MoveBox | undefined {
+  const line = element?.closest<HTMLElement>('[data-dock-scrolls]');
+  if (!line || line.closest('[data-dock-layout]') !== root) return;
+  const rect = line.getBoundingClientRect();
+  return { x: rect.left + line.clientLeft, y: rect.top + line.clientTop, width: line.clientWidth, height: line.clientHeight };
+}
+
+export function landingClip(box: MoveBox, clip: MoveBox | undefined): string {
+  if (!clip) return '';
+  const insets = [clip.y - box.y, box.x + box.width - clip.x - clip.width, box.y + box.height - clip.y - clip.height, clip.x - box.x];
+  return insets.some(value => value > 0) ? `inset(${insets.map(value => `${Math.max(0, value)}px`).join(' ')})` : '';
+}
 
 export const offsetFrom = (to: Point, from: Point): Point => ({ x: to.x - from.x, y: to.y - from.y });
 export const pointerPoint = ({ clientX, clientY }: DragPoint): Point => ({ x: clientX, y: clientY });
@@ -58,7 +83,7 @@ const contains = (box: MoveBox, point: Point) => point.x >= box.x && point.x < b
   && point.y >= box.y && point.y < box.y + box.height;
 
 export const groupAt = <Group extends GroupBox>(point: Point, groups: readonly Group[]) =>
-  groups.find(group => contains(group.box, point));
+  groups.find(group => contains(group.box, point) && (!group.clip || contains(group.clip, point)));
 
 function sideAt(point: Point, box: MoveBox, band: { width: number; height: number }): Exclude<DockDrop['position'], 'center'> | undefined {
   const { x, y } = offsetFrom(point, box);
@@ -68,24 +93,21 @@ function sideAt(point: Point, box: MoveBox, band: { width: number; height: numbe
   if (y > box.height - band.height) return 'bottom';
 }
 
-// Dockview 8.11's content hit band is 20% per side. The 50% overlay size is a separate setting.
-const CONTENT_HIT_FRACTION = 0.2;
-
 export function moveTarget(point: Point, geometry: MoveGeometry, id: string, judge?: (drop: DockDrop) => boolean) {
   if (!contains(geometry.bounds, point) || geometry.floating.some(box => contains(box, point))) return null;
   const recipient = groupAt(point, geometry.groups);
   const header = recipient && contains(recipient.header, point);
   const overTab = header && recipient.tabs.some(tab => contains(tab.box, point));
-  const edge = dockDndEdges.activationSize.value;
+  const edge = DOCK_EDGE_BAND;
   const outer = overTab ? undefined : sideAt(point, geometry.bounds, { width: edge, height: edge });
   const ids = recipient?.tabs.map(tab => tab.id) ?? [];
   const anchor = ids.find(panel => panel !== id);
-  if (!outer && (!recipient || recipient.locked)) return null;
+  if (!outer && !recipient) return null;
 
   const contentY = recipient ? recipient.header.y + recipient.header.height : 0;
   const content = recipient && { ...recipient.box, y: contentY, height: recipient.box.y + recipient.box.height - contentY };
   const inner = content && !header ? sideAt(point, content, {
-    width: content.width * CONTENT_HIT_FRACTION, height: content.height * CONTENT_HIT_FRACTION,
+    width: content.width * DOCK_CONTENT_BAND, height: content.height * DOCK_CONTENT_BAND,
   }) : undefined;
   const position: DockDrop['position'] = outer ?? inner ?? 'center';
   const target = outer ? { root: outer } : anchor && { panelId: anchor, position };
@@ -98,5 +120,5 @@ export function moveTarget(point: Point, geometry: MoveGeometry, id: string, jud
   const oldIndex = ids.indexOf(id);
   if (!outer && oldIndex >= 0 && position === 'center' && (tabIndex === undefined || tabIndex === oldIndex)) return null;
   const edit: MoveEdit = { kind: 'drop', panels: [id], whole: false, target, ...(tabIndex !== undefined && { tabIndex }) };
-  return { edit, position };
+  return { edit, position, clip: outer ? undefined : recipient?.clip };
 }

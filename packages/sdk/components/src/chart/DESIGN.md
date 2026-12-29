@@ -16,14 +16,16 @@
 
 [06 §16](../../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)과 [§26](../../../../../docs/contract/platform-ui-contract/26-accessibility-baseline.md#26-accessibility-baseline)의 Chart Frame/interaction 계약을 따른다. 모든 차트에는 **title, unit, textual summary, 동일 데이터 table 접근 경로**가 있다. legend는 이름+선 모양/기호+색을 제공한다. Tooltip은 hover와 keyboard focus에 대응하고 label/value/unit을 포함한다. passive mark에 가짜 pressed 동작을 넣지 않는다.<a name="rule-chart-text-alternative"></a><!-- cite: textual summary, 동일 데이터 table 접근 경로 -->
 
-기본 범주 색 순서는 `chart-series-1` → `chart-series-2` → `chart-series-3` → `chart-series-4` → `chart-series-5`다. 다섯 번째 자동색은 도넛에 적용한다. 기존 `chart-blue` / `chart-teal` / `chart-green`도 계속 유효하다(`chart-purple`은 sdk-v0.48.0에서 제거, `chart-series-3`을 쓴다). series fill 정체성은 `chart-*`, 범주 구분은 `cat-*`, 상태 판정은 별도 label vocabulary로 표현한다. `chart-status-*`는 실제 판정일 때만 쓴다. 얇은 line/outline mark는 `chart-*-stroke` 별칭을 쓰고 legend도 같은 stroke 색을 사용한다. 이전 기간의 `cat-amber` 선·외곽선 마크는 `cat-amber-stroke` 별칭을 쓴다. stroke 별칭은 EChart의 JS 매핑(`EChart.tsx` `strokeAliases`)으로만 쓰며 Tailwind 유틸리티가 아니다. 기준선은 `text-secondary` 점선과 label을 쓰고 null은 빗금으로 구분한다. 막대와 영역, series symbol, 선택/annotation fill은 기존 fill token을 유지한다. P50 solid / P95 dashed처럼 색 이외의 구별을 유지한다. 선택/brush/drill-down이 전역 Context를 바꾸는지는 명시적으로 구분하고 단순 chart click으로 조용히 조건을 바꾸지 않는다.<a name="rule-chart-context-change"></a><!-- cite: 단순 chart click으로 조용히 조건을 바꾸지 않는다 --><a name="rule-chart-status-verdict"></a><!-- cite: `chart-status-*`는 실제 판정일 때만 쓴다 -->
+기본 범주 색 순서는 `chart-series-1` → `chart-series-2` → `chart-series-3` → `chart-series-4` → `chart-series-5`다. 다섯 번째 자동색은 도넛과 생키에 적용한다. 기존 `chart-blue` / `chart-teal` / `chart-green`도 계속 유효하다(`chart-purple`은 sdk-v0.48.0에서 제거, `chart-series-3`을 쓴다). series fill 정체성은 `chart-*`, 범주 구분은 `cat-*`, 상태 판정은 별도 label vocabulary로 표현한다. `chart-status-*`는 실제 판정일 때만 쓴다. 얇은 line/outline mark는 `chart-*-stroke` 별칭을 쓰고 legend도 같은 stroke 색을 사용한다. 이전 기간의 `cat-amber` 선·외곽선 마크는 `cat-amber-stroke` 별칭을 쓴다. stroke 별칭은 EChart의 JS 매핑(`chartTheme.ts` `strokeAliases`)으로만 쓰며 Tailwind 유틸리티가 아니다. 기준선은 `text-secondary` 점선과 label을 쓰고 null은 빗금으로 구분한다. 막대와 영역, series symbol, 선택/annotation fill은 기존 fill token을 유지한다. P50 solid / P95 dashed처럼 색 이외의 구별을 유지한다. 선택/brush/drill-down이 전역 Context를 바꾸는지는 명시적으로 구분하고 단순 chart click으로 조용히 조건을 바꾸지 않는다.<a name="rule-chart-context-change"></a><!-- cite: 단순 chart click으로 조용히 조건을 바꾸지 않는다 --><a name="rule-chart-status-verdict"></a><!-- cite: `chart-status-*`는 실제 판정일 때만 쓴다 -->
 
-막대의 값 끝, 도넛 조각, 구간 띠와 범례 견본의 모서리는 각각 `CHART_MARKS.barRadius`, `donutRadius`, `timelineRadius`, `legendSwatchRadius`를 따른다. `timelineRowGapRatio`는 행 사이에만 적용한다. 막대 축 단위의 여백은 `barAxisNameTop`, 구간 미수신 문구의 여백과 행 높이는 `timelineGapLabelPadding`과 `timelineGapLabelRowHeight`를 쓴다. 값과 시각을 읽는 기준, 작은 마크의 반경 및 상태 기호는 [06 §16 마크 기본값](../../../../../docs/contract/chart/16-02-mark-axis-grid-defaults.md)을 따른다.
-
-히트맵 칸은 축마다 `CHART_MARKS.heatmapGap`인 8px까지 띄우며 틈은 축 피치의 ¼(`heatmapGapPitchShare`)을 넘지 않는다. 둥근 모서리는 `heatmapRadius`를 따른다. `chart-selection-outline`과 `surface-card`는 칸 안쪽 상태·미측정 테두리 위에 선택선을 그려 구별한다. 수치 단계의 채움은 범례와 칸에 같은 토큰을 쓰고, 미측정 칸은 `chart-no-data-pattern`으로 구별한다. 크기별 선택·글자·끌기 규칙은 [06 §16 마크 기본값](../../../../../docs/contract/chart/16-02-mark-axis-grid-defaults.md)을 따른다.
+마크·축·격자·상태 기호와 히트맵은 [Chart §16.02](../../../../../docs/contract/chart/16-02-mark-axis-grid-defaults.md)를 따른다.
 
 Top N으로 묶은 기타는 차트 맨 끝에 `chart-remainder`로 표시하고, 툴팁과 표에 묶인 범주 수를 표시한다.
-직교 축의 기준선과 기준 띠는 공통 `referenceMarks`로 선언한다. 기준 띠는 `text-secondary`를 옅게 채우고 라벨을 붙인다. 점선은 비교와 기준에 쓴다.
+직교 축의 기준선과 기준 띠는 공통 `referenceMarks`로 선언한다. 기준 띠는 `text-secondary`를 옅게 채우고 라벨을 붙인다. 점선은 비교와 기준에 쓰며, 값만 적은 기준선 이름이 축 눈금과 같으면 중복해서 쓰지 않는다. 맞닿은 누적 막대·도넛·히스토그램 조각 사이는 6px 이상 조각에서 1px을 비우고 끝이 드러난 모서리만 둥글게 한다.
+
+### 차트 참고 설계
+
+결함 건수 막대는 0에서 시작하고 정수 눈금, 날짜, 단위를 표시한다. 축 최댓값은 데이터로 정한다. 대기열·진행률에서는 완료율과 성공률을 구별하고 분모가 없는 나머지는 표시하지 않는다. 제품 단계의 의미와 배치는 해당 화면에서 정한다.
 
 ### Chart label size discrepancy
 
@@ -64,7 +66,8 @@ Top N으로 묶은 기타는 차트 맨 끝에 `chart-remainder`로 표시하고
 
 - Compare가 켜져 있고 현재 메뉴 manifest가 Compare를 제공할 때만 범례를 `현재 기간` / `이전 기간` 두 행으로 묶는다. 그 외에는 그룹 제목 없는 일반 범례다. 제목은 `@ap/kernel` i18n 사전을 사용한다.
 - 시리즈 소비자는 `dashed`와 색을 선언한다. 현재 기간의 실선은 `'solid'`, 대시는 `[8, 4]`를 쓴다. 이전 기간의 비점선은 `[2, 2]`, 대시는 `[8, 3, 2, 3]`으로 변환한다. ECharts 선과 SVG 선 견본은 같은 dash 배열을 쓴다.
-- 막대 범례는 12px 채운 사각형이며 2px 외곽선은 stroke alias를 쓴다. 이름 있는 나머지 `chart-remainder`는 `border-control`로 둘러싼다.
+- 범례의 기본 자리는 플롯 위이며, 플롯에 이미 있는 이름은 넣지 않는다([Chart §16.5](../../../../../docs/contract/chart/16-05-interaction-by-chart-type.md)). 모든 범례는 같은 견본 부품(`ChartLegendSample`)을 써서 사각형·원·점선 칸·상태 기호는 12px, 선은 24px, 글자는 12px로 맞춘다. 값이 없는 자리의 견본은 그림에 그런 자리가 있을 때만 둔다([§16](../../../../../docs/contract/chart/16-00-horizontal-row-labels.md)). 막대의 미측정은 점선 칸, 끊긴 선과 데이터 없음은 열린 꺾쇠로 표시한다. 옆 범례가 있는 도넛은 고리와 범례를 함께 카드 가운데에 둔다. 낮은 패널에서는 위아래 범례가 한 줄까지 줄고 나머지는 «+N»에서 연다([낮은 패널](../../../../../docs/contract/chart/16-03-fill-height.md#낮은-패널)).
+- 채움 견본은 [Chart §16.02](../../../../../docs/contract/chart/16-02-mark-axis-grid-defaults.md)를 따른다. 외곽선에는 stroke 별칭을 쓴다. 이름 있는 나머지 `chart-remainder`는 `border-control`로 둘러싼다.
 - `cat-amber-stroke`는 이전 기간 amber 차트 선·외곽선에만 쓰며 작은 글자에는 쓰지 않는다. P95/reference `markLine`과 라벨은 모든 경우 `text-secondary`다.
 
 막대 안 값 label은 흰 글자 4.5:1을 넘는 blue·teal·green·magenta에 `text-on-accent`, 주황(흰 3.83:1, 진한 글자 4.63:1)과 회색 기타에 `text-primary`를 쓴다(`chartValueLabels.ts`).

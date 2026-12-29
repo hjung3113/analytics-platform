@@ -1,3 +1,4 @@
+import { SHARED_ALLOWLISTS } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
 
 import { HttpError } from '../../errors.js';
@@ -12,7 +13,7 @@ describe('sanitizeRichContentOrThrow', () => {
 
     expect(
       sanitizeRichContentOrThrow({
-        surface: 'internal-comment',
+        allowlist: SHARED_ALLOWLISTS['internal-comment'],
         doc,
         fieldPath: ['body_rich_content'],
       }),
@@ -23,7 +24,7 @@ describe('sanitizeRichContentOrThrow', () => {
     let thrown: unknown;
     try {
       sanitizeRichContentOrThrow({
-        surface: 'internal-comment',
+        allowlist: SHARED_ALLOWLISTS['internal-comment'],
         doc: { type: 'paragraph' },
         fieldPath: ['body_rich_content'],
       });
@@ -45,7 +46,7 @@ describe('sanitizeRichContentOrThrow', () => {
     let thrown: unknown;
     try {
       sanitizeRichContentOrThrow({
-        surface: 'public-update',
+        allowlist: SHARED_ALLOWLISTS['public-update'],
         doc: {
           type: 'doc',
           content: [{ type: 'image', attrs: { src: 'https://example.com/image.png' } }],

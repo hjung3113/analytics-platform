@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { alignUnderChrome, restoreScrollOffset, revealFocused, revealInScrollContainer, scrollContainerOf, stickyChromeHeight, visibleAreaHeight } from '../visibleArea';
+import { alignUnderChrome, claimScrollPadding, restoreScrollOffset, revealFocused, revealInScrollContainer, scrollContainerOf, stickyChromeHeight, visibleAreaHeight } from '../visibleArea';
 
 afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); });
 
@@ -7,6 +7,29 @@ const size = (element: Element, props: Partial<Record<'clientHeight', number>> &
   if (props.clientHeight !== undefined) Object.defineProperty(element, 'clientHeight', { configurable: true, value: props.clientHeight });
   if (props.height !== undefined) vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({ height: props.height } as DOMRect);
 };
+
+describe('claimScrollPadding', () => {
+  it.each([[[0, 1, 2]], [[2, 1, 0]], [[1, 0, 2]]])('shows the largest live claim and returns the own value after the last release, in the order %j', order => {
+    const port = document.createElement('div');
+    port.style.scrollPaddingTop = '7px';
+    const claims = [100, 140, 120];
+    const releases = claims.map(px => claimScrollPadding(port, px));
+    expect(port.style.scrollPaddingTop).toBe('140px');
+    expect(port.style.getPropertyValue('--workspace-scroll-padding')).toBe('140px');
+    const live = new Set(claims.keys());
+    for (const index of order) {
+      releases[index]!();
+      releases[index]!();
+      live.delete(index);
+      expect(port.style.scrollPaddingTop).toBe(live.size === 0 ? '7px' : `${Math.max(...[...live].map(key => claims[key]!))}px`);
+      expect(port.style.getPropertyValue('--workspace-scroll-padding')).toBe(live.size === 0 ? '' : port.style.scrollPaddingTop);
+    }
+    // A value written between two owners is the container's own again.
+    port.style.scrollPaddingTop = '9px';
+    claimScrollPadding(port, 50)();
+    expect(port.style.scrollPaddingTop).toBe('9px');
+  });
+});
 
 describe('visibleAreaHeight', () => {
   it('is the scroll container\'s client height less the sticky page head', () => {
@@ -99,6 +122,16 @@ describe('revealFocused', () => {
     expect(group.getBoundingClientRect().bottom).toBeGreaterThan(outer.clientHeight);
     revealFocused(field);
     expect([inner.scrollTop, outer.scrollTop]).toEqual([0, 0]);
+  });
+
+  it('adds the rounding room to a scroll that is needed, and never scrolls for it alone (#4522)', () => {
+    const cut = mount();
+    revealFocused(cut.field, { roundingRoom: 1 });
+    expect(cut.inner.scrollTop).toBe(13);
+    // The field's bottom is exactly the container's.
+    const flush = mount({ fieldTop: 168 });
+    revealFocused(flush.field, { roundingRoom: 1 });
+    expect([flush.inner.scrollTop, flush.outer.scrollTop]).toEqual([0, 0]);
   });
 
   it('aligns the field above the inner sticky footer (C1)', () => {

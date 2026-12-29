@@ -3,7 +3,7 @@
 // (`packages/host/mock-server/src/server.ts` recordUsage) and the binding UsageEvent rule of
 // http-adapter-contract §1: identity fields only, the whole batch or nothing.
 
-import { USAGE_EVENT_NAMES, USAGE_SOURCES, type UsageEventName, type UsageSource } from '@ap/feature-shared/enums';
+import { USAGE_EVENT_NAMES, USAGE_SOURCES, type UsageEventName, type UsageSource } from '@ap/feature-shared/core';
 import { and, count, countDistinct, eq, gte, inArray, isNotNull, lt, max, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { stateLiteral } from '../../db/schema/check-values.js';

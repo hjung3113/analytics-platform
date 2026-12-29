@@ -10,7 +10,6 @@
 // voc.analytics_area_id at the moment confirm fires.
 
 import { noticeHost, registerNoticeHost, undoNoticeRenderer } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,6 +31,9 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { configureApiClient } from '../../../../../lib/api/client';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // VOC with PRIOR values already populated — the user is re-triaging.
 const PRIOR_VOC: VocListItem = {
@@ -54,22 +56,6 @@ const PRIOR_VOC: VocListItem = {
   attachment_count: 0,
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
 function renderCapturedToast(container: HTMLElement): HTMLElement | null {
   if (!capturedToastRenderer) return null;
   const toastEl = document.createElement('div');
@@ -90,6 +76,7 @@ describe('TriagePanel — compensating PATCH payload (REV-1 #3)', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     capturedToastRenderer = null;
+    configureApiClient({ basePath: '' });
     vi.restoreAllMocks();
   });
 
@@ -114,7 +101,7 @@ describe('TriagePanel — compensating PATCH payload (REV-1 #3)', () => {
       });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { baseElement } = render(
       <Wrapper>
         <TriagePanel
@@ -189,7 +176,7 @@ describe('TriagePanel — compensating PATCH payload (REV-1 #3)', () => {
       return jsonResponse({ actors: [] });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { baseElement } = render(
       <Wrapper>
         <TriagePanel voc={voc} onAct={vi.fn()} onProcessed={onProcessed} />
@@ -225,5 +212,47 @@ describe('TriagePanel — compensating PATCH payload (REV-1 #3)', () => {
     expect(requests[1]?.headers.get('idempotency-key')).not.toBe(
       requests[0]?.headers.get('idempotency-key'),
     );
+  });
+
+  it('still compensates an undo accepted before the session generation was replaced', async () => {
+    let superseded = false;
+    configureApiClient({ basePath: '', isSessionCurrent: () => !superseded, isSuperseded: () => superseded });
+    const requests: Array<{ body: Record<string, unknown>; headers: Headers }> = [];
+    const forwardUpdatedAt = '2026-05-02T00:00:00.000Z';
+    const saved = () => jsonResponse({ id: PRIOR_VOC.id, triage_state: 'triaged', updated_at: forwardUpdatedAt });
+    let answerForward!: (response: Response) => void;
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'PATCH') return Promise.resolve(jsonResponse({ actors: [] }));
+      requests.push({ body: JSON.parse(init.body as string) as Record<string, unknown>, headers: new Headers(init.headers) });
+      if (requests.length > 1) return Promise.resolve(saved());
+      return new Promise<Response>(resolve => { answerForward = resolve; });
+    }) as typeof globalThis.fetch;
+
+    const Wrapper = makeQueryWrapper();
+    const { baseElement, unmount } = render(
+      <Wrapper>
+        <TriagePanel voc={PRIOR_VOC} onAct={vi.fn()} />
+      </Wrapper>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^높음$/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /분류 확정/i })).not.toBeDisabled());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /분류 확정/i }));
+    });
+    await waitFor(() => expect(requests).toHaveLength(1));
+    const undo = renderCapturedToast(baseElement)?.querySelector('button');
+    await act(async () => {
+      fireEvent.click(undo as HTMLElement);
+    });
+
+    // The next generation takes over while the forward PATCH is still pending.
+    superseded = true;
+    configureApiClient({ basePath: '' });
+    unmount();
+    await act(async () => answerForward(saved()));
+
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]?.body).toMatchObject({ severity: 'low', analytics_area_id: PRIOR_VOC.analytics_area_id });
+    expect(requests[1]?.headers.get('if-match')).toBe(forwardUpdatedAt);
   });
 });

@@ -106,15 +106,28 @@ describe('WorkspaceSettingsForm Coverage bands (#1088)', () => {
   });
 
   test('saves only the changed metric pair and shows the saved result', async () => {
+    let server = settingsWith();
     const next = settingsWith({
       coverage_thresholds: {
         ...savedCoverage,
         'voc-task': { good_min_percent: 80, warn_min_percent: 50 },
       },
     });
-    apiClientMock.mockReset().mockResolvedValue(patchResponse(next));
-    renderForm(settingsWith());
+    apiClientMock.mockReset().mockImplementation(async (method: string) => {
+      if (method === 'PATCH') {
+        server = next;
+        return patchResponse(next);
+      }
+      return patchResponse(server);
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
 
+    await screen.findByTestId('coverage-band-value-voc-task');
     startCoverageEdit(VOC_TASK_EDIT_BUTTON_INDEX);
     fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
       target: { value: '80' },
@@ -133,11 +146,14 @@ describe('WorkspaceSettingsForm Coverage bands (#1088)', () => {
         },
       });
     });
-    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
-      '양호 ≥ 80% · 주의 ≥ 50%',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+        '양호 ≥ 80% · 주의 ≥ 50%',
+      );
+    });
     // The other four pairs were not resent.
-    expect(apiClientMock).toHaveBeenCalledTimes(1);
+    const patchCalls = apiClientMock.mock.calls.filter(([method]) => method === 'PATCH');
+    expect(patchCalls).toHaveLength(1);
   });
 
   test('blocks saving a reversed pair, names the ordering rule, and flags the warn input', () => {
@@ -314,20 +330,33 @@ describe('WorkspaceSettingsForm Coverage bands (#1088)', () => {
   });
 
   test('a server block keeps the draft for retry and succeeds afterwards', async () => {
+    let server = settingsWith();
+    let patchAttempts = 0;
     const next = settingsWith({
       coverage_thresholds: {
         ...savedCoverage,
         'voc-task': { good_min_percent: 90, warn_min_percent: 30 },
       },
     });
-    apiClientMock
-      .mockReset()
-      .mockRejectedValueOnce(
-        new ApiError(403, { code: 'permission.denied', message: 'workspace.admin required' }),
-      )
-      .mockResolvedValueOnce(patchResponse(next));
-    renderForm(settingsWith());
+    apiClientMock.mockReset().mockImplementation(async (method: string) => {
+      if (method === 'PATCH') {
+        patchAttempts += 1;
+        if (patchAttempts === 1) {
+          throw new ApiError(403, { code: 'permission.denied', message: 'workspace.admin required' });
+        }
+        server = next;
+        return patchResponse(next);
+      }
+      return patchResponse(server);
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
 
+    await screen.findByTestId('coverage-band-value-voc-task');
     startCoverageEdit(VOC_TASK_EDIT_BUTTON_INDEX);
     fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
       target: { value: '90' },
@@ -344,9 +373,11 @@ describe('WorkspaceSettingsForm Coverage bands (#1088)', () => {
     expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(90);
 
     fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
-    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
-      '양호 ≥ 90% · 주의 ≥ 30%',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+        '양호 ≥ 90% · 주의 ≥ 30%',
+      );
+    });
   });
 
   // Replaces the former cache-internals test (asserted isInvalidated): the

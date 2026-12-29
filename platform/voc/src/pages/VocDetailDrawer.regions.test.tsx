@@ -5,7 +5,7 @@ import { I18nProvider } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { VocDetailDrawer } from './VocDetailDrawer';
 
-const state = vi.hoisted(() => ({ full: true, body: 'Loading state', close: vi.fn() }));
+const state = vi.hoisted(() => ({ full: true, notice: false, body: 'Loading state', close: vi.fn() }));
 vi.mock('@ap/feature-screens/operator-screens/voc-detail', () => ({
   useVocDetailParts: () => ({
     title: 'VOC detail',
@@ -14,11 +14,13 @@ vi.mock('@ap/feature-screens/operator-screens/voc-detail', () => ({
     ...(state.full
       ? {
           renderRegions: (renderLayout: (layout: {
+            notice?: ReactNode;
             regions: { body: ReactNode; properties: ReactNode; activity: ReactNode };
             footer: ReactNode;
             sections: Array<{ id: string; label: string }>;
           }) => ReactNode) =>
             renderLayout({
+              notice: state.notice ? <p role="alert">Read failed</p> : null,
               regions: {
                 body: <p>Description and author</p>,
                 properties: <p>Assignee and severity</p>,
@@ -60,6 +62,7 @@ function mount() {
 afterEach(() => {
   cleanup();
   state.full = true;
+  state.notice = false;
   state.body = 'Loading state';
 });
 
@@ -121,4 +124,12 @@ it('declares no navigation when the body hands over no sections', () => {
   state.full = false;
   mount();
   expect(document.querySelector('[data-detail-navigation]')).toBeNull();
+});
+
+it('draws the notice of the detail outside the scroll that holds the body and the composer', () => {
+  state.notice = true;
+  mount();
+  const notice = screen.getByRole('alert');
+  expect(notice.closest('[data-detail-main-scroll]')).toBeNull();
+  expect(notice.closest('[role="dialog"]')?.contains(screen.getByLabelText('Composer'))).toBe(true);
 });

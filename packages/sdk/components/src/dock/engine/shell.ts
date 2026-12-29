@@ -1,4 +1,5 @@
-export type Edge = 'left' | 'right' | 'top' | 'bottom';
+import type { Edge } from './tree';
+
 export type Box = { x: number; y: number; width: number; height: number };
 export type CornerAlignment = 'center' | 'full' | 'left' | 'right';
 

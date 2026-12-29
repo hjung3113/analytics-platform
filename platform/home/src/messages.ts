@@ -14,6 +14,8 @@ export const HOME_MESSAGES = {
   operationsHomeVOC: { ko: 'VOC', en: 'VOC' },
   operationsHomeRecentCurrentFilters: { ko: '지금 조회 조건으로 그때 보던 화면을 엽니다. 권한은 다시 확인합니다.', en: 'Opens previously visited screens with your current filters. Access is checked again.' },
   operationsHomeOpensTheScreenSDefaultViewWithYour: { ko: '지금 조회 조건을 유지하고 그 화면의 기본 보기로 이동합니다.', en: 'Opens the screen\'s default view with your current filters.' },
+  operationsHomeRecentHelp: { ko: '최근 방문 설명', en: 'About Recent' },
+  operationsHomeFavoritesHelp: { ko: '즐겨찾기 설명', en: 'About Favorites' },
   operationsHomeWorkSystems: { ko: '업무 시스템', en: 'Work systems' },
   operationsHomeNoWorkSystemsAreAvailable: { ko: '접근 가능한 업무 시스템이 없습니다', en: 'No work systems are available' },
   operationsHomeWorkSystemAccessIsGrantedByA: { ko: '업무 시스템 접근 권한은 플랫폼 관리자가 줍니다. 기능 권한이 필요하면 요청하세요.', en: 'Work system access is granted by a platform administrator. Request the feature access you need.' },

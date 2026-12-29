@@ -2,6 +2,7 @@
 import { Suspense } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ActionResponse, ApiResponse, RoundWorkspace } from '@ap/contracts';
+import { KernelFormSurfaceHost } from '@ap/components';
 import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -94,7 +95,7 @@ function mount(url: string, adapter = mockAdapter()) {
   return render(
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-        <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+        <DetailPanelSlotProvider><KernelFormSurfaceHost><RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
       </PlatformProvider>
     </I18nProvider>,
   );
@@ -202,7 +203,7 @@ async function startWorkspaceRecheck(options: RecheckOptions = {}) {
       view.rerender(
         <I18nProvider>
           <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-            <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+            <DetailPanelSlotProvider><KernelFormSurfaceHost><RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
           </PlatformProvider>
         </I18nProvider>,
       );
@@ -212,7 +213,7 @@ async function startWorkspaceRecheck(options: RecheckOptions = {}) {
       view.rerender(
         <I18nProvider>
           <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-            <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+            <DetailPanelSlotProvider><KernelFormSurfaceHost><RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
           </PlatformProvider>
         </I18nProvider>,
       );
@@ -237,12 +238,15 @@ it.each(['ok', 'binding_stale'] as const)(
 
     const dialog = () => screen.getByRole('dialog', { name: 'Register request' });
     const priorityTrigger = () => within(dialog()).getByRole('combobox', { name: 'Priority' });
+    await waitFor(() => expect(priorityTrigger()).toBeEnabled());
     fireEvent.click(priorityTrigger());
     fireEvent.click(await screen.findByRole('option', { name: /2/ }));
     const validatorRadio = () => within(dialog()).getByRole('radio', { name: '"Validator (synthetic)"' });
     fireEvent.click(validatorRadio());
     expect(validatorRadio()).toBeChecked();
     expect(priorityTrigger()).toHaveTextContent(/2/);
+    const closeDetails = within(dialog()).getByRole('button', { name: 'Close details' });
+    act(() => closeDetails.focus());
 
     await recheck.releaseDecision();
     expect(dialog()).toBeVisible();
@@ -257,6 +261,7 @@ it.each(['ok', 'binding_stale'] as const)(
     await waitFor(() => expect(validatorRadio()).toBeEnabled());
     expect(validatorRadio()).toBeChecked();
     expect(priorityTrigger()).toHaveTextContent(/2/);
+    expect(closeDetails).toHaveFocus();
   },
   30_000,
 );
@@ -264,7 +269,9 @@ it.each(['ok', 'binding_stale'] as const)(
 it('Race 1: keeps embedded Round History close confirmation locked across recheck and allows closing it', async () => {
   const recheck = await startWorkspaceRecheck({ decisionReply: 'binding_stale' });
   fireEvent.mouseDown(screen.getByRole('tab', { name: 'Settings · History' }), { button: 0 });
-  fireEvent.click(await screen.findByRole('button', { name: 'Close Round' }));
+  const opener = await screen.findByRole('button', { name: 'Close Round' });
+  act(() => opener.focus());
+  fireEvent.click(opener);
 
   const dialog = () => screen.getByRole('dialog', { name: 'Close Round' });
   expect(dialog()).toBeVisible();
@@ -278,6 +285,9 @@ it('Race 1: keeps embedded Round History close confirmation locked across rechec
 
   await recheck.releaseWorkspace();
   await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'Close Round' })).toBeEnabled());
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog', { name: 'Close Round' })).toBeNull();
+  await waitFor(() => expect(opener).toHaveFocus());
 }, 30_000);
 
 it.each(['ok', 'binding_stale'] as const)(
@@ -400,7 +410,13 @@ it.each(['pending', 'error'] as const)(
     const closeButton = within(dialog()).getByRole('button', { name: 'Close' });
     expect(closeButton).toBeEnabled();
     fireEvent.click(closeButton);
+    // The changed date is unsent text, so closing asks first (#4801), also while the form is locked.
+    const question = screen.getByRole('alertdialog', { name: 'Discard what you were writing?' });
+    expect(question).toBeVisible();
+    expect(dialog()).toBeVisible();
+    fireEvent.click(within(question).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Update project' })).toBeNull());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   },
   30_000,
 );
@@ -476,6 +492,7 @@ it.each(['forbidden', 'absent', 'closed-round', 'permission-loss', 'round-change
     fireEvent.click(await screen.findByRole('button', { name: 'Register request' }));
     const dialog = () => screen.getByRole('dialog', { name: 'Register request' });
     const validatorRadio = () => within(dialog()).getByRole('radio', { name: '"Validator (synthetic)"' });
+    await waitFor(() => expect(validatorRadio()).toBeEnabled());
     fireEvent.click(validatorRadio());
     expect(validatorRadio()).toBeChecked();
 
@@ -1057,7 +1074,7 @@ it('C4: displays Korean partial-save and skipped-step notices using GLOSSARY ter
   view.rerender(
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-        <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+        <DetailPanelSlotProvider><KernelFormSurfaceHost><RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
       </PlatformProvider>
     </I18nProvider>,
   );

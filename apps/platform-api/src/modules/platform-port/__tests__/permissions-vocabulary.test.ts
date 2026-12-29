@@ -1,4 +1,13 @@
-import { CAPABILITIES, DECLARED_CAPABILITY_PREFIX } from '@ap/feature-shared';
+import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  CAPABILITIES,
+  CAPABILITY_META,
+  DECLARED_CAPABILITY_PREFIX,
+  NOT_FOR_USER_ROLE,
+  TOKEN_ONLY_SCOPES,
+  TOKEN_SCOPE_CAPABILITIES,
+} from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
 import { eqvContribution } from '../../eqv/index.js';
 import { improvementItemsContribution } from '../../improvement-items/item-endpoints.js';
@@ -126,5 +135,55 @@ describe('declaration bundle vocabulary (ADR-0146, the deployment config the loa
     for (const row of loaded.permissions) {
       expect((CAPABILITIES as readonly string[]).includes(row.capability) || declared.has(row.capability), row.capability).toBe(true);
     }
+  });
+});
+
+interface FullPermissionsFixture {
+  capabilities: Array<{ id: string; meta: Record<string, unknown>; excludesUserRole: boolean }>;
+  tokenScopeCapabilities: string[];
+  tokenOnlyScopes: string[];
+  kernelPermissions: Array<{ permission: string; rule: string }>;
+}
+
+const fullPermissionsFixture = (): FullPermissionsFixture =>
+  JSON.parse(readFileSync(new URL('./fixtures/full-permissions.json', import.meta.url), 'utf8')) as FullPermissionsFixture;
+
+const permissionItemLabel = (item: unknown): string => {
+  if (typeof item === 'string') return ` id=${item}`;
+  if (item && typeof item === 'object') {
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.id === 'string') return ` id=${rec.id}`;
+    if (typeof rec.permission === 'string') return ` permission=${rec.permission}`;
+  }
+  return '';
+};
+
+const expectOrderedStrictEqual = (section: string, actual: readonly unknown[], expected: readonly unknown[]): void => {
+  const minLen = Math.min(actual.length, expected.length);
+  for (let i = 0; i < minLen; i++) {
+    if (!isDeepStrictEqual(actual[i], expected[i])) {
+      const label = permissionItemLabel(expected[i]) || permissionItemLabel(actual[i]);
+      expect(actual[i], `permissions-vocabulary [${section}] first mismatch at index ${i}${label}`).toStrictEqual(expected[i]);
+    }
+  }
+  if (actual.length !== expected.length) {
+    const extra = actual.length > expected.length ? actual[expected.length] : expected[actual.length];
+    const label = permissionItemLabel(extra);
+    expect(actual.length, `permissions-vocabulary [${section}] length mismatch at index ${minLen}${label}`).toBe(expected.length);
+  }
+};
+
+describe('permissions vocabulary parity inventory (P)', () => {
+  it('P: matches the ordered capability, token scope and kernel permission data', () => {
+    const fixture = fullPermissionsFixture();
+    const capabilities = CAPABILITIES.map((id) => ({
+      id,
+      meta: CAPABILITY_META[id],
+      excludesUserRole: NOT_FOR_USER_ROLE.has(id),
+    }));
+    expectOrderedStrictEqual('capabilities', capabilities, fixture.capabilities);
+    expectOrderedStrictEqual('tokenScopeCapabilities', TOKEN_SCOPE_CAPABILITIES, fixture.tokenScopeCapabilities);
+    expectOrderedStrictEqual('tokenOnlyScopes', TOKEN_ONLY_SCOPES, fixture.tokenOnlyScopes);
+    expectOrderedStrictEqual('kernelPermissions', PLATFORM_PERMISSION_TABLE, fixture.kernelPermissions);
   });
 });

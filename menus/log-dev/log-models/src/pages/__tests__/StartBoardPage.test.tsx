@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuAction } from '@ap/kernel';
-import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
+import { memoryStorage, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { actionNamed, endpointNamed, GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
 import { setStartBoardReviewSource, type StartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
-import { VfItemView } from '../vf-item/VfItemView';
+import { VfItemView } from '../../vf-item-view';
 import { protectedLifecycleApi } from '../lifecycleApi';
 
 const modelId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -45,7 +45,7 @@ const restrictedRound = menuPermission('fixture:round-view');
 const restrictedRegistry = createRegistry({
   ...registryConfig,
   permissions: [...registryConfig.permissions, restrictedRound],
-  menus: registryConfig.menus.map(menu => menu.id === 'log-model-round' ? { ...menu, permission: restrictedRound } : menu),
+  menus: registryConfig.menus.map(menu => menu.id === 'log-model-project' ? { ...menu, permission: restrictedRound } : menu),
 });
 type DestinationState = 'registered' | 'absent' | 'denied';
 type Destinations = {
@@ -176,6 +176,52 @@ it('shows header starts, bounded lists, server totals, and review evidence witho
     .toMatchObject({ order: 'oldest', limit: 4 });
 });
 
+it('uses the review title with the original item route and tooltip', async () => {
+  mount({ respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows: [{ ...queueRow, title: '합성 공정 검수' }, { ...queueRow, itemId: 'legacy-id' }], total: 2 })
+    : answer({ rows: [model], total: 1 }) });
+
+  const link = await screen.findByRole('link', { name: /^합성 공정 검수 · 결함 후보/ });
+  expect(link).toHaveAttribute('title', expect.stringContaining('VF-001'));
+  expect(link).toHaveAttribute('href', expect.stringContaining('vfItem=VF-001'));
+  expect(screen.getByRole('link', { name: /^legacy-id · 결함 후보/ })).toBeVisible();
+});
+
+it('passes both rendered preview names to the label source and shows the resolved destinations', async () => {
+  const rows = [
+    { ...queueRow, itemId: 'signal-a', title: 'Seal check' },
+    { ...queueRow, itemId: 'signal-b', title: 'Seal check' },
+    { ...queueRow, itemId: 'signal-c', title: 'Seal check · signal-a' },
+  ];
+  const itemLabels: NonNullable<StartBoardReviewSource['itemLabels']> = (shown, options) => {
+    const projections = options.projectNames?.(shown[0]!, { itemText: rows[2]!.title, requestSuffix: '' });
+    const collides = projections?.label === 'Seal check · signal-a · Defect candidate · Check check-a +2 more'
+      && projections.accessible === 'Seal check · signal-a · Defect candidate · Check check-a, check-b, check-c';
+    return new Map(shown.map((row, index) => [
+      row, {
+        itemText: index === 0 ? rows[2]!.title : index === 1 ? 'Seal check · signal-b' : row.title!,
+        requestSuffix: '',
+        ...(index === 0 && collides ? { collisionSuffix: ' · 2' } : {}),
+      },
+    ]));
+  };
+  mount({ lang: 'en', itemLabels, respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows, total: rows.length }) : answer({ rows: [model], total: 1 }) });
+
+  const table = within(await screen.findByRole('table', { name: 'Review queue' }));
+  const links = await table.findAllByRole<HTMLAnchorElement>('link', { name: /^Seal check/ });
+  const names = ['Seal check · signal-a', 'Seal check · signal-b', 'Seal check · signal-a'];
+  for (const [index, row] of rows.entries()) {
+    const ending = index === 0 ? ' · 2' : '';
+    const link = links[index]!;
+    expect(link.textContent).toBe(`${names[index]} · Defect candidate · Check check-a +2 more${ending}`);
+    expect(link).toHaveAccessibleName(`${names[index]} · Defect candidate · Check check-a, check-b, check-c${ending}`);
+    const url = new URL(link.href);
+    expect(url.searchParams.get('vfItem')).toBe(row.itemId);
+    expect(url.searchParams.get('request')).toBe(row.requestId);
+  }
+});
+
 const firstReviewItemId = '12345678-0000-4000-8000-000000000001';
 const secondReviewItemId = '12345678-0000-4000-8000-000000000002';
 
@@ -195,7 +241,7 @@ it.each(['ko', 'en'] as const)('uses both slot label parts for the displayed pre
   const table = within(await screen.findByRole('table', { name: lang === 'ko' ? reviewTitle : 'Review queue' }));
   const links = await table.findAllByRole('link', { name: /12345678/ });
   expect(links).toHaveLength(2);
-  expect(itemLabels).toHaveBeenCalledWith(rows.slice(0, 4), { lang });
+  expect(itemLabels).toHaveBeenCalledWith(rows.slice(0, 4), { lang, projectNames: expect.any(Function) });
   const evidence = lang === 'ko' ? '결함 후보 · 검사' : 'Defect candidate · Check';
   const more = lang === 'ko' ? '외 1' : '+1 more';
   for (const [index, row] of [first, second].entries()) {
@@ -606,6 +652,13 @@ async function openItem(id: string) {
   return within(await screen.findByRole('dialog', { name: id }));
 }
 
+/** Another row over a typed or still unanswered reason asks first. */
+async function discardAndOpenItem(id: string) {
+  fireEvent.click(await queueLink(id));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  return within(await screen.findByRole('dialog', { name: id }));
+}
+
 function enterReason(dialog: ReturnType<typeof within>) {
   fireEvent.click(dialog.getByRole('radio', { name: 'Confirm' }));
   fireEvent.change(dialog.getByLabelText(reasonLabel), { target: { value: DRAFT_REASON } });
@@ -638,8 +691,11 @@ it('opens in place, copies the Round item link, and returns focus to the opener'
     fireEvent.click(dialog.getByRole('button', { name: 'Copy link' }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     const copy = new URL(writeText.mock.calls[0]![0]);
-    expect(copy.pathname).toContain(`/log-model-round/${projectId}/${roundId}`);
-    const itemParams = new URLSearchParams({ attempt: attemptId, request: requestId, vfItem: queueRow.itemId });
+    expect(copy.pathname).toContain(`/log-model-project/${projectId}`);
+    expect(copy.searchParams.get('round')).toBe(roundId);
+    const itemParams = new URLSearchParams({
+      attempt: attemptId, request: requestId, round: roundId, stage: 'review', vfItem: queueRow.itemId, view: 'vf-review',
+    });
     copy.searchParams.delete('v');
     copy.searchParams.sort();
     expect(copy.searchParams.toString()).toBe(itemParams.toString());
@@ -748,7 +804,7 @@ it.each(['forbidden', 'round_closed', 'binding_stale'] as const)('refreshes the 
   enterReason(first);
   fireEvent.click(first.getByRole('button', { name: 'Record decision' }));
   expect(action).toHaveBeenCalledOnce();
-  await openItem(NEXT.itemId);
+  await discardAndOpenItem(NEXT.itemId);
   const review = listRegion('Review queue');
   expect(review.getByText('Total: 2')).toBeVisible();
   await act(async () => {
@@ -910,7 +966,7 @@ it('drops the draft when the reviewer switches items', async () => {
   const first = await openItem(queueRow.itemId);
   enterReason(first);
   closeItem(first);
-  closeItem(await openItem(NEXT.itemId));
+  closeItem(await discardAndOpenItem(NEXT.itemId));
   const reopened = await openItem(queueRow.itemId);
   expect(reopened.getByLabelText(reasonLabel)).toHaveValue('');
 });
@@ -972,7 +1028,7 @@ it('refreshes the queue after a refused same-request recheck while keeping the a
   expect(review.queryByText(/Total:/)).toBeNull();
   expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
   expect(await dialog.findByText(new RegExp(DRAFT_REASON))).toBeVisible();
-  expect(dialog.getByRole('button', { name: 'Re-check same request' })).toBeDisabled();
+  expect(dialog.getByRole('button', { name: 'Re-check same request' })).toHaveAttribute('aria-disabled', 'true');
   expect(action.mock.calls).toHaveLength(2);
   expect(action.mock.calls[1]![0]).toEqual(action.mock.calls[0]![0]);
 });
@@ -1501,4 +1557,85 @@ it('withholds previous project rows and marks the table busy while a new project
   expect(await projectRegion.findByRole('link', { name: /합성 모델 B/ })).toBeVisible();
   expect(projectRegion.queryByRole('link', { name: /합성 모델 A/ })).toBeNull();
   expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+});
+
+describe('an unsent reason in the review preview (#4801)', () => {
+  const discardQuestion = () => screen.queryByRole('alertdialog', { name: 'Discard what you were writing?' });
+  const answerQuestion = (name: 'Keep editing' | 'Discard') => fireEvent.click(within(discardQuestion()!).getByRole('button', { name }));
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const openDialog = (id: string) => screen.queryByRole('dialog', { name: id });
+  const clickRow = async (id: string) => fireEvent.click(await queueLink(id));
+  function Leave() {
+    const { navigate, linkTo } = usePlatform();
+    const leave = useLeaveRequest();
+    return <><button type="button" onClick={() => navigate(linkTo('log-models'))}>Leave</button>{leave && <p>Leave question</p>}</>;
+  }
+  async function openWith(text?: string) {
+    const write = vi.fn(async (): Promise<ActionResponse<unknown>> => ({ ...writeEnvelope, outcome: 'ok', version: '1', data: {}, fieldErrors: [] }));
+    mount({ lang: 'en', drawer: write, extra: <Leave />, respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow, NEXT] });
+      if (request.endpoint === 'logLifecycle.vfReviewItems') return answer(boardReview(boardItem({ ...queueRow, itemId: String((request.params as { itemId?: string }).itemId) })));
+      return answer({ rows: [model], total: 1 });
+    } });
+    const dialog = await openItem(queueRow.itemId);
+    if (text) enterReason(dialog);
+    return { dialog, write };
+  }
+
+  it.each(['open', 'closed'])('asks before another row when the preview is %s, and «Keep editing» keeps it', async state => {
+    const { dialog } = await openWith(DRAFT_REASON);
+    if (state === 'closed') closeItem(dialog);
+    expect(discardQuestion()).toBeNull();
+    await clickRow(NEXT.itemId);
+    expect(discardQuestion()).toBeVisible();
+    answerQuestion('Keep editing');
+    await waitFor(() => expect(discardQuestion()).toBeNull());
+    expect(openDialog(NEXT.itemId)).toBeNull();
+    const kept = await openItem(queueRow.itemId);
+    expect(discardQuestion()).toBeNull();
+    expect(kept.getByLabelText(reasonLabel)).toHaveValue(DRAFT_REASON);
+    await clickRow(NEXT.itemId);
+    answerQuestion('Discard');
+    const next = within(await screen.findByRole('dialog', { name: NEXT.itemId }));
+    expect(next.getByLabelText(reasonLabel)).toHaveValue('');
+    expect((await queueLink(NEXT.itemId)).closest('[role="row"]')).toHaveAttribute('aria-current', 'true');
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('asks before another menu and a reload, also once the preview is closed', async () => {
+    const { dialog } = await openWith(DRAFT_REASON);
+    closeItem(dialog);
+    expect(reloadAsks()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(screen.getByText('Leave question')).toBeVisible();
+  });
+
+  it.each(['nothing was typed', 'the decision was saved'])('asks nothing when %s', async state => {
+    const saved = state === 'the decision was saved';
+    const { dialog, write } = await openWith(saved ? DRAFT_REASON : undefined);
+    if (saved) {
+      fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    }
+    await waitFor(() => expect(reloadAsks()).toBe(false));
+    await clickRow(NEXT.itemId);
+    expect(discardQuestion()).toBeNull();
+    expect(await screen.findByRole('dialog', { name: NEXT.itemId })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(screen.queryByText('Leave question')).toBeNull();
+  });
+
+  it.each(['ok', 'forbidden'] as const)('closes the question once the decision being sent is answered %s, and opens the chosen row only when it was saved', async outcome => {
+    let reply!: (response: ActionResponse<unknown>) => void;
+    const { dialog, write } = await openWith(DRAFT_REASON);
+    write.mockImplementation(() => new Promise(resolve => { reply = resolve; }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    await clickRow(NEXT.itemId);
+    expect(discardQuestion()).toBeVisible();
+    await act(async () => { reply({ ...writeEnvelope, outcome, version: '1', data: {}, fieldErrors: [] }); });
+    await waitFor(() => expect(discardQuestion()).toBeNull());
+    if (outcome === 'ok') expect(await screen.findByRole('dialog', { name: NEXT.itemId })).toBeVisible();
+    else expect(openDialog(NEXT.itemId)).toBeNull();
+  });
 });

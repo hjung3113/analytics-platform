@@ -1,4 +1,6 @@
+import { SESSION_ACTOR_HEADER } from '@ap/feature-shared';
 import { mintIdempotencyKey } from './idempotency';
+import { LazyApiParser } from './lazy-parser';
 import {
   ApiError,
   type ApiErrorEnvelope,
@@ -21,6 +23,8 @@ export interface ApiClientOptions {
   ifNoneMatch?: string;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Suppress unauthorized handling if this operation's originating session ended. */
+  isSessionCurrent?: () => boolean;
 }
 
 export interface ApiResponse<T> {
@@ -34,24 +38,60 @@ export interface ApiResponse<T> {
 
 // PUT is intentionally excluded: the locked API contract auto-mints Idempotency-Key
 // only for POST/PATCH/DELETE. Include PUT explicitly if a future endpoint opts in.
-let basePath = '';
-let onUnauthorized: (() => void) | undefined;
 
-/**
- * Hosts that mount feature screens behind a path prefix (the platform
- * bridge, `/api/features`) set it once; the standalone app never calls this.
- */
-export function configureApiClient(config: {
+/** One session's transport. Never changed after it is configured, so a request keeps the one it started under. */
+type Transport = Readonly<{
   basePath: string;
+  /** Actor id of this session, sent with every request: only the server can compare it with the cookie (#4342). */
+  actorId: string | null;
+  onUnauthorized: (() => void) | undefined;
+  isSessionCurrent: () => boolean;
+  /** Asked before each send. Once the session is over nothing is sent, and a call ends like one the server refused (#4342). */
+  isSessionOver: () => boolean;
+  /** A newer session generation took over: a read that answers this one late no longer reaches its caller. */
+  isSuperseded: () => boolean;
+}>;
+
+function createTransport(config: {
+  basePath: string;
+  actorId?: string | null;
   onUnauthorized?: () => void;
-}): void {
-  basePath = config.basePath;
-  onUnauthorized = config.onUnauthorized;
+  isSessionCurrent?: () => boolean;
+  isSessionOver?: () => boolean;
+  isSuperseded?: () => boolean;
+}): Transport {
+  return {
+    basePath: config.basePath,
+    actorId: config.actorId ?? null,
+    onUnauthorized: config.onUnauthorized,
+    isSessionCurrent: config.isSessionCurrent ?? (() => true),
+    isSessionOver: config.isSessionOver ?? (() => false),
+    isSuperseded: config.isSuperseded ?? (() => false),
+  };
+}
+
+/** The mounted session's transport: what a new request, link or save binds to. */
+let mounted = createTransport({ basePath: '' });
+
+/** Use for completion effects that belong to the exact session generation hosting the screen. */
+export function captureApiSession(): () => boolean {
+  return mounted.isSessionCurrent;
+}
+
+/** Use for a command that may finish in a newer generation for the same user while both sessions remain open. */
+export function captureApiSessionUser(): () => boolean {
+  const origin = mounted;
+  return () => mounted.actorId === origin.actorId && !origin.isSessionOver() && !mounted.isSessionOver();
+}
+
+/** The bridge configures the transport for the mounted feature session. */
+export function configureApiClient(config: Parameters<typeof createTransport>[0]): void {
+  mounted = createTransport(config);
 }
 
 /** An API path prefixed with the configured base path, for links the browser follows itself (e.g. downloads). */
 export function apiHref(path: string): string {
-  return basePath + path;
+  return mounted.basePath + path;
 }
 
 const MUTATION_METHODS = new Set(['POST', 'PATCH', 'DELETE']);
@@ -89,9 +129,21 @@ async function sendRequest(
   method: string,
   path: string,
   opts: ApiClientOptions,
+  transport: Transport = mounted,
 ): Promise<RawApiResponse> {
   const upper = method.toUpperCase();
+  if (transport.isSessionOver()) {
+    opts.signal?.throwIfAborted();
+    throw new ApiError(401, { code: 'auth.session_invalid', message: 'The session of this page is over' });
+  }
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
+  if (transport.actorId !== null) {
+    // Header names ignore case: a caller's other spelling would be sent beside this one and joined to it.
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase() === SESSION_ACTOR_HEADER.toLowerCase()) delete headers[name];
+    }
+    headers[SESSION_ACTOR_HEADER] = transport.actorId;
+  }
 
   // Only JSON bodies set Content-Type; multipart leaves it to the browser
   // so it can append the boundary parameter.
@@ -110,13 +162,27 @@ async function sendRequest(
     headers,
     credentials: 'include',
   };
-  if (opts.signal != null) fetchInit.signal = opts.signal;
+  const { signal } = opts;
+  if (signal != null) fetchInit.signal = signal;
   if (opts.formData !== undefined) {
     fetchInit.body = opts.formData;
   } else if (opts.body !== undefined) {
     fetchInit.body = JSON.stringify(opts.body);
   }
-  const res = await fetch(basePath + path, fetchInit);
+  // A superseded generation's read never settles, so its result cannot reach the next generation's cache. A write
+  // always settles: the server may have committed it, and the caller's compensation, refetch and rollback hang on the
+  // result. Every POST here writes, so only the safe methods count as reads. A request its caller aborted still rejects.
+  const isRead = upper === 'GET' || upper === 'HEAD';
+  const isDropped = () => isRead && transport.isSuperseded() && !signal?.aborted;
+  const never = () => new Promise<never>(() => {});
+  let res: Response;
+  try {
+    res = await fetch(transport.basePath + path, fetchInit);
+  } catch (error) {
+    if (isDropped()) return never();
+    throw error;
+  }
+  if (isDropped()) return never();
 
   const etag = res.headers.get('etag') ?? undefined;
   const requestId = res.headers.get('x-request-id') ?? undefined;
@@ -142,10 +208,19 @@ async function sendRequest(
     throw new ApiParseError(res.status, endpointOf(upper, path), [], requestId);
   }
 
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (error) {
+    if (isDropped()) return never();
+    throw error;
+  }
+  if (isDropped()) return never();
 
   if (!res.ok) {
-    if (res.status === 401) onUnauthorized?.();
+    if (res.status === 401 && !signal?.aborted && transport.isSessionCurrent() && (opts.isSessionCurrent?.() ?? true)) {
+      transport.onUnauthorized?.();
+    }
     // Error envelopes are decoded here. A non-JSON error body (a proxy's HTML
     // or plain-text page) falls back to the generic envelope below, so the
     // ApiError keeps the real status instead of a status-less SyntaxError.
@@ -220,6 +295,28 @@ function parseIssuesFrom(cause: unknown): ApiParseIssue[] {
   return out;
 }
 
+type LoadedParser<T> = { ok: true; parser: ApiParser<T> } | { ok: false; error: unknown };
+
+/** Never rejects: the request can fail first, and nobody reads the load then. */
+const settledLoad = <T>(source: LazyApiParser<T>): Promise<LoadedParser<T>> =>
+  source.load().then((parser) => ({ ok: true, parser }), (error: unknown) => ({ ok: false, error }));
+
+/** The wait of one caller: its abort ends it at once, while the file goes on loading for the others. */
+async function unlessAborted<T>(wait: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
+  if (signal == null) return wait;
+  signal.throwIfAborted();
+  let stop!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try {
+    return await Promise.race([wait, aborted]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 /**
  * GET/POST/... with REQUIRED runtime validation of the success payload.
  * Performs the same request, headers, and error-envelope handling as
@@ -232,14 +329,38 @@ function parseIssuesFrom(cause: unknown): ApiParseIssue[] {
  * `lib/api/api-unparsed-allowlist.txt` for the audited legacy exceptions).
  */
 export async function apiRequest<T>(
+  method: 'GET',
+  path: string,
+  parser: LazyApiParser<T>,
+  opts?: ApiClientOptions,
+): Promise<ApiResponse<T>>;
+export async function apiRequest<T>(
   method: string,
   path: string,
   parser: ApiParser<T>,
+  opts?: ApiClientOptions,
+): Promise<ApiResponse<T>>;
+export async function apiRequest<T>(
+  method: string,
+  path: string,
+  source: ApiParser<T> | LazyApiParser<T>,
   opts: ApiClientOptions = {},
 ): Promise<ApiResponse<T>> {
-  const raw = await sendRequest(method, path, opts);
+  const transport = mounted;
+  const loading = source instanceof LazyApiParser ? settledLoad(source) : undefined;
+  const raw = await sendRequest(method, path, opts, transport);
   if (raw.notModified) return rawToResponse(raw, undefined as T);
 
+  let parser = source as ApiParser<T>;
+  if (loading !== undefined) {
+    // The wait for the file is part of the read: a caller gone or a generation replaced meanwhile ends as it does during the request.
+    const loaded = await unlessAborted(loading, opts.signal);
+    // The file can win the race in the turn the caller aborts.
+    opts.signal?.throwIfAborted();
+    if (transport.isSuperseded()) return new Promise<never>(() => {});
+    if (!loaded.ok) throw loaded.error;
+    parser = loaded.parser;
+  }
   const parse = typeof parser === 'function' ? parser : (input: unknown) => parser.parse(input);
   const endpoint = endpointOf(method.toUpperCase(), path);
   let json: unknown;

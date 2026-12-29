@@ -272,7 +272,7 @@ describe('unimplemented endpoints (#4035 item 10)', () => {
     const { declaration } = testEndpoint({ id: 'test.implemented' });
     const registry = createMenuDispatchRegistry([{ endpoints: [declaration], unimplementedEndpoints: ['test.unimplemented'] }]);
     expect(judgeQueryShape({ endpoint: 'test.unimplemented', context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'endpoint_not_implemented' });
-    expect(judgeQueryShape({ endpoint: 'test.typo', context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'Unknown endpoint' });
+    expect(judgeQueryShape({ endpoint: 'test.typo', context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'Unknown endpoint', undeclared: true });
     expect(registry.endpointIds).toEqual(['test.implemented']);
   });
 

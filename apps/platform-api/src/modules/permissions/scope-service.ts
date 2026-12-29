@@ -1,6 +1,6 @@
 // Permission-owned scope adapter for read-model filtering. The capability rule
 // lives in check-service.ts and is shared with GET /me/permissions/scope.
-import type { Capability, RoleLevel } from '@ap/feature-shared';
+import type { Capability, RoleLevel } from '@ap/feature-shared/core';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { type CapabilityRowsReader, resolveCapabilityScope } from './check-service.js';

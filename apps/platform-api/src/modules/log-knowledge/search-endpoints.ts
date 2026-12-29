@@ -12,7 +12,7 @@ import {
 import type { z } from 'zod/v4';
 
 import { unsafeText } from '../../lib/text-safety.js';
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_SEARCH_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
@@ -21,7 +21,7 @@ import { runSearch, runSuggest, type SearchInput } from './repositories/search-r
 
 type OwnerFilter = z.infer<typeof knowledgeSearchRequestSchema>['ownerFilter'];
 
-const spec = (id: string, paramKeys: readonly string[]) =>
+const spec = <Id extends string>(id: Id, paramKeys: readonly string[]) =>
   ({ id, menuId: LOG_KNOWLEDGE_SEARCH_MENU_ID, paramKeys, permission: 'platform:view', requiresScope: false, context: {}, mergeTimeDomain: false }) as const;
 
 export const SEARCH_PARAM_KEYS = ['q', 'ownerFilter', 'relation', 'kind', 'includeOpposite', 'cursor', 'limit'] as const;
@@ -65,35 +65,37 @@ export function parseSuggestParams(params: Record<string, unknown>): { ok: true;
   return { ok: true, q: parsed.data.q, owner: ownerOf(parsed.data.ownerFilter) };
 }
 
-export function searchEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+export function searchEndpoints(deps: LogKnowledgeDeps) {
   const authorize: MenuEndpointDeclaration['authorize'] = (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {});
   return [
-    {
+    markTypedHandler({
       spec: spec('logKnowledge.search', SEARCH_PARAM_KEYS),
       authorize,
       validate(params): ParamsJudgment {
         const judged = parseSearchParams(params);
         return judged.ok ? { ok: true } : judged;
       },
-      async handle(args): Promise<EndpointResult> {
+      async handle(args) {
         const judged = parseSearchParams(args.params);
-        if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
+        if (!judged.ok) return { outcome: 'error' as const, data: null, message: judged.message };
         const outcome = await runSearch(deps.db, viewerOf(args.actor), judged.input);
-        return outcome.ok ? { outcome: 'ok', data: outcome.response } : { outcome: 'error', data: null, message: outcome.message };
+        return outcome.ok
+          ? { outcome: 'ok' as const, data: outcome.response }
+          : { outcome: 'error' as const, data: null, message: outcome.message };
       },
-    },
-    {
+    } satisfies MenuEndpointDeclaration),
+    markTypedHandler({
       spec: spec('logKnowledge.searchSuggest', SUGGEST_PARAM_KEYS),
       authorize,
       validate(params): ParamsJudgment {
         const judged = parseSuggestParams(params);
         return judged.ok ? { ok: true } : judged;
       },
-      async handle(args): Promise<EndpointResult> {
+      async handle(args) {
         const judged = parseSuggestParams(args.params);
-        if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
-        return { outcome: 'ok', data: await runSuggest(deps.db, viewerOf(args.actor), judged.q, judged.owner) };
+        if (!judged.ok) return { outcome: 'error' as const, data: null, message: judged.message };
+        return { outcome: 'ok' as const, data: await runSuggest(deps.db, viewerOf(args.actor), judged.q, judged.owner) };
       },
-    },
+    } satisfies MenuEndpointDeclaration),
   ];
 }

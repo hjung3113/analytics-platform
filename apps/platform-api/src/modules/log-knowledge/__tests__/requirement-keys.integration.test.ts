@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { knowledgeLookup } from '../knowledge-lookup.js';
 
@@ -206,7 +207,7 @@ describe.skipIf(!runIntegration)('effective requirement keys (#1493)', () => {
 
   const waitForBlockedLockWaiter = async () => {
     for (let i = 0; i < 100; i += 1) {
-      const waiting = await sql(`select 1 from pg_locks where locktype = 'advisory' and not granted limit 1`);
+      const waiting = await sql(`select 1 from ${LOCKS_IN_THIS_DATABASE} l where locktype = 'advisory' and not granted limit 1`);
       if (waiting.rowCount) return;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }

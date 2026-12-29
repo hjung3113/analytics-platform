@@ -52,7 +52,7 @@ const DEFAULT_EXCLUDES = [
   'docs/user-guide/history/feedbackops/', // frozen 2026-10-04 captures
   'docs/integration/history/feedbackops-local-development.md', // frozen former README
   LOCAL_SCRATCH,
-]; // plus vendored skill and reference folders (lib/markdown.mjs isVendored)
+]; // plus vendored skill folders (lib/markdown.mjs isVendored)
 
 // ---------------------------------------------------------------- args
 function parseArgs(argv) {

@@ -97,14 +97,16 @@ describe('AnalysisChart heatmap', () => {
     await screen.findByRole('img');
     const option = plot.option as { series: { data: { value: unknown[] }[] }[] };
     expect(option.series[0]?.data.map(d => d.value)).toEqual([[0, 0, 0], [1, 0, null]]);
-    expect(screen.getByText(/2칸 비어 있음/)).toHaveTextContent('1칸 미측정');
+    expect(screen.getByText(/2칸 데이터 없음/)).toHaveTextContent('1칸 미측정');
     const section = screen.getByRole('region', { name: 'Chart' });
-    expect(document.getElementById(section.getAttribute('aria-describedby')!)).toHaveTextContent('ea');
+    expect(section).toHaveAccessibleDescription(expect.stringContaining('단위: ea'));
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(5);
     expect(rows[1]).toHaveTextContent('0');
     expect(rows[2]).toHaveTextContent('미측정');
+    expect(rows[3]).toHaveTextContent('칸이 없는 행 1개');
+    expect(within(rows[4]!).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['', 'B', '데이터 없음', '']);
   });
 });
 
@@ -136,8 +138,9 @@ describe('AnalysisChart donut', () => {
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(5);
-    expect(rows[1]).toHaveTextContent('20%');
-    expect(screen.getByText('50 ea')).toBeTruthy();
+    expect(rows[0]).toHaveTextContent('%');
+    expect(rows[1]).toHaveTextContent('S01020');
+    expect(screen.getByText('50')).toBeTruthy();
   });
 });
 
@@ -147,7 +150,7 @@ const clickPlot = (index: number) => act(() => plot.onEvents?.click?.({ componen
 const brushPlot = (indices: number[]) => act(() => plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: indices }] }] }, {} as never));
 const selection = () => screen.getByRole('region', { name: '선택 요약' });
 
-it.each<{ scale: import('../AnalysisChart').HeatmapSpec['scale']; values: number[]; tokens: ThemeColorToken[] }>([
+it.each<{ scale: import('../heatmapOption').HeatmapSpec['scale']; values: number[]; tokens: ThemeColorToken[] }>([
   { scale: { type: 'sequential', domain: [0, 100] }, values: [0, 25, 50, 75, 100], tokens: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-2', 'chart-heat-seq-3', 'chart-heat-seq-4'] },
   { scale: { type: 'diverging', pivot: 10, domain: [-30, 20] }, values: [-30, -10, 10, 30, 50], tokens: ['chart-heat-div-0', 'chart-heat-div-1', 'chart-heat-div-2', 'chart-heat-div-3', 'chart-heat-div-4'] },
   { scale: { type: 'diverging', pivot: 10, domain: [-30, 20], lowerIsBetter: false }, values: [-30, 10, 50], tokens: ['chart-heat-div-4', 'chart-heat-div-2', 'chart-heat-div-0'] },
@@ -162,7 +165,7 @@ it.each<{ scale: import('../AnalysisChart').HeatmapSpec['scale']; values: number
 it('uses dashed unknown markers and outline selection without changing ramp colours', async () => {
   mount(heat); await screen.findByRole('img');
   expect(itemAt(itemAt(option().series, 0)?.data, 1).itemStyle).toMatchObject({ color: readColorToken('chart-no-data'), borderWidth: 0 });
-  expect(option().series.find(series => series.id === '__missingOutline')?.data).toEqual([[1, 0, 0]]);
+  expect(option().series.find(series => series.id === '__missingOutline')?.data).toEqual([{ value: [1, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('09 · A: 0 ea');
   expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('10 · A: 미측정');
   const color = itemAt(itemAt(option().series, 0)?.data, 0).itemStyle.color;
@@ -206,11 +209,11 @@ it('reports invalid cells and threshold breaks without throwing and preserves va
 
 it('selects a donut slice without drill, switches centre, and drills only on Details', async () => {
   const drill = vi.fn(); mount({ kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 20 }, { id: 'b', label: 'Beta', value: 80 }], onSliceClick: drill });
-  await screen.findByRole('img'); expect(screen.getByText('100 ea')).toBeTruthy();
-  clickPlot(0); expect(screen.getByText('20 ea')).toBeTruthy(); expect(drill).not.toHaveBeenCalled();
+  await screen.findByRole('img'); expect(screen.getByText('100')).toBeTruthy();
+  clickPlot(0); expect(screen.getByText('20')).toBeTruthy(); expect(drill).not.toHaveBeenCalled();
   fireEvent.click(within(selection()).getByRole('button', { name: '상세' })); expect(drill).toHaveBeenCalledExactlyOnceWith('a');
-  clickPlot(0); expect(screen.getByText('100 ea')).toBeTruthy(); expect(selection()).toHaveTextContent('선택 없음');
-  clickPlot(1); fireEvent.click(screen.getByRole('button', { name: '초기화' })); expect(screen.getByText('100 ea')).toBeTruthy();
+  clickPlot(0); expect(screen.getByText('100')).toBeTruthy(); expect(selection()).toHaveTextContent('선택 없음');
+  clickPlot(1); fireEvent.click(screen.getByRole('button', { name: '초기화' })); expect(screen.getByText('100')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); fireEvent.click(itemAt(screen.getAllByRole('checkbox'), 1));
   expect(selection()).toHaveTextContent('Beta'); expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
 });
@@ -218,7 +221,7 @@ it('selects a donut slice without drill, switches centre, and drills only on Det
 it('drops negative donut slices, diagnoses total below sum and uses the sum', async () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ kind: 'donut', total: 1, slices: [{ id: 'a', label: 'Alpha', value: 10 }, { id: 'bad', label: 'Bad', value: -3 }] });
-  await screen.findByRole('img'); expect(option().series[0]?.data).toHaveLength(1); expect(screen.getByText('10 ea')).toBeTruthy(); expect(error).toHaveBeenCalledWith(expect.stringContaining('negative')); expect(error).toHaveBeenCalledWith(expect.stringContaining('total'));
+  await screen.findByRole('img'); expect(option().series[0]?.data).toHaveLength(1); expect(screen.getByText('10')).toBeTruthy(); expect(error).toHaveBeenCalledWith(expect.stringContaining('negative')); expect(error).toHaveBeenCalledWith(expect.stringContaining('total'));
 });
 
 it('shows an empty state for a zero denominator', () => {
@@ -298,16 +301,15 @@ it('uses English chart, table, unknown, aggregate and drill copy', async () => {
   expect(screen.getByRole('checkbox', { name: 'Select A · 09' })).toBeTruthy();
 });
 
-// #1167 A-2: a forced full interval overlaps once labels are wide; the auto interval keeps every label when it
-// fits and thins only what cannot fit, and hideOverlap removes the rest of the touching pairs.
+// #1167 A-2: a forced full interval overlaps once labels are wide. The names go through the one fitting rule (#4604), and nothing beside it
+// thins them; `chartTextLayout.render.test.ts` reads what is drawn.
 it.each([1, 24, 25])('never overlaps axis labels while keeping every fitting label (%i categories)', async count => {
   mount({ ...heat, xLabels: Array.from({ length: count }, (_, i) => String(i)), yLabels: Array.from({ length: count }, (_, i) => String(i)), cells: [{ x: '0', y: '0', value: 1 }] });
   await screen.findByRole('img');
-  const axes = plot.option as { xAxis: { axisLabel: { interval: number | string; hideOverlap?: boolean } }; yAxis: { axisLabel: { interval: number | string; hideOverlap?: boolean } } };
-  expect(axes.xAxis.axisLabel.interval).toBe('auto');
-  expect(axes.xAxis.axisLabel.hideOverlap).toBe(true);
-  expect(axes.yAxis.axisLabel.interval).toBe('auto');
-  expect(axes.yAxis.axisLabel.hideOverlap).toBe(true);
+  const axes = plot.option as { xAxis: { axisLabel: object }; yAxis: { axisLabel: object } };
+  expect(axes.xAxis.axisLabel).toMatchObject({ fitNames: {} });
+  expect(axes.yAxis.axisLabel).toMatchObject({ fitNames: { all: false } });
+  for (const { axisLabel } of [axes.xAxis, axes.yAxis]) for (const rule of ['interval', 'hideOverlap', 'width', 'overflow']) expect(axisLabel).not.toHaveProperty(rule);
 });
 
 it('marks the diverging pivot at the neutral midpoint in both languages', async () => {
@@ -402,15 +404,16 @@ it.each<ChartSpec>([
   heat,
   { kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 1 }] },
   { kind: 'scatter', xUnit: 's', xLabel: 'X', yLabel: 'Y', points: [{ id: 'a', x: 1, y: 2 }] },
-  { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 0, q1: 1, median: 2, q3: 3, max: 4 } }] },
+  { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 0, q1: 1, median: 2, q3: 3, max: 4 } }, { id: 'b', label: 'Beta', stats: null }] },
   { kind: 'pareto', items: [{ id: 'a', label: 'Alpha', value: 1 }] },
 ])('aligns the $kind summary and legend in the shared head before the plot', async spec => {
   const { container } = render(sizedChart({ spec, description: 'Details' }, { title: 'Section', kind: 'chart', density: 'compact', collapse() {} }));
   const image = await screen.findByRole('img');
   const region = screen.getByRole('region', { name: 'Sized' });
-  const summary = document.getElementById(region.getAttribute('aria-describedby')!);
+  const summary = document.getElementById(region.getAttribute('aria-describedby')!.split(' ')[0]!);
   const head = container.querySelector('[data-analysis-chart-head]');
-  expect(summary).toHaveTextContent('ea');
+  // The axis of a box plot says its unit, so its summary does not (#4605).
+  expect(region).toHaveAccessibleDescription(expect.stringContaining(spec.kind === 'boxPlot' ? '2개 그룹' : 'ea'));
   expect(head).toContainElement(summary);
   const legend = spec.kind === 'heatmap' ? head?.querySelector<HTMLDivElement>('header + div') : screen.getByRole('list', { name: '범례' });
   expect(head).toContainElement(legend ?? null);
@@ -442,7 +445,7 @@ it('preserves rich compact descriptions in a keyboard tooltip and keeps metric v
   expect(tooltip).toHaveTextContent('Rich details');
   expect(tooltip.querySelector('strong')).toBeTruthy();
   expect(screen.getByRole('button', { name: '차트 설명' })).toHaveAccessibleDescription('Rich details');
-  expect(container.querySelector('header + div')).toHaveClass('text-tiny');
+  expect(container.querySelector('header + div')).toHaveClass('text-xs');
   for (const name of ['초기화', '구간 선택', '표로 보기']) expect(screen.getByRole('button', { name })).toBeVisible();
 });
 it('keeps selection, table, brush and focused actions across size changes', async () => {
@@ -471,15 +474,14 @@ it.each<ChartSpec>([
   { ...heat, scale: { type: 'threshold', breaks: [1, 2], labels: ['Good', 'Warning', 'Critical'] } },
   { kind: 'donut', slices: [{ id: 'a', label: 'Alpha', value: 1 }] },
   { kind: 'scatter', xUnit: 's', xLabel: 'X', yLabel: 'Y', points: [{ id: 'a', x: 1, y: 2, group: 'a' }], groups: [{ id: 'a', label: 'Alpha' }] },
-  { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 0, q1: 1, median: 2, q3: 3, max: 4 } }] },
+  { kind: 'boxPlot', whisker: 'minMax', groups: [{ id: 'a', label: 'Alpha', stats: { min: 0, q1: 1, median: 2, q3: 3, max: 4 } }, { id: 'b', label: 'Beta', stats: null }] },
   { kind: 'pareto', items: [{ id: 'a', label: 'Alpha', value: 1 }] },
 ])('uses compact legend text while preserving $kind symbols and labels', async spec => {
   const { container } = render(sizedChart({ spec, size: 'compact' })); await screen.findByRole('img');
   const legend = spec.kind === 'heatmap' ? container.querySelector('header + div')! : screen.getByRole('list', { name: '범례' });
-  expect(legend).toHaveClass('text-tiny'); expect(legend).not.toHaveClass('text-xs');
+  expect(legend).toHaveClass('text-xs'); expect(legend).not.toHaveClass('text-tiny');
   expect(legend.textContent?.length).toBeGreaterThan(0);
   expect(legend.querySelectorAll('svg, [aria-hidden]')).not.toHaveLength(0);
-  expect(legend.querySelector('.text-xs')).toBeNull();
 });
 it.each([undefined, 'Details', <em key="rich">Details</em>])('keeps version visible with description %j in every chart size', description => {
   const view = render(sizedChart({ description, metricVersion: 'v1' }));

@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 
+import { roundWorkspaceSchema } from '@ap/contract-schemas';
 import { sql as sqlExpr } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +23,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { hashToken } from '../../api-tokens/token-format.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { purgeExpiredExcerpts } from '../excerpt-purge-job.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
@@ -70,7 +71,7 @@ type Row = Record<string, unknown>;
 const FILES = (n = 2) => Array.from({ length: n }, (_v, i) => ({ fileRef: `s3://${TAG}/f${i + 1}.log`, order: i + 1, sha256: H('a') }));
 const SAMPLE = (n = 2, sourceOwner = `${TAG}-fab`) => ({ files: FILES(n), sourceOwner });
 
-// 30 s per test, not the 5 s default (#2153): on a shared CI runner the DB-bound reads here took 5 s+ while 0.3 s locally (#1850),
+// 30 s per test, raised from the 5 s default of #2153's time: on a shared CI runner the DB-bound reads here took 5 s+ while 0.3 s locally (#1850),
 // and one timeout turned main red. A test that needs more than 30 s is a real regression, not runner noise.
 describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout: 30_000 }, () => {
   let app: FastifyInstance;
@@ -366,6 +367,37 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     expect(await attempts(id)).toEqual([]);
   });
 
+  it('returns the published workspace for a running attempt with no completed result yet', async () => {
+    const { projectId, roundId } = await makeRound();
+    await makeRequest(roundId);
+    const claimed = await claim();
+    expect(claimed.statusCode, claimed.body).toBe(200);
+    const workspace = await read('roundWorkspace', { projectId }, user);
+    expect(workspace.outcome).toBe('ok');
+    expect(roundWorkspaceSchema.parse(workspace.data)).toMatchObject({
+      project: { id: projectId, nextRoundSeq: null }, materials: { rows: [] },
+      rounds: [{
+        id: roundId, latestRequestCreatedAt: expect.any(String), latestAttempt: {
+          id: claimed.json().attempt.id, outcome: 'running', endedAt: null, verdict: null,
+        },
+        latestCompletedVerdict: null, latestCompletedRequiredUnchecked: null,
+        latestCompletedRequiredUncheckedSubject: null, vfSnapshot: null,
+      }],
+    });
+  });
+
+  it('denies the Lifecycle reads to a token without workspace.read', async () => {
+    const { projectId, roundId } = await makeRound();
+    const targets = {
+      hierarchy: { op: 'children' }, models: {}, projectMaterials: { projectId },
+      projectEvents: { projectId }, roundWorkspace: { projectId }, roundEvidence: { roundId },
+    };
+    for (const [name, params] of Object.entries(targets)) {
+      expect(await read(name, params, user), name).toMatchObject({ outcome: 'ok' });
+      expect(await read(name, params, user, workerA), name).toMatchObject({ outcome: 'forbidden', data: null });
+    }
+  });
+
   it('stores cleaned worker identity and displays it alongside the accepted result', async () => {
     const { projectId, roundId } = await makeRound();
     const { id } = await makeRequest(roundId);
@@ -433,6 +465,135 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
         id: roundId, latestAttempt: { id: running.json().attempt.id, outcome: 'running', verdict: null }, latestCompletedVerdict: 'fail',
       }],
     } });
+  });
+
+  it.each([
+    { name: 'mixed rule buckets', results: [
+      rule('required-error', 'ERROR'), rule('required-not-checked', 'NOT_CHECKED'), rule('required-skipped', 'SKIPPED'),
+      rule('optional-error', 'ERROR', false), rule('optional-not-checked', 'NOT_CHECKED', false),
+      rule('optional-skipped', 'SKIPPED', false), rule('required-fail', 'FAIL'), rule('required-pass', 'PASS'),
+    ], count: 3 },
+    { name: 'no outstanding rules', results: [rule('required-pass', 'PASS')], count: 0 },
+    { name: 'an empty accepted submission', results: [], count: 0 },
+  ])('matches request detail required unchecked counts for $name', async ({ results, count }) => {
+    const { projectId, roundId } = await makeRound();
+    const { id: requestId } = await makeRequest(roundId);
+    const claimed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${requestId}/result`, resultBody(claimed, results));
+    expect(saved.statusCode, saved.body).toBe(200);
+
+    const detail = await read('requestDetail', { requestId }, user);
+    expect(detail).toMatchObject({ outcome: 'ok', data: { attempts: [{
+      id: claimed.attempt.id, outcome: 'succeeded', requiredUnchecked: count,
+    }] } });
+    expect(await read('roundWorkspace', { projectId }, user)).toMatchObject({ outcome: 'ok', data: { rounds: [{
+      id: roundId, latestCompletedVerdict: detail.data.attempts[0].verdict,
+      latestCompletedRequiredUnchecked: detail.data.attempts[0].requiredUnchecked,
+    }] } });
+  });
+
+  it('keeps the count and verdict on the same successful attempt through a newer queued, running and failed request', async () => {
+    const { projectId, roundId } = await makeRound();
+    const first = await makeRequest(roundId);
+    const completed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${first.id}/result`, resultBody(completed, [rule('R1', 'SKIPPED')]));
+    expect(saved.statusCode, saved.body).toBe(200);
+    const newer = await makeRequest(roundId);
+    const queued = await read('roundWorkspace', { projectId });
+    const running = await claim();
+    expect(running.statusCode, running.body).toBe(200);
+    const { request, attempt } = running.json();
+    expect(request.id).toBe(newer.id);
+    const claimed = await read('roundWorkspace', { projectId });
+    const failed = await post(workerA, `/requests/${newer.id}/fail`, { attemptNo: attempt.attemptNo });
+    expect(failed.statusCode, failed.body).toBe(200);
+    const ended = await read('roundWorkspace', { projectId });
+
+    expect(queued.data.rounds[0].latestAttempt).toMatchObject({ id: completed.attempt.id, outcome: 'succeeded' });
+    expect(claimed.data.rounds[0].latestAttempt).toMatchObject({ id: attempt.id, outcome: 'running' });
+    expect(ended.data.rounds[0].latestAttempt).toMatchObject({ id: attempt.id, outcome: 'failed' });
+    for (const [state, response] of Object.entries({ queued, running: claimed, failed: ended })) {
+      expect(response, state).toMatchObject({ outcome: 'ok', data: { rounds: [{
+        id: roundId, latestCompletedVerdict: 'incomplete', latestCompletedRequiredUnchecked: 1,
+      }] } });
+    }
+  });
+
+  it('returns a null required unchecked count without a successful attempt', async () => {
+    const { projectId, roundId } = await makeRound();
+    await makeRequest(roundId);
+    const running = await claim();
+    expect(running.statusCode, running.body).toBe(200);
+    expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: { rounds: [{
+      id: roundId, latestAttempt: { id: running.json().attempt.id, outcome: 'running' },
+      latestCompletedVerdict: null, latestCompletedRequiredUnchecked: null,
+    }] } });
+  });
+
+  it.each(['admitted', 'absent'] as const)('workspace count and subject match the admitted Round detail (%s)', async state => {
+    const { projectId, roundId } = await makeRound();
+    if (state === 'admitted') {
+      const { id } = await makeRequest(roundId);
+      const claimed = (await claim()).json();
+      const saved = await post(workerA, `/requests/${id}/result`, resultBody(claimed, [rule('R1', 'ERROR')]));
+      expect(saved.statusCode, saved.body).toBe(200);
+    }
+    const round = await read('roundDetail', { roundId }, user);
+    expect(round).toMatchObject({ outcome: 'ok', data: { id: roundId } });
+    const basis = round.data.gateAvailability.basis;
+    const workspace = await read('roundWorkspace', { projectId }, user);
+    if (state === 'absent') {
+      expect(basis.decisiveAttemptId).toBeNull();
+      expect(workspace).toMatchObject({ outcome: 'ok', data: { rounds: [{
+        id: roundId, latestCompletedRequiredUnchecked: null, latestCompletedRequiredUncheckedSubject: null,
+      }] } });
+      return;
+    }
+    const subject = basis.attempts.find((item: { attemptId: string }) => item.attemptId === basis.decisiveAttemptId);
+    expect(subject).toBeDefined();
+    const { requestId, attemptId } = subject;
+    const detail = await read('requestDetail', { requestId }, user);
+    expect(detail).toMatchObject({ outcome: 'ok', data: { id: requestId, roundId, attempts: [
+      { id: attemptId, outcome: 'succeeded', requiredUnchecked: 1 },
+    ] } });
+    expect(workspace).toMatchObject({ outcome: 'ok', data: { rounds: [{
+      id: roundId, latestCompletedRequiredUnchecked: detail.data.attempts[0].requiredUnchecked,
+      latestCompletedRequiredUncheckedSubject: { requestId, attemptId },
+    }] } });
+  });
+
+  it('conceals a completed count when the Round pinned software is restricted but the project stays visible', async () => {
+    const modelId = await catalog('equipment_model', `${TAG}-m${n++}`, { vendor_id: vendorId });
+    const { rows: [software] } = await sql(
+      `insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
+       values ($1, $2, '1.0', '1.0', '1.0', $3, $3) returning id`,
+      [WORKSPACE_ID, modelId, admin.id],
+    );
+    const created = await act('projectCreate', { modelId, softwareId: software.id, kind: 'new', ownerActorId: owner.id });
+    expect(created.outcome, JSON.stringify(created)).toBe('ok');
+    const projectId = created.data.projectId as string;
+    const opened = await act('roundOpen', { projectId, sampleSet: SAMPLE() });
+    expect(opened.outcome, JSON.stringify(opened)).toBe('ok');
+    const roundId = opened.data.roundId as string;
+    const { id: requestId } = await makeRequest(roundId);
+    const claimed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${requestId}/result`, resultBody(claimed, [rule('R1', 'ERROR')]));
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await act('roundClose', { id: roundId }, { expectedVersion: '1' })).outcome).toBe('ok');
+    expect((await act('projectUpdate', { id: projectId, softwareId: null }, { expectedVersion: '1' })).outcome).toBe('ok');
+
+    const visible = await read('roundWorkspace', { projectId }, user);
+    await sql("update knowledge.software_version set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [software.id]);
+    expect(await read('roundWorkspace', { projectId }, user)).toMatchObject({
+      outcome: 'ok', data: { project: { id: projectId }, rounds: [] },
+    });
+    expect(await read('roundDetail', { roundId }, user)).toMatchObject({ outcome: 'ok', data: null });
+    expect(await read('requestDetail', { requestId }, user)).toMatchObject({ outcome: 'ok', data: null });
+    expect(await read('ruleResults', { attemptId: claimed.attempt.id }, user)).toMatchObject({
+      outcome: 'ok', data: { total: 0, rows: [] },
+    });
+    expect(visible).toMatchObject({ outcome: 'ok', data: { rounds: [{ id: roundId, latestCompletedRequiredUnchecked: 1 }] } });
+    expect(visible.data.rounds[0]).toHaveProperty('latestCompletedRequiredUncheckedSubject', { requestId, attemptId: claimed.attempt.id });
   });
 
   it.each([
@@ -804,6 +965,9 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(stale.outcome).toBe('conflict');
       const ok = await act('requestCancel', { id: request.id, reason: 'no longer needed' }, { expectedVersion: request.version });
       expect(ok.outcome).toBe('ok');
+      expect(ok.data).toEqual({ requestId: request.id, version: '2' });
+      expect(ok.version).toBe('2');
+      expect((await requestRow(request.id)).row_version).toBe(2);
       expect(await requestRow(request.id)).toMatchObject({ state: 'cancelled', cancel_reason: 'no longer needed' });
       const again = await act('requestCancel', { id: request.id, reason: 'again' }, { expectedVersion: ok.version as string });
       expect(fe(again)).toEqual(['id:illegal_transition']);
@@ -850,7 +1014,9 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(fe(await act('requestCancel', { id }, { expectedVersion: claimedVersion }))).toEqual(['reason:required']);
       const cancelled = await act('requestCancel', { id, reason: 'stop' }, { expectedVersion: claimedVersion });
       expect(cancelled).toMatchObject({ outcome: 'ok', version: '3', data: { requestId: id, version: '3' } });
+      expect(cancelled.data).toEqual({ requestId: id, version: '3' });
       const before = await requestRow(id);
+      expect(before.row_version).toBe(3);
       expect(before).toMatchObject({ state: 'cancelled', cancelled_from: 'claimed', cancel_reason: 'stop' });
       expect(fe(await act('requestRestore', { id }, { expectedVersion: '3' }))).toEqual(['id:illegal_transition']);
       expect(await requestRow(id)).toEqual(before);
@@ -976,8 +1142,12 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       await cancelQueued(other.id, other.version);
       const opts = { expectedVersion, key: randomUUID() };
       const answer = { outcome: 'ok', version: '3', data: { requestId: id, version: '3' } };
-      expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: false });
-      expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: true });
+      const original = await act('requestRestore', { id }, opts);
+      expect(original).toMatchObject({ ...answer, replayed: false });
+      expect(original.data).toEqual(answer.data);
+      const replay = await act('requestRestore', { id }, opts);
+      expect(replay).toMatchObject({ ...answer, replayed: true });
+      expect(replay).toEqual({ ...original, replayed: true, correlationId: expect.any(String) });
       expect(await act('requestRestore', { id: other.id }, opts)).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse' });
       expect(await requestRow(id)).toMatchObject({ row_version: 3 });
       expect(await requestRow(other.id)).toMatchObject({ state: 'cancelled', row_version: 2 });
@@ -994,7 +1164,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(trail[2]).toEqual({ event_type: 'lifecycle.request.restored', subject_type: 'execution_request', actor_id: admin.id, detail: { roundId } });
       const { rows } = await dbHandle.pool.query(
         `select audit_id, total from core.platform_audit_events($1, null, $2, null, null, null, null, null, $3::jsonb, 'at', true, 200, 0)`,
-        [WORKSPACE_ID, id, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE)],
+        [WORKSPACE_ID, id, JSON.stringify(SHIPPED_AUDIT_ACTIONS)],
       );
       // An empty projection still answers one all-null row carrying `total`.
       expect(rows.filter((r) => r.audit_id !== null)).toEqual([]);
@@ -1029,6 +1199,29 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       const events = await sql("select detail from core.audit_log where event_type = 'lifecycle.queue_settings.updated' and workspace_id = $1 order by created_at desc limit 1", [WORKSPACE_ID]);
       expect(events.rows[0]?.detail).toEqual({ changed: ['immediateLimit'] });
       expect(fe(await act('queueSettingsUpdate', { runWindow: { timezone: 'Nope/Zone' } }))).toEqual(['runWindow:malformed']);
+    });
+
+    it('returns an empty change list for the same setting and leaves the existing row and audit unchanged', async () => {
+      expect((await act('queueSettingsUpdate', { immediateLimit: 2 })).outcome).toBe('ok');
+      const input = { immediateLimit: 1 };
+      const set = await act('queueSettingsUpdate', input);
+      expect(set).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+      expect(set.data).toEqual({ changed: ['immediateLimit'] });
+      const settings = async () => (await dbHandle.pool.query(
+        'select immediate_limit, updated_at, updated_by from log_lifecycle.queue_settings where workspace_id = $1',
+        [WORKSPACE_ID],
+      )).rows;
+      const settingsEvents = async () => (await audit(WORKSPACE_ID)).filter(e => e.event_type === 'lifecycle.queue_settings.updated');
+      const before = await settings();
+      const events = await settingsEvents();
+      expect(before).toEqual([{ immediate_limit: 1, updated_at: expect.any(Date), updated_by: admin.id }]);
+      expect(events.at(-1)?.detail).toEqual({ changed: ['immediateLimit'] });
+
+      const unchanged = await act('queueSettingsUpdate', input);
+      expect(unchanged).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+      expect(unchanged.data).toEqual({ changed: [] });
+      expect(await settingsEvents()).toEqual(events);
+      expect(await settings()).toEqual(before);
     });
 
     it('two concurrent first settings updates on a workspace without a row both survive', async () => {
@@ -1246,12 +1439,17 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       const original = await act('requestCreate', input, { key });
       expect(original.outcome).toBe('ok');
       const id = original.data.requestId as string;
+      expect(id).toEqual(expect.any(String));
+      expect(original.data).toEqual({ requestId: id, version: '1' });
+      expect(original).toMatchObject({ version: null, replayed: false });
       const before = await requestRow(id);
       expect(before).toMatchObject({ engine_profile_ref: profile, idempotency_key: key });
       expect(before.request_digest).toMatch(/^[0-9a-f]{64}$/);
 
       expect((await act('queueSettingsUpdate', { engineProfiles: [otherProfile], defaultEngineProfile: otherProfile })).outcome).toBe('ok');
-      expect(await act('requestCreate', input, { key })).toMatchObject({ outcome: 'ok', data: { requestId: id } });
+      const replay = await act('requestCreate', input, { key });
+      expect(replay).toMatchObject({ outcome: 'ok', data: { requestId: id } });
+      expect(replay).toEqual({ ...original, replayed: true, correlationId: expect.any(String) });
       expect(await requestRow(id)).toMatchObject({ engine_profile_ref: profile, request_digest: before.request_digest, idempotency_key: key });
       expect((await read('requests', { roundId })).data.rows).toHaveLength(1);
       expect((await audit(id)).filter(event => event.event_type === 'lifecycle.request.created')).toHaveLength(1);
@@ -1764,11 +1962,23 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(reads[0]).toMatchObject({ actor_id: reader.id, detail: { ruleResultId: ruleId, evidenceIndex: 0 } });
       expect(JSON.stringify(reads)).not.toContain(EXCERPT);
       // Withdraw the right: the very next call is refused. A right for another source owner does not help.
-      expect((await act('excerptAccessSet', { sourceOwner: SOURCE, actorId: reader.id, allowed: false })).outcome).toBe('ok');
+      const withdrawn = await act('excerptAccessSet', { sourceOwner: SOURCE, actorId: reader.id, allowed: false });
+      expect(withdrawn.outcome).toBe('ok');
+      expect(withdrawn.data).toEqual({ allowed: false });
+      expect(withdrawn.version).toBeNull();
       expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).outcome).toBe('forbidden');
       expect((await act('excerptAccessSet', { sourceOwner: `${SOURCE}-other`, actorId: reader.id, allowed: true })).outcome).toBe('ok');
       expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).outcome).toBe('forbidden');
-      expect((await act('excerptAccessSet', { sourceOwner: SOURCE, actorId: reader.id, allowed: true })).outcome).toBe('ok');
+      const granted = await act('excerptAccessSet', { sourceOwner: SOURCE, actorId: reader.id, allowed: true });
+      expect(granted.outcome).toBe('ok');
+      expect(granted.data).toEqual({ allowed: true });
+      expect(granted.version).toBeNull();
+      const accessEvents = (await audit(reader.id)).filter(e => e.event_type === 'lifecycle.excerpt_access.set');
+      expect(accessEvents.slice(-3).map(e => e.detail)).toEqual([
+        { actorId: reader.id, allowed: false },
+        { actorId: reader.id, allowed: true },
+        { actorId: reader.id, allowed: true },
+      ]);
       expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).outcome).toBe('ok');
     });
 
@@ -1855,12 +2065,17 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
         const done = await act('excerptDelete', { scope: 'attempt', id: attemptId, reason: 'ticket-1234 customer request' });
         expect(done.outcome, JSON.stringify(done)).toBe('ok');
         expect(done.data.count).toBe(1);
+        expect(done.data).toEqual({ count: 1 });
+        expect(done.version).toBeNull();
         expect((await stored(ruleId))[0]).toMatchObject({ excerpt: '', deleted_reason: 'ticket-1234 customer request' });
         const ev = (await audit(request.id)).find((e) => e.event_type === 'lifecycle.excerpt.deleted');
         expect(ev?.detail).toEqual({ scope: 'attempt', count: 1, attemptId });
         await noTextInAudit(EXCERPT, 'ticket-1234');
         expect((await read('excerpt', { ruleResultId: ruleId, evidenceIndex: 0 }, reader)).data).toMatchObject({ deleted: true, excerpt: null });
-        expect((await act('excerptDelete', { scope: 'attempt', id: attemptId, reason: 'again' })).data.count).toBe(0); // idempotent
+        const alreadyRemoved = await act('excerptDelete', { scope: 'attempt', id: attemptId, reason: 'again' });
+        expect(alreadyRemoved.data.count).toBe(0); // idempotent
+        expect(alreadyRemoved).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+        expect(alreadyRemoved.data).toEqual({ count: 0 });
       });
 
       it('deletes at Round scope, also on an open Round', async () => {
@@ -1868,6 +2083,8 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
         const done = await act('excerptDelete', { scope: 'round', id: round.roundId, reason: 'privacy' });
         expect(done.outcome, JSON.stringify(done)).toBe('ok');
         expect(done.data.count).toBe(1);
+        expect(done.data).toEqual({ count: 1 });
+        expect(done.version).toBeNull();
         expect((await stored(ruleId))[0]).toMatchObject({ excerpt: '' });
         const ev = await sql("select detail, subject_type, subject_id from core.audit_log where event_type = 'lifecycle.excerpt.deleted' and subject_id = $1", [round.roundId]);
         expect(ev.rows[0]).toMatchObject({ subject_type: 'validation_round', detail: { scope: 'round', count: 1 } });
@@ -1940,6 +2157,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
           { ruleResultId: ruleId, evidenceIndex: 0, evidenceRef: { fileRef: FILES()[0]?.fileRef, line: 12, fileSha256: H('b') }, excerptState: 'not_loaded', sourceState: 'hash_mismatch' },
           { ruleResultId: ruleId, evidenceIndex: 1, evidenceRef: { fileRef: FILES()[1]?.fileRef, line: 2, fileSha256: H('c') }, excerptState: 'not_submitted', sourceState: 'hash_mismatch' },
         ]);
+        expect(Object.keys(got.data)).toEqual(['rows']);
         expect(JSON.stringify(got)).not.toContain(EXCERPT);
         expect(JSON.stringify(await audit(request.id))).not.toContain(EXCERPT);
       });
@@ -2339,7 +2557,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
         requestDigest: H('a'),
         requestedByActorId: admin.id,
         idempotencyKey: randomUUID(),
-      })).rejects.toMatchObject({ code: '23514', constraint: 'execution_request_state_check' });
+      })).rejects.toMatchObject({ cause: { code: '23514', constraint: 'execution_request_state_check' } });
     });
 
     const updateRequestAsApp = (id: string, assignments: string) => dbHandle.pool.query(

@@ -1,32 +1,18 @@
 import { ApiPathError } from '../../../../lib/api/path';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
-
-function makeWrapper() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
+import { jsonResponse } from '../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 const DETAIL_ENVELOPE = {
   id: '10000000-0000-4000-8000-000000000001',
   display_id: 'VOC-0001',
   title: 'Test VOC',
-  primary_managed_system_id: 'ms-1',
+  primary_managed_system_id: '20000000-0000-4000-8000-000000000001',
   analytics_area_id: null,
-  reporter_id: 'actor-1',
+  reporter_id: '30000000-0000-4000-8000-000000000001',
   owner_user_id: null,
   owner_team_id: null,
   severity: 'high',
@@ -36,6 +22,7 @@ const DETAIL_ENVELOPE = {
   created_at: '2026-05-01T00:00:00Z',
   updated_at: '2026-05-01T00:00:00Z',
   similar_count: 0,
+  attachment_count: 0,
   description_rich_content: null,
   next_actions: [],
   next_reporter_states: { allowed: ['reviewing'], forbidden: {} },
@@ -43,13 +30,14 @@ const DETAIL_ENVELOPE = {
   conversation_timeline: [],
   conversation_page: { has_more: false },
   permission_decisions: {},
+  attachments: [],
 };
 
 describe('useVocDetail', () => {
   test('path values are validated', async () => {
     const fetchMock = vi.fn();
     globalThis.fetch = fetchMock;
-    const { result } = renderHook(() => useVocDetail('invalid-id'), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useVocDetail('invalid-id'), { wrapper: makeQueryWrapper() });
     await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 5000 });
     expect(result.current.error).toBeInstanceOf(ApiPathError);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -69,7 +57,7 @@ describe('useVocDetail', () => {
     }) as typeof globalThis.fetch;
 
     const { result } = renderHook(() => useVocDetail('10000000-0000-4000-8000-000000000001'), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toMatchObject({ id: '10000000-0000-4000-8000-000000000001', title: 'Test VOC' });
@@ -79,7 +67,7 @@ describe('useVocDetail', () => {
     const summaryEnvelope = {
       id: '10000000-0000-4000-8000-000000000002',
       display_id: 'VOC-0002',
-      primary_managed_system_id: 'ms-1',
+      primary_managed_system_id: '20000000-0000-4000-8000-000000000001',
       reporter_facing_status: 'received',
       created_at: '2026-05-01T00:00:00Z',
       permission_decisions: { _self: { state: 'summary_visible' } },
@@ -87,7 +75,7 @@ describe('useVocDetail', () => {
     globalThis.fetch = vi.fn(async () => jsonResponse(summaryEnvelope)) as typeof globalThis.fetch;
 
     const { result } = renderHook(() => useVocDetail('10000000-0000-4000-8000-000000000002'), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toMatchObject({ id: '10000000-0000-4000-8000-000000000002' });
@@ -100,7 +88,7 @@ describe('useVocDetail', () => {
     globalThis.fetch = fetchSpy as typeof globalThis.fetch;
 
     const { result } = renderHook(() => useVocDetail(null), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     // Should stay in idle/pending without fetching
     expect(result.current.isFetching).toBe(false);
@@ -113,7 +101,7 @@ describe('useVocDetail', () => {
     ) as typeof globalThis.fetch;
 
     const { result } = renderHook(() => useVocDetail('10000000-0000-4000-8000-000000000003'), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     // retry: 1 in the hook means up to 2 attempts; allow extra time.
     await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 5000 });

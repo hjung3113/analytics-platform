@@ -2,7 +2,7 @@ import { createContext, useContext, type ContextType } from 'react';
 import { ChevronUp } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { Button, cn } from '@ap/ui';
-import { CHART_HEIGHTS } from '../chart/chartMarks';
+import { CHART_HEIGHTS } from '../chart/chartHeights';
 
 export const AnalysisSectionContext = createContext<{ title: string; kind: 'kpi' | 'chart' | 'breakdown'; span?: 'full'; density?: 'regular' | 'compact'; collapse: () => void } | null>(null);
 

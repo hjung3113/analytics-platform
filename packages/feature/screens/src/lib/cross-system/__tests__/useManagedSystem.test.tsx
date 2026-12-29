@@ -1,6 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { useManagedSystem } from '../useManagedSystem';
@@ -13,14 +11,8 @@ vi.mock('../../api/registry-reads', async (importOriginal) => {
 });
 
 import { fetchManagedSystems } from '../../api/registry-reads';
+import { makeQueryWrapper } from '../../../test/query-wrapper';
 const mockFetchManagedSystems = vi.mocked(fetchManagedSystems);
-
-function makeWrapper() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
 
 const MS_LIST = [
   {
@@ -61,7 +53,7 @@ describe('useManagedSystem', () => {
   test('resolves known id to { name, mark, archived }', async () => {
     mockFetchManagedSystems.mockResolvedValue({ items: MS_LIST, total: 2 });
     const { result } = renderHook(() => useManagedSystem('ms-aaa'), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     await waitFor(() => expect(result.current).not.toBeNull());
     expect(result.current?.id).toBe('ms-aaa');
@@ -74,7 +66,7 @@ describe('useManagedSystem', () => {
   test('archived MS resolves with archived=true', async () => {
     mockFetchManagedSystems.mockResolvedValue({ items: MS_LIST, total: 2 });
     const { result } = renderHook(() => useManagedSystem('ms-bbb'), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     await waitFor(() => expect(result.current).not.toBeNull());
     expect(result.current?.archived).toBe(true);
@@ -83,7 +75,7 @@ describe('useManagedSystem', () => {
   test('unknown id returns null', async () => {
     mockFetchManagedSystems.mockResolvedValue({ items: MS_LIST, total: 2 });
     const { result } = renderHook(() => useManagedSystem('ms-unknown'), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     await waitFor(() => {
       // Give time for query to settle
@@ -95,7 +87,7 @@ describe('useManagedSystem', () => {
   test('null id returns null without fetching', async () => {
     mockFetchManagedSystems.mockResolvedValue({ items: MS_LIST, total: 2 });
     const { result } = renderHook(() => useManagedSystem(null), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     expect(result.current).toBeNull();
   });
@@ -103,7 +95,7 @@ describe('useManagedSystem', () => {
   test('undefined id returns null', async () => {
     mockFetchManagedSystems.mockResolvedValue({ items: MS_LIST, total: 2 });
     const { result } = renderHook(() => useManagedSystem(undefined), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     expect(result.current).toBeNull();
   });
@@ -111,10 +103,10 @@ describe('useManagedSystem', () => {
   test('same id always returns same mark (deterministic)', async () => {
     mockFetchManagedSystems.mockResolvedValue({ items: MS_LIST, total: 2 });
     const { result: r1 } = renderHook(() => useManagedSystem('ms-aaa'), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     const { result: r2 } = renderHook(() => useManagedSystem('ms-aaa'), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
     await waitFor(() => expect(r1.current).not.toBeNull());
     await waitFor(() => expect(r2.current).not.toBeNull());
@@ -126,7 +118,7 @@ describe('useManagedSystemNames', () => {
   test('requests the route maximum including archived systems', async () => {
     mockFetchManagedSystems.mockResolvedValue({ items: MS_LIST, total: 2 });
     const { result } = renderHook(() => useManagedSystemNamesResult(), {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));

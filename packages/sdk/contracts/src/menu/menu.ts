@@ -249,6 +249,10 @@ export type MenuMeta = {
   drill?: {
     levels: readonly DrillLevel[];
     resetKeys?: readonly string[];
+    /** Other `pageKeys` entries whose value shows another view of the same step (e.g. its source rows). «최근 본 화면» lists each view as a screen of its own. A `setPage` that changes the value of these keys only keeps the scroll place. Opening or previewing a menu view drops each one the view does not hold. */
+    viewKeys?: readonly string[];
+    /** Name of the view that `page` shows by its `viewKeys`; nothing for the plain step. «최근 본 화면» and the name of a tab say it after the steps, also while the menu is not on screen. */
+    viewLabel?: (page: readonly Pair[], lang: keyof Text) => string | undefined;
     /** Availability of a declared alternative for the candidate page and applied Context. The server also checks every request. */
     isBasisAvailable?: (levelKey: string, basisId: string, context: GlobalContext, can: (permission: Permission | ModuleScopedId) => boolean, page: readonly Pair[]) => boolean;
   };

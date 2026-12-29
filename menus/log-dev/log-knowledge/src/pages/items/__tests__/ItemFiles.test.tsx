@@ -218,7 +218,9 @@ describe('Knowledge Item attachment files in Strict Mode', () => {
     expect(activity.getByRole('textbox', { name: '댓글 작성' }).textContent).toBe('Keep this Scope-independent draft');
     expect(activity.getByRole('button', { name: chip })).toBeTruthy();
     expect(activity.getByRole('radio', { name: '댓글' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('button', { name: '검증 상태 변경' })).toBe(verification);
+    // A state change belongs to one Scope, so its control is a new one.
+    expect(verification.isConnected).toBe(false);
+    expect(screen.getByRole('button', { name: '검증 상태 변경' })).toBeTruthy();
     upload(await attachmentRegion());
     expect(await region.findByRole('link', { name: FILE }, wait)).toBeTruthy();
   });

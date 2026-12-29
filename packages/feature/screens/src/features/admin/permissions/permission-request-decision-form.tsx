@@ -25,6 +25,8 @@ import {
   Textarea,
   ToggleGroup,
   ToggleGroupItem,
+  useFormSurface,
+  type FormExitRef,
 } from '@ap/ui';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -50,9 +52,18 @@ import {
 import { formatDateOnly } from '../../../lib/format/datetime';
 import { useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 
-import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
+import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
+import {
+  useWorkspaceSettings,
+  type PermissionSelfApproval,
+  type WorkspaceSettings,
+} from '../settings/use-workspace-settings.js';
 import { ReviewCapabilityName } from './declared-capability-name.js';
 import { hasPermissionDecisionActions } from './permission-decision-actions';
+import {
+  judgeSelfTargetedPermissionAction,
+  WORKSPACE_SETTINGS_QUERY_KEY,
+} from './self-targeted-permission-policy.js';
 import { useDecidePermissionRequest } from './useDecidePermissionRequest.js';
 
 const ACTION_CONFIG: Array<{
@@ -72,6 +83,24 @@ type ManagedScopeChoice = { kind: 'requested' } | { kind: 'picked' | 'unavailabl
 // the only change the server allows (ADR-0154; permissions.md «Request and decision fields»).
 const REQUESTED_SCOPE = 'requested';
 const ROOM_PREFIX = 'room:';
+
+const DECISION_DRAFT_START: {
+  action: PermissionRequestDecisionAction | null;
+  reason: string;
+  policyCitation: string;
+  peerReviewerAbsence: string;
+  expirationMode: ApprovalExpirationMode;
+  scopeChoice: ManagedScopeChoice;
+  scopeNarrow: string;
+} = {
+  action: null,
+  reason: '',
+  policyCitation: '',
+  peerReviewerAbsence: '',
+  expirationMode: 'keep',
+  scopeChoice: { kind: 'requested' },
+  scopeNarrow: REQUESTED_SCOPE,
+};
 
 function localDateInputValue(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -135,6 +164,7 @@ export function PermissionRequestDecisionForm({
   onDecisionSucceeded,
   onActionPicked,
   onReviewCompleted,
+  exitRef,
 }: {
   request: PermissionRequestAdminDetail;
   /** Undefined keeps the submit action inline. Null waits for the hosted footer to mount. */
@@ -151,6 +181,7 @@ export function PermissionRequestDecisionForm({
   onDecisionSucceeded?: (result: { id: string; revision: number }) => void;
   onActionPicked?: () => void;
   onReviewCompleted?: () => void;
+  exitRef?: FormExitRef;
 }) {
   const { lang = 'ko' } = useHostSeam();
   const copy = PERMISSION_APPROVAL_SCOPE_COPY[lang];
@@ -172,22 +203,21 @@ export function PermissionRequestDecisionForm({
   const managedScopeCandidates = approvalScopeCandidates.filter(
     candidate => candidate.scope_kind === undefined || candidate.scope_kind === 'managed_system',
   );
-  const [action, setAction] = React.useState<PermissionRequestDecisionAction | null>(null);
-  const [reason, setReason] = React.useState('');
+  const initialExpirationDate = request.requested_expiration?.slice(0, 10) ?? '';
+  const [action, setAction] = React.useState<PermissionRequestDecisionAction | null>(DECISION_DRAFT_START.action);
+  const [reason, setReason] = React.useState(DECISION_DRAFT_START.reason);
   const [reasonAttempted, setReasonAttempted] = React.useState(false);
   const reasonRef = React.useRef<HTMLTextAreaElement>(null);
-  const [policyCitation, setPolicyCitation] = React.useState('');
-  const [peerReviewerAbsence, setPeerReviewerAbsence] = React.useState('');
-  const [expirationMode, setExpirationMode] = React.useState<ApprovalExpirationMode>('keep');
+  const [policyCitation, setPolicyCitation] = React.useState(DECISION_DRAFT_START.policyCitation);
+  const [peerReviewerAbsence, setPeerReviewerAbsence] = React.useState(DECISION_DRAFT_START.peerReviewerAbsence);
+  const [expirationMode, setExpirationMode] = React.useState<ApprovalExpirationMode>(DECISION_DRAFT_START.expirationMode);
   const [expirationValidationAttempted, setExpirationValidationAttempted] = React.useState(false);
   const [expirationFieldTouched, setExpirationFieldTouched] = React.useState(false);
   const [expirationDraftValid, setExpirationDraftValid] = React.useState(true);
-  const [expirationDate, setExpirationDate] = React.useState(
-    request.requested_expiration?.slice(0, 10) ?? '',
-  );
+  const [expirationDate, setExpirationDate] = React.useState(initialExpirationDate);
   const intent = React.useRef<{ fingerprint: string; key: string } | null>(null);
   const submitting = React.useRef(false);
-  const [scopeChoice, setScopeChoice] = React.useState<ManagedScopeChoice>({ kind: 'requested' });
+  const [scopeChoice, setScopeChoice] = React.useState<ManagedScopeChoice>(DECISION_DRAFT_START.scopeChoice);
   const approvedItems = batch ? selectedBatchItems : [request];
   const candidateValue = (id: string | null) => id ?? 'workspace';
   const pickedScope = scopeChoice.kind === 'picked' ? scopeChoice.value : null;
@@ -234,25 +264,39 @@ export function PermissionRequestDecisionForm({
     !batch && request.requested_scope_kind === 'site' && request.requested_scope_site
       ? request.requested_scope_site
       : null;
-  const [scopeNarrow, setScopeNarrow] = React.useState(REQUESTED_SCOPE);
+  const [scopeNarrow, setScopeNarrow] = React.useState<string>(DECISION_DRAFT_START.scopeNarrow);
+  const resetDraft = () => {
+    setAction(DECISION_DRAFT_START.action);
+    setReason(DECISION_DRAFT_START.reason);
+    setReasonAttempted(false);
+    setPolicyCitation(DECISION_DRAFT_START.policyCitation);
+    setPeerReviewerAbsence(DECISION_DRAFT_START.peerReviewerAbsence);
+    setExpirationMode(DECISION_DRAFT_START.expirationMode);
+    setExpirationDate(initialExpirationDate);
+    setExpirationValidationAttempted(false);
+    setExpirationFieldTouched(false);
+    setExpirationDraftValid(true);
+    setScopeChoice(DECISION_DRAFT_START.scopeChoice);
+    setScopeNarrow(DECISION_DRAFT_START.scopeNarrow);
+  };
   React.useEffect(() => {
     onDraftChanged?.({
       revision: request.revision,
       nonEmpty:
-        action !== null ||
-        reason !== '' ||
-        policyCitation !== '' ||
-        peerReviewerAbsence !== '' ||
-        expirationMode !== 'keep' ||
-        expirationDate !== (request.requested_expiration?.slice(0, 10) ?? '') ||
-        scopeChoice.kind !== 'requested' ||
-        scopeNarrow !== REQUESTED_SCOPE,
+        action !== DECISION_DRAFT_START.action ||
+        reason !== DECISION_DRAFT_START.reason ||
+        policyCitation !== DECISION_DRAFT_START.policyCitation ||
+        peerReviewerAbsence !== DECISION_DRAFT_START.peerReviewerAbsence ||
+        expirationMode !== DECISION_DRAFT_START.expirationMode ||
+        expirationDate !== initialExpirationDate ||
+        scopeChoice.kind !== DECISION_DRAFT_START.scopeChoice.kind ||
+        scopeNarrow !== DECISION_DRAFT_START.scopeNarrow,
       reason,
     });
   }, [
     onDraftChanged,
     request.revision,
-    request.requested_expiration,
+    initialExpirationDate,
     request.requested_managed_system_id,
     action,
     reason,
@@ -267,32 +311,58 @@ export function PermissionRequestDecisionForm({
     (succeeded) => {
       submitting.current = false;
       if (succeeded) {
+        markSavedRef.current();
         intent.current = null;
         onReviewCompleted?.();
       }
     },
     () => {
       setReviewBlocked(true);
-      setAction(null);
-      setReason('');
-      setReasonAttempted(false);
-      setPolicyCitation('');
-      setPeerReviewerAbsence('');
-      setExpirationMode('keep');
-      setExpirationDate(request.requested_expiration?.slice(0, 10) ?? '');
-      setExpirationValidationAttempted(false);
-      setExpirationFieldTouched(false);
-      setExpirationDraftValid(true);
+      resetDraft();
       intent.current = null;
       onStaleConflict?.();
     },
     (result) => onDecisionSucceeded?.(result),
   );
+  const hasDraft =
+    action !== DECISION_DRAFT_START.action ||
+    reason.trim() !== DECISION_DRAFT_START.reason ||
+    policyCitation.trim() !== DECISION_DRAFT_START.policyCitation ||
+    peerReviewerAbsence.trim() !== DECISION_DRAFT_START.peerReviewerAbsence ||
+    expirationMode !== DECISION_DRAFT_START.expirationMode ||
+    expirationDate !== initialExpirationDate ||
+    scopeChoice.kind !== DECISION_DRAFT_START.scopeChoice.kind ||
+    scopeNarrow !== DECISION_DRAFT_START.scopeNarrow;
+  const surface = useFormSurface({
+    values: { action, reason, policyCitation, peerReviewerAbsence, expirationMode, expirationDate, scopeChoice, scopeNarrow },
+    dirty: hasDraft && !reviewBlocked && !mutation.isSuccess,
+    active: true,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: resetDraft,
+  });
+  const markSavedRef = React.useRef(surface.markSaved);
+  const requestExitRef = React.useRef(surface.requestExit);
+  React.useLayoutEffect(() => {
+    markSavedRef.current = surface.markSaved;
+    requestExitRef.current = surface.requestExit;
+  });
+  React.useLayoutEffect(() => {
+    if (!exitRef) return;
+    exitRef.current = (proceed) => requestExitRef.current(proceed);
+    return () => { exitRef.current = null; };
+  }, [exitRef]);
+
   const me = useMeBridge();
   const siteCandidateOffered = approvalScopeCandidates.some(
     (candidate) => candidate.scope_kind === 'site' && candidate.scope_site === siteRequest,
   );
   const workspaceSettings = useWorkspaceSettings();
+  const confirmedSelfApproval = useConfirmedQueryValue<WorkspaceSettings, PermissionSelfApproval>(
+    WORKSPACE_SETTINGS_QUERY_KEY,
+    (settings) => settings.permission_self_approval,
+  );
   const minExpirationDate = localDateInputValue(new Date());
   const selectedAction = actions.find((candidate) => candidate.value === action) ?? null;
   // A declared capability (ADR-0157): the server's registry marks it sensitive through the selected read's risk signals.
@@ -308,10 +378,24 @@ export function PermissionRequestDecisionForm({
         declaredSensitive));
   const hasDecisionActions = hasPermissionDecisionActions(request);
   const isSelfApproval = request.administrative_authority.is_requester;
-  const selfApprovalBlockedByPolicy =
-    isSelfApproval &&
-    (request.administrative_authority.permission_self_approval === 'forbidden' ||
-      workspaceSettings.data?.permission_self_approval === 'forbidden');
+  const selfApprovalDecision = judgeSelfTargetedPermissionAction(
+    { kind: 'known', isSelf: isSelfApproval },
+    {
+      recordPolicy: request.administrative_authority.permission_self_approval,
+      currentPolicy: confirmedSelfApproval,
+    },
+  );
+  const selfApprovalBlockedByPolicy = selfApprovalDecision.verdict !== 'allowed';
+  const selfApprovalBlockReason =
+    selfApprovalDecision.verdict === 'blocked'
+      ? captureCopy.forbidden
+      : selfApprovalDecision.verdict === 'unknown'
+        ? selfApprovalDecision.cause === 'policy_pending'
+          ? captureCopy.policyPending
+          : captureCopy.policyUnavailable
+        : null;
+  const selfApprovalRetryVisible =
+    selfApprovalDecision.verdict === 'unknown' && selfApprovalDecision.retry === 'policy';
   const showSelfApprovalCapture = isSelfApproval && action === 'approve';
   const selfApprovalReady =
     !showSelfApprovalCapture ||
@@ -353,7 +437,7 @@ export function PermissionRequestDecisionForm({
   const blockers: readonly [boolean, string][] = [
     [action === 'approve' && scopeUnavailable, copy.reselectScope],
     [action === 'approve' && unresolvedGrant, missingName],
-    [selfApprovalForbidden, captureCopy.forbidden],
+    [selfApprovalForbidden, selfApprovalBlockReason ?? captureCopy.forbidden],
     [!selfApprovalReady, captureCopy.incomplete],
   ];
   const submitBlockedReason = blockers.find(([blocking]) => blocking)?.[1];
@@ -522,8 +606,22 @@ export function PermissionRequestDecisionForm({
       {batch && action === 'approve' ? <fieldset className="flex flex-col gap-2"><legend className="text-sm font-medium">{groupCopy.checklist}</legend>{batch.items.map(item => <div key={item.id} className="flex items-center gap-2"><Checkbox id={`batch-approve-${item.id}`} checked={approveIds.includes(item.id) && grantable.some(candidate => candidate.id === item.id)} disabled={mutation.isPending || !grantable.some(candidate => candidate.id === item.id)} onCheckedChange={checked => {
         setApproveIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
       }} /><label htmlFor={`batch-approve-${item.id}`}><ReviewCapabilityName id={item.requested_capability} />{item.effective_access.decision.allow ? ` · ${groupCopy.held}` : ''}</label></div>)}<p className="text-xs text-text-secondary">{groupCopy.unchecked}</p></fieldset> : null}
-      {selfApprovalBlockedByPolicy ? (
-        <p className="text-xs text-text-danger-label">{captureCopy.forbidden}</p>
+      {selfApprovalBlockedByPolicy && selfApprovalBlockReason !== null ? (
+        selfApprovalRetryVisible ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-text-danger-label">
+            <span>{selfApprovalBlockReason}</span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void workspaceSettings.refetch()}
+            >
+              {PERMISSION_REVIEW_TEXT.retry[lang]}
+            </Button>
+          </div>
+        ) : (
+          <p className="text-xs text-text-danger-label">{selfApprovalBlockReason}</p>
+        )
       ) : null}
       <label
         className="flex flex-col gap-2 text-sm text-text-secondary"
@@ -771,8 +869,8 @@ export function PermissionRequestDecisionForm({
                 : captureCopy.required}
             </span>
           </div>
-          {selfApprovalForbidden ? (
-            <p className="text-xs text-text-danger-label">{captureCopy.forbidden}</p>
+          {selfApprovalForbidden && selfApprovalBlockReason !== null ? (
+            <p className="text-xs text-text-danger-label">{selfApprovalBlockReason}</p>
           ) : null}
           <p className="text-xs text-text-muted">
             {decisionCopy.auditFooterNote}
@@ -780,6 +878,7 @@ export function PermissionRequestDecisionForm({
         </section>
       ) : null}
       {footerTarget === undefined ? submitAction : footerTarget && createPortal(submitAction, footerTarget)}
+      {surface.confirmation}
     </section>
   );
 }

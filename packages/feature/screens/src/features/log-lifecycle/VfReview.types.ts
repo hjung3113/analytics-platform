@@ -27,6 +27,7 @@ export type VfReference = {
 };
 type Classification = { itemId: string; itemKind: 'single' | 'group'; reviewKind: VfReviewKind };
 export type VfRow = VfTarget & Classification & {
+  title?: string;
   projectId: string; modelId: string; modelCode: string; softwareLabel: string | null; roundSeq: number;
   reviewState: VfReviewState | 'missing'; stale: boolean; pending: boolean; waitingReason: VfWaitingReason | null;
   reasonReentryRequired: boolean;

@@ -54,7 +54,7 @@ function fixture(permissions: Session['user']['permissions']) {
 }
 
 function Probe() {
-  const { currentSpace, sidebarSpace, accessibleSpaces, visibleMenus, globalMenus, resolveLink, reportError } = useHostPlatform();
+  const { currentSpace, sidebarSpace, accessibleSpaces, visibleMenus, globalMenus, resolveLink, reportError, reportShellError } = useHostPlatform();
   const recent = useRecentVisits();
   return <div>
     <p data-testid="current">{currentSpace?.id ?? 'null'}</p>
@@ -66,6 +66,7 @@ function Probe() {
     <p data-testid="notices-allowed">{String(resolveLink('notices').allowed)}</p>
     <p data-testid="child-allowed">{String(resolveLink('admin-child').allowed)}</p>
     <button type="button" data-testid="report" onClick={() => reportError(new Error('x'))}>report</button>
+    <button type="button" data-testid="report-board" onClick={() => reportShellError(new Error('x'), 'board')}>report the board</button>
   </div>;
 }
 
@@ -131,5 +132,20 @@ describe('global utility menus (06 §9.1)', () => {
     window.history.replaceState(null, '', '/notices');
     expect(() => render(<I18nProvider><PlatformProvider adapter={fixture(GLOBAL_ONLY).adapter} registry={empty}><p>ok</p></PlatformProvider></I18nProvider>))
       .toThrow(/registry declares no spaces/);
+  });
+});
+
+describe('error report of the analysis board and at an address without a menu (#4641)', () => {
+  it.each(['/board?v=1&sheet=2', '/equipment?v=1', '/nowhere/at-all'])('reports a failure the board says is its own under the reserved id and path, at %s', url => {
+    const { reports } = mountAt(url, WITH_SPACE);
+    act(() => screen.getByTestId('report-board').click());
+    expect(reports).toEqual([{ correlationId: expect.stringMatching(/^client-/), menuId: 'board', spaceId: null, path: '/board', name: 'Error' }]);
+  });
+
+  // The address alone says nothing of who failed: at `/board` a rail part can fail beside a healthy board.
+  it.each(['/nowhere/at-all', '/share/abc', '/board?v=1'])('sends nothing for %s, whose address names no menu, when nobody says whose failure it is', url => {
+    const { reports } = mountAt(url, WITH_SPACE);
+    act(() => screen.getByTestId('report').click());
+    expect(reports).toEqual([]);
   });
 });

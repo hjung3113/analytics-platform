@@ -1,44 +1,17 @@
-import type { RecoveryCategory, RecoveryEvidence, RecoveryIdentityState, RecoveryOutcome } from '@ap/feature-shared';
+import type { RecoveryEvidence, RecoveryIdentityState, RecoveryOutcome } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import { stateLiteral } from '../../db/schema/check-values.js';
 import { requireRecoveryCommandLock } from '../../db/recovery-command-lock.js';
+import type {
+  RecoveryCapture,
+  RecoveryRecorder,
+  RecoverySubject,
+  RecoveryTruth,
+} from '../../db/recovery-recorder.js';
 import type { Tx } from '../../db/tx.js';
 import { recoveryIdentity } from './identity.js';
 
-export type RecoverySubject = {
-  type:
-    | 'voc'
-    | 'finding'
-    | 'task'
-    | 'permission_request'
-    | 'survey'
-    | 'task_request'
-    | 'voc_cluster'
-    | 'survey_response';
-  id: string;
-};
-export type RecoveryTruth = {
-  category: RecoveryCategory;
-  source_id: string;
-  system_id: string | null;
-  active: boolean;
-  withdrawn: boolean;
-};
-export type RecoveryRecorder = {
-  capture(tx: Tx, workspaceId: string, subjects: RecoverySubject[]): Promise<RecoveryCapture>;
-  finish(
-    tx: Tx,
-    capture: RecoveryCapture,
-    actorId: string | null,
-    action: string | null,
-  ): Promise<void>;
-  discover(tx: Tx, workspaceId: string, subjects: RecoverySubject[]): Promise<void>;
-};
-export type RecoveryCapture = {
-  workspaceId: string;
-  subjects: RecoverySubject[];
-  before: RecoveryTruth[];
-};
+export type { RecoveryCapture, RecoveryRecorder, RecoverySubject, RecoveryTruth };
 export type RecoveryTruthReaders = {
   read(tx: Tx, workspaceId: string, subjects: RecoverySubject[]): Promise<RecoveryTruth[]>;
   dependencies(

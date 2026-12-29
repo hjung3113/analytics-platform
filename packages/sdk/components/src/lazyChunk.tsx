@@ -11,18 +11,33 @@ import { isChunkLoadFailure } from '@ap/kernel/host';
  *
  * A mount keeps the component it started with (in state), so a load that finishes later does not swap its element type and remount it.
  */
-export function lazyChunk<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
+export function lazyChunk<P extends object>(load: () => Promise<{ default: ComponentType<P> }>, fetchAhead?: (document: Document) => void) {
+  type Load = Promise<{ default: ComponentType<P> }>;
   let loaded: ComponentType<P> | null = null;
-  let pending: Promise<{ default: ComponentType<P> }> | null = null;
-  const start = () => pending ??= load().then(
+  let pending: Load | null = null;
+  let early: Load | null = null;
+  let tried = false;
+  const start = () => { tried = true; return pending ??= load().then(
     module => { loaded = module.default; return module; },
     (error: unknown) => { pending = null; throw error; },
-  );
-  let shared = lazy(start);
+  ); };
+  // A mount that joined an early download takes its success only: after a failure it downloads for itself, so the failure it reports is its own.
+  const need = () => {
+    const joined = early;
+    return joined && joined === pending ? joined.catch(() => start()) : start();
+  };
+  let shared = lazy(need);
   return {
+    /** Starts the download before any mount needs it. It rejects when the download fails; a mount that needs the chunk then downloads it again. */
+    preload: (): Promise<unknown> => early = start(),
+    /** The same as a guess, for the Host's `downloadAhead`: only while nobody has asked for the chunk yet. It never takes over a download a mount needs, nor repeats a failed one. */
+    ahead: (): readonly Promise<unknown>[] => (tried ? [] : [early = start()]),
+    fetchAhead,
     current: (): ComponentType<P> => loaded ?? shared,
+    /** For a mount that a person opens: it joins the download on its way or starts one, never an earlier mount's failure. */
+    opened: (): ComponentType<P> => loaded ?? lazy(need),
     // Another mount's retry may have loaded it meanwhile.
-    retry: (): ComponentType<P> => loaded ?? (shared = lazy(start)),
+    retry: (): ComponentType<P> => loaded ?? (shared = lazy(need)),
   };
 }
 
@@ -45,12 +60,12 @@ export class ChunkLoadBoundary extends Component<{ onError: (error: unknown) => 
 
 /**
  * One mount's view of a shared chunk: the component it started with, whether its load failed, and a `retry` that takes the chunk's
- * new component. Render `<ChunkLoadBoundary key={attempt} onError={onError}>` around the `Component` and the failed state yourself.
+ * new component. `first` gives the component it starts with. Render `<ChunkLoadBoundary key={attempt} onError={onError}>` around the `Component` and the failed state yourself.
  */
-export function useLazyChunk<P extends object>(chunk: LazyChunk<P>) {
+export function useLazyChunk<P extends object>(chunk: LazyChunk<P>, first: () => ComponentType<P> = chunk.current) {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [Loaded, setLoaded] = useState(chunk.current);
+  const [Loaded, setLoaded] = useState(first);
   const onError = useCallback(() => { setFailed(true); }, []);
   const retry = useCallback(() => {
     setLoaded(chunk.retry);

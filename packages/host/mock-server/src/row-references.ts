@@ -1,7 +1,7 @@
-import { isUuid, type FieldError, type RowReference } from '@ap/contracts';
+import { isUuid, PREVIEW_DELIMITERS, ROW_REFERENCE_LIMITS, type FieldError, type RowReference } from '@ap/contracts';
 
-/** Limits of the server citation and preview contracts, pinned by the platform-api drift tests. */
-export const ROW_REFERENCE_RULES = { perComment: 10, rowSpan: 1000, sheetMax: 128, delimiters: ['comma', 'tab', 'none'] } as const;
+/** Limits of the citation and preview contracts. `sheetMax` has no source in `@ap/contracts`; the platform-api drift tests pin it. */
+export const ROW_REFERENCE_RULES = { ...ROW_REFERENCE_LIMITS, sheetMax: 128, delimiters: PREVIEW_DELIMITERS } as const;
 /** Rows are stored as Postgres `integer` on the server. */
 const ROW_MAX = 2_147_483_647;
 const SHA256 = /^[0-9a-f]{64}$/;

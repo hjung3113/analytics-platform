@@ -2,9 +2,9 @@ import type { PlaywrightTestConfig } from '@playwright/test';
 
 export const mockRunnerSettings = {
   testDir: './tests',
-  // One worker keeps evidence screenshots in contract order while sharing the mock server.
+  // For the base-path run, which was not tried with more. The main config sets its own count.
   workers: 1,
-  // #666: let CI shard by individual test group even with one worker per shard.
+  // #666: let CI shard by individual test, not by file.
   fullyParallel: true,
   // On a busy host, cold lazy chunks can exhaust the default timeouts (#2129). CI keeps the default budget.
   timeout: process.env.CI ? 30_000 : 240_000,

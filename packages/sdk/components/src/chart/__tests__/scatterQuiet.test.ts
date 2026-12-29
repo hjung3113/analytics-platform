@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 import type { ScatterSpec } from '../AnalysisChart';
 import { token } from '../EChart';
 import { statusBorderColor, statusFill } from '../chartStatus';

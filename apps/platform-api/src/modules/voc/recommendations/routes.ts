@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 
 import { sendError } from '../../../lib/errors.js';
-import { UUID_REGEX } from '../../../lib/http-headers.js';
+import { isUuid } from '../../../lib/input/fields.js';
 import { requireSession } from '../../../middleware/require-session.js';
 import { requireWorkspace } from '../../../middleware/require-workspace.js';
 import type { SessionService } from '../../auth/session-service.js';
@@ -29,13 +29,13 @@ export const vocRecommendationsRoutes: FastifyPluginAsync<VocRecommendationsRout
     candidateId: string | undefined,
     reply: FastifyReply,
   ): { id: string; candidateId?: string } | undefined {
-    if (!UUID_REGEX.test(id)) {
+    if (!isUuid(id)) {
       void sendError(reply, 'validation.failed', 'id must be a valid UUID', {
         fields: [{ path: ['id'], code: 'invalid' }],
       });
       return undefined;
     }
-    if (candidateId !== undefined && !UUID_REGEX.test(candidateId)) {
+    if (candidateId !== undefined && !isUuid(candidateId)) {
       void sendError(reply, 'validation.failed', 'candidate_id must be a valid UUID', {
         fields: [{ path: ['candidate_id'], code: 'invalid' }],
       });

@@ -1,6 +1,7 @@
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { errorMapper, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import {
@@ -18,7 +19,7 @@ import {
   type SurveyResponseSubmission,
   surveyResponseSubmissionSchema,
 } from '@ap/feature-shared';
-import { Button, EmptyState, PageShell, Skeleton, SkeletonRows } from '@ap/ui';
+import { Button, EmptyState, PageShell, Skeleton, SkeletonRows, useFocusHome, useFormSurface } from '@ap/ui';
 import * as React from 'react';
 import {
   useAnswerableSurveys,
@@ -26,30 +27,37 @@ import {
   useSubmitSurveyResponse,
   useSurveyRespondentForm,
 } from '../../hooks/useSurveys';
+import { ReadFailed, useSurveyUnread } from '../SurveyUnread';
 import { type RespondentAnswer, RespondentQuestion } from '../respond/RespondentQuestion';
 import { getVisibleRespondentQuestions } from '../respond/branching';
 import { countNonEmptyRespondentAnswers } from '../respond/progress';
 import { useSurveyManageAnySystemGate } from '../../routes/SurveyPermissionGate';
+import { RereadFailedNotice } from '../../../../components/RereadFailedNotice';
+import { rereadFailure } from '../../../voc/components/detail/RereadFailedNotice';
 
 type Variant = 'page' | 'embedded';
 const MANAGEMENT_PATH = '/surveys';
 
 /** `page` draws the standalone frame; `embedded` leaves frame, scroll and the page heading to the platform host. */
+/** `home`: the props of `useFocusHome`, on the part that stays while the content changes. */
 function Frame({
   variant,
   layout,
+  home,
   children,
-}: { variant: Variant; layout: 'wide' | 'centered'; children: React.ReactNode }) {
+}: { variant: Variant; layout: 'wide' | 'centered'; home?: ReturnType<typeof useFocusHome<HTMLDivElement>>; children: React.ReactNode }) {
   if (variant === 'embedded')
     return (
-      <div className={layout === 'wide' ? 'max-w-none' : 'flex min-h-full justify-center'}>
+      <div className={layout === 'wide' ? 'max-w-none' : 'flex min-h-full justify-center outline-hidden'} {...home}>
         {children}
       </div>
     );
   return layout === 'wide' ? (
     <PageShell contentClassName="max-w-none">{children}</PageShell>
   ) : (
-    <PageShell contentClassName="flex min-h-full justify-center">{children}</PageShell>
+    <PageShell contentClassName="flex min-h-full justify-center">
+      {home ? <div className="flex min-w-0 flex-1 justify-center outline-hidden" {...home}>{children}</div> : children}
+    </PageShell>
   );
 }
 
@@ -376,6 +384,7 @@ export function RespondSurveyScreen({
 }: { surveyId: string; variant?: Variant }) {
   const Heading = pageHeading(variant);
   const form = useSurveyRespondentForm(surveyId);
+  const unread = useSurveyUnread(form);
   const submit = useSubmitSurveyResponse(surveyId);
   const [answers, setAnswers] = React.useState<Record<string, RespondentAnswer>>({});
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
@@ -386,18 +395,66 @@ export function RespondSurveyScreen({
   const builtSubmission = buildSurveyResponseSubmission(visibleQuestions, answers);
   const payloadToken = JSON.stringify(builtSubmission.body);
   const { key: idempotencyKey } = useIdempotencyKey(payloadToken);
+  const pageRef = React.useRef<HTMLElement>(null);
+  // The survey ended or was answered elsewhere: the next read takes the form away and leaves a notice. The frame stays.
+  const home = useFocusHome<HTMLDivElement>();
+
+  // A refused read takes the form out of the cache: the written answers and the errors told about them go with it.
+  if (form.isError && !form.data) {
+    if (Object.keys(answers).length > 0) setAnswers({});
+    if (Object.keys(fieldErrors).length > 0) setFieldErrors({});
+    if (validationSummary !== null) setValidationSummary(null);
+  }
+  const resetSubmit = submit.reset;
+  React.useEffect(() => {
+    if (form.isError && !form.data && submit.isError) resetSubmit();
+  }, [form.isError, form.data, submit.isError, resetSubmit]);
+
+  const closedOnSubmit =
+    submit.error instanceof ApiError &&
+    submit.error.status === 409 &&
+    (submit.error.code === 'conflict.survey_not_open' ||
+      submit.error.code === 'conflict.survey_response_already_submitted')
+      ? submit.error
+      : null;
+
+  function send(): void {
+    if (submit.isPending || closedOnSubmit !== null) return;
+    const validation = buildSurveyResponseSubmission(visibleQuestions, answers);
+    setFieldErrors(validation.errors);
+    if (validation.body.answers.length === 0) {
+      setValidationSummary(SURVEY_PARTICIPATION_COPY.noAnswers);
+      return;
+    }
+    if (Object.keys(validation.errors).length > 0) {
+      setValidationSummary(SURVEY_PARTICIPATION_COPY.validationSummary);
+      return;
+    }
+    setValidationSummary(null);
+    const body = surveyResponseSubmissionSchema.parse(validation.body);
+    submit.mutate({ body, idempotencyKey });
+  }
+  const surface = useFormSurface({
+    values: null,
+    dirty: countNonEmptyRespondentAnswers(allQuestions, answers) > 0,
+    // Only while the form is on screen: a sent response or a refused read has nothing left to lose.
+    active: form.data !== undefined && !submit.isSuccess,
+    // The page moves the focus itself.
+    modal: true,
+    onSubmit: send,
+  });
 
   // A submitted response outlives the form query: a later refetch answers 409 already-submitted.
   if (submit.isSuccess) {
     return (
-      <Frame variant={variant} layout="centered">
+      <Frame variant={variant} layout="centered" home={home}>
         <SubmitSuccess Heading={Heading} />
       </Frame>
     );
   }
-  if (form.isPending) {
+  if (form.isPending && !unread) {
     return (
-      <Frame variant={variant} layout="centered">
+      <Frame variant={variant} layout="centered" home={home}>
         <section
           aria-label={SURVEY_PARTICIPATION_COPY.loading}
           aria-live="polite"
@@ -410,7 +467,7 @@ export function RespondSurveyScreen({
       </Frame>
     );
   }
-  if (form.isError || !form.data) {
+  if (!form.data) {
     if (
       form.error instanceof ApiError &&
       form.error.status === 409 &&
@@ -418,15 +475,14 @@ export function RespondSurveyScreen({
         form.error.code === 'conflict.survey_response_already_submitted')
     ) {
       return (
-        <RespondentPageMessage
-          variant={variant}
-          message={errorMapper(form.error.envelope).message}
-        />
+        <Frame variant={variant} layout="centered" home={home}>
+          <RespondentPageMessage message={errorMapper(form.error.envelope).message} />
+        </Frame>
       );
     }
     if (form.error instanceof ApiError && form.error.status === 404) {
       return (
-        <Frame variant={variant} layout="centered">
+        <Frame variant={variant} layout="centered" home={home}>
           <div className="w-full max-w-xl pt-10">
             <EmptyState
               title={SURVEY_PARTICIPATION_COPY.notFoundTitle}
@@ -437,52 +493,51 @@ export function RespondSurveyScreen({
       );
     }
     return (
-      <Frame variant={variant} layout="centered">
+      <Frame variant={variant} layout="centered" home={home}>
         <div className="w-full max-w-xl pt-10">
-          <ListStateMessage
-            variant="error"
-            title={SURVEY_PARTICIPATION_COPY.formLoadError}
-            action={{
-              label: SURVEY_PARTICIPATION_COPY.retry,
-              onClick: () => void form.refetch(),
-            }}
-          />
+          {withdrawsRecord(form.error) ? (
+            <ListStateMessage
+              variant="error"
+              title={SURVEY_PARTICIPATION_COPY.formLoadError}
+              action={{
+                label: SURVEY_PARTICIPATION_COPY.retry,
+                onClick: () => void form.refetch(),
+              }}
+            />
+          ) : (
+            <ReadFailed
+              title={SURVEY_PARTICIPATION_COPY.formLoadError}
+              failure={{ count: form.errorUpdateCount, retrying: form.isFetching, onRetry: () => void form.refetch() }}
+            />
+          )}
         </div>
       </Frame>
     );
   }
 
-  if (
-    submit.error instanceof ApiError &&
-    submit.error.status === 409 &&
-    (submit.error.code === 'conflict.survey_not_open' ||
-      submit.error.code === 'conflict.survey_response_already_submitted')
-  ) {
-    return (
-      <RespondentPageMessage
-        variant={variant}
-        message={errorMapper(submit.error.envelope).message}
-      />
-    );
-  }
   const submitError = submit.isError
-    ? submit.error instanceof ApiError && submit.error.status === 422
+    ? submit.error instanceof ApiError &&
+      (submit.error.status === 422 || closedOnSubmit !== null)
       ? errorMapper(submit.error.envelope).message
       : mapUnknownError(submit.error).message
     : null;
   const showSummary = submitError ?? validationSummary;
+  const failure = rereadFailure(form);
 
   return (
-    <Frame variant={variant} layout="centered">
+    <Frame variant={variant} layout="centered" home={home}>
       <Landmark
         variant={variant}
         className="w-full max-w-xl py-8"
         data-testid="survey-respondent-page"
       >
         <section
-          className="rounded-md border border-border-subtle bg-surface-card p-6"
+          ref={pageRef}
+          tabIndex={-1}
+          className="outline-hidden rounded-md border border-border-subtle bg-surface-card p-6"
           data-testid="survey-respondent-form"
         >
+          {failure && <RereadFailedNotice failure={failure} detailRef={pageRef} />}
           <header>
             <Heading className="text-xl font-semibold tracking-tight text-text-primary">
               {form.data.survey.title}
@@ -496,23 +551,8 @@ export function RespondSurveyScreen({
             </p>
           </header>
           <form
+            {...surface.formProps}
             className="mt-6 space-y-6"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const validation = buildSurveyResponseSubmission(visibleQuestions, answers);
-              setFieldErrors(validation.errors);
-              if (validation.body.answers.length === 0) {
-                setValidationSummary(SURVEY_PARTICIPATION_COPY.noAnswers);
-                return;
-              }
-              if (Object.keys(validation.errors).length > 0) {
-                setValidationSummary(SURVEY_PARTICIPATION_COPY.validationSummary);
-                return;
-              }
-              setValidationSummary(null);
-              const body = surveyResponseSubmissionSchema.parse(validation.body);
-              submit.mutate({ body, idempotencyKey });
-            }}
           >
             {visibleQuestions.map((question) => (
               <div key={question.id}>
@@ -533,7 +573,7 @@ export function RespondSurveyScreen({
                       const { [question.id]: _removed, ...rest } = current;
                       return rest;
                     });
-                    if (submit.isError) submit.reset();
+                    if (submit.isError && closedOnSubmit === null) submit.reset();
                   }}
                 />
                 {fieldErrors[question.id] !== undefined && (
@@ -548,6 +588,16 @@ export function RespondSurveyScreen({
                 {showSummary}
               </p>
             )}
+            {closedOnSubmit !== null && (
+              <p>
+                <HostLink
+                  to="/surveys/participate"
+                  className="inline-flex text-sm font-medium text-accent-primary underline"
+                >
+                  {SURVEY_PARTICIPATION_COPY.backToParticipation}
+                </HostLink>
+              </p>
+            )}
             <footer className="flex items-center justify-between gap-4 border-t border-border-subtle pt-4 text-xs text-text-muted">
               <span>
                 {SURVEY_PARTICIPATION_COPY.questionCount(visibleQuestions.length)} ·{' '}
@@ -555,30 +605,33 @@ export function RespondSurveyScreen({
                   countNonEmptyRespondentAnswers(visibleQuestions, answers),
                 )}
               </span>
-              <Button type="submit" disabled={submit.isPending}>
+              <Button
+                type="submit"
+                aria-disabled={submit.isPending || closedOnSubmit !== null || undefined}
+                className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              >
                 {SURVEY_PARTICIPATION_COPY.submit}
               </Button>
             </footer>
           </form>
         </section>
       </Landmark>
+      {surface.confirmation}
     </Frame>
   );
 }
 
-function RespondentPageMessage({ message, variant }: { message: string; variant: Variant }) {
+function RespondentPageMessage({ message }: { message: string }) {
   return (
-    <Frame variant={variant} layout="centered">
-      <section className="w-full max-w-xl pt-16 text-center" role="alert">
-        <p className="text-sm text-text-primary">{message}</p>
-        <HostLink
-          to="/surveys/participate"
-          className="mt-5 inline-flex text-sm font-medium text-accent-primary underline"
-        >
-          {SURVEY_PARTICIPATION_COPY.backToParticipation}
-        </HostLink>
-      </section>
-    </Frame>
+    <section className="w-full max-w-xl pt-16 text-center" role="alert">
+      <p className="text-sm text-text-primary">{message}</p>
+      <HostLink
+        to="/surveys/participate"
+        className="mt-5 inline-flex text-sm font-medium text-accent-primary underline"
+      >
+        {SURVEY_PARTICIPATION_COPY.backToParticipation}
+      </HostLink>
+    </section>
   );
 }
 

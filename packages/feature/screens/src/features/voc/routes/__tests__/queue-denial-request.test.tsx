@@ -210,7 +210,7 @@ it('keeps Triage denial focus through a same-queue window refresh', async () => 
   const queue = deferredResponse();
   const check = deferredResponse();
   const list = vi.fn((): Response | Promise<Response> => queueDenial(SYSTEM))
-    .mockImplementationOnce(() => queueDenial(SYSTEM)).mockImplementationOnce(() => queueDenial(SYSTEM))
+    .mockImplementationOnce(() => queueDenial(SYSTEM))
     .mockImplementationOnce(() => queue.response);
   let refreshing = false;
   const { client } = mount('triage', { existing: false, list, check: params => {
@@ -221,9 +221,8 @@ it('keeps Triage denial focus through a same-queue window refresh', async () => 
   refreshing = true;
   await client.invalidateQueries({ queryKey: ['permission-check', 'voc.read'], refetchType: 'none' });
   await act(async () => returnToWindow());
-  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   await act(async () => queue.resolve(queueDenial(SYSTEM)));
-  await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
   await screen.findByText('확인 중');
   expect(document.activeElement).not.toBe(document.body);
 });
@@ -241,7 +240,7 @@ it('uses the hinted triage check for a queue 403 even with a cached approval', a
     .mockImplementationOnce(() => invalidated.response)
     .mockImplementationOnce(() => focused.response);
   const list = vi.fn((): Response | Promise<Response> => forbidden())
-    .mockImplementationOnce(forbidden).mockImplementationOnce(forbidden)
+    .mockImplementationOnce(forbidden)
     .mockImplementationOnce(() => focusedQueue.response);
   const queryKey = ['permission-check', hint.permission, SYSTEM];
   const client = new QueryClient();
@@ -260,7 +259,7 @@ it('uses the hinted triage check for a queue 403 even with a cached approval', a
   await waitFor(() => expect(client.isFetching({ queryKey })).toBe(0));
 
   await act(async () => returnToWindow());
-  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   await act(async () => focusedQueue.resolve(forbidden()));
   await screen.findByRole('heading', { name: '분류', level: 2 });
   expect.soft(screen.queryByText('확인 중')).toBeInTheDocument();

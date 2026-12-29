@@ -14,7 +14,7 @@
 - 설치 안내(키트 README «설치»)와 설치 검사 스크립트(`sdk-bundle-check.mjs`).
 - `SHA256SUMS`.
 
-버전 교체와 N-1 되돌리기는 묶음을 고치지 않고 목표 버전의 묶음(키트)을 새로 풀어 조립 몫만 옮긴다. 키트의 `vendor/`·lockfile·`pnpm-workspace.yaml`·`patches/`는 통째로 바뀐다. 순서와 `adopt` 명령은 [시작 키트 «버전 교체와 되돌리기»](../guides/standalone-start-kit.md#버전-교체와-되돌리기)에 있고, 공개 CI의 `tooling/sdk/sdk-upgrade-gate.mjs`가 같은 순서를 돈다.
+버전 교체와 N-1 되돌리기는 묶음을 고치지 않고 목표 버전의 묶음(키트)을 새로 풀어 조립 몫만 옮긴다. 키트의 `vendor/`·lockfile·`pnpm-workspace.yaml`·`patches/`는 통째로 바뀐다. 순서와 `adopt` 명령은 [시작 키트 «버전 교체와 되돌리기»](../guides/standalone-start-kit.md#버전-교체와-되돌리기)에 있고, 공개 CI의 `tooling/sdk/sdk-upgrade-gate.mjs`가 같은 순서를 돈다(SDK 묶음을 바꾼 PR, main push, 수동 실행).
 
 ## 설치 검사
 

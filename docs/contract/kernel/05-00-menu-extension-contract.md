@@ -9,9 +9,11 @@
 | 식별자·그룹·이름·경로·아이콘 | 메뉴 탐색과 현재 위치 표시 |
 | 필요한 권한·Scope | 플랫폼의 노출 판단과 서버의 접근 검증 |
 | 지원 Context | 기간·설비·Equipment Group의 두 층·room_name·Lot·PPID·Recipe·지표 버전의 지원 여부 명시 |
+| 화면 모듈 (`component: screenModule(() => import(…))`, 선택) | 호스트·앱 안 링크·화면이 같은 가져오기 결과를 쓴다. 앱 빌드가 화면 파일 정보를 제공하면 세션 확인과 함께 시작 주소의 화면 코드와 정적 의존 파일, 스타일시트를 미리 받는다. 스타일은 화면 모듈을 가져올 때 적용한다. 호스트는 시작 주소와 세션이 유효한 때 업무 시스템과 메뉴 권한을 확인하고 같은 실행 순서 안에서 화면을 가져오기 시작한다. 시작 전에 주소나 세션이 바뀌거나 호스트가 종료되면 가져오기를 건너뛴다. 셸은 화면을 그리기 전에 기존 검사 순서를 적용한다. 코드가 준비되면 바로 그리며, 아직 받는 중이면 화면 영역에 로딩 상태를 표시한다. 열 수 있는 메뉴의 링크에 포인터를 올리거나 초점을 두면 아래와 같은 기준으로 화면 코드를 받는다. 기존 `component: lazy(…)`도 그대로 작동한다. |
+| 화면 코드 미리 받기 (`preload`, 선택) | 앱이 이 메뉴의 주소로 시작하면 호스트가 한 번 부른다. `screenModule`을 쓰는 메뉴의 보조 `preload`는 권한 확인 뒤에 부른다. 빌드가 보조 엔진 파일 정보를 제공하면 같은 선언에서 해당 파일도 세션 확인과 함께 미리 받는다. 권한 확인 전 실행을 막는 규칙은 관리되는 화면 가져오기에 적용한다. 기존 `preload`는 세션 확인과 함께 부르며, 이때 콜백이 가져온 코드는 실행될 수 있다. 또한 사용자가 이 메뉴를 가리키는 앱 안 링크(`PlatformLink`)에 포인터를 올리거나 링크에 초점을 두면 약 50 ms 뒤에 부른다. 이때는 호스트가 `PlatformProvider`에 넘긴 `downloadAhead`가 실행하고(`startAppHost`는 넘긴다), 넘기지 않으면 링크에서는 받지 않는다. 기다림이 끝난 때의 주소와 권한으로 판단한다. 지나가는 포인터는 기다리는 동안 떠나면 시작하지 않고, 초점을 잃거나 링크가 사라져도 기다림을 끝낸다. 비활성 링크, `download` 링크, 메뉴에 대응하지 않는 주소, 열 수 없는 메뉴(`canOpen`), 이미 열린 메뉴, 브라우저의 데이터 절약(`navigator.connection.saveData`)에서는 받지 않는다. 메뉴마다 다운로드가 진행 중이거나 끝난 동안은 시작 주소와 링크를 합쳐 한 번만 부른다. 파일 하나라도 실패하면 다음에 포인터를 올리거나 초점을 둘 때 다시 시도한다. 코드만 받고 데이터는 조회하지 않으며 주소·사용 기록·화면은 바꾸지 않는다. 받는 파일마다 그 다운로드의 promise를 하나씩 배열로 돌려준다. 이 다운로드의 실패는 새 버전 안내(§4)를 띄우지 않는다. 코드가 필요한 화면이 다시 받고, 그때의 실패를 알린다. `screenModule`과 `preload`를 모두 생략하면 화면을 그릴 때 받는다 |
 | 페이지 유형 | overview / analysis / management / catalog / workflow |
 | 선택 기능 | 내보내기·저장된 뷰·주석·비교 지원 여부 |
-| 조회 엔드포인트 | 메뉴가 부르는 서버 조회마다: 식별자·소유 메뉴·허용 입력 키·데이터 접근 권한(메뉴 권한과 달라도 됨)·Scope 요구·적용 Context(메뉴가 적용하는 키의 부분집합)·적용 assessment kind(§19)·조회 한도·시간역 병합 가드 적용 여부(`mergeTimeDomain`, §6.3). 요청에는 적용 Context와 입력만 실리고, 서버는 요청이 아니라 자기 선언 사본으로 권한·kind·한도를 판정한다. 선언과 다른 요청 모양(적용하지 않는 Context 키, 적용 키 누락, 선언 밖 입력 키)은 오류다. Scope를 요구하지 않는 조회는 site에 묶인 Context(room_name·Condition·Selection·Lot·Recipe·PPID, §22)를 적용할 수 없다 |
+| 조회 엔드포인트 | 메뉴가 부르는 서버 조회마다: 식별자·소유 메뉴·허용 입력 키·데이터 접근 권한(메뉴 권한과 달라도 됨)·Scope 요구·적용 Context(메뉴가 적용하는 키의 부분집합)·적용 assessment kind(§19)·조회 한도·시간역 병합 가드 적용 여부(`mergeTimeDomain`, §6.3). 요청에는 적용 Context와 입력만 실리고, 서버는 요청이 아니라 자기 선언 사본으로 권한·kind·한도를 판정한다. 선언과 다른 요청 모양(적용하지 않는 Context 키, 적용 키 누락, 선언 밖 입력 키)은 오류다. Scope를 요구하지 않는 조회는 site에 묶인 Context(room_name·Condition·Selection·Lot·Recipe·PPID, §22)를 적용할 수 없다. [조각·열 묶음 조회](05-06-chunked-and-columnar-queries.md) |
 | 쓰기 동작 | 서버 쓰기는 메뉴가 동작마다 선언하고(`ActionSpec`: 식별자·소유 메뉴·허용 입력 키·권한·Scope 요구·동시성 방식 `none`/`version`·다시 읽을 조회 `invalidates`·오래된 조회를 확인할 거절 조건 `invalidatesOnRefusal`(선택, 클라이언트 전용)) 포트의 범용 `menuAction` 하나로 보낸다. 요청에는 동작 id·`scopeId`만 든 `context`·`input`·멱등 키·(버전 방식이면) `expectedVersion`이 실린다. 답은 조회 `ApiResponse`가 아니라 쓰기 전용 `ActionResponse`(`outcome` `ok`·`invalid`·`conflict`·`forbidden`·`not_found`·`error`·`unknown`, 필드 오류, `replayed`)다. 서버 판정 순서·멱등 기록·버전 충돌은 [ADR-0054](../../adr/0054-write-port-declared-actions-idempotency-version.md)와 [실서버 체크리스트](../../integration/real-server-checklist.md) §3. 구현 형식(Candidate): `packages/sdk/contracts/src/adapter/action.ts`. |
 | 링크 목적지 (`linkTargets`, 선택) | 이 메뉴가 링크를 거는 다른 메뉴의 id. 필수 목적지의 조립 시점 검사와 없는 목적지의 처리는 [§22](../cross-menu-links.md#22-cross-menu-context-link) |
 | 여는 객체 (`opensObject`, 선택) | 목적지가 받을 객체 종류와 id 입력 위치. 검증·목록 규칙은 [§22](../cross-menu-links.md#22-cross-menu-context-link) |
@@ -32,19 +34,9 @@
 
 **메뉴 검색어(Decided):** 메뉴는 선택 필드 `keywords { ko?: string[], en?: string[] }`로 «이 메뉴를 부르는 다른 말»을 선언한다. 기본은 빈 목록이라 선언하지 않은 메뉴는 그대로다. 플랫폼은 동의어 사전을 갖지 않고, 「장비」「택트」「게시판」 같은 현장 용어는 메뉴가 선언한다(도메인 지식은 메뉴 쪽). 명령 팔레트의 일치 규칙은 Shell 한 곳에 있다: 비교 전에 공백·대소문자를 없애고, 여러 단어는 단어마다 일치해야 하며(AND), 순위는 메뉴 이름 > `keywords` > 그룹·시스템 이름(여러 단어는 가장 낮은 순위를 따른다), 같은 순위에서는 최근 방문 순서다. 접근 가능한 예정 메뉴는 일치 순위와 관계없이 마지막 「준비 중」 묶음으로 보이며 각 행에 「예정」을 표시한다. 결과가 0건일 때만 질의가 메뉴 이름·`keywords`와 한 글자(삽입·삭제·치환) 차이인 후보를 「이 메뉴를 찾으셨나요」 아래에 보여 주고, 없으면 「일치하는 메뉴가 없습니다.」를 쓴다.
 
-사이드바 하위 항목(`navViews`, Candidate, [ADR-0081](../../adr/0081-feedbackops-operator-screens-platform-frame.md)): 메뉴가 `{ id, label, page }[]`를 선언하면 펼친 사이드바가 그 메뉴 행 아래에 들여 쓴 행을 하나씩 그리고, 각 행은 그 메뉴로 `page` 프리셋을 붙여 이동한다(carry set 키는 현재 화면 값을 따른다). Registry는 프리셋이 비어 있지 않을 것(빈 `page`는 부모 행과 같은 곳을 가리키는 중복 행), 프리셋 키가 그 메뉴의 `pageKeys`일 것, carry set 키·`focus`가 아닐 것, 메뉴 안에서 `id`가 겹치지 않을 것, ko/en 라벨이 비어 있지 않을 것, `navHidden` 메뉴에 두지 않을 것을 검증한다. 보기가 현재인 때는 프리셋 키가 모두 URL의 page 값과 같을 때이고(여럿이면 키가 가장 많은 것) 그때는 **그 보기만** `aria-current="page"`를 갖고 부모 행은 갖지 않는다. 일치하는 보기가 없으면 부모 행이 기존 규칙을 유지한다. 접으면 사이드바가 없어(레일만) 하위 항목도 없다. 보기는 팔레트 항목도 즐겨찾기·최근 방문 대상도 아니다.
+**사이드바 하위 항목(`navViews`, Candidate):** 선언·표시·검증 규칙은 [사이드바 하위 항목](05-07-sidebar-nav-views.md)에 있다.
 
-**동적 사이드바 계층(Decided, [ADR-0118](../../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md)):** 코드 선언인 `PlatformMenuEntry.navTree`는 JSON `MenuMeta`가 아니라 Kernel 항목에 둔다. 형태는 `{ label: Text, Source: ComponentType<{ children: (source: HierarchySource) => ReactNode }>, mode?: 'drill' | 'tree', refreshOn?: readonly string[], EmptySearchAction?: ComponentType, levelIcon?: (kind: string) => ComponentType<{ className?: string }> | undefined, currentNodeId?: (location: { menuId: string, params: Record<string,string>, page: (key: string) => string | null }) => string | null }`다. 기본은 한 단계씩 탐색하는 `drill`, `tree`는 메뉴가 선택한다. 결과가 0건으로 확정된 검색에는 메뉴가 선언한 `EmptySearchAction`을 표시한다. 아이콘은 메뉴가 선언한 종류에만 있고 기본 아이콘은 없다. `Source`는 모듈 수준의 안정된 컴포넌트이며 메뉴의 선언된 엔드포인트를 `useMenuFetch`로 조립한다. 모듈 수준 fetch나 현재 화면의 Context에 의존하지 않는다. 셸은 선언 메뉴가 보이고 `canOpen`일 때만 `Source`를 마운트한다. `currentNodeId`는 선언 메뉴 또는 그 메뉴의 `navHidden` 자식 경로에서만 호출하고 `page`는 숨겨진 page key도 읽는다.
-
-`navTree.refreshOn`에 선언한 조회 ID가 쓰기의 `invalidates`에 있으면 열린 계층이 기존 `refreshEpochs`를 따라 다시 읽는다.
-
-Kernel은 Provider별 계층 갱신 신호를 하나 둔다. 탭 복귀 때 visibility·focus를 한 번으로 합친다. online manager는 연결 복구를 따로 알린다. 응답 완료 후 30초 기준은 탭 복귀에만 적용한다. 보이는 탭의 focus는 무시한다. 일반 화면 쿼리는 두 이벤트로 다시 보내지 않는다.
-
-화면의 명시적 다시 읽기와 화면이 현재 요청의 종결 응답으로 수락한 `forbidden` 또는 `not_found`만 해당 메뉴 ID로 알린다. HTTP 어댑터의 `error / http_404`도 `not_found`로 분류한다. 소유 화면에 거부 안내가 처음 표시될 때 이전 계층 이름은 이미 가려져 있다. 선언 메뉴와 그 메뉴를 부모로 둔 숨은 자식 경로는 Registry에서 같은 계층에 연결된다. 취소·교체·비활성 조회와 다른 메뉴의 응답, Source가 `useMenuFetch`로 수행하는 분리 조회는 신호를 만들지 않는다.
-
-계층을 소유한 화면의 명시적 다시 읽기 단추는 기존 콜백을 `useScreenReadRetry`로 연결한다. 열린 계층만 신호를 구독하며 표시는 [§13 HierarchyNav](../components/13-05-hierarchynav.md#hierarchynav)를 따른다.
-
-Registry는 `navTree`와 `navHidden`의 병존, `navViews`의 병존(빈 배열 포함), 같은 공간·그룹의 두 번째 선언, 비어 있는 ko/en 제목을 거부한다. `ModuleMenuEntry.navTree`는 `undefined`다. 노드는 Registry에 등록하지 않고 이미 등록된 메뉴를 안정 객체 ID로 연다. 데이터·캐시·키보드 계약은 [§13 HierarchyNav](../components/13-05-hierarchynav.md#hierarchynav), 셸 배치는 [§7–8](../layout/07-application-shell.md#7-application-shell)이 소유한다.
+**동적 사이드바 계층(`navTree`, Decided):** 선언·갱신·거부 규칙은 [동적 사이드바 계층](05-04-dynamic-sidebar-hierarchy.md)에 있다.
 
 화면(`component` 또는 `moduleScreen`) 없이 manifest만 등록한 메뉴도 허용한다. 사이드바와 명령 팔레트에 「예정」으로 표시하며, `navHidden: true`를 함께 선언하면 사이드바·명령 팔레트·즐겨찾기에서 숨기고 직접 주소로만 연다. 직접 주소에서는 준비 중인 메뉴를 `Panel`에 이름 붙이고, 같은 그룹 또는 공간에서 권한상 열 수 있는 구현 화면을 「지금 쓸 수 있는 화면」으로 안내한다. 링크가 성립하는 공개 정적 경로만 표시한다.
 
@@ -64,4 +56,3 @@ live에서 전환한 메뉴는 `query.applyPeriodOnLegacyEntry: true`를 `autoAp
 `savedViewSupport`를 선언한 메뉴는 화면을 불러오기 전부터 기본 뷰를 읽을 수 있다. `useSavedViewSupport`로 등록하는 메뉴는 화면 로딩이 끝날 때까지 기다린다. 별도 호스트는 이 경우 화면 Suspense의 fallback에 `ScreenContentLoading`을 둔다. 저장 뷰 컨트롤은 읽기를 공유한다. 컨트롤이 없으면 첫 진입에서 기본 ID와 해당 뷰만 읽는다. 같은 메뉴에서 경로 매개변수가 바뀌면 새 주소로 선택을 재판정하며 같은 경로의 쿼리 편집은 선택을 유지한다.
 
 보드 칸은 live 메뉴와 같은 경로로 기본 기간을 곧바로 반영한다. 개인 기본 뷰를 읽거나 편집을 잠그지 않는다. 필수 Scope 검증은 데이터 조회에 계속 적용한다.
-

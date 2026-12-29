@@ -12,6 +12,7 @@ import {
   updateNoticeInputSchema,
 } from '@ap/contract-schemas';
 
+import { isUuid } from '../../lib/input/fields.js';
 import { unsafeText } from '../../lib/text-safety.js';
 import type { FieldError, NoticeDraft } from './types.js';
 
@@ -38,11 +39,7 @@ export interface NoticeWriteHeaders {
   ifMatch?: string | string[] | undefined;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WALL_CLOCK = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/;
-
-export const isUuid = (value: unknown): value is string =>
-  typeof value === 'string' && UUID.test(value);
 
 const isPlain = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);

@@ -23,3 +23,17 @@ export function chooseAssembly({ mode, command, isPreview, env }: Input): Assemb
   if (!path) throw new Error(MISSING_ASSEMBLY_MESSAGE);
   return { kind: 'injected', path };
 }
+
+/**
+ * Where the browser test hooks, the fixture pages and the mock middlewares are on (#4451): the mock dev server, and the contract
+ * suite's development build with its preview (`AP_E2E_BUILD=1`). Never a `--mode mock` demo build, whatever its environment holds.
+ */
+export function e2eAppUse({ mode, command, isPreview, env }: Input): 'dev-server' | 'build' | null {
+  if (!MOCK_MODES.has(mode) || mode === 'test') return null;
+  if (command === 'serve' && !isPreview) return 'dev-server';
+  return mode === 'development' && env.AP_E2E_BUILD === '1' ? 'build' : null;
+}
+
+/** The page's own check in the one E2E build: every server but the state server keeps legacy addresses. `location.port` is empty on HTTP's port 80. */
+export const legacyAddressExpression = (statePort: string): string =>
+  `((location.port || '80') !== ${JSON.stringify(statePort)})`;

@@ -13,6 +13,7 @@ import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import type { RoleLevel } from '../../auth/session-service.js';
 import type { AuditService } from '../../core/audit/audit-service.js';
+import type { VocAuditEvent } from '../audit-events.js';
 import type { CheckService } from '../../permissions/check-service.js';
 import type { ConversationService } from '../conversation-service.js';
 import type { VocReadService } from '../read-service.js';
@@ -39,7 +40,7 @@ function toIso(value: Date | string): string {
 export function createPublicUpdateReviewCandidateService(deps: {
   db: Db;
   checkService: CheckService;
-  auditService: AuditService;
+  auditService: AuditService<VocAuditEvent>;
   conversationService: ConversationService;
   vocReadService: Pick<VocReadService, 'resolveVocReference'>;
 }) {

@@ -1,18 +1,22 @@
 import { CornerDownLeft, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type MenuEntry, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
 import { isImplementedMenu, useHostPlatform, useLeaveRequest, useOverlayState } from '@ap/kernel/host';
 import type { Text } from '@ap/contracts';
 import { usePlatformMenu } from '../frame/platformMenu';
+import { useMenuPick } from '../tabs/menuPick';
 import { SHELL_MESSAGES } from '../messages';
+import { LoseFocusContext } from '../frame/sideSplit';
 import { isNearMiss, MATCH_NAME, matchRank, queryWords, type PaletteTarget } from './paletteMatch';
 import { cn, Dialog, DialogClose, DialogContent, DialogTitle, useImeEnterGuard } from '@ap/ui';
 
 /** §10: menu navigation is the palette's base responsibility; entity search/action commands are Deferred. */
 export function CommandPalette() {
-  const { setPaletteOpen, menusInSpace, accessibleSpaces, navigate, linkTo, registry, pathname } = useHostPlatform();
+  const loseFocus = useContext(LoseFocusContext);
+  const { setPaletteOpen, menusInSpace, accessibleSpaces, linkTo, registry } = useHostPlatform();
   const { paletteOpen, paletteSession } = useOverlayState();
   const leaveRequest = useLeaveRequest();
+  const { pick, setNextInNewTab } = useMenuPick();
   const recent = useRecentVisits();
   const { t, tx, text } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -44,6 +48,10 @@ export function CommandPalette() {
     return () => window.removeEventListener('keydown', onKey);
   }, [paletteOpen, setPaletteOpen, leaveRequest]);
   useEffect(() => { if (paletteOpen) { setQ(''); setActive(0); } }, [paletteOpen]);
+  const openSession = useRef<typeof paletteSession>(null);
+  useLayoutEffect(() => { openSession.current = paletteOpen ? paletteSession : null; }, [paletteOpen, paletteSession]);
+  // «새 탭» opens the palette for one pick.
+  useEffect(() => { if (!paletteOpen) setNextInNewTab?.(false); }, [paletteOpen, setNextInNewTab]);
 
   // A false navigate can also mean the current URL (no request); retain the old close behavior there.
   useEffect(() => {
@@ -100,13 +108,14 @@ export function CommandPalette() {
   const go = (index: number) => {
     const m = items[index];
     if (!m) return;
-    const href = linkTo(m.id);
-    const changesPage = href.split('?')[0] !== pathname;
-    const moved = navigate(href, changesPage ? { focus: 'page', via: 'palette' } : { via: 'palette' });
-    // A held move keeps the search and active option mounted beneath the confirmation.
-    if (!moved) { setFailedSelection(true); return; }
-    if (changesPage) paletteSession?.select();
-    setPaletteOpen(false);
+    pick({ menuId: m.id, href: linkTo(m.id), via: 'palette' }, outcome => {
+      // The answer can come after this search closed, and is not for a later one.
+      if (openSession.current !== paletteSession) return;
+      // A held move keeps the search and active option mounted beneath the confirmation.
+      if (outcome === 'refused') { setFailedSelection(true); return; }
+      if (outcome === 'arrives') paletteSession?.select();
+      setPaletteOpen(false);
+    });
   };
 
   let index = 0;
@@ -123,9 +132,9 @@ export function CommandPalette() {
           paletteSession.release(paletteOwner.current);
           if (!paletteSession.isCurrent()) return;
           if (paletteSession.isSelecting()) return;
-          const target = paletteSession.opener?.isConnected && paletteSession.opener !== document.body
-            ? paletteSession.opener : document.getElementById('platform-main');
-          target?.focus({ preventScroll: true });
+          const { opener } = paletteSession;
+          if (opener?.isConnected && opener !== document.body && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+          else loseFocus();
         }}>
         <DialogTitle className="sr-only">{t('goTo')}</DialogTitle>
         <div className="popup-search-inset relative overflow-hidden border-b border-border-subtle py-1.5">

@@ -10,6 +10,7 @@ import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { LogRulesAuditEvent } from './audit-events.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { type PlatformActor, type TokenActiveCheck, judgePreCommitAuthority } from '../platform-port/permissions.js';
 import { type FieldError, judgeReport, normalizeReport, rejectedDigest, reportDigest } from './domain/report.js';
@@ -32,7 +33,7 @@ export type ReportResult =
 
 export interface ReportServiceDeps {
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<LogRulesAuditEvent>;
   checkService: CheckService;
   tokenIsActive: TokenActiveCheck;
   now?: () => Date;

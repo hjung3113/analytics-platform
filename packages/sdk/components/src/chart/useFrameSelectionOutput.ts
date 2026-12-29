@@ -88,8 +88,9 @@ export function useFrameSelectionOutput(
   const clearOutput = useCallback(() => (setOutput || rangeOutput) && selectOutput?.(null) === 'written',
     [setOutput, rangeOutput, selectOutput]);
   const writeRange = useCallback((next: Selection | null) => {
-    if (rangeOutput) selectOutput?.(next && { shape: 'range', from: next.from, to: next.to });
-    else if (!priorResult && !outputSuspended) markSelection?.onChange({ range: next });
+    if (rangeOutput) return selectOutput?.(next && { shape: 'range', from: next.from, to: next.to });
+    if (!priorResult && !outputSuspended) markSelection?.onChange({ range: next });
+    return undefined;
   }, [rangeOutput, selectOutput, priorResult, outputSuspended, markSelection]);
   useEffect(() => {
     if (!rangeOutput && !outputSuspended) return;

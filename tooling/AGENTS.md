@@ -1,7 +1,5 @@
 # tooling/ — shared development tool configuration
 
-Configuration packages shared by workspace packages. Hold no runtime code.
-
 ## Invariants
 
 - **MSP-03** · `tooling/eslint/src/index.js` · A rule that guards a kind of code is declared once as a named block (`IME_ENTER_GUARD`, `BUILD_OUTPUT`) and listed in every preset that covers that code, SDK and consumer presets alike · a rule enabled preset by preset leaves one surface unguarded · check: `tooling/eslint/src/boundaries.test.ts`
@@ -22,14 +20,10 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
   - The theme is read from the root `components.json` `tailwind.css` (the app `style.css`; packages have no Tailwind entry CSS, so without it platform utilities such as `t-mono` are unknown). Components are recognised by `@ap/ui` / `@ap/components` imports.
   - The platform contracts that features lack are the four accessibility floors (ADR-0023 amendment).
 
-## gen-menu/ (`@ap/gen-menu`, `pnpm gen:menu`)
-
-Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
-
 ## sdk/ tools
 
 - Use HTTP for the SDK consumer check: a `file:` install hides #806.
-- See the [CI workflow](../.github/workflows/ci.yml) for the `SDK release tarballs and outside consumer` and `Start kit browser check` conditions.
+- [CI workflow](../.github/workflows/ci.yml) conditions: `SDK release tarballs and outside consumer`, `Start kit browser check`, `SDK upgrade gate`.
 - Change the start-kit README «둘째 메뉴» steps and `addSecondMenu` together.
 - The five SDK tarballs and the schemas bundle carry a README (`package/README.md`) that must read without the repository: no relative link and no `docs/`·`AGENTS.md` (`assertReadme` in `sdk/sdk-pack.mjs`, shared with the consumer check and `sdk/sdk-schemas.mjs`). Rules stay in the contract documents; repository-side links go in the package `AGENTS.md` (#1603).
 - `sdk/release-assets.mjs` builds (`--out <dir>`), checks (`sdk:pack` → `sdk:schemas` → `sdk-kit` → `sdk-kit-check` → asset/checksum set), or verifies pre-built artifacts without rebuilding (`--from <dir>`, #3726), and optionally (`--upload`, refusing existing names) uploads `sdk-vX.Y.Z` Release assets; driven by `.github/workflows/release-assets.yml` (#2964, ADR-0143).
@@ -41,11 +35,11 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 ## scripts/test-proof.mjs (`pnpm --config.verify-deps-before-run=false test:proof <spec.json>`)
 
-Copy `변이 증명:` into the PR. Use ` > ` in names. Options: `--json`, `--keep`. Requires installed deps, same lockfile and DB-free tests.
+Copy `변이 증명:` into the PR. Use ` > ` in names. Flags: `--json`, `--keep`. Needs installed deps, same lockfile, DB-free tests.
 
-The oracle overlays `before` and is hashed: tests, default config, literal setup, and helpers, data and snapshots in test directories unless the package's product code imports them. Faults exclude oracle, tests and manifests.
+Discovery loads config in the source package first. Hashed oracle overlays `before`: tests, active/inherited configs, setup, test-dir helpers/data/snapshots unless product imports them. Other config imports stay product. Faults skip oracle, tests, manifests.
 
-Scripts: `&&` chains ending in `[prefix] vitest run [supported flags]`. The loaded config must match the scanned default. Pre-step failures stop green and annotate red/faults. Clean pre-steps reset build output between faults. Cwd and TMPDIR are the snapshot's, Git env is stripped. Absolute and parent writes can escape.
+Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matches default. Failed pre-steps stop green, annotate red/faults; clean ones reset build. Cwd/TMPDIR: snapshot; Git env stripped; absolute/parent writes escape.
 
 ```json
 {
@@ -63,16 +57,17 @@ Scripts: `&&` chains ending in `[prefix] vitest run [supported flags]`. The load
 
 ## scripts/hotspots.mjs (fix hotspots, #3747)
 
-- Writes `.agents/conductor/hotspots.json`: source files (the quality report's `isSourceFile`, plus CSS) that at least `MIN_FIXES` fix or revert commits touched in the 90 days before the ref's commit date, with their recent fix titles; renames carry a file's fixes to its new path. The engine's `review-plan.py` reads it for the tier floor and the reviewer's `Fix history` (`.agents/conductor/PROFILE.md` §Review). Only the lead regenerates it, at slice close; never hand-edit it.
-- `--report` prints the slice-close lists (hotspots without a covering rule, rules uncited for two releases). Its unit test runs in the `ci.yml` static step like the quality report's.
+- Writes `.agents/conductor/hotspots.json`: source files (`isSourceFile` plus CSS) touched by ≥`MIN_FIXES` fix/revert commits in the 90 days before ref's commit date, with recent fix titles; renames carry fixes to the new path. Reviewers look up earlier fixes there (`.agents/conductor/steps/review-policy.md`); it sets no tier. `release-close.sh records` or `hotspots` regenerates it at slice close; PR guard requires it in release-docs PRs. Never hand-edit.
+- `--report` prints slice-close lists (uncovered hotspots, rules uncited for two minor releases, rules called wrong); current list and history read rule declarations the same way (`guideRules`).
 
 ## changes/ (`pnpm menu:changelog`)
 
-- `fragments.mjs` owns the per-issue fragment file rules for the SDK and menu packages (name `<issue>.md`, non-empty, deleted after the release fold); `sdk/sdk-changelog.mjs` and `menus.mjs` own their row formats. Change a file rule here once, not per caller.
+- `fragments.mjs` owns fragment file rules for SDK and menus (`<issue>.md` or `<issue>-<name>.md`, non-empty, deleted after fold); `sdk/sdk-changelog.mjs` and `menus.mjs` own row formats. Change file rules here once.
 
 ## scripts/static-report.mjs (CI job `static-report`)
 
-- knip counts (unused files, exports, types, dependencies; root `knip.json`) and madge SDK import-cycle counts, with and without type-only imports. A report with one gate: main push and manual runs only; never move it onto PRs (#2181). The runtime cycle count (type imports excluded) may not exceed `RUNTIME_CYCLE_LIMIT` (11, owner 2026-12-07): the script exits 3 and the job fails; lower the constant in the PR that removes a cycle, raising it needs the owner. A tool or network failure (exit 1) only warns. knip stays a report.
+- knip counts (unused files, exports, types, dependencies; root `knip.json`) and madge SDK import-cycle counts, with and without type-only imports. The report runs on main push and manual runs only; never move knip onto PRs (#2181).
+- Gate: runtime cycles (type imports excluded) above `RUNTIME_CYCLE_LIMIT` exit 3 and fail CI, on main and, as `--runtime-cycles`, on a PR that changes the SDK bundle. Lower the constant in the PR that removes a cycle; raising it needs the owner. A tool or network failure (exit 1) only warns.
 - The tool versions are pinned in the script and run through `pnpm dlx`, not `package.json`. Knip evaluates workspace configs: a config that throws without an env var gets a stub in `KNIP_ENV`, never a real value.
 
 ## scripts/show-and-pick.mjs

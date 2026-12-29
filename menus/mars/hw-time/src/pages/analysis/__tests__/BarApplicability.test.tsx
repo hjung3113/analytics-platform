@@ -35,7 +35,7 @@ it('shows a member with no cells as unmeasured in the step-one total', async () 
   const table = within(await chart.findByRole('table'));
   const row = within(table.getByRole('row', { name: new RegExp(alternate) }));
   const pm = table.getByRole<HTMLTableCellElement>('columnheader', { name: /^PM/ });
-  expect(row.getAllByRole('cell')[pm.cellIndex]?.textContent).toBe('—');
+  expect(row.getAllByRole('cell')[pm.cellIndex]?.textContent).toBe('미측정');
   expect(row.getByRole('cell', { name: /^≥ .*\(PM 미측정\)$/ })).toBeTruthy();
 });
 
@@ -70,7 +70,7 @@ it('distinguishes measured zero, an unmeasured Motion, and an absent Motion–Mo
   const values = (module: string) => within(table.getAllByRole('row', { name: new RegExp(module) })[0]!)
     .getAllByRole('cell').slice(2, 5).map(cell => cell.textContent);
   expect(values('PM2')).toEqual(['2.00', '해당 없음', '2.00']);
-  expect(values('PM1')).toEqual(['0.00', '—', '≥ 0.00 (Pump 미측정)']);
+  expect(values('PM1')).toEqual(['0.00', '미측정', '≥ 0.00 (Pump 미측정)']);
 });
 
 it.each([
@@ -101,7 +101,7 @@ it.each([
       return row && within(row).getAllByRole('cell')[chuck.cellIndex]?.textContent;
     };
     expect(value('PHOTO0103')).toBe('2.00');
-    expect.soft(value('PHOTO0105')).toBe('—');
+    expect.soft(value('PHOTO0105')).toBe('미측정');
 
     fireEvent.click(chart.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));

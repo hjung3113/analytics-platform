@@ -6,10 +6,13 @@
 //   shared_memory      Postgres could not allocate a parallel-query segment («could not resize shared memory segment … No space left on device»): the server's /dev/shm (Docker default 64 MB) is too small for the parallel workers
 //   refused            the read answered `ok: false` (a refusal such as a foreign cursor), not an exception
 //   other              anything else; the first message of each class is kept by the runner
+import { driverError } from '../../../../lib/pg-unique-violation.js';
+
 export const FAILURE_CLASSES = ['statement_timeout', 'pool_acquire', 'connection', 'shared_memory', 'refused', 'other'] as const;
 export type FailureClass = (typeof FAILURE_CLASSES)[number];
 
-export function classifyFailure(error: unknown): FailureClass {
+export function classifyFailure(thrown: unknown): FailureClass {
+  const error = driverError(thrown);
   if (typeof error === 'object' && error !== null && 'ok' in error && (error as { ok: unknown }).ok === false) return 'refused';
   const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code: unknown }).code) : '';
   const message = error instanceof Error ? error.message : String(error);

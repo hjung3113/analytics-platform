@@ -55,7 +55,8 @@ let permissionState = 'approved';
 vi.mock('../../../../../lib/cross-system/usePermissionCheck', () => ({
   usePermissionCheck: () => ({ data: { state: permissionState } }),
 }));
-vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({
+vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../../lib/cross-system/usePermissionCheckBridge')>()),
   usePermissionCheckBridge: () => ({ data: { state: permissionState } }),
 }));
 

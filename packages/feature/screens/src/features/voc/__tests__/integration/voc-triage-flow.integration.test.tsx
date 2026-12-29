@@ -21,7 +21,7 @@ import {
   undoNoticeRenderer,
 } from '../../../../test/notice-host';
 import { type VocListItem, patchVocRequestSchema } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +41,8 @@ beforeEach(() => {
 beforeAll(registerNoticeHost);
 
 import { VocTriageScreen } from '../../components/triage/VocTriageScreen';
+import { jsonResponse } from '../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 // #941: session progress is supplied by the route, not owned by the screen.
 function RouteCounterScreen(props: React.ComponentProps<typeof VocTriageScreen>) {
@@ -156,22 +158,6 @@ const MOCK_VOCS: VocListItem[] = [
     attachment_count: 0,
   },
 ];
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 const capturedToastRoots = new WeakMap<HTMLElement, { unmount: () => void }>();
 
@@ -367,7 +353,7 @@ describe('분류 flow — integration (C6.3)', () => {
           updated_at: '2026-05-02T00:00:00.000Z',
         }),
       ) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       function SelectedScreen() {
         const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
         return (
@@ -427,7 +413,7 @@ describe('분류 flow — integration (C6.3)', () => {
   ] as const)(
     '940: disables postpone for %s / %s with a reason',
     (triageState, postponedAt, reason) => {
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       render(
         <Wrapper>
           <VocTriageScreen
@@ -463,7 +449,7 @@ describe('분류 flow — integration (C6.3)', () => {
             })
           : Promise.resolve(jsonResponse({ items: [] })),
       ) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       function SelectedScreen() {
         const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
         return (
@@ -512,7 +498,7 @@ describe('분류 flow — integration (C6.3)', () => {
           })
         : Promise.resolve(jsonResponse({ items: [] })),
     ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen() {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -593,7 +579,7 @@ describe('분류 flow — integration (C6.3)', () => {
         }
         return Promise.resolve(jsonResponse({ items: [], actors: [] }));
       }) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       function SelectedScreen() {
         const queue = useQuery({
           queryKey: ['vocs', 'triage', '946'],
@@ -660,7 +646,7 @@ describe('분류 flow — integration (C6.3)', () => {
         rejectForward = reject;
       });
     }) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen({ items }: { items: VocListItem[] }) {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -716,14 +702,14 @@ describe('분류 flow — integration (C6.3)', () => {
     }
   });
 
-  it('946 FIX1 F1: an older late failure preserves the newer mark and archived exclusion', async () => {
+  it('946 FIX1 F1: holds a repeat postpone while the first is unanswered, then excludes an archived row on the next postpone', async () => {
     const requests: Array<(response: Response) => void> = [];
     globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'PATCH'
         ? new Promise<Response>((resolve) => requests.push(resolve))
         : Promise.resolve(jsonResponse({ items: [] })),
     ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen() {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -746,9 +732,15 @@ describe('분류 flow — integration (C6.3)', () => {
         fireEvent.click(undo);
       });
       await act(async () => fireEvent.click(screen.getByRole('button', { name: /VOC-I-001/ })));
+      // First command has no answer yet, so a second postpone is held.
+      expect(screen.getByRole('button', { name: '보류' })).toBeDisabled();
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: '보류' })));
+      expect(requests).toHaveLength(1);
+      // First command fails -> hold ends and a new postpone can be sent.
+      await act(async () => requests[0]?.(jsonResponse({ code: 'conflict.stale_write' }, 409)));
+      await waitFor(() => expect(screen.getByRole('button', { name: '보류' })).toBeEnabled());
       await act(async () => fireEvent.click(screen.getByRole('button', { name: '보류' })));
       expect(requests).toHaveLength(2);
-      await act(async () => requests[0]?.(jsonResponse({ code: 'conflict.stale_write' }, 409)));
       const row = screen.getByRole('button', { name: /VOC-I-001/ });
       expect(within(row).getByText('보류')).toBeInTheDocument();
       expect(row).toHaveAccessibleDescription(/보류/);
@@ -756,7 +748,6 @@ describe('분류 flow — integration (C6.3)', () => {
       await waitFor(() =>
         expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument(),
       );
-      expect(noticeMessages('error')).toHaveLength(1);
       expect(noticeMessages('error')).toEqual(['이 항목은 보관되어 변경할 수 없습니다.']);
     } finally {
       unmountCapturedToast(host);
@@ -772,7 +763,7 @@ describe('분류 flow — integration (C6.3)', () => {
           })
         : Promise.reject(new Error('refresh unavailable')),
     ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen({ items }: { items: VocListItem[] }) {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -790,7 +781,8 @@ describe('분류 flow — integration (C6.3)', () => {
     view.rerender(<SelectedScreen items={MOCK_VOCS.slice(1)} />);
     expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument();
     view.rerender(<SelectedScreen items={[]} />);
-    expect(screen.queryByRole('button', { name: '보류' })).not.toBeInTheDocument();
+    // The panel waits for the detail read that is still running (its one retry), then leaves (#4881).
+    await waitFor(() => expect(screen.queryByRole('button', { name: '보류' })).not.toBeInTheDocument(), { timeout: 4_000 });
     view.rerender(<SelectedScreen items={MOCK_VOCS} />);
     expect(screen.getByRole('button', { name: /VOC-I-001/ })).toBeInTheDocument();
     await act(async () => resolveForward(jsonResponse({ code: 'conflict.record_archived' }, 409)));
@@ -811,7 +803,7 @@ describe('분류 flow — integration (C6.3)', () => {
         : Promise.resolve(jsonResponse({ items: [] })),
     ) as typeof globalThis.fetch;
     const onSelectVoc = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     function SelectedScreen() {
       const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
       return (
@@ -853,7 +845,7 @@ describe('분류 flow — integration (C6.3)', () => {
             })
           : Promise.resolve(jsonResponse({ items: [] })),
       ) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       render(
         <VocTriageScreen
           items={MOCK_VOCS}
@@ -890,7 +882,7 @@ describe('분류 flow — integration (C6.3)', () => {
         ? jsonResponse({ updated_at: '2026-05-02T00:00:00.000Z' })
         : jsonResponse({ code: 'conflict.stale_write' }, 409);
     }) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const view = render(
       <RouteCounterScreen
         items={MOCK_VOCS}
@@ -937,7 +929,7 @@ describe('분류 flow — integration (C6.3)', () => {
             })
           : Promise.resolve(jsonResponse({ items: [] })),
       ) as typeof globalThis.fetch;
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       function SelectedScreen({ items }: { items: VocListItem[] }) {
         const [selectedId, setSelectedId] = React.useState<string | null>(FIRST_VOC_ID);
         return (
@@ -992,15 +984,38 @@ describe('분류 flow — integration (C6.3)', () => {
     },
   );
 
-  it('946: successful mark compensation clears the marker until the next settled read', async () => {
-    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
-      init?.method === 'PATCH'
-        ? jsonResponse({ updated_at: '2026-05-02T00:00:00.000Z' })
-        : jsonResponse({ items: [] }),
-    ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+  it('946: successful mark compensation clears the marker until a newer server read arrives', async () => {
+    let patchCount = 0;
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        patchCount += 1;
+        return jsonResponse({
+          id: FIRST_VOC_ID,
+          triage_state: 'untriaged',
+          updated_at:
+            patchCount === 1 ? '2026-05-02T00:00:00.000Z' : '2026-05-03T00:00:00.000Z',
+        });
+      }
+      return jsonResponse({ items: [] });
+    }) as typeof globalThis.fetch;
+    const Wrapper = makeQueryWrapper();
     const postponed = MOCK_VOCS.map((voc) =>
-      voc.id === FIRST_VOC_ID ? { ...voc, review_postponed_at: '2026-05-02T00:00:00.000Z' } : voc,
+      voc.id === FIRST_VOC_ID
+        ? {
+            ...voc,
+            updated_at: '2026-05-02T00:00:00.000Z',
+            review_postponed_at: '2026-05-02T00:00:00.000Z',
+          }
+        : voc,
+    );
+    const laterPostponed = MOCK_VOCS.map((voc) =>
+      voc.id === FIRST_VOC_ID
+        ? {
+            ...voc,
+            updated_at: '2026-05-04T00:00:00.000Z',
+            review_postponed_at: '2026-05-04T00:00:00.000Z',
+          }
+        : voc,
     );
     const content = (items: VocListItem[]) => (
       <RouteCounterScreen
@@ -1026,7 +1041,13 @@ describe('분류 flow — integration (C6.3)', () => {
           within(screen.getByRole('button', { name: /VOC-I-001/ })).queryByText('보류'),
         ).not.toBeInTheDocument(),
       );
+      // Stale older server row does not bring back the cleared marker.
       view.rerender(content([...postponed]));
+      expect(
+        within(screen.getByRole('button', { name: /VOC-I-001/ })).queryByText('보류'),
+      ).not.toBeInTheDocument();
+      // A newer server row with a later postponement wins.
+      view.rerender(content(laterPostponed));
       await waitFor(() => {
         const row = screen.getByRole('button', { name: /VOC-I-001/ });
         expect(within(row).getByText('보류')).toBeInTheDocument();
@@ -1042,18 +1063,31 @@ describe('분류 flow — integration (C6.3)', () => {
     '955: confirm undo uses server postponed timestamp %s, never an optimistic marker',
     async (serverTimestamp) => {
       const patches: Record<string, unknown>[] = [];
+      let patchSeq = 0;
+      const SERVER_POSTPONED_AT = '2026-05-02T00:00:00.000Z';
       globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-        if (init?.method === 'PATCH') patches.push(JSON.parse(String(init.body)));
-        return jsonResponse({
-          id: FIRST_VOC_ID,
-          triage_state: 'triaged',
-          updated_at: '2026-05-02T00:00:00.000Z',
-        });
+        if (init?.method === 'PATCH') {
+          const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+          patches.push(parsed);
+          patchSeq += 1;
+          const updatedAt =
+            patchSeq === 1
+              ? SERVER_POSTPONED_AT
+              : patchSeq === 2
+                ? '2026-05-03T00:00:00.000Z'
+                : '2026-05-04T00:00:00.000Z';
+          return jsonResponse({
+            id: FIRST_VOC_ID,
+            triage_state: parsed.triage_state === 'triaged' ? 'triaged' : 'untriaged',
+            updated_at: updatedAt,
+          });
+        }
+        return jsonResponse({ items: [] });
       }) as typeof globalThis.fetch;
       const items = MOCK_VOCS.map((voc) =>
         voc.id === FIRST_VOC_ID ? { ...voc, review_postponed_at: serverTimestamp } : voc,
       );
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       const { baseElement } = render(
         <Wrapper>
           <VocTriageScreen
@@ -1089,7 +1123,7 @@ describe('분류 flow — integration (C6.3)', () => {
           owner_user_id: null,
           owner_team_id: null,
           analytics_area_id: null,
-          ...(serverTimestamp !== null ? { restore_review_postponed_at: serverTimestamp } : {}),
+          restore_review_postponed_at: serverTimestamp ?? SERVER_POSTPONED_AT,
         });
       } finally {
         unmountCapturedToast(host);
@@ -1112,7 +1146,7 @@ describe('분류 flow — integration (C6.3)', () => {
       });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     const { baseElement } = render(
       <Wrapper>
@@ -1200,7 +1234,7 @@ describe('분류 flow — integration (C6.3)', () => {
     // Import TriagePanel directly to test at component level (avoids VocTriageScreen auto-advance)
     const { TriagePanel } = await import('../../components/triage/TriagePanel');
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -1239,7 +1273,7 @@ describe('분류 flow — integration (C6.3)', () => {
 
     const { TriagePanel } = await import('../../components/triage/TriagePanel');
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -1281,7 +1315,7 @@ describe('분류 flow — integration (C6.3)', () => {
       });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <VocTriageScreen
@@ -1320,7 +1354,7 @@ describe('분류 flow — integration (C6.3)', () => {
     async ({ others }) => {
       const patches = installCommittedPatchFetch();
       const items = [UNDO_TARGET, ...others];
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       const { baseElement, unmount } = render(
         <Wrapper>
           <VocTriageScreen
@@ -1445,6 +1479,5 @@ describe('분류 flow — integration (C6.3)', () => {
         unmount();
       }
     },
-    15000,
   );
 });

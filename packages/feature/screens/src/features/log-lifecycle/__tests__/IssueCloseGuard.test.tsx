@@ -16,7 +16,7 @@ const round = {
   },
 } as unknown as RoundDetail;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: round.id, attempts: [attempt] };
+const request = { id: 'request', roundId: round.id, projectId: project.id, attempts: [attempt] };
 const rule = { id: 'rule-result', ruleId: 'SYN-R001', result: 'FAIL', required: true, expected: '종료 이벤트', observed: '종료 이벤트 없음', evidence: [], hasExcerpt: false } as unknown as RuleResult;
 const issueRow = (id: string, displayNo: number, title: string): ValidationIssueRow => ({
   id, displayNo, projectId: project.id, firstRoundId: round.id, title, reporterActorId: 'actor', createdAt: '2026-12-01T00:20:00Z',

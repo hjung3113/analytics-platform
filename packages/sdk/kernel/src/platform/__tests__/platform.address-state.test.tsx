@@ -41,6 +41,19 @@ const opened = (logical: string) => ({ ok: true, value: { href: logical } } as c
 const stored = (logical: string) => ({ ok: true, value: { id: addressStateId(logical) } } as const);
 const session = testSession(['platform:view']);
 
+/** A separate tab shares the durable cache and can write without moving the rendered tab's address. */
+function independentLocation(): PlatformLocation {
+  let address: string | null = null;
+  let state: unknown;
+  return {
+    ...createBrowserLocation(),
+    read: () => address,
+    readState: () => state,
+    push: (href, pushed) => { address = href; state = pushed; },
+    replace: (href, options) => { address = href; state = options?.state; },
+  };
+}
+
 function mount(startAt: string, options: { store?: Partial<AddressStateStore>; dirty?: boolean; userId?: string; location?: PlatformLocation; registry?: typeof registry } = {}) {
   window.history.replaceState(null, '', startAt);
   const location = options.location ?? createBrowserLocation();
@@ -302,18 +315,17 @@ it('prefers a now-admitted local row when permission is granted on a cold short 
 });
 
 it.each([
-  ['new deployment and user', 'state', 'new-user', '/next'],
-  ['new deployment, user and v1 mode', 'v1', 'new-user', '/next'],
-  ['v1 mode with the same user and deployment', 'v1', session.user.id, '/previous'],
-] as const)('clears the previous state cache when switching to %s', (_label, mode, userId, nextBase) => {
+  ['another user', 'state', 'new-user'],
+  ['another user and v1 mode', 'v1', 'new-user'],
+  ['v1 mode with the same user', 'v1', session.user.id],
+] as const)('clears the previous state cache when switching to %s', (_label, mode, userId) => {
   const previous = createBasePathLocation('/previous');
-  const next = createBasePathLocation(nextBase);
   const cache = seedAddress(previous, session.user.id);
   const screen = mountAddressPolicy(previous.href(short(href)), { location: previous });
   expect(cache.get(addressStateId(href))?.pending).toBe(true);
   act(() => {
     screen.notice(testSession(['platform:view'], { user: { id: userId } }));
-    screen.update({ mode, location: next });
+    screen.update({ mode });
   });
   expect(cache.all()).toEqual([]);
 });
@@ -512,6 +524,72 @@ it('sends five pushes and the last of three consecutive replaces', async () => {
     .toEqual(['a', 'b', 'c', 'd', 'e', 'h']);
 });
 
+it.each(['pushState', 'replaceState'] as const)('keeps the pending short address when the browser ignores %s', async (method) => {
+  const { frame, store } = mount(path + '?v=1');
+  await waitFor(() => expect(store.put).toHaveBeenCalledOnce());
+  const accepted = path + '?v=1&tag=accepted';
+  const ignored = path + '?v=1&tag=ignored';
+  const cache = createAddressStateCache(frame().location.absoluteUrl('/'), session.user.id);
+  const onWritten = vi.fn();
+  act(() => { frame().setPage({ tag: 'accepted' }, { replace: true }); });
+  const skip = vi.spyOn(window.history, method).mockImplementation(() => {});
+  try {
+    act(() => { frame().setPage({ tag: 'ignored' }, { replace: method === 'replaceState', onWritten }); });
+  } finally {
+    skip.mockRestore();
+  }
+  expect({
+    address: visible(),
+    pending: cache.get(addressStateId(accepted))?.pending,
+    ignored: cache.get(addressStateId(ignored)),
+  }).toEqual({ address: short(accepted), pending: true, ignored: undefined });
+  expect(onWritten).not.toHaveBeenCalled();
+  await waitFor(() => expect(store.put).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(store.put).mock.calls.map(([logical]) => logical)).toEqual([path + '?v=1', accepted]);
+});
+
+it('keeps the departure\'s own address when the browser numbers it but ignores the push', async () => {
+  const start = path + '?v=1&tag=start';
+  const ignoredStart = vi.spyOn(window.history, 'replaceState');
+  window.history.replaceState(null, '', start);
+  ignoredStart.mockImplementation(() => {});
+  const { frame, store } = mount(start);
+  ignoredStart.mockRestore();
+  expect([visible(), window.history.state]).toEqual([start, null]);
+  vi.mocked(store.put).mockClear();
+  const onWritten = vi.fn();
+  const skip = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+  act(() => { frame().setPage({ tag: 'ignored' }, { onWritten }); });
+  skip.mockRestore();
+  expect(window.history.state).not.toBeNull(); // The numbering landed.
+  expect([visible(), frame().pageParams('tag')]).toEqual([start, ['start']]);
+  expect(createAddressStateCache(frame().location.absoluteUrl('/'), session.user.id).get(addressStateId(start))?.pending ?? false).toBe(false);
+  expect(onWritten).not.toHaveBeenCalled();
+
+  const next = path + '?v=1&tag=next';
+  act(() => { frame().setPage({ tag: 'next' }, { onWritten }); });
+  expect([visible(), frame().pageParams('tag')]).toEqual([short(next), ['next']]);
+  expect(onWritten).toHaveBeenCalledOnce();
+  await waitFor(() => expect(vi.mocked(store.put).mock.calls.map(([logical]) => logical)).toEqual([next]));
+});
+
+it('copies the short address of a long one that the browser kept, also after Back from the settings window', async () => {
+  const start = path + '?v=1&tag=start';
+  window.history.replaceState(null, '', start);
+  const ignored = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+  const { frame, store } = mount(start);
+  ignored.mockRestore();
+  expect(visible()).toBe(start);
+  await expect(frame().ensureAddressStored!()).resolves.toBe(window.location.origin + short(start));
+  expect(vi.mocked(store.put).mock.calls.map(([logical]) => logical)).toEqual([start]);
+
+  act(() => { frame().setSettingsOpen(true); });
+  expect(frame().settingsOpen).toBe(true);
+  await act(async () => { window.history.back(); await waitFor(() => expect(frame().settingsOpen).toBe(false)); });
+  expect(frame().pageParams('tag')).toEqual(['start']);
+  await expect(frame().ensureAddressStored!()).resolves.toBe(window.location.origin + short(start));
+});
+
 it('reduces a 12-equipment logical address to a fixed-size visible address', () => {
   const ids = Array.from({ length: 12 }, (_, index) => 'eq-' + String(index).padStart(32, '0'));
   const logical = '/mars/hw-time?v=1' + ids.map(id => '&equipmentId=' + id).join('');
@@ -524,16 +602,12 @@ it('reduces a 12-equipment logical address to a fixed-size visible address', () 
   expect(visible()).toHaveLength(32);
 });
 
-it.each([
-  ['pageKeys', { ...menu, pageKeys: ['s'] }],
-  ['hiddenPageKeys', { ...menu, hiddenPageKeys: ['s'] }],
-  ['navViews', { ...menu, navViews: [{ id: 'example', label: menu.label, page: { s: 'abc' } }] }],
-] as const)('reserves s in %s', (_kind, entry) => {
-  expect(() => createRegistry({ ...declarations, menus: [entry, other] })).toThrow(/"s" is reserved/);
-});
-
-it('reserves s in carry sets', () => {
-  expect(() => createRegistry({ ...declarations, carrySets: [{ id: carrySetId('example'), pageKeys: ['s'] }] })).toThrow(/"s" is reserved/);
+it.each(['s', 'loginAttempt'])('rejects %s in the public page writer before history changes', key => {
+  const { frame } = mount(href);
+  const length = history.length;
+  expect(() => frame().setPage({ [key]: 'reserved' })).toThrow(`${key} is a reserved platform key`);
+  expect(visible()).toBe(short(href));
+  expect(history.length).toBe(length);
 });
 
 it('adopts a cold open after another tab fills the cache for the same entry', async () => {
@@ -543,7 +617,7 @@ it('adopts a cold open after another tab fills the cache for the same entry', as
   const { frame, state } = mount(raw + '#chart', { store: { open } });
   await waitFor(() => expect(open).toHaveBeenCalledOnce());
   const tab = createAddressStateLocation({
-    location: { ...createBrowserLocation(), read: () => '/mars/other', replace: () => {} }, userId: session.user.id,
+    location: independentLocation(), userId: session.user.id,
     canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
     store: { put: async logical => stored(logical), open: async () => unavailable },
   });
@@ -569,7 +643,7 @@ it('holds stalled transport slots across retries and gives copy its own deadline
     return new Promise(() => {}); // Deliberately ignores abort.
   });
   const { location, start, ensureAddressStored } = createAddressStateLocation({
-    location: { ...createBrowserLocation(), push: () => {} }, userId: 'stalled',
+    location: independentLocation(), userId: 'stalled',
     canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
     store: { put, open: async () => unavailable },
   });
@@ -627,7 +701,7 @@ it('starts queued puts when aborted transports settle', async () => {
     });
   });
   const { location, start, ensureAddressStored } = createAddressStateLocation({
-    location: { ...createBrowserLocation(), push: () => {} }, userId: 'cancels',
+    location: independentLocation(), userId: 'cancels',
     canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
     store: { put, open: async () => unavailable },
   });
@@ -658,7 +732,7 @@ it('keeps outstanding transport slots when a location is replaced with the same 
     .mockImplementation(() => new Promise(() => {}));
   const store = { put, open: async () => unavailable };
   const makeLocation = (userId: string) => createAddressStateLocation({
-    location: { ...createBrowserLocation(), push: () => {} }, userId,
+    location: independentLocation(), userId,
     canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
     store,
   });
@@ -694,7 +768,7 @@ it('drops backoff when a failed address is evicted and then queued again', async
   const put = vi.fn<AddressStateStore['put']>(async logical => stored(logical))
     .mockRejectedValueOnce(new Error('offline'));
   const { location, start } = createAddressStateLocation({
-    location: { ...createBrowserLocation(), push: () => {} }, userId: 'eviction',
+    location: independentLocation(), userId: 'eviction',
     canStore: () => true, samePath: (a, b) => a === b, isCurrent: () => true,
     store: { put, open: async () => unavailable }, cacheLimits: { entries: 3, bytes: ADDRESS_CACHE_LIMITS.bytes },
   });
@@ -806,14 +880,6 @@ it.each(['accepted', 'rejected'] as const)('uses the %s renewal outcome for copy
   } finally {
     vi.useRealTimers();
   }
-});
-
-it('rejects s in the public page writer before changing history', () => {
-  const { frame } = mount(href);
-  const length = history.length;
-  expect(() => frame().setPage({ s: 'reserved' })).toThrow('s is a reserved platform key');
-  expect(visible()).toBe(short(href));
-  expect(history.length).toBe(length);
 });
 
 it.each(['unchanged', 'moved'] as const)('checks the %s fragment across copy acknowledgement', async fragment => {

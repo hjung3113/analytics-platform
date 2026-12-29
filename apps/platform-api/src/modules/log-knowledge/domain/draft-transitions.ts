@@ -5,8 +5,9 @@
 // `canWithdraw`; the moves out of `submitted` to `approved` / `rejected` / `changes_requested` are the review decisions
 // of `review-actions.ts` (#1198 b). `approved`, `rejected` and `withdrawn` are final.
 
-export const DRAFT_STATUSES = ['draft', 'submitted', 'changes_requested', 'approved', 'rejected', 'withdrawn'] as const;
-export type DraftStatus = (typeof DRAFT_STATUSES)[number];
+import { DRAFT_STATUSES, type DraftStatus } from '@ap/feature-shared/enums';
+
+export { DRAFT_STATUSES };
 export const FINAL_DRAFT_STATUSES = ['approved', 'rejected', 'withdrawn'] as const satisfies readonly DraftStatus[];
 
 export const isDraftStatus = (value: unknown): value is DraftStatus =>

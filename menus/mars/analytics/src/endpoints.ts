@@ -1,4 +1,4 @@
-import { ANALYTICS_MESSAGES, CYCLE_VERSION_TEXT } from './messages';
+import { CYCLE_PANEL_LABELS as ANALYTICS_MESSAGES, CYCLE_VERSION_TEXT, cycleVersionNote } from './manifestLabels';
 import type { ThemeColorToken } from '@ap/ui/theme';
 /**
  * Analytics query endpoints (packages/sdk/contracts/src/menu/menu-query.ts, #114–#115).
@@ -184,7 +184,7 @@ export const occurrenceEndpoint = defineEndpoint<OccurrenceParams, OccurrenceRes
 // ---- cycle-time (#127) ----
 
 /** Version note shown next to cycle-time figures (display constant shared by both analytics pages). */
-export const CYCLE_VERSION_NOTE = ANALYTICS_MESSAGES.endpointCycleVersionNote;
+export const CYCLE_VERSION_NOTE = cycleVersionNote;
 export { CYCLE_VERSION_TEXT };
 
 export const PAGE_METRIC_ID = 'cycle_time';
@@ -324,7 +324,7 @@ export function executionKey(row: { equipmentId: string; anchor: string }): stri
 }
 
 // ---- chart catalog (#530): client-safe synthetic sample contract ----
-export const CHART_KINDS = ['line', 'bar', 'heatmap', 'donut', 'scatter', 'boxPlot', 'pareto', 'topNBar', 'lane', 'breakdown', 'sequence', 'histogram'] as const;
+export const CHART_KINDS = ['line', 'bar', 'heatmap', 'donut', 'scatter', 'boxPlot', 'pareto', 'topNBar', 'lane', 'breakdown', 'sequence', 'histogram', 'sankey'] as const;
 export type CatalogKind = typeof CHART_KINDS[number];
 export function isCatalogKind(value: unknown): value is CatalogKind {
   return CHART_KINDS.some(kind => kind === value);

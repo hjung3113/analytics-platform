@@ -1,14 +1,14 @@
-import { useMessages, usePlatform } from '@ap/kernel';
+import { useMessages, usePlatformSelector } from '@ap/kernel';
 import { File } from 'lucide-react';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { FILE_ATTACH_MESSAGES } from './messages';
 
 export type FileLinkProps =
   | { id: string; name: string; displayName?: string | undefined; deleted?: boolean }
   | { deleted: true; id?: string; name?: string | null };
 
 export function FileLink(props: FileLinkProps) {
-  const { adapter } = usePlatform();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const adapter = usePlatformSelector(platform => platform.adapter);
+  const m = useMessages(FILE_ATTACH_MESSAGES);
   if (props.deleted) return <span>{m('fileDeleted')}</span>;
 
   const { id, name, displayName = name } = props;

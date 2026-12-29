@@ -12,15 +12,14 @@ import type { Db } from '../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
 import { sendError } from '../../lib/errors.js';
 import type { SessionService } from '../auth/session-service.js';
-import type { FindingsService } from '../findings/index.js';
+import type { AuditActionMap } from '../core/audit/index.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { platformNoticeRoutes } from '../platform-notices/index.js';
-import type { TasksService } from '../tasks/index.js';
-import type { VocReadService } from '../voc/index.js';
 import { createAccessDirectoryService } from './access-directory.js';
 import { createPlatformAuditService } from './audit-service.js';
 import { createPlatformClientErrorService, parseClientError } from './client-errors.js';
 import { requireCsrf } from './csrf.js';
+import type { PlatformEntityReadProviderRegistry } from '../platform-entity-read/index.js';
 import { createEntityReader } from './entity-read.js';
 import { envelope } from './envelope.js';
 import {
@@ -47,11 +46,11 @@ export interface PlatformPortOptions {
   sessionService: SessionService;
   checkService: CheckService;
   workspaceId: string;
-  /** Audit reads go through the allowlisted projection; entity reads through the owning modules' services. */
+  /** Audit reads go through the allowlisted projection; entity reads through registered providers. */
   db: Db;
-  vocReadService: VocReadService;
-  findingsService: FindingsService;
-  tasksService: TasksService;
+  entityReadProviders: PlatformEntityReadProviderRegistry;
+  /** Platform action of every audit event this server was built with. */
+  auditActions: AuditActionMap;
   /** This server's permission rules; bootstrap, session-state and the access directory resolve through it. */
   permissions: PlatformPermissionResolver;
   undeclaredMenuPermissions?: PlatformUsageServiceDeps['undeclaredMenuPermissions'];
@@ -62,15 +61,12 @@ export interface PlatformPortOptions {
 
 export const platformPortRoutes: FastifyPluginAsync<PlatformPortOptions> = async (app, opts) => {
   const now = opts.now ?? (() => new Date());
-  const entityReader = createEntityReader({
-    vocReadService: opts.vocReadService,
-    findingsService: opts.findingsService,
-    tasksService: opts.tasksService,
-  });
+  const entityReader = createEntityReader(opts.entityReadProviders);
   const audit = createPlatformAuditService({
     db: opts.db,
     checkService: opts.checkService,
     entityReader,
+    auditActions: opts.auditActions,
   });
   const access = createAccessDirectoryService({ db: opts.db, checkService: opts.checkService, permissions: opts.permissions, ...(opts.scopeCatalog ? { scopeCatalog: opts.scopeCatalog } : {}) });
   const usage = createPlatformUsageService({ db: opts.db, checkService: opts.checkService, ...(opts.undeclaredMenuPermissions ? { undeclaredMenuPermissions: opts.undeclaredMenuPermissions } : {}) });

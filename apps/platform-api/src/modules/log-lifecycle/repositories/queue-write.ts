@@ -6,6 +6,7 @@ import { attemptVisibleSql, requestVisibleSql, workerRequestVisibleSql, roundVis
 // UPDATE on request and attempt, INSERT only on rule results and excerpts (migration 0104); the guard triggers refuse a
 // missing `row_version` bump, an illegal state pair and any edit of a finished attempt.
 
+import type { EvidenceRef } from '@ap/feature-shared';
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import {
@@ -43,7 +44,7 @@ export interface QueueSettings {
   engineProfiles: string[];
   defaultEngineProfile: string | null;
 }
-export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
+export const DEFAULT_QUEUE_SETTINGS = {
   runWindow: DEFAULT_RUN_WINDOW,
   leaseSeconds: 300,
   immediateLimit: 5,
@@ -51,10 +52,10 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   opinionScale: EMPTY_OPINION_SCALE,
   engineProfiles: [],
   defaultEngineProfile: null,
-};
+} satisfies QueueSettings;
 
 /** The workspace's queue settings; a missing row (or an unreadable stored window) resolves to the defaults. */
-export async function getQueueSettings(tx: Tx, workspaceId: string, lock = false): Promise<QueueSettings> {
+export async function getQueueSettings(tx: Tx, workspaceId: string, lock = false) {
   const query = tx.select().from(queueSettings).where(eq(queueSettings.workspaceId, workspaceId));
   const [row] = await (lock ? query.for('update') : query);
   if (!row) return DEFAULT_QUEUE_SETTINGS;
@@ -66,7 +67,7 @@ export async function getQueueSettings(tx: Tx, workspaceId: string, lock = false
     opinionScale: readOpinionScale(row.opinionScale),
     engineProfiles: row.engineProfiles,
     defaultEngineProfile: row.defaultEngineProfile,
-  };
+  } satisfies QueueSettings;
 }
 
 /**
@@ -466,7 +467,7 @@ export async function insertRuleResults(tx: Tx, workspaceId: string, attemptId: 
     if (!row) throw new Error('rule result insert returned no row');
     // The normalized evidence locations (#1470): the same transaction as the result, deduped per location (a repeated
     // location in the array would break the side table's key). A failing insert aborts the whole result.
-    const locations = new Map<string, { fileRef: string; line: number; fileSha256: string }>();
+    const locations = new Map<string, EvidenceRef>();
     for (const e of r.evidence) locations.set(`${e.fileSha256}\u0000${e.line}\u0000${e.fileRef}`, { fileRef: e.fileRef, line: e.line, fileSha256: e.fileSha256 });
     if (locations.size > 0) {
       await tx.insert(ruleResultEvidence).values([...locations.values()].map((l) => ({ ruleResultId: row.id, workspaceId, ...l })));

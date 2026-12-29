@@ -1,69 +1,28 @@
 import { readFileSync } from 'node:fs';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS, apiTokenItemSchema } from '@ap/feature-shared';
+import { apiTokenItemSchema, VF_ITEM_DECISION_CHOICES, VF_REVIEW_KINDS, VF_REVIEW_STATES } from '@ap/feature-shared';
+import { API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS } from '@ap/feature-shared/core';
 import { apiTokenKindSchema } from '@ap/contract-schemas';
 import { is } from 'drizzle-orm';
 import { getTableConfig, PgDialect, PgTable } from 'drizzle-orm/pg-core';
-import { expect, it } from 'vitest';
+import { expect, expectTypeOf, it } from 'vitest';
 
 import { checkValues } from '../db/schema/check-values.js';
 import * as schema from '../db/schema/index.js';
+import type { VfFollowupState } from '../modules/log-lifecycle/domain/vf-followup.js';
+import type { VfDecisionInput } from '../modules/log-lifecycle/domain/vf-item-decision.js';
+import type { VfReviewItem } from '../modules/log-lifecycle/domain/vf-review-snapshot.js';
+import { defined } from '../test-support/defined.js';
 
 const missingCheckEnum = 'missing enumValues for a bounded CHECK domain';
 const missingNamedEnum = 'missing enumValues for a state name';
 
 // Grandfathered at #4032 T0. Remove each entry when its column complies or is removed.
 const existingViolations: Readonly<Record<string, string>> = {
-  'catalog_import_job.entity_type': missingCheckEnum,
-  'catalog_import_job.file_type': missingCheckEnum,
-  'catalog_import_job.status': missingCheckEnum,
-  'catalog_import_resolution.resolution': missingCheckEnum,
-  'catalog_import_row.apply_status': missingCheckEnum,
-  'catalog_import_row.plan_state': missingCheckEnum,
-  'common_concept.kind': missingCheckEnum,
-  'draft.origin': missingCheckEnum,
-  'draft.proposal_type': missingCheckEnum,
-  'draft.status': missingCheckEnum,
-  'draft_review.decision': missingCheckEnum,
-  'draft_revision.author_auth': missingCheckEnum,
-  'equipment_model.access_mode': missingCheckEnum,
-  'external_identity_map.mapping_state': missingCheckEnum,
-  'external_identity_map.target_kind': missingCheckEnum,
   'idempotency_keys.response_status': missingNamedEnum,
-  'item_assessment_event.new_state': missingCheckEnum,
-  'item_assessment_event.prior_state': missingCheckEnum,
-  'item_comment_reference.delimiter': missingCheckEnum,
-  'item_event_relation_record.kind': missingCheckEnum,
-  'item_link.link_kind': missingCheckEnum,
-  'item_revision_evidence.source_kind': missingCheckEnum,
-  'item_revision_subject.subject_relation': missingCheckEnum,
-  'item_revision_subject.target_kind': missingCheckEnum,
-  'knowledge_item.access_mode': missingCheckEnum,
-  'knowledge_item.processing_state': missingCheckEnum,
-  'knowledge_item.publication_state': missingCheckEnum,
-  'knowledge_item.verification_state': missingCheckEnum,
-  'knowledge_item_revision.type_code': missingCheckEnum,
-  'model_spec_revision.state': missingCheckEnum,
-  'object_access_rule.effect': missingCheckEnum,
-  'object_access_rule.target_kind': missingCheckEnum,
-  'public_update_review_candidates.status': missingCheckEnum,
-  'search_backfill_progress.state': missingCheckEnum,
-  'search_outbox.reason': missingCheckEnum,
-  'search_outbox.state': missingCheckEnum,
-  'software_version.access_mode': missingCheckEnum,
-  'spec_concept_mapping.origin': missingCheckEnum,
-  'spec_concept_mapping.relation_kind': missingCheckEnum,
-  'spec_concept_mapping.review_state': missingCheckEnum,
-  'spec_concept_mapping.target_kind': missingCheckEnum,
-  'spec_sw_change.change_kind': missingCheckEnum,
-  'spec_sw_change.target_kind': missingCheckEnum,
   // #4185: smallint .$type narrows writes but does not expose runtime enumValues.
   'survey_questions.branch_depth': missingCheckEnum,
   'usage_events.via': missingCheckEnum,
-  'vf_followup_request.state': missingNamedEnum,
-  'vf_item_decision.choice': missingCheckEnum,
-  'vf_review_item.review_kind': missingCheckEnum,
-  'vf_review_item.review_state': missingCheckEnum,
 };
 
 const guidance = 'Use text(..., { enum: STATES }) and build the CHECK from the same STATES array.';
@@ -288,8 +247,38 @@ it('keeps the response and audit token kinds in SDK order', () => {
   const sdkKinds = apiTokenKindSchema.options;
   expect(schema.apiTokens.kind.enumValues).toEqual(sdkKinds);
   expect(apiTokenItemSchema.shape.kind.options).toEqual(sdkKinds);
-  expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.issue'].shape.kind.options).toEqual(sdkKinds);
-  expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.revoke'].shape.kind.options).toEqual(sdkKinds);
+  expect(API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS['api_token.issue'].shape.kind.options).toEqual(sdkKinds);
+  expect(API_TOKEN_AUDIT_EVENT_DETAIL_SCHEMAS['api_token.revoke'].shape.kind.options).toEqual(sdkKinds);
+});
+
+it('matches VF storage enum metadata to the existing domain contracts', () => {
+  const { vfItemDecisions, vfReviewItems } = schema;
+  expectTypeOf<typeof schema.vfFollowupRequests.state.enumValues[number]>().toEqualTypeOf<VfFollowupState>();
+  expectTypeOf<typeof vfItemDecisions.choice.enumValues[number]>().toEqualTypeOf<VfDecisionInput['choice']>();
+  expectTypeOf<typeof vfReviewItems.reviewKind.enumValues[number]>().toEqualTypeOf<NonNullable<VfReviewItem['reviewKind']>>();
+  expectTypeOf<typeof vfReviewItems.reviewState.enumValues[number]>().toEqualTypeOf<VfReviewItem['reviewState']>();
+  expect(vfItemDecisions.choice.enumValues).toEqual(VF_ITEM_DECISION_CHOICES);
+  expect(vfReviewItems.reviewKind.enumValues).toEqual(VF_REVIEW_KINDS);
+  expect(vfReviewItems.reviewState.enumValues).toEqual(VF_REVIEW_STATES);
+});
+
+it('matches the Public Update review candidate status metadata and CHECK to migration 0032', () => {
+  const table = schema.publicUpdateReviewCandidates;
+  const constraint = 'public_update_review_candidates_status_check';
+  const migration = readFileSync(
+    new URL('../../migrations/0032_task_released_review_candidates.sql', import.meta.url),
+    'utf8',
+  );
+  const predicate = defined(
+    /CONSTRAINT public_update_review_candidates_status_check\s+CHECK \((.+)\),/.exec(migration)?.[1],
+    constraint,
+  );
+  const statusCheck = defined(getTableConfig(table).checks.find(({ name }) => name === constraint), constraint);
+  const query = new PgDialect().sqlToQuery(statusCheck.value);
+
+  expect(query.sql.replace('"voc"."public_update_review_candidates"."status"', 'status')).toBe(predicate);
+  expect(query.params).toEqual([]);
+  expect(table.status.enumValues).toEqual(['pending', 'dismissed', 'actioned']);
 });
 
 function displayCounterCheck(migrationsSql: readonly string[]): string | undefined {

@@ -233,7 +233,7 @@ it.each(['percent', 'signed-percent'] as const)('stack-h-lanes/$0-guard', async 
     expect(screen.getByText('음수 값이 있어 원래 값으로 쌓아 표시함')).toBeInTheDocument();
     expect(JSON.stringify(plot.option)).toContain('exact(-61.00) kW');
   } else {
-    expect(JSON.stringify(plot.option)).toContain('51.7 %');
+    expect(JSON.stringify(plot.option)).toContain('51.7');
     expect(screen.getByText('Alpha · Series 1 · exact(61.00) kW', { selector: 'p[aria-live]' })).toBeInTheDocument();
   }
 });

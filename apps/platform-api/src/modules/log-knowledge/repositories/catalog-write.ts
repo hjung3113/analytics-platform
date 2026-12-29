@@ -4,6 +4,7 @@
 // action's `currentVersion`), a parent that a new row hangs under is locked `FOR SHARE` so a concurrent
 // deactivation cannot slip between the check and the insert.
 
+import type { CatalogTargetKind } from '@ap/feature-shared/enums';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 
 import {
@@ -14,11 +15,12 @@ import {
   vendors,
 } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
+import { isUniqueViolation } from '../../../lib/pg-unique-violation.js';
 import { type Viewer, canSeeModel, canSeeSoftware, lockOwnerAccess } from './access-visibility.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { enqueueCatalogChange } from './search-outbox.js';
 
-export type CatalogKind = 'vendor' | 'process' | 'model' | 'software';
+export type CatalogKind = CatalogTargetKind;
 export type ParentKind = 'vendor' | 'process' | 'model';
 
 export interface CatalogRow {
@@ -38,11 +40,6 @@ export class DuplicateCatalogKeyError extends Error {}
 // Vendors and processes share one column shape; the cast only unifies the two table types.
 const simpleTable = (kind: 'vendor' | 'process'): typeof vendors =>
   (kind === 'vendor' ? vendors : processCategories) as unknown as typeof vendors;
-
-const isUniqueViolation = (error: unknown): boolean => {
-  const code = (e: unknown) => (e as { code?: string } | null)?.code;
-  return code(error) === '23505' || code((error as { cause?: unknown } | null)?.cause) === '23505';
-};
 
 function fromSimple(row: typeof vendors.$inferSelect): CatalogRow {
   return {

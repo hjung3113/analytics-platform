@@ -42,6 +42,7 @@ export {
   saveNoticeInputSchema,
   updateNoticeInputSchema,
   uploadedFileSchema,
+  uploadedFileSchemaByProfile,
   logArchiveInspectionSchema,
   usageSummarySchema,
   PEOPLE_LOOKUP_MAX,
@@ -275,6 +276,9 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   deleteNoticeInput: ports.deleteNoticeInputSchema,
   restoreNoticeInput: ports.restoreNoticeInputSchema,
   uploadedFile: ports.uploadedFileSchema,
+  uploadedFileDefault: ports.uploadedFileSchemaByProfile.default,
+  uploadedFileDataFile: ports.uploadedFileSchemaByProfile['data-file'],
+  uploadedFileLogArchive: ports.uploadedFileSchemaByProfile['log-archive'],
   logArchiveInspection: ports.logArchiveInspectionSchema,
   attachmentPreviewRequest: attachmentPreviewRequestSchema,
   attachmentPreview: attachmentPreviewSchema,
@@ -377,10 +381,10 @@ export { validationDiagnosticColumnSchema, validationDiagnosticTableSchema, vali
 export { PREVIEW_MAX_COLUMNS, PREVIEW_MAX_CELL_CHARS, PREVIEW_WINDOW_MAX_CHARS,
   ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_ENTRY_PREVIEW_PARAMS,
   ROUND_LOG_PREVIEW_REFUSALS, ROUND_LOG_FILE_REF_MAX,
-  type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type RoundLogPreviewRefusal } from './round-log-preview-policy.ts';
+  type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type RoundLogPreviewRefusal } from './canonical-policy.ts';
 export { roundLogEntryPreviewRequestSchema, roundLogEntryPreviewSchema } from './round-log-entry-preview.ts';
 
 export { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX } from './validation-queue.ts';
 
 export { roundResultSendInputSchema, roundResultSendReceiptSchema, roundWorkspaceRequestSchema, roundWorkspaceSchema };
-export { ROUND_RESULT_SEND_ID, ROUND_RESULT_SEND_KEYS, type RoundResultSendInput, type RoundResultSendReceipt, ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from './round-workspace.ts';
+export { ROUND_RESULT_SEND_ID, ROUND_RESULT_SEND_KEYS, type RoundResultSendInput, type RoundResultSendReceipt, ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from './canonical-policy.ts';

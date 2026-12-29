@@ -11,6 +11,7 @@ const CHECK_MAX = 100;
 const EVIDENCE_MAX = 20;
 const RULE_LINK_MAX = 20;
 const SNAPSHOT_ITEM_MAX = 500;
+const TITLE_MAX = 160;
 // The #3933 item additions (#3933 node k2).
 const STABLE_TARGET_MAX = 200;
 const RATIONALE_MAX = 600;
@@ -67,6 +68,18 @@ const oneLineText = (limit: number, { empty = false, separatorFree = false, desc
     .refine((value) => (empty || length(value) > 0) && length(value) <= limit && !(separatorFree && value.includes('|')))
     .meta({ minLength: empty ? 0 : 1, maxLength: limit, pattern, description });
 };
+// Accept astral code points in both Unicode-mode regex engines and engines that match UTF-16 code units.
+const WELL_FORMED_TEXT = '(?=(?:[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^\\uD800-\\uDFFF])+(?![\\s\\S]))';
+// The remaining ECMAScript trim characters after the one-line control and line-separator check.
+const TITLE_EDGE_WHITESPACE = '\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff';
+const titleField = oneLineText(TITLE_MAX, {})
+  .refine((value) => value === value.trim())
+  .meta({
+    minLength: 1,
+    maxLength: TITLE_MAX,
+    pattern: `${ONE_LINE_PATTERN}${WELL_FORMED_TEXT}[^${TITLE_EDGE_WHITESPACE}](?:[\\s\\S]*[^${TITLE_EDGE_WHITESPACE}])?(?![\\s\\S])`,
+    description: 'Optional curated item label, trimmed and preserved exactly. Raw logs, excerpts, artifact text, unapproved content, and secrets are forbidden. The server checks for secrets.',
+  });
 const artifactRef = z.strictObject({
   artifactId: identifier,
   sha256: digest,
@@ -125,6 +138,7 @@ const logRef = z.strictObject({
 
 const reviewItem = z.strictObject({
   itemId: identifier,
+  title: titleField.optional(),
   itemKind: z.enum(['single', 'group']),
   reviewKind: z.enum(VF_REVIEW_KINDS).optional(),
   recommendation: recommendation.optional(),

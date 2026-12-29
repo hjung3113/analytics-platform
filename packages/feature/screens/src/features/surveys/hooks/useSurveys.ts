@@ -3,7 +3,8 @@ import { apiClient, apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
-import type { ListSurveysQuery } from '@ap/feature-shared';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import type { ListSurveysQuery, SurveyRespondentFormDto } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
   type MySurveyResponsesResponse,
@@ -115,6 +116,7 @@ export function useSurveyRespondentForm(surveyId: string) {
       ).data,
     enabled: Boolean(surveyId),
     retry: false,
+    behavior: withdrawOnRefusal<SurveyRespondentFormDto>(),
   });
 }
 
@@ -215,39 +217,44 @@ export function useSurvey(id: string) {
       )).data,
     enabled: Boolean(id),
     retry: false,
+    behavior: withdrawOnRefusal<SurveyRead<SurveyDetailDto>>(),
     select,
   });
 }
 
 export function useCreateSurvey() {
   const queryClient = useQueryClient();
-  const attempt = useRef<{ serialized: string; key: string } | null>(null);
+  const key = useRef<string | null>(null);
   const mutation = useMutation<Survey, ApiError, CreateSurveyInput>({
+    networkMode: 'always',
     mutationFn: async (body) => {
-      const serialized = JSON.stringify(body);
-      if (attempt.current?.serialized !== serialized) {
-        attempt.current = { serialized, key: mintIdempotencyKey() };
-      }
+      key.current ??= mintIdempotencyKey();
       return (
         await apiRequest('POST', '/surveys', surveyDtoSchema, {
           body,
-          idempotencyKey: attempt.current.key,
+          idempotencyKey: key.current,
         })
       ).data;
     },
     onSuccess: () => {
-      attempt.current = null;
+      key.current = null;
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
       void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
     },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
+    },
   });
   const resetMutation = mutation.reset;
-  const reset = useCallback(() => {
-    attempt.current = null;
+  const clearError = useCallback(() => {
     resetMutation();
   }, [resetMutation]);
-  return { ...mutation, reset };
+  const reset = useCallback(() => {
+    key.current = null;
+    resetMutation();
+  }, [resetMutation]);
+  return { ...mutation, clearError, reset };
 }
 type SurveyQuestionResponse = { id: string };
 

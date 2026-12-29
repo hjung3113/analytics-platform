@@ -16,17 +16,11 @@ import {
 } from '../useConfirmVocRecommendation';
 import { useDismissVocRecommendation } from '../useDismissVocRecommendation';
 import { useVocRecommendations, vocRecommendationsQueryKey } from '../useVocRecommendations';
+import { jsonResponse } from '../../../../test/json-response';
 
 const VOC_ID = '00000000-0000-0000-0000-0000000000aa';
 const CANDIDATE_ID = '00000000-0000-0000-0000-0000000000b1';
 const CLUSTER_ID = '00000000-0000-0000-0000-0000000000c1';
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function makeHarness() {
   const qc = new QueryClient({

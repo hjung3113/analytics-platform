@@ -22,18 +22,18 @@ export function useVocNoFollowUpController(vocId: string) {
     setDraft(null);
     setError(false);
   }
-  async function submit(action: 'record' | 'withdraw') {
+  async function submit(action: 'record' | 'withdraw'): Promise<boolean> {
     if (
       inFlight.current ||
       (action === 'record' && (!draft || !draft.reason.trim() || draft.reason.length > 2000))
     )
-      return;
+      return false;
     const submitted = draft;
     const submittedGeneration = generation.current;
     if (action === 'withdraw' && !withdrawalKey.current)
       withdrawalKey.current = mintIdempotencyKey();
     const key = action === 'record' ? draft?.key : withdrawalKey.current;
-    if (!key) return;
+    if (!key) return false;
     inFlight.current = true;
     setError(false);
     try {
@@ -48,8 +48,10 @@ export function useVocNoFollowUpController(vocId: string) {
         // Cancel/reopen while pending cannot reset the new draft.
         setDraft((current) => (current === submitted ? null : current));
       }
+      return true;
     } catch {
       if (alive.current && generation.current === submittedGeneration) setError(true);
+      return false;
     } finally {
       inFlight.current = false;
     }

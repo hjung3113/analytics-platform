@@ -3,7 +3,7 @@
 //
 // One consumer project (the #1790 kit fixture, installed from local release tarballs) carries
 // the whole table. Every id must prove its own gate: a malformed declaration is rejected with its own message, an output
-// scan fails on what it forbids, a planted second kernel copy fails the single-copy check, stored items of a removed menu
+// scan fails on what it forbids, an import of an internal path stops the kit's own `check`, a planted second kernel copy fails the single-copy check, stored items of a removed menu
 // survive, an unknown URL key survives a navigation, and the offline install passes only from a warmed store. `--skip id`
 // (test hook) removes one id; the run then fails naming that id.
 import { spawn } from 'node:child_process';
@@ -25,7 +25,7 @@ function fail(message) {
   throw new Error(message);
 }
 
-/** The ten negative ids of §10.5, in acceptance order. `fixture` is copied into the consumer project for vitest ids. */
+/** The eleven negative ids of §10.5, in acceptance order. `fixture` is copied into the consumer project for vitest ids. */
 export const NEGATIVES = Object.freeze([
   { id: 'duplicate-menu-id', kind: 'vitest', reason: 'Duplicate menu id "kit-overview"' },
   { id: 'undeclared-permission', kind: 'vitest', reason: 'permission "kit:not-declared" is not a platform permission' },
@@ -34,6 +34,7 @@ export const NEGATIVES = Object.freeze([
   { id: 'two-kernel-copies', kind: 'kernel-copies', reason: 'two kernel copies (host-entry-contract §5)' },
   { id: 'removed-menu-stored-items-kept', kind: 'vitest', reason: 'the removed menu’s stored item is kept' },
   { id: 'unknown-url-key-preserved', kind: 'vitest', reason: 'zzFuture=keep-me survives the navigation' },
+  { id: 'internal-path-import', kind: 'kit-check', reason: 'reaches into node_modules; import the package entry instead' },
   { id: 'sourcemap-in-output', kind: 'output-scan', reason: '.js.map: source map in the build output' },
   { id: 'external-origin-in-output', kind: 'output-scan', reason: `external origin ${PLANTED_ORIGIN}` },
   { id: 'install-needs-network', kind: 'install', reason: 'offline install passes from the warmed store, fails without one dependency' },
@@ -200,6 +201,17 @@ async function main(argv) {
           }
         } finally {
           rmSync(planted, { recursive: true, force: true });
+        }
+      } else if (entry.id === 'internal-path-import') {
+        const boundary = await run('node', ['check-imports.mjs'], root);
+        if (boundary.status !== 0) fail(`internal-path-import: the boundary check failed before anything was planted:\n${boundary.output.trim().slice(-3000)}`);
+        const planted = join(root, 'src', 'negatives', 'internal-path.ts');
+        writeFileSync(planted, "export type { Registry } from '../../node_modules/@ap/kernel/dist/index.js';\n");
+        try {
+          // tsc accepts such a path (sdk-kit-imports.test.mjs shows it), so only the boundary step of `check` refuses it.
+          expectFailure('internal-path-import', await run('pnpm', ['run', 'check'], root), /src\/negatives\/internal-path\.ts:1: .* reaches into node_modules/);
+        } finally {
+          rmSync(planted, { force: true });
         }
       } else if (entry.id === 'sourcemap-in-output') {
         const dist = join(root, 'dist');

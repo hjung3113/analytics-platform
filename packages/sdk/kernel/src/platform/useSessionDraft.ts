@@ -1,9 +1,10 @@
 import { useCallback, useContext, useLayoutEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { AppContext, LentPanelPlatformContext } from './contexts';
 import { useHostPlatform } from './hooks';
+import { useTabKey } from './useMainTab';
 
 /**
- * Opt-in unsaved input, scoped to the menu, sorted route params, pane and caller's key. Memory only; never store server results here.
+ * Opt-in unsaved input, scoped to the menu, sorted route params, pane or live tab, and caller's key. Memory only; never store server results here.
  * Survives only a same-user session-generation remount; ordinary unmount, discard and user changes clear it.
  * Pass `ready: false` until the screen's item access re-fetch under the NEW session succeeds; until then returns `initial`.
  * The shell rechecks menu permission before mounting. The menu owns item permission/readiness, dirty guards and calling discard after save.
@@ -13,10 +14,12 @@ export function useSessionDraft<T>(key: string, initial: T, options?: { ready?: 
   const app = useContext(AppContext);
   const lent = useContext(LentPanelPlatformContext) !== null;
   const { route, paneId } = useHostPlatform();
+  const tab = useTabKey();
   if (!app) throw new Error('useSessionDraft outside PlatformProvider');
   const store = app.internal.sessionDrafts;
   const owner = app.pub.user.id;
-  const scopedKey = JSON.stringify([route?.menu.id, Object.entries(route?.params ?? {}).sort(([a], [b]) => a.localeCompare(b)), paneId, key]);
+  const scopedKey = JSON.stringify([route?.menu.id, Object.entries(route?.params ?? {}).sort(([a], [b]) => a.localeCompare(b)), paneId, key,
+    ...(paneId === null && tab ? [tab] : [])]);
   const ready = !lent && (options?.ready ?? true);
   const read = () => {
     const entry = !lent && store.owner === owner ? store.entries.get(scopedKey) : undefined;

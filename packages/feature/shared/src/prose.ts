@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { cleanText } from './secret-text.js';
+import { cleanText } from './clean-text.js';
 
 // Same normalisation as opinion-input: title is one line; prose keeps LF and TAB.
 function clean(value: string, oneLine: boolean): string {

@@ -11,7 +11,7 @@ import { noContext, testAdapter, testSpace } from '@ap/kernel/testing';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { FileAttachButton, type FileAttachButtonProps, type FileAttachBatchDropZoneOptions, type FileAttachBatchReceipt } from '../FileAttachButton';
 import { FileLink } from '../FileLink';
@@ -1265,5 +1265,67 @@ describe('batch handoff decisions', () => {
     expect(signal?.aborted).toBe(true);
     await act(async () => resolve());
     expect(screen.getByRole('button', { name: '파일 선택' })).not.toHaveAttribute('aria-busy');
+  });
+
+  it('keeps focus on the file picker button when a batch handoff with waitStatus refuses a file (#4819)', async () => {
+    const user = userEvent.setup();
+    const refused = { ...uploaded, id: 'refused', name: 'refused.csv' };
+    const uploadFile = vi.fn().mockResolvedValueOnce({ ...success, data: refused });
+    type RefusedDecision = { status: 'refused'; items: { attachmentId: string; reason: { ko: string; en: string } }[] };
+    let finishHandoff!: (decision: RefusedDecision) => void;
+    const onBatchHandoff = vi.fn(() => new Promise<RefusedDecision>(resolve => { finishHandoff = resolve; }));
+    renderWithPorts(batchAttachment({ onBatchHandoff, waitStatus: {} }), { uploadFile });
+    const chooser = screen.getByRole('button', { name: '파일 선택' });
+    chooser.focus();
+    expect(chooser).toHaveFocus();
+    await user.keyboard('{Enter}');
+    pick(makeFile(refused.name));
+    await waitFor(() => expect(onBatchHandoff).toHaveBeenCalledOnce());
+    finishHandoff({ status: 'refused', items: [{ attachmentId: refused.id, reason: { ko: '검사 거절', en: 'Inspection refused' } }] });
+    await screen.findByText('검사 거절');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '파일 선택' })).toHaveFocus();
+  });
+
+  it('does not steal focus moved elsewhere when a batch handoff with waitStatus refuses a file (#4819)', async () => {
+    const user = userEvent.setup();
+    const refused = { ...uploaded, id: 'refused', name: 'refused.csv' };
+    const uploadFile = vi.fn().mockResolvedValueOnce({ ...success, data: refused });
+    type RefusedDecision = { status: 'refused'; items: { attachmentId: string; reason: { ko: string; en: string } }[] };
+    let finishHandoff!: (decision: RefusedDecision) => void;
+    const onBatchHandoff = vi.fn(() => new Promise<RefusedDecision>(resolve => { finishHandoff = resolve; }));
+    renderWithPorts(<><button type="button">outside</button>{batchAttachment({ onBatchHandoff, waitStatus: {} })}</>, { uploadFile });
+    const chooser = screen.getByRole('button', { name: '파일 선택' });
+    chooser.focus();
+    await user.keyboard('{Enter}');
+    pick(makeFile(refused.name));
+    await waitFor(() => expect(onBatchHandoff).toHaveBeenCalledOnce());
+    const outside = screen.getByRole('button', { name: 'outside' });
+    outside.focus();
+    finishHandoff({ status: 'refused', items: [{ attachmentId: refused.id, reason: { ko: '검사 거절', en: 'Inspection refused' } }] });
+    await screen.findByText('검사 거절');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(outside).toHaveFocus();
+  });
+
+  it('returns a cloneable host element for the drop-zone slot when neither onBatchHandoff nor waitStatus is configured (#4819)', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      renderWithPorts(
+        <FileAttachButton profile="data-file" accept={['.csv']} dropZone={{ onBatchUploaded: vi.fn() }}>
+          {({ button, rows }) => (
+            <div>
+              {isValidElement(button) ? cloneElement(button as ReactElement<Record<string, unknown>>, { 'data-slot-probe': 'yes' }) : button}
+              {rows}
+            </div>
+          )}
+        </FileAttachButton>,
+        { uploadFile: vi.fn().mockResolvedValue(success) },
+      );
+      expect(document.querySelector('[data-slot-probe="yes"]')).toBeInTheDocument();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

@@ -1,8 +1,10 @@
+import { Fragment } from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import type { LocalEdit, ScopeSession } from '../state/scope';
-import { readWorkspacePreference, standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../state/storage';
+import type { LocalEdit } from '../state/scope';
+import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../state/storage';
+import { readWorkspaceRecord, type PaneEnv, type PaneView } from '../state/store';
 import type { WorkspaceState } from '../state/types';
 import { useWorkspacePreference } from '../useWorkspacePreference';
 import { PanelWorkspace } from '../PanelWorkspace';
@@ -20,16 +22,34 @@ const edited: WorkspaceState = {
 const laterEdit: WorkspaceState = {
   ...original, layout: { mode: 'fit', root: { type: 'group', panels: declaredIds, active: 'c' } },
 };
-const initial: ScopeSession = {
-  scope: undefined, opened: { state: original, hasStoredState: false }, departure: null,
-};
+const initialOpening = { scope: null, opened: { state: original, hasStoredState: false }, at: 0 };
+const declaration = { identity: declaredIds.join(','), ids: declaredIds };
+const noop = () => {};
 
 function mount(storage: PanelWorkspaceStorage, persistenceKeys: typeof keys | null = keys) {
-  return renderHook(({ storageTarget, stored, readOnly, edit }) => {
+  return renderHook(({ target, stored, readOnly, edit }) => {
+    const view: PaneView = {
+      rev: 0,
+      opening: initialOpening,
+      state: stored,
+      edit,
+      declaration,
+      removedSeq: null,
+    };
+    const env: PaneEnv = {
+      spec: { panelIds: declaredIds, primaryId: 'a', presets: [], initialPreset: 'base' },
+      viewport: null,
+      keys: persistenceKeys,
+      writable: persistenceKeys !== null && !readOnly,
+    };
     useWorkspacePreference({
-      keys: persistenceKeys, storageTarget, session: initial, stored, edit, declaredIds, readOnly,
+      keys: persistenceKeys,
+      storage: target,
+      view,
+      env,
+      onView: noop,
     });
-  }, { initialProps: { storageTarget: storage, stored: original, readOnly: false, edit: null as LocalEdit | null } });
+  }, { initialProps: { target: storage, stored: original, readOnly: false, edit: null as LocalEdit | null } });
 }
 
 it('suppresses workspace writes while preview is read-only', () => {
@@ -37,7 +57,7 @@ it('suppresses workspace writes while preview is read-only', () => {
   const storage = { getItem: () => null, setItem: vi.fn() };
   const view = mount(storage);
   try {
-    view.rerender({ storageTarget: storage, stored: edited, edit: { consumed: false }, readOnly: true });
+    view.rerender({ target: storage, stored: edited, edit: { consumed: false }, readOnly: true });
     act(() => vi.advanceTimersByTime(300));
     act(() => window.dispatchEvent(new Event('pagehide')));
     expect(storage.setItem).not.toHaveBeenCalled();
@@ -53,7 +73,7 @@ it('does not schedule a persistence write without a storage key', () => {
   try {
     const view = mount(storage, null);
     try {
-      view.rerender({ storageTarget: storage, stored: edited, edit: { consumed: false }, readOnly: false });
+      view.rerender({ target: storage, stored: edited, edit: { consumed: false }, readOnly: false });
       expect(vi.getTimerCount()).toBe(0);
       act(() => window.dispatchEvent(new Event('pagehide')));
       expect(storage.setItem).not.toHaveBeenCalled();
@@ -70,13 +90,13 @@ it('starts a new debounce after an edit is flushed on pagehide', () => {
   const storage = { getItem: () => null, setItem: vi.fn() };
   const view = mount(storage);
   try {
-    view.rerender({ storageTarget: storage, stored: edited, edit: { consumed: false }, readOnly: false });
+    view.rerender({ target: storage, stored: edited, edit: { consumed: false }, readOnly: false });
     act(() => vi.advanceTimersByTime(100));
     act(() => window.dispatchEvent(new Event('pagehide')));
     expect(storage.setItem).toHaveBeenCalledTimes(1);
 
     // An edit back to the opening value is a new engine snapshot.
-    view.rerender({ storageTarget: storage, stored: { ...original }, edit: { consumed: false }, readOnly: false });
+    view.rerender({ target: storage, stored: { ...original }, edit: { consumed: false }, readOnly: false });
     act(() => vi.advanceTimersByTime(299));
     expect(storage.setItem).toHaveBeenCalledTimes(1);
     act(() => vi.advanceTimersByTime(1));
@@ -93,9 +113,9 @@ it('debounces again when a second edit arrives before the first timer expires', 
   const storage = { getItem: () => null, setItem: vi.fn() };
   const view = mount(storage);
   try {
-    view.rerender({ storageTarget: storage, stored: edited, edit: { consumed: false }, readOnly: false });
+    view.rerender({ target: storage, stored: edited, edit: { consumed: false }, readOnly: false });
     act(() => vi.advanceTimersByTime(100));
-    view.rerender({ storageTarget: storage, stored: laterEdit, edit: { consumed: false }, readOnly: false });
+    view.rerender({ target: storage, stored: laterEdit, edit: { consumed: false }, readOnly: false });
     act(() => vi.advanceTimersByTime(299));
     expect(storage.setItem).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(1));
@@ -115,15 +135,15 @@ it('holds refused writes on the replacement storage adapter and releases it on u
   const view = mount(previous);
   const edit = { consumed: false };
   try {
-    view.rerender({ storageTarget: previous, stored: edited, edit, readOnly: false });
-    view.rerender({ storageTarget: replacement, stored: edited, edit, readOnly: false });
+    view.rerender({ target: previous, stored: edited, edit, readOnly: false });
+    view.rerender({ target: replacement, stored: edited, edit, readOnly: false });
     act(() => window.dispatchEvent(new Event('pagehide')));
     expect(previous.setItem).not.toHaveBeenCalled();
-    expect(readWorkspacePreference(keys, replacement)).toEqual(edited);
+    expect(readWorkspaceRecord(keys, replacement, null).input).toEqual(edited);
   } finally {
     view.unmount();
   }
-  expect(readWorkspacePreference(keys, replacement)).toBeNull();
+  expect(readWorkspaceRecord(keys, replacement, null).input).toBeNull();
 });
 
 it('unregisters its pagehide listener on unmount', () => {
@@ -141,7 +161,6 @@ it('unregisters its pagehide listener on unmount', () => {
   }
 });
 
-
 it('flushes an unscoped departure and gives the incoming scope a fresh debounce', async () => {
   const restoreSize = sizeScopedPanes();
   const workspace = (scope?: string) => <ScopeProviders>
@@ -157,7 +176,7 @@ it('flushes an unscoped departure and gives the incoming scope a fresh debounce'
     expect(localStorage.getItem(scopedKeys.current)).toBeNull();
 
     view.rerender(workspace('A'));
-    expect(readWorkspacePreference(scopedKeys)).toMatchObject({ preset: 'edited' });
+    expect(JSON.parse(localStorage.getItem(scopedKeys.current) ?? 'null')).toMatchObject({ preset: 'edited' });
     expect(localStorage.getItem(indexKey)).toBeNull();
 
     fireEvent.click(screen.getByRole('radio', { name: 'Base' }));
@@ -181,10 +200,10 @@ it('does not attempt a refused pagehide write again after a same-edit rerender a
   const view = mount(storage);
   const edit = { consumed: false };
   try {
-    view.rerender({ storageTarget: storage, stored: edited, edit, readOnly: false });
+    view.rerender({ target: storage, stored: edited, edit, readOnly: false });
     act(() => vi.advanceTimersByTime(100));
     act(() => window.dispatchEvent(new Event('pagehide')));
-    view.rerender({ storageTarget: storage, stored: { ...edited }, edit, readOnly: false });
+    view.rerender({ target: storage, stored: { ...edited }, edit, readOnly: false });
     act(() => vi.advanceTimersByTime(300));
     expect(storage.setItem).toHaveBeenCalledTimes(1);
   } finally {
@@ -198,6 +217,26 @@ const standalone = (storage: PanelWorkspaceStorage) => <I18nProvider>
     label={{ ko: 'Workspace', en: 'Workspace' }} persistKey="preference-effects"
     persistence={{ key: 'preference-effects', storage }} />
 </I18nProvider>;
+
+it('opens a replacement workspace with the choice that the replaced one has not stored yet', async () => {
+  const restoreSize = sizeScopedPanes();
+  const stored = new Map<string, string>();
+  const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: vi.fn((key: string, value: string) => { stored.set(key, value); }) };
+  const view = render(<Fragment key="first">{standalone(storage)}</Fragment>);
+  try {
+    await screen.findByRole('tab', { name: 'a' });
+    chooseEdited();
+    expect(storage.setItem).not.toHaveBeenCalled();
+    view.rerender(<Fragment key="second">{standalone(storage)}</Fragment>);
+    await screen.findByRole('tab', { name: 'a' });
+    expect(screen.getByRole('radio', { name: 'Edited' })).toBeChecked();
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    restoreSize();
+    vi.restoreAllMocks();
+  }
+});
 
 it('uses a standalone Web Storage adapter carrying its own scope metadata', async () => {
   const restoreSize = sizeScopedPanes();

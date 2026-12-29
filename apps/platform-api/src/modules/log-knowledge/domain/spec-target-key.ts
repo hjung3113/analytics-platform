@@ -5,8 +5,9 @@
 // to 200 characters), so the escape is what keeps the grammar unambiguous. The internal `qualifiedKey` of
 // `spec-input.ts` (`\u0000`/`\u0001` separators) is NOT a stored key and is never used here.
 
-export const SPEC_TARGET_KINDS = ['module', 'event', 'field', 'relation'] as const;
-export type SpecTargetKind = (typeof SPEC_TARGET_KINDS)[number];
+import type { SpecTargetKind } from '../../../db/schema/knowledge-spec-values.js';
+
+export type { SpecTargetKind } from '../../../db/schema/knowledge-spec-values.js';
 
 export type SpecTargetRef =
   | { kind: 'module'; module: string }

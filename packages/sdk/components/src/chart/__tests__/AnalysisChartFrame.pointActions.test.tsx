@@ -186,7 +186,7 @@ describe('restored point picker', () => {
     expect((picker() as HTMLSelectElement).value).toBe(restored);
     choose('R2');
     expect((picker() as HTMLSelectElement).value).toBe(JSON.stringify(['a', 'R2']));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'A (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'A' }));
     expect.soft((picker() as HTMLSelectElement).value).toBe(restored);
     if (via === 'toolbar') fireEvent.click(screen.getByRole('button', { name: '선택 지점 실행' }));
     else {

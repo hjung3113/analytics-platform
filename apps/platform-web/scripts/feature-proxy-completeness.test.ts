@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { FEATURE_API_PREFIX, realDevProxy } from './real-dev-proxy';
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const SERVER_TS = path.join(REPO_ROOT, 'apps/platform-api/src/server.ts');
+const COMPOSITION_DIR = path.join(REPO_ROOT, 'apps/platform-api/src/composition');
 const MODULES_DIR = path.join(REPO_ROOT, 'apps/platform-api/src/modules');
 const ROUTE_URL_PATTERNS: readonly RegExp[] = [
   /url:\s*['"`](\/[A-Za-z0-9/_\-:]*)['"`]/g,
@@ -23,13 +24,18 @@ function extractRouteUrls(source: string): string[] {
   return out;
 }
 
-// Modules registered in server.ts as a Fastify plugin under a prefix declare their routes
+// Modules registered in composition/core-server.ts as a Fastify plugin under a prefix declare their routes
 // relative to it; prepend the prefix so the check sees the real root (#620, ADR-0069).
 const PREFIXED_MODULES: Record<string, string> = { 'platform-port': '/api/v1/platform' };
 
 function collectBackendRoutes(): string[] {
   const urls: string[] = [];
   urls.push(...extractRouteUrls(fs.readFileSync(SERVER_TS, 'utf8')));
+  // Route assembly lives in the direct `*.ts` children of composition/; read any route declared inline there.
+  for (const entry of fs.readdirSync(COMPOSITION_DIR, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
+    urls.push(...extractRouteUrls(fs.readFileSync(path.join(COMPOSITION_DIR, entry.name), 'utf8')));
+  }
   // Walk apps/platform-api/src/modules/*/routes.ts AND *-routes.ts naming variants
   // (e.g. `auth/list-actors-routes.ts`), plus the direct `*.ts` children of
   // `modules/<name>/routes/` (e.g. `voc/routes/`) — no recursion, matching the

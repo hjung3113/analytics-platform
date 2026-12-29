@@ -5,7 +5,7 @@ import { shortId, sortAndPage, type TableQuery } from '@ap/contracts';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { DetailDrawer, PlatformDataTable, RowAction, type PlatformColumn } from '@ap/components';
 import { Button, StatusBadge } from '@ap/ui';
-import { SPEC_PUBLISH_PERMISSION, type ConceptMappingRow, type SpecChangeKind, type SpecChangeRow } from '../../endpoints';
+import { SPEC_PUBLISH_PERMISSION, type SpecChangeKind, type SpecChangeRow } from '../../endpoints';
 import { eventIdentity, eventsOf, modulePath, modulesOf, targetOf, type Spec } from './specModel';
 import type { ConceptCounts } from './conceptModel';
 import { EventConceptProposer, EventRelatedItems } from './EventConcepts';
@@ -87,7 +87,7 @@ export function ConnectedChanges({ rows, spec, identity, onChange }: { rows: Spe
     <Button size="sm" variant="link" onClick={() => onChange(row.id)} title={row.id}>{tx(specMessages.viewChange)}: {shortId(row.id)}</Button>
   </article>)}</div> : <p className="text-text-secondary">{tx(specMessages.noConnectedChanges)}</p>;
 }
-export function EventDrawer({ spec, identity, modelId, rows, count, reload, onClose, connectedChanges }: { spec: Spec; identity: string; modelId: string; rows: ConceptMappingRow[]; count: number | null; reload: () => void; onClose: () => void; connectedChanges: ReactNode }) {
+export function EventDrawer({ spec, identity, modelId, count, reload, onClose, connectedChanges }: { spec: Spec; identity: string; modelId: string; count: number | null; reload: () => void; onClose: () => void; connectedChanges: ReactNode }) {
   const { tx } = useI18n(), { setPage, can } = usePlatform(), e = eventsOf(spec).find(e => eventIdentity(e) === identity);
   const [proposing, setProposing] = useState(false), toggle = useRef<HTMLButtonElement>(null);
   const closeProposer = () => { setProposing(false); toggle.current?.focus(); };
@@ -96,7 +96,7 @@ export function EventDrawer({ spec, identity, modelId, rows, count, reload, onCl
   return <DetailDrawer id={identity} title={e?.name ?? tx(specMessages.eventNotFound)} copyPage={e ? {} : null} onClose={onClose} footer={e && can(SPEC_PUBLISH_PERMISSION) ? <Button ref={toggle} size="sm" variant={proposing ? 'secondary' : 'primary'} aria-expanded={proposing} onClick={() => proposing ? closeProposer() : setProposing(true)}>{tx(specMessages.proposeConcept)}</Button> : undefined} tabs={[{ id: 'event', label: 'Event', content: e ? <div className="grid min-w-0 gap-4 text-sm">
     <div className="flex flex-wrap items-center gap-2"><span>{'origin' in e && e.origin === 'change' ? tx(specMessages.addedByAnSwChange) : tx(specMessages.modelBasis)} · r{spec.revision.revisionNo}</span>{[...new Set(e.changed.map(mark => mark.changeKind))].map(kind => <ChangeMark key={kind} kind={kind} />)}{e.needsRevalidation && <StatusBadge tone="warning">{tx(specMessages.needsRevalidation)}</StatusBadge>}</div>
     <section className="grid justify-items-start gap-2"><h3 className="font-semibold">{tx(specMessages.concepts)}</h3>{count === 0 ? <p>{tx(specMessages.noEventProposals)}</p> : <Button size="sm" variant="link" onClick={() => setPage({ tab: 'concept', event: identity, drawer: null, change: null })}>{count === null ? tx(specMessages.viewEventProposals) : tx(specMessages.eventProposalCount(count))}</Button>}</section>
-    <EventConceptProposer key={`concept:${identity}`} modelId={modelId} identity={identity} rows={rows} reload={reload} open={proposing} onClose={closeProposer} />
+    <EventConceptProposer key={`concept:${identity}`} modelId={modelId} identity={identity} reload={reload} open={proposing} onClose={closeProposer} />
     <EventRelatedItems key={`items:${identity}`} modelId={modelId} identity={identity} />
     <h3 className="font-semibold">{tx(specMessages.targetKey)}</h3>
     <p className="t-mono break-all">{e.moduleKey} / {e.eventKey}</p><p className="break-words">{tx(specMessages.trigger)}: {e.triggerRule ?? tx(specMessages.noTriggerIsRecorded)}</p><p className="break-words">{tx(specMessages.documentReference)}: {e.detailDocRef ?? tx(specMessages.noDocumentReferenceIsRecorded)}</p>

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
-import { createAuditService } from '../../modules/core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../modules/core/audit/index.js';
 import { createIdempotencyService } from '../../modules/core/idempotency/idempotency-service.js';
 import {
   NOTIFICATION_DISPATCH_QUEUE,
@@ -421,7 +421,7 @@ describe.skipIf(!runIntegration)('set-actor-role', () => {
     const service = createGrantAdminService({
       db: h2.db,
       checkService: createCheckService({ db: h2.db }),
-      auditService: createAuditService(),
+      auditService: createAuditService(CORE_AUDIT_EVENTS),
       idempotencyService: createIdempotencyService(),
       notify,
     });

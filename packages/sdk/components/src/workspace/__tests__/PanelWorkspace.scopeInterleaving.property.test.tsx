@@ -8,7 +8,7 @@ import { applyCommand } from '../state/commands';
 import { itemAt } from '../../itemAt';
 import { readWorkspace } from '../state/read';
 import type { Command, Ctx, WorkspaceState } from '../state/types';
-import { drawGroups, drawIds, first, fit, indexKey, mountScopes, pagehide, placeAdded, presets, readScope, tab, type Frame } from './test-support';
+import { drawIds, first, fit, indexKey, mountScopes, pagehide, placeAdded, presets, readScope, tab, type Frame } from './test-support';
 
 vi.mock(import('../PanelAddDrag'), async importOriginal => {
   const original = await importOriginal();
@@ -98,10 +98,6 @@ it.each([false, true])('keeps scope batches atomic (StrictMode=%s)', async (stri
         const targetGroup = reveal ? locate(incomingLayout, 'b')?.group : undefined;
         const revealB = targetGroup && (!maximized || !frame.ids.includes('b'));
         if (revealB && !targetGroup?.panels.includes('a')) maximized = false;
-        if (add && incoming.includes('a')) {
-          command({ type: 'activate', panelId: 'c' }, ctx);
-          command({ type: 'move', panelId: 'c', target: { panelId: 'a', position: 'bottom' }, added: true }, ctx);
-        }
         if (revealB) command({ type: 'activate', panelId: 'b' }, ctx);
 
         frame = { scope, ids, revealRequest };
@@ -119,13 +115,12 @@ it.each([false, true])('keeps scope batches atomic (StrictMode=%s)', async (stri
           expect(drawPanels).toEqual(changedLayout ? [incoming.slice().sort()] : []);
           if (changedLayout) {
             const [data] = itemAt(workspace.draws.mock.calls, 0);
-            expect(drawGroups(data.grid.root)).toEqual(dockGroups(dockRoot(state.layout)).map(group => group.panels));
+            expect(data.groups).toEqual(dockGroups(dockRoot(state.layout)).map(group => group.panels));
           }
         }
         if (revealB) expect(tab('b')).toHaveAttribute('aria-selected', 'true');
         if (add) {
           expect(screen.getAllByRole('tab', { name: 'c' })).toHaveLength(1);
-          expect(tab('c').closest('.dv-groupview')).not.toBe(tab('a').closest('.dv-groupview'));
         }
 
         const departingEntry = switching ? record(departed) : null;

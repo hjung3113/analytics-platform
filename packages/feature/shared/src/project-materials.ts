@@ -1,5 +1,4 @@
-/** Project materials use the standard document and image upload intake. */
-export const PROJECT_MATERIAL_UPLOAD_PROFILE = 'default';
+export { PROJECT_MATERIAL_UPLOAD_PROFILE } from './core/enums/attachments.js';
 export const PROJECT_MATERIALS_PER_ATTACH = 10;
 
 export interface ProjectMaterial {

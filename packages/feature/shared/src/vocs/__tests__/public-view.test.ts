@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CAPABILITIES, CAPABILITY_META } from '../../enums/capabilities.js';
+import { CAPABILITIES, CAPABILITY_META } from '../../core/enums/capabilities.js';
 import {
   publicVocAttachmentSchema,
   publicVocListItemSchema,

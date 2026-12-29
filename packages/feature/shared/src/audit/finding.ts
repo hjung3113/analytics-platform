@@ -7,8 +7,7 @@
 // `finding_created_from_survey_response`. The last one is finding
 // provenance, not a survey payload — `survey.ts` stays privacy-safe survey
 // events only. `finding_created_from_voc_cluster` and the other cluster
-// events live in voc-cluster.ts. Imported by audit-events.ts to register
-// into AUDIT_EVENT_DETAIL_SCHEMAS.
+// events live in voc-cluster.ts.
 
 import { z } from 'zod';
 import { evidenceHighlightSourceTypeSchema } from '../findings/index.js';
@@ -114,9 +113,7 @@ export const findingTaskLinkedDetailSchema = z
   .strict();
 export type FindingTaskLinkedDetail = z.infer<typeof findingTaskLinkedDetailSchema>;
 
-// One detail map per tuple: the registry spreads maps in the same order as
-// the tuples, which keeps Object.keys(AUDIT_EVENT_DETAIL_SCHEMAS) in the
-// historical event order.
+// One detail map per tuple.
 export const FINDING_FROM_VOC_AUDIT_EVENT_DETAIL_SCHEMAS = {
   finding_created_from_voc: findingCreatedFromVocDetailSchema,
 } as const satisfies Record<(typeof FINDING_FROM_VOC_AUDIT_EVENT_TYPES)[number], z.ZodTypeAny>;

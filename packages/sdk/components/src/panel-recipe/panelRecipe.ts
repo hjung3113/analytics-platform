@@ -32,7 +32,7 @@ export type PanelRecipeInput = {
   readonly menu: { readonly features: MenuMeta['features'] };
   readonly context: Readonly<Record<string, unknown>>;
   readonly host: PanelRecipeHost;
-  /** Words for the menu's own keys, grains and output actions; a missing entry shows its id. Context keys use the Kernel's names. */
+  /** Words for the menu's own keys, grains and output actions; a missing entry shows its id. Context inputs use the Kernel's names, even when a page key has the same id. */
   readonly labels?: { readonly keys?: Readonly<Record<string, Text>>; readonly grains?: Readonly<Record<string, Text>>; readonly actions?: Readonly<Record<string, Text>> };
   /** What the panel draws, as a reader names it. */
   readonly shape?: Text;
@@ -69,10 +69,12 @@ const F = {
  */
 export function panelRecipe({ panel, menu, context, host, labels = {}, shape, code }: PanelRecipeInput): PanelRecipe {
   const keys = labels.keys ?? {};
-  const key = (id: string): PanelRecipeKey => ({ key: id, label: own(CONTEXT_LABELS, id) ?? own(keys, id) ?? same(id) });
+  // A page key may share its name with a Context key (`time`), so the declared kind picks whose label comes first.
+  const contextKey = (id: string): PanelRecipeKey => ({ key: id, label: own(CONTEXT_LABELS, id) ?? own(keys, id) ?? same(id) });
+  const pageKey = (id: string): PanelRecipeKey => ({ key: id, label: own(keys, id) ?? own(CONTEXT_LABELS, id) ?? same(id) });
   const pieces = panel.pieces ?? [];
   const chart = pieces.some(CHART_PIECES);
-  const required = (panel.queryInputs.page ?? []).filter(input => input.required).map(input => key(input.key).label);
+  const required = (panel.queryInputs.page ?? []).filter(input => input.required).map(input => pageKey(input.key).label);
   const declared = panel.availability?.disabledReason
     ?? (required.length ? { ko: `${required.map(label => label.ko).join(', ')} 필요`, en: `Needs ${required.map(label => label.en).join(', ')}` } : null);
   const on = (value: boolean) => value ? 'on' as const : 'off' as const;
@@ -80,11 +82,11 @@ export function panelRecipe({ panel, menu, context, host, labels = {}, shape, co
   return {
     panel,
     shape: shape ?? same('—'),
-    data: { endpoints: panel.endpoints.map(endpoint => endpoint.id), grain: own(labels.grains, panel.grain) ?? same(panel.grain), inputs: [...(panel.queryInputs.context ?? []), ...(panel.queryInputs.page ?? []).map(input => input.key)].map(key) },
+    data: { endpoints: panel.endpoints.map(endpoint => endpoint.id), grain: own(labels.grains, panel.grain) ?? same(panel.grain), inputs: [...(panel.queryInputs.context ?? []).map(contextKey), ...(panel.queryInputs.page ?? []).map(input => pageKey(input.key))] },
     pieces,
     follows: {
-      inputs: (panel.displayInputs.page ?? []).map(input => key(input.key)),
-      outputs: panel.outputs.map(output => ({ ...key(output.key), action: own(labels.actions, output.action) ?? same(output.action) })),
+      inputs: (panel.displayInputs.page ?? []).map(input => pageKey(input.key)),
+      outputs: panel.outputs.map(output => ({ ...pageKey(output.key), action: own(labels.actions, output.action) ?? same(output.action) })),
     },
     condition: { declared, now: disabledReason(panel, context, keys) },
     ...(code ? { code } : {}),

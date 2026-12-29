@@ -15,7 +15,7 @@ const openRound = (status: 'open' | 'closed' = 'open') => ({
   },
 }) as unknown as RoundDetail;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: 'round', attempts: [attempt] };
+const request = { id: 'request', roundId: 'round', projectId: project.id, attempts: [attempt] };
 const DIGEST_1 = '1'.repeat(64);
 const DIGEST_2 = '2'.repeat(64);
 const AT = '2026-12-01T00:20:00Z';
@@ -491,18 +491,34 @@ describe('VF follow-up area (#3426 part c)', () => {
     rightLost = true;
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(followups().getByText('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.')).toBeVisible());
-    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled();
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toHaveAttribute('aria-disabled', 'true');
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).not.toBeDisabled();
     expect(vfFollowupCreate).toHaveBeenCalledTimes(1);
 
     // Right returns via tab switch -> recheck enabled -> replays same request.
     rightLost = false;
     fireEvent.mouseDown(screen.getByRole('tab', { name: '결과·결함' }), { button: 0 });
     fireEvent.mouseDown(screen.getByRole('tab', { name: /로그 검증 항목/ }), { button: 0 });
-    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled', 'true'));
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(followups().queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
     expect(retry).toHaveBeenCalledTimes(2);
     expect(vfFollowupCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands focus to the review area when the recheck succeeds and its button leaves (#4819)', async () => {
+    const retry = vi.fn(async (): Promise<WriteResult> => okWrite({ followupId: 'f-replayed', state: 'queued' }));
+    setup({
+      read: () => done(makeReview({ canRequestFollowup: true })),
+      followupCreate: async () => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], message: 'timeout', retry }),
+    });
+    fireEvent.click(followups().getByRole('button', { name: '재병합 요청' }));
+    fireEvent.click(dialog().getByRole('button', { name: '요청 만들기' }));
+    const recheck = await followups().findByRole('button', { name: '같은 요청 다시 확인' });
+    recheck.focus();
+    fireEvent.click(recheck);
+    await waitFor(() => expect(followups().queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+    expect(document.activeElement === screen.getByTestId('vf-review-items')).toBe(true);
   });
 
   it('closes confirm and forces refreshed confirmation when revision or digest changes while confirm is open', async () => {
@@ -627,14 +643,15 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
     rightLost = true;
     refreshReads();
     await waitFor(() => expect(followups().queryByRole('button', { name: '재병합 요청' })).toBeNull());
-    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled();
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toHaveAttribute('aria-disabled', 'true');
+    expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).not.toBeDisabled();
     expect(followups().getByText('후속 처리 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeVisible();
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     expect(retry).not.toHaveBeenCalled();
 
     rightLost = false;
     refreshReads();
-    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(followups().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled', 'true'));
     fireEvent.click(followups().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
     expect(vfFollowupCreate).toHaveBeenCalledTimes(1);
@@ -734,4 +751,56 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
     await waitFor(() => expect(vfFollowupCreate).toHaveBeenCalledTimes(1));
   });
 
+});
+
+describe('an unsent reason to cancel a follow-up request (#4801)', () => {
+  const TEXT = '보내지 않은 글';
+  const open = makeFollowup();
+  const asking = () => screen.queryByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const reason = () => screen.getByLabelText(/취소 사유 \(한 줄\)/);
+  const cancelDialog = () => screen.queryByLabelText(/취소 사유 \(한 줄\)/);
+  const closeDialog = () => fireEvent.click(dialog().getByRole('button', { name: '취소' }));
+  function openCancel(text?: string) {
+    const harness = setup({ read: () => done(makeReview({ followups: { open, lastSuccessfulApply: null, history: [open], hasMoreHistory: false, updateNeeded: false } })) });
+    fireEvent.click(followups().getByRole('button', { name: '요청 취소' }));
+    if (text) fireEvent.change(reason(), { target: { value: text } });
+    return harness;
+  }
+
+  it.each(['the close button', 'Escape'])('asks before %s closes the dialog', async way => {
+    openCancel(TEXT);
+    const close = () => { if (way === 'Escape') fireEvent.keyDown(reason(), { key: 'Escape' }); else closeDialog(); };
+    close();
+    expect(asking()).toBeVisible();
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '계속 작성' }));
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(reason()).toHaveValue(TEXT);
+    close();
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(cancelDialog()).toBeNull());
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('asks before the page goes away', () => {
+    openCancel(TEXT);
+    expect(reloadAsks()).toBe(true);
+  });
+
+  it('asks nothing when nothing was typed', async () => {
+    openCancel();
+    expect(reloadAsks()).toBe(false);
+    closeDialog();
+    await waitFor(() => expect(cancelDialog()).toBeNull());
+    expect(asking()).toBeNull();
+  });
+
+  it('asks nothing once the cancellation is sent', async () => {
+    const { vfFollowupCancel } = openCancel(TEXT);
+    fireEvent.click(dialog().getByRole('button', { name: '요청 취소' }));
+    await waitFor(() => expect(vfFollowupCancel).toHaveBeenCalledOnce());
+    await waitFor(() => expect(cancelDialog()).toBeNull());
+    expect(asking()).toBeNull();
+    expect(reloadAsks()).toBe(false);
+  });
 });

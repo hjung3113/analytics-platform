@@ -55,13 +55,15 @@ async function fixture() {
       if (sql.includes('"core"."managed_systems"')) {
         return { rows: params.includes(targetId) ? [{ id: targetId, archived_at: null }] : [] };
       }
+      // Batch checks bind actor IDs as one UUID array. Point checks bind a scalar ID.
+      const permissionParams = params.flat();
       if (sql.includes('"permission"."permission_grants"')) {
         return { rows: grants.flatMap(([id, system, revoked, expires]) =>
-          params.includes(id) ? [[id, system, revoked, expires, null, id, workspaceId, 'finding.manage']] : []) };
+          permissionParams.includes(id) ? [[id, system, revoked, expires, null, id, workspaceId, 'finding.manage']] : []) };
       }
       if (sql.includes('"permission"."permission_denies"')) {
         const id = actorId(4);
-        return { rows: params.includes(id) ? [[id, targetId, id, workspaceId, 'finding.manage']] : [] };
+        return { rows: permissionParams.includes(id) ? [[id, targetId, id, workspaceId, 'finding.manage']] : [] };
       }
       if (sql.includes('for no key update')) {
         return { rows: candidates.flatMap(([id, , , role, type]) =>

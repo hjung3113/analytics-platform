@@ -1,15 +1,18 @@
-import { createContext, useLayoutEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Params, ProtectedLifecycleApi } from './contracts';
 import { isReadPending } from './readAdmission';
 
 export const RoundWriteHold = createContext<{ locked: boolean; canDispatch(): boolean }>({ locked: false, canDispatch: () => true });
+export const RoundHeldContent = createContext<ReactNode>(null);
+export function CurrentRoundContent() {
+  return useContext(RoundHeldContent);
+}
 
-/** Track the mounted readers of one standalone Round without making another request for their answers. */
-export function useRoundHold(api: ProtectedLifecycleApi, outerHolding: boolean, outerReady: boolean) {
+/** Track mounted Round readers without making another request for their answers. */
+export function useRoundHold(api: ProtectedLifecycleApi, outerHolding: boolean, outerReady: boolean, enabled = true) {
   const [releasing, setReleasing] = useState(false);
-  if (outerHolding && !releasing) setReleasing(true);
-  if (!outerHolding && !outerReady && releasing) setReleasing(false);
-  const holding = outerHolding || (outerReady && releasing);
+  const holding = enabled && (outerHolding || (outerReady && releasing));
+  if (holding !== releasing) setReleasing(holding);
 
   const lifetime = useMemo(() => {
     const pending = new Set<symbol>();
@@ -46,7 +49,7 @@ export function useRoundHold(api: ProtectedLifecycleApi, outerHolding: boolean, 
       },
     };
   }, []);
-  useLayoutEffect(() => lifetime.commit(outerReady, holding), [lifetime, outerReady, holding]);
+  useLayoutEffect(() => lifetime.commit(!enabled || outerReady, holding), [lifetime, enabled, outerReady, holding]);
   const trackedApi = useMemo<ProtectedLifecycleApi>(() => {
     function usePendingRead(waiting: boolean) {
       useLayoutEffect(() => {

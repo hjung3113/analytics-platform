@@ -19,7 +19,7 @@ import {
   isDeclaredCapabilityId,
   isOrdinarilyRequestable,
   NOT_FOR_USER_ROLE,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 
 /** A declared capability after the bundle defaults are applied (ADR-0157 decision 2). */
 export interface DeclaredCapability {

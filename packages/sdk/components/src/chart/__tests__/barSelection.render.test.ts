@@ -4,12 +4,14 @@ import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
 import { LabelLayout } from 'echarts/features';
 import { SVGRenderer } from 'echarts/renderers';
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished } from 'vitest';
 import { bars, marks, pointKey, rows, type Mark } from './barSelectionCases';
 import { buildChartOption, resolveChartPalette, selectedPointLabelKey, type ChartOptionInput } from '../buildChartOption';
+import { applyOption } from '../EChartImpl';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { chartColorContrast, chartPointKey } from '../chartStatus';
-import { chartEChartsTheme, CHART_MARKS } from '../chartMarks';
+import { chartEChartsTheme, chartFontFamily, CHART_MARKS } from '../chartMarks';
+import { setChartTextMeasurer } from '../chartTextMeasure';
 import { resolveRowTotals, type LabelRect } from '../chartValueLabels';
 import { seriesExtremes } from '../chartLanes';
 import { projectStackShares } from '../analysisChartGeometry';
@@ -247,9 +249,11 @@ it.each([
     const halo = drawn.display().find(el => el.type === 'rect' && el.style.stroke === i.palette.labelSurface
       && el.style.fill === 'none' && el.shape && contains(el.shape, bar))!;
     expect(halo).toBeDefined();
-    const outsideEdge = halo.shape!.y - halo.style.lineWidth! / 2;
+    // Past the end of its bar: above a positive one, below a negative one.
+    const clearance = sign > 0 ? halo.shape!.y - halo.style.lineWidth! / 2 - (label.y + label.height)
+      : label.y - (halo.shape!.y + halo.shape!.height + halo.style.lineWidth! / 2);
     const nativeLabelDistance = 5; // ECharts 6.1 labelStyle default
-    expect(outsideEdge - (label.y + label.height)).toBeGreaterThanOrEqual(nativeLabelDistance - 0.01);
+    expect(clearance).toBeGreaterThanOrEqual(nativeLabelDistance - 0.01);
   } finally { drawn.chart.dispose(); }
 });
 
@@ -281,9 +285,9 @@ it.each(['segment', 'total', 'both'] as const)('bar-paint/stack-h-inner/$0/prese
   try {
     const box = atPoint(visibleText(drawn, printed(61)));
     expect(contains(boundsOf(rect(drawn, mark)), box)).toBe(true);
-    expect(drawn.svg().includes('>83</text>')).toBe(valueLabels !== 'total');
+    expect(drawn.svg().includes('>83.00</text>')).toBe(valueLabels !== 'total');
     expect(drawn.svg().includes('>165.00</text>')).toBe(valueLabels !== 'segment');
-    if (valueLabels !== 'total') expect(drawn.svg().match(/>61<\/text>/g) ?? []).toHaveLength(0);
+    if (valueLabels !== 'total') expect(drawn.svg().match(/>61\.00<\/text>/g) ?? []).toHaveLength(0);
     drawn.chart.resize({ width: 270, height: HEIGHT });
     expect(drawn.svg().includes('>165.00</text>')).toBe(valueLabels !== 'segment');
     const selectedText = drawn.display().find(el => el.style.text === printed(61) || el.style.text === `Series 0 ${printed(61)}`);
@@ -302,8 +306,14 @@ it.each(marks.flatMap(mark => ['null', 'zero', 'inapplicable', 'filtered'].map(d
     }
     const drawn = draw(i);
     try {
-      expect(drawn.svg()).not.toContain(`>${printed(datum === 'zero' ? 0 : 61)}</text>`);
-      expect(drawn.svg()).not.toContain(`stroke="${paints.blue}"`);
+      // M1 (#4560): unstacked and startAlign-lane 0 bars draw a 2px baseline stub and are selectable like any bar; stacked 0 pieces stay unselectable.
+      const zeroStub = datum === 'zero' && (!mark.stacked || Boolean(i.startAlign));
+      if (zeroStub) {
+        expect(drawn.svg()).toContain(`stroke="${paints.blue}"`);
+      } else {
+        expect(drawn.svg()).not.toContain(`>${printed(datum === 'zero' ? 0 : 61)}</text>`);
+        expect(drawn.svg()).not.toContain(`stroke="${paints.blue}"`);
+      }
     } finally { drawn.chart.dispose(); }
   });
 
@@ -352,9 +362,11 @@ it.each([marks[3], marks[5]])('bar-paint/$name/signed-split/preserves-labels', m
     const span = mark.horizontal ? 'width' : 'height';
     const positive = drawn.datum('s2').layout;
     const negative = drawn.datum('s3').layout;
+    const posSign = Math.sign(positive[span]);
+    const negSign = Math.sign(negative[span]);
     expect(positive[axis]).toBeCloseTo(drawn.datum('s0').layout[axis] + drawn.datum('s0').layout[span]);
     expect(negative[axis]).toBeCloseTo(drawn.datum('s1').layout[axis] + drawn.datum('s1').layout[span]);
-    expect(Math.sign(positive[span])).toBe(-Math.sign(negative[span]));
+    expect(posSign).toBe(-negSign);
     expect(contains(boundsOf(positive), atPoint(visibleText(drawn, printed(61))))).toBe(true);
     expect(contains(boundsOf(negative), atPoint(visibleText(drawn, printed(-62))))).toBe(true);
   } finally { drawn.chart.dispose(); }
@@ -462,7 +474,7 @@ it.each(fallbackCases)('bar-paint/$name/clear-fallback', ({ mark, sign, room }) 
     else expect(chip.y).toBeGreaterThan(Math.max(...row.map(r => r.y + r.height)));
     visibleText(drawn, 'Beta');
     if (room === 'neighbor') {
-      if (mark.horizontal) expect(drawn.svg()).toContain(`>${28 * sign}</text>`);
+      if (mark.horizontal) expect(drawn.svg()).toContain(`>${(28 * sign).toFixed(2)}</text>`);
       else expect(overlaps(chip, atPoint(visibleText(drawn, printed(28 * sign))))).toBe(false);
     }
     for (const el of drawn.display().filter(el => el.type === 'tspan' && el.style.text !== selected!.style.text)) {
@@ -660,5 +672,205 @@ it('paints the native selected line point fill and 1.5px ring when hovered', () 
     expect(selectedSymbol()).toHaveLength(1);
     // Keep ECharts' native hover tint while retaining the ring and opaque fill.
     expect(normalized(selectedSymbol()[0]!.style.fill)).toBe('rgba(50,117,238,1)');
+  } finally { drawn.chart.dispose(); }
+});
+
+// #4522: two layers name the selection; the reader must see the word once, after every update the app makes to a mounted chart.
+it.each(marks.filter(mark => !mark.lanes).flatMap(mark => [false, true].map(markContinuity => ({ mark, markContinuity, name: mark.name }))))(
+  'bar-paint/$name/selection-label/continuity-$markContinuity', ({ mark, markContinuity }) => {
+    const chart = echarts.init(null, geometry, { renderer: 'svg', ssr: true, width: WIDTH, height: HEIGHT });
+    const option = (selection: ChartOptionInput['selection']) =>
+      ({ ...buildChartOption(input(mark, { selected: false, overrides: { selection, markContinuity } })), animation: false });
+    let previous: Parameters<typeof applyOption>[1] = null;
+    const show = (selection: ChartOptionInput['selection']) => {
+      const next = option(selection);
+      applyOption(chart, previous, next, { zoomed: { current: false }, defaultHost: () => null, markContinuity });
+      previous = { resolved: next, envKey: 'test' };
+      return (chart.getZr().storage.getDisplayList(true) as unknown as (Painted & { z: number })[])
+        .filter(el => !el.ignore && !el.invisible && el.style.text === '선택');
+    };
+    try {
+      expect(show(null)).toHaveLength(0);
+      const picked = show({ from: rows[0]!, to: rows[0]! });
+      expect(picked).toHaveLength(1);
+      expect(picked[0]!.z, 'above the bars (z 2)').toBeGreaterThan(2);
+      expect(normalized(picked[0]!.style.fill)).toBe(paints.blue);
+      const before = atPoint(picked[0]!);
+      const replaced = show({ from: rows[2]!, to: rows[2]! });
+      expect(replaced).toHaveLength(1);
+      expect(atPoint(replaced[0]!), 'the label moved with the range').not.toEqual(before);
+      expect(chart.renderToSVGString().match(/>선택<\/text>/g)).toHaveLength(1);
+      expect(show(null)).toHaveLength(0);
+      expect(chart.renderToSVGString()).not.toContain('>선택</text>');
+    } finally { chart.dispose(); }
+  });
+
+type Placed = LabelRect & { text: string };
+function drawnLabels(drawn: Drawn): Placed[] {
+  return drawn.display().filter(el => el.style.text).map(el => ({ ...atPoint(el), text: el.style.text! }));
+}
+const note = (id: string, text: string) => ({ id, chartId: 'c', scopeId: 'MEM', from: 'Alpha', to: 'Alpha', text, at: '2026-09-01T00:00', mine: true });
+
+// #4522 UX-1: a short bar's top is its value, so the label may not sit on the bars.
+it.each(['light', 'dark'] as const)('bar-paint/selection-label/clear-of-bars-%s', surface => {
+  const mark = marks[0];
+  const select = (overrides: Partial<ChartOptionInput>) => draw(input(mark, { value: 1, surface, selected: false, overrides }));
+  const range = { from: 'Alpha', to: 'Alpha' };
+  const rest = select({}); const picked = select({ selection: range });
+  const noted = select({ selection: range, annotations: [note('a', 'PM'), note('b', 'QC')], noteSpans: [{ from: 0, to: 0 }, { from: 0, to: 0 }], noteLevels: [0, 1] });
+  try {
+    expect(picked.plot(), 'selecting does not move the plot').toEqual(rest.plot());
+    const label = drawnLabels(picked).find(item => item.text === '선택')!;
+    expect(label.y).toBeGreaterThanOrEqual(0);
+    expect(label.y + label.height, 'above the plot').toBeLessThanOrEqual(picked.plot().y);
+    const labels = drawnLabels(noted).filter(item => ['선택', 'PM', 'QC'].includes(item.text));
+    expect(labels).toHaveLength(3);
+    for (const a of labels) for (const b of labels) if (a !== b) expect(overlaps(a, b), `${a.text} / ${b.text}`).toBe(false);
+  } finally { rest.chart.dispose(); picked.chart.dispose(); noted.chart.dispose(); }
+});
+
+// The bar of every row reaches the axis maximum, so a label on the row itself would cover it at any x (#4522).
+const rowGroups = { header: 'Room', byCategory: new Map(rows.map((row, n) => [row, { group: n < 2 ? 'A' : 'B' }])) };
+it.each([
+  { name: 'free height', height: HEIGHT, overrides: {} },
+  { name: 'pitch 26', height: 60 + 3 * 26, overrides: { rowPitch: 26 } },
+  { name: 'least pitch', height: 60 + 3 * 24, overrides: { rowPitch: 24 } },
+  { name: 'grouped pitch 26', height: 60 + 3 * 26, overrides: { rowPitch: 26, rowGroups } },
+].flatMap(layout => [0, 1, 2].map(row => ({ ...layout, row, title: `${layout.name}/row ${row}` }))))(
+  'bar-paint/selection-label/horizontal/$title sits on the lower boundary of the last selected row', ({ height, overrides, row }) => {
+    const mark = marks[1];
+    const displayed = bars(mark).map(series => ({ ...series, points: rows.map(x => [x, 80] as [string, number]) }));
+    const drawn = draw(input(mark, { selected: false, overrides: { displayed, ...overrides, selection: { from: rows[row]!, to: rows[row]! } } }), { height, axis: { max: 80 } });
+    try {
+      const plot = drawn.plot();
+      const bar = (index: number) => boundsOf(drawn.datum('s0', index).layout);
+      expect(bar(row).x + bar(row).width, 'the bar reaches the axis maximum').toBeCloseTo(plot.x + plot.width);
+      const labels = drawnLabels(drawn).filter(item => item.text === '선택');
+      expect(labels).toHaveLength(1);
+      const label = labels[0]!;
+      const pitch = plot.height / rows.length;
+      expect(label.y + label.height / 2).toBeCloseTo(plot.y + (row + 1) * pitch, 0);
+      expect(label.x + label.width).toBeLessThanOrEqual(plot.x + plot.width);
+      // A gap lower than the 12px text cannot hold it whole; the text then reaches under 2px into each bar beside it.
+      const gap = pitch - bar(row).height;
+      const chip = drawn.display().filter(el => normalized(el.style.fill) === paints.surface).map(atPoint).find(box => contains(box, label))!;
+      const reach = Math.max(0, (chip.height - gap) / 2);
+      expect(reach).toBeLessThan(2);
+      if (gap >= 14) expect(reach).toBe(0);
+      for (const index of [0, 1, 2]) {
+        const { y, height: tall } = bar(index);
+        expect(Math.min(y + tall, chip.y + chip.height) - Math.max(y, chip.y), rows[index]).toBeLessThanOrEqual(reach + 0.51);
+      }
+    } finally { drawn.chart.dispose(); }
+  });
+
+// Decided for #4522: the label marks the last selected row's lower boundary, so it shows only while that boundary is drawn. It used to be held at
+// the window's edge when Zoom hid the boundary; that test is gone with the behaviour.
+const long = (count: number) => Array.from({ length: count }, (_, n) => `R${n + 1}`);
+function horizontalRows(count: number, overrides: Partial<ChartOptionInput>, height?: number) {
+  const names = long(count);
+  const displayed = bars(marks[1]).map(series => ({ ...series, points: names.map(x => [x, 80] as [string, number]) }));
+  return draw(input(marks[1], { selected: false, overrides: { displayed, categories: names, ...overrides } }), { height, axis: { max: 80 } });
+}
+const chipOf = (drawn: Drawn) => {
+  const label = drawnLabels(drawn).find(item => item.text === '선택');
+  return label && drawn.display().filter(el => normalized(el.style.fill) === paints.surface).map(atPoint).find(box => contains(box, label));
+};
+
+it.each([
+  { name: 'zoom ends on the last selected row', to: 'R2', zoom: [0, 34] as [number, number] },
+  { name: 'the last row without Zoom', to: 'R4', zoom: [0, 100] as [number, number] },
+])('bar-paint/selection-label/horizontal/$name: on the visible bottom edge, clear of the unit', ({ to, zoom }) => {
+  const unit = 'ms';
+  const drawn = horizontalRows(4, { unit, zoom, selection: { from: 'R1', to } });
+  try {
+    const chip = chipOf(drawn)!;
+    const plot = drawn.plot();
+    expect(chip.y + chip.height / 2).toBeCloseTo(plot.y + plot.height, 0);
+    const name = drawnLabels(drawn).find(item => item.text === unit)!;
+    expect(overlaps(chip, name), JSON.stringify({ chip, name })).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each([
+  { name: 'below the window', from: 'R1', to: 'R3', zoom: [0, 34] as [number, number] },
+  { name: 'above the window', from: 'R1', to: 'R2', zoom: [66, 100] as [number, number] },
+])('bar-paint/selection-label/horizontal draws no label when the boundary is $name', ({ from, to, zoom }) => {
+  const drawn = horizontalRows(4, { zoom, selection: { from, to } });
+  try {
+    expect(drawnLabels(drawn).filter(item => item.text === '선택')).toHaveLength(0);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each([
+  { name: '20 rows in 200px', count: 20, shown: false },
+  { name: '8 rows in 200px', count: 8, shown: true },
+])('bar-paint/selection-label/horizontal stays within 2px of the bars beside it or is not drawn: $name', ({ count, shown }) => {
+  const drawn = horizontalRows(count, { selection: { from: 'R3', to: 'R4' } }, 280);
+  try {
+    expect(Math.abs(drawn.plot().height - 200)).toBeLessThan(2);
+    const chip = chipOf(drawn);
+    expect(!!chip).toBe(shown);
+    for (const index of shown ? [3, 4] : []) {
+      const { y, height } = boundsOf(drawn.datum('s0', index).layout);
+      expect(Math.min(y + height, chip!.y + chip!.height) - Math.max(y, chip!.y)).toBeLessThanOrEqual(2);
+    }
+  } finally { drawn.chart.dispose(); }
+});
+
+// The axis name stands before the plot (#4605), so no unit takes the room of the chip. A 260px Frame.
+it.each([
+  { name: 'a long unit that fits the canvas', unit: 'Milliseconds per completed batch', to: 'R2', zoom: [0, 34] as [number, number], named: false },
+  { name: 'a unit wider than the canvas', unit: 'Cumulative elapsed processing time in milliseconds', to: 'R4', zoom: [0, 100] as [number, number], named: false },
+  { name: 'a short unit', unit: 'ms', to: 'R4', zoom: [0, 100] as [number, number], named: true },
+  { name: 'a long unit, boundary above the bottom edge', unit: 'Milliseconds per completed batch', to: 'R2', zoom: [0, 100] as [number, number], named: false },
+])('bar-paint/selection-label/horizontal in a 260px Frame: $name', ({ unit, to, zoom, named }) => {
+  const drawn = horizontalRows(4, { unit, zoom, chartWidth: 260, tickRoom: 256, selection: { from: 'R1', to } });
+  try {
+    const chip = chipOf(drawn)!;
+    const plot = drawn.plot();
+    expect(chip.x).toBeGreaterThanOrEqual(plot.x);
+    expect(chip.x + chip.width).toBeLessThanOrEqual(plot.x + plot.width + 0.5);
+    const name = drawnLabels(drawn).find(item => item.text === unit);
+    expect(!!name).toBe(named);
+    if (name) expect(overlaps(chip, name), JSON.stringify({ chip, name })).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+it.each([
+  { name: 'one that fits', unit: 'ms\nlot', named: 'ms lot' },
+  { name: 'one that does not', unit: 'ms\nMilliseconds per completed batch', named: undefined },
+])('bar-paint/selection-label/horizontal in a 260px Frame with a unit declared on two lines, written on one: $name', ({ unit, named }) => {
+  // The renderer's own widths, not the wider estimate used without a canvas. Like a canvas, it measures a line break as a space.
+  setChartTextMeasurer((text, font) => echarts.format.getTextRect(text.replaceAll('\n', ' '), font).width);
+  onTestFinished(() => setChartTextMeasurer(undefined));
+  const drawn = horizontalRows(4, { unit, chartWidth: 260, tickRoom: 256, selection: { from: 'R1', to: 'R4' } });
+  try {
+    const names = drawnLabels(drawn).filter(item => /ms|lot|Milli/.test(item.text));
+    expect(names.map(({ text }) => text)).toEqual(named ? [named] : []);
+    const chip = chipOf(drawn)!;
+    expect(chip.x).toBeGreaterThanOrEqual(drawn.plot().x);
+    for (const line of names) expect(overlaps(chip, line), line.text).toBe(false);
+  } finally { drawn.chart.dispose(); }
+});
+
+it('bar-paint/selection-label/horizontal paints the label in the font family it is measured with', () => {
+  const drawn = horizontalRows(4, { selection: { from: 'R1', to: 'R4' } });
+  try {
+    const label = drawn.display().find(el => el.style.text === '선택')!;
+    expect((label.style as { font?: string }).font).toContain(chartFontFamily());
+  } finally { drawn.chart.dispose(); }
+});
+
+// A unit is written whole or on the unit line, never shortened (#4605).
+it('bar-paint/selection-label/horizontal stands at the plot end of a wide chart whose unit is long', () => {
+  const drawn = horizontalRows(4, { unit: 'Cumulative elapsed processing time in milliseconds '.repeat(8), chartWidth: 640, selection: { from: 'R1', to: 'R4' } });
+  try {
+    drawn.chart.resize({ width: 1400, height: HEIGHT });
+    const chip = chipOf(drawn)!;
+    expect(drawnLabels(drawn).some(item => item.text.startsWith('Cumulative'))).toBe(false);
+    const plot = drawn.plot();
+    expect(chip.x + chip.width).toBeLessThanOrEqual(plot.x + plot.width + 0.5);
+    expect(chip.x + chip.width).toBeGreaterThan(plot.x + plot.width - 8);
   } finally { drawn.chart.dispose(); }
 });

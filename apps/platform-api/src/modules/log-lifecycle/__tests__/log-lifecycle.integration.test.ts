@@ -14,6 +14,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { defined } from '../../../test-support/defined.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { afterLockWait } from './vf-test-locks.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
@@ -322,11 +323,14 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const created = await act('projectCreate', input, opts);
       expect(created.outcome, JSON.stringify(created)).toBe('ok');
       const projectId = created.data.projectId as string;
+      expect(created.version).toBeNull();
       expect((await read('projectDetail', { projectId }, developerGranted)).data).toMatchObject({ stage: 'kickoff', version: '2' });
       expect(created.data).toEqual({ projectId, version: '2' });
 
       const replay = await act('projectCreate', input, opts);
       expect(replay).toMatchObject({ outcome: 'ok', replayed: true, data: created.data });
+      expect(replay.data).toEqual(created.data);
+      expect(replay.version).toBeNull();
       expect(await events(projectId)).toHaveLength(2);
       expect(await audit(projectId)).toHaveLength(2);
     });
@@ -390,6 +394,11 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const a = await act('projectCreate', { modelId, kind: 'new', ownerActorId: owner.id }, { key });
       const b = await act('projectCreate', { modelId, kind: 'new', ownerActorId: owner.id }, { key });
       expect(b.data.projectId).toBe(a.data.projectId);
+      const { rows } = await sql('select id from log_lifecycle.development_project where model_id = $1', [modelId]);
+      expect(a).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+      expect(a.data).toEqual({ projectId: defined(rows[0]).id, version: '1' });
+      expect(b).toMatchObject({ outcome: 'ok', version: null, replayed: true });
+      expect(b.data).toEqual(a.data);
       expect((await sql('select count(*)::int as n from log_lifecycle.development_project where model_id = $1', [modelId])).rows[0].n).toBe(1);
       const c = await act('projectCreate', { modelId, kind: 'redevelopment', ownerActorId: owner.id }, { key });
       expect(c.outcome).toBe('error');
@@ -446,6 +455,8 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       v = await setStage(project.id, v, 'cancelled', 'budget');
       const reopened = await act('projectReopen', { id: project.id, reason: 'funded again' }, { expectedVersion: v });
       expect(reopened.outcome, JSON.stringify(reopened)).toBe('ok');
+      expect(reopened.version).toBe('5');
+      expect(reopened.data).toEqual({ version: '5' });
       expect((await projectRow(project.id)).stage).toBe('alpha');
       v = await setStage(project.id, reopened.version as string, 'beta');
       const ev = await events(project.id);
@@ -469,6 +480,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       );
       expect(moved.outcome, JSON.stringify(moved)).toBe('ok');
       expect(moved.version).toBe('2');
+      expect(moved.data).toEqual({ version: '2' });
 
       const replayed = await act(
         'projectSetStage',
@@ -478,6 +490,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       expect(replayed.outcome).toBe('ok');
       expect(replayed.replayed).toBe(true);
       expect(replayed.version).toBe('2');
+      expect(replayed.data).toEqual(moved.data);
 
       const opened = await openRound(project.id, {}, developerGranted);
       expect(opened.outcome, JSON.stringify(opened)).toBe('ok');
@@ -631,6 +644,9 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const row = await projectRow(project.id);
       const a = await act('projectReopen', { id: project.id, reason: 'regression' }, { expectedVersion: String(row.row_version) });
       expect(a.outcome, JSON.stringify(a)).toBe('ok');
+      const reopenedVersion = String(Number(row.row_version) + 1);
+      expect(a.version).toBe(reopenedVersion);
+      expect(a.data).toEqual({ version: reopenedVersion });
       expect((await projectRow(project.id)).stage).toBe('beta');
     });
 
@@ -672,6 +688,8 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const newOwner = await person('developer');
       const a = await act('projectUpdate', { id: project.id, ownerActorId: newOwner.id, targetDate: '2027-05-05', softwareId: sw }, { expectedVersion: project.version });
       expect(a.outcome, JSON.stringify(a)).toBe('ok');
+      expect(a.version).toBe('2');
+      expect(a.data).toEqual({ version: '2' });
       const ev = await events(project.id);
       expect(ev.map((e) => [e.seq, e.kind])).toEqual([[1, 'created'], [2, 'owner_changed'], [3, 'target_changed']]);
       expect(ev[1]).toMatchObject({ before: { ownerActorId: owner.id }, after: { ownerActorId: newOwner.id } });
@@ -680,6 +698,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const noop = await act('projectUpdate', { id: project.id, ownerActorId: newOwner.id, targetDate: '2027-05-05' }, { expectedVersion: a.version as string });
       expect(noop.outcome).toBe('ok');
       expect(noop.version).toBe(a.version);
+      expect(noop.data).toEqual(a.data);
       expect(await events(project.id)).toHaveLength(3);
       const cleared = await act('projectUpdate', { id: project.id, targetDate: null, softwareId: null }, { expectedVersion: a.version as string });
       expect(cleared.outcome).toBe('ok');
@@ -943,6 +962,16 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
         await sql('delete from knowledge.model_process where model_id = $1', [model]);
         await sql('delete from knowledge.process_category where id = any($1)', [[processA, processB]]);
       });
+      it('projects the full SQL node for a search page and an ancestor', async () => {
+        const node = { id: v, parentId: null, kind: 'vendor', label: `${TAG}-hierarchy`, hasChildren: true,
+          target: { menuId: 'log-models', page: { vendorId: vendor } } };
+        const result = await read('hierarchy', { op: 'search', query: `${TAG}-hierarchy` });
+        expect(result.outcome).toBe('ok');
+        expect(result.data).toEqual({ nodes: [node] });
+        const ancestors = await read('hierarchy', { op: 'ancestors', nodeId: a });
+        expect(ancestors.outcome).toBe('ok');
+        expect(ancestors.data).toEqual([node]);
+      });
       it('reads all four levels with exact leaf flags and stable Registry targets', async () => {
         const root = await read('hierarchy', { op: 'children', limit: 999 });
         expect(root.outcome).toBe('ok');
@@ -1070,6 +1099,22 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       expect((await read('models', { sorting: [{ id: 'nope', desc: false }] })).outcome).toBe('error');
       const page = await read('models', { filters: [{ id: 'id', op: 'in', value: [foreignModel] }] });
       expect(page.data.total).toBe(0);
+    });
+
+    it('projects the complete SQL history item and its actor through the menu query', async () => {
+      const project = await makeProject();
+      const { rows: [event] } = await sql(
+        'select id, at, after from log_lifecycle.development_event where project_id = $1 and kind = $2',
+        [project.id, 'created'],
+      );
+      const stored = defined(event);
+      const actor = defined((await sql('select display_name from core.actors where id = $1', [admin.id])).rows[0]);
+      const history = await read('projectEvents', { projectId: project.id, page: 0, pageSize: 1 });
+      expect(history.outcome).toBe('ok');
+      expect(history.data).toEqual({ total: 1, rows: [{
+        id: stored.id, seq: 1, kind: 'created', actor: { id: admin.id, displayName: actor.display_name },
+        at: new Date(stored.at).toISOString(), before: {}, after: stored.after, reason: null,
+      }] });
     });
 
     it('projectDetail, projectEvents, rounds and roundDetail answer the project, newest-first history, rounds and the ordered sample list', async () => {

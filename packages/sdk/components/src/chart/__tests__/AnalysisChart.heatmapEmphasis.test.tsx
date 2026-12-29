@@ -10,7 +10,8 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
-import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 
 echarts.use([ScatterChart, CustomChart, GridComponent, TooltipComponent, BrushComponent, MarkAreaComponent, MarkLineComponent, LegacyGridContainLabel, CanvasRenderer, SVGRenderer]);
 
@@ -18,7 +19,8 @@ const require = createRequire(import.meta.url);
 const env = (await import(pathToFileURL(require.resolve('zrender/lib/core/env.js', { paths: [require.resolve('echarts')] })).href)).default as { node: boolean };
 
 const CHART_WIDTH = 480;
-const CHART_HEIGHT = 240;
+// The strip of column names is a line of 12px, the font size: this measure gives a wide glyph only 7px.
+const CHART_HEIGHT = 245;
 
 type SymbolPath = {
   scaleX?: number;
@@ -31,9 +33,9 @@ type SymbolPath = {
     ignore?: boolean;
     childrenRef: () => {
       type: string;
-      style: { text?: string; lineWidth: number; stroke?: string };
-      shape: { y: number };
-      getBoundingRect: () => { y: number; height: number };
+      style: { text?: string; lineWidth?: number; fill?: string; stroke?: string };
+      shape: { x: number; y: number; height: number };
+      getBoundingRect: () => { x: number; y: number; width: number; height: number };
     }[];
   } | undefined;
 };
@@ -117,13 +119,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each([{ rows: 1, showValue: true }, { rows: 6, showValue: false }])(
-  'leaves room for the status marker in a $rows-row heatmap',
-  async ({ rows, showValue }) => {
+it.each([{ rows: 1, columns: 1, form: 'above' }, { rows: 6, columns: 1, form: 'beside' }, { rows: 6, columns: 12, form: 'none' }] as const)(
+  'leaves room for the status marker in a heatmap of $rows rows and $columns columns',
+  async ({ rows, columns, form }) => {
     const spec: HeatmapSpec = {
       kind: 'heatmap',
       scale: { type: 'sequential', domain: [0, 100] },
-      xLabels: ['M1'],
+      xLabels: Array.from({ length: columns }, (_, i) => `M${i + 1}`),
       yLabels: Array.from({ length: rows }, (_, i) => `SYN-${i}`),
       cells: [{ x: 'M1', y: 'SYN-0', value: 84, status: { tone: 'danger', label: 'Alert' } }],
     };
@@ -135,14 +137,21 @@ it.each([{ rows: 1, showValue: true }, { rows: 6, showValue: false }])(
       expect(readScatterCells(chart)).toHaveLength(1);
       const path = chart.getModel().getSeriesByIndex(0)?.getData().getItemGraphicEl(0)?.childAt(0);
       const children = path?.getTextContent?.()?.childrenRef() ?? [];
-      const badge = children.find(el => el.type === 'rect' && el.style.stroke === readColorToken('chart-status-critical'));
+      const badge = children.find(el => el.type === 'rect' && el.style.fill === readColorToken('surface-card'));
       expect(badge).toBeDefined();
-      const value = children.find(el => el.style.text === '84 s');
-      if (showValue) {
-        const box = value!.getBoundingRect();
-        expect(badge!.shape.y - badge!.style.lineWidth / 2 - (box.y + box.height)).toBeGreaterThanOrEqual(1);
-      } else {
+      const value = children.find(el => el.style.text === '84');
+      if (form === 'none') {
         expect(value).toBeUndefined();
+        return;
+      }
+      const box = value!.getBoundingRect();
+      const halfStroke = (badge!.style.lineWidth ?? 0) / 2;
+      if (form === 'above') {
+        expect(badge!.shape.y - halfStroke - (box.y + box.height)).toBeGreaterThanOrEqual(1);
+      } else {
+        // A cell too low for two lines holds both on one (#4605).
+        expect(badge!.shape.x - halfStroke - (box.x + box.width)).toBeGreaterThanOrEqual(1);
+        expect(Math.abs(badge!.shape.y + badge!.shape.height / 2 - (box.y + box.height / 2))).toBeLessThan(2);
       }
     });
   },
@@ -207,24 +216,28 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
       expect(data().getItemGraphicEl(0)).toBeDefined();
       expect(data().getItemGraphicEl(index)).toBeUndefined();
     }
-    const assertHitGeometry = async () => {
+    const assertHitGeometry = () => {
       const mark = () => data().getItemGraphicEl(index)?.childAt(0);
-      await waitFor(() => {
+      // Progressive drawing takes as many frames as the machine needs, so step frames instead of waiting on the clock.
+      // Each frame draws at least one cell.
+      let frame = 0;
+      do {
         act(() => {
           chart.getZr().animation.update();
           chart.getZr().flush();
         });
-        expect(mark()).toBeDefined();
-      });
+        frame += 1;
+      } while (!mark() && frame < columns * rows);
+      expect(mark()).toBeDefined();
       const [cx, cy] = chart.convertToPixel('grid', [index % columns, Math.floor(index / columns)]);
       const cell = mark()!;
       expect(cell.contain!(cx!, cy!)).toBe(true);
       const edgeInset = 0.05;
       expect(cell.contain!(cx! - cell.scaleX! + edgeInset, cy! - cell.scaleY! + edgeInset)).toBe(false);
     };
-    await assertHitGeometry();
+    assertHitGeometry();
     act(() => chart.resize({ width: CHART_WIDTH + 100, height: CHART_HEIGHT + 60 }));
-    await assertHitGeometry();
+    assertHitGeometry();
   });
 
   it.each<{
@@ -381,8 +394,8 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
       });
     };
     const beforeBrush = labels();
-    expect(beforeBrush[0]).toMatch(/ s/);
-    expect(beforeBrush[1]).toMatch(/ s/);
+    expect(beforeBrush[0]).toMatch(/^\d/);
+    expect(beforeBrush[1]).toMatch(/^\d/);
     fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
     act(() => {
       const zr = chart.getZr().handler;

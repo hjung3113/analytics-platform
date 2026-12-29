@@ -1,5 +1,5 @@
 import type { FreeNode, Layout } from '../../dock/engine/tree';
-import { intentOf } from './stage';
+import { intentOf } from './layoutPanels';
 import type { WorkspaceSpec, WorkspaceState } from './types';
 
 function sameItems<T>(left: readonly T[], right: readonly T[], equal: (a: T, b: T) => boolean): boolean {

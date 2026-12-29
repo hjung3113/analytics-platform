@@ -65,9 +65,11 @@ describe('declared panel drawing (#3094)', () => {
     expect(probe.options.length).toBeGreaterThan(calls);
   });
 
-  it('still calls setOption for equal inputs outside a declared panel', async () => {
+  it('skips setOption for equal inputs outside a declared panel, and calls it for changed data (#4426)', async () => {
     const { rerender, calls } = await mountDrawing(chart(donut(), { hold: false }));
     rerender(chart(donut(), { hold: false }));
+    expect(probe.options).toHaveLength(calls);
+    rerender(chart(donut(9), { hold: false }));
     expect(probe.options.length).toBeGreaterThan(calls);
   });
 });
@@ -87,28 +89,31 @@ it.each([
   expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 ms${suffix}`);
   rerender(chart({ ...spec }, { unit: 's' }));
   expect(formatter({ dataIndex: 0 })).toBe(`${prefix}3 s${suffix}`);
-  expect(probe.options).toHaveLength(calls);
+  // Neither paints a unit: the unit line is beside the plot.
+  expect(probe.options.length).toBe(calls);
+  const unitLine = document.querySelector('[data-chart-unit]');
+  expect(unitLine).toBeVisible();
+  expect(unitLine?.textContent).toBe('단위: s');
 });
 
-it('updates the unit in a drawn Top N row label', async () => {
+it('updates the unit a drawn Top N names on its value axis', async () => {
   const { rerender, calls } = await mountDrawing(chart(topN));
   rerender(chart(topN, { unit: 's' }));
   expect(probe.options.length).toBeGreaterThan(calls);
-  const [series] = lastDrawing().series;
-  expect(series?.label.formatter({ data: itemAt(series?.data, 0) })).toBe('3 s');
+  expect((probe.options.at(-1) as { xAxis: { name: string } }).xAxis.name).toBe('s');
 });
 
-it('rounds donut slices without padding the slice angles or changing tiny values', async () => {
+it('draws donut slices with square corners without padding the slice angles or changing tiny values', async () => {
   await mountDrawing(chart({ kind: 'donut', slices: [{ id: 'a', label: 'A', value: 999 }, { id: 'b', label: 'B', value: 1 }] }));
   expect(probe.options.at(-1)).toMatchObject({
-    series: [{ type: 'pie', itemStyle: { borderRadius: 2 }, data: [{ value: 999 }, { value: 1 }] }],
+    series: [{ type: 'pie', itemStyle: { borderRadius: 0 }, data: [{ value: 999 }, { value: 1 }] }],
   });
   expect(probe.options.at(-1)).not.toMatchObject({ series: [{ padAngle: expect.any(Number) }] });
 });
 
 it('gives fill swatches rounded corners', async () => {
   await mountDrawing(chart(donut()));
-  const swatch = screen.getByText('A · 3 ms · 100%').querySelector('span[aria-hidden]');
+  const swatch = screen.getByText('A · 3 · 100%').querySelector('span[aria-hidden]');
   expect(swatch).toHaveStyle({ borderRadius: '2px' });
 });
 

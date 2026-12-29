@@ -1,9 +1,9 @@
-import { useContext, useId, useMemo, useState } from 'react';
-import { isAnswered, type ApiResponse, type EndpointSpec } from '@ap/contracts';
-import { useScreenRefusalPending } from '../platform/hierarchy-refresh';
+import { useContext, useId, useState } from 'react';
+import type { ApiResponse, EndpointSpec } from '@ap/contracts';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { LentPanelQueryContext } from './lent-panel-context';
+import { classifyProtectedRead } from './protected-read-result';
 import { projectMenuContext, useEndpointWatchSnapshot, useIsolatedMenuRead, type QueryState } from './query';
 import type { QueryMissing } from './query-draft';
 
@@ -105,12 +105,12 @@ export function classifyProtectedCursorRead<T>(
   },
 ) {
   if (query.status === 'idle') return { status: 'idle', missing: query.missing } as const;
-  const response = !ready || query.status === 'refreshing' ? null : query.response;
-  if (!response) return { status: 'loading' } as const;
-  if (response.outcome === 'forbidden') return { status: 'denied', response } as const;
-  if (paged && response.outcome === 'error' && response.message === invalidCursorMessage) return { status: 'cursorInvalid' } as const;
-  const data = response.outcome === 'empty' ? (response.data ?? empty) : response.data;
-  if (!isAnswered(response.outcome) || data === null || data === undefined) return { status: 'error', response } as const;
+  const read = classifyProtectedRead(query, ready);
+  if (read.status === 'error' && paged && read.response.outcome === 'error' && read.response.message === invalidCursorMessage) return { status: 'cursorInvalid' } as const;
+  if (read.status !== 'answered') return read;
+  const { response } = read;
+  const data = response.outcome === 'empty' ? (read.data ?? empty) : read.data;
+  if (data === null || data === undefined) return { status: 'error', response } as const;
   return { status: 'answered', data, response, cursorReset: notice } as const;
 }
 
@@ -161,15 +161,9 @@ export function useProtectedCursorList<S extends string, P, T>(
   const result = denial && query.requestReady
     ? { status: 'denied', response: denial } as const
     : classifyProtectedCursorRead(query, { ready: query.requestReady, paged, notice, empty, invalidCursorMessage });
-  // A latched denial is one accepted answer, including across filter, watch and gate changes.
-  const denialAcceptance = useMemo(() => ({ denial }), [denial]);
-  const failed = result.status === 'error' ? result.response : null;
-  const errorAcceptance = useMemo(() => ({ failed, step, watchRevision }), [failed, step, watchRevision]);
-  const refusalPending = useScreenRefusalPending(result.status === 'denied' ? denial : failed,
-    result.status === 'denied' ? denialAcceptance : errorAcceptance, spec.menuId);
   let updated = state;
   if (result.status === 'denied') updated = stepCursorPaging(state, { type: 'denied', response: result.response, step });
   if (result.status === 'cursorInvalid') updated = stepCursorPaging(state, { type: 'cursorInvalid', step });
   if (updated !== stored) setStored(updated);
-  return { ...navigation, ...(refusalPending || result.status === 'cursorInvalid' ? { status: 'loading' } as const : result) };
+  return { ...navigation, ...(result.status === 'cursorInvalid' ? { status: 'loading' } as const : result) };
 }

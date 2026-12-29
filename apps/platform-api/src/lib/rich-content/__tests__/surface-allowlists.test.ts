@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeTipTap } from '../sanitize.js';
-import { SURFACE_ALLOWLISTS, SURFACES } from '../surface-allowlists.js';
+import { sanitizeTipTap } from './_surfaces.js';
+import { SURFACE_ALLOWLISTS, SURFACES } from './_surfaces.js';
 
 function doc(...children: unknown[]) {
   return { type: 'doc' as const, content: children };

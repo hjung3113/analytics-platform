@@ -1,4 +1,5 @@
 import { isSafeCorrelationId, newRequestId } from './correlation.js';
+import { requestInit } from './request-init.js';
 import { parseRetryAfter } from './retry-after.js';
 import { sendUpload } from './upload-xhr.js';
 
@@ -16,7 +17,7 @@ export type SendRequest = {
   signal?: AbortSignal;
   timeoutMs: number;
   keepalive?: boolean;
-  /** Sent as `X-Correlation-Id` instead of a fresh id (the client-error report's own id, contract §7). */
+  /** Sent as `X-Correlation-Id` instead of a fresh id (the client-error report's own id, or the first session read's, contract §7). */
   correlationId?: string;
 };
 
@@ -41,7 +42,8 @@ export function createTransport({ fetch: fetchImpl, base, createUploadXhr }: Tra
       if (kernelSignal?.aborted) return { kind: 'aborted' };
 
       const url = buildUrl(base, request.path, request.query);
-      const headers: Record<string, string> = { Accept: 'application/json', 'X-Correlation-Id': requestId, ...request.headers };
+      const { headers: common, ...init } = requestInit(requestId);
+      const headers: Record<string, string> = { ...common, ...request.headers };
       if (request.formData) return sendUpload(url, request.formData, headers, requestId, createUploadXhr, { ...request, signal: kernelSignal });
 
       // Manual link instead of AbortSignal.any (not in every in-house browser, #151): the timeout is ours and is
@@ -63,8 +65,7 @@ export function createTransport({ fetch: fetchImpl, base, createUploadXhr }: Tra
           headers,
           body: request.body === undefined ? undefined : JSON.stringify(request.body),
           signal: controller.signal,
-          credentials: 'same-origin',
-          redirect: 'manual',
+          ...init,
           ...(request.keepalive ? { keepalive: true } : {}),
         });
         if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {

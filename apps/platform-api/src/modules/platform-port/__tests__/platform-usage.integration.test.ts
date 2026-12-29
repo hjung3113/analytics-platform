@@ -444,9 +444,9 @@ describe.skipIf(!runIntegration)(
               [person.cookie],
             )
           ).rows[0]?.last_seen_at.getTime() as number;
-        const before = read();
+        const before = await read();
         await record([entry()], person);
-        expect(await read()).toBeGreaterThan(await before);
+        expect(await read()).toBeGreaterThan(before);
       });
     });
 

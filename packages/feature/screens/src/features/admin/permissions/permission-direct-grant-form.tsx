@@ -29,6 +29,8 @@ import {
   Textarea,
   disambiguatePersonLabels,
   personFallbackLabel,
+  useFormSurface,
+  useSurfacePaused,
   type PersonLabelOption,
 } from '@ap/ui';
 import { GROUPED_SELECTION_MESSAGES, GroupedSelectionList } from '@ap/ui';
@@ -56,9 +58,15 @@ import {
   scopeTargetMissing,
 } from '../../../components/PermissionScopeTargetFields';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
-import { HostLink, useHostLang, useHostSeam } from '../../../lib/host/host-seam';
+import { HostLink, useHostLang, useHostSeam, useOptionalHostNavigate } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
 
+import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
+import type { PermissionSelfApproval } from '../settings/use-workspace-settings.js';
+import {
+  judgeSelfTargetedPermissionAction,
+  useConfirmedSessionActor,
+} from './self-targeted-permission-policy.js';
 import { useDirectPermissionGrant, useDirectPermissionGrantBatch } from './useDirectPermissionGrant.js';
 import { PermissionGrantScopeSelect, type GrantScopeKind } from './permission-grant-scope-selects';
 
@@ -86,6 +94,12 @@ type GrantCopy = (typeof PERMISSION_GRANTS_COPY)[GrantLang];
 
 function candidateKey(candidate: DirectGrantCandidate): string {
   return `${candidate.capability}|${candidate.managed_system_id ?? 'workspace'}`;
+}
+
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((item) => set.has(item));
 }
 
 function presetScopeCandidates(candidates: DirectGrantCandidate[], capabilities: readonly string[], system: string) {
@@ -264,14 +278,24 @@ export function PermissionDirectGrantForm({
   const copy = PERMISSION_GRANTS_COPY[useHostLang()];
   const directGrant = copy.directGrant;
   const actors = useWorkspaceActors({ retry: false });
+  const navigate = useOptionalHostNavigate();
   const [actorId, setActorId] = React.useState('');
   const [recipientKind, setRecipientKind] = React.useState<'person' | 'system'>('person');
-  const [busy, setBusy] = React.useState(false);
+  const [recipientKindEdited, setRecipientKindEdited] = React.useState(false);
+  const [fieldsDirty, setFieldsDirty] = React.useState(false);
+  const [pendingOwner, setPendingOwner] = React.useState<symbol | null>(null);
+  const busy = pendingOwner !== null;
+  const setPendingFor = React.useCallback((owner: symbol, nextPending: boolean) => {
+    setPendingOwner((current) => (nextPending ? owner : current === owner ? null : current));
+  }, []);
+  const paused = useSurfacePaused();
   const [seenOpen, setSeenOpen] = React.useState(open);
   const [seenDraft, setSeenDraft] = React.useState(draft);
   if (open !== seenOpen || draft !== seenDraft) {
     setSeenOpen(open);
     setSeenDraft(draft);
+    setRecipientKindEdited(false);
+    setFieldsDirty(false);
     if (!open) {
       setActorId('');
       setRecipientKind('person');
@@ -302,7 +326,6 @@ export function PermissionDirectGrantForm({
     grantOptionsQuery.data?.recipient.id === actorId
       ? grantOptionsQuery.data
       : undefined;
-  const optionsUnconfirmed = grantOptionsQuery.isFetching || grantOptionsQuery.isError;
   const recipientOptionLabels = React.useMemo(
     () => buildRecipientOptionLabels(actors.actors ?? [], copy),
     [actors.actors, copy],
@@ -322,21 +345,45 @@ export function PermissionDirectGrantForm({
   const selectedActor = (actors.actors ?? []).find((actor) => actor.id === actorId);
 
   const prefilledDraft = draft?.actorId === actorId ? draft : undefined;
+  const draftActor = draft ? (actors.actors ?? []).find((item) => item.id === draft.actorId) : undefined;
+  const baselineRecipientKind: 'person' | 'system' = draft
+    ? draftActor?.actor_type === 'system'
+      ? 'system'
+      : 'person'
+    : 'person';
+  const outerDirty =
+    actorId !== (draft?.actorId ?? '') ||
+    (recipientKindEdited && recipientKind !== baselineRecipientKind);
+  const dirty = open && (outerDirty || fieldsDirty);
+
+  const surface = useFormSurface({
+    values: { actorId, recipientKind, fieldsDirty },
+    dirty,
+    active: open,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onClose: () => onOpenChange(false),
+  });
 
   React.useEffect(() => {
     if (open) return;
-    setBusy(false);
+    setPendingOwner(null);
   }, [open]);
 
   function handleActorChange(nextActorId: string) {
     if (busy || nextActorId === actorId) return;
-    setActorId(nextActorId);
+    const proceed = () => {
+      setFieldsDirty(false);
+      setActorId(nextActorId);
+    };
+    if (fieldsDirty) surface.requestExit(proceed);
+    else proceed();
   }
   function handleRecipientKindChange(kind: string) {
     if (busy) return;
     const nextKind = kind === 'system' ? 'system' : 'person';
     if (nextKind === recipientKind) return;
-    setRecipientKind(nextKind);
     const stillSelectable = (actors.actors ?? []).some(
       (actor) =>
         actor.id === actorId &&
@@ -344,7 +391,39 @@ export function PermissionDirectGrantForm({
           ? actor.actor_type === 'system'
           : actor.actor_type !== 'system'),
     );
-    if (!stillSelectable) setActorId('');
+    const proceed = () => {
+      setRecipientKindEdited(true);
+      setRecipientKind(nextKind);
+      if (!stillSelectable) {
+        setFieldsDirty(false);
+        setActorId('');
+      }
+    };
+    if (fieldsDirty && !stillSelectable) surface.requestExit(proceed);
+    else proceed();
+  }
+
+  function handleCreated(
+    item: PermissionGrantAdminItem,
+    submittedContext: string,
+    followUp: DirectGrantReadFollowUp | null,
+  ) {
+    surface.markSaved();
+    setFieldsDirty(false);
+    onCreated(item, submittedContext, followUp);
+  }
+
+  function handleLeaveLink(event: React.MouseEvent<HTMLElement>, href: string, closesDialog: boolean) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (dirty) {
+      event.preventDefault();
+      surface.requestExit(() => {
+        if (closesDialog) onOpenChange(false);
+        navigate?.(href);
+      });
+      return;
+    }
+    if (closesDialog) onOpenChange(false);
   }
 
   function retryActors() {
@@ -356,7 +435,16 @@ export function PermissionDirectGrantForm({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          if (paused) onOpenChange(false);
+          else surface.requestExit();
+        } else onOpenChange(true);
+      }}
+    >
       {open ? (
         <DialogContent
           className="flex max-h-screen flex-col break-keep"
@@ -468,11 +556,12 @@ export function PermissionDirectGrantForm({
               recipientDirectoryActor={selectedActor}
               recipientActorPending={actors.isPending}
               selectionContext={selectionContext}
-              optionsUnconfirmed={optionsUnconfirmed}
               cacheReturnedGrant={cacheReturnedGrant}
-              onClose={() => onOpenChange(false)}
-              onCreated={onCreated}
-              onPendingChange={setBusy}
+              onClose={() => surface.requestExit()}
+              onCreated={handleCreated}
+              onPendingChange={setPendingFor}
+              onDirtyChange={setFieldsDirty}
+              onLeaveLink={handleLeaveLink}
               {...(prefilledDraft
                 ? {
                     initialCandidateKey: `${prefilledDraft.capability}|${prefilledDraft.managedSystemId ?? 'workspace'}`,
@@ -484,7 +573,7 @@ export function PermissionDirectGrantForm({
             />
           ) : (
             <DialogFooter className="shrink-0">
-              <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="secondary" onClick={() => surface.requestExit()}>
                 {directGrant.cancel}
               </Button>
             </DialogFooter>
@@ -492,6 +581,8 @@ export function PermissionDirectGrantForm({
         </DialogContent>
       ) : null}
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }
 
@@ -503,11 +594,12 @@ function DirectGrantFields({
   recipientActorPending,
   activeGrants,
   selectionContext,
-  optionsUnconfirmed,
   cacheReturnedGrant,
   onClose,
   onCreated,
   onPendingChange,
+  onDirtyChange,
+  onLeaveLink,
   initialCandidateKey = '',
   initialScope,
   initialReason = '',
@@ -521,7 +613,6 @@ function DirectGrantFields({
   recipientActorPending: boolean;
   activeGrants: PermissionGrantAdminItem[];
   selectionContext: string;
-  optionsUnconfirmed: boolean;
   cacheReturnedGrant: (item: PermissionGrantAdminItem) => void;
   onClose: () => void;
   onCreated: (
@@ -529,7 +620,9 @@ function DirectGrantFields({
     submittedContext: string,
     followUp: DirectGrantReadFollowUp | null,
   ) => void;
-  onPendingChange: (pending: boolean) => void;
+  onPendingChange: (owner: symbol, pending: boolean) => void;
+  onDirtyChange: (dirty: boolean) => void;
+  onLeaveLink: (event: React.MouseEvent<HTMLElement>, href: string, closesDialog: boolean) => void;
   initialCandidateKey?: string;
   initialScope?: { kind: 'site' | 'site_room'; site: string; room: string };
   initialReason?: string;
@@ -537,11 +630,11 @@ function DirectGrantFields({
 }) {
   const client = useQueryClient();
   const me = useMeBridge();
+  const { signedInActorId, identityPending } = useConfirmedSessionActor(me);
   const { canLink, lang = 'ko' } = useHostSeam();
   const copy = PERMISSION_GRANTS_COPY[lang];
   const directGrant = copy.directGrant;
   const scopeCopy = GRANT_SCOPE_TEXT[lang];
-  const actorId = me.data?.actor.id ?? null;
   const [selectedCandidateKeys, setSelectedCandidateKeys] = React.useState<string[]>(initialCandidateKey ? [initialCandidateKey] : []);
   const [submittedCandidates, setSubmittedCandidates] = React.useState<DirectGrantCandidate[]>([]);
   const [grantScopeKind, setGrantScopeKind] = React.useState<GrantScopeKind>(initialScope?.kind ?? 'managed_system');
@@ -585,6 +678,28 @@ function DirectGrantFields({
     };
   }, []);
 
+  const fieldsDirty =
+    !sameStringSet(selectedCandidateKeys, initialCandidateKey ? [initialCandidateKey] : []) ||
+    grantScopeKind !== (initialScope?.kind ?? 'managed_system') ||
+    scopeSite !== (initialScope?.site ?? '') ||
+    scopeRoom !== (initialScope?.room ?? '') ||
+    presetOrigin !== null ||
+    presetSystem !== '' ||
+    reason.trim() !== initialReason.trim() ||
+    expirationDate !== initialExpirationDate ||
+    !expirationDraftValid ||
+    governanceConfirmed ||
+    policyCitation.trim().length > 0 ||
+    peerReviewerAbsence.trim().length > 0;
+  const onDirtyChangeRef = React.useRef(onDirtyChange);
+  React.useLayoutEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  });
+  React.useEffect(() => {
+    onDirtyChangeRef.current(fieldsDirty);
+    return () => onDirtyChangeRef.current(false);
+  }, [fieldsDirty]);
+
   const selectedCandidates = selectedCandidateKeys.flatMap(key => {
     const candidate = options.candidates.find(item => candidateKey(item) === key);
     return candidate ? [candidate] : [];
@@ -624,10 +739,39 @@ function DirectGrantFields({
     const grant = matchingGrants(candidate).find(item => item.authorizes === false);
     return grant ? [{ grant, candidate }] : [];
   });
-  const isSelfGrant = actorId !== null && options.recipient.id === actorId;
-  const selfGrantForbidden = isSelfGrant && options.self_policy === 'forbidden';
+  const optionsQueryKey = permissionGrantOptionsKey(options.recipient.id);
+  const confirmedGrantOptions = useConfirmedQueryValue<PermissionGrantOptions>(
+    optionsQueryKey,
+    (data) => (data.recipient.id === options.recipient.id ? data : undefined),
+  );
+  const confirmedSelfPolicy = useConfirmedQueryValue<PermissionGrantOptions, PermissionSelfApproval>(
+    optionsQueryKey,
+    (data) => {
+      if (data.recipient.id !== options.recipient.id) return undefined;
+      if (data.self_policy === 'allowed' && !data.self_approval_required) return undefined;
+      return data.self_policy;
+    },
+  );
+  const selfGrantDecision = judgeSelfTargetedPermissionAction(
+    {
+      kind: 'compare',
+      targetActorId: options.recipient.id,
+      signedInActorId,
+      identityPending,
+    },
+    { currentPolicy: confirmedSelfPolicy },
+  );
+  const isSelfGrant = selfGrantDecision.isSelf === true;
+  const selfGrantForbidden = selfGrantDecision.verdict === 'blocked';
+  const selfIdentityPending =
+    selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'identity_pending';
+  const selfIdentityFailed =
+    selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'identity_failed';
+  const selfPolicyPending =
+    selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'policy_pending';
   const selfPolicyUnconfirmed =
-    isSelfGrant && options.self_policy === 'allowed' && !options.self_approval_required;
+    selfGrantDecision.verdict === 'unknown' && selfGrantDecision.cause === 'policy_failed';
+  const optionsPending = confirmedGrantOptions.state === 'unknown';
   const selfEnvelopeRequired = isSelfGrant && options.self_policy === 'allowed';
   const selfEnvelopeReady =
     !selfEnvelopeRequired ||
@@ -639,18 +783,19 @@ function DirectGrantFields({
   const expirationReady = expirationDate === '' || expiration !== undefined;
   // A denied voc.read prerequisite only shows its guidance and deny-list link: the grant itself stays allowed, as before #2420.
   const preflightBlocked = selectedCandidates.some(candidate => candidate.preflight.state !== 'available');
-  const sessionReady = actorId !== null;
   const reasonReady = reason.trim().length > 0 && reason.trim().length <= 2000;
   const blocked = directGrant.blocked;
   // The one source of «권한 부여» being disabled: every blocking condition names itself, so a new condition cannot disable the
   // button without a reason (#2574). Order follows the form, top to bottom.
   const blockers: readonly [boolean, string][] = [
-    [!sessionReady, directGrant.sessionLoading],
-    [optionsUnconfirmed, directGrant.optionLoading],
+    [selfIdentityPending, directGrant.sessionLoading],
+    [selfIdentityFailed, directGrant.sessionUnavailable],
+    [optionsPending, directGrant.optionLoading],
     [selectedCandidate === undefined || selectedCandidates.length !== selectedCandidateKeys.length || !scopeReady, blocked.select],
     [overLimit, directGrant.batchLimit(PERMISSION_BATCH_MAX_ITEMS)],
     [preflightBlocked, blocked.preflight],
     [selfGrantForbidden, directGrant.selfForbidden],
+    [selfPolicyPending, directGrant.optionLoading],
     [selfPolicyUnconfirmed, directGrant.selfPolicyUnavailable],
     [!reasonReady, blocked.reason],
     [!expirationReady || expirationInvalid, blocked.expiration],
@@ -723,8 +868,9 @@ function DirectGrantFields({
             expirationDate,
           }
         : null;
+    const pendingToken = Symbol('direct-grant-submit');
     submitting.current = true;
-    onPendingChange(true);
+    onPendingChange(pendingToken, true);
     setSubmittedCandidates(selectedCandidates);
     const boundary = adminDataBoundary(client);
     const request = batch
@@ -742,7 +888,7 @@ function DirectGrantFields({
       })
       .finally(() => {
         submitting.current = false;
-        onPendingChange(false);
+        onPendingChange(pendingToken, false);
       });
   }
 
@@ -854,7 +1000,7 @@ function DirectGrantFields({
           <p>{labelOf(rejectedCandidate)}: {mappedError}</p>
           {/* A row refused for an open request or a deny keeps the same recovery link the single grant shows. */}
           {submitErrorDestination && canLink(submitErrorDestination.href) ? <HostLink className="w-fit text-accent-primary underline underline-offset-2"
-            to={submitErrorDestination.href} {...(submitErrorDestination.closesDialog ? { onClick: onClose } : {})}>{submitErrorDestination.label}</HostLink> : null}
+            to={submitErrorDestination.href} onClick={(event) => onLeaveLink(event, submitErrorDestination.href, submitErrorDestination.closesDialog)}>{submitErrorDestination.label}</HostLink> : null}
         </div> : null}
         {selectedCandidate && isCapability(selectedCandidate.capability) && isTokenOnlyCapability(selectedCandidate.capability) ? (
           <p className="text-xs text-text-secondary" data-testid="direct-grant-token-only-hint">
@@ -878,7 +1024,7 @@ function DirectGrantFields({
                   key={grant.id}
                   className="w-fit text-accent-primary underline underline-offset-2"
                   to={to}
-                  onClick={onClose}
+                  onClick={(event) => onLeaveLink(event, to, true)}
                 >
                   {labelOf(candidate)} · {label}
                 </HostLink>
@@ -913,7 +1059,7 @@ function DirectGrantFields({
           return <div key={candidateKey(candidate)} className="flex flex-col gap-1 text-sm text-text-secondary">
             {guidance ? <p>{labelOf(candidate)}: <span>{guidance}</span></p> : null}
             {destination && canLink(destination) ? <HostLink className="w-fit text-accent-primary underline underline-offset-2"
-              to={destination} {...(closesDialog ? { onClick: onClose } : {})}>{linkLabel}</HostLink> : null}
+              to={destination} onClick={(event) => onLeaveLink(event, destination, closesDialog)}>{linkLabel}</HostLink> : null}
             {read?.state === 'missing' ? <p>{labelOf(candidate)}: <span>{directGrant.missingReadPrerequisite}</span></p> : null}
             {canAddRead && matchingRead ? <Button type="button" variant="ghost" size="sm" disabled={pending}
               onClick={() => clearErrorAndUpdate(() => setSelectedCandidateKeys(keys => [...keys, candidateKey(matchingRead)]))}>
@@ -1011,8 +1157,16 @@ function DirectGrantFields({
             </label>
           </section>
         ) : null}
-        {actorId === null ? (
+        {selfIdentityPending ? (
           <p className="text-xs text-text-muted">{directGrant.sessionLoading}</p>
+        ) : null}
+        {selfIdentityFailed ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-text-danger-label">
+            <span>{directGrant.sessionUnavailable}</span>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void me.refetch()}>
+              {directGrant.retry}
+            </Button>
+          </div>
         ) : null}
         {mappedError && !rejectedCandidate ? (
           <div role="alert" className="flex flex-col gap-1 text-sm text-text-danger-label">
@@ -1021,7 +1175,7 @@ function DirectGrantFields({
               <HostLink
                 className="w-fit text-accent-primary underline underline-offset-2"
                 to={submitErrorDestination.href}
-                {...(submitErrorDestination.closesDialog ? { onClick: onClose } : {})}
+                onClick={(event) => onLeaveLink(event, submitErrorDestination.href, submitErrorDestination.closesDialog)}
               >
                 {submitErrorDestination.label}
               </HostLink>

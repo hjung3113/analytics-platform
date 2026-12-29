@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import type { MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { readVfDecisionClass } from './domain/vf-item-decision.js';
@@ -53,11 +53,11 @@ async function permissionFlags(deps: LogLifecycleDeps, tx: Tx, actor: PlatformAc
   };
 }
 
-export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaration {
+export function vfReviewEndpoint(deps: LogLifecycleDeps) {
   const cursors = createSealedCursor(vfReviewCursorSchema);
-  return {
+  return markTypedHandler({
     spec: {
-      id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', paramKeys: Object.keys(querySchema.shape),
+      id: 'logLifecycle.vfReviewItems' as const, menuId: 'log-model-round', paramKeys: Object.keys(querySchema.shape),
       permission: 'platform:view', requiresScope: false, context: {}, mergeTimeDomain: false,
     },
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
@@ -83,7 +83,7 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
         const roundOpen = roundStatus === 'open';
         const flags = await permissionFlags(deps, tx, actor, roundOpen);
         if (!snapshot) {
-          return { outcome: 'ok', data: {
+          return { outcome: 'ok' as const, data: {
             verdictRevision: null, decisionSetDigest: null, counts: emptyVfReviewCounts(),
             rows: [], selected: null, nextCursor: null,
             apply: { included: [], excluded: [], missingCount: 0 },
@@ -124,16 +124,16 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
         // #3809 d/e: the link state of each shown item, its issue id only when the viewer can see it; one statement for the page.
         const linkOf = await vfItemIssueLinkStates(tx, viewer, [...window, ...(selectedRow ? [selectedRow] : [])]
           .map(row => ({ requestId, itemId: row.itemId })));
-        const summary = (decision: Pick<Decision, 'decisionId' | 'choice' | 'classification' | 'actorId' | 'recordedAt' | 'decisionVersion'> | null) =>
-          decision && {
-            decisionId: decision.decisionId, choice: decision.choice, classification: readVfDecisionClass(decision),
-            actor: { id: decision.actorId, displayName: actors.get(decision.actorId) ?? '' },
-            recordedAt: decision.recordedAt.toISOString(), version: decision.decisionVersion,
-          };
+        const summary = (decision: Pick<Decision, 'decisionId' | 'choice' | 'classification' | 'actorId' | 'recordedAt' | 'decisionVersion'>) => ({
+          decisionId: decision.decisionId, choice: decision.choice, classification: readVfDecisionClass(decision),
+          actor: { id: decision.actorId, displayName: actors.get(decision.actorId) ?? '' },
+          recordedAt: decision.recordedAt.toISOString(), version: decision.decisionVersion,
+        });
         const rowOut = ({ currentDecision, previousDecision, applyDecision: _apply, applyExclusionReason: _excluded,
           canDecide: _decidable, ...row }: typeof review.rows[number]) => ({
           ...row, ...metadata, roundId, requestId, attemptId,
-          currentDecision: summary(currentDecision), previousDecision: summary(previousDecision),
+          currentDecision: currentDecision && summary(currentDecision),
+          previousDecision: previousDecision && summary(previousDecision),
           ...linkOf({ requestId, itemId: row.itemId }),
         });
         const selected = detail && selectedRow && history ? {
@@ -143,7 +143,7 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
             claimDigest: detail.item.claimDigest, membershipDigest: detail.item.membershipDigest,
             evidenceDigest: detail.item.evidenceDigest, ruleDigest: detail.item.ruleDigest,
           },
-          reason: history.entries[0]?.reason ?? null,
+          reason: history.entries.at(0)?.reason ?? null,
           holdReasonCode: detail.item.holdReasonCode, candidateReasonCode: detail.item.candidateReasonCode,
           contentRef: detail.item.contentRef, membersRef: detail.item.membersRef, evidenceRefs: detail.item.evidenceRefs,
           ruleResultIds: await readVfVisibleRuleLinks(tx, viewer, detail.attemptId, detail.item.ruleResultIds ?? []),
@@ -154,14 +154,16 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
           hasMoreDecisions: history.hasMoreDecisions,
         } : null;
 
-        return { outcome: 'ok', data: {
+        return { outcome: 'ok' as const, data: {
           verdictRevision, decisionSetDigest: review.decisionSetDigest, counts: review.counts,
           rows: window.map(rowOut), selected, nextCursor,
           followups: { ...followups, updateNeeded: review.updateNeeded },
-          apply: { ...review.apply, included: review.apply.included.map(item => ({ ...item, decision: summary(item.decision) })) },
+          apply: { ...review.apply, included: review.apply.included.map(item => ({
+            ...item, decision: item.decision && summary(item.decision),
+          })) },
           ...flags,
         } };
       }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     },
-  };
+  } satisfies MenuEndpointDeclaration);
 }

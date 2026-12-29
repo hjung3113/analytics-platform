@@ -1,7 +1,7 @@
 import { managedScope, validateSiteScope, type GrantScope } from './site-scope-policy.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 // Permission owns the write policy; source object fields are provenance only.
-import { type CapabilityName, type PermissionScopeCandidate, type RoleLevel, isCapability, isNotForUserRole, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';
+import { type CapabilityName, type PermissionScopeCandidate, type RoleLevel, isCapability, isNotForUserRole, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared/core';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY, UnknownCapabilityError } from './capability-registry.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';

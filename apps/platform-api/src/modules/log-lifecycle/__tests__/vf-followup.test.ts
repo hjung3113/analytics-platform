@@ -1,11 +1,16 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import type { vfFollowupRequests } from '../../../db/schema/log-lifecycle.js';
+import { builtInMenuContributions } from '../../../menu-contributions.js';
+import { defined } from '../../../test-support/defined.js';
+import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
+import { hasTypedHandler } from '../../menu-dispatch/types.js';
 import {
   applicableVfDecisions, canTransitionVfFollowup, parseVfFollowupCancel, parseVfFollowupCreate,
   vfDecisionSetDigest, VF_REASON_REENTRY_CANCEL_REASON, type VfFollowupResultReceipt,
 } from '../domain/vf-followup.js';
 import type { VfReviewSnapshotReceipt } from '../domain/vf-review-snapshot.js';
+import type { buildLogLifecycleContribution } from '../index.js';
 
 const requestId = '00000000-0000-4000-8000-00000000000a';
 const firstId = '00000000-0000-4000-8000-000000000001';
@@ -17,6 +22,38 @@ const snapshot = { verdictRevision: 'rev-1', snapshotDigest: digest };
 const item = { itemId: 'A', reviewState: 'decidable', claimDigest: digest, membershipDigest: digest, evidenceDigest: digest, ruleDigest: digest } as const;
 const decision = { ...item, ...snapshot, decisionId: firstId, decisionVersion: 3, decisionDigest: digest };
 const frozen = { itemId: 'A', decisionId: firstId, decisionVersion: 3, decisionDigest: digest };
+
+type FollowupAction = ReturnType<typeof buildLogLifecycleContribution>['actions'][number];
+type FollowupResult<Id extends string> = Awaited<ReturnType<Extract<FollowupAction, { spec: { id: Id } }>['handle']>>;
+
+it('keeps the exact create and cancel success types in the Lifecycle contribution', () => {
+  expectTypeOf<FollowupResult<'logLifecycle.vfFollowupCreate'>>().toEqualTypeOf<{
+    data: {
+      followupId: string;
+      requestId: string;
+      kind: 'apply' | 'remerge';
+      state: 'queued';
+      verdictRevision: string;
+      decisionSetDigest: string | null;
+    };
+    version: null;
+  }>();
+  expectTypeOf<FollowupResult<'logLifecycle.vfFollowupCancel'>>().toEqualTypeOf<{
+    data: { followupId: string; state: 'cancelled' };
+    version: null;
+  }>();
+});
+
+it.each(['logLifecycle.vfFollowupCreate', 'logLifecycle.vfFollowupCancel'])(
+  'registers the typed handler for %s',
+  (id) => {
+    // Registration builds declarations without calling their request-time dependencies.
+    const registry = createMenuDispatchRegistry(builtInMenuContributions({
+      logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
+    } as never));
+    expect(hasTypedHandler(defined(registry.action(id)))).toBe(true);
+  },
+);
 
 describe('VF follow-up input', () => {
   it('canonicalizes both UUIDs and the cancellation reason', () => {

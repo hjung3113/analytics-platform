@@ -24,8 +24,9 @@
    - `container`: 마운트할 요소. Host가 그 위에 React root를 만든다.
    - `declarations`: `createRegistry` 입력 전체(`spaces`, `groups`, `menus`, `permissions`, `carrySets`, `platformHomeMenuId`, `reservedRoots`).
    - `createAssembly({ registry, basePath, retireApp })`: 동기 또는 비동기. `basePath`는 `startAppHost`의 `basePath` 옵션(없으면 `'/'`)으로, 조립이 빌드 환경값(`import.meta.env`)을 직접 읽지 않게 Host가 넘긴다(운영 조립 타입 검사는 Vite 타입 없이 돈다). 답은 `HostAssembly`(`adapter`, `topBarTools`, 선택 `savedViews`·`shareSnapshots`·`addressMode`·`addressStates`·`serverPreferences`·`invalidation`; 상태 주소를 쓰는 조립은 `addressMode: 'state'`와 `addressStates`를 함께 넘기고, 모드 기본값과 저장소가 없을 때의 동작은 [Kernel §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)를 따른다), `{ redirect }`(`redirect`를 한 번 부르고 아무것도 그리지 않는다), `{ screen }`(`PlatformProvider` 없이 그 노드만 그린다) 중 하나다.
-   - `retireApp()`은 조립이 세션 종료를 확인하고 복귀 주소와 복원 가능한 초안을 확보한 뒤 호출한다. React 렌더나 커밋 밖에서 호출하면 Host는 React 루트를 동기적으로 내리고 화면의 정리 작업을 실행한다. 조립은 그 뒤 로그인 안내를 표시하거나 로그인으로 이동한다. React effect에서 세션 종료를 확인한 조립은 주소·초안 확보부터 화면 정리와 로그인 안내·이동까지 커밋 뒤 마이크로태스크(`queueMicrotask`)에서 실행한다.
+   - `retireApp()`은 조립이 세션 종료를 확인하고 복귀 주소와 복원 가능한 초안을 확보한 뒤 호출한다. React 렌더나 커밋 밖에서 호출하면 Host는 React 루트를 동기적으로 내리고 화면의 정리 작업을 실행한다. 조립은 그 뒤 로그인 안내를 표시하거나 로그인으로 이동한다. 계정이 바뀌어 끝난 세션은 로그인 대신 현재 주소를 다시 연다([HTTP 어댑터 계약](../integration/http-adapter-contract.md#6-세션csrf) §6). React effect에서 세션 종료를 확인한 조립은 주소·초안 확보부터 화면 정리와 로그인 안내·이동까지 커밋 뒤 마이크로태스크(`queueMicrotask`)에서 실행한다.
    - `basePath`, `spaceIdMigrations`, `equipmentAxes`, `queryHistory`: 조립자가 주입하는 값. `import.meta.env`와 Vite alias는 쓰지 않는다.
+   - `mainTabs`(선택, 기본 꺼짐): 본 화면에서 live 탭을 쓴다. 시작할 때 한 번 읽는다([ADR-0190](../adr/0190-tabs-reuse-board-model-with-two-lifetimes.md)).
    - `slots(assembly)`: 앱의 `PlatformSlots`. Host는 `contextBar`, `boardEntry`, `topBarTools` 셋만 기본값으로 깔고 주입된 값이 이긴다. 루트가 그릴 때마다 호출되므로 React hook을 쓸 수 있다(hook 순서는 고정). 저장소 변화에 따라 슬롯이 바뀌는 조립은 거기서 구독해 현재 슬롯을 돌려준다.
    - `pendingScreen`(선택): `createAssembly`가 시작 1초 뒤에도 끝나지 않으면 루트에 이 노드를 그리고, 조립 결과나 `StartupFailure`가 그 자리를 바꾸고, `{ redirect }`면 루트를 비운다. 이 노드의 렌더 오류도 `StartupBoundary`가 받아 `StartupFailure`로 보인다. 없으면 기다리는 동안 루트는 비어 있다. Kernel·i18n이 아직 없으므로 `@ap/ui` 부품과 고정 문구만 쓴다. Host는 소유자가 고른 시안 A의 `StartupPending`(«서버에 연결하는 중입니다», 실패 화면과 같은 자리·폭)을 export하고, 이 저장소의 실서버 조립이 이를 넘긴다(#3559).
    - `onAssembly(assembly, registry)`: 앱의 첫 렌더 전에 한 번(`pendingScreen`은 그보다 먼저 그려졌을 수 있다). `children(assembly)`: `PlatformProvider` 안에 붙일 자식. `redirect(url)`: 기본은 `window.location.replace`.
@@ -75,9 +76,15 @@ Registry 검사와 위 §3의 거부는 실수를 막는다. 같은 JS 프로세
    - 없어진 메뉴의 저장물은 남는다: 지우지도 던지지도 않는다(§7, stored items of a removed menu are kept (pinned)). 보드의 기존 «사용할 수 없는 패널» 표시는 바꾸지 않고, 새 표시는 이 시험의 범위가 아니다.
    - 모르는 URL 키 보존.
    - `@ap/kernel` 사본이 둘이면 빌드 실패(§5).
+   - 플랫폼 패키지의 내부 경로 import. 키트의 `check`가 다음 순서로 돌고, 앞 단계가 실패하면 멈춘다.
+     1. `check-imports.mjs`: 스크립트의 import에서 세 가지만 거부한다. `node_modules` 안의 경로, 프로젝트 밖의 경로, 설치된 `@ap/*` 패키지의 `exports`가 내주지 않는 진입(`*` 패턴과 `null` 대상 포함). 판단할 수 없는 것(별칭, 없는 파일, 설치되지 않은 패키지)은 통과시킨다. 스타일 시트는 읽지 않는다.
+     2. `tsc`: 값이나 타입을 가져오는 import가 풀리지 않으면 거부한다. 선언되지 않은 진입과 설치되지 않은 패키지가 여기에 든다. 부수 효과 import(`import '…'`)는 풀리면 그 파일까지 타입을 검사하고, 풀리지 않으면 키트의 설정에서는 오류를 내지 않는다. 스타일 시트의 내용은 보지 않는다.
+     3. `vitest`: 렌더 시험과 적합성 사례를 돌린다.
+
+     스타일 시트는 플랫폼 패키지의 공개 `styles.css` 진입만 import하는 것이 규칙이다. 빌드는 자기가 읽는 시트에서 패키지가 선언하지 않은 진입을 거부한다. `node_modules` 안을 가리키는 파일 경로는 어느 단계도 잡지 못한다.
    - 네트워크 없는 설치.
    - 산출물에 `.map`과 외부 origin이 없음.
-6. **업그레이드 게이트.** 같은 픽스처를 직전 릴리스와 이번 릴리스 tarball로 각각 빌드한다. 조립 코드 변경 0줄이 기준이다.
+6. **업그레이드 게이트.** 같은 픽스처를 직전 릴리스와 이번 릴리스 tarball로 각각 빌드한다. 조립 코드 변경 0줄이 기준이다. SDK 묶음이나 이 검사가 읽는 파일을 바꾼 PR, main push, 수동 실행에서 돈다(`ci.yml`의 `sdk` 출력).
 
 통과 신호: 위 CI 작업이 초록, 오프라인 설치의 외부 요청 0건, 공개 파일에 대한 patch 0개, 각 검사를 끄면 해당 시험이 실패.
 

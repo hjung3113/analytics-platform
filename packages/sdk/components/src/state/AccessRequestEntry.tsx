@@ -2,8 +2,8 @@ import { Loader2 } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { IdSet, PermissionRequestTarget } from '@ap/contracts';
 import { PlatformLink, useI18n, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { useHostPlatform, useHostPlatformOptional } from '@ap/kernel/host';
-import { Button, StatusBadge } from '@ap/ui';
+import { useHostPlatformSelector, useHostPlatformSelectorOptional } from '@ap/kernel/host';
+import { Button, StatusBadge, isFocusUnclaimed } from '@ap/ui';
 import { pageFallbackTarget } from './pageFocus';
 import { ACCESS_REQUEST_READ_KEYS, useAccessRequestState } from './useAccessRequestState';
 
@@ -12,8 +12,7 @@ import { ACCESS_REQUEST_READ_KEYS, useAccessRequestState } from './useAccessRequ
  * comes from a platform grant-table source (`requestableScopes` present). Null → the place renders as without a slot.
  */
 export function useScopeAccessRequest(): AccessRequestSlot | null {
-  const host = useHostPlatformOptional();
-  return host?.session.requestableScopes === undefined ? null : host.slots.accessRequest ?? null;
+  return useHostPlatformSelectorOptional(host => host.session.requestableScopes === undefined ? null : host.slots.accessRequest ?? null);
 }
 
 /**
@@ -21,7 +20,7 @@ export function useScopeAccessRequest(): AccessRequestSlot | null {
  * data, since the target is a permission, not a site. Null when the app injects none. Site and room places use `useScopeAccessRequest`.
  */
 export function useAccessRequestSlot(): AccessRequestSlot | null {
-  return useHostPlatformOptional()?.slots.accessRequest ?? null;
+  return useHostPlatformSelectorOptional(host => host.slots.accessRequest ?? null);
 }
 
 /**
@@ -42,7 +41,7 @@ export function scopeRequestTarget(site: string, roomNames: IdSet, grantedRooms:
  * `kind="link"` is for a target with no in-place dialog (a menu's own permission, L-03 #3764): the action is only the app's form link,
  * busy while the read checks and absent when the read failed (retry stays), as the shell's menu denial card does; no dialog renders.
  * When the entry leaves while it, or its open dialog (portaled, so outside the entry's DOM), holds focus (the grant arrived and
- * the gate closed), focus goes to the main landmark (06 §26), after the dialog's own deferred close autofocus. When the dialog
+ * the gate closed), focus goes to the place of its screen, the main landmark or the side screen's card (06 §26), after the dialog's own deferred close autofocus. When the dialog
  * closes and the opener has been replaced by the pending state, focus goes to the surviving status action.
  */
 export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'action', label, emphasis, exactTarget, renderPendingAction, children }: {
@@ -59,7 +58,7 @@ export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'acti
   renderPendingAction?: (statusHref: string | null) => ReactNode;
   children?: (state: AccessRequestState, action: ReactNode, request: AccessRequestEntryRead) => ReactNode;
 }) {
-  const { url } = useHostPlatform();
+  const url = useHostPlatformSelector(platform => platform.url);
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
   const holder = useRef<HTMLSpanElement>(null);
@@ -73,7 +72,7 @@ export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'acti
     // The dialog's close autofocus returns to the opener only while it is still in the page; a pending replacement is gone,
     // so settle on the surviving status action once that autofocus has run (two timers: it is scheduled the same way).
     if (!next) later(() => {
-      if (!isFocusLost()) return;
+      if (!isFocusUnclaimed()) return;
       const target = holder.current?.querySelector<HTMLElement>('a[href], button:not(:disabled)') ?? pageFallbackTarget(anchor.current);
       target?.focus({ preventScroll: true });
     });
@@ -84,12 +83,12 @@ export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'acti
     return () => {
       // Owned only while focus is really the entry's: on its action, or in its open (portaled) dialog. An open dialog alone is
       // not ownership: focus the user moved elsewhere stays where it is.
-      const inDialog = openRef.current && (dialogFocus.current || isFocusLost());
+      const inDialog = openRef.current && (dialogFocus.current || isFocusUnclaimed());
       if (!element?.contains(document.activeElement) && !inDialog) return;
       // Resolved now: the entry is detached by the time the deferred focus runs.
       const target = pageFallbackTarget(marker ?? element);
       target?.focus({ preventScroll: true });
-      if (inDialog) later(() => { if (isFocusLost()) target?.focus({ preventScroll: true }); });
+      if (inDialog) later(() => { if (isFocusUnclaimed()) target?.focus({ preventScroll: true }); });
     };
   }, []);
   const { Pending, Dialog } = slot;
@@ -103,7 +102,6 @@ export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'acti
 /** What a place needs to word its message by the read: the sentence while the read checks or after it failed. */
 export type AccessRequestEntryRead = { readMessage: string | undefined };
 
-const isFocusLost = () => document.activeElement === null || document.activeElement === document.body;
 // After the dialog's own close autofocus, which Radix schedules in a timer from its unmount.
 const later = (run: () => void) => { setTimeout(() => setTimeout(run)); };
 

@@ -1,9 +1,7 @@
 // PublicUpdateComposer — no editor attach on the public-update surface (#745): its allowlist has no attachmentRef,
 // so the editor cannot hold the node; files go through the dropzone.
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
-import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('sonner', () => ({
@@ -18,6 +16,7 @@ import { useVocPublicUpdateMutation } from '../../../hooks/useVocPublicUpdateMut
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const REPORTER_ID = '00000000-0000-0000-0000-000000000001';
 const ADMIN_ID = '00000000-0000-0000-0000-000000000002';
@@ -77,14 +76,6 @@ const DEFAULT_MUTATION = {
   mutateAsync: vi.fn(),
 };
 
-function wrap() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 describe('<PublicUpdateComposer> editor attach (#745)', () => {
   beforeEach(() => {
     vi.mocked(useVocPublicUpdateMutation).mockReturnValue(
@@ -96,7 +87,7 @@ describe('<PublicUpdateComposer> editor attach (#745)', () => {
   });
 
   it('offers no editor attach button; the dropzone stays', async () => {
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     await waitFor(() => expect(screen.getByTestId('public-update-composer')).toBeInTheDocument());
     expect(screen.queryByTestId('public-update-attach')).not.toBeInTheDocument();
     expect(

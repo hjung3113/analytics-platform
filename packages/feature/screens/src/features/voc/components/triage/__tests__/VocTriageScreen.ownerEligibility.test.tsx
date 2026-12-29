@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { VocTriageScreen } from '../VocTriageScreen';
+import { useTriagePanelDrafts } from '../../../hooks/useTriagePanelState';
 
 noticeHost.notify.mockImplementation(() => 'owner-success');
 beforeAll(registerNoticeHost);
@@ -48,8 +49,10 @@ function json(body: unknown, status = 200) {
 }
 function Harness({ items }: { items: VocListItem[] }) {
   const [selectedId, select] = useState<string | null>(a.id);
+  const panelDrafts = useTriagePanelDrafts();
   return (
     <VocTriageScreen
+      panelDrafts={panelDrafts}
       items={items}
       selectedId={selectedId}
       onSelectVoc={select}
@@ -153,7 +156,7 @@ describe('owner validation race after optimistic confirm (#1172)', () => {
       expect(noticeMessages('error')).toContain(
         '담당자를 배정할 수 없습니다. 배정에 필요한 권한이 없습니다.',
       );
-      expect(screen.getByRole('button', { name: '(미지정)' })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: /배정 후보/ })).toHaveAttribute(
         'aria-pressed',
         'true',
       );

@@ -1,4 +1,5 @@
-import { UUID_PATTERN } from './uuid';
+import { VOC_VIEW_MENUS } from '@ap/feature-screens/global-screens/core';
+import { UUID_PATTERN, isUuid } from './uuid';
 
 export const VOC_ID = UUID_PATTERN;
 
@@ -13,7 +14,7 @@ export function vocTarget(to: string): { menuId: string; params: Record<string, 
   const search = new URLSearchParams(query);
   const keys = [...search.keys()].sort();
   const vocId = search.get('selected');
-  if (keys.length !== 2 || keys[0] !== 'selected' || keys[1] !== 'view' || search.get('view') !== 'my' || vocId === null || !VOC_ID.test(vocId)) return null;
+  if (keys.length !== 2 || keys[0] !== 'selected' || keys[1] !== 'view' || search.get('view') !== 'my' || vocId === null || !isUuid(vocId)) return null;
   return { menuId: 'voc-detail', params: { vocId } };
 }
 
@@ -22,5 +23,5 @@ export function vocListTarget(to: string): { menuId: string } | null {
   if (to.includes('#')) return null;
   const [path, query = ''] = to.split('?') as [string, string?];
   const search = new URLSearchParams(query);
-  return path === '/vocs' && [...search.keys()].join() === 'view' && search.get('view') === 'my' ? { menuId: 'voc' } : null;
+  return path === '/vocs' && [...search.keys()].join() === 'view' && search.get('view') === 'my' ? { menuId: VOC_VIEW_MENUS.my.menuId } : null;
 }

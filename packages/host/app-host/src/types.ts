@@ -44,6 +44,8 @@ export type StartAppHostOptions<A extends HostAssembly = HostAssembly> = {
   equipmentAxes: readonly EquipmentAxisDescriptor[];
   /** Product name the shell appends to the tab title (`<menu> — <system> · <product>`); absent → no product part. */
   productName?: string;
+  /** Keeps live tabs on the main screen (`PlatformProvider` `mainTabs`); absent → no tabs. Read once, at the start. */
+  mainTabs?: boolean;
   queryHistory: QueryHistoryStore;
   /** App slots; the Host puts `contextBar`, `boardEntry` and `topBarTools` UNDER these, so an injected value wins. Called in the root's render on every render: it may use React hooks (keep the hook order fixed), so an assembler whose slots depend on a store subscribes there and returns the current slots. */
   slots?: (assembly: A) => PlatformSlots;

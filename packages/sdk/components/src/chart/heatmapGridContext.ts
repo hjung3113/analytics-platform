@@ -6,6 +6,8 @@ export type HeatmapGridSpec = { xCount: number; yCount: number };
 export type HeatmapGridState = { spec: HeatmapGridSpec; measured: boolean };
 
 export const heatmapSizeByGrid = new WeakMap<HeatmapGridSpec, [number, number]>();
+/** The laid-out plot width of the engine that draws this heatmap. During its layout pass, the width that pass has reached. */
+export const heatmapPlotWidthByGrid = new WeakMap<HeatmapGridSpec, () => number | undefined>();
 export const heatmapHoverByDom = new WeakMap<HTMLElement, (point?: [string, string]) => void>();
 
 /** Internal context letting AnalysisChart heatmaps pass cell counts to EChartImpl without changing public EChartProps. */

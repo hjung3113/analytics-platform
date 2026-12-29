@@ -1,6 +1,6 @@
 import { EQUIPMENT_SELECTION_DIMENSION, type PanelDeclaration, type PanelInputs } from '@ap/contracts';
 import { CYCLE_EQUIPMENT_SELECTION_KEY, cycleDistEndpoint, cycleExportEndpoint, cycleKpiEndpoint, cycleSlowPageEndpoint, cycleTrendEndpoint } from './endpoints';
-import { ANALYTICS_MESSAGES as M } from './messages';
+import { CYCLE_PANEL_LABELS as M } from './manifestLabels';
 
 const context = ['scopeId', 'time', 'roomNames', 'line', 'prcGroup', 'condition', 'selection', 'lot', 'ppid', 'recipe', 'metric'] as const;
 export const CYCLE_CONDITION_PRESET = { key: 'conditionSet', default: 'equipment' } as const;

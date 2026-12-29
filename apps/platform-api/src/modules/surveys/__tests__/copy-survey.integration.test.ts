@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 
 import {
-  AUDIT_EVENT_DETAIL_SCHEMAS,
+  SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS,
   surveyCopySourceResponseSchema,
   surveyCopySourcesResponseSchema,
   surveyDetailDtoSchema,
@@ -319,7 +319,7 @@ describe.skipIf(!runIntegration)('Saved Survey definition reuse (#1074)', () => 
       expect(provenance?.question_count).toBe(2);
       for (const row of audits.rows)
         expect(
-          AUDIT_EVENT_DETAIL_SCHEMAS[
+          SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS[
             row.event_type as 'survey_created' | 'survey_question_created'
           ].parse(row.detail),
         ).toEqual(row.detail);

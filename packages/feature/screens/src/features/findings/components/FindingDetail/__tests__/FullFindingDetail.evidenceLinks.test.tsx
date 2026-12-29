@@ -13,12 +13,14 @@ import {
 
 import { type HostLinkProps, type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { FullFindingDetail } from '../FullFindingDetail';
+import { jsonResponse } from '../../../../../test/json-response';
 
 vi.mock('../../../hooks/useEvidenceHighlights', () => ({
   useEvidenceHighlights: () => ({ data: [], isLoading: false, isError: false }),
 }));
 
-vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({
+vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../../lib/cross-system/usePermissionCheckBridge')>()),
   usePermissionCheckBridge: () => ({ data: { state: 'approved' } }),
 }));
 
@@ -164,13 +166,6 @@ function makeRestrictedLink(id: string, visibilityState: 'hidden' | 'denied') {
     updated_at: null,
     visibility_state: visibilityState,
   };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
 }
 
 function renderWithSeam(ui: React.ReactElement) {

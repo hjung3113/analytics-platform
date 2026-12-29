@@ -1,9 +1,13 @@
 import type { ECharts } from 'echarts/core';
 import { formatText, type Lang } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { downloadBlob } from '../table/download';
+import { chartAxisTextStyle, rowAxisFont } from './chartMarks';
+import { wrapText } from './chartTextFit';
+import { chartTextLineHeight } from './chartTextMeasure';
 import { chartTheme } from './EChart';
+import type { TimelineFrame } from './timeline/timelineHost';
 
 export type ImageCopyOutcome = 'copied' | 'downloaded' | 'failed';
 
@@ -33,10 +37,10 @@ const IMAGE_COPY_KEY = {
   copied: 'chartImageCopied',
   downloaded: 'chartImageDownloaded',
   failed: 'chartImageFailed',
-} as const satisfies Record<ImageCopyOutcome, keyof typeof COMPONENTS_MESSAGES>;
+} as const satisfies Record<ImageCopyOutcome, keyof typeof CHART_MESSAGES>;
 
 export function imageCopyText(outcome: ImageCopyOutcome, lang: Lang): string {
-  return formatText(COMPONENTS_MESSAGES[IMAGE_COPY_KEY[outcome]], lang);
+  return formatText(CHART_MESSAGES[IMAGE_COPY_KEY[outcome]], lang);
 }
 
 const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
@@ -50,7 +54,7 @@ const PRINT_GUARD_MS = 60_000;
 let printBusyUntil = 0;
 
 export function imagePrintFailedText(lang: Lang): string {
-  return formatText(COMPONENTS_MESSAGES.chartPrintFailed, lang);
+  return formatText(CHART_MESSAGES.chartPrintFailed, lang);
 }
 
 /**
@@ -107,21 +111,54 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([out], { type });
 }
 
-/** The chart as PNG at 2× on the current surface colour; the toolbox is left out. */
-export function echartImageBlob(instance: ECharts | null): Blob {
+const IMAGE_RATIO = 2;
+/** The unit line over the picture, in CSS px: the row that one line takes and its distance from the left edge. */
+const UNIT_ROW = { height: 24, left: 16 } as const;
+/** From one line of it to the next, as a multiple of the height of the letters. */
+const UNIT_LINE_HEIGHT = 1.3;
+
+/** The chart as PNG at 2× on the current surface colour; the toolbox is left out. `unitLine` says the units that the canvas does not, and is painted over the plot. */
+export function echartImageBlob(instance: ECharts | null): Blob;
+export function echartImageBlob(instance: ECharts | null, unitLine: string): Blob | Promise<Blob>;
+export function echartImageBlob(instance: ECharts | null, unitLine = ''): Blob | Promise<Blob> {
   if (!instance || instance.isDisposed?.()) throw new Error('chart is not ready');
-  return dataUrlToBlob(instance.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: readColorToken('surface-card'), excludeComponents: ['toolbox'] }));
+  const backgroundColor = readColorToken('surface-card');
+  if (!unitLine) return dataUrlToBlob(instance.getDataURL({ type: 'png', pixelRatio: IMAGE_RATIO, backgroundColor, excludeComponents: ['toolbox'] }));
+  // The chart's own canvas, so no picture is decoded again, and its text, colours and font are read in the same step as the plot.
+  const plot = instance.renderToCanvas({ pixelRatio: IMAGE_RATIO, backgroundColor });
+  return canvasBlob(withUnitLine(plot, unitLine, backgroundColor));
+}
+
+function withUnitLine(plot: HTMLCanvasElement, text: string, backgroundColor: string): HTMLCanvasElement {
+  const font = rowAxisFont();
+  const lines = wrapText(text, plot.width / IMAGE_RATIO - 2 * UNIT_ROW.left, font);
+  const lineHeight = Math.ceil(chartTextLineHeight(font) * UNIT_LINE_HEIGHT);
+  const row = (UNIT_ROW.height + (lines.length - 1) * lineHeight) * IMAGE_RATIO;
+  const out = document.createElement('canvas');
+  out.width = plot.width; out.height = plot.height + row;
+  const ctx = out.getContext('2d');
+  if (!ctx) throw new Error('no canvas context');
+  ctx.fillStyle = backgroundColor; ctx.fillRect(0, 0, out.width, out.height);
+  ctx.font = `${font.fontWeight} ${font.fontSize * IMAGE_RATIO}px ${font.fontFamily}`;
+  ctx.fillStyle = chartAxisTextStyle().color; ctx.textBaseline = 'middle';
+  lines.forEach((line, i) => { ctx.fillText(line, UNIT_ROW.left * IMAGE_RATIO, (UNIT_ROW.height / 2 + i * lineHeight) * IMAGE_RATIO); });
+  ctx.drawImage(plot, 0, row);
+  return out;
 }
 
 const canvasBlob = (canvas: HTMLCanvasElement) => new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('empty canvas'))), 'image/png'));
 
 /**
- * LaneTimeline: the axis canvas over the data canvas and the overlay canvas (the visible range, backing-store pixels) on the surface colour. The lane names are DOM,
- * not canvas, so they are drawn into the left gutter from the label cells at their scrolled positions.
+ * Layer the visible canvases on the surface colour, then paint the fitted names in the gutter.
+ * `frame` is the one that painted the bars, so each name stands beside its own row.
  */
-export function laneImageBlob(parts: { axis: HTMLCanvasElement | null; plot: HTMLCanvasElement | null; overlay?: HTMLCanvasElement | null; labels: HTMLElement | null; scroll: HTMLElement | null }): Promise<Blob> {
-  const { axis, plot, overlay, labels, scroll } = parts;
-  if (!axis || !plot) return Promise.reject(new Error('timeline is not ready'));
+export function laneImageBlob(parts: {
+  axis: HTMLCanvasElement | null; plot: HTMLCanvasElement | null; overlay?: HTMLCanvasElement | null;
+  labels: HTMLElement | null; names: readonly string[];
+  frame: Pick<TimelineFrame, 'scroll' | 'height' | 'ratio'> | undefined;
+}): Promise<Blob> {
+  const { axis, plot, overlay, labels, names, frame } = parts;
+  if (!axis || !plot || !frame) return Promise.reject(new Error('timeline is not ready'));
   const out = document.createElement('canvas');
   out.width = Math.max(axis.width, plot.width); out.height = axis.height + plot.height;
   const ctx = out.getContext('2d');
@@ -129,16 +166,16 @@ export function laneImageBlob(parts: { axis: HTMLCanvasElement | null; plot: HTM
   ctx.fillStyle = readColorToken('surface-card'); ctx.fillRect(0, 0, out.width, out.height);
   ctx.drawImage(axis, 0, 0); ctx.drawImage(plot, 0, axis.height);
   if (overlay) ctx.drawImage(overlay, 0, axis.height); // selection layer; transient hover is never drawn on a canvas
-  if (labels && scroll) {
-    const ratio = plot.clientWidth ? plot.width / plot.clientWidth : 1;
+  if (labels) {
+    const { scroll: offset, height, ratio } = frame;
     const style = getComputedStyle(labels);
     // The scroller clips a partly visible row on screen; the copy must not spill it into the axis strip.
-    ctx.save(); ctx.beginPath(); ctx.rect(0, axis.height, out.width, Math.min(plot.height, scroll.clientHeight * ratio)); ctx.clip();
+    ctx.save(); ctx.beginPath(); ctx.rect(0, axis.height, out.width, Math.min(plot.height, height * ratio)); ctx.clip();
     ctx.fillStyle = chartTheme().axisLabel.color; ctx.font = `${12 * ratio}px ${style.fontFamily}`; ctx.textBaseline = 'middle';
-    for (const cell of Array.from(labels.children) as HTMLElement[]) {
-      const top = cell.offsetTop - scroll.scrollTop;
-      if (top + cell.offsetHeight < 0 || top > scroll.clientHeight) continue;
-      ctx.fillText(cell.textContent ?? '', 8 * ratio, axis.height + (top + cell.offsetHeight / 2) * ratio, Math.max(0, cell.offsetWidth - 16) * ratio);
+    for (const [row, cell] of (Array.from(labels.children) as HTMLElement[]).entries()) {
+      const top = cell.offsetTop - offset;
+      if (top + cell.offsetHeight < 0 || top > height) continue;
+      ctx.fillText(names[row] ?? '', 8 * ratio, axis.height + (top + cell.offsetHeight / 2) * ratio);
     }
     ctx.restore();
   }

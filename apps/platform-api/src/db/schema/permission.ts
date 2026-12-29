@@ -20,7 +20,7 @@ import {
   PERMISSION_GROUP_KINDS,
   PERMISSION_REQUEST_STATUSES,
   type PermissionGroupKind,
-} from '@ap/feature-shared/enums';
+} from '@ap/feature-shared/core';
 import { sql } from 'drizzle-orm';
 import { boolean, check, index, integer, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 

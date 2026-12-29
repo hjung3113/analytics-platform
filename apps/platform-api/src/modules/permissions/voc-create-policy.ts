@@ -6,7 +6,7 @@
 //   platform    -> the registry-owned 「플랫폼」 system is always open, whatever its stored mode.
 // An explicit deny wins over everyone including Admin, like every other capability (05-permission-policy §Check Order).
 
-import type { VocCreateMode } from '@ap/feature-shared/enums';
+import type { VocCreateMode } from '@ap/feature-shared/core';
 import type { Tx } from '../../db/tx.js';
 import { listLiveManagedSystemsForVocCreate } from '../managed-systems/read-projections.js';
 import { PLATFORM_MANAGED_SYSTEM_EXTERNAL_KEY } from '../managed-systems/registry-keys.js';

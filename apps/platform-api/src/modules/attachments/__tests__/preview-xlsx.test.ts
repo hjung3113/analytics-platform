@@ -58,6 +58,15 @@ const window = { from: 1, limit: 500 };
 const read = (bytes: Buffer, input: Partial<Omit<Parameters<typeof previewXlsx>[0], 'source'>> = {}) =>
   previewXlsx({ source: Readable.from([bytes]), window, ...input });
 
+// Runner bounds, not speed budgets. The admission and teardown cases below end as soon as the code settles its promises, and
+// the waiter budgets in them are 0-500 ms. A run past the bound means a preview slot or a destroy callback was never released
+// (a hang), which the bound reports in about a second instead of after the package's 15 s. A case that first sets up a
+// directory or ends a source has the larger bound.
+const SETUP_HANG_LIMIT_MS = 1000;
+const HANG_LIMIT_MS = 800;
+// The first preview answers before the stale-directory sweep, which its test holds back: a longer run means it waited for the sweep.
+const UNDELAYED_PREVIEW_LIMIT_MS = 800;
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
@@ -355,7 +364,7 @@ describe('XLSX preview resource guards', () => {
     await expect(failed).resolves.toEqual({ ok: false, code: 'preview.unsupported' });
     expect(source.closed).toBe(true);
     expect(openSource).toHaveBeenCalledOnce();
-  }, 1000);
+  }, SETUP_HANG_LIMIT_MS);
 
   it('waits for destruction of an already-ended source', async () => {
     const destroying = deferred<undefined>();
@@ -382,7 +391,7 @@ describe('XLSX preview resource guards', () => {
       await result;
     }
     expect(source.closed).toBe(true);
-  }, 1000);
+  }, SETUP_HANG_LIMIT_MS);
 
   it('maps a delayed source teardown error after reading a valid workbook', async () => {
     const bytes = await simpleWorkbook();
@@ -409,7 +418,7 @@ describe('XLSX preview resource guards', () => {
     expect(await previewXlsx({ source, window })).toEqual({ ok: false, code: 'preview.unsupported' });
     expect(source.readableEnded).toBe(true);
     expect(source.closed).toBe(true);
-  }, 800);
+  }, HANG_LIMIT_MS);
 
   it('sweeps stale XLSX directories once on first use without delaying the preview', async () => {
     const { tmpdir: realTmpdir } = await vi.importActual<typeof import('node:os')>('node:os');
@@ -450,7 +459,7 @@ describe('XLSX preview resource guards', () => {
       clock.mockRestore();
       await real.rm(root, { recursive: true, force: true });
     }
-  }, 800);
+  }, UNDELAYED_PREVIEW_LIMIT_MS);
 
   it('times out when the source silently destroys itself mid-copy and admits the next waiter', async () => {
     const admission = createPreviewAdmission(1);
@@ -474,7 +483,7 @@ describe('XLSX preview resource guards', () => {
     expect(source.closed).toBe(true);
     expect(source.readableEnded).toBe(false);
     expect(openSource).toHaveBeenCalledOnce();
-  }, 800);
+  }, HANG_LIMIT_MS);
 
   it('retries a transient directory removal failure before admitting the next waiter', async () => {
     const admission = createPreviewAdmission(1);
@@ -505,7 +514,7 @@ describe('XLSX preview resource guards', () => {
       await Promise.allSettled([preview, next]);
       await real.rm(defined(temps[0]).path, { recursive: true, force: true });
     }
-  }, 800);
+  }, HANG_LIMIT_MS);
 
   it('logs an exhausted directory removal and admits the next waiter after the attempts', async () => {
     const admission = createPreviewAdmission(1);
@@ -545,7 +554,7 @@ describe('XLSX preview resource guards', () => {
       vi.mocked(rm).mockImplementation(remove);
       await real.rm(defined(temps[0]).path, { recursive: true, force: true });
     }
-  }, 800);
+  }, HANG_LIMIT_MS);
 
   it('times out waiting for a preview slot and makes the slot available after cancellation', async () => {
     const admission = createPreviewAdmission(1);

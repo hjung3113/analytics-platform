@@ -2,10 +2,11 @@
 //
 //   e2e            'all'            every spec (non-PR events and PR fail-safes below)
 //                  'none'           no main-config or base-path specs (Storybook can still select one shard)
-//                  'base-path-only' only the base-path run (its spec changed); the main-config run is skipped
+//                  'base-path-only' only the base-path run (its spec or a source it guards changed); the main-config run is skipped
 //                  '<a.spec.ts> …'  space-separated spec file names under apps/platform-e2e/tests/ (all exist; never base-path.spec.ts)
 //   e2e_base_path  'true' | 'false'  whether the base-path run (`pnpm e2e:base-path`) runs
 //   e2e_storybook  'true' | 'false'  whether shard 1 runs the Storybook browser suite
+//   e2e_perf       'true' | 'false'  whether shard 1 runs the benchmark launch check (`launch.live.mjs`; it needs the Playwright image's browser)
 //   e2e_shards     JSON matrix: 8 for 'all'; for a PR spec selection one shard per SHARD_BUDGET_SECONDS of estimated test time (1..8, #3471)
 //   e2e_total      number of shards in the matrix
 //   e2e_kit        'true' on push and dispatch; kit browser checks are release-only
@@ -18,8 +19,18 @@
 //     (it would become a regex filter)                    → all
 //   packages/sdk/components/src/{chart,dock,drawer}/ source → also contract-chart, log-lifecycle and menu-depths (#4044)
 //   packages/sdk/components/src/dock/ and packages/sdk/shell/src/board/ source → also contract-board
+//   packages/sdk/components/src/{workspace,dock}/ and menus/mars/hw-time/src/ source → also hw-time-motion-range, hw-time-scroll-line and 4493-baseline-hwtime-geometry (#4493, #4753)
+//   packages/sdk/components/src/workspace/ source → also contract-board and 4493-baseline-hosts (#3660)
+//   platform/improvement-items/src/ source → also contract-improvement-items and contract-improvement-analysis-entry (#4903)
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
-//     (neither rule counts __tests__/, __fixtures__/, *.test.* or *.md)
+//   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
+//   the page, query bar and focus hook files that hand focus on when the conditions line leaves → also conditions-line-focus (#4819)
+//   the area that keeps focus, the VOC focus handover hook, the three screens the spec opens and what makes their controls leave (select, cursor paging, issue table, triage controller) → also screen-focus (#4819)
+//   the shared modal dialog files and DetailDrawer.tsx → also dialog-focus (#4968)
+//   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
+//     downloads from a built app, and this code decides that (#4443)
+//     (none of these source rules counts __tests__/, __fixtures__/, *.test.* or *.md; the fixture folders named for geometry count whole)
+//     (the base-path rule also skips src/test-setup.* and src/test-support.* of these three, and src/dev/fixtures/)
 //   every other path (product code, helpers, config, docs) → needs nothing; main push runs every spec after the merge
 // A PR selection's shard count comes from its estimated test time (#3471): test calls counted statically in each spec × that file's seconds a test
 // (apps/platform-e2e/shard-weights.json). The count is an estimate calibrated on the observed suite (see TEST_CALL below); the budget's margin
@@ -54,16 +65,37 @@ const E2E_TEST_FILE = /^apps\/platform-e2e\/tests\/.*\.(?:spec|test)\.[cm]?[jt]s
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
 // #4044: main went red after chart, dock and drawer merges, because a PR that changes only product code ran no spec.
 // A PR that changes this SDK code also runs these specs. Tests, fixtures and documents beside the code cannot change what a browser shows.
-const sdkSource = (folders) => new RegExp(`^packages/sdk/(?:${folders})/(?!(?:.*/)?__(?:tests|fixtures)__/)(?!.*(?:\\.test\\.[cm]?[jt]sx?|\\.md)$)`);
+const source = (folders) => new RegExp(`^(?:${folders})/(?!(?:.*/)?__(?:tests|fixtures)__/)(?!.*(?:\\.test\\.[cm]?[jt]sx?|\\.md)$)`);
+const sdkSource = (folders) => source(`packages/sdk/(?:${folders})`);
+// Unit-test support at a source root and the standalone fixture pages: no cold open downloads them (#4443).
+const COLD_OPEN_TEST_ONLY = /\/src\/(?:test-(?:setup|support)\.[cm]?[jt]sx?$|dev\/fixtures\/)/;
 const heldGeometryOwners = '(?:components|ui|kernel|contracts)';
 const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
-  // The longest spec by far, so only for the code it exercises: the board and the dock it is drawn with.
+  // The longest spec by far, so only for the code it exercises: the board and the dock it is drawn with (and the workspace, below).
   { path: sdkSource('components/src/dock|shell/src/board'), specs: ['contract-board.spec.ts'] },
+  { path: /^packages\/sdk\/components\/src\/visibleArea\.ts$/, specs: ['hw-time-scroll-line.spec.ts'] },
+  // #4493, #4753: workspace, dock and HW Time menu code can each break the HW Time workspace screen alone, so each runs the specs that open it.
+  { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', 'hw-time-scroll-line.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
+  // #3660: a workspace PR that ran only those left four tests in these two specs failing on main. They check saved layouts and row heights on other menus.
+  { path: sdkSource('components/src/workspace'), specs: ['contract-board.spec.ts', '4493-baseline-hosts.spec.ts'] },
+  // #4903: the only platform/ screen here, because all of its screen code is in its own package. If a screen package change fails E2E on main, decide again whether to add that screen.
+  { path: source('platform/improvement-items/src'), specs: ['contract-improvement-items.spec.ts', 'contract-improvement-analysis-entry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
-  { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
+  { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC, 'drawer-focus.spec.ts'] },
+  // #4819: jsdom keeps focus on controls a browser takes it from, so where focus goes is checked only in these two specs.
+  { path: sdkSource('components/src/drawer'), specs: ['drawer-focus.spec.ts'] },
+  { path: /^packages\/sdk\/(?:components\/src\/archetypes\/(?:PlatformPage|WorkspaceQueryBar)|components\/src\/state\/useDetachFocusFallback|shell\/src\/context\/(?:QueryBar|GlobalContextBar))\.tsx?$/, specs: ['conditions-line-focus.spec.ts'] },
+  { path: /^(?:packages\/sdk\/(?:ui\/src\/(?:useFocusHome|components\/shadcn\/select)|kernel\/src\/query\/cursor-paging|shell\/src\/tabs\/TabStrip|components\/src\/drawer\/DetailDrawer)|packages\/feature\/screens\/src\/(?:components\/useFocusHandOver|features\/(?:log-lifecycle\/(?:RoundScreen|Discussion|VfReviewPanel)|voc\/components\/triage\/(?:PanelContent|TriagePanel|VocTriageScreen)|voc\/components\/triage\/useVocTriageScreenController))|menus\/log-dev\/(?:log-cross\/src\/pages\/DefectsPage|log-models\/src\/pages\/(?:WorkspaceMaterials|WorkspaceUpload|RegistrationAttachments)))\.tsx?$/, specs: ['screen-focus.spec.ts'] },
+  // #4971: the document-wide focus-home arbiter affects screen, drawer and dialog focus recovery alike.
+  { path: /^packages\/sdk\/ui\/src\/focusHome\.ts$/, specs: ['dialog-focus.spec.ts', 'drawer-focus.spec.ts', 'screen-focus.spec.ts'] },
+  // #4968: the shared modal dialogs, and the drawer that must not claim focus from them.
+  { path: /^packages\/sdk\/(?:components\/src\/drawer\/DetailDrawer|ui\/src\/components\/(?:useDialogKeepsFocus|shadcn\/(?:dialog|alert-dialog|sheet)))\.tsx?$/, specs: ['dialog-focus.spec.ts'] },
+  { path: /^apps\/platform-web\/src\/dev\/(?:fixtures\/field-rows\/|__tests__\/field-rows\.fixture\.tsx$)/, specs: ['contract-field-rows.spec.ts'] },
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
+  // #4443: the cold-open check. `base-path.spec.ts` sets `e2e_base_path`, it is never a main-config filter.
+  { path: source('packages/sdk/shell/src|packages/host/app-host/src|apps/platform-web'), except: COLD_OPEN_TEST_ONLY, specs: [BASE_PATH_SPEC] },
 ];
 // The Storybook suite checks table, detail and form rendering with the shared theme and typography CSS.
 const STORYBOOK_INPUTS = [
@@ -81,16 +113,19 @@ const STORYBOOK_INPUTS = [
   /^packages\/sdk\/ui\/src\/rich-content\/(?:RichEditor(?:Impl)?|toolbar\/AttachButton)\.tsx$/,
   /^packages\/sdk\/components\/src\/(?:RadioGroup|forms\/FormSurface|people\/(?:EntityPicker|PersonPicker)|activity\/RichCommentComposer|status-change\/StatusChangeControl)\.tsx$/,
   /^packages\/sdk\/components\/src\/visibleArea\.ts$/,
+  /^packages\/sdk\/components\/src\/(?:state\/StatCard|archetypes\/Panel|chart\/FrameSummary)\.tsx$/,
   /^packages\/sdk\/(?:components\/src\/styles\.css|ui\/src\/styles\/[^/]+\.css)$/,
   /^tooling\/storybook\//,
   /^apps\/platform-e2e\/(?:tests-storybook\/|(?:package\.json|playwright\.storybook\.config\.ts|tests\/(?:origin-guard|support)\.ts|tests-real\/port\.ts)$)/,
   /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:classify-changes\.mjs|select-e2e\.mjs|e2e-verdict\.sh))$/,
 ];
-const storybookInput = (file) => {
-  // Git can quote the path. The watched prefixes use ASCII.
-  const path = file.startsWith('"') && file.endsWith('"') ? file.slice(1, -1) : file;
-  return !path.endsWith('.md') && STORYBOOK_INPUTS.some(pattern => pattern.test(path));
-};
+// #4443: the benchmark launch check (`launch.live.mjs`) needs the pinned browser, so it runs in the Playwright image job, never in Platform static.
+const PERF_INPUTS = [
+  /^apps\/platform-e2e\/scripts\/perf\/(?!.*\.md$)/,
+  /^\.github\/(?:workflows\/ci\.yml|scripts\/(?:select-e2e\.mjs|e2e-verdict\.sh))$/,
+];
+const perfInput = (file) => !file.endsWith('.md') && PERF_INPUTS.some(pattern => pattern.test(file));
+const storybookInput = (file) => !file.endsWith('.md') && STORYBOOK_INPUTS.some(pattern => pattern.test(file));
 // A static count of matching call sites in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`; two on one line
 // count two, and a literal `test.each(...)` counts none. Calibrated on the observed suite, not exact: a loop that registers many tests at one
 // call site counts once, and nothing bounds that
@@ -98,7 +133,7 @@ const storybookInput = (file) => {
 const TEST_CALL = /\btest(?:\.(?:only|skip|fixme|fail|slow))?\s*\(/g;
 
 const FULL_SHARDS = 8;
-const INTEGRATION_SHARDS = 3;
+const INTEGRATION_SHARDS = 2;
 // #3471: estimated test time one shard of a PR selection may get, 600 s, chosen from #3469's numbers. The shard job's timeout is 30 minutes, and
 // CI is slower per test than the weights (measured on one worker): #3469's 13 specs (329 tests) estimate at about 30 minutes, and its single
 // shard passed 276 tests before it was cancelled at 30 minutes, setup included. The margin covers setup, that slower pace and the undercount
@@ -106,7 +141,7 @@ const INTEGRATION_SHARDS = 3;
 // call site: such a spec still counts as its call sites.
 export const SHARD_BUDGET_SECONDS = 600;
 // Six workspace jobs leave four PR slots in .github/ci-budget.json (budget 10; two PRs fit the account's 20 runners):
-// one suite alone uses up to three shards; a server PR with a one-shard E2E runs 3 + 1 = 4; when both need more than one shard, each gets two (2 + 2 = 4; #3100, #4032).
+// E2E alone uses up to three shards; integration has two (#4451); a server PR with a one-shard E2E runs 2 + 1 = 3; when E2E needs more, each gets two (2 + 2 = 4; #3100, #4032).
 export const PR_ALL_PARALLEL = 3;
 export const SHARED_PARALLEL = 2;
 // The largest matrix a PR may get (the fail-safe 'all'); the workflow budget test sizes dynamic matrices with it.
@@ -141,23 +176,20 @@ export function select({ event, files, fullInput, exists, estimate }) {
   const list = files.filter(Boolean);
   if (list.length === 0) return { ...ALL };
   const specs = new Set();
-  let basePath = false;
-  for (const f of list) {
-    // Git quotes paths with special characters. Recognize quoted spec paths for the fail-safe only.
-    const quoted = f.startsWith('"') && f.endsWith('"');
-    const path = quoted ? f.slice(1, -1) : f;
+  for (const path of list) {
     const spec = SPEC.exec(path);
     if (spec) {
       const [, name] = spec;
-      if (quoted || !SAFE_NAME.test(name)) return { ...ALL };
+      if (!SAFE_NAME.test(name)) return { ...ALL };
       if (!exists(name)) continue;
-      if (name === BASE_PATH_SPEC) basePath = true;
-      else specs.add(name);
+      specs.add(name);
       continue;
     }
     if (E2E_TEST_FILE.test(path)) return { ...ALL };
-    for (const rule of WATCHED) if (rule.path.test(path)) for (const name of rule.specs) if (exists(name)) specs.add(name);
+    for (const rule of WATCHED) if (rule.path.test(path) && !rule.except?.test(path)) for (const name of rule.specs) if (exists(name)) specs.add(name);
   }
+  // The base-path spec has its own run and config; the rest are main-config filters.
+  const basePath = specs.delete(BASE_PATH_SPEC);
   const names = [...specs].sort();
   const base = String(basePath);
   if (names.length > 0) {
@@ -202,7 +234,7 @@ export function run(env, cwd, { stderr = process.stderr, exists = (name) => exis
   if (result.e2e === 'all' && env.FULL_INPUT !== 'true') {
     let why = 'unsafe spec filename or an E2E test file that cannot be named';
     if (event !== 'pull_request') why = `event "${event}"`;
-    else if (files === null) why = 'changed files unknown (base missing or git failed)';
+    else if (files === null) why = 'changed files unknown (base missing, git failed or a file name that Git quotes)';
     else if (files.length === 0) why = 'empty diff';
     else if (estimateWhy !== null) why = `the time estimate failed (${estimateWhy})`;
     stderr.write(`select-e2e: all because of ${why}\n`);
@@ -223,7 +255,8 @@ export function main({ env = process.env, cwd = process.cwd(), stdout = process.
   const isPr = env.EVENT === 'pull_request';
   const limits = matrixParallel({ isPr, server: env.SERVER, e2e: result.e2e, total: Number(result.e2e_total) });
   const storybook = !isPr || env.FULL_INPUT === 'true' || !files?.length || files.some(storybookInput);
-  const text = Object.entries({ ...result, ...limits, e2e_kit: String(!isPr), e2e_storybook: String(storybook) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+  const perf = !isPr || env.FULL_INPUT === 'true' || !files?.length || files.some(perfInput);
+  const text = Object.entries({ ...result, ...limits, e2e_kit: String(!isPr), e2e_storybook: String(storybook), e2e_perf: String(perf) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
   stdout.write(text);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, text);
 }
@@ -235,7 +268,8 @@ function selfTest() {
     const ok = JSON.stringify(got) === JSON.stringify(want);
     if (!ok) { bad += 1; console.error(`FAIL ${name}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } else console.log(`ok   ${name}`);
   };
-  const present = new Set(['base-path.spec.ts', 'contract-board.spec.ts', 'contract-shell.spec.ts', 'hw-time.spec.ts', 'eqv.spec.ts']);
+  const present = new Set(['base-path.spec.ts', 'contract-board.spec.ts', 'contract-shell.spec.ts', 'hw-time.spec.ts', 'eqv.spec.ts',
+    '4493-baseline-hwtime-geometry.spec.ts', 'hw-time-motion-range.spec.ts', 'hw-time-scroll-line.spec.ts']);
   const exists = (n) => present.has(n);
   const T = 'apps/platform-e2e/tests/';
   const out = (e2e, base, shards, total) => ({ e2e, e2e_base_path: base, e2e_shards: shards, e2e_total: total });
@@ -245,10 +279,10 @@ function selfTest() {
   const pr = (files, extra = {}) => select({ event: 'pull_request', files, exists, estimate: () => 0, ...extra });
   const push = (files) => select({ event: 'push', files, exists });
 
-  // Product code outside the watched SDK folders, helpers and config alone run no E2E on a PR; main push runs every spec after the merge (#3355).
+  // Product code outside the watched folders, helpers and config alone run no E2E on a PR; main push runs every spec after the merge (#3355).
   for (const f of [
     'packages/sdk/ui/src/a.tsx', 'packages/sdk/kernel/src/a.ts', 'packages/host/mock-server/src/a.ts', 'packages/feature/screens/src/a.ts',
-    'apps/platform-web/src/a.tsx', 'apps/platform-web/vite.config.ts', 'menus/mars/hw-time/src/a.ts', 'platform/access/src/a.tsx',
+    'menus/mars/wpt/src/a.ts', 'platform/access/src/a.tsx',
     'apps/platform-api/src/a.ts', 'ops/platform-api/tsconfig.base.json', 'tooling/storybook/stories/Button.stories.tsx', 'tooling/x.mjs',
     'package.json', 'pnpm-lock.yaml', 'turbo.json', '.github/workflows/ci.yml', '.github/scripts/select-e2e.mjs', 'unknown/file.bin',
     `${T}support.ts`, `${T}contract-helpers.ts`, `${T}fixture.json`, 'apps/platform-e2e/playwright.config.ts', 'apps/platform-e2e/package.json',
@@ -257,7 +291,7 @@ function selfTest() {
   check('none: PR code + helper + docs', pr(['packages/sdk/ui/src/a.tsx', `${T}support.ts`, 'a.md']), NONEV);
   // SDK chart, dock, drawer and board code (#4044): the specs that broke main after such merges also run on the PR.
   const BASE_SPECS = 'contract-chart.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
-  const DOCK_SPECS = `contract-board.spec.ts ${BASE_SPECS}`;
+  const DOCK_SPECS = '4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
   const C = 'packages/sdk/components/src/';
   const B = 'packages/sdk/shell/src/board/';
   const all = { exists: () => true };
@@ -277,22 +311,112 @@ function selfTest() {
   ].filter(file => !surfaces.has(file)), []);
   const missingSurfaces = [...surfaces].filter(file => !pr([file], all).e2e.split(' ').includes(HELD_SURFACES_SPEC));
   check('watch: every held-surfaces import selects its spec', [missingSurfaces.length, ...missingSurfaces.slice(0, 10)], [0]);
-  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  const fieldRows = fixtureImportClosure(repo, 'apps/platform-web/src/dev/fixtures/field-rows/index.html');
+  const fieldRowsOwn = [...fieldRows].filter(path => path.startsWith('apps/platform-web/src/dev/'));
+  check('watch: the field-rows page and the fixture it imports each select its spec', fieldRowsOwn.map(path => [path, pr([path], all).e2e]), [
+    ['apps/platform-web/src/dev/fixtures/field-rows/index.html', 'contract-field-rows.spec.ts'],
+    ['apps/platform-web/src/dev/__tests__/field-rows.fixture.tsx', 'contract-field-rows.spec.ts'],
+  ]);
+  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: the drawer also runs its focus spec', pr([`${C}drawer/DetailDrawer.tsx`], all),
+    sub(`contract-chart.spec.ts dialog-focus.spec.ts drawer-focus.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${C}archetypes/PlatformPage.tsx`, `${C}archetypes/WorkspaceQueryBar.tsx`, `${C}state/useDetachFocusFallback.ts`]) check(`watch: PR ${f} → conditions line focus`, pr([f], all),
+    sub(`conditions-line-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: the area that keeps focus → screen focus', pr(['packages/sdk/ui/src/useFocusHome.ts'], all),
+    sub(`screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: the focus-home arbiter → dialog, drawer and screen focus', pr(['packages/sdk/ui/src/focusHome.ts'], all),
+    sub(`dialog-focus.spec.ts drawer-focus.spec.ts screen-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of ['packages/sdk/ui/src/components/shadcn/select.tsx', 'packages/sdk/kernel/src/query/cursor-paging.ts']) check(`watch: PR ${f} → screen focus`,
+    [existsSync(join(repo, f)), pr([f], all).e2e.split(' ').includes('screen-focus.spec.ts')], [true, true]);
+  for (const f of ['packages/feature/screens/src/components/useFocusHandOver.ts', 'packages/feature/screens/src/features/log-lifecycle/RoundScreen.tsx',
+    'packages/feature/screens/src/features/log-lifecycle/Discussion.tsx', 'packages/feature/screens/src/features/log-lifecycle/VfReviewPanel.tsx',
+    'packages/feature/screens/src/features/voc/components/triage/useVocTriageScreenController.ts',
+    ...['PanelContent', 'TriagePanel', 'VocTriageScreen'].map(name => `packages/feature/screens/src/features/voc/components/triage/${name}.tsx`),
+    'menus/log-dev/log-cross/src/pages/DefectsPage.tsx',
+    ...['WorkspaceMaterials', 'WorkspaceUpload', 'RegistrationAttachments'].map(name => `menus/log-dev/log-models/src/pages/${name}.tsx`)]) {
+    check(`watch: PR ${f} → screen focus`, [existsSync(join(repo, f)), pr([f], all)], [true, sub('screen-focus.spec.ts')]);
+  }
+  for (const f of ['useDialogKeepsFocus.ts', 'shadcn/dialog.tsx', 'shadcn/alert-dialog.tsx', 'shadcn/sheet.tsx']) check(`watch: PR ${f} → dialog focus`, pr([`packages/sdk/ui/src/components/${f}`], all),
+    sub(`dialog-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of ['QueryBar.tsx', 'GlobalContextBar.tsx']) check(`watch: PR shell ${f} → conditions line focus`, pr([`packages/sdk/shell/src/context/${f}`], all),
+    sub('conditions-line-focus.spec.ts', 'true'));
+  check('watch: PR shell TabStrip.tsx → screen focus',
+    [existsSync(join(repo, 'packages/sdk/shell/src/tabs/TabStrip.tsx')), pr(['packages/sdk/shell/src/tabs/TabStrip.tsx'], all)],
+    [true, sub('screen-focus.spec.ts', 'true')]);
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec only`, pr([f], all), sub('contract-board.spec.ts'));
+  for (const f of [`${B}BoardDock.tsx`, `${B}boardModel.ts`]) check(`watch: board PR ${f} → board spec and base-path`, pr([f], all), sub('contract-board.spec.ts', 'true'));
   for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`,
     `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`, `${B}__tests__/BoardDock.test.tsx`, `${B}__fixtures__/a.ts`,
-    `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts', 'packages/sdk/shell/src/frame/AppFrame.tsx']) {
+    `${C}table/__tests__/TableBody.test.tsx`, 'packages/sdk/ui/src/chart/__tests__/a.ts']) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
+  // #4493: workspace, dock (cases above) and HW Time code, also in nested folders, runs the HW Time workspace specs; every components source adds the two held-geometry specs.
+  const W = `${C}workspace/`;
+  const HW_TIME_SPECS = '4493-baseline-hwtime-geometry.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts';
+  check('watch: the horizontal reveal owner selects the scroll-line spec', pr([`${C}visibleArea.ts`], all),
+    sub(`hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  // #3660: workspace code also runs the board and baseline-host specs.
+  for (const f of [`${W}PanelWorkspace.tsx`, `${W}state/placement.ts`]) check(`watch: PR ${f}`, pr([f], all),
+    sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of [`${W}__tests__/workspacePreferenceSeed.ts`, `${W}state/__tests__/main-drop.fixtures.json`, `${W}PanelWorkspace.test.tsx`, `${W}AGENTS.md`]) {
+    check(`watch: none for PR ${f}`, pr([f], all), NONEV);
+  }
+  const H = 'menus/mars/hw-time/';
+  for (const f of [`${H}src/HwTimePage.tsx`, `${H}src/pages/analysis/MotionRangePanels.tsx`, `${H}src/mock/motionDays.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(HW_TIME_SPECS));
+  for (const f of [`${H}src/__tests__/helpers.ts`, `${H}src/mock/__tests__/helpers.ts`, `${H}src/HwTimePage.test.tsx`, `${H}src/pages/analysis/RunPanel.test.tsx`,
+    `${H}docs/hw-time.md`, `${H}CHANGELOG.md`, `${H}package.json`, 'menus/mars/equipment/src/pages/a.tsx']) {
+    check(`watch: none for PR ${f}`, pr([f], all), NONEV);
+  }
+  // #4903: the improvement-items screen runs the two specs that open it. No other platform/ source selects these two.
+  const I = 'platform/improvement-items/';
+  const IMPROVEMENT_SPECS = 'contract-improvement-analysis-entry.spec.ts contract-improvement-items.spec.ts';
+  const ownFiles = execFileSync('git', ['-C', repo, 'ls-files', '-z', 'platform/*/src/*'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+  const screens = ownFiles.filter(f => !/\/__(?:tests|fixtures)__\/|\.test\.[cm]?[jt]sx?$|\.md$/.test(f));
+  const improvementSources = screens.filter(f => f.startsWith(I));
+  check('watch: this repository has improvement-items sources and other platform/ sources', [improvementSources.length > 0, screens.length > improvementSources.length], [true, true]);
+  check('watch: every improvement-items source selects its two specs', improvementSources.filter(f => pr([f], all).e2e !== IMPROVEMENT_SPECS), []);
+  check('watch: no other platform/ source selects either of them', screens.filter(f => !f.startsWith(I) && pr([f], all).e2e.split(' ').some(n => IMPROVEMENT_SPECS.split(' ').includes(n))), []);
+  for (const f of [`${I}src/__tests__/helpers.tsx`, `${I}src/manifest.test.ts`, `${I}src/AGENTS.md`, `${I}README.md`, `${I}package.json`]) {
+    check(`watch: none for PR ${f}`, pr([f], all), NONEV);
+  }
+  check('watch: HW Time + chart → union', pr([`${H}src/HwTimePage.tsx`, `${C}chart/EChartImpl.tsx`], all),
+    sub(`4493-baseline-hwtime-geometry.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: workspace + dock → union', pr([`${W}state/placement.ts`, `${C}dock/DockEngine.tsx`], all),
+    sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: with a changed spec → union, sorted, deduplicated', pr([`${C}dock/DockEngine.tsx`, `${C}chart/EChartImpl.tsx`, `${T}hw-time.spec.ts`, `${T}menu-depths.spec.ts`], all),
-    sub(`contract-board.spec.ts contract-chart.spec.ts hw-time.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
-  check('watch: a watched spec missing from the checkout is not named', pr([`${C}dock/DockEngine.tsx`]), sub('contract-board.spec.ts'));
+    sub(`4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts contract-chart.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts hw-time.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  check('watch: a watched spec missing from the checkout is not named', pr([`${C}dock/DockEngine.tsx`]), sub('4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts'));
   check('watch: every watched spec exists in this repository',
     WATCHED.flatMap((rule) => rule.specs).filter((n) => !existsSync(fileURLToPath(new URL(`../../${SPEC_DIR}/${n}`, import.meta.url)))), []);
+  // #4443: code that decides what a cold open downloads runs the base-path run, and no main-config spec for that reason.
+  const BASE_ONLY = out('base-path-only', 'true', '[1]', '1');
+  for (const f of [
+    'packages/sdk/shell/src/routing/RouteOutlet.tsx', 'packages/sdk/shell/src/frame/AppFrame.tsx', 'packages/host/app-host/src/start.tsx',
+    'apps/platform-web/src/a.tsx', 'apps/platform-web/vite.config.ts', 'apps/platform-web/index.html', 'apps/platform-web/src/a b.tsx',
+  ]) check(`cold open: PR ${f} → base-path-only`, pr([f]), BASE_ONLY);
+  for (const f of [
+    'packages/sdk/shell/src/routing/__tests__/RouteOutlet.test.tsx', 'packages/sdk/shell/src/routing/__tests__/helpers.ts',
+    'packages/host/app-host/src/__fixtures__/a.ts', 'packages/host/app-host/src/start.test.tsx', 'packages/sdk/shell/src/AGENTS.md',
+    'apps/platform-web/README.md', 'packages/sdk/shell/package.json', 'packages/host/mock-server/src/start.ts',
+  ]) check(`cold open: none for PR ${f}`, pr([f]), NONEV);
+  // Test-only paths under the watched prefixes start no base-path run; the fixture folders keep their geometry spec.
+  for (const [f, want] of [
+    [`${HELD_SURFACES_FIXTURE}/main.tsx`, sub(`drawer-focus.spec.ts ${HELD_SURFACES_SPEC}`)],
+    [`${HELD_TABLE_FIXTURE}/main.tsx`, sub(HELD_TABLE_SPEC)],
+    ['packages/host/app-host/src/test-setup.ts', NONEV],
+    ['packages/sdk/shell/src/test-setup.ts', NONEV],
+    ['apps/platform-web/src/test-setup.ts', NONEV],
+    ['packages/host/app-host/src/test-support.tsx', NONEV],
+  ]) check(`cold open: no base-path for test-only PR ${f}`, pr([f], all), want);
+  for (const f of [
+    'apps/platform-web/src/test-setup-panel.tsx', 'packages/sdk/shell/src/test-supportive.ts', 'packages/host/app-host/src/routing/test-setup.ts',
+    'apps/platform-web/src/dev/button-loading-fixture.tsx', 'apps/platform-web/src/dev/fixtures.ts',
+  ]) check(`cold open: production PR ${f} → base-path-only`, pr([f]), BASE_ONLY);
+  check('cold open: shell source + spec change → both', pr(['packages/sdk/shell/src/routing/RouteOutlet.tsx', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts', 'true'));
+
   // Spec changes: only the changed specs, on as many shards as their estimated test time needs (one for a small selection).
   check('spec: one existing spec', pr([`${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
-  check('spec: with product code', pr(['menus/mars/hw-time/src/a.ts', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
+  check('spec: with product code', pr(['menus/mars/hw-time/src/a.ts', `${T}hw-time.spec.ts`]), sub('4493-baseline-hwtime-geometry.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts hw-time.spec.ts'));
   check('spec: several, sorted, deduplicated', pr([`${T}hw-time.spec.ts`, `${T}contract-board.spec.ts`, `${T}hw-time.spec.ts`]), sub('contract-board.spec.ts hw-time.spec.ts'));
   check('spec: spec + helper', pr([`${T}support.ts`, `${T}eqv.spec.ts`]), sub('eqv.spec.ts'));
   check('spec: deleted spec only → none', pr([`${T}gone.spec.ts`]), NONEV);
@@ -307,7 +431,6 @@ function selfTest() {
   for (const name of ['contract-(shell).spec.ts', 'my spec.spec.ts', 'a+b.spec.ts', 'a=b.spec.ts', 'a\nb.spec.ts', 'a\ne2e=none.spec.ts', '한글.spec.ts', '.hidden.spec.ts']) {
     check(`name: ${JSON.stringify(name)} → all`, unsafe(name), ALLV);
   }
-  check('name: quoted git output → all', pr([`"${T}a\\nb.spec.ts"`]), ALLV);
   check('name: one safe + one unsafe → all', select({ event: 'pull_request', files: [`${T}hw-time.spec.ts`, `${T}a+b.spec.ts`], exists: () => true }), ALLV);
   // Events and undecidable inputs → all.
   // Sizing (#3471): a selection's shard count comes from the estimated seconds of its specs, one SHARD_BUDGET_SECONDS per shard, at most FULL_SHARDS.
@@ -318,10 +441,10 @@ function selfTest() {
     'eqv-onboarding.spec.ts', 'eqv.spec.ts', 'hw-time.spec.ts'];
   const at = (seconds) => ({ estimate: () => seconds });
   check('size: #3469 13 specs, 329 tests → more than one shard', pr(SPECS_3469.map((n) => `${T}${n}`), { exists: () => true, ...at(1837) }), sized(SPECS_3469.join(' '), 4));
-  check('size: #3469 parallel stays within the cap (non-server PR)', matrixParallel({ isPr: true, server: 'false', e2e: SPECS_3469.join(' '), total: 4 }), { e2e_parallel: 3, integration_parallel: 3 });
+  check('size: #3469 parallel stays within the cap (non-server PR)', matrixParallel({ isPr: true, server: 'false', e2e: SPECS_3469.join(' '), total: 4 }), { e2e_parallel: 3, integration_parallel: 2 });
   check('size: #3469 parallel shares slots with integration on a server PR', matrixParallel({ isPr: true, server: 'true', e2e: SPECS_3469.join(' '), total: 4 }), { e2e_parallel: 2, integration_parallel: 2 });
   check('size: a small selection → one shard', pr([`${T}eqv.spec.ts`], at(30)), sub('eqv.spec.ts'));
-  check('size: parallel of a small selection', matrixParallel({ isPr: true, server: 'false', e2e: 'eqv.spec.ts', total: 1 }), { e2e_parallel: 1, integration_parallel: 3 });
+  check('size: parallel of a small selection', matrixParallel({ isPr: true, server: 'false', e2e: 'eqv.spec.ts', total: 1 }), { e2e_parallel: 1, integration_parallel: 2 });
   check('size: exactly one budget → one shard', pr([`${T}eqv.spec.ts`], at(SHARD_BUDGET_SECONDS)), sub('eqv.spec.ts'));
   check('size: budget + 1 s → two shards', pr([`${T}eqv.spec.ts`], at(SHARD_BUDGET_SECONDS + 1)), sized('eqv.spec.ts', 2));
   check('size: a huge estimate clamps to FULL_SHARDS', pr([`${T}eqv.spec.ts`], at(1e9)), sized('eqv.spec.ts', FULL_SHARDS));
@@ -349,7 +472,7 @@ function selfTest() {
   check('parallel: push', matrixParallel({ isPr: false, server: 'true', e2e: 'all' }), { e2e_parallel: FULL_SHARDS, integration_parallel: INTEGRATION_SHARDS });
   check('parallel: PR non-server selection (1 shard)', matrixParallel({ isPr: true, server: 'false', e2e: 'hw-time.spec.ts' }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
   check('parallel: PR server selection (1 shard)', matrixParallel({ isPr: true, server: 'true', e2e: 'hw-time.spec.ts', total: 1 }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
-  check('parallel: PR server + no E2E runs all 3 integration shards', matrixParallel({ isPr: true, server: 'true', e2e: 'none' }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
+  check('parallel: PR server + no E2E runs every integration shard', matrixParallel({ isPr: true, server: 'true', e2e: 'none' }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
   check('parallel: PR non-server fail-safe all uses 3 E2E shards', matrixParallel({ isPr: true, server: 'false', e2e: 'all' }), { e2e_parallel: PR_ALL_PARALLEL, integration_parallel: INTEGRATION_SHARDS });
   check('parallel: PR server fail-safe all shares 2 + 2', matrixParallel({ isPr: true, server: 'true', e2e: 'all' }), { e2e_parallel: SHARED_PARALLEL, integration_parallel: SHARED_PARALLEL });
   check('parallel: PR unknown SERVER fail-safe shares 2 + 2', matrixParallel({ isPr: true, server: undefined, e2e: 'all' }), { e2e_parallel: SHARED_PARALLEL, integration_parallel: SHARED_PARALLEL });
@@ -372,7 +495,7 @@ function selfTest() {
     };
     const weights = 'apps/platform-e2e/shard-weights.json';
     const WEIGHTS = JSON.stringify({ default: 3, files: { 'counted.spec.ts': 7.1 } });
-    const base = commit('base', ['README.md', 'packages/sdk/kernel/src/a.ts', weights, `${T}hw-time.spec.ts`, `${T}eqv.spec.ts`], [], { [weights]: WEIGHTS });
+    const base = commit('base', ['README.md', 'packages/sdk/kernel/src/a.ts', weights, `${T}hw-time.spec.ts`, `${T}eqv.spec.ts`, `${T}${BASE_PATH_SPEC}`], [], { [weights]: WEIGHTS });
     const docs = commit('docs', ['docs/a.md']);
     const spec = commit('spec', [`${T}hw-time.spec.ts`]);
     const code = commit('code', ['packages/sdk/kernel/src/a.ts']);
@@ -397,11 +520,22 @@ function selfTest() {
     check('git pr: missing BASE → all', r({ EVENT: 'pull_request', HEAD: code }), ALLV);
     check('git push: → all', r({ EVENT: 'push', BASELINE: base, SHA: code }), ALLV);
     const odd = commit('odd', [`${T}a\nb.spec.ts`]);
-    check('git pr: newline spec name (git quotes it) → all', r({ EVENT: 'pull_request', BASE: del, HEAD: odd }), ALLV);
+    check('git pr: newline spec name → all', r({ EVENT: 'pull_request', BASE: del, HEAD: odd }), ALLV);
+    // Whatever the file is, a name that Git quotes makes the change undecidable, and no part of it starts a line of the job log.
+    let nested = odd;
+    for (const name of ['docs/a "b".md', 'docs/a\\b.md', 'docs/a\n::warning::b.md', `${T}x\n::warning::y/c.spec.ts`]) {
+      const quotedPr = { EVENT: 'pull_request', BASE: nested, HEAD: commit(`quoted ${JSON.stringify(name)}`, [name]) };
+      check(`git pr: ${JSON.stringify(name)} → all`, r(quotedPr), ALLV);
+      check(`git pr: ${JSON.stringify(name)} is not printed`, cli(quotedPr).out.includes('changed files'), false);
+      nested = quotedPr.HEAD;
+    }
+    const localized = commit('localized documents', ['docs/사용법.md', 'docs/두 단어.md']);
+    check('git pr: localized and spaced document names → none', r({ EVENT: 'pull_request', BASE: nested, HEAD: localized }), NONEV);
+    nested = localized;
     // Sizing with the real estimate (#3471).
     // 250 test calls at the default weight of 3 s: 750 s, over the 600 s budget.
     const big = commit('big', [`${T}big.spec.ts`], [], { [`${T}big.spec.ts`]: `${'test(\'a\', async () => {});\n'.repeat(250)}` });
-    check('git pr: a spec over the budget → two shards', r({ EVENT: 'pull_request', BASE: odd, HEAD: big }), sized('big.spec.ts', 2));
+    check('git pr: a spec over the budget → two shards', r({ EVENT: 'pull_request', BASE: nested, HEAD: big }), sized('big.spec.ts', 2));
     const mixed = commit('mixed', [`${T}counted.spec.ts`, `${T}plain.spec.ts`], [], {
       [`${T}counted.spec.ts`]: [
         "test('a', async () => {});", "test.skip('b', async () => {});", "test.only('c', async () => {});",
@@ -518,6 +652,24 @@ function selfTest() {
         .match(/^e2e(?:_base_path|_shards|_total|_storybook)?=.*$/gm)?.sort(),
       ['e2e=none', 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
     check('storybook: unrelated PR', readStorySelection({ EVENT: 'pull_request', BASE: spec, HEAD: code }), 'false');
+    // #4443: a PR that changes the benchmark launch scripts runs `launch.live.mjs` on the one shard the selection gives it.
+    const readPerfSelection = env => cli(env).out.match(/^e2e_perf=(.*)$/m)?.[1];
+    const perfCommit = commit('benchmark launcher', ['apps/platform-e2e/scripts/perf/record.mjs']);
+    check('perf: launcher-only PR selects one shard and the launch check',
+      cli({ EVENT: 'pull_request', BASE: perfCommit + '~', HEAD: perfCommit }).out.match(/^e2e(?:_perf|_shards|_total)?=.*$/gm)?.sort(),
+      ['e2e=none', 'e2e_perf=true', 'e2e_shards=[1]', 'e2e_total=1']);
+    check('perf: unrelated PR', readPerfSelection({ EVENT: 'pull_request', BASE: spec, HEAD: code }), 'false');
+    check('perf: main push', readPerfSelection({ EVENT: 'push' }), 'true');
+    check('perf: unknown PR diff', readPerfSelection({ EVENT: 'pull_request' }), 'true');
+    for (const [path, wanted] of [
+      ['apps/platform-e2e/scripts/perf/record.mjs', true],
+      ['apps/platform-e2e/scripts/perf/launch-browser.sh', true],
+      ['apps/platform-e2e/scripts/perf/BENCHMARK.md', false],
+      ['"apps/platform-e2e/scripts/perf/BENCHMARK.md"', false],
+      ['apps/platform-e2e/scripts/other.mjs', false],
+      ['.github/scripts/e2e-verdict.sh', true],
+      ['.github/scripts/last-green-main-sha.mjs', false],
+    ]) check(`perf input: ${path}`, perfInput(path), wanted);
     check('storybook: main push', readStorySelection({ EVENT: 'push' }), 'true');
     check('storybook: manual full', readStorySelection({ EVENT: 'workflow_dispatch', FULL_INPUT: 'true' }), 'true');
     check('storybook: unknown PR diff', readStorySelection({ EVENT: 'pull_request' }), 'true');
@@ -549,6 +701,8 @@ function selfTest() {
       ['apps/platform-e2e/playwright.config.ts', false],
       ['.github/scripts/last-green-main-sha.mjs', false],
       ['packages/sdk/components/src/chart/EChartImpl.tsx', false],
+      ['packages/sdk/components/src/chart/FrameSummary.tsx', true],
+      ['packages/sdk/components/src/state/__tests__/StatCard.test.tsx', false],
       ['packages/sdk/components/src/drawer/DetailDrawer.tsx', true],
       ['packages/sdk/components/src/drawer/DetailRegions.tsx', true],
       [`${C}drawer/__fixtures__/other.design.ts`, false],
@@ -570,6 +724,9 @@ function selfTest() {
       'packages/sdk/ui/src/components/KeyboardShortcut.tsx',
       'packages/sdk/ui/src/decision-rules/DecisionRules.tsx',
       'packages/sdk/components/src/visibleArea.ts',
+      // #4522: narrow-pane geometry that only the Storybook suite measures.
+      'packages/sdk/components/src/state/StatCard.tsx',
+      'packages/sdk/components/src/archetypes/Panel.tsx',
     ]) {
       const producerCommit = commit(`Storybook producer only: ${path}`, [path]);
       check(`storybook: PR changes only ${path}`,
@@ -578,6 +735,11 @@ function selfTest() {
         [`e2e=${HELD_TABLE_SPEC}`, 'e2e_base_path=false', 'e2e_shards=[1]', 'e2e_storybook=true', 'e2e_total=1']);
       producerBase = producerCommit;
     }
+    // #4443: last, so these commits are in no other case's range.
+    const route = commit('shell route', ['packages/sdk/shell/src/routing/RouteOutlet.tsx']);
+    check('git pr: shell routing range → base-path-only', r({ EVENT: 'pull_request', BASE: producerBase, HEAD: route }), out('base-path-only', 'true', '[1]', '1'));
+    const hostStart = commit('app host start', ['packages/host/app-host/src/start.tsx']);
+    check('git pr: app-host start range → base-path-only', r({ EVENT: 'pull_request', BASE: route, HEAD: hostStart }), out('base-path-only', 'true', '[1]', '1'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

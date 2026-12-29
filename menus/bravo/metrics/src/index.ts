@@ -2,10 +2,9 @@
  * @ap/menu-metrics — metrics group manifests (docs/06 §5, §9).
  * Menus declare, the kernel's createRegistry validates and the shell consumes.
  */
-import { lazy } from 'react';
 import { BookOpen, Gauge } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 import { PERMISSION } from './permission';
 
 const GROUP = groupId('metrics');
@@ -16,7 +15,7 @@ export const manifests: MenuEntry[] = [
     description: { ko: 'grain·분자/분모·버전·발행 상태로 지표 정의를 탐색합니다.', en: 'Browse metric definitions by grain, numerator/denominator, version and status.' },
     path: '/metrics', icon: BookOpen, permission: PERMISSION, requiresScope: false, pageType: 'catalog',
     context: contextCapabilities({ metric: 'apply', selection: 'reference' }), features: { ...NO_FEATURES, export: true, board: true }, pageKeys: ['q', 'filter', 'sort', 'page'], repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter'], contextResetKeys: ['page'],
-    component: lazy(() => import('./pages/MetricCatalog')),
+    component: screenModule(() => import('./pages/MetricCatalog')),
   },
   {
     id: 'metric-detail', group: GROUP, parent: 'metric-catalog', navHidden: true, label: { ko: '지표 상세', en: 'Metric detail' },
@@ -24,6 +23,6 @@ export const manifests: MenuEntry[] = [
     opensObject: { metric: { param: 'metricId' } },
     path: '/metrics/:metricId', icon: Gauge, permission: PERMISSION, requiresScope: false, pageType: 'catalog',
     context: contextCapabilities({ metric: 'apply', selection: 'reference' }), features: NO_FEATURES, pageKeys: ['tab', 'version', 'returnTo'], initializesMetric: true,
-    component: lazy(() => import('./pages/MetricDetail')),
+    component: screenModule(() => import('./pages/MetricDetail')),
   },
 ];

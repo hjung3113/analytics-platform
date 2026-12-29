@@ -19,6 +19,7 @@ export * from './components/shadcn/tooltip';
 export { cn } from './utils/cn';
 // First consumer: EChartImpl forces echarts canvas animation off under the OS preference (#297, 06 §26).
 export { applyMotionPreference, parseMotionPreference, prefersReducedMotion, readBrowserMotionPreference, setBrowserMotionPreference, subscribeMotion, useMotionPreference, type MotionPreference } from './utils/motionPreference';
+export { motionScroll } from './utils/motionScroll';
 export { isDevelopment } from './utils/isDevelopment';
 export { isProductionEnv } from './utils/isProductionEnv';
 export { isMacPlatform, shortcutLabel } from './utils/platform';
@@ -28,6 +29,8 @@ export { readLocalStorage, writeLocalStorage } from './utils/storage';
 export { DetailPanelSlotProvider, useDetailPanelSlot, useDetailPanelSlotHost } from './DetailPanelSlot';
 export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 export { useMovableHost } from './useMovableHost';
+export { isFocusUnclaimed } from './focusHome';
+export { useFocusHome } from './useFocusHome';
 
 // Layout shells (ADR-0020 — exactly three shells), panel, toolbar, forms, feedback: moved from FeedbackOps (#442, ADR-0046).
 // `useDetailPanelContent` is the content registrant of the same slot; the feature screens' `DetailPanelSlotContext` is not moved (ADR-0047).
@@ -104,7 +107,7 @@ export { ProgressMeter, type ProgressMeterProps } from './indicators/ProgressMet
 export { Stepper, type StepperProps, type StepperStepId } from './indicators/Stepper';
 export { UserAvatar, type UserAvatarProps, type AvatarUser } from './identity/UserAvatar';
 export { UserChip, type UserChipProps } from './identity/UserChip';
-export { disambiguateLabels, disambiguatePersonLabels, personFallbackLabel, personLabel, personLoginId, samePersonLoginId, type PersonLabelOption } from './identity/personLabel';
+export { disambiguateLabels, disambiguatePersonLabels, personFallbackLabel, personLabel, personLoginId, samePersonLoginId, shortestUniqueIdSuffix, type PersonLabelOption } from './identity/personLabel';
 export { ObjectRow, type ObjectRowProps, type ObjectRowDensity, type ObjectRowSeverity } from './data/ObjectRow';
 export { RowSelectionBar } from './data/RowSelectionBar';
 export { ShortHash, type ShortHashProps } from './data/ShortHash';
@@ -143,5 +146,5 @@ export { TransientOverlayScope } from './components/TransientOverlayScope';
 
 export { navRowVariants, NavCurrentMarker, navDrillAffordance } from './components/NavRow';
 
-export { FormSurfaceHost, FormSurfaceSubmit, useFormSurface, type FormSurfaceGuardProps, type FormSurfaceOptions } from './forms/FormSurface';
+export { FormSurfaceHost, FormSurfaceSubmit, requestFormExit, useFormSurface, type FormExitRef, type FormSurfaceGuardProps, type FormSurfaceOptions } from './forms/FormSurface';
 export { FORM_SURFACE_MESSAGES } from './forms/formSurfaceMessages';

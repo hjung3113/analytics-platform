@@ -47,6 +47,8 @@ function relativeSourceLiteral(node) {
 }
 
 const workspaceStorageTestReader = fileURLToPath(new URL('../../test-support/storedPercent', import.meta.url));
+const vitestProjectsHelper = fileURLToPath(new URL('../../test-support/vitest-projects.mjs', import.meta.url));
+const testLimitsHelper = fileURLToPath(new URL('../../test-support/test-limits.mjs', import.meta.url));
 
 const noRelativePackageEscape = {
   meta: {
@@ -84,6 +86,14 @@ const noRelativePackageEscape = {
       const resolved = path.resolve(fileDir, value);
       const test = /(?:\.test|\.spec)\.[cm]?[jt]sx?$/.test(context.filename);
       if (test && resolved === workspaceStorageTestReader) return;
+      const vitestConfig = /(?:^|\/)vitest\.config\.[cm]?[jt]s$/.test(context.filename);
+      if (vitestConfig && resolved === vitestProjectsHelper) return;
+      // #5053: the shared test limits, read by a Vitest config directly in the package root or by the web app's combined
+      // Vite/Vitest config. A nested `vite.config.ts` and a source file with such a name stay refused.
+      const inPackageRoot = path.dirname(context.filename) === owner.root;
+      const vitestRootConfig = /^vitest(?:\.[^/]+)?\.config\.[cm]?[jt]s$/.test(path.basename(context.filename));
+      const webViteConfig = owner.name === `${PACKAGE_PREFIX}platform-web` && path.basename(context.filename) === 'vite.config.ts';
+      if (resolved === testLimitsHelper && inPackageRoot && (vitestRootConfig || webViteConfig)) return;
       if (resolved !== owner.root && !resolved.startsWith(owner.root + path.sep)) {
         context.report({
           node: source,

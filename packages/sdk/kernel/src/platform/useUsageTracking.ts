@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { menuPermissions, type PlatformAdapter, type UsageEvent } from '@ap/contracts';
+import type { PlatformAdapter, UsageEvent } from '@ap/contracts';
 import type { Registry, RouteMatch } from '../registry/registry';
 import { makeStayId, takeNavigation, takePaneNavigation, type AppValue, type PaneUsageTrail, type ScreenSource, type ScreenState } from './contexts';
 import type { HostPlatform } from './types';
@@ -13,19 +13,19 @@ function paneTrailFor(ref: { current: { paneId: string | null; trail: PaneUsageT
 }
 
 type UsageInputs = Pick<ScreenSource, 'paneId' | 'mode' | 'myMenuVisit'>
-  & Pick<AppValue['internal'], 'enters' | 'usageSessionId' | 'userIdRef' | 'usageNav'>
+  & Pick<AppValue['internal'], 'usageSessionId' | 'userIdRef' | 'usageNav'>
   & {
     countsUsage: boolean;
     route: RouteMatch | null;
     routeContractError: ScreenState['contractError'];
     pathname: string;
     userId: string;
-    can: HostPlatform['can'];
+    canOpen: HostPlatform['canOpen'];
     registry: Registry;
     adapter: PlatformAdapter;
   };
 
-export function useUsageTracking({ countsUsage, route, routeContractError, pathname, userId, can, enters,
+export function useUsageTracking({ countsUsage, route, routeContractError, pathname, userId, canOpen,
   registry, adapter, usageSessionId, userIdRef, usageNav, paneId, mode, myMenuVisit }: UsageInputs) {
   // Usage events (docs/05 메뉴 활용률 계측): one `entry` per admitted stay and a `dwell` on leave, sent
   // fire-and-forget through the adapter — no await, no abort signal, failures are silent, navigation never
@@ -45,7 +45,7 @@ export function useUsageTracking({ countsUsage, route, routeContractError, pathn
       const trail = paneTrailFor(paneTrail, paneId);
       if (trail.user !== userId) { trail.user = userId; trail.seen = false; trail.prev = null; }
     }
-    if (!countsUsage || !route || routeContractError || !menuPermissions(route.menu).every(can) || !enters(route.menu)) {
+    if (!countsUsage || !route || routeContractError || !canOpen(route.menu.id)) {
       // The main screen is not a menu now (board, contract error, no access): the next entry's `fromMenuId` is null.
       if (mode === 'main' && countsUsage) usageNav.current.prev = null;
       if (mode === 'pane' && countsUsage) paneTrail.current.trail.prev = null;
@@ -90,5 +90,5 @@ export function useUsageTracking({ countsUsage, route, routeContractError, pathn
       lastAdmitted.current = null;
       sendDwell();
     };
-  }, [countsUsage, route, routeContractError, pathname, userId, can, enters, registry, adapter, usageSessionId, userIdRef, usageNav, paneId, mode, myMenuVisit]);
+  }, [countsUsage, route, routeContractError, pathname, userId, canOpen, registry, adapter, usageSessionId, userIdRef, usageNav, paneId, mode, myMenuVisit]);
 }

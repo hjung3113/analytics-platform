@@ -32,7 +32,7 @@ export function useFormDraftAcrossExpiry<T>({ key, read, parse, restore, active 
   const binding = React.useRef<SessionDraftBinding | null>(null);
   React.useEffect(() => {
     if (key === null) return;
-    // Bound once per registration: a late cleanup (a submit resolving after a 401 retired the session) deletes this form's own snapshot.
+    // Bound once per registration: a late cleanup (a submit resolving after the session was retired) deletes this form's own snapshot.
     binding.current = currentSessionDraftBinding();
     return registerSessionDraft(key, () => latest.current.read());
   }, [key]);

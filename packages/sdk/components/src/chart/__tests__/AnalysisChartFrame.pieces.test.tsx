@@ -1,14 +1,20 @@
 import { frameOverrides } from '../__fixtures__/frameOverrides';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as echarts from 'echarts/core';
+import { BarChart, CustomChart, LineChart } from 'echarts/charts';
+import { BrushComponent, DataZoomComponent, GridComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
+import { SVGRenderer } from 'echarts/renderers';
 import { House } from 'lucide-react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
+import { focusChartPlot } from '../../index';
 import type { EChartProps } from '../EChart';
 import { downloadChartCsv } from '../analysisChartCsv';
 import { groupId, spaceId } from '@ap/contracts';
+import { PanelPreviewContext } from '../../workspace/panelPreview';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { rowPitchChartHeight } from '../analysisChartGeometry';
 import { itemAt } from '../../itemAt';
@@ -387,7 +393,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     expect(onSelect).toHaveBeenCalledWith({ x: 'A', seriesId: 'two', value: 2 });
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two'], [['A', 2]]);
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two (s)'], [['A', 2]]);
     fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
     expect(screen.getAllByRole('row').slice(1).map(row => row.textContent)).toEqual(['A2']);
   });
@@ -400,9 +406,9 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   });
   it('renders controlled visibility from props and only requests changes', async () => {
     const onVisibleSeriesChange = vi.fn(); const view = await mount({ visibleSeriesIds: ['one'], onVisibleSeriesChange });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Two (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Two' }));
     expect(onVisibleSeriesChange).toHaveBeenCalledWith(['one', 'two']);
-    expect((screen.getByRole('checkbox', { name: 'Two (s)' }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('checkbox', { name: 'Two' }) as HTMLInputElement).checked).toBe(false);
     view.rerender(frame({ visibleSeriesIds: ['two'], onVisibleSeriesChange }));
     await waitFor(() => expect((plot.option as any).series[0].id).toBe('two'));
   });
@@ -411,17 +417,17 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await mount({ series: held, markLines: [{ y: 3, label: 'Target' }] });
     const host = () => (plot.option.series as { id?: string; markLine?: unknown }[]).find(s => s.markLine)?.id;
     expect(host()).toBe('__overlay~1');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Held (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Held' }));
     expect(host()).toBe('__overlay~1');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Held (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Held' }));
     expect(host()).toBe('__overlay~1');
   });
   it('keeps uncontrolled legend toggles and distinguishes all-off from empty data', async () => {
     await mount();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One (s)' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Two (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Two' }));
     expect(screen.getByText('표시할 시리즈를 모두 껐습니다')).toBeTruthy();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One' }));
     expect(screen.queryByText('표시할 시리즈를 모두 껐습니다')).toBeNull();
   });
   it('does not activate points while brushing and leaves no delayed work after unmount', async () => {
@@ -470,8 +476,8 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it('shows every series again from the all-off state: uncontrolled clears hidden and notifies', async () => {
     const onVisibleSeriesChange = vi.fn();
     await mount({ onVisibleSeriesChange });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One (s)' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Two (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Two' }));
     onVisibleSeriesChange.mockClear();
     fireEvent.click(screen.getByRole('button', { name: '모두 보이기' }));
     expect(onVisibleSeriesChange).toHaveBeenCalledWith(['one', 'two']);
@@ -481,12 +487,30 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it.each(['{Enter}', ' '])('moves focus to the plot when keyboard activation of 모두 보이기 removes it (%j)', async key => {
     const user = userEvent.setup();
     await mount({ pointActivation: { on: 'click', onActivate: vi.fn() } });
-    await user.click(screen.getByRole('checkbox', { name: 'One (s)' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Two (s)' }));
+    await user.click(screen.getByRole('checkbox', { name: 'One' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Two' }));
     screen.getByRole('button', { name: '모두 보이기' }).focus();
     await user.keyboard(key);
     expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('group', { name: '차트 지점' }));
+  });
+  it.each([
+    ['drawn', {}, '차트 지점'],
+    ['empty', { series: [{ ...itemAt(series, 0), points: [['Row A | A1', null]] }], allEmptyLabel: '값 없음' }, '값 없음'],
+  ] as const)('focusChartPlot focuses the %s plot of the chart inside an element', async (state, props, name) => {
+    window.history.replaceState(null, '', '/?v=1');
+    const { container } = render(frame({ pointActivation: { on: 'click', onActivate: vi.fn() }, ...props } as Partial<AnalysisChartFrameProps>));
+    if (state === 'drawn') await screen.findByRole('img');
+    expect(focusChartPlot(container)).toBe(true);
+    expect(screen.getByRole('group', { name })).toHaveFocus();
+  });
+  it('focusChartPlot answers false and keeps the focus where no chart is', async () => {
+    await mount();
+    const outside = document.body.appendChild(document.createElement('button'));
+    outside.focus();
+    expect(focusChartPlot(outside)).toBe(false);
+    expect(outside).toHaveFocus();
+    outside.remove();
   });
   it('does not move focus when it left 모두 보이기 before the button was removed', async () => {
     const user = userEvent.setup();
@@ -522,7 +546,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await mount({ orientation: 'horizontal', visibleSeriesIds: ['two'], trust: { source: 'Test source', updated: 'Test updated', coverage: 'Test coverage' } });
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two'], [['Row B | B1', 3], ['Row A | A1', 5]]);
+    expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'Two (s)'], [['Row B | B1', 3], ['Row A | A1', 5]]);
     fireEvent.click(screen.getByRole('button', { name: /^데이터 신뢰/ }));
     expect(screen.getByText(/Test source/)).toBeTruthy();
     expect(screen.getByText(/Test coverage/)).toBeTruthy();
@@ -539,9 +563,9 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
       ],
       horizontal: { hideEmptyCategories: true, activeCategory: 'empty', onActiveCategoryChange, rowGroups: { header: 'Group', byCategory: grouped }, rowPitch: 30 },
     });
-    const option = plot.option as { yAxis: { data: string[]; axisLabel: { formatter: (value: string) => string } }; series: { id: string; data: unknown[] }[] };
+    const option = plot.option as { yAxis: { data: string[]; axisLabel: { fitNames: { names: string[] } } }; series: { id: string; data: unknown[] }[] };
     expect(option.yAxis.data).toEqual(['first', 'zero']);
-    expect(option.yAxis.axisLabel.formatter('first')).toBe('first');
+    expect(option.yAxis.axisLabel.fitNames.names[0]).toBe('first');
     expect((option.series.find(s => s.id === '__rowGroups')?.data as { value: number[] }[]).map(datum => datum.value)).toEqual([[0, 1]]);
     expect(plot.height).toBe(rowPitchChartHeight(2, 30));
     const options = within(screen.getByRole('combobox', { name: '차트 지점 선택' })).getAllByRole('option');
@@ -561,10 +585,10 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
       });
       fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
       const row = within(screen.getByRole('table')).getByRole('row', { name: /empty/ });
-      expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['empty', '—', '7']);
+      expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['empty', '미측정', '7']);
       fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
       fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-      expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One', 'Target'], [['first', 2, ''], ['empty', '', 7]]);
+      expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One (s)', 'Target (s)'], [['first', 2, ''], ['empty', '', 7]]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('hideEmptyCategories takes precedence over emptyCategoryLabel'));
     } finally {
       warn.mockRestore();
@@ -595,7 +619,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await mountRowLabels();
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One', 'Runs and share'], [
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One (s)', 'Runs and share'], [
       ['first', 2, '2 · 50%'], ['empty', '', 'Unmeasured'], ['no label', 1, ''], ['기타 (1개 범주 묶음)', 1, ''],
     ]);
   });
@@ -664,20 +688,20 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
   it('retains uncontrolled comparison visibility while toggling current series', async () => {
     await mount({ compareSeries: [{ ...itemAt(series, 1), id: 'previous', name: 'Previous' }] });
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Previous (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Previous' }));
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One' }));
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
-    expect((screen.getByRole('checkbox', { name: 'Previous (s)' }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('checkbox', { name: 'Previous' }) as HTMLInputElement).checked).toBe(false);
   });
   it('drives comparison visibility from the same controlled ID set', async () => {
     const onVisibleSeriesChange = vi.fn();
     await mount({ compareSeries: [{ ...itemAt(series, 1), id: 'previous', name: 'Previous' }], visibleSeriesIds: ['previous'], onVisibleSeriesChange });
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
     expect((plot.option as any).series[0].id).toBe('previous');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Previous (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Previous' }));
     expect(onVisibleSeriesChange).toHaveBeenCalledWith([]);
-    expect((screen.getByRole('checkbox', { name: 'Previous (s)' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: 'Previous' }) as HTMLInputElement).checked).toBe(true);
   });
 
 });
@@ -693,10 +717,10 @@ describe('not-applicable series points', () => {
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const table = within(screen.getByRole('table'));
     expect(within(table.getByRole('row', { name: /Absent/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Absent', '해당 없음', '3']);
-    expect(within(table.getByRole('row', { name: /Unmeasured/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Unmeasured', '—', '4']);
+    expect(within(table.getByRole('row', { name: /Unmeasured/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Unmeasured', '미측정', '4']);
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'One', 'Two'], [
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'One (s)', 'Two (s)'], [
       ['Absent', '해당 없음', 3], ['Unmeasured', '', 4], ['No values', '해당 없음', ''], ['Zero', 0, ''],
     ]);
   });
@@ -708,7 +732,7 @@ describe('not-applicable series points', () => {
       .toBe('Absent<br/>One: 해당 없음<br/>Two: 3 s');
     expect(plain(tooltip.formatter([{ seriesId: 'two', dataIndex: 0 }])))
       .toBe('Absent<br/>Two: 3 s<br/>One: 해당 없음');
-    expect(plain(tooltip.formatter([{ seriesId: 'one', dataIndex: 1 }]))).toBe('Unmeasured<br/>One: 미확인');
+    expect(plain(tooltip.formatter([{ seriesId: 'one', dataIndex: 1 }]))).toBe('Unmeasured<br/>One: 미측정');
   });
 
   it('refreshes returned and omitted axis tooltip entries without resetting the declared panel zoom', async () => {
@@ -727,13 +751,18 @@ describe('not-applicable series points', () => {
     const omitted = (dataIndex: number) => formatter([{ seriesId: 'two', dataIndex }]);
     expect(plain(returned(0))).toContain('Absent<br/>One: 해당 없음');
     expect(plain(omitted(0))).toContain('Absent<br/>Two: 3 s<br/>One: 해당 없음');
-    expect(plain(returned(1))).toContain('Unmeasured<br/>One: 미확인');
+    expect(plain(returned(1))).toContain('Unmeasured<br/>One: 미측정');
+    const slotPositions = () => ((plot.option.series as { id?: string; data?: { value?: number[] }[] }[])
+      .find(s => s.id === '__slotMarks')?.data ?? []).map(d => d.value?.[0]);
+    expect(slotPositions()).toEqual([1, 2, 2, 3]);
 
     view.rerender(declared('Unmeasured'));
 
-    expect(plot.option).toBe(installed);
+    // M1 (#4560 C11): switching notApplicable moves __slotMarks to the newly applicable null slot while preserving declared panel zoom.
+    expect(slotPositions()).toEqual([0, 2, 2, 3]);
+    expect(plot.option.dataZoom).toEqual([expect.objectContaining({ start: 25, end: 75 })]);
     expect(screen.getByRole('button', { name: '축소' })).toBeEnabled();
-    expect(plain(returned(0))).toBe('Absent<br/>One: 미확인<br/>Two: 3 s');
+    expect(plain(returned(0))).toBe('Absent<br/>One: 미측정<br/>Two: 3 s');
     expect(plain(omitted(0))).toBe('Absent<br/>Two: 3 s');
     expect(plain(returned(1))).toBe('Unmeasured<br/>One: 해당 없음<br/>Two: 4 s');
     expect(plain(omitted(1))).toBe('Unmeasured<br/>Two: 4 s<br/>One: 해당 없음');
@@ -777,4 +806,119 @@ describe('not-applicable series points', () => {
     const remainder = table.getByRole('row', { name: /해당 없음/ });
     expect(within(remainder).getAllByRole('cell').slice(1).map(cell => cell.textContent)).toEqual(['해당 없음', 'No values in this row']);
   });
+
+  it('classifies the Top N remainder from applicable members only (C6)', async () => {
+    const one = itemAt(applicabilitySeries, 0); const two = itemAt(applicabilitySeries, 1);
+    const three = { ...one, id: 'three', name: 'Three' };
+    const four = { ...two, id: 'four', name: 'Four' };
+    await mount({
+      orientation: 'vertical',
+      reaggregation: 'sum',
+      categoryTopN: { count: 1, sortBy: 'original' },
+      series: [
+        { ...one, kind: 'bar', points: [['Keep', 2], ['X', 3], ['Y', 4]] },
+        // X is inapplicable (with null), Y is omitted -> applicable remainder has no record (데이터 없음).
+        { ...two, kind: 'bar', points: [['Keep', 1], ['X', null]], notApplicable: new Set(['X']) },
+        // X is inapplicable, Y is an explicit null -> applicable remainder is unmeasured (미측정).
+        { ...three, kind: 'bar', points: [['Keep', 1], ['X', null], ['Y', null]], notApplicable: new Set(['X']) },
+        // All remainder members are inapplicable -> 해당 없음.
+        { ...four, kind: 'bar', points: [['Keep', 1], ['X', null], ['Y', null]], notApplicable: new Set(['X', 'Y']) },
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    const remainderCells = within(rows[1]!).getAllByRole('cell').slice(1).map(cell => cell.textContent);
+    expect(remainderCells).toEqual(['7', '데이터 없음', '미측정', '해당 없음']);
+    const option = plot.option as { tooltip: { formatter: (params: unknown) => string } };
+    const tip = option.tooltip.formatter([
+      { seriesId: 'one', dataIndex: 1 },
+      { seriesId: 'two', dataIndex: 1 },
+      { seriesId: 'three', dataIndex: 1 },
+      { seriesId: 'four', dataIndex: 1 },
+    ]);
+    expect(tip).toContain('Two: <strong>데이터 없음</strong>');
+    expect(tip).toContain('Three: <strong>미측정</strong>');
+    expect(tip).toContain('Four: <strong>해당 없음</strong>');
+  });
+});
+
+it('keeps the all-off notice without a Show all control in a preview', () => {
+  window.history.replaceState(null, '', '/?v=1');
+  render(<PanelPreviewContext.Provider value>{frame({ visibleSeriesIds: [] })}</PanelPreviewContext.Provider>);
+  expect(screen.getByText('표시할 시리즈를 모두 껐습니다')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
+});
+
+it('C10/B3: real hover on a null dashed box shows tooltip text and real click through mounted Frame selects nothing', async () => {
+  echarts.use([BarChart, CustomChart, LineChart, BrushComponent, DataZoomComponent, GridComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
+  const canvasSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const onSelectionChange = vi.fn();
+  const onActivate = vi.fn();
+  await mount({
+    series: [{ id: 'a', name: 'Alpha', color: 'chart-series-1', kind: 'bar', points: [['C1', 10], ['C2', null]] }],
+    tooltipMode: 'item',
+    markSelection: { pointKeys: [], range: null, onChange: onSelectionChange },
+    pointActivation: { on: 'click', onActivate },
+  });
+  const beforeBody = new Set(document.body.children);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const engine = echarts.init(host, undefined, { renderer: 'svg', width: 500, height: 260 });
+  try {
+    engine.setOption({ ...plot.option, animation: false });
+    const zr = (engine as unknown as {
+      getZr: () => {
+        storage: { getDisplayList: (u: boolean) => { type?: string; shape?: { x?: number; y?: number; width?: number; height?: number }; extra?: { slotKind?: string } }[] };
+        handler: {
+          findHover: (px: number, py: number) => { target?: unknown; topTarget?: unknown };
+          dispatchToElement: (targetInfo: { target?: unknown; topTarget?: unknown }, eventName: string, event: object) => void;
+          dispatch: (type: string, event: { offsetX: number; offsetY: number; zrX: number; zrY: number; button: number }) => void;
+        };
+      };
+    }).getZr();
+    const list = zr.storage.getDisplayList(true);
+    const nullBox = list.find(el => el.extra?.slotKind === 'null');
+    expect(nullBox?.shape).toBeDefined();
+    const s = nullBox!.shape!;
+    const cx = (s.x ?? 0) + (s.width ?? 0) / 2;
+    const cy = (s.y ?? 0) + (s.height ?? 0) / 2;
+
+    const hovered: { seriesId?: string; dataIndex?: number }[] = [];
+    const clicked: Record<string, unknown>[] = [];
+    engine.on('mouseover', params => { hovered.push({ seriesId: params.seriesId, dataIndex: params.dataIndex }); });
+    engine.on('click', params => { clicked.push(params as unknown as Record<string, unknown>); });
+
+    const pointerAt = (x: number, y: number) => ({ offsetX: x, offsetY: y, zrX: x, zrY: y, button: 0, event: {} });
+    zr.handler.dispatch('mousemove', pointerAt(cx, cy));
+    expect(hovered).toHaveLength(1);
+    expect(hovered[0]?.seriesId).toMatch(/^__slotMarks/);
+    const tooltipNodes = [
+      ...host.querySelectorAll('div'),
+      ...[...document.body.children].filter(el => !beforeBody.has(el) && el !== host),
+    ].filter(el => !el.querySelector('svg'));
+    const tooltipText = tooltipNodes.map(el => el.textContent ?? '').join('\n');
+    expect(tooltipText).toContain('Alpha');
+    expect(tooltipText).toContain('C2');
+    expect(tooltipText).toContain('미측정');
+
+    zr.handler.dispatchToElement(zr.handler.findHover(cx, cy), 'click', pointerAt(cx, cy));
+    expect(clicked).toHaveLength(1);
+    act(() => { plot.onEvents?.click?.(clicked[0] as never, engine as never); });
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(onActivate).not.toHaveBeenCalled();
+
+    // Control check: clicking the real bar C1 through the same Frame handler DOES select.
+    const model = (engine as unknown as { getModel: () => { getSeriesByIndex: (i: number) => { getData: () => { getItemLayout: (i: number) => { x: number; y: number; width: number; height: number } } } } }).getModel();
+    const bar0 = model.getSeriesByIndex(0).getData().getItemLayout(0);
+    const bx = bar0.x + bar0.width / 2;
+    const by = bar0.y + bar0.height / 2;
+    zr.handler.dispatchToElement(zr.handler.findHover(bx, by), 'click', pointerAt(bx, by));
+    expect(clicked).toHaveLength(2);
+    act(() => { plot.onEvents?.click?.(clicked[1] as never, engine as never); });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+  } finally {
+    engine.dispose();
+    host.remove();
+    canvasSpy.mockRestore();
+  }
 });

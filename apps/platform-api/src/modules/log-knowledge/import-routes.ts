@@ -1,3 +1,4 @@
+import { isUuid } from '../../lib/input/fields.js';
 import { viewerOf } from './repositories/access-visibility.js';
 // Also `POST …/imports/:jobId/apply` and `GET …/imports/:jobId/report.csv` (#1195 b, below the upload).
 // `POST /api/v1/log-knowledge/imports` — uploads a catalog import file and stages it (#1195 a, design v0.6 §6.2 ①).
@@ -21,6 +22,7 @@ import type { SessionService } from '../auth/session-service.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import { runIdempotentCommand } from '../core/idempotency/idempotent-command.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
+import type { ClosedWire } from '../menu-dispatch/types.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { requireCsrf } from '../platform-port/csrf.js';
 import { type TokenActiveCheck, judgePreCommitAuthority } from '../platform-port/permissions.js';
@@ -31,8 +33,8 @@ import {
   platformActorOf,
 } from '../platform-port/transport.js';
 import { encodeRfc5987, asciiFallback } from '../attachments/rfc5987.js';
-import { UUID_PATTERN, importAuthorizer } from './import-actions.js';
-import { IMPORT_APPLY_BUDGET_MS, type ImportApplyHooks, runApply } from './import-apply-service.js';
+import { importAuthorizer } from './import-actions.js';
+import { IMPORT_APPLY_BUDGET_MS, type ApplyResult, type ImportApplyHooks, type Progress, runApply } from './import-apply-service.js';
 import { toCsvDocument } from './domain/csv-export.js';
 import { readReportRows } from './repositories/import-apply-repo.js';
 import {
@@ -63,8 +65,16 @@ export interface ImportRoutesOptions {
   applyHooks?: ImportApplyHooks;
 }
 
-const refuse = (reply: FastifyReply, status: 400 | 404 | 413 | 503, code: string, message: string, headers?: string[]) =>
-  reply.code(status).send({ code, message, ...(headers ? { detail: { headers } } : {}) });
+type UploadReceipt = { jobId: string; rowCount: number; status: 'uploaded' | 'mapped' };
+type ImportRefusal = {
+  code: ImportFileRefusal | 'invalid_entity_type' | 'invalid' | 'not_found' | 'busy';
+  message: string;
+  detail?: { headers: string[] };
+};
+type ApplyConflict = { code: 'conflict'; reason: Extract<ApplyResult, { kind: 'conflict' }>['code']; message: string };
+
+const refuse = (reply: FastifyReply, status: 400 | 404 | 413 | 503, code: ImportRefusal['code'], message: string, headers?: string[]) =>
+  reply.code(status).send({ code, message, ...(headers ? { detail: { headers } } : {}) } satisfies ImportRefusal);
 
 const isTooLarge = (err: unknown): boolean => {
   const code = (err as { code?: string } | null)?.code;
@@ -133,7 +143,7 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
 
       const parsed = await parseImportFile(file.bytes, fileName, entityType === 'model' ? { recognizeHeaders: modelHeaderFailure } : undefined);
       if (!parsed.ok) {
-        return refuse(reply, parsed.status, parsed.code satisfies ImportFileRefusal, `import file refused: ${parsed.code}`, parsed.detail);
+        return refuse(reply, parsed.status, parsed.code, `import file refused: ${parsed.code}`, parsed.detail);
       }
       // A model sheet is mapped by its header names (no mapping step); other entities and unrecognized headers wait for importMap.
       const recognized = entityType === 'model' ? recognizeModelHeaders(parsed.headers) : null;
@@ -190,10 +200,11 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
             jobId,
             parsed.rows.map((row, i) => ({ rowNo: i + 1, raw: row.cells, parseErrors: row.parseErrors })),
           );
-          return { jobId, rowCount: parsed.rows.length, status: mapping ? 'mapped' : 'uploaded' };
+          const status = mapping ? 'mapped' as const : 'uploaded' as const;
+          return { jobId, rowCount: parsed.rows.length, status };
         },
       });
-      return reply.code(result.status).send(result.body);
+      return reply.code(result.status).send(result.body satisfies ClosedWire<UploadReceipt, typeof result.body>);
     } finally {
       releaseParse();
     }
@@ -207,7 +218,7 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
       return sendError(reply, 'permission.denied', 'No permission knowledge.catalog.import');
     }
     const jobId = String((req.params as { jobId?: string }).jobId ?? '').toLowerCase();
-    if (!UUID_PATTERN.test(jobId)) return refuse(reply, 404, 'not_found', 'import job not found');
+    if (!isUuid(jobId)) return refuse(reply, 404, 'not_found', 'import job not found');
     const expected = (req.body as { expectedPlanVersion?: unknown } | null)?.expectedPlanVersion;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 1) {
       return refuse(reply, 400, 'invalid', 'expectedPlanVersion must be a positive integer');
@@ -236,8 +247,10 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
       reply.header('Retry-After', '5');
       return refuse(reply, 503, 'busy', 'too many imports in progress; retry shortly');
     }
-    if (result.kind === 'conflict') return reply.code(409).send({ code: 'conflict', reason: result.code, message: 'the job changed or is not applicable' });
-    return reply.code(200).send(result.progress);
+    if (result.kind === 'conflict') {
+      return reply.code(409).send({ code: 'conflict', reason: result.code, message: 'the job changed or is not applicable' } satisfies ApplyConflict);
+    }
+    return reply.code(200).send(result.progress satisfies ClosedWire<Progress, typeof result.progress>);
   });
 
   // ---- report: one row per file row with the plan, the resolution and the apply outcome -----------------------
@@ -248,7 +261,7 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
       return sendError(reply, 'permission.denied', 'No permission knowledge.catalog.import');
     }
     const jobId = String((req.params as { jobId?: string }).jobId ?? '').toLowerCase();
-    if (!UUID_PATTERN.test(jobId)) return refuse(reply, 404, 'not_found', 'import job not found');
+    if (!isUuid(jobId)) return refuse(reply, 404, 'not_found', 'import job not found');
     const job = await getVisibleJob(opts.db, viewerOf(actor), jobId);
     if (!job) return refuse(reply, 404, 'not_found', 'import job not found');
     const rows = await readReportRows(opts.db, actor.workspace_id, job.id, job.validationGeneration);

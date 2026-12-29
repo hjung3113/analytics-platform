@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -53,7 +54,7 @@ describe.skipIf(!runIntegration)('VOC cluster mutation authorization and audit r
     migrateHandle = createDb(MIGRATE_URL);
     vocClustersService = createVocClustersService({
       db: dbHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
       checkService: createCheckService({ db: dbHandle.db }),
       idempotencyService: createIdempotencyService(),
     });

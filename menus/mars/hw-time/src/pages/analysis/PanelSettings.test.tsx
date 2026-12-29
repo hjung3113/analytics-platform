@@ -2,11 +2,12 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type MenuQuery, type PanelInstance } from '@ap/contracts';
+import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type MenuQuery, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
 import { usePlatform, useQueryDraft } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { MOTION_EQUIPMENT_KEY, hwTime, type HwTimeTableData, type HwTimeTableParams } from '../../endpoints';
-import { answer, openPanelPicker, renderOverview } from './test-support';
+import { answer, openPanelPicker, renderOverview, requests } from './test-support';
+import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
@@ -115,12 +116,12 @@ it('shows the applied aggregation period beside the raw table count despite a he
     return { ...answer(request), data: { rows: [tableRow], total: 26 } };
   }, { realWorkspace: true, children: <DraftControls /> });
   const picker = within(await openPanelPicker());
-  fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
+  fireEvent.click(picker.getByRole('option', { name: '원본 표' }));
   const table = within(await screen.findByRole('table', { name: 'HW Time 동작시간 표' }));
   const region = within(screen.getByRole('region', { name: 'HW Time 동작시간 표' }));
   const caption = (expected: string) => (_text: string, element: Element | null) => element?.textContent === expected;
-  const currentPeriod = caption('조회 기간 09-19 → 09-27 (8일) 집계');
-  const crossYearPeriod = caption('조회 기간 12-31 → 01-01 (2일) 집계');
+  const currentPeriod = caption('조회 기간 2026-09-19 → 2026-09-27 (8일) 집계');
+  const crossYearPeriod = caption('조회 기간 2025-12-31 → 2026-01-01 (2일) 집계');
   expect((await region.findByText(currentPeriod)).closest('[data-table-status-line]'))
     .toBe(region.getByText('26건 · 1/2 페이지').closest('[data-table-status-line]'));
   expect(table.queryByRole('columnheader', { name: '조회 날짜' })).toBeNull();
@@ -145,7 +146,7 @@ it('shows the applied aggregation period beside the raw table count despite a he
 
   fireEvent.click(screen.getByRole('button', { name: 'Draft one day' }));
   fireEvent.click(screen.getByRole('button', { name: 'Apply period' }));
-  await screen.findByText(caption('조회 기간 01-01 → 01-01 (1일) 집계'));
+  await drawn(() => screen.getByText(caption('조회 기간 2026-01-01 → 2026-01-01 (1일) 집계')));
 });
 
 it('reserves room for a carried trend when adding a panel after drilling down (#2999 C1)', async () => {
@@ -162,10 +163,10 @@ it('reserves room for a carried trend when adding a panel after drilling down (#
   fireEvent.click(screen.getByRole('button', { name: 'PM1 단계로 이동' }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM1'));
   const picker = within(await openPanelPicker());
-  const blocked = picker.getByRole('button', { name: '상한 초과 파레토', description: /저장 한도 24개\. 패널 ⋯에서 삭제하세요\./ });
+  const blocked = picker.getByRole('option', { name: '상한 초과 파레토', description: /저장 한도 24개\. 패널 ⋯에서 삭제하세요\./ });
   expect(blocked.getAttribute('aria-disabled')).toBe('true');
   expect(screen.queryByRole('tab', { name: '상한 초과 파레토' })).toBeNull();
-  fireEvent.keyDown(picker.getByRole('searchbox', { name: '패널 검색' }), { key: 'Escape' });
+  fireEvent.keyDown(picker.getByRole('combobox', { name: '패널 검색' }), { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull());
 
   fireEvent.click(screen.getByRole('button', { name: 'Pump 단계로 이동' }));
@@ -207,16 +208,16 @@ it('keeps both table connections after following the second via «새 패널» (
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll(MOTION_EQUIPMENT_KEY)).toEqual([c2Equipment]));
   const settings = within(await openTableSettings());
   fireEvent.click(settings.getByRole('radio', { name: '거르기' }));
-  fireEvent.click(settings.getByRole('radio', { name: '붙잡기' }));
-  expect(screen.getByRole('tab', { name: '원본 표 · 붙잡음 2' })).toBeTruthy();
+  fireEvent.click(settings.getByRole('radio', { name: '선택 유지' }));
+  expect(screen.getByRole('tab', { name: '원본 표 · 선택 유지 중 2' })).toBeTruthy();
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
   await activateCurrent();
   const actions = within(await screen.findByRole('group', { name: '다음 분석' }));
   fireEvent.click(actions.getByRole('button', { name: '새 패널' }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name: '원본 표' }));
-  expect(screen.getAllByRole('tab', { name: '원본 표 · 붙잡음' })).toHaveLength(1);
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('option', { name: '원본 표' }));
+  expect(screen.getAllByRole('tab', { name: '원본 표 · 선택 유지 중' })).toHaveLength(1);
   const following = within(await openTableSettings());
   expect(following.getByRole('radio', { name: '거르기', checked: true })).toBeTruthy();
   expect(following.getByRole('radio', { name: '따라가기', checked: true })).toBeTruthy();
@@ -229,9 +230,9 @@ it('keeps both table connections after following the second via «새 패널» (
 
 it('keeps both table connections after reopening the view saved with them (#2999 C2)', async () => {
   await mountPanelView(c2Saved.instances, { savedPage: c2Saved.page, realChart: 'hw-current' });
-  const held = within(await openTableSettings({ name: '원본 표 · 붙잡음' }));
+  const held = within(await openTableSettings({ name: '원본 표 · 선택 유지 중' }));
   expect(held.getByRole('radio', { name: '강조만', checked: true })).toBeTruthy();
-  expect(held.getByRole('radio', { name: '붙잡기', checked: true })).toBeTruthy();
+  expect(held.getByRole('radio', { name: '선택 유지', checked: true })).toBeTruthy();
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(within(await openTableSettings()).getByRole('radio', { name: '거르기', checked: true })).toBeTruthy();
@@ -296,7 +297,7 @@ it.each([['무시', 'ignore'], ['따라가기', 'follow']] as const)('applies %s
     id: `other-${index}`, source: { kind: 'declared', panel: 'retired' }, inputs: [], outputs: [],
   }));
   await mountPanelView([...others, table, hidden]);
-  const drawer = await openTableSettings({ name: '원본 표 · 붙잡음' });
+  const drawer = await openTableSettings({ name: '원본 표 · 선택 유지 중' });
   fireEvent.click(within(drawer).getByRole('radio', { name: label }));
   expect(within(drawer).queryByRole('alert')).toBeNull();
   const follow = action === 'follow';
@@ -354,8 +355,8 @@ it('protects an unavailable source and saves the input held through panel settin
   fireEvent.click(screen.getByRole('button', { name: 'Select equipment' }));
   const drawer = await openTableSettings();
   fireEvent.click(within(drawer).getByRole('radio', { name: '거르기' }));
-  fireEvent.click(within(drawer).getByRole('radio', { name: '붙잡기' }));
-  expect(within(drawer).getByRole('radio', { name: '붙잡기', checked: true })).toBeTruthy();
+  fireEvent.click(within(drawer).getByRole('radio', { name: '선택 유지' }));
+  expect(within(drawer).getByRole('radio', { name: '선택 유지', checked: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Pump 단계로 이동' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(new URLSearchParams(window.location.search).get('drillModule')).toBeNull();
@@ -364,7 +365,7 @@ it('protects an unavailable source and saves the input held through panel settin
   expect(await screen.findByText('Module이 필요합니다')).toBeTruthy();
   fireEvent.keyDown(source, { key: 'F10', shiftKey: true });
   const menu = await screen.findByRole('menu');
-  const reason = '이 차트에서 붙잡은 패널이 있습니다';
+  const reason = '이 차트의 선택을 유지 중인 패널이 있습니다';
   for (const name of ['삭제', '숨기기']) {
     expect(within(menu).getByRole('menuitem', { name }).getAttribute('aria-disabled')).toBe('true');
     expect(within(menu).getByRole('menuitem', { name, description: reason })).toBeTruthy();
@@ -377,6 +378,78 @@ it('protects an unavailable source and saves the input held through panel settin
       key: MOTION_EQUIPMENT_KEY, from: `${chart.id}.${MOTION_EQUIPMENT_KEY}`, mode: 'hold', value: { shape: 'set', values: [equipment] },
     }] }),
   ]) } } } });
+});
+
+// A stored view whose held values name a drawn chart. Nothing but the saved graph says so after reopening.
+const drawnSource: PanelInstance = { id: 'motions', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
+  outputs: [{ key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };
+const holdFrom = (source: string): PanelInstance['inputs'] => [{ key: MOTION_EQUIPMENT_KEY, from: `${source}.${MOTION_EQUIPMENT_KEY}`, mode: 'hold',
+  value: { shape: 'set', values: ['PHOTO0105'] } }];
+const storedTable = (id: string, inputs: PanelInstance['inputs'] = []): PanelInstance => ({ id, source: { kind: 'declared', panel: 'table' }, inputs, outputs: [] });
+const withoutPins = page.filter(([key]) => key !== 'pins');
+const holders: [string, PanelInstance[]][] = [
+  ['a held raw table', [storedTable('table', holdFrom(drawnSource.id))]],
+  ['a held raw table past the two that open', [storedTable('table'), storedTable('table-2'), storedTable('table-3', holdFrom(drawnSource.id))]],
+  ['a stored chart with a held input', [{ id: 'chart-1', inputs: holdFrom(drawnSource.id), outputs: [],
+    source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'equipment', type: 'category' }, measures: [{ field: 'total' }] } } }]],
+];
+async function sourceMenu() {
+  fireEvent.keyDown(await screen.findByRole('tab', { name: 'PM1 · Motion별' }), { key: 'F10', shiftKey: true });
+  return within(await screen.findByRole('menu'));
+}
+/** Clicks «삭제» on the source chart. A blocked item leaves the menu open, and an open menu hides every tab from role queries, so close it. */
+async function tryToDeleteSource() {
+  fireEvent.click((await sourceMenu()).getByRole('menuitem', { name: '삭제' }));
+  if (screen.queryByRole('menu')) fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+}
+async function savedInstances(name: string) {
+  const saved = await act(() => views.saveAs({ name, kind: 'menu-view' }));
+  if (!saved.ok || saved.value.view.kind !== 'menu-view') throw new Error(`Failed to save ${name}`);
+  return saved.value.view.panels?.instances ?? [];
+}
+
+it.each(holders)('does not let the source chart of %s close in a reopened view', async (_name, held) => {
+  await mountPanelView([...held, drawnSource], { savedPage: withoutPins });
+  const menu = await sourceMenu();
+  for (const name of ['삭제', '숨기기']) {
+    expect(menu.getByRole('menuitem', { name, description: '이 차트의 선택을 유지 중인 패널이 있습니다' }).getAttribute('aria-disabled')).toBe('true');
+  }
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  // Saving again stores the same graph, byte for byte.
+  expect(JSON.stringify(await savedInstances('Saved again'))).toBe(JSON.stringify([...held, drawnSource]));
+});
+
+// Holds whether the chart is kept or may close: what the user held is never lost by closing its source.
+it.each(holders)('keeps the values of %s after the user tries to delete the source chart of a reopened view', async (_name, held) => {
+  await mountPanelView([...held, drawnSource], { savedPage: withoutPins });
+  await tryToDeleteSource();
+  const holder = held.at(-1)!;
+  const kept = (await savedInstances('After deleting')).find(({ id }) => id === holder.id);
+  expect(kept?.inputs).toMatchObject([{ key: MOTION_EQUIPMENT_KEY, mode: 'hold', value: { shape: 'set', values: ['PHOTO0105'] } }]);
+  if (holder.id === 'table') {
+    expect(screen.getByRole('tab', { name: '원본 표 · 선택 유지 중' }).getAttribute('aria-description')).toContain('선택 유지 중 · 설비 1대');
+  }
+});
+
+it.each(['따라가기로 바꾸기', '삭제'])('lets the source chart of a reopened view close after «%s» on the held table', async release => {
+  await mountPanelView([storedTable('table', holdFrom(drawnSource.id)), drawnSource], { savedPage: withoutPins });
+  fireEvent.keyDown(await screen.findByRole('tab', { name: '원본 표 · 선택 유지 중' }), { key: 'F10', shiftKey: true });
+  fireEvent.click(await screen.findByRole('menuitem', { name: release }));
+  await waitFor(() => expect(screen.queryByRole('tab', { name: '원본 표 · 선택 유지 중' })).toBeNull());
+  await tryToDeleteSource();
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'PM1 · Motion별' })).toBeNull());
+  expect((await savedInstances('Chart closed')).map(({ id }) => id)).not.toContain(drawnSource.id);
+});
+
+it('lets a drawn chart close in a reopened view whose table was held through «새 패널», and keeps the held values', async () => {
+  const hidden: PanelInstance = { ...drawnSource, id: 'held-source' };
+  const table = storedTable('table', holdFrom(hidden.id));
+  await mountPanelView([table, drawnSource, hidden], { savedPage: withoutPins });
+  await tryToDeleteSource();
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'PM1 · Motion별' })).toBeNull());
+  expect(screen.getByRole('tab', { name: '원본 표 · 선택 유지 중' }).getAttribute('aria-description')).toContain('선택 유지 중 · 설비 1대');
+  expect(await savedInstances('Chart closed')).toEqual([table, hidden]);
 });
 
 it.each(['edit connections', 'add a panel'] as const)('keeps colliding wire IDs after save and reopen when users %s', async action => {
@@ -398,7 +471,7 @@ it.each(['edit connections', 'add a panel'] as const)('keeps colliding wire IDs 
     expect(screen.getAllByRole('tab', { name: '원본 표' })).toHaveLength(1);
   } else {
     const picker = within(await openPanelPicker());
-    fireEvent.click(picker.getByRole('button', { name: '상한 초과 파레토' }));
+    fireEvent.click(picker.getByRole('option', { name: '상한 초과 파레토' }));
   }
   const saved = await act(() => views.saveAs({ name: 'With collisions', kind: 'menu-view' }));
   if (!saved.ok || saved.value.view.kind !== 'menu-view' || !saved.value.view.panels) throw new Error('Failed to save view with panels');
@@ -431,8 +504,8 @@ it.each(['edit connections', 'add a panel'] as const)('keeps colliding wire IDs 
     ]) });
     const copySlot = 'saved-instance-pareto-2';
     const tabs = screen.getAllByRole('tab', { name: '상한 초과 파레토' });
-    expect(tabs.map(tab => tab.getAttribute('data-tab-panel-id'))).toEqual(expect.arrayContaining([copySlot, 'pareto']));
-    expect(tabs).toHaveLength(2);
+    // The added panel answers its own pin (#4493 D8).
+    expect(tabs.map(tab => tab.getAttribute('data-tab-panel-id'))).toEqual([copySlot]);
   }
 });
 
@@ -507,7 +580,7 @@ it.each(['follow', 'hold'] as const)('highlights the %s selection without filter
   expect(rows.queryByRole('row', { name: new RegExp(other) })).toBeNull();
   fireEvent.click(within(settings).getByRole('radio', { name: '강조만' }));
   if (mode === 'hold') {
-    fireEvent.click(within(settings).getByRole('radio', { name: '붙잡기' }));
+    fireEvent.click(within(settings).getByRole('radio', { name: '선택 유지' }));
     fireEvent.click(screen.getByRole('button', { name: 'Clear equipment for highlight' }));
   }
   await expectHighlighted();
@@ -516,7 +589,7 @@ it.each(['follow', 'hold'] as const)('highlights the %s selection without filter
   cleanup();
   await mount();
   await select(saved.value.view.id);
-  const reopened = await openTableSettings({ name: mode === 'hold' ? '원본 표 · 붙잡음' : '원본 표' });
+  const reopened = await openTableSettings({ name: mode === 'hold' ? '원본 표 · 선택 유지 중' : '원본 표' });
   await expectHighlighted();
   fireEvent.click(within(reopened).getByRole('radio', { name: '무시' }));
   await waitFor(() => {
@@ -525,18 +598,11 @@ it.each(['follow', 'hold'] as const)('highlights the %s selection without filter
   });
 });
 
-it('keeps settings open when the pinned following table becomes an instance beside a held table (#3080 C5)', async () => {
-  const store = createFakeSavedViewStore([]);
-  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1&motionEquipment=PHOTO0105', answer, {
-    savedViews: store, children: <Controls />, realWorkspace: true, realChart: 'hw-current', showDetail: true,
-  });
-  await waitFor(() => expect(views.status).toBe('ready'));
-  await activateCurrent();
-  fireEvent.click(await screen.findByRole('button', { name: '새 패널' }));
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name: '원본 표 · 붙잡기' }));
-  const held = await screen.findByRole('tab', { name: '원본 표 · 붙잡음' });
-  fireEvent.click(held);
-  fireEvent.click(await screen.findByRole('button', { name: '원본 표 · 붙잡음 고정' }));
+it('keeps settings open when the pinned following table becomes an instance beside a held table (#3080 C5, #4493 D5)', async () => {
+  await mountPanelView([storedTable('table', holdFrom('held-source')), { ...drawnSource, id: 'held-source' }]);
+  // The pin opens a following table beside the held one, which takes no pin.
+  expect(screen.getByRole('tab', { name: '원본 표 · 선택 유지 중' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '원본 표 · 선택 유지 중 고정' })).toBeNull();
   const settings = await openTableSettings();
   fireEvent.click(within(settings).getByRole('radio', { name: '강조만' }));
   expect(screen.getByRole('dialog', { name: '원본 표' })).toBe(settings);
@@ -551,7 +617,7 @@ it('saves the active default publisher and can hold a selection from the chart a
   await waitFor(() => expect(views.status).toBe('ready'));
   for (const name of ['원본 표', 'PM1 · Motion별']) {
     const picker = within(await openPanelPicker());
-    const item = picker.getByRole('button', { name });
+    const item = picker.getByRole('option', { name });
     expect(item.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(item);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull());
@@ -569,8 +635,9 @@ it('saves the active default publisher and can hold a selection from the chart a
   expect.soft(saved).toMatchObject({ ok: true, value: { view: { panels: { instances: expect.arrayContaining([
     expect.objectContaining({ id: 'table', inputs: [{ key: MOTION_EQUIPMENT_KEY, from: `moduleMotions.${MOTION_EQUIPMENT_KEY}`, mode: 'follow' }] }),
   ]) } } } });
-  fireEvent.click(within(settings).getByRole('radio', { name: '붙잡기' }));
-  expect(within(settings).getByText('PHOTO0103')).toBeTruthy();
+  fireEvent.click(within(settings).getByRole('radio', { name: '선택 유지' }));
+  // A held name is shown once the session confirms it.
+  expect(await within(settings).findByText('PHOTO0103')).toBeTruthy();
 });
 
 it('saves and reopens an untouched step-3 table following the URL equipment selection', async () => {
@@ -586,7 +653,7 @@ it('saves and reopens an untouched step-3 table following the URL equipment sele
   });
   await waitFor(() => expect(views.status).toBe('ready'));
   const picker = within(await openPanelPicker());
-  fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
+  fireEvent.click(picker.getByRole('option', { name: '원본 표' }));
   await waitFor(() => expect(reads.at(-1)?.params).toMatchObject({ motionEquipment: [equipment] }));
 
   const settings = within(await openTableSettings());
@@ -740,16 +807,54 @@ it('blocks the table population and export until a rejected held filter is remov
 
   await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { expect(await views.select('rejected')).toMatchObject({ ok: true }); });
-  fireEvent.click(await screen.findByRole('tab', { name: '원본 표 · 붙잡음' }));
-  expect((await screen.findByText('붙잡은 설비 선택을 적용할 수 없습니다.')).closest('[role="alert"]')).toBeTruthy();
+  fireEvent.click(await screen.findByRole('tab', { name: '원본 표 · 선택 유지 중' }));
+  expect((await screen.findByText('유지하던 설비 선택을 적용할 수 없습니다.')).closest('[role="alert"]')).toBeTruthy();
   expect(reads).toEqual([]);
   expect(screen.queryByRole('table', { name: 'HW Time 동작시간 표' })).toBeNull();
   expect(screen.queryByRole('button', { name: /^내보내기/ })).toBeNull();
 
-  const settings = await openTableSettings({ name: '원본 표 · 붙잡음' });
+  const settings = await openTableSettings({ name: '원본 표 · 선택 유지 중' });
   fireEvent.click(within(settings).getByRole('radio', { name: '무시' }));
   await waitFor(() => expect(reads.some(request => request.endpoint === hwTime.tableRows.id)).toBe(true));
-  expect(screen.queryByText('붙잡은 설비 선택을 적용할 수 없습니다.')).toBeNull();
+  expect(screen.queryByText('유지하던 설비 선택을 적용할 수 없습니다.')).toBeNull();
+});
+
+it.each([
+  { publisher: 'names equipment', dimension: EQUIPMENT_SELECTION_DIMENSION, tab: '원본 표 · 선택 유지 중', refused: '유지한 설비 가운데 지금 확인할 수 없는 것이 있어 표시하지 않습니다.' },
+  { publisher: 'names a retired dimension', dimension: 'stale-equipment', tab: '원본 표 · 선택 유지 중', refused: '유지하던 설비 선택을 적용할 수 없습니다.' },
+])('gives no held equipment of a saved view to the screen, a request or a save until it is confirmed, when its publisher $publisher (#4746)', async ({ dimension, tab, refused }) => {
+  const held = ['HELD0901', 'HELD0902'];
+  const source: PanelInstance = { id: 'current', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
+    outputs: [{ key: MOTION_EQUIPMENT_KEY, shape: 'set', dimension }] };
+  const table: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
+    inputs: [{ key: MOTION_EQUIPMENT_KEY, mode: 'hold', use: 'filter', from: `current.${MOTION_EQUIPMENT_KEY}`, value: { shape: 'set', values: held } }] };
+  const store = createFakeSavedViewStore([testSavedView({
+    id: 'held', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', context,
+    page: page.filter(([key]) => key !== 'pins'), chartOptions: {}, layout: null, panels: { version: 1, instances: [source, table] },
+  })]);
+  let refuse!: () => void;
+  const resolveSelection = vi.fn<PlatformAdapter['resolveSelection']>(({ ids }) => new Promise(resolve => {
+    refuse = () => resolve({ items: ids.map(id => ({ id, status: 'forbidden' as const })) });
+  }));
+  requests.length = 0;
+  await renderOverview('', answer, { savedViews: store, children: <Controls />, realWorkspace: true, showDetail: true, resolveSelection });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await act(async () => { expect(await views.select('held')).toMatchObject({ ok: true }); });
+  const expectWithheld = async () => {
+    expect(document.documentElement.outerHTML).not.toContain('HELD09');
+    expect(JSON.stringify(requests)).not.toContain('HELD09');
+    expect(window.location.href).not.toContain('HELD09');
+    await act(async () => { expect(await views.saveAs({ name: 'Copy', kind: 'menu-view' })).toMatchObject({ ok: false, code: 'blocked' }); });
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'blocked' }); });
+  };
+  fireEvent.click(await screen.findByRole('tab', { name: tab }));
+  await waitFor(() => expect(resolveSelection).toHaveBeenCalledWith(expect.objectContaining({ ids: expect.arrayContaining(held) }), expect.anything()));
+  await expectWithheld();
+  await act(async () => refuse());
+  expect(await screen.findByText(refused)).toBeTruthy();
+  await expectWithheld();
+  await openTableSettings({ name: tab });
+  await expectWithheld();
 });
 
 it.each([

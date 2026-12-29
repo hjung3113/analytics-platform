@@ -23,7 +23,6 @@ function Route({ shell = false }: { shell?: boolean }) {
 }
 
 configure({ asyncUtilTimeout: 5000 });
-vi.setConfig({ testTimeout: 12000 });
 
 const adapter = createMockAdapter({ registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, actions: MOCK_ACTIONS, latency: 0 });
 const catalogRoute = '/log-dev/log-knowledge-catalog';
@@ -198,8 +197,8 @@ it.each([false, true])('opens the Round view the viewer can use (can decide Gate
     expect(row.getByText(/Gate 결정 권한이 없습니다/)).toBeVisible();
   }
   fireEvent.click(row.getByRole('link', { name: canGate ? 'Gate 근거' : '차수 결과' }));
-  expect(await screen.findByRole('heading', { name: 'ETCH-300 · 3차' })).toBeVisible();
-  expect(location.pathname).toBe(`/log-dev/log-model-round/${PROJECT_ID}/${ROUND_ID}`);
+  await waitFor(() => expect(location.pathname).toBe(`/log-dev/log-model-project/${PROJECT_ID}`));
+  expect(new URLSearchParams(location.search).get('round')).toBe(ROUND_ID);
   if (canGate) {
     expect(await screen.findByRole('dialog', { name: 'Gate 결정' })).toBeVisible();
   } else {

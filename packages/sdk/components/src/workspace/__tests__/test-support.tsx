@@ -1,17 +1,18 @@
-import { StrictMode } from 'react';
+import { Profiler, StrictMode, type ComponentProps } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
-import { DockviewApi } from 'dockview-react';
 import { House } from 'lucide-react';
 import { vi } from 'vitest';
+import type { DockSurface } from '../../dock/DockSurface';
 import { group, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
 import { usePanelAddDrag } from '../PanelAddDrag';
 import { applyCommand } from '../state/commands';
 import { initializedWorkspace } from '../state/read';
-import { readWorkspacePreference, scopedWorkspaceStorage, workspaceStorageKeys, writeWorkspacePreference } from '../state/storage';
+import { workspaceStorageKeys } from '../state/storage';
+import { readRawRecord, writeRawScopeIndex } from '../state/__tests__/seedStorage';
 import type { WorkspaceState } from '../state/types';
 
 const label = (text: string) => ({ ko: text, en: text });
@@ -38,17 +39,35 @@ export function fit(ids = ['a', 'b'], hidden?: string): WorkspaceState {
 
 export type Frame = { scope: string; ids: string[]; revealRequest?: PanelWorkspaceProps['revealRequest'] };
 export const first: Frame = { scope: 'A', ids: ['a', 'b'] };
-export const readScope = (scope: string) => readWorkspacePreference(keys, scopedWorkspaceStorage(scope)) as WorkspaceState | null;
+export const readScope = (scope: string) => readRawRecord(localStorage, keys, scope) as WorkspaceState | null;
 export const pagehide = () => fireEvent(window, new Event('pagehide'));
 export const chooseEdited = () => fireEvent.click(screen.getByRole('radio', { name: 'Edited' }));
 export const tab = (id: string) => screen.getByRole('tab', { name: id });
-type DockJSON = Parameters<DockviewApi['fromJSON']>[0];
-type GridNode = DockJSON['grid']['root'];
-export function drawGroups(node: GridNode): string[][] {
-  return Array.isArray(node.data) ? node.data.flatMap(drawGroups) : [node.data.views];
-}
-export function drawIds(data: DockJSON): string[] {
-  return [...new Set([...Object.keys(data.panels), ...drawGroups(data.grid.root).flat()])].sort();
+type Drawing = { surface: HTMLElement; groups: string[][] };
+const draws = vi.hoisted(() => vi.fn<(drawing: Drawing) => void>());
+export { draws };
+
+vi.mock('../../dock/DockSurface', async importOriginal => {
+  const actual = await importOriginal<{ DockSurface: typeof DockSurface }>();
+  const last = new WeakMap<HTMLElement, string>();
+  function Observed(props: ComponentProps<typeof DockSurface>) {
+    return <actual.DockSurface {...props}><Profiler id="dock" onRender={() => {
+      const surface = props.surface.current;
+      if (!surface) return;
+      const lists = [...surface.querySelectorAll('[role=tablist]')]
+        .filter(list => list.closest('[data-panel-workspace-renderer]') === surface);
+      const tabs = lists.map(list => [...list.querySelectorAll<HTMLElement>('[data-tab-panel-id]')]);
+      const signature = JSON.stringify(tabs.map(group => group.map(tab => [tab.dataset.tabPanelId, tab.getAttribute('aria-selected')])));
+      if (last.get(surface) === signature) return;
+      last.set(surface, signature);
+      draws({ surface, groups: tabs.map(group => group.map(tab => tab.dataset.tabPanelId!)) });
+    }}>{props.children}</Profiler></actual.DockSurface>;
+  }
+  return { ...actual, DockSurface: Observed };
+});
+
+export function drawIds(data: Drawing): string[] {
+  return [...new Set(data.groups.flat())].sort();
 }
 
 export async function mountScopes(strict: boolean, entries: [string, WorkspaceState][]) {
@@ -56,11 +75,8 @@ export async function mountScopes(strict: boolean, entries: [string, WorkspaceSt
   observer.resize(1200, 650);
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(650);
-  for (const [scope, state] of [...entries].reverse()) {
-    writeWorkspacePreference(keys, state, scopedWorkspaceStorage(scope));
-  }
+  writeRawScopeIndex(localStorage, keys, entries);
   const writes = vi.spyOn(Storage.prototype, 'setItem');
-  const draws = vi.spyOn(DockviewApi.prototype, 'fromJSON');
   const view = (frame: Frame) => {
     const workspace = <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
       <PanelWorkspace panels={allPanels.filter(panel => frame.ids.includes(panel.id))} presets={presets}

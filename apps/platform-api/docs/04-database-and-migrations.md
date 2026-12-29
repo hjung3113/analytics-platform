@@ -80,7 +80,7 @@ role names byte for byte; this document names a role by its final name whenever 
   (`drizzle-kit migrate` has no target version); `rename` uses an admin connection to the `postgres` database to
   rename the nine roles in one transaction, then renames the database in a separate statement outside any
   transaction (PostgreSQL forbids renaming the database or login you are connected to); `migrate` is the ordinary
-  `db:migrate` as `platform_migrate` and applies `0076` and everything after it. From then on migrations run
+  `drizzle-kit migrate` as `platform_migrate` and applies `0076` and everything after it. From then on migrations run
   without any admin credential.
 - **Admin credential stays out of the backend.** Only the script reads `CUTOVER_ADMIN_URL`
   (`postgres://<superuser>[:<pw>]@host:port/postgres`; never the database being renamed or a renamed role). The password may be left out of the URL and given as libpq `PGPASSWORD` instead, which is how the release `cutover` job passes an existing password that contains URL-reserved characters; the script keeps `PGPASSWORD` for psql.
@@ -133,6 +133,39 @@ role names byte for byte; this document names a role by its final name whenever 
   the migration folder that applies as plain `platform_migrate`). Its `beforeAll` accepts only
   `postgres://postgres:<pw>@localhost:5449/postgres` with no query string on an empty cluster and otherwise stops
   the suite before any mutation; stages run only after their predecessor passed.
+
+### Test database reset authorization (#4382)
+
+The integration bootstrap (`src/test-support/global-setup.ts`) truncates every product table and re-seeds (#205). Every entry point must first be authorized for one disposable target: a direct `vitest run` or `vitest` (CLI, IDE, `pnpm test:watch`), `pnpm --filter @ap/platform-api test:integration <paths>`, and the reset helper `resetDatabase` itself.
+
+- **Grant (run-scoped, two variables).** `TEST_DB_ALLOW_RESET=1` and `TEST_DB_RESET_TARGET=<host>:<port>/<database>`. The effective host, port and database of both `DATABASE_URL` and `DATABASE_URL_MIGRATE` must equal it. Distinct roles are expected. A reused or overridden URL fails closed. What counts as effective:
+  - A URL without a port is resolved, not refused: `PGPORT` when set, else 5432. The run passes only when that resolved host, port and database equal the grant, so `localhost/platform` plus `PGPORT=5434` is the development database and is refused as such.
+  - Query overrides of host, port, user or database (`?host=`, `?port=`, …) and ambiguous URLs (host lists, an `@` in the query, unparsable) are refused rather than guessed.
+  - A URL is accepted only in one plain shape, because the pinned `pg` client reads some inputs differently from the check: `postgres://<user>[:<password>]@<host>[:<port>]/<database>[?<ssl parameters>]` with no whitespace, every `%` a complete escape, a host of letters, digits, `.` and `-`, and a database of letters, digits, `_` and `-` written plainly. Percent-encoded credentials are fine (`%40` for `@`). Refused: a raw space anywhere, a malformed `%` escape, a percent-encoded host or database (the database must be spelled as in the grant), and a raw `/`, `?`, `#` or `@` inside the credential.
+- **Where the grant comes from.** `ops/platform-api/conductor/scripts/verify-db.sh create` generates it for the issue database it just created and writes it into that `env.verify.<issue>`, with the `CI_PG_ADMIN_URL` of the same server; `ops/platform-api/scripts/ci/gate.sh integration` writes it for the database it created. The template `env.verify.template` (`verify-db.sh up`) gets neither, the name `template` is reserved for it, and `CI_PG_ADMIN_URL`, the reset grant, `PLATFORM_API_ALLOW_DEV_DB`, `TEST_DB_NO_RESET` and the libpq connection variables (`PGHOST`, `PGHOSTADDR`, `PGSERVICE` and the like) found in the ordinary `ops/platform-api/.env` are dropped from every generated file, so an issue env resets by default. That file is read as data, never evaluated: each line is `KEY=value` or `export KEY=value` with an unquoted value (letters, digits and `_ @ % + = : , . / -`), a `'single-quoted'` value, or a `"double-quoted"` value without `$`, a backtick or a backslash; blank lines and comments pass. Anything else — a multi-key `export A=1 B=2`, `$(…)`, a variable, a trailing command — stops `up` and `create` before any database is created and names the key only. Only the grant generator's stdout is written, and only when it is exactly the two grant lines for the database being created. For any other env file export both for that run only. Never add them to `ops/platform-api/.env` or `.env.example`.
+- **Running against the generated issue DB.** One-shot, from the repository root, with the absolute env file:
+  ```sh
+  PLATFORM_API_ENV_FILE=<wave scratch>/env.verify.<issue> pnpm --filter @ap/platform-api test:integration src/modules/voc
+  ```
+  The wrapper loads the file, checks the grant and runs `vitest run` with the paths after it. Direct `vitest`, IDE runners and `test:watch` do not read the file: load the same scoped environment into the process that starts them, once per shell or run configuration.
+  ```sh
+  set -a; . <wave scratch>/env.verify.<issue>; set +a
+  pnpm --filter @ap/platform-api exec vitest run src/modules/voc   # or: pnpm --filter @ap/platform-api test:watch
+  ```
+  For an IDE, put the variables of that file into the run configuration's environment for the session and remove them afterwards. A later run in the same shell against another env file must not keep these variables.
+- **Without a grant.** No database variables at all: silent, DB-free (the root backend unit command). A full or partial database environment without a grant: the run fails before reset, seed or any DB-enabled suite, including on every watch rerun. Diagnostics name variables and target parts, never a URL or password.
+- **Completed setup required.** A database suite runs only when the same Vitest run's global setup finished the reset and seed of the same authorized target (or recorded the authorized `TEST_DB_NO_RESET=1` decision). After a failed seed, every watch rerun is refused until Vitest is restarted. Set the database variables in the **process environment** before launching (shell or the IDE run configuration): a Vitest project's `test.env` alone reaches the workers but not the global setup and its scheduling, and every database suite is refused with `setup-incomplete`.
+- **One run at a time per target (#4451).** Every run with a database, in whatever mode, holds a lease on its target from before the first write of its setup until its teardown, a watch session until it is closed. A second run on the same target is refused with `target-in-use` before it writes: wait, or use another target. Two runs that start at the same instant may both be refused. A killed run's lease ends with its connection. The lease (`src/test-support/test-db-lease.ts`) is an advisory lock taken through `CI_PG_ADMIN_URL`, or on the target itself when that URL is unset or, in a run without clones, refused by the policy.
+- **One clone per file (#4451).** With `CI_PG_ADMIN_URL` set (a superuser URL on the same server, connected to another database such as `/postgres`), the reset and seeded target is a template. Every `*.integration.test.ts` file, and any other test file that names `DATABASE_URL`, starts on its own new copy, so files run in parallel up to `VITEST_MAX_WORKERS` (one when unset) and none sees rows another left. The copy is `<target>_c<run>_<slot>` and is replaced at the next file on that worker slot. A file outside that rule points at `<target>_c<run>_none`, which does not exist: name `DATABASE_URL` in the test if it needs the database. Three files run one at a time at the end; `vitest.config.ts` gives each reason.
+  - A new clone has no planner statistics, and autovacuum does not reach it in time. A test that times a query over many rows it just inserted runs `analyze` first.
+  - The clone's URLs and grant pass the same policy. An admin URL for another server, or one connected to the target itself, stops the run before the reset. `platform_migrate` gets no `CREATEDB`.
+  - Clones are dropped at the end of the run; the next run on the same target, or `verify-db.sh drop <issue>`, drops what a killed run left. `drop` leaves what its name does not prove to be its own: a `platform_boot_*` database of a killed artifact boot test, a clone of a clone, or a clone killed while it was being made. `verify-db.sh down` then names it, and `down --force` is the way out. Keep the target name to 35 characters or fewer, `platform_` included (Postgres allows 63, and the isolation test clones a clone); `verify-db.sh create` refuses a longer name and one that ends like a clone (`_c<8 hex>_<number>`). Nothing else may stay connected to the target during the run, because Postgres refuses to copy a database in use.
+  - Without the admin URL, with `TEST_DB_NO_RESET=1` or on port 5434, the suites share the target and run one file at a time, whatever `VITEST_MAX_WORKERS` says.
+  - `pg_locks` and `pg_stat_activity` show every database of the server. A test that waits for a lock limits its query to its own database: `LOCKS_IN_THIS_DATABASE` in `src/test-support/lock-scope.ts`, or `datname = current_database()`.
+- **`TEST_DB_NO_RESET=1`** skips only the reset of an authorized target (suites still write). It is never an authorization.
+- **Development database (port 5434).** Refused unless `PLATFORM_API_ALLOW_DEV_DB=1` is set as well, and that override only covers `localhost` or `127.0.0.1`, port 5434, database `platform`. Mismatch, production and partial environments stay refused with it. Off port 5434 the override is ignored.
+- **What the reset touches.** One `truncate … restart identity cascade` over every base table that direct selection finds outside the preserved schemas (`pg_catalog`, `information_schema`, `drizzle`, `pgboss`) and the preserved table `voc.reporter_facing_status_transitions`. The preserve list only removes those names from the selection; `CASCADE` then follows foreign keys, so a preserved table in an arbitrary schema that references a truncated table is emptied too. Only the `drizzle` and `pgboss` schemas and `voc.reporter_facing_status_transitions` are known to survive in the product schema.
+- **Recovery.** Nothing in the database undoes a truncate. If a run reached data that mattered, follow [backup and restore](../../../ops/platform-api/docs/release/backup-restore-upgrade.md#open-items): recover into an isolated destination to a point before the truncate with point-in-time recovery if the operator's installation has it (not part of this repository's procedure), otherwise from the newest **verified** backup under `BACKUP_ROOT` **taken before the truncate** (check its timestamp in an isolated restore first: a backup taken after the truncate holds the truncated state). Validate the isolated restore, and only then restore in place.
 
 ### Local developer database recreation (explicit opt-in; nothing here runs automatically)
 
@@ -381,7 +414,7 @@ VOC status.
 
 ## Adding a Field to an Owned Entity
 
-Update the owning Drizzle table in `apps/platform-api/src/db/schema/<schema>.ts`, and update the wire contract separately: use `packages/feature/shared/src/<entity>/` where that shared schema exists; otherwise update the module's `routes.ts` request schemas and the frontend `packages/feature/screens/src/lib/api/<entity>.ts` request types/response DTO. Generate the SQL migration and Drizzle metadata with `pnpm --filter @ap/platform-api db:generate`; if SQL is hand-written, follow [Migration Naming](#migration-naming) for the journal registration and snapshot refresh—never hand-edit `apps/platform-api/migrations/meta/*.json`—and run `pnpm gate:db-migration-drift`. If the table uses column-level privileges, add the new column to the corresponding column-level grant for `platform_app` in the same migration; do not widen it to a table-level grant. Then update the owning service and required audit detail, the consuming UI, and the affected design/API docs in the same change. For example, `apps/platform-api/src/db/schema/core.ts` defines the Drizzle table, `apps/platform-api/migrations/0005_slice2_registry.sql` creates `core.managed_systems`, `apps/platform-api/src/modules/managed-systems/routes.ts` defines its request schemas, `packages/feature/screens/src/lib/api/managed-systems.ts` defines its wire DTO, `apps/platform-api/src/modules/managed-systems/managed-system-service.ts` persists and audits it, `packages/feature/shared/src/audit/managed-system.ts` defines the audit detail schema (a column missing there is silently dropped from the audit snapshot), and `packages/feature/screens/src/features/admin/managed-systems/ManagedSystemsScreen.tsx` exposes it. Amend an ADR when recording a compatible addition that leaves its decision in force; reopen the decision with a new ADR when changing or reversing it. For `managed_systems`, adding a column requires a dated amendment to FO ADR-0017 that updates the column list and audit detail; changing the semantics of `id`, `slug`, or `external_key` requires a new ADR reopening FO ADR-0017.
+Update the owning Drizzle table in `apps/platform-api/src/db/schema/<schema>.ts`, and update the wire contract separately: use `packages/feature/shared/src/<entity>/` where that shared schema exists; otherwise update the module's `routes.ts` request schemas and the frontend `packages/feature/screens/src/lib/api/<entity>.ts` request types/response DTO. Generate the SQL migration and Drizzle metadata with `pnpm --filter @ap/platform-api db:generate`; if SQL is hand-written, follow [Migration Naming](#migration-naming) for the journal registration and snapshot refresh—never hand-edit `apps/platform-api/migrations/meta/*.json`—and run `pnpm gate:db-migration-drift`. If the table uses column-level privileges, add the new column to the corresponding column-level grant for `platform_app` in the same migration; do not widen it to a table-level grant. Then update the owning service and required audit detail, the consuming UI, and the affected design/API docs in the same change. For example, `apps/platform-api/src/db/schema/core.ts` defines the Drizzle table, `apps/platform-api/migrations/0005_slice2_registry.sql` creates `core.managed_systems`, `apps/platform-api/src/modules/managed-systems/routes.ts` defines its request schemas, `packages/feature/screens/src/lib/api/managed-systems.ts` defines its wire DTO, `apps/platform-api/src/modules/managed-systems/managed-system-service.ts` persists and audits it, `packages/feature/shared/src/core/audit/managed-system.ts` defines the audit detail schema (a column missing there is silently dropped from the audit snapshot), and `packages/feature/screens/src/features/admin/managed-systems/ManagedSystemsScreen.tsx` exposes it. Amend an ADR when recording a compatible addition that leaves its decision in force; reopen the decision with a new ADR when changing or reversing it. For `managed_systems`, adding a column requires a dated amendment to FO ADR-0017 that updates the column list and audit detail; changing the semantics of `id`, `slug`, or `external_key` requires a new ADR reopening FO ADR-0017.
 
 ## Rich Content And Attachments
 
@@ -445,8 +478,8 @@ diff the schema, so the gate also runs `db:generate` with its output redirected
 to the throwaway copy (via `DRIZZLE_OUT`) and fails if generate would add or
 rewrite any SQL/journal/snapshot file. (`db:generate` first bundles
 `src/db/schema/index.ts` with esbuild to the gitignored
-`.drizzle-schema/schema.cjs` because drizzle-kit 0.30.1's CJS loader cannot
-resolve the NodeNext `.js` specifiers the schema's cross-file imports require.)
+`.drizzle-schema/schema.cjs`, reading the workspace constants from source so that
+generation needs no package build first.)
 
 `drizzle-kit generate` diffs against the newest snapshot under `migrations/meta`
 (only the newest one matters). Hand-written migrations may land without
@@ -944,7 +977,7 @@ retention job (usage is unlimited with a manual delete path, docs/05; client-err
 
 ## DB time budgets (#1266)
 
-The runtime app pool (`createDb(DATABASE_URL, { budgets, onPoolError })` in `src/index.ts`) bounds how long
+The runtime app pool (`createDb(DATABASE_URL, { budgets, onPoolError })` in `src/entrypoints/run-core-server.ts`) bounds how long
 a request can hold a connection or wait for one. Operator pools (`seed`, migrations, tests calling
 `createDb(url)` without options) keep the server defaults, so long migrations are never cut.
 
@@ -957,8 +990,8 @@ a request can hold a connection or wait for one. Operator pools (`seed`, migrati
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | 30000 | Session `idle_in_transaction_session_timeout` (`25P03`) |
 | `HTTP_REQUEST_TIMEOUT_MS` | 30000 | Time to receive the headers (`headersTimeout`) and then the body of a request (`lib/request-body-timeout.ts`); the data-file upload route has its own 225 s body budget (#3807) and Fastify `requestTimeout` is the larger of the two |
 
-- The session timeouts are pg client options on the pool, so the self-approval pool (`server.ts`, built from
-  `dbHandle.pool.options`) inherits them; it overrides only `max` and the acquire timeout.
+- The session timeouts are pg client options on the pool, so the self-approval pool (`composition/reference.ts`, built from
+  the runtime pool's `options`) inherits them; it overrides only `max` and the acquire timeout.
 - A timeout error reaches the client as HTTP 503 `service.unavailable` (new shared code, closed enum in
   `@ap/feature-shared`; the `service.` prefix maps to 503 in `lib/errors.ts`). Both error handlers map it
   (`src/lib/db-timeout.ts`): the root handler and the plugin-scoped platform/menu-query transport. The warn log
@@ -1219,6 +1252,43 @@ in every product schema, including `knowledge`, `eqv` and `platform`. A coverage
 assertion compares the registry with live non-system schemas (excluding infrastructure
 `pgboss` and `drizzle`). Every intentional restriction belongs in `EXPECTED_GRANTS`;
 new tables otherwise require full DML and cannot silently escape the drift check.
+
+## pg-boss schema
+
+The `pgboss` schema belongs to our migrations, not to the running library. `createBoss` (`src/lib/jobs.ts`) starts pg-boss
+with `migrate: false`, `createSchema: false`, `persistQueueStats: false` and `reindex: false`, because `platform_app` has no
+right to create, change or drop anything there. pg-boss refuses to start on a schema older than its own. 12.18 also refuses
+a newer one; 12.43 accepts it and logs a warning.
+
+| Migration | Library | Schema version |
+| --- | --- | --- |
+| `0002_pgboss_v12` | 12.18 | 30 |
+| `0183_pgboss_schema_49` | 12.43 | 49 |
+
+- **A library update that expects a newer schema needs a migration.** `src/db/__tests__/pgboss-schema.integration.test.ts`
+  fails until it exists: it compares the version, then the whole catalog with a fresh install by the installed package. The
+  allowed differences are listed by name in that test.
+- **Write it** with `drizzle-kit generate --custom` and the text of `getMigrationPlans` from the installed package. Take out
+  the transaction statements and `CONCURRENTLY`, and run in the file every index build that pg-boss would queue in
+  `pgboss.bam`: our server never works that table. Name the file `NNNN_pgboss_schema_<version>.sql`.
+- **After a rollback the version is raised again only on request.** `scripts/raise-pgboss-version.mjs` raises a lower
+  `pgboss.version` to the installed package's and fails when the ledger lacks the file of that name. It never lowers it.
+  It runs after `drizzle-kit migrate` in `db:migrate` and in the release migrate job when `RAISE_JOB_QUEUE_VERSION=1`, which
+  only `upgrade.sh` sets on its migrate call. The cutover does not run it: on a new or pre-0076 database the migration writes
+  the number, and a repeated cutover must leave one that was put back. Never put the variable in a compose file:
+  on a rolled-back installation any `up -d`, `start` or `run` that also runs the migrate job would then raise the number, and
+  the 12.18 backend would refuse its next start. Without it the job changes nothing and prints one line when it can read the
+  version and finds it lower.
+- **`pgboss.create_queue` is our `SECURITY DEFINER` wrapper** (0007, 0008) over `_create_queue_unsafe`. It refuses partitioned
+  queues. pg-boss replaces `create_queue` in its own migrations, so send a new body to `_create_queue_unsafe`.
+- **Grants:** give `platform_app` only what the library uses with our options. 0183 gives DML on `instance`, `SELECT` and
+  `DELETE` on `job_dependency`, `EXECUTE` on `job_now()`, and nothing on `queue_stats`. Flows (`flow()`, `redrive()`), queue
+  history and `delete_queue` need a grant before use.
+- **Only add.** The previous backend runs on the new schema after a rollback. For a 12.18 backend the version number is put
+  back by hand first:
+  [Job queue schema version](../../../ops/platform-api/docs/release/backup-restore-upgrade.md#job-queue-schema-version).
+- **Locks:** index builds inside the migration block the `job` table. For 0183 on a local PostgreSQL 16: 0.5 s with
+  100,000 finished jobs, 5.3 s with 1,000,000. `upgrade.sh` stops the backend first; do not run the migration beside one.
 
 ### Session credential hashing
 

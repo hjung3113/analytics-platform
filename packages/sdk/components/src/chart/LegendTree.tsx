@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, CornerDownRight, Eye } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, Checkbox, cn } from '@ap/ui';
+import { Button, Checkbox, cn, isFocusUnclaimed } from '@ap/ui';
 import { readColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 
 export type LegendTreeNode = {
   id: string; label: ReactNode; color?: ThemeColorToken; children?: LegendTreeNode[];
@@ -103,7 +103,7 @@ export function LegendTree(props: LegendTreeProps) {
     expanded, defaultExpanded, onExpandedChange, emptyText, className, hint, currentLabel, drillOnName = false, onCheck, checkedOf } = props;
   const { t, lang } = useI18n();
   useThemeRevision(); // swatches read token colours while rendering (#2723)
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const treeId = useId();
   const drillId = `${treeId}-drill`;
   const hintId = `${treeId}-hint`;
@@ -174,11 +174,11 @@ export function LegendTree(props: LegendTreeProps) {
   useLayoutEffect(() => {
     // Removal sends focus to body without a reliable blur event; recover only the tree's own lost control.
     if (ownsFocus.current && focused.current && !focused.current.isConnected
-      && (document.activeElement === document.body || root.current?.contains(document.activeElement))) {
+      && (isFocusUnclaimed() || root.current?.contains(document.activeElement))) {
       (active ? rows.current.get(active.key) : root.current)?.focus();
     }
     // The head button unmounts once a leaf is visible; hand its focus to the active row, but only if it still held it.
-    if (showAllFocused.current && !allOff && document.activeElement === document.body) {
+    if (showAllFocused.current && !allOff && isFocusUnclaimed()) {
       (active ? rows.current.get(active.key) : root.current)?.focus();
     }
     if (!allOff) showAllFocused.current = false;

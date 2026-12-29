@@ -278,7 +278,8 @@ test.describe('fit workspace dock move', () => {
   });
 
   for (const action of ['click', 'drop', 'Escape'] as const) {
-    test(`T5 leaves the expected focus after a mouse ${action}`, async ({ page }) => {
+    // Alone: the first chart paints late when CPU is short. It took 2.9 s of the 5 s limit with one worker, and passed the limit on a busy host.
+    test(`T5 leaves the expected focus after a mouse ${action}`, { lock: '-exclusive-' }, async ({ page }) => {
       await signInAs(page, 'admin');
       await openTabbedFitWorkspace(page);
       await expect(dock(page).locator('[data-dock-visible="true"] canvas').first()).toBeVisible();
@@ -300,11 +301,324 @@ test.describe('fit workspace dock move', () => {
     });
   }
 
+  for (const action of ['click', 'inactive click', 'drop', 'Escape', 'Reduce', 'live Reduce'] as const) {
+    test(`regrab during a dock settle: ${action}`, async ({ page }, testInfo) => {
+      await signInAs(page, 'admin');
+      await page.addInitScript(
+        pref => localStorage.setItem('platform:motion', pref),
+        action === 'Reduce' ? 'reduce' : action === 'live Reduce' ? 'follow' : 'on',
+      );
+      await openTabbedFitWorkspace(page, `${drillScreen}&view=steps`);
+      const first = tab(page, 'previous');
+      const second = tab(page, 'default-trend');
+      const pressedTab = action === 'inactive click' ? 'motion-distribution'
+        : action === 'live Reduce' ? 'motion-breakdown' : 'default-trend';
+      const chart = dock(page).locator('[data-dock-panel="default-trend"] canvas').first();
+      await first.click();
+      await expect(dock(page).locator('[data-dock-panel="previous"] canvas').first()).toBeVisible();
+      await expect(chart).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => {}));
+      const grid = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
+      const tree = (await group(page, 'tree').boundingBox())!;
+      const treeTab = (await tab(page, 'tree').boundingBox())!;
+      const probe = await dock(page).evaluateHandle(root => {
+        const title = (id: string) => root.querySelector<HTMLElement>(`[data-tab-panel-id="${id}"] [data-dock-title]`)!;
+        const canvas = root.querySelector('[data-dock-panel="default-trend"] canvas');
+        const group = (id: string) => title(id).closest('.dv-groupview')!;
+        const selection = () => {
+          const selected = group('previous').querySelector('[aria-selected="true"][data-tab-panel-id]')!
+            .getAttribute('data-tab-panel-id');
+          const overlay = root.querySelector(`[data-dock-panel="${selected}"]`)!.closest('.dv-render-overlay')!;
+          const { clipPath, opacity, transform } = getComputedStyle(overlay);
+          return { selected, bounds: box(overlay), clipPath, opacity, transform };
+        };
+        const layout = () => Array.from(root.querySelectorAll<HTMLElement>('.dv-groupview'), frame => ({
+          tabs: Array.from(frame.querySelectorAll('[data-tab-panel-id]'), tab => tab.getAttribute('data-tab-panel-id')),
+          box: [frame.offsetLeft, frame.offsetTop, frame.offsetWidth, frame.offsetHeight],
+        }));
+        const box = (element: Element): Bounds => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return { x, y, width, height };
+        };
+        const sample = () => {
+          const ghost = root.querySelector('[data-dock-lifted-tab]');
+          const currentCanvas = root.querySelector<HTMLCanvasElement>('[data-dock-panel="default-trend"] canvas')!;
+          return {
+            phase: root.getAttribute('data-dock-gesturing'),
+            neighbor: box(group('tree')),
+            source: box(group('default-trend')),
+            canvas: box(currentCanvas),
+            canvasReady: currentCanvas.width > 0 && currentCanvas.height > 0,
+            retained: currentCanvas === canvas,
+            unscaled: [group('default-trend'), currentCanvas.closest('.dv-render-overlay')!].every(element => {
+              const transform = getComputedStyle(element).transform;
+              if (transform === 'none') return true;
+              const matrix = new DOMMatrixReadOnly(transform);
+              return matrix.a === 1 && matrix.d === 1;
+            }),
+            ghost: ghost && { ...box(ghost), opacity: Number(getComputedStyle(ghost).opacity) },
+            firstGroup: Array.from(group('previous').querySelectorAll('[data-tab-panel-id]'), tab => tab.getAttribute('data-tab-panel-id')),
+          };
+        };
+        const originalAnimate = Element.prototype.animate;
+        let holdSettle = false;
+        let holdReturn = false;
+        let oldSettle: Animation[] = [];
+        let hit: string | null | undefined;
+        let frames: ReturnType<typeof sample>[] = [];
+        let release: ReturnType<typeof sample> | undefined;
+        let selectionAtPress: ReturnType<typeof selection> | undefined;
+        let selectionAtPaint: ReturnType<typeof selection> | undefined;
+        const holdAnimate: typeof Element.prototype.animate = function (this: Element, ...args) {
+          const animation = originalAnimate.apply(this, args);
+          const timing = args[1];
+          const duration = typeof timing === 'number' ? timing : timing?.duration;
+          if (holdSettle && !(animation instanceof CSSAnimation) && duration === 440 && root.contains(this)) {
+            animation.pause();
+            animation.currentTime = 0;
+            oldSettle.push(animation);
+          }
+          // The way back from the split preview: keep its first frame, so the release starts from a displaced neighbor on any host.
+          if (holdReturn && !(animation instanceof CSSAnimation) && duration === 220 && this.matches('.dv-groupview')) animation.pause();
+          return animation;
+        };
+        const restoreAnimate = () => {
+          holdSettle = false;
+          if (Element.prototype.animate === holdAnimate) Element.prototype.animate = originalAnimate;
+        };
+        Element.prototype.animate = holdAnimate;
+        // This callback precedes settle playback, which is queued by the dock's release handler.
+        window.addEventListener('pointerup', () => {
+          holdSettle = true;
+          requestAnimationFrame(() => { release = sample(); });
+        }, { capture: true, once: true });
+        return {
+          sample,
+          selection,
+          selectionAtPress: () => selectionAtPress,
+          selectionAtPaint: () => selectionAtPaint,
+          layout,
+          release: () => release,
+          holdReturn() { holdReturn = true; },
+          restore: restoreAnimate,
+          pin() {
+            restoreAnimate();
+            oldSettle = oldSettle.filter(animation => animation.playState !== 'idle' && animation.playState !== 'finished');
+            for (const animation of oldSettle) {
+              animation.pause();
+              animation.currentTime = 90;
+            }
+            return oldSettle.length;
+          },
+          resume() {
+            for (const animation of root.getAnimations({ subtree: true })) {
+              if (animation.playState === 'paused' && animation.effect?.getTiming().duration === 440) animation.play();
+            }
+          },
+          pressPoint(id: string) {
+            const target = title(id);
+            window.addEventListener('pointerdown', event => {
+              hit = (event.target as Element).closest('[data-tab-panel-id]')?.getAttribute('data-tab-panel-id');
+            }, { capture: true, once: true });
+            if (id === 'motion-distribution') {
+              window.addEventListener('pointerdown', () => {
+                selectionAtPress = selection();
+                requestAnimationFrame(() => { selectionAtPaint = selection(); });
+              }, { once: true });
+            }
+            for (const time of [90, 120, 150, 180]) {
+              for (const animation of oldSettle) animation.currentTime = time;
+              const { x, y, width, height } = box(target);
+              for (const inset of [0.5, 0.2, 0.8]) {
+                const press = { x: Math.round(x + width / 2), y: Math.round(y + height * inset) };
+                if (target.contains(document.elementFromPoint(press.x, press.y))) return press;
+              }
+            }
+            throw new Error(`The ${id} title must be a real pointer hit`);
+          },
+          hit: () => hit,
+          recordHandoff(x: number) {
+            frames = [];
+            const listener = new AbortController();
+            window.addEventListener('pointermove', event => {
+              if (event.clientX !== x || event.buttons !== 1) return;
+              frames.push(sample());
+            }, { capture: true, signal: listener.signal });
+            window.addEventListener('pointermove', event => {
+              if (event.clientX !== x || event.buttons !== 1) return;
+              listener.abort();
+              // At bubble time the dock has already scheduled its first paint.
+              requestAnimationFrame(() => {
+                frames.push(sample());
+                requestAnimationFrame(() => { frames.push(sample()); });
+              });
+            }, { signal: listener.signal });
+          },
+          frames: () => frames,
+        };
+      });
+      try {
+        const from = (await first.locator('[data-dock-title]').boundingBox())!;
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        if (action !== 'Reduce') {
+          // Rest above the space beside the tabs, where the split preview stays, until the neighbor has moved away.
+          await page.mouse.move(grid.x + grid.width / 2 - 50, grid.y + 4, { steps: 10 });
+          // Wait until the drag preview displaces the neighbor enough that t=90ms of the settle remains > 10px away.
+          await expect.poll(
+            () => group(page, 'tree').evaluate((element, startY) => Math.abs(element.getBoundingClientRect().y - startY), tree.y),
+            { timeout: 3000 },
+          ).toBeGreaterThan(40);
+          await probe.evaluate(probe => probe.holdReturn());
+        }
+        await page.mouse.move(grid.x + grid.width / 2, grid.y + 4);
+        await expect(landing(page)).toBeVisible({ timeout: 3000 });
+        await nextFrames(page);
+        await page.mouse.up();
+        await nextFrames(page);
+        const release = await probe.evaluate(probe => probe.release());
+        const pinned = await probe.evaluate(probe => probe.pin());
+        const press = await probe.evaluate((probe, id) => probe.pressPoint(id), pressedTab);
+        const before = await probe.evaluate(probe => probe.sample());
+        expect(before.firstGroup).toEqual(['previous', 'motion-distribution', 'table']);
+        expect(before.phase).toBe(action === 'Reduce' ? null : 'settling');
+        expect(pinned > 0).toBe(action !== 'Reduce');
+        expect(release?.firstGroup).toEqual(before.firstGroup);
+        expect(release?.phase).toBe(before.phase);
+        if (action === 'Reduce') expect(before.ghost).toBeNull();
+        else {
+          expect(release?.ghost?.opacity).toBeCloseTo(0.8, 2);
+          expect(before.ghost?.opacity).toBeGreaterThan(0);
+          expect(Math.abs(before.neighbor.y - tree.y)).toBeGreaterThan(10);
+        }
+
+        await page.mouse.move(press.x, press.y);
+        if (action === 'drop' || action === 'Escape') await probe.evaluate((probe, x) => probe.recordHandoff(x), press.x + 6);
+        if (action === 'inactive click') await expect(tab(page, pressedTab)).toHaveAttribute('aria-selected', 'false');
+        const beforeSelection = action === 'inactive click' ? await probe.evaluate(probe => probe.selection()) : undefined;
+        const beforeLayout = action === 'live Reduce' ? await probe.evaluate(probe => probe.layout()) : undefined;
+        const oldGhost = action === 'live Reduce' ? await dock(page).locator('[data-dock-lifted-tab]').elementHandle() : undefined;
+        await page.mouse.down();
+        await nextFrames(page);
+        const pressed = await probe.evaluate(probe => probe.sample());
+        // The production threshold is 5px. A 2px excursion still belongs to the ordinary press.
+        await page.mouse.move(press.x + 2, press.y);
+        await nextFrames(page);
+        const pending = await probe.evaluate(probe => probe.sample());
+        expect(await probe.evaluate(probe => probe.hit())).toBe(pressedTab);
+        console.log(JSON.stringify({ action, release, before, pressed, pending }));
+        for (const pose of [pressed, pending]) {
+          expectSameBox(pose.neighbor, before.neighbor);
+          expectSameBox(pose.source, before.source);
+          expect(pose.ghost).toEqual(before.ghost);
+          expect(pose.phase).toBe(before.phase);
+        }
+
+        let projected: Bounds | undefined;
+        if (action === 'click' || action === 'inactive click' || action === 'Reduce') {
+          await page.mouse.up();
+          const clicked = await probe.evaluate(probe => probe.sample());
+          expectSameBox(clicked.neighbor, before.neighbor);
+          expect(clicked.ghost).toEqual(before.ghost);
+          expect(clicked.phase).toBe(before.phase);
+          if (beforeSelection) {
+            const { atPress, firstPaint } = await probe.evaluate(probe => ({
+              atPress: probe.selectionAtPress(),
+              firstPaint: probe.selectionAtPaint(),
+            }));
+            console.log(JSON.stringify({ beforeSelection, atPress, firstPaint }));
+            expect(atPress?.selected).toBe(pressedTab);
+            expect(firstPaint?.selected).toBe(pressedTab);
+            // Dockview positions its retained overlay on the frame after activation.
+            // The animation is already active in the pointer handler and must paint from the old pose.
+            expect(atPress!.clipPath).toBe(beforeSelection.clipPath);
+            expect(atPress!.opacity).toBe(beforeSelection.opacity);
+            expectSameBox(firstPaint!.bounds, beforeSelection.bounds);
+            expect(firstPaint!.clipPath).toBe(beforeSelection.clipPath);
+            expect(firstPaint!.opacity).toBe(beforeSelection.opacity);
+          }
+          await probe.evaluate(probe => probe.resume());
+          await expect(page.locator('[data-platform-page-content]')).toBeFocused();
+          await expect(tab(page, pressedTab)).toHaveAttribute('aria-selected', 'true');
+        } else if (action === 'live Reduce') {
+          await page.mouse.move(press.x + 6, press.y);
+          await expect(dock(page)).toHaveAttribute('data-dock-gesturing', 'held');
+          const ghosts = dock(page).locator('[data-dock-lifted-tab]');
+          const oldFlight = await oldGhost!.evaluateHandle(ghost => ({
+            // Cancellation replaces Animation.finished. Observe the promises for the flights active now.
+            completion: Promise.allSettled(ghost.getAnimations().map(animation => animation.finished)),
+          }));
+          await evidence(page, testInfo, 'dock-regrab-live-reduce-before');
+          await expect(ghosts).toHaveCount(2);
+          const oldGhostIsVisible = await oldGhost!.evaluate(ghost =>
+            ghost.isConnected && Number(getComputedStyle(ghost).opacity) > 0,
+          );
+          expect(oldGhostIsVisible).toBe(true);
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await expect(ghosts).toHaveCount(0, { timeout: 3000 });
+          await expect(tab(page, pressedTab)).toBeFocused();
+          await page.mouse.up();
+          await oldFlight.evaluate(async flight => { await flight.completion; });
+          await nextFrames(page);
+          expect(await probe.evaluate(probe => probe.layout())).toEqual(beforeLayout);
+          await expect(tab(page, pressedTab)).toBeFocused();
+        } else {
+          await page.mouse.move(press.x + 6, press.y);
+          await nextFrames(page);
+          const frames = await probe.evaluate(probe => probe.frames());
+          console.log(JSON.stringify({ action, handoff: frames }));
+          expect(frames).toHaveLength(3);
+          expect(frames[0]!.phase).toBe('settling');
+          expect(frames[1]!.phase).toBe('held');
+          const firstHeld = frames[1]!;
+          expectSameBox(firstHeld.neighbor, before.neighbor);
+          expectSameBox(firstHeld.source, { ...before.source, x: before.source.x + 6 });
+          expectSameBox(firstHeld.canvas, { ...before.canvas, x: before.canvas.x + 6 });
+          expect(firstHeld.ghost).toEqual(before.ghost);
+          for (const frame of frames) {
+            expect(frame.canvasReady && frame.retained && frame.unscaled).toBe(true);
+          }
+          await probe.evaluate(probe => probe.resume());
+          const drop = { x: treeTab.x + treeTab.width * 0.75, y: treeTab.y + 6 };
+          expect(drop.y).toBeLessThan(firstHeld.neighbor.y);
+          await page.mouse.move(drop.x, drop.y);
+          await expect(landing(page)).toBeVisible({ timeout: 3000 });
+          projected = (await landing(page).boundingBox())!;
+          expect(projected.x).toBe(tree.x);
+          expect(projected.y).toBe(tree.y);
+          expect(projected.width).toBe(before.neighbor.width);
+          await expect(dock(page).locator('[data-dock-lifted-tab]')).toHaveCount(0, { timeout: 2000 });
+          await expect(dock(page)).toHaveAttribute('data-dock-gesturing', 'held');
+          if (action === 'Escape') await page.keyboard.press('Escape');
+          await page.mouse.up();
+          await expect(action === 'Escape' ? second : page.locator('[data-platform-page-content]')).toBeFocused();
+        }
+
+        await expect(dock(page)).not.toHaveAttribute('data-dock-gesturing', /.+/);
+        await expect(dock(page).locator('[data-dock-lifted-tab]')).toHaveCount(0);
+        if (beforeSelection) {
+          const settled = await probe.evaluate(probe => probe.selection());
+          expect(settled.selected).toBe(pressedTab);
+          expect(Math.abs(settled.bounds.y - beforeSelection.bounds.y)).toBeGreaterThan(10);
+        }
+        await expect(group(page, 'previous').locator('[data-tab-panel-id="motion-distribution"]')).toBeVisible();
+        await expect(group(page, 'tree').locator('[data-tab-panel-id="default-trend"]')).toHaveCount(action === 'drop' ? 1 : 0);
+        if (action === 'drop') expectSameBox((await group(page, 'default-trend').boundingBox())!, projected!);
+        await expect(chart).toBeVisible();
+        expect((await probe.evaluate(probe => probe.sample())).retained).toBe(true);
+        await evidence(page, testInfo, `dock-regrab-${action}`);
+      } finally {
+        await probe.evaluate(probe => probe.restore());
+        await probe.dispose();
+      }
+    });
+  }
+
   for (const position of ['center', 'left', 'right', 'top', 'bottom', 'outer left', 'outer right', 'outer top', 'outer bottom'] as const) {
     test(`T2 previews the committed bounds for ${position}`, async ({ page }, testInfo) => {
       await pickUp(page);
       const outer = position.startsWith('outer ');
-      const target = (await (outer ? dock(page).locator('.dv-grid-view').first() : group(page, 'tree')).boundingBox())!;
+      const target = (await (outer ? dock(page).locator('[data-panel-workspace-renderer]').first() : group(page, 'tree')).boundingBox())!;
       const [x, y] = {
         center: [0.5, 0.6],
         left: [0.14, 0.6],
@@ -364,7 +678,7 @@ test.describe('fit workspace dock move', () => {
     await tab(page, 'current').click();
 
     const from = (await tab(page, 'current').boundingBox())!;
-    const grid = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+    const grid = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
     await page.mouse.move(grid.x + grid.width / 2, grid.y + 4, { steps: 10 });
@@ -378,7 +692,7 @@ test.describe('fit workspace dock move', () => {
 
   test('T6 renders a live, unscaled chart through the settle', async ({ page }) => {
     await pickUp(page);
-    const target = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+    const target = (await dock(page).locator('[data-panel-workspace-renderer]').first().boundingBox())!;
     await page.mouse.move(target.x + target.width * 0.5, target.y + 4, { steps: 10 });
     await expect(landing(page)).toBeVisible();
 
@@ -495,5 +809,76 @@ test.describe('unselected compact dock titles', () => {
       expect(compact.grabWidth).toBeGreaterThanOrEqual(8);
       await testInfo.attach(`evidence:unselected-compact-title-${lang}`, { body: await strip.screenshot({ scale: 'device' }), contentType: 'image/png' });
     });
+  }
+});
+
+test('a fractional sash keeps its hit lane and chart body aligned through a live container resize', async ({ page }) => {
+  await signInAs(page, 'admin');
+  await openTabbedFitWorkspace(page);
+  const region = dock(page);
+  const frames = region.locator('[data-dock-group]:not([data-dock-floating])');
+  await expect(frames).toHaveCount(5);
+  const sash = region.locator('[data-dock-separator][aria-orientation="vertical"]').first();
+  await expect(sash).toBeVisible();
+  await region.evaluate(element => { element.style.width = 'calc(100% - 0.375px)'; });
+  await nextFrames(page);
+  const first = frames.first();
+  const body = first.locator('[data-dock-visible="true"] [data-dock-panel-content]');
+  const initial = (await first.boundingBox())!;
+  const bodyWidth = (await body.boundingBox())!.width;
+  const lane = (await sash.boundingBox())!;
+  const x = lane.x + lane.width / 2;
+  const y = lane.y + lane.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x + 48, y, { steps: 6 });
+    await expect.poll(async () => (await first.boundingBox())!.width).toBeGreaterThan(initial.width + 20);
+    await region.evaluate(element => { element.style.width = 'calc(100% - 60.375px)'; });
+    await nextFrames(page);
+    const gap = async () => {
+      const [a, b, handle] = await Promise.all([first.boundingBox(), frames.nth(1).boundingBox(), sash.boundingBox()]);
+      return Math.abs(handle!.x + handle!.width / 2 - (a!.x + a!.width + b!.x) / 2);
+    };
+    expect(await gap()).toBeLessThanOrEqual(1);
+    expect((await body.boundingBox())!.width).toBeCloseTo(bodyWidth, 0);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(region).not.toHaveAttribute('data-dock-resizing', '');
+  await expect.poll(async () => (await body.boundingBox())!.width).toBeGreaterThan(bodyWidth);
+});
+
+test('a native tab drag accents the bottom-row target and a whole-group drag clears it', async ({ page }) => {
+  await signInAs(page, 'admin');
+  await page.goto('/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00');
+  const workspace = page.locator('[data-panel-workspace][data-workspace-mode="stack"]');
+  const rows = workspace.locator('[data-dock-row-separator]');
+  const tab = workspace.getByRole('tab', { name: '사이클타임 추세' });
+  await expect(tab).toBeVisible();
+  await expect(rows).toHaveCount(3);
+  await workspace.getByRole('button', { name: '사이클타임 요약 동작' }).click();
+  await page.getByRole('menuitem', { name: '아래 새 줄로 옮기기' }).click();
+  await expect(rows).toHaveCount(4);
+  const rowBoxes = await rows.evaluateAll(separators => separators.map(separator => separator.getBoundingClientRect().top));
+  expect(rowBoxes.every((top, index) => index === 0 || top > rowBoxes[index - 1]!)).toBe(true);
+  const grip = workspace.locator('.dv-void-container[draggable="true"]').first();
+  const strip = workspace.locator('[data-dock-drop-below]');
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  try {
+    await tab.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await expect(strip).toBeVisible();
+    const idle = await strip.evaluate(element => getComputedStyle(element).borderTopColor);
+    await strip.dispatchEvent('dragover', { dataTransfer: transfer });
+    await expect.poll(() => strip.evaluate(element => getComputedStyle(element).borderTopColor)).not.toBe(idle);
+    await grip.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await strip.dispatchEvent('dragover', { dataTransfer: transfer });
+    await expect(strip).toHaveCSS('border-top-color', idle);
+    await strip.dispatchEvent('drop', { dataTransfer: transfer });
+    await expect(rows).toHaveCount(4);
+    await expect(strip).toBeHidden();
+  } finally {
+    await tab.dispatchEvent('dragend', { dataTransfer: transfer });
+    await transfer.dispose();
   }
 });

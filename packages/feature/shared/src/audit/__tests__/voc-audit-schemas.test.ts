@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS, AUDIT_EVENT_TYPES } from '../../enums/audit-events.js';
-import { vocClusterCreatedDetailSchema, vocClusterUpdatedDetailSchema } from '../voc-cluster.js';
 import {
+  VOC_CLUSTER_AUDIT_EVENT_DETAIL_SCHEMAS,
+  VOC_CLUSTER_AUDIT_EVENT_TYPES,
+  vocClusterCreatedDetailSchema,
+  vocClusterUpdatedDetailSchema,
+} from '../voc-cluster.js';
+import {
+  VOC_AUDIT_EVENT_DETAIL_SCHEMAS,
+  VOC_AUDIT_EVENT_TYPES,
   internalCommentCreatedDetailSchema,
   publicUpdateCreatedDetailSchema,
   reporterFacingStatusChangedDetailSchema,
@@ -437,9 +443,9 @@ describe('vocTriagePostponedDetailSchema', () => {
     ).toThrow(z.ZodError);
   });
 
-  it('is registered in AUDIT_EVENT_DETAIL_SCHEMAS', () => {
-    expect(AUDIT_EVENT_TYPES).toContain('voc_triage_postponed');
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS).toHaveProperty('voc_triage_postponed');
+  it('is registered in VOC_AUDIT_EVENT_DETAIL_SCHEMAS', () => {
+    expect(VOC_AUDIT_EVENT_TYPES).toContain('voc_triage_postponed');
+    expect(VOC_AUDIT_EVENT_DETAIL_SCHEMAS).toHaveProperty('voc_triage_postponed');
   });
 });
 
@@ -521,13 +527,13 @@ describe('vocDescriptionEditedDetailSchema', () => {
     ).toThrow();
   });
 
-  it('is registered in AUDIT_EVENT_DETAIL_SCHEMAS', () => {
-    expect(AUDIT_EVENT_TYPES).toContain('voc_description_edited');
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS).toHaveProperty('voc_description_edited');
+  it('is registered in VOC_AUDIT_EVENT_DETAIL_SCHEMAS', () => {
+    expect(VOC_AUDIT_EVENT_TYPES).toContain('voc_description_edited');
+    expect(VOC_AUDIT_EVENT_DETAIL_SCHEMAS).toHaveProperty('voc_description_edited');
   });
 });
 
-describe('AUDIT_EVENT_TYPES registry', () => {
+describe('VOC_AUDIT_EVENT_TYPES registry', () => {
   const VOC_EVENTS = [
     'voc_created',
     'voc_triage_committed',
@@ -544,18 +550,18 @@ describe('AUDIT_EVENT_TYPES registry', () => {
     'voc_description_edited',
   ] as const;
 
-  it.each(VOC_EVENTS)('%s is in AUDIT_EVENT_TYPES and has a detail schema', (event) => {
-    expect(AUDIT_EVENT_TYPES).toContain(event);
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS).toHaveProperty(event);
+  it.each(VOC_EVENTS)('%s is in VOC_AUDIT_EVENT_TYPES and has a detail schema', (event) => {
+    expect(VOC_AUDIT_EVENT_TYPES).toContain(event);
+    expect(VOC_AUDIT_EVENT_DETAIL_SCHEMAS).toHaveProperty(event);
   });
 });
 
 describe('VOC cluster audit event registry', () => {
   const VOC_CLUSTER_EVENTS = ['voc_cluster_created', 'voc_cluster_updated'] as const;
 
-  it.each(VOC_CLUSTER_EVENTS)('%s is in AUDIT_EVENT_TYPES and has a detail schema', (event) => {
-    expect(AUDIT_EVENT_TYPES).toContain(event);
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS).toHaveProperty(event);
+  it.each(VOC_CLUSTER_EVENTS)('%s is in VOC_CLUSTER_AUDIT_EVENT_TYPES and has a detail schema', (event) => {
+    expect(VOC_CLUSTER_AUDIT_EVENT_TYPES).toContain(event);
+    expect(VOC_CLUSTER_AUDIT_EVENT_DETAIL_SCHEMAS).toHaveProperty(event);
   });
 });
 

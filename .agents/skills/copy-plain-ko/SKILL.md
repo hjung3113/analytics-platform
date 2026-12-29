@@ -1,6 +1,6 @@
 ---
 name: copy-plain-ko
-description: Audit and rewrite Korean product/intro-site copy so it reads as written by a person, not an LLM, and uses 개조식 (terse noun-ending lines) where site/AGENTS.md allows it. Use when asked to check copy for "AI 티", "GPT 말투", "번역투", "문구 검사", "카피 리뷰", "개조식으로", "서술형 줄이기", or a "copy audit" of site/*.html, menu labels, or release notes.
+description: Audit and rewrite Korean copy of product screens and the intro site so it reads as written by a person, not an LLM, and uses 개조식 (terse noun-ending lines) where the owning rules allow it. Use when asked to check copy for "AI 티", "GPT 말투", "번역투", "문구 검사", "카피 리뷰", "개조식으로", "서술형 줄이기", or a "copy audit" of screen text, menu labels, site/*.html, or release notes.
 ---
 
 # Plain Korean copy (AI 티 제거 · 개조식)
@@ -9,7 +9,9 @@ Owner's bar: "AI 티 안 나게", "너무 서술형보다는 딱 목적만 전�
 
 ## Scope and the style split
 
-`site/AGENTS.md` owns the site copy rules; this skill applies them. Do not change that file from here.
+`site/AGENTS.md` owns the site copy rules, and [`DESIGN.md` §문구](../../../DESIGN.md#문구) owns those of product screens. This skill applies them. Do not change either file from here.
+
+For product screens, read §문구 first and look for lines that break it, in the message files of the screen (`messages.ts` and the like). Its rules win over the table below, which describes the site. Then use the checklist of tells.
 
 | Copy slot | Target style | Example |
 | --- | --- | --- |
@@ -47,7 +49,7 @@ Tells 1–5 and 13 are the ones readers name first as "AI 티"; a single hit of 
 
 ## Procedure
 
-1. **Extract** copy by section: for `site/index.html` walk `<h1-3>`, `<p>`, card/label/caption elements, the `<template id="demo-step-copy">` block, `aria-label`s and `alt`s. Record location as `file:line` plus the element id or nearest heading. Skip code names allowed by `check-assembled.mjs`.
+1. **Extract** copy by section: for a product screen list its message keys with the Korean text; for `site/index.html` walk `<h1-3>`, `<p>`, card/label/caption elements, the `<template id="demo-step-copy">` block, `aria-label`s and `alt`s. Record location as `file:line` plus the element id or nearest heading. Skip code names allowed by `check-assembled.mjs`.
 2. **Classify each line** into a copy slot from the style split table. That decides the target (개조식 vs `~합니다`).
 3. **Flag** every tell with its number. One line can carry several flags; list all.
 4. **Rewrite** per flagged line. Keep every fact, number, issue number, GLOSSARY name and `SOURCES.md` row unchanged; if a rewrite would drop a time/size/comparison basis, keep the basis and the longer form. Never introduce a new claim (that needs a ledger row first).

@@ -7,6 +7,15 @@ export type ChartTextFont = {
   fontStyle?: 'normal' | 'italic' | 'oblique';
 };
 
+/** The font in which the page draws the text of an element. */
+export function elementTextFont(element: Element): ChartTextFont {
+  const { fontFamily, fontSize, fontWeight } = getComputedStyle(element);
+  return { fontFamily, fontSize: Number.parseFloat(fontSize) || 12, fontWeight: Number.parseFloat(fontWeight) || (fontWeight === 'bold' ? 'bold' : 400) };
+}
+
+/** Answers as `measureChartText` does. */
+export type TextWidthOf = (text: string, font: ChartTextFont) => number;
+
 type TextMeasurer = (text: string, font: string) => number;
 
 const GLYPH_WIDTH = 7;
@@ -101,6 +110,23 @@ export function setChartTextMeasurer(measurer: TextMeasurer | undefined): void {
   cache.clear();
 }
 
+/** Width in CSS pixels of the widest line: the renderer draws each line of a text on its own. */
+export function measureChartTextLines(text: string, font: ChartTextFont, widthOf: TextWidthOf = measureChartText): number {
+  return Math.max(0, ...text.split('\n').map(line => widthOf(line, font)));
+}
+
+/** Height in CSS pixels of one drawn line: zrender uses the wide-character width for its default line height. */
+export function chartTextLineHeight(font: ChartTextFont, widthOf: TextWidthOf = measureChartText): number {
+  return Math.max(font.fontSize, widthOf('国', font));
+}
+
+/** Height of a figure as a share of the font size, rounded up from the chart fonts' 0.73. */
+const FIGURE_HEIGHT = 0.75;
+/** Height in CSS pixels that a plain number on one line covers: nothing of it is below the baseline, so it needs less than its line. Undefined for any other text. */
+export function plainNumberHeight(text: string, { fontSize }: ChartTextFont): number | undefined {
+  return /^[-+−]?[\d.]+$/.test(text) ? fontSize * FIGURE_HEIGHT : undefined;
+}
+
 /** Width in CSS pixels of the text in the font used by its drawing style. */
 export function measureChartText(text: string, { fontFamily, fontSize, fontWeight, fontStyle }: ChartTextFont): number {
   if (!text) return 0;
@@ -119,14 +145,41 @@ export function measureChartText(text: string, { fontFamily, fontSize, fontWeigh
   else {
     // A context that failed once (e.g. jsdom without canvas) is not asked for again.
     if (context === undefined && doc) context = doc.createElement('canvas').getContext('2d');
-    if (!context) return [...text].reduce((sum, ch) => sum + (ch.codePointAt(0)! > 255 ? WIDE_GLYPH_WIDTH : GLYPH_WIDTH), 0);
+    // Iteration yields a whole code point. Its first UTF-16 unit exceeds 255 exactly when the point does.
+    if (!context) return [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? WIDE_GLYPH_WIDTH : GLYPH_WIDTH), 0);
     context.font = font;
     width = context.measureText(text).width;
   }
   // The measurement can itself start loading a dynamic font subset.
   if (settled && fonts?.status === 'loaded' && listeners.size > 0) {
-    if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+    if (cache.size >= CACHE_LIMIT) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
     cache.set(key, width);
   }
   return width;
+}
+
+export type TextWidths = { pass: () => TextWidthOf };
+/**
+ * The widths one chart has measured, kept by that chart: however many names it has, and whatever other charts measure, a rebuild with equal
+ * texts measures none again. Each rebuild takes its own `pass`; what two in a row did not ask for is forgotten.
+ */
+export function createTextWidths(): TextWidths {
+  let held = new Map<string, number>();
+  let heldGeneration = generation;
+  return {
+    pass: () => {
+      const before = heldGeneration === generation ? held : undefined;
+      const widths = held = new Map();
+      heldGeneration = generation;
+      return (text, font) => {
+        const key = `${font.fontStyle ?? ''} ${font.fontWeight} ${font.fontSize} ${font.fontFamily}\u0000${text}`;
+        const width = widths.get(key) ?? before?.get(key) ?? measureChartText(text, font);
+        widths.set(key, width);
+        return width;
+      };
+    },
+  };
 }

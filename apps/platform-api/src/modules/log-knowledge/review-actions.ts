@@ -13,16 +13,18 @@ import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js
 import { createAuditService } from '../core/audit/audit-service.js';
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
-import type { DraftProposalType, NormalizedProposal } from './domain/draft-input.js';
+import type { NormalizedProposal } from './domain/draft-input.js';
 import {
   REVIEW_INPUT_KEYS,
   type ReviewInput,
@@ -55,15 +57,8 @@ export interface ReviewActionDeps {
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
-/** Postgres unique violation, however the driver wraps it. */
-function isUniqueViolation(error: unknown): boolean {
-  const code = (e: unknown): unknown => (e && typeof e === 'object' ? (e as { code?: unknown }).code : undefined);
-  const cause = error && typeof error === 'object' ? (error as { cause?: unknown }).cause : undefined;
-  return code(error) === '23505' || code(cause) === '23505';
-}
-
-export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+export function reviewActions(deps: ReviewActionDeps) {
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(
@@ -98,8 +93,8 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
     return row;
   }
 
-  const base = (op: ReviewOp, invalidates: readonly string[]) => ({
-    id: `logKnowledge.${op}`,
+  const base = <Op extends ReviewOp>(op: Op, invalidates: readonly string[]) => ({
+    id: `logKnowledge.${op}` as const,
     menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
     inputKeys: REVIEW_INPUT_KEYS[op],
     permission: ITEM_MENU_PERMISSION,
@@ -126,7 +121,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
     });
 
   // ---- approve ------------------------------------------------------------------------------------------------
-  const draftApprove: MenuActionDeclaration = {
+  const draftApprove = markTypedHandler({
     receiptPaths: {
       targets: ['draftId', 'itemId'],
       metadata: { reviewId: 'Append-only review record visible through its checked Draft.' },
@@ -140,11 +135,11 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => validateReviewInput('draftApprove', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('draftApprove', input);
       const draft = await lockSubmitted(tx, actor, value.id, 'draftApprove');
-      const proposalType = draft.proposalType as DraftProposalType;
+      const { proposalType } = draft;
       const versionErrors = itemVersionErrors(proposalType, value.expectedItemVersion);
       if (versionErrors.length > 0) throw invalid(...versionErrors);
 
@@ -219,11 +214,11 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
       });
       return { data: { draftId: draft.id, reviewId, itemId, itemNo, revisionNo }, version: String(after.rowVersion) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // ---- reject / request changes -----------------------------------------------------------------------------
-  function decision(op: 'draftReject' | 'draftRequestChanges', type: 'rejected' | 'changes_requested'): MenuActionDeclaration {
-    return {
+  function decision<Op extends 'draftReject' | 'draftRequestChanges'>(op: Op, type: 'rejected' | 'changes_requested') {
+    return markTypedHandler({
       receiptPaths: {
         targets: ['draftId'],
         fixed: ['status'],
@@ -234,7 +229,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
       authorize,
       validate: (input) => validateReviewInput(op, input),
       currentVersion,
-      async handle(tx, actor, input): Promise<ActionHandlerResult> {
+      async handle(tx, actor, input) {
         const ws = actor.workspace_id;
         const value = parsed(op, input);
         const draft = await lockSubmitted(tx, actor, value.id, op);
@@ -272,7 +267,7 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
         });
         return { data: { draftId: draft.id, reviewId, status: after.status }, version: String(after.rowVersion) };
       },
-    };
+    } satisfies MenuActionDeclaration);
   }
 
   return [draftApprove, decision('draftReject', 'rejected'), decision('draftRequestChanges', 'changes_requested')];

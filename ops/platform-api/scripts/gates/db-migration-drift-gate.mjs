@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 // Verifies the committed Drizzle migration history without applying migrations.
-// `drizzle-kit check` (pinned at 0.30.1) checks migration files/snapshots on disk;
+// `drizzle-kit check` (pinned at 0.31.11) checks migration files/snapshots on disk;
 // it does not connect to a database. Supply a deliberately unreachable URL when
 // none is configured so a future CLI behavior change cannot select the dev DB.
 import { createHash } from 'node:crypto';
@@ -135,7 +135,7 @@ function checkSchemaDrift() {
     'migration drift: running db:generate against a throwaway copy of the committed migrations',
   );
   try {
-    // drizzle-kit 0.30.1 can log an exception and still exit 0 (e.g. missing
+    // drizzle-kit 0.31.11 can log an exception and still exit 0 (e.g. missing
     // snapshot files), which would make the file comparison below pass
     // vacuously. Capture the output, echo it, and require a completion marker
     // before trusting the comparison.

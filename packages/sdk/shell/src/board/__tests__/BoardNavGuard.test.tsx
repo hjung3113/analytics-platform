@@ -199,7 +199,7 @@ describe('분석 보드에 열기… from a menu with unsaved edits saves only a
     fireEvent.click(screen.getByRole('button', { name: '더보기' }));
     fireEvent.click(await screen.findByRole('button', { name: '분석 보드에 열기…' }));
     const dialog = await screen.findByRole('dialog', { name: '분석 보드에 열기' });
-    fireEvent.click(within(dialog).getByRole('button', { name: '열기' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: '열기' }));
     expect(leaveDialog()).not.toBeNull();
     allowed = false;
     await act(async () => { current.retryScope(); });
@@ -228,7 +228,7 @@ describe('분석 보드에 열기… from a menu with unsaved edits saves only a
       fireEvent.click(await within(dialog).findByRole('radio', { name: 'a' }));
       fireEvent.click(await within(dialog).findByRole('radio', { name: /^칸 1/ }));
     }
-    fireEvent.click(within(dialog).getByRole('button', { name: '열기' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: '열기' }));
     await settle();
   }
 

@@ -85,9 +85,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('ModuleScreen renders { params, host } (ADR-0053)', () => {
-  it('gives an item screen its route params, declared page keys and config', () => {
+  it('gives an item screen its route params, declared page keys and config', async () => {
     mount('/fixture/items/a1?v=1&tab=info&junk=1');
-    expect(screen.getByRole('heading', { name: 'Fixture item a1' })).toBeTruthy();
+    // The page frame is a lazy chunk (#4380): await it.
+    expect(await screen.findByRole('heading', { name: 'Fixture item a1' })).toBeTruthy();
     expect(screen.getByTestId('tab').textContent).toBe('info');
     expect(screen.getByTestId('api').textContent).toBe('https://api.example');
   });

@@ -4,6 +4,7 @@ import type { Db } from '../../../db/client.js';
 import { tasks } from '../../../db/schema/task.js';
 import { vocs } from '../../../db/schema/voc.js';
 import type { AuditService } from '../../core/audit/audit-service.js';
+import type { VocAuditEvent } from '../audit-events.js';
 import type { NotificationNotifier } from '../../notifications/index.js';
 import { insertPublicUpdateReviewCandidate } from './repo.js';
 
@@ -19,7 +20,7 @@ export interface ReleasedReviewCandidateInput {
 /** VOC-owned cross-system command invoked by the Task pg-boss worker. */
 export function createPublicUpdateReviewCandidatesService(deps: {
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<VocAuditEvent>;
   notify: NotificationNotifier;
 }) {
   async function createForReleasedTask(

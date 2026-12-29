@@ -7,7 +7,8 @@ import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildChartOption, resolveChartPalette, type ChartOptionInput } from '../buildChartOption';
-import { applyOption, setOptionMode } from '../EChartImpl';
+import { applyOption } from '../EChartImpl';
+import { setOptionMode } from '../optionMerge';
 import { isOptionObject } from '../chartDrawing';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import type { ChartSeries } from '../AnalysisChartFrame';
@@ -213,6 +214,22 @@ describe('I1 — update equals a fresh chart through production applyOption (#36
       next: baseOption({ backgroundColor: undefined }),
     },
     {
+      name: 'root textStyle drops a key (#3672)',
+      first: baseOption({ textStyle: { fontFamily: 'sans-serif', fontWeight: 'bold' } }),
+      next: baseOption({ textStyle: { fontFamily: 'sans-serif' } }),
+    },
+    {
+      name: 'root color palette gets shorter (#3672)',
+      first: baseOption({ color: ['#f00', '#0f0', '#00f'] }),
+      next: baseOption({ color: ['#000'] }),
+    },
+    {
+      name: 'root textStyle and a same-length palette change values only (#3672)',
+      first: baseOption({ textStyle: { fontFamily: 'sans-serif' }, color: ['#f00', '#0f0'] }),
+      next: baseOption({ textStyle: { fontFamily: 'serif' }, color: ['#000', '#fff'] }),
+      expectKeptModels: true,
+    },
+    {
       name: 'C7: dataZoom slider drops nested handleStyle.color (resets only dataZoom)',
       first: baseOption({ dataZoom: [{ type: 'slider', xAxisIndex: 0, handleStyle: { color: '#ff0000', borderWidth: 1 } }] }),
       next: baseOption({ dataZoom: [{ type: 'slider', xAxisIndex: 0, handleStyle: { borderWidth: 1 } }] }),
@@ -293,6 +310,54 @@ describe('I1b — a merge that cannot reproduce the declaration rebuilds (sparse
   });
 });
 
+describe('A series array with an empty slot (#3695)', () => {
+  const bar = (id: string) => ({ id, type: 'bar', data: [1, 2] });
+  const hole: unknown[] = [bar('a'), bar('b'), bar('c')];
+  delete hole[1];
+  const slots = (chart: ECharts) => (chart as unknown as {
+    getModel: () => { getSeries: () => { id: string; componentIndex: number }[] };
+  }).getModel().getSeries().map(series => [series.id, series.componentIndex]);
+  /** The points a Brush from the middle of `a` to the middle of `b` selects, per series that has any. `c`'s bar in `b` starts right of it. */
+  const brushed = (chart: ECharts) => {
+    let points: unknown;
+    chart.on('brushselected', event => {
+      points = (event as { batch: { selected: { seriesId: string; dataIndex: number[] }[] }[] }).batch[0]?.selected
+        .filter(({ dataIndex }) => dataIndex.length > 0).map(({ seriesId, dataIndex }) => [seriesId, dataIndex]);
+    });
+    chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [0, 1] }] });
+    if (points === undefined) throw new Error('The Brush reported no selection.');
+    return points;
+  };
+  const cases = [
+    { slot: 'null', series: [bar('a'), null, bar('c')] },
+    { slot: 'undefined', series: [bar('a'), undefined, bar('c')] },
+    { slot: 'a hole', series: hole },
+    { slot: 'a leading null', series: [null, bar('b'), bar('c')] },
+  ];
+
+  // The engine fills empty series slots on a new chart too, so equal slots need no rebuild. An engine that kept them would fail here.
+  // Target 2 was `c` before the update; two series are left, so it now selects nothing.
+  it.each(cases.flatMap(entry => [
+    { target: 1, expected: [['c', [0]]] }, { target: 2, expected: [] },
+  ].flatMap(brush => [
+    { ...entry, ...brush, zoom: 'dataZoom', markContinuity: false },
+    { ...entry, ...brush, zoom: 'mark continuity', markContinuity: true },
+  ])))('puts every series and Brush target where a new chart does: $slot, target $target, $zoom', ({ series, target, expected, markContinuity }) => {
+    const more = { brush: { seriesIndex: [target], xAxisIndex: 0, brushType: 'lineX' }, ...(markContinuity ? { dataZoom: [] } : {}) };
+    const first = baseOption({ ...more, series: [bar('a'), bar('b'), bar('c')] });
+    const next = baseOption({ ...more, series: series as EChartsCoreOption['series'] });
+    const updated = createChart();
+    const fresh = createChart();
+    applyOption(updated, null, first, defaultCtx());
+    applyOption(updated, { resolved: first, envKey: 'test' }, next, { ...defaultCtx(), markContinuity });
+    applyOption(fresh, null, next, defaultCtx());
+    expect(brushed(fresh)).toEqual(expected);
+    expect(brushed(updated)).toEqual(expected);
+    expect(slots(updated)).toEqual(slots(fresh));
+    expect(slots(fresh)).toHaveLength(2);
+  });
+});
+
 describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid models (#3669)', () => {
   const ROWS = ['R1', 'R2', 'R3'];
   const barSeries: ChartSeries[] = [
@@ -331,10 +396,26 @@ describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid mod
         // Only the engine's own shells: a plain empty `label`, and an `emphasis` whose only key is such a `label`.
         const emptyLabel = (value: unknown) => isOptionObject(value) && Object.keys(value).length === 0;
         const emptyEmphasis = (value: unknown) => isOptionObject(value) && Object.keys(value).length === 1 && emptyLabel(value.label);
-        return { ...s, markArea: { ...rest, ...(emptyLabel(label) ? {} : { label }), ...(emptyEmphasis(emphasis) ? {} : { emphasis }) } };
+        return { ...s, markArea: { ...rest, ...(label === undefined || emptyLabel(label) ? {} : { label }), ...(emphasis === undefined || emptyEmphasis(emphasis) ? {} : { emphasis }) } };
       }),
     });
-    expect(stripEmptyMarkAreaDefaults(updated.getOption())).toEqual(stripEmptyMarkAreaDefaults(fresh.getOption()));
+    // Each engine writes its own functions for the names and hidden-row ticks it fits (#4604, #4560 M4); `fitNames` says what they answer from.
+    const stripFittedNames = (opt: EChartsCoreOption) => ({
+      ...opt,
+      yAxis: (opt.yAxis as { axisLabel: { fitNames?: object; interval?: unknown; formatter?: unknown }; axisTick?: { interval?: unknown } }[]).map(axis => {
+        expect(axis.axisLabel.fitNames).toBeDefined();
+        const { interval: _interval, formatter: _formatter, ...axisLabel } = axis.axisLabel;
+        const { interval: _tickInterval, ...axisTick } = axis.axisTick ?? {};
+        return { ...axis, axisLabel, ...(axis.axisTick ? { axisTick } : {}) };
+      }),
+    });
+    const shape = (chart: ECharts) => stripFittedNames(stripEmptyMarkAreaDefaults(chart.getOption()));
+    expect(shape(updated)).toEqual(shape(fresh));
+    // What those functions write: every text and where it stands.
+    const drawnTexts = (chart: ECharts) => (chart.getZr().storage.getDisplayList(true) as unknown as { type: string; style: { text?: string; x?: number; y?: number }; transform?: number[] }[])
+      .flatMap(({ type, style, transform }) => type === 'tspan' ? [{ text: style.text, x: (transform?.[4] ?? 0) + (style.x ?? 0), y: (transform?.[5] ?? 0) + (style.y ?? 0) }] : []);
+    expect(drawnTexts(updated)).toEqual(drawnTexts(fresh));
+    expect(drawnTexts(updated).filter(({ text }) => text === 'PM1')).toHaveLength(ROWS.length);
   });
 });
 

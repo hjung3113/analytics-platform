@@ -1,14 +1,18 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { clientCorrelationId, type ActionResponse, type ApiResponse, type MenuView, type SavedView, type SavedViewSupport } from '@ap/contracts';
 import { createPageNavigation } from '../context/pageNavigation';
-import { AppContext, ScreenContext, type ScreenSource } from '../platform/contexts';
+import { AppContext, MainTabContext, type ScreenSource } from '../platform/contexts';
+import { PlatformSubscriptionSource, useMainBound, usePanePresent } from '../platform/subscriptions';
 import { createNavigationGuard } from '../platform/navigationGuard';
 import { createSessionDraftStore } from '../platform/sessionDraft';
 import type { HostPlatform } from '../platform/types';
-import { useScreenState } from '../platform/useScreenState';
+import { useControlledScreen } from '../platform/useScreenState';
+import { useControlledEntry, type AddressEntry } from '../platform/visit';
 import { PreferenceContext } from '../platform/preferenceContext';
+import { createOpenRecords } from './open-view';
 import { restoreSavedView, type RestoreFailure } from './restore';
-import { createViewSlotStore } from './table-slots';
+import { mainSelectionKey } from './selection-storage';
+import { createViewSlotStore, slotScreenKey } from './table-slots';
 import { createSupportRegistry } from './useSavedViewSupport';
 import { PANELS_SLOT } from './useSavedViewPanels';
 import { savedPanelsSlot } from './useSavedViews';
@@ -79,10 +83,15 @@ export function SavedViewPreview(props: SavedViewPreviewProps) {
 
 function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPreviewProps) {
   const app = useContext(AppContext);
+  const main = useMainBound();
+  const inPane = usePanePresent();
   const preferences = useContext(PreferenceContext);
-  if (!app) throw new Error('SavedViewPreview requires PlatformProvider');
+  if (!app || !main) throw new Error('SavedViewPreview requires PlatformProvider');
   const [url, setUrl] = useState(href);
-  const latest = useRef(href);
+  const entry = useControlledEntry(app.pub.isCurrentGeneration, app.pub.registry, null, url);
+  const committedEntry = useRef<AddressEntry | null>(null);
+  const onCommit = useCallback(() => { committedEntry.current = entry; }, [entry]);
+  useInsertionEffect(() => () => { committedEntry.current = null; }, []);
   const [slots] = useState(createViewSlotStore);
   const [interactions] = useState(() => ({
     gestures: new WeakMap<Element, PreviewGestureHandler>(),
@@ -100,28 +109,56 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     patchPreferences: refuseWrite, importPreferences: refuseWrite,
   } : adapter, [adapter, readOnly]);
   const readOnlyPreferences = useMemo(() => preferences && {
-    state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, tableKey: preferences.tableKey,
-    set: ignore, remove: ignore, setTable: ignore, start: ignore, stop: ignore, retry: ignore,
+    state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, confirmed: preferences.confirmed, tableKey: preferences.tableKey,
+    set: ignore, remove: ignore, setTable: ignore, updateTable: ignore, start: ignore, stop: ignore, retry: ignore,
   }, [preferences]);
-  const preview = useMemo(() => ({
+  const previewBase = useMemo(() => ({
     pub: { ...app.pub, adapter: previewAdapter, savedViewStore: undefined, queryHistoryStore: undefined,
       ...(readOnly ? { toggleFavorite: ignore, setPaletteOpen: ignore, setSwitcherOpen: ignore } : {}) },
     internal: { ...app.internal, guard, sessionDrafts: drafts, savedViewSupports: supports, savedViewSlots: slots },
   }), [app, previewAdapter, readOnly, guard, drafts, supports, slots]);
   const navigation = useMemo(() => createPageNavigation(href), [href]);
-  const readAddress = useCallback(() => ({ url: latest.current }), []);
+  const readAddress = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current : null, [entry.instance]);
+  const readVisitKey = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current.visitKey : null, [entry.instance]);
+  const readAccepted = useCallback(() => committedEntry.current?.instance === entry.instance ? { url: committedEntry.current.accepted } : null, [entry.instance]);
   const commit = useCallback<ScreenSource['commit']>((next, _how, options) => {
-    if (options?.kind !== 'materialize' || next === latest.current) return false;
-    latest.current = next; setUrl(next);
+    const current = readAddress();
+    if (options?.kind !== 'materialize' || !current || next === current.url) return false;
+    current.url = next;
+    setUrl(next);
     return true;
-  }, []);
-  const source: ScreenSource = { url, navigation, mode: 'main', paneId: null, countsUsage: false, go: refuse, readAddress, commit };
-
-  const { screen } = useScreenState(preview, source);
+  }, [readAddress]);
+  const source = useMemo<ScreenSource>(() => ({ url, navigation, mode: 'main', paneId: null, visitKey: entry.visitKey, readVisitKey, countsUsage: false, go: refuse, readAddress, readAccepted, commit }),
+    [url, navigation, entry.visitKey, readVisitKey, readAddress, readAccepted, commit]);
+  const { screen, subscription } = useControlledScreen(previewBase, source, main, onCommit);
   const scopeId = screen.global.scopeId;
+  const sessionGen = app.internal.screenSessionGeneration;
+  const previewRecords = useMemo(() => {
+    const rec = createOpenRecords();
+    const place = mainSelectionKey(user.id, view.menuId, '');
+    const opening = rec.openings.open(place, { viewId: view.id, scopeId, revision: sessionGen, sourceVersion: view.version, source: view.tables });
+    const readOnlyOpenings: typeof rec.openings = {
+      ...rec.openings,
+      open: () => opening,
+      reenter: () => opening,
+      updateSource: () => opening,
+      carryOver: () => opening,
+      dropOtherView: ignore,
+      endView: ignore,
+      drop: ignore,
+      dropTabs: ignore,
+      edit: () => opening,
+      seed: () => opening,
+    };
+    return { ...rec, openings: readOnlyOpenings };
+  }, [user.id, view, scopeId, sessionGen]);
+  const preview = useMemo(() => ({
+    ...previewBase,
+    internal: { ...previewBase.internal, openRecords: previewRecords },
+  }), [previewBase, previewRecords]);
   useLayoutEffect(() => {
-    slots.screen(JSON.stringify([view.menuId, scopeId])).apply(view.id, { tables: view.tables });
-    slots.screen(JSON.stringify([view.menuId, scopeId, PANELS_SLOT])).apply(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) });
+    // A preview stands outside the live tabs (`MainTabContext` below), so its slots name none.
+    slots.screen(slotScreenKey(view.menuId, scopeId, '', PANELS_SLOT)).apply(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) });
   }, [slots, scopeId, view]);
   const content = readOnly ? <PreferenceContext.Provider value={readOnlyPreferences}><PreviewInteractions.Provider value={interactions}>
     <fieldset disabled style={{ height: '100%', minWidth: 0, margin: 0, padding: 0, border: 0 }}
@@ -143,5 +180,8 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
       {children}
     </fieldset>
   </PreviewInteractions.Provider></PreferenceContext.Provider> : children;
-  return <AppContext.Provider value={preview}><ScreenContext.Provider value={screen}>{content}</ScreenContext.Provider></AppContext.Provider>;
+  // A preview has no first screen of its own to open another beside.
+  return <AppContext.Provider value={preview}><MainTabContext.Provider value={null}>
+    <PlatformSubscriptionSource mode={inPane ? 'pane' : 'main'} source={subscription} repeatedKeys={inPane ? screen.route?.menu.repeatedPageKeys : undefined}>{content}</PlatformSubscriptionSource>
+  </MainTabContext.Provider></AppContext.Provider>;
 }

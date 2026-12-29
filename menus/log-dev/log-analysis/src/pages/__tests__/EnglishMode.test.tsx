@@ -135,13 +135,13 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); restoreTable(); vi.restoreAllMocks(); });
 
-describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
+describe('Log explorer English mode (#3722)', () => {
   it('renders explorer table, filters, drawers, and sample creation in English with singular counts', async () => {
     mountEn();
     expect(await screen.findByRole('button', { name: 'Evidence basket · 0' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Sample set' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'New investigation' })).toBeTruthy();
-    expect(screen.getByText('Synthetic data')).toBeTruthy();
+    expect(await screen.findByText('Synthetic data')).toBeTruthy();
     expect(screen.getByText(/2 files · File order → Line number/)).toBeTruthy();
 
     const table = screen.getByRole('table', { name: 'Source events' });

@@ -54,7 +54,7 @@ async function mount(options: { enabled: boolean; chartPicker?: boolean; stack?:
   const trigger = screen.getByRole('button', { name: '패널 추가' });
   trigger.focus();
   await user.keyboard('{Enter}');
-  const row = await screen.findByRole(options.chartPicker ? 'button' : 'menuitem', { name: '분포' });
+  const row = await screen.findByRole(options.chartPicker ? 'option' : 'menuitem', { name: '분포' });
   const saved = () => {
     view.unmount();
     return storedPercent({ getItem: () => storage.setItem.mock.lastCall?.[1] ?? null }, 'drag:v2')!; // O-1 owner decision
@@ -95,15 +95,15 @@ it('drags a filtered category row while its hover preview stays inside the faded
   await user.click(screen.getByRole('button', { name: '패널 추가' }));
   const dialog = screen.getByRole('dialog', { name: '패널 추가' });
   const pane = screen.getByRole('complementary');
-  const disabled = screen.getByRole('button', { name: '비활성' });
+  const disabled = screen.getByRole('option', { name: '비활성' });
   await user.hover(disabled);
   expect(pane).toHaveTextContent('이 단계에서는 쓸 수 없음');
   start(disabled);
   expect(preview()).toBeNull();
   pointer('pointerup', window);
 
-  await user.type(screen.getByRole('searchbox'), '분포');
-  const row = screen.getByRole('button', { name: '분포' });
+  await user.type(screen.getByRole('combobox'), '분포');
+  const row = screen.getByRole('option', { name: '분포' });
   await user.hover(row);
   expect(pane).toHaveTextContent('분포');
   pointer('pointerdown', row, 700, 45);
@@ -222,7 +222,7 @@ it.each([{ position: 'top', direction: '위로', y: 150, chartPicker: false, sta
   }] });
 
   const keyboard = await mount({ enabled: true, chartPicker, stack });
-  keyboard.row.focus();
+  if (!chartPicker) keyboard.row.focus();
   await keyboard.user.keyboard('{Enter}');
   const added = await screen.findByRole('tab', { name: '분포' });
   expect(added.closest('.dv-groupview')).not.toContainElement(screen.getByRole('tab', { name: '상세' }));

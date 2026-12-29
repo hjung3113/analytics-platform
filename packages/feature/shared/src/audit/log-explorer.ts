@@ -1,6 +1,6 @@
 // Log explorer source-read audit detail (#1469, design log-explorer §4.1). One event per read of original log text through the
 // Source adapter. Body-free by construction: the Source owner, the sample-set digest, counts, the filter KEYS and a result code —
-// never a row text, a parser field, a filter value or a file reference. Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
+// never a row text, a parser field, a filter value or a file reference.
 
 import { z } from 'zod';
 

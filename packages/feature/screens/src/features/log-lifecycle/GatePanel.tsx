@@ -1,9 +1,9 @@
-import { useHostIds } from '../../lib/host/host-seam';
-import { useId, useState, type ReactNode } from 'react';
+import { useHostIds, useHostUnsavedGuard } from '../../lib/host/host-seam';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, personFallbackLabel, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
-import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Action, type Attempt, type CursorPage, type Page, type ProtectedPresentation, type ValidationIssueRow, type ReadState, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, personFallbackLabel, requiredDecisionReasonError, useFocusHome, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { GATE_TEXT, ISSUE_READ_FOLLOWS, REASON_TEXT, STATE_TEXT, type Action, type Attempt, type CursorPage, type Page, type ProtectedPresentation, type ValidationIssueRow, type ReadState, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
 import { Disclosure, GateBadge, HeldRegion, ReadView, writeFailure, WriteError } from './presentation';
 import { decisiveReference, type OwnedRequestRead } from './RoundExecution';
 import { formText, projectText, sharedText } from './messages';
@@ -37,6 +37,8 @@ export function emptyGateDraft(actorId: string): GateDraft { return { decision: 
 type GateProps = Pick<ScreenProps, 'api' | 'ui' | 'actorId'> & { round: RoundDetail; completedAt?: number | null; selectedAttempt?: Pick<Attempt, 'id' | 'attemptNo'>; vfSummary?: ReactNode; readOnly?: boolean;
   sharedBasis?: OwnedRequestRead | undefined;
   basisSurface?: { ui: Pick<ProtectedPresentation, 'region'>; subject: SubjectHandle<RoundDetail> };
+  /** Shown in the page, not in a drawer: the panel itself takes focus from a control that leaves. A drawer does that for its content. */
+  inPage?: boolean;
   openRule?(requestId: string, attemptId: string, ruleId: string): void;
   openIssue?(issueId: string): void;
   openResults?(): void;
@@ -53,20 +55,28 @@ export function gateSubject<T extends GateRound>(identity: string, { canGate, ro
   round: ReadState<T>;
   project: ReadState<{ id: string }>;
   requireOpenRound: boolean;
-}) {
+}, ...required: readonly ReturnType<typeof requireRight>[]) {
   return evaluateSubject(identity, proveRead(round, value =>
     value?.id === roundId && value.projectId === projectId && !gatePermissionWithdrawn(value.gateAvailability?.reasons)
     && (!requireOpenRound || value.status === 'open') ? value : null),
-  proveRead(project, value => value?.id === projectId ? value : null), requireRight(canGate === true));
+  proveRead(project, value => value?.id === projectId ? value : null), requireRight(canGate === true), ...required);
 }
 
 type GateBinding = ReturnType<typeof useSubject<RoundDetail>>;
+const LinkedGateAdmitted = createContext(true);
+/** A Gate opened from a result keeps its draft for the address's request and attempt only. */
+const LINKED_GATE_GUARD = { leaves: { pageKeys: ['round', 'request', 'attempt'] } };
 
-function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>, gate?: GateBinding) {
+function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>, gate?: GateBinding, canInteract?: () => boolean, guard?: typeof LINKED_GATE_GUARD) {
   const [stored, setStored] = useState(() => ({ generation, draft: emptyGateDraft(actorId) }));
   const current = stored.generation === generation ? stored : { generation, draft: emptyGateDraft(actorId) };
   if (current !== stored) setStored(current);
   const { draft } = current;
+  // The Round keeps the draft across its views, so only leaving the Round drops it, or what `guard` names.
+  // Another decision hides the exception's own fields and sends none of them.
+  const unsent = draft.reason.trim() !== ''
+    || draft.decision === 'exception' && (draft.scope.trim() !== '' || draft.until !== '' || draft.riskActor !== actorId);
+  useHostUnsavedGuard(unsent, guard);
   const update = (patch: Partial<GateDraft>) => {
     if (owner && !owner.isCurrent() || gate && !gate.isCurrent()) return;
     owner?.acknowledge();
@@ -77,10 +87,10 @@ function useGateController(action: Action | null, actorId: string, generation: n
   const receive = (result: WriteResult) => {
     if (gate && !gate.isCurrent()) return;
     if (owner && result.outcome === 'forbidden') owner.refuse(result);
-    else update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
+    else update({ result, ...(result.outcome === 'ok' ? { ...emptyGateDraft(actorId), decision: draft.decision, result } : {}) });
   };
   const fail = (cause: unknown) => { const failure = writeFailure(cause); if (failure) update({ result: failure }); };
-  const canDispatch = () => (!owner || owner.nextStep() === 'send') && (!gate || gate.canSend());
+  const canDispatch = () => (!canInteract || canInteract()) && (!owner || owner.nextStep() === 'send') && (!gate || gate.canSend());
   async function submit(round: RoundDetail) {
     const { decision, reason, riskActor, scope, until } = draft;
     if (!canSubmit || !canDispatch() || !action || action.pending || draft.result?.outcome === 'unknown' || draft.result?.outcome === 'error' || !decision) return;
@@ -99,21 +109,34 @@ function useGateController(action: Action | null, actorId: string, generation: n
     } catch (cause) { fail(cause); }
   }
   async function retry() {
-    if (!canDispatch()) return;
+    if (!canDispatch() || action?.pending) return;
     try { const next = await draft.result?.retry?.(); if (next) receive(next); } catch (cause) { fail(cause); }
   }
-  return { draft, update, defaultRiskActor: actorId, pending: action?.pending ?? false, canSubmit, canDispatch, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
+  const edit = (patch: Partial<GateDraft>) => {
+    if (!canInteract || canDispatch()) update(patch);
+  };
+  return { draft, unsent, update: edit, defaultRiskActor: actorId, pending: action?.pending ?? false, canSubmit, canDispatch, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
 }
 export type GateController = ReturnType<typeof useGateController>;
 
 /** Only the action leaf is keyed. A lost generation clears the draft and ends its Kernel delivery. */
-export function RoundGateOwner({ api, actorId, proof, gate, children }: Pick<GateProps, 'api' | 'actorId'> & {
-  proof: ReadState<RoundDetail>; gate: GateBinding; children(controller: GateController): ReactNode;
+export function RoundGateOwner({ api, actorId, proof, gate, linkedPresentation, enabled = true, children }: Pick<GateProps, 'api' | 'actorId'> & {
+  proof: ReadState<RoundDetail>; gate: GateBinding; linkedPresentation?: boolean; enabled?: boolean; children(controller: GateController): ReactNode;
 }) {
   const owner = useWriteAdmission(gate.subject, proof);
-  const { action, onAction } = useWriteAction(owner.generation, owner.active);
-  const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner, gate);
-  return <>{owner.active && <WriteActionSlot key={owner.generation} api={api} name="gateDecide" onAction={onAction} />}{children(controller)}</>;
+  const active = enabled && owner.active;
+  const { action, onAction } = useWriteAction(owner.generation, active);
+  const presented = useRef(false);
+  useLayoutEffect(() => {
+    presented.current = linkedPresentation === true;
+    return () => { presented.current = false; };
+  }, [linkedPresentation]);
+  const canInteract = linkedPresentation === undefined ? undefined : () => presented.current;
+  const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner, gate, canInteract,
+    linkedPresentation === undefined ? undefined : LINKED_GATE_GUARD);
+  return <>{active && <WriteActionSlot key={owner.generation} api={api} name="gateDecide" onAction={onAction} />}
+    <LinkedGateAdmitted.Provider value={linkedPresentation !== true || gate.subject.isHeld}>{children(controller)}</LinkedGateAdmitted.Provider>
+  </>;
 }
 
 const GATE_DIGEST_PREVIEW_LENGTH = 12;
@@ -235,11 +258,13 @@ function StandaloneGatePanel(props: GateProps) {
   const controller = useGateController(props.api.useAction('gateDecide'), props.actorId, 0, true);
   return <GatePanelView {...props} controller={controller} />;
 }
-function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, sharedBasis, basisSurface, controller, readOnly, openRule, openIssue, openResults }: GateProps & { controller: GateController }) {
+function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, sharedBasis, basisSurface, controller, readOnly, inPage = false, openRule, openIssue, openResults }: GateProps & { controller: GateController }) {
+  const linkedAdmitted = useContext(LinkedGateAdmitted);
   const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const format = useFeatureTime();
+  const home = useFocusHome<HTMLElement>();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rawBasisOpen, setRawBasisOpen] = useState(false);
   const rawBasisId = useId();
@@ -274,7 +299,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
     decisive = request.data.attempts.find(attempt => attempt.id === basisAttempt.attemptId);
   }
   const failing = api.useRead<Page<RuleResult>>('ruleResults', { attemptId: reference?.attemptId ?? '', results: ['FAIL'], page: 0, pageSize: 25 }, hasReference);
-  const issues = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId: round.id, limit: 10 });
+  const issues = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', { roundId: round.id, limit: 10 }, true, undefined, ISSUE_READ_FOLLOWS);
   const selected = showBasis && decision ? available.decisions[decision] : undefined;
   const reasons = [...new Set([...available.reasons, ...(selected?.reasons ?? [])])];
   const locked = pending || result?.outcome === 'unknown' || result?.outcome === 'error';
@@ -328,7 +353,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   </>;
   const region = (content: ReactNode, key: string) => basisSurface
     ? <HeldRegion ui={basisSurface.ui} subject={basisSurface.subject} outcome={null} announce={false}>{() => <div className="grid gap-4" key={key}>{content}</div>}</HeldRegion> : content;
-  return <section aria-label={tx(gateText.gateDecision)} className="grid min-w-0 grid-cols-1 gap-4 break-keep">
+  return <section aria-label={tx(gateText.gateDecision)} className="grid min-w-0 grid-cols-1 gap-4 break-keep outline-hidden" {...(inPage ? home : {})}>
     {region(basisBody, 'basis')}
     {refusal && <WriteError result={refusal} />}
     {!readOnly && !awaitingProof && <><form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={handleSubmit({ reason, riskActor, scope })}>
@@ -349,11 +374,11 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
         }}
       />
       {decision === 'exception' ? <><FormField id="gate-risk" label={tx(gateText.riskAccepter)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={errorText(errors.riskActor)}>{control => <Input {...control} inputSize="toolbar" value={showBasis || riskActor !== controller.defaultRiskActor ? riskActor : ''} onChange={e => { update({ riskActor: e.target.value }); clearError('riskActor'); }} disabled={locked} />}</FormField><FormField id="gate-scope" label={tx(gateText.exceptionScope)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={errorText(errors.scope)}>{control => <Textarea {...control} value={scope} onChange={e => { update({ scope: e.target.value }); clearError('scope'); }} disabled={locked} />}</FormField><Label htmlFor="gate-until">{tx(gateText.exceptionUntil)}</Label><Input inputSize="toolbar" id="gate-until" type="date" value={until} onChange={e => update({ until: e.target.value })} disabled={locked} /></> : null}
-      <WriteError result={result} retryDisabled={!canSubmit} onRetry={() => { void retry(); }} />
+      <WriteError result={result} retryDisabled={pending || !canSubmit} onRetry={() => { void retry(); }} />
       <Button type="submit" variant="primary" size="toolbar" className="w-full" disabled={!canSubmit || locked || !selected?.allowed} disabledReason={locked ? undefined : submitBlockedReason}>{pending ? tx(gateText.recording) : tx(gateText.recordDecision)}</Button>
       {result?.outcome === 'ok' ? <p role="status" className="text-xs">{tx(gateText.recorded)}</p> : null}<p className="text-xs text-text-muted">{tx(gateText.verdictKept)}</p>
     </form>
-    <AlertDialog open={confirmOpen} onOpenChange={open => { if (!locked && (!open || canDispatch())) setConfirmOpen(open); }}><AlertDialogContent onEscapeKeyDown={event => { if (locked) event.preventDefault(); }}><AlertDialogHeader className="space-y-2"><AlertDialogTitle>{tx(gateText.recordDecision)}</AlertDialogTitle><AlertDialogDescription className="grid break-keep">
+    <AlertDialog open={linkedAdmitted && confirmOpen} onOpenChange={open => { if (!locked && (!open || canDispatch())) setConfirmOpen(open); }}><AlertDialogContent onEscapeKeyDown={event => { if (locked) event.preventDefault(); }}><AlertDialogHeader className="space-y-2"><AlertDialogTitle>{tx(gateText.recordDecision)}</AlertDialogTitle><AlertDialogDescription className="grid break-keep">
       <span>{selectedDecisionText ? tx(selectedDecisionText) : ''}</span><span className="line-clamp-1 break-all" title={reason}>{reason}</span>
       {decision === 'exception' && showBasis ? <span className="[overflow-wrap:anywhere]" title={riskActor}>{tx(gateText.exceptionConfirm(scope, resolveRiskActor(riskActor)))}</span> : null}
       <span>{tx(gateText.immutableWarning)}</span>

@@ -483,7 +483,7 @@ describe('short condition sharing (#1869)', () => {
     now.mockReturnValue(at + 30 * 60 * 60 * 1_000);
     await act(async () => { copied.resolve(); });
 
-    expect(toasts()).toBe('info:조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 2일 뒤 만료됩니다. 붙잡은 패널은 저장해야 전달됩니다.');
+    expect(toasts()).toBe('info:조건이 길어 짧은 링크로 복사했습니다. 공유한 시점의 조건이 고정되고, 2일 뒤 만료됩니다. 선택 유지 중인 패널은 저장해야 전달됩니다.');
   });
 
   it('writes a new short URL when retrying an expired short link from the read-only field', async () => {
@@ -790,7 +790,7 @@ describe('ShareControl with held panels (#2862)', () => {
     return null;
   }
   it.each([
-    ['hold', `${SUCCESS_CONDITIONS} 붙잡은 패널은 저장해야 전달됩니다.`],
+    ['hold', `${SUCCESS_CONDITIONS} 선택 유지 중인 패널은 저장해야 전달됩니다.`],
     ['follow', SUCCESS_CONDITIONS],
   ] as const)('a %s panel copies with the matching notice', async (mode, notice) => {
     const writeText = clipboard(async () => {});
@@ -820,6 +820,6 @@ describe('ShareControl with held panels (#2862)', () => {
     const copied = new URL(writeText.mock.calls[0]![0]);
     expect(copied.pathname).toBe(expected.pathname);
     expect(Object.fromEntries(copied.searchParams)).toEqual(Object.fromEntries(expected.searchParams));
-    await waitFor(() => expect(toasts()).toBe(`info:${SUCCESS_CONDITIONS} 붙잡은 패널은 저장해야 전달됩니다.`));
+    await waitFor(() => expect(toasts()).toBe(`info:${SUCCESS_CONDITIONS} 선택 유지 중인 패널은 저장해야 전달됩니다.`));
   });
 });

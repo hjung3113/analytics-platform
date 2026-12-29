@@ -27,13 +27,27 @@ export function sameDrawing(a: unknown, b: unknown, options?: { compareFunctions
 }
 
 /**
- * Inside a declared panel, keep the last equal option so ECharts is not handed a new object.
- * `key` holds what only lives inside formatter closures (the language): a new key drops the held option.
+ * The previous `value` while the new one holds the same data, so a parent that passes an equal inline array or object on each render
+ * does not rebuild what is derived from it (the chart option and its callbacks) (#4426). A callback in the value compares by
+ * identity: the newest one must be the one called.
  */
-export function useHeldDrawing(next: EChartsCoreOption, hold: boolean, key: string): EChartsCoreOption {
-  const [held, setHeld] = useState({ option: next, key });
+export function useSameValue<T>(value: T): T {
+  const [held, setHeld] = useState(value);
+  if (!sameDrawing(held, value, { compareFunctions: true })) {
+    setHeld(value);
+    return value;
+  }
+  return held;
+}
+
+/**
+ * Inside a declared panel, keep the last equal option so ECharts is not handed a new object.
+ * `key` holds what only lives inside formatter closures (the language); `owner` holds a referenced owner (such as a followed view) whose change drops the held option.
+ */
+export function useHeldDrawing(next: EChartsCoreOption, hold: boolean, key: string, owner?: unknown): EChartsCoreOption {
+  const [held, setHeld] = useState({ option: next, key, owner });
   if (!hold) return next;
-  if (held.key === key && sameDrawing(held.option, next)) return held.option;
-  setHeld({ option: next, key });
+  if (held.key === key && Object.is(held.owner, owner) && sameDrawing(held.option, next)) return held.option;
+  setHeld({ option: next, key, owner });
   return next;
 }

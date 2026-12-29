@@ -1,10 +1,11 @@
-import { AnalysisChart, AuditTimeline, focusPageFallback, QueryView, type AnalysisChartProps } from '@ap/components';
+import { AnalysisChart, AuditTimeline, focusPageFallback, QueryView, usePanelPreview, type AnalysisChartProps } from '@ap/components';
 import { formatText, useI18n, useMenuQuery, useMessages, usePlatform, type Text } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { X } from 'lucide-react';
 import { HTM_STATUSES, HW_TIME_UNIT, hwTimeOverview, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimePanelParams } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { formatSeconds } from '../../shared/format';
+import { DISTRIBUTION_LINK_KEY } from '../../shared/workbenchAddress';
 import type { FilterExclusion, HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { heatmapVerdict, hiddenMatrixPopulation, paretoItems, VERDICT_CATEGORIES, verdictCounts } from './newPanelData';
 import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice } from './PanelNotice';
@@ -13,6 +14,7 @@ import { runColor } from './runScatterData';
 /** A page-key filter shown as «label: value» with an X; the chip leaves with its button, so focus moves to the page fallback first. */
 function ClearChip({ label, value, onClear }: { label: string; value: string; onClear: () => void }) {
   const m = useMessages(N);
+  if (usePanelPreview()) return null;
   return <Button size="toolbar" variant="ghost" aria-label={m('clearFilter', { label, value })}
     onClick={event => { focusPageFallback(event.currentTarget); onClear(); }}>{label}: {value}<X className="size-3" aria-hidden /></Button>;
 }
@@ -23,7 +25,7 @@ export function VerdictDonut({ matrices, filter, verdict, markSelection, onVerdi
 }) {
   const m = useMessages(N);
   const { setPage } = usePlatform();
-  const changeVerdict = onVerdictChange ?? ((next: HtmStatus | null) => setPage({ verdict: next }));
+  const changeVerdict = onVerdictChange ?? ((next: HtmStatus | null) => setPage({ verdict: next, [DISTRIBUTION_LINK_KEY]: null }));
   const counts = verdictCounts(matrices, filter.selectionFor);
   const exclusions = HTM_STATUSES.every(status => counts[status] === 0) ? hiddenMatrixPopulation(matrices, filter) : [];
   // The SDK fits the ring and owns its readable minimum; the panel scrolls only below that minimum.
@@ -66,14 +68,15 @@ export function EquipmentDaysPanel({ input, verdict, date, title, exclusions, ma
   const m = useMessages(N);
   const { lang } = useI18n();
   const { setPage } = usePlatform();
+  const setDate = (next: string | null) => setPage({ date: next, [DISTRIBUTION_LINK_KEY]: null });
   const query = useMenuQuery(hwTimeOverview.equipmentDays, input, { enabled: exclusions === undefined });
   return <div className="flex h-full min-h-0 flex-col">
-    {date && <div className="shrink-0 px-2 py-1"><ClearChip label={m('date')} value={date.slice(5)} onClear={() => setPage({ date: null })} /></div>}
+    {date && <div className="shrink-0 px-2 py-1"><ClearChip label={m('date')} value={date.slice(5)} onClear={() => setDate(null)} /></div>}
     {exclusions ? <FilteredPanelNotice exclusions={exclusions} /> :
       <QueryView fill query={query}>{data => <AnalysisChart chartId="hw-equipment-days" emptyContent={<EmptyPanelNotice />} title={title ? title[lang] : m('equipmentDays')} unit={HW_TIME_UNIT[lang]} size="fill" markSelection={markSelection}
         spec={{ kind: 'heatmap', minRowHeight: 24, statusDisplay: 'border', categories: VERDICT_CATEGORIES, xLabels: [...new Set(data.rows.map(row => row.date))].sort(), yLabels: [...new Set(data.rows.map(row => row.equipmentId))],
           cells: data.rows.map(row => ({ x: row.date, y: row.equipmentId, value: row.judgement.value, ...heatmapVerdict(row.judgement, verdict, lang) })),
-          valueFormat: value => formatSeconds(value, lang), cellActivation: { on: 'click', onActivate: next => setPage({ date: next === date ? null : next }) } }} />}</QueryView>}
+          valueFormat: value => formatSeconds(value, lang), cellActivation: { on: 'click', onActivate: next => setDate(next === date ? null : next) } }} />}</QueryView>}
   </div>;
 }
 export function BoundHistoryPanel({ input }: { input: HwTimePanelParams }) {
@@ -86,6 +89,13 @@ export function BoundHistoryPanel({ input }: { input: HwTimePanelParams }) {
     return Number.isFinite(number) ? `${formatSeconds(number, lang)} ${HW_TIME_UNIT[lang]}` : String(value);
   };
   return <QueryView fill query={query}>{events => events.length === 0 ? <EmptyPanelNotice /> : <section aria-label={m('syntheticHistory')}><AuditTimeline events={events}
+    renderRowMetadata={({ htm }) => {
+      if (!htm) return null;
+      const parts = [htm.maker, htm.model, htm.module, htm.motion];
+      if (htm.ppid != null) parts.push(`PPID: ${htm.ppid}`);
+      if (htm.recipe != null) parts.push(`Recipe: ${htm.recipe}`);
+      return <span className="t-mono wrap-anywhere">{`${m('htmKey')}: ${parts.join(' · ')}`}</span>;
+    }}
     fields={{ upper: { label: O.upper, format: seconds }, lower: { label: O.lower, format: seconds } }}
     actorName={actor => { const name = events.find(event => event.actor === actor && event.actorName)?.actorName; return name ? formatText(name, lang) : undefined; }} /></section>}</QueryView>;
 }

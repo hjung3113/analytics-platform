@@ -1,18 +1,19 @@
 import type { HeatmapCategory, HeatmapCell } from '@ap/components';
 import { HTM_STATUSES, rollUpHtm, type HtmJudgement, type HtmStatus, type HwTimeMatrix } from '../../endpoints';
-import { HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
+import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N } from '../../messages';
 import { checkedHtmJudgement, htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import { modulesForMotion } from '../../shared/hierarchy';
-import { excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { excludedChecks, recoveryPlan, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { matrixRows } from './matrixRows';
-import { checkedSum } from './stepped';
+import { chartRows, checkedSum } from './stepped';
 
 type Checks = ReturnType<HwTimeFilter['selectionFor']>;
 
+/** Over marks the top edge of a cell and under the bottom edge, so the two stay apart without colour (#4647). */
 export const VERDICT_CATEGORIES: readonly HeatmapCategory[] = [
   { id: 'normal', label: N.normal, tone: 'success' },
-  { id: 'over', label: N.over, tone: 'danger' },
-  { id: 'under', label: N.under, tone: 'warning' },
+  { id: 'over', label: N.over, tone: 'danger', statusEdge: 'top', coversStatus: HW_TIME_MESSAGES.htmStatusOver },
+  { id: 'under', label: N.under, tone: 'warning', statusEdge: 'bottom', coversStatus: HW_TIME_MESSAGES.htmStatusUnder },
   { id: 'unjudgeable', label: N.unjudgeable, tone: 'neutral' },
 ];
 
@@ -65,6 +66,32 @@ export function hiddenMatrixPopulation(matrices: Readonly<Record<string, HwTimeM
     if (hidden) exclusions.push(hidden);
   }
   return exclusions;
+}
+
+type BarRows = Omit<Parameters<typeof chartRows>[0], 'selection' | 'hiddenSeriesIds'>;
+/** A measured 0 is a bar; an unmeasured value is not. */
+export const drawsBar = ({ series }: Pick<ReturnType<typeof chartRows>, 'series'>) => series.some(({ points }) => points.some(([, value]) => value !== null));
+/** For bars that draw nothing: the unchecked pairs with a measured value, when turning them back on draws a bar. */
+export function hiddenBars(rows: BarRows, filter: HwTimeFilter): FilterExclusion[] {
+  const { depth, matrices, typeId, motionId, moduleId, allMotions } = rows;
+  const exclusions = filter.types.flatMap(type => {
+    if (depth > 1 && type.id !== typeId) return [];
+    const scoped = type.motions.filter(motion => depth < 3 || allMotions || motion === motionId).map(motion => [motion, new Set(modulesForMotion(type, motion))] as const);
+    const modules = new Set<string>();
+    const motions = new Set<string>();
+    for (const cell of matrices[type.id]?.cells ?? []) {
+      if (depth === 4 && cell.moduleId !== moduleId) continue;
+      for (const [motion, applicable] of scoped) {
+        if (!applicable.has(cell.moduleId) || cell.motions[motion]?.value == null) continue;
+        modules.add(cell.moduleId);
+        motions.add(motion);
+      }
+    }
+    return excludedChecks(type.id, { modules: [...modules], motions: [...motions] }, filter.selectionFor(type.id)) ?? [];
+  });
+  // Asks what the notice's own button leaves: with those checks the projection must have a measured value. The legend's on/off state is
+  // the person's own choice on the chart: it is not read here and the button keeps it.
+  return exclusions.length && drawsBar(chartRows({ ...rows, selection: filter.selectionAfterRestoring(recoveryPlan(exclusions, filter).restores) })) ? exclusions : [];
 }
 
 export function verdictEmphasis(judgement: HtmJudgement | undefined, verdict: HtmStatus | null, lang: 'ko' | 'en') {

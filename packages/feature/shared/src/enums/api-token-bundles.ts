@@ -1,4 +1,4 @@
-import { CAPABILITIES, isTokenOnlyScope, isCapability, isTokenOnlyCapability } from './capabilities.js';
+import { CAPABILITIES, isTokenOnlyScope, isCapability, isTokenOnlyCapability } from '../core/enums/capabilities.js';
 
 /** ADR-0116: display aliases only; the server still judges every individual capability. */
 export const API_TOKEN_SCOPE_BUNDLES = [

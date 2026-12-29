@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 
 import {
-  AUDIT_EVENT_DETAIL_SCHEMAS,
+  SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS,
   surveyDetailDtoSchema,
   surveyDtoSchema,
   surveyTemplatesResponseSchema,
@@ -370,6 +370,35 @@ describe.skipIf(!runIntegration)('POST /surveys (#184)', () => {
     expect(parseDisplayId(next.json<{ display_id: string }>().display_id)).toBe(
       parseDisplayId(first.json<{ display_id: string }>().display_id) + 1,
     );
+  });
+
+  it('allows creating a survey with the same Idempotency-Key after a rejected request when the body is corrected', async () => {
+    const managedSystemId = await seedManagedSystem();
+    const idempotencyKey = randomUUID();
+
+    const rejected = await postSurvey(
+      adminCookie,
+      surveyBody(managedSystemId, { title: '' }),
+      idempotencyKey,
+    );
+    expect(rejected.statusCode).toBe(422);
+
+    const created = await postSurvey(
+      adminCookie,
+      surveyBody(managedSystemId, { title: 'Corrected survey title' }),
+      idempotencyKey,
+    );
+    expect(created.statusCode).toBe(201);
+    const createdId = created.json<{ id: string }>().id;
+    const rows = await migrateHandle.pool.query<{ count: number }>(
+      `select count(*)::int as count from survey.surveys where primary_managed_system_id = $1`,
+      [managedSystemId],
+    );
+    expect(rows.rows[0]).toEqual({ count: 1 });
+    expect(created.json<{ id: string; title: string }>()).toMatchObject({
+      id: createdId,
+      title: 'Corrected survey title',
+    });
   });
 
   it('assigns strictly increasing display ids across distinct creates', async () => {
@@ -850,8 +879,8 @@ describe.skipIf(!runIntegration)('Survey built-in starting points (#1073)', () =
       for (const row of audit.rows) {
         const schema =
           row.event_type === 'survey_created'
-            ? AUDIT_EVENT_DETAIL_SCHEMAS.survey_created
-            : AUDIT_EVENT_DETAIL_SCHEMAS.survey_question_created;
+            ? SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS.survey_created
+            : SURVEY_AUDIT_EVENT_DETAIL_SCHEMAS.survey_question_created;
         expect(schema.parse(row.detail)).toEqual(row.detail);
         expect(JSON.stringify(row.detail)).not.toContain(starter.questions[0]?.prompt);
       }

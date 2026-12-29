@@ -28,7 +28,15 @@ export function availableRowHeight({ containerHeight, stickyTop, viewportTopInCo
   return Math.max(ROW_AREA_FLOOR, Math.floor(containerHeight - stickyTop - aboveSticky - below));
 }
 
-type Fit = { cap: number; width: number };
+/**
+ * A row area scrolled near its end cannot grow without the browser pulling the rows down. This caps the growth at the rows still below;
+ * the rest follows as the user scrolls up. `frame` is the border and scrollbar inside the max-height. All values are CSS px.
+ */
+export function heightWithoutRowShift(cap: number, { scrollTop, scrollHeight, frame }: { scrollTop: number; scrollHeight: number; frame: number }): number {
+  return scrollTop > 0 ? Math.min(cap, Math.floor(scrollHeight - scrollTop) + frame) : cap;
+}
+
+type Fit = { cap: number | null; width: number };
 
 /** Reads the geometry (layout effects and observer callbacks only) and normalizes element/window scrolling to one frame. */
 function measure(viewport: HTMLElement): Fit {
@@ -92,9 +100,9 @@ function measure(viewport: HTMLElement): Fit {
  * Page-fit cap and scrollport width of the row viewport. `viewportRef` is a callback ref: a viewport that is removed
  * (non-ok outcome) and recreated on retry is measured fresh. Observers cover everything that moves the table without
  * a window resize: the scroll container, the page content (banners above/below, siblings), the sticky header, the
- * table root and the viewport itself.
+ * table root and the viewport itself. `keepRowsInPlace`: a cap that grows (the selected-rows bar closed) never moves the rows.
  */
-export function useTableFit(section: { current: HTMLElement | null }, viewportPresent = true): {
+export function useTableFit(section: { current: HTMLElement | null }, viewportPresent = true, autoFit = true, keepRowsInPlace = false): {
   viewportRef: (node: HTMLDivElement | null) => void; cap: number | null; width: number | null;
 } {
   const viewport = useRef<HTMLDivElement | null>(null);
@@ -107,15 +115,28 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
     // Resize and mutation observers can deliver the same geometry in separate callbacks.
     // Drop duplicates here, since scheduling a no-op after another update can still run a commit.
     let observed: Fit | null = null;
+    let growthHeld = false;
     const update = () => {
-      const next = measure(node);
+      const next: Fit = autoFit ? measure(node) : { cap: null, width: node.clientWidth };
+      if (keepRowsInPlace && next.cap !== null) {
+        const cap = heightWithoutRowShift(next.cap, { scrollTop: node.scrollTop, scrollHeight: node.scrollHeight, frame: node.offsetHeight - node.clientHeight });
+        growthHeld = cap < next.cap;
+        next.cap = cap;
+      }
       const matches = (value: Fit | null) => value?.cap === next.cap && value.width === next.width;
       if (matches(observed)) return;
       observed = next;
       setFit(previous => matches(previous) ? previous : next);
     };
-    const boundary = node.closest('[data-platform-page-content]') ?? scrollContainerOf(node) ?? document.body;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    if (!autoFit) {
+      // Fill and explicit height use CSS for the row budget. Only horizontal sizing needs the viewport.
+      observer?.observe(node);
+      window.addEventListener('resize', update);
+      update();
+      return () => { observer?.disconnect(); window.removeEventListener('resize', update); };
+    }
+    const boundary = node.closest('[data-platform-page-content]') ?? scrollContainerOf(node) ?? document.body;
     let targets = new Set<Element>();
     const rebind = () => {
       const next = new Set<Element>([node, scrollContainerOf(node) ?? document.documentElement]);
@@ -139,7 +160,9 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
     // A peer switching between auto-fit and an explicit height changes this cap without changing any size.
     mutations?.observe(boundary, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-table-auto-fit'] });
     window.addEventListener('resize', update);
-    return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); };
-  }, [viewportPresent, section]);
-  return { viewportRef, cap: fit?.cap ?? null, width: fit?.width ?? null };
+    const onScroll = () => { if (growthHeld) update(); };
+    if (keepRowsInPlace) node.addEventListener('scroll', onScroll, { passive: true });
+    return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); node.removeEventListener('scroll', onScroll); };
+  }, [viewportPresent, section, autoFit, keepRowsInPlace]);
+  return { viewportRef, cap: autoFit ? fit?.cap ?? null : null, width: fit?.width ?? null };
 }

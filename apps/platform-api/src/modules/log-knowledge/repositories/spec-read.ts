@@ -13,18 +13,17 @@ import {
   specModules,
   specSwChanges,
 } from '../../../db/schema/knowledge.js';
-import { type EffectiveChange, type EffectiveSpec, applySpecChanges, maskChangeMarks } from '../domain/spec-effective.js';
-import { appliesAt } from '../domain/spec-range.js';
-import type { SpecChangeKind } from '../domain/spec-effective.js';
-import type { SpecTargetKind } from '../domain/spec-target-key.js';
+import type { SourceDocRef, SpecChangeDocument, SpecChangeKind, SpecTargetKind } from '../../../db/schema/knowledge-spec-values.js';
 import type { Tx } from '../../../db/tx.js';
+import { type EffectiveChange, applySpecChanges, maskChangeMarks } from '../domain/spec-effective.js';
+import { appliesAt } from '../domain/spec-range.js';
 import { type Viewer, ref, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
 import type { Page } from './catalog-read.js';
 
 export interface SpecRevisionHeader {
   id: string;
   revisionNo: number;
-  state: string;
+  state: (typeof modelSpecRevisions.$inferSelect)['state'];
   publishedAt: string | null;
   publishedBy: string | null;
   contentSha256: string | null;
@@ -53,7 +52,7 @@ export interface ModelSpecData {
     revisionNo: number;
     state: 'published';
     schemaVersion: number;
-    sourceDocRef: unknown;
+    sourceDocRef: SourceDocRef;
     contentSha256: string | null;
     publishedAt: string | null;
     publishedBy: string | null;
@@ -75,7 +74,7 @@ export interface ModelSpecData {
 const iso = (value: Date | null): string | null => (value ? value.toISOString() : null);
 
 /** The model's latest published revision with its modules, events and relations; null when it has none (or the model is not in the workspace). */
-export async function getModelSpec(tx: Tx, workspaceId: string, modelId: string): Promise<ModelSpecData | null> {
+export async function getModelSpec(tx: Tx, workspaceId: string, modelId: string) {
   const r = modelSpecRevisions;
   const [rev] = await tx
     .select()
@@ -85,7 +84,7 @@ export async function getModelSpec(tx: Tx, workspaceId: string, modelId: string)
     .limit(1);
   if (!rev) return null;
   const content = await loadSpecContent(tx, workspaceId, rev.id);
-  return {
+  const data = {
     revision: {
       id: rev.id,
       modelId: rev.modelId,
@@ -98,11 +97,14 @@ export async function getModelSpec(tx: Tx, workspaceId: string, modelId: string)
       publishedBy: rev.publishedBy,
     },
     ...content,
-  };
+  } satisfies ModelSpecData;
+  // Keep the plain branch distinct from the structurally compatible effective:false reply.
+  const plain: typeof data & { effective?: never } = data;
+  return plain;
 }
 
 /** The modules, events and relations of one revision (any state; the caller decides who may see a draft). */
-export async function loadSpecContent(tx: Tx, workspaceId: string, revisionId: string): Promise<SpecContent> {
+export async function loadSpecContent(tx: Tx, workspaceId: string, revisionId: string) {
   const [modules, events, relations] = await Promise.all([
     tx
       .select()
@@ -138,7 +140,7 @@ export async function loadSpecContent(tx: Tx, workspaceId: string, revisionId: s
       targetEventId: x.targetEventId,
       ruleRef: x.ruleRef,
     })),
-  };
+  } satisfies SpecContent;
 }
 
 export interface SpecDraftData {
@@ -148,7 +150,7 @@ export interface SpecDraftData {
     revisionNo: number;
     state: 'draft';
     schemaVersion: number;
-    sourceDocRef: unknown;
+    sourceDocRef: SourceDocRef;
     version: number;
     createdAt: string;
     createdBy: string;
@@ -159,7 +161,7 @@ export interface SpecDraftData {
 }
 
 /** A draft revision with its rows; null when the id is not a draft of the workspace (published and rejected revisions are not served here). */
-export async function getSpecDraft(tx: Tx, viewer: Viewer, revisionId: string): Promise<SpecDraftData | null> {
+export async function getSpecDraft(tx: Tx, viewer: Viewer, revisionId: string) {
   const r = modelSpecRevisions;
   const workspaceId = viewer.workspaceId;
   const [rev] = await tx
@@ -181,7 +183,7 @@ export async function getSpecDraft(tx: Tx, viewer: Viewer, revisionId: string): 
       createdBy: rev.createdBy,
     },
     ...content,
-  };
+  } satisfies SpecDraftData;
 }
 
 /** Revision headers of one model, newest revision first; `eventCount` counts the events a revision holds (0 for a draft not filled yet). */
@@ -190,7 +192,7 @@ export async function listModelSpecRevisions(
   workspaceId: string,
   modelId: string,
   paging: { page: number; pageSize: number },
-): Promise<Page<SpecRevisionHeader>> {
+) {
   const r = modelSpecRevisions;
   const where = and(eq(r.workspaceId, workspaceId), eq(r.modelId, modelId));
   // Written out on purpose: drizzle prints `${column}` without its table in a single-table select, which would bind to the inner `e`.
@@ -215,15 +217,10 @@ export async function listModelSpecRevisions(
       eventCount: count,
       version: row.rowVersion,
     })),
-  };
+  } satisfies Page<SpecRevisionHeader>;
 }
 
 // ---- effective spec (#1196 c) ------------------------------------------------------------------------------------
-
-/** `modelSpec` with a `softwareId`: the published revision with the changes that apply to that version (no change = the model spec as is). */
-export type EffectiveModelSpecData =
-  | (ModelSpecData & { effective: false })
-  | ({ revision: ModelSpecData['revision']; effective: true; softwareId: string } & EffectiveSpec);
 
 /** The open changes of a model that apply at one software release order, in apply order `(start order, created_at, id)`. */
 export async function loadApplicableChanges(
@@ -250,10 +247,10 @@ export async function loadApplicableChanges(
   const applicable = rows.filter((r) => appliesAt({ start: r.start, endBefore: r.endBefore }, softwareOrder));
   return applicable.map((r) => ({
     id: r.id,
-    targetKind: r.targetKind as SpecTargetKind,
+    targetKind: r.targetKind,
     targetKey: r.targetKey,
-    changeKind: r.changeKind as SpecChangeKind,
-    change: (r.change ?? {}) as Record<string, unknown>,
+    changeKind: r.changeKind,
+    change: r.change ?? {},
     needsRevalidation: r.needsRevalidation,
   }));
 }
@@ -279,7 +276,7 @@ export async function getEffectiveModelSpec(
   viewer: Viewer,
   modelId: string,
   softwareId: string,
-): Promise<EffectiveModelSpecData | null> {
+) {
   const workspaceId = viewer.workspaceId;
   const [software] = await tx
     .select({ order: softwareVersions.releaseOrder })
@@ -289,9 +286,9 @@ export async function getEffectiveModelSpec(
   const spec = await getModelSpec(tx, workspaceId, modelId);
   if (!spec) return null;
   const changes = await loadApplicableChanges(tx, workspaceId, modelId, software.order);
-  if (changes.length === 0) return { ...spec, effective: false };
+  if (changes.length === 0) return { ...spec, effective: false as const };
   const hidden = await hiddenStartChangeIds(tx, viewer, changes.map((c) => c.id));
-  return { revision: spec.revision, effective: true, softwareId, ...maskChangeMarks(applySpecChanges(spec, changes), changes, hidden) };
+  return { revision: spec.revision, effective: true as const, softwareId, ...maskChangeMarks(applySpecChanges(spec, changes), changes, hidden) };
 }
 
 // ---- change list (#1196 c) ---------------------------------------------------------------------------------------
@@ -302,10 +299,10 @@ export interface SpecChangeRow {
   softwareLabel: string;
   endsBeforeSoftwareId: string | null;
   endsBeforeLabel: string | null;
-  targetKind: string;
+  targetKind: SpecTargetKind;
   targetKey: string;
-  changeKind: string;
-  change: unknown;
+  changeKind: SpecChangeKind;
+  change: SpecChangeDocument;
   note: string | null;
   basedOnRevNo: number;
   evidenceRef: string | null;
@@ -333,7 +330,7 @@ export async function listSpecChanges(
   modelId: string,
   filters: SpecChangeFilters,
   paging: { page: number; pageSize: number },
-): Promise<Page<SpecChangeRow>> {
+) {
   const workspaceId = viewer.workspaceId;
   const c = specSwChanges;
   const end = alias(softwareVersions, 'end_sw');
@@ -395,5 +392,5 @@ export async function listSpecChanges(
       createdBy: row.createdBy,
       version: row.rowVersion,
     })),
-  };
+  } satisfies Page<SpecChangeRow>;
 }

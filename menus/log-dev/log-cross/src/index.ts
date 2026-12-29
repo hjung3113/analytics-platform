@@ -2,11 +2,10 @@
  * @ap/menu-log-cross — logCross group manifests (표준 로그 개발 — 전체 모아 보기, #252, ADR-0065).
  * Confirmed log-validation defects (`log-defects`, ADR-0181 decision 7); the planned partner-reviews menu stays declared and routable but leaves the navigation (#3689).
  */
-import { lazy } from 'react';
 import { AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
-import { messages } from './messages';
+import { screenModule, type MenuEntry } from '@ap/kernel';
+import { DEFECTS_LABELS as messages } from './manifestLabels';
 
 const GROUP = groupId('logCross');
 
@@ -16,8 +15,8 @@ export const manifests: MenuEntry[] = [
     description: { ko: '로그 검증에서 사람이 확인한 결함', en: 'Defects people confirmed in log validation' },
     path: '/log/defects', icon: AlertTriangle, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
-    linkTargets: { optional: ['log-model-round'] },
-    component: lazy(() => import('./pages/DefectsPage')),
+    linkTargets: { optional: ['log-model-project'] },
+    component: screenModule(() => import('./pages/DefectsPage')),
   },
   {
     id: 'log-partner-reviews', group: GROUP, navHidden: true, label: { ko: '협력사 검토 현황', en: 'Partner reviews' },

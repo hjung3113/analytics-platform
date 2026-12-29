@@ -19,7 +19,7 @@ const openRound = (status: 'open' | 'closed' = 'open') => ({
   },
 }) as unknown as RoundDetail;
 const attempt = { id: 'attempt', attemptNo: 1, outcome: 'succeeded', counts: {}, manifestMatches: true };
-const request = { id: 'request', roundId: 'round', attempts: [attempt] };
+const request = { id: 'request', roundId: 'round', projectId: project.id, attempts: [attempt] };
 const bindingV1: VfBinding = {
   verdictRevision: 'revision-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
   membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
@@ -447,16 +447,16 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
       decide: async () => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], message: 'timeout', retry }),
     });
     fillAndSave('확인', '결과 모름');
-    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled'));
     rightLost = true;
     refreshReads();
-    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toHaveAttribute('aria-disabled', 'true'));
     expect(drawer().getByText('기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeVisible();
     fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
     expect(retry).not.toHaveBeenCalled();
     rightLost = false;
     refreshReads();
-    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled'));
     fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
     expect(itemDecide).toHaveBeenCalledTimes(1);
@@ -556,21 +556,45 @@ describe('VF part c — review-final fixes (#3426 part c FIX1)', () => {
       decide: async () => ({ outcome: 'error', data: null, version: null, fieldErrors: [], message: 'http_503', retry }),
     });
     fillAndSave('확인', '오류 뒤 권한 상실');
-    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled'));
     expect(drawer().queryByText('기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeNull();
     rightLost = true;
     refreshReads();
-    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toHaveAttribute('aria-disabled', 'true'));
     expect(drawer().getByText('기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeVisible();
     fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
     expect(retry).not.toHaveBeenCalled();
     rightLost = false;
     refreshReads();
-    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled'));
     expect(drawer().queryByText('기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.')).toBeNull();
     fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
     expect(itemDecide).toHaveBeenCalledTimes(1);
+  });
+
+  it('distinguishes repeated titles in missing items after loading the preview', async () => {
+    const rows = ['signal-a', 'signal-b'].map(itemId => makeRow(itemId, {
+      title: '합성 공정 검수', reviewState: 'missing', pending: false, waitingReason: null,
+    }));
+    setup({ read: params => done(makeReview({
+      rows: isMissingRead(params) ? rows : [],
+      apply: missingApply(2),
+    })) });
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    for (const { itemId } of rows) {
+      expect(await dialog().findByText(`합성 공정 검수 · ${itemId}`)).toHaveAttribute('title', itemId);
+    }
+  });
+
+  it('keeps authored names reserved when disambiguating the missing-item preview', async () => {
+    const rows = [
+      ['signal-a', 'Seal check'], ['signal-b', 'Seal check'], ['signal-c', 'Seal check · signal-a'],
+    ].map(([itemId, title]) => makeRow(itemId!, { title, reviewState: 'missing', pending: false, waitingReason: null }));
+    setup({ read: params => done(makeReview({ rows: isMissingRead(params) ? rows : [], apply: missingApply(3) })) });
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    expect(await dialog().findByText('Seal check · signal-a · 2')).toHaveAttribute('title', 'signal-a');
+    expect(dialog().getByText('Seal check · signal-a')).toHaveAttribute('title', 'signal-c');
   });
 
   it('R5: opening the apply confirm from the completion banner clears an earlier «결정이 바뀌었습니다» notice', async () => {

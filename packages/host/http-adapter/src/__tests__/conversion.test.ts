@@ -48,7 +48,47 @@ describe('envelope methods (contract §2.1)', () => {
     expect(await adapter.menuQuery(QUERY)).toEqual(reply);
   });
 
-  type Row = [string, Handler, { outcome: 'error' | 'timeout'; message: string; id: 'request' | 'srv-7'; recheck: boolean; retryable?: true }];
+  it('strips any capacity field from a 200 envelope body and ignores Retry-After on 200', async () => {
+    const { adapter } = await ready(() => json(
+      { ...ENVELOPE, capacity: { reason: 'rate_limit', retryAfterSeconds: 5 } },
+      { headers: { 'Retry-After': '5' } },
+    ));
+    const result = await adapter.menuQuery(QUERY);
+    expect(result).toEqual(ENVELOPE);
+    expect('capacity' in result).toBe(false);
+  });
+
+  it('sets capacity on HTTP 429 for menuQuery only, not for other envelope methods', async () => {
+    const { adapter } = await ready(() => new Response('', { status: 429, headers: { ...SERVER_ID, 'Retry-After': '12' } }));
+    const menuResult = await adapter.menuQuery(QUERY);
+    expect(menuResult.capacity).toEqual({ reason: 'rate_limit', retryAfterSeconds: 12 });
+    const entityResult = await adapter.getEntity({ type: 'lot', id: 'L1', scopeId: 'MEM' });
+    expect('capacity' in entityResult).toBe(false);
+    expect(entityResult).toEqual({
+      outcome: 'error',
+      data: null,
+      assessments: [],
+      trust: null,
+      correlationId: 'srv-7',
+      message: 'http_429',
+    });
+  });
+
+  it('keeps the 429 outcome and message unchanged for a reader that ignores capacity', async () => {
+    for (const headers of [SERVER_ID, { ...SERVER_ID, 'Retry-After': '12' }]) {
+      const { adapter } = await ready(() => new Response('{"code":"rate_limited"}', { status: 429, headers }));
+      const result = await adapter.menuQuery(QUERY);
+      // A reader that only knows outcome and message sees the exact same 429 error as before.
+      expect({ outcome: result.outcome, message: result.message, data: result.data, correlationId: result.correlationId }).toEqual({
+        outcome: 'error',
+        message: 'http_429',
+        data: null,
+        correlationId: 'srv-7',
+      });
+    }
+  });
+
+  type Row = [string, Handler, { outcome: 'error' | 'timeout'; message: string; id: 'request' | 'srv-7'; recheck: boolean; retryable?: true; capacity?: { reason: 'rate_limit'; retryAfterSeconds?: number } }];
   const rows: Row[] = [
     ['network failure', () => { throw new TypeError('Failed to fetch'); }, { outcome: 'error', message: 'network_error', id: 'request', recheck: false, retryable: true }],
     ['401', () => new Response('', { status: 401, headers: SERVER_ID }), { outcome: 'error', message: 'session_expired', id: 'srv-7', recheck: true }],
@@ -58,7 +98,9 @@ describe('envelope methods (contract §2.1)', () => {
     ['404', () => new Response('', { status: 404, headers: SERVER_ID }), { outcome: 'error', message: 'http_404', id: 'srv-7', recheck: false }],
     ['413', () => new Response('', { status: 413 }), { outcome: 'error', message: 'http_413', id: 'request', recheck: false }],
     ['422', () => new Response('', { status: 422, headers: SERVER_ID }), { outcome: 'error', message: 'http_422', id: 'srv-7', recheck: false }],
-    ['429', () => new Response('', { status: 429, headers: SERVER_ID }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false }],
+    ['429', () => new Response('', { status: 429, headers: SERVER_ID }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, capacity: { reason: 'rate_limit' } }],
+    ['429 with Retry-After', () => new Response('', { status: 429, headers: { ...SERVER_ID, 'Retry-After': '12' } }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, capacity: { reason: 'rate_limit', retryAfterSeconds: 12 } }],
+    ['429 with invalid Retry-After', () => new Response('', { status: 429, headers: { ...SERVER_ID, 'Retry-After': 'soon' } }), { outcome: 'error', message: 'http_429', id: 'srv-7', recheck: false, capacity: { reason: 'rate_limit' } }],
     ['500', () => new Response('Traceback ...', { status: 500, headers: SERVER_ID }), { outcome: 'error', message: 'http_500', id: 'srv-7', recheck: false }],
     ['502 (Core rejected an invalid upstream envelope)', () => json({ code: 'upstream.unavailable' }, { status: 502, headers: SERVER_ID }), { outcome: 'error', message: 'http_502', id: 'srv-7', recheck: false }],
     ['503 without a retry signal', () => new Response('', { status: 503, headers: SERVER_ID }), { outcome: 'error', message: 'http_503', id: 'srv-7', recheck: false }],
@@ -83,6 +125,7 @@ describe('envelope methods (contract §2.1)', () => {
       correlationId: want.id === 'request' ? requestId : want.id,
       message: want.message,
       ...(want.retryable ? { recovery: { retryable: true } } : {}),
+      ...(want.capacity ? { capacity: want.capacity } : {}),
     });
     expect(result.message).toMatch(/^[a-z_0-9]+$/);
     await Promise.resolve();

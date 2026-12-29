@@ -39,7 +39,8 @@ export class RouteErrorBoundary extends Component<Props, State> {
   }
 }
 
-function RouteErrorView({ correlationId, onRetry, body }: { correlationId?: string; onRetry: () => void; body?: boolean }) {
+/** The error view of a whole screen: the trace number, retry and home. The board's own boundary draws it too, so the open board fails like a menu screen. */
+export function RouteErrorView({ correlationId, onRetry, body }: { correlationId?: string; onRetry: () => void; body?: boolean }) {
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const report = useErrorReport(correlationId ?? null);

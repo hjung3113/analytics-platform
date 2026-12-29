@@ -129,7 +129,7 @@ function EngineProfileChoice({ control, profiles, value, onChange, disabled, err
 
 const DEFAULT_PRIORITY = '1';
 
-export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedLifecycleApi; fixedRoundOwner?: ReturnType<typeof useSubject<RoundDetail>>; fixedRound?: { id: string; seq: number }; emptyModelSearchAction?: ReactNode; suspended?: boolean; hidden?: boolean; onClose(): void }) {
+export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedLifecycleApi; fixedRoundOwner?: ReturnType<typeof useSubject<RoundDetail>>; fixedRound?: { id: string; seq: number }; emptyModelSearchAction?: ReactNode; suspended?: boolean; hidden?: boolean; readNotice?: ReactNode; onClose(): void }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const navigate = useLifecycleNavigate();
@@ -305,6 +305,7 @@ export function RequestRegister(props: ScreenProps & { protectedApi?: ProtectedL
     {profilePicker && (profilePicker.shown || profileBlocked) ? <EngineProfileChoice control={profilePicker.control} profiles={profiles ?? []} value={profileBlocked ? '' : profileOption(engineProfileRef)} onChange={chooseProfile} disabled={locked} error={profileError} /> : null}
     <label htmlFor="request-immediate" className="flex items-center gap-2 text-sm"><Checkbox id="request-immediate" checked={immediate} disabled={locked} onCheckedChange={v => setImmediate(v === true)} />{tx(requestsText.immediate)}</label><p className="text-xs text-text-secondary">{tx(requestsText.immediateHelp)}</p>
     <Section title={tx(requestsText.currentWindow)}><QueueWindowView query={queue} /></Section>
+    {props.readNotice}
     <WriteError result={result} labels={fixedRound ? undefined : requestsWriteErrorText} retryDisabled={inactive} onRetry={() => {
       if (result?.retry && ownsSelection() && live.current?.canRetry()) void deliver(result.retry, engineProfileRef);
     }} />

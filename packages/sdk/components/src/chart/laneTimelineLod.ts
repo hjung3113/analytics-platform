@@ -79,13 +79,13 @@ function paintExact(ctx: CanvasRenderingContext2D, style: LaneStyle, buf: RectBu
 /** One depth of the LOD lanes: fills as runs per colour id (colours in first-seen order), and the decorations of the winning rects.
  * `deco` holds quadruples (lane, offset, clipFrom, clipTo): `clipFrom < 0` draws unclipped, otherwise the decoration is clipped to the x ranges `clips[clipFrom..clipTo)` (pairs). */
 type Pass = { runs: (number[] | undefined)[]; colors: number[]; deco: number[]; clips: number[] };
-/** Frame-local bucket storage: one width-sized column buffer pair and the winner intervals of one lane and depth, reused for every depth pass. Never retained between frames. */
-type Scratch = { cover: Float64Array; off: Int32Array; ivOffset: Int32Array; ivFrom: Int32Array; ivTo: Int32Array; found: Int32Array };
+/** Frame-local bucket storage: width-sized column buffers and the winner intervals of one lane and depth, reused for every depth pass. Never retained between frames. */
+type Scratch = { realCover: Float64Array; cover: Float64Array; off: Int32Array; ivOffset: Int32Array; ivFrom: Int32Array; ivTo: Int32Array; found: Int32Array };
 /** Test hook: bytes of bucket storage allocated by a frame (O(width)) and of the per-lane depth grouping (O(visible segments)). */
 export type LodStats = { bucketBytes: number; groupBytes: number };
 function allocScratch(columns: number, stats?: LodStats): Scratch {
-  const s = { cover: new Float64Array(columns).fill(-1), off: new Int32Array(columns).fill(-1), ivOffset: new Int32Array(columns), ivFrom: new Int32Array(columns), ivTo: new Int32Array(columns), found: new Int32Array(columns) };
-  if (stats) stats.bucketBytes += s.cover.byteLength + s.off.byteLength + s.ivOffset.byteLength + s.ivFrom.byteLength + s.ivTo.byteLength + s.found.byteLength;
+  const s = { realCover: new Float64Array(columns).fill(-1), cover: new Float64Array(columns).fill(-1), off: new Int32Array(columns).fill(-1), ivOffset: new Int32Array(columns), ivFrom: new Int32Array(columns), ivTo: new Int32Array(columns), found: new Int32Array(columns) };
+  if (stats) stats.bucketBytes += s.realCover.byteLength + s.cover.byteLength + s.off.byteLength + s.ivOffset.byteLength + s.ivFrom.byteLength + s.ivTo.byteLength + s.found.byteLength;
   return s;
 }
 /** The decoration glyphs reach this far (miter and dash included) beyond the rect they belong to, in pixels. */
@@ -97,30 +97,34 @@ const DECO_REACH = 8;
  * Per depth, ascending and never reordered: the exact rects of that depth, then the LOD lanes' runs grouped by colour, then the decorations of the
  * winning rects (each clipped to the columns no later-painted winner of that depth takes). `buf` is scratch for the exact lanes' rects.
  */
-export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, frame: { view: [number, number]; width: number; height: number; scroll: number }, buf: RectBuffer, lodAt: number, stats?: LodStats, lodLanes?: Set<number>) {
+export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, frame: { view: [number, number]; width: number; height: number; scroll: number }, buf: RectBuffer, lodAt: number, stats?: LodStats, lodLanes?: Set<number>, dense?: ReadonlyMap<number, unknown>) {
   const { model } = style; const { view, width, height, scroll } = frame;
   lodLanes?.clear();
   const plot = Math.max(1, width - GUTTER); const [first, last] = visibleLanes(model, height, scroll);
   const windows: number[][] = []; const lodLane = new Uint8Array(model.lanes.length); let anyLod = false;
   if (stats) { stats.bucketBytes = 0; stats.groupBytes = 0; }
+  if (dense) for (const l of dense.keys()) lodLane[l] = 2;
   if (lodAt !== Infinity) {
     for (let l = first; l < last; l++) {
+      if (lodLane[l] === 2) continue;
       const w: number[] = []; laneWindow(itemAt(model.cols, l), view[0], view[1], w);
       if (w.length > 0 && w.length >= lodAt) { lodLane[l] = 1; lodLanes?.add(l); windows[l] = w; anyLod = true; }
     }
   }
-  const count = fillVisibleRects(model, view, width, height, scroll, buf, undefined, anyLod ? lodLane : undefined);
+  const count = fillVisibleRects(model, view, width, height, scroll, buf, undefined, anyLod || dense?.size ? lodLane : undefined);
   const passes = new Map<number, Pass>();
   if (anyLod) {
     const columns = Math.ceil(width) + 2; const scratch = allocScratch(columns, stats);
-    for (let l = first; l < last; l++) if (lodLane[l]) bucketLane(style, l, itemAt(windows, l), frame, plot, columns, passes, scratch, stats);
+    for (let l = first; l < last; l++) if (lodLane[l] === 1) bucketLane(style, l, itemAt(windows, l), frame, plot, columns, passes, scratch, stats);
   }
   const depthAt = (i: number) => itemAt(itemAt(model.cols, itemAt(buf.laneIndex, i)).depth, itemAt(buf.offset, i));
   const lodDepths = [...passes.keys()].sort((a, b) => a - b); let nextLod = 0;
   const flush = (depth: number) => {
-    const pass = passes.get(depth)!;
-    for (let k = 0; k < pass.colors.length; k++) {
-      const id = itemAt(pass.colors, k); const list = itemAt(pass.runs, id)!;
+    const pass = passes.get(depth);
+    if (!pass) throw new TypeError(`Missing LOD pass for depth ${depth}`);
+    for (const id of pass.colors) {
+      const list = pass.runs[id];
+      if (!list) throw new TypeError(`Missing LOD runs for color ${id}`);
       ctx.fillStyle = itemAt(style.fills, id);
       for (let r = 0; r < list.length; r += 4) ctx.fillRect(itemAt(list, r), itemAt(list, r + 1), itemAt(list, r + 2), itemAt(list, r + 3));
     }
@@ -167,14 +171,35 @@ function groupByDepth(depthCol: ArrayLike<number>, offsets: number[], stats?: Lo
   return out.sort((a, b) => itemAt(depthCol, a) - itemAt(depthCol, b) || a - b);
 }
 
-/** One LOD lane: winner per pixel column and depth (largest coverage at full precision, ties to the highest input index), equal neighbours merged into runs. */
+/** Updates partial-coverage columns `[from, to)` using the full `(realCover, drawnCover, offset)` comparison (bit-identical to `columnOverlap`). */
+function updatePartial(realCover: Float64Array, cover: Float64Array, off: Int32Array, from: number, to: number, x: number, endX: number, x0: number, x1: number, o: number) {
+  for (let c = from; c < to; c++) {
+    const rRight = endX < c + 1 ? endX : c + 1;
+    const rLeft = x > c ? x : c;
+    const real = rRight > rLeft ? rRight - rLeft : 0;
+    const bestReal = realCover[c];
+    if (bestReal === undefined || real < bestReal) continue;
+    const cRight = x1 < c + 1 ? x1 : c + 1;
+    const cLeft = x0 > c ? x0 : c;
+    const covered = cRight > cLeft ? cRight - cLeft : 0;
+    const bestCover = cover[c];
+    const bestOff = off[c];
+    if (bestCover === undefined || bestOff === undefined) continue;
+    if (real > bestReal || covered > bestCover || (covered === bestCover && o > bestOff)) {
+      realCover[c] = real; cover[c] = covered; off[c] = o;
+    }
+  }
+}
+
+/** One LOD lane: winner per pixel column and depth (largest real coverage, then drawn coverage, then highest input index), equal neighbours merged into runs. */
 function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { view: [number, number]; width: number; scroll: number }, plot: number, columns: number, passes: Map<number, Pass>, sc: Scratch, stats?: LodStats) {
   const cols = itemAt(style.model.cols, lane); const { view, width, scroll } = frame;
   // Constants of the lane (module imports are hoisted into locals: a property load per segment otherwise), in the arithmetic of `laneGeometry` (division kept so every column edge is bit-identical).
   const { start, end, depth: depthCol, color: colorCol, flags, rank: rankCol } = cols;
   const rowInset = style.model.rowInset ?? 0;
   const v0 = view[0]; const span = view[1] - view[0]; const minWidth = MIN_WIDTH; const gutter = GUTTER; const maxX = width - minWidth; const rowTop = lane * ROW_HEIGHT - scroll;
-  const { cover, off, ivOffset, ivFrom, ivTo, found } = sc;
+  const realSubsetDrawn = width >= gutter + plot;
+  const { realCover, cover, off, ivOffset, ivFrom, ivTo, found } = sc;
   const { codeId, neutralId, rankOutlineId, outlineCount, rankOutline } = style; const fallback = itemAt(style.paletteIds, lane % style.paletteIds.length);
   const offsets = groupByDepth(depthCol, window, stats); const n = offsets.length;
   for (let from = 0; from < n;) {
@@ -183,17 +208,35 @@ function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { v
     const inset = laneRowInset(depth, rowInset); const y = rowTop + inset; const h = ROW_HEIGHT - inset * 2;
     let lo = columns; let hi = -1;
     for (let k = from; k < to; k++) {
-      const o = itemAt(offsets, k);
-      const x = gutter + Math.max(0, (itemAt(start, o) - v0) / span * plot);
-      const endX = gutter + Math.min(plot, (itemAt(end, o) - v0) / span * plot);
+      const o = offsets[k];
+      if (o === undefined) continue;
+      const sVal = start[o]; const eVal = end[o];
+      if (sVal === undefined || eVal === undefined) continue;
+      const x = gutter + Math.max(0, (sVal - v0) / span * plot);
+      const endX = gutter + Math.min(plot, (eVal - v0) / span * plot);
       const x0 = Math.min(x, maxX); const x1 = x0 + Math.max(minWidth, endX - x);
       const c0 = Math.max(0, Math.floor(x0)); const c1 = Math.min(columns, Math.ceil(x1));
       if (c0 < lo) lo = c0; if (c1 - 1 > hi) hi = c1 - 1;
-      for (let c = c0; c < c1; c++) {
-        const covered = Math.min(x1, c + 1) - Math.max(x0, c);
-        const best = itemAt(cover, c);
-        if (covered > best || (covered === best && o > itemAt(off, c))) { cover[c] = covered; off[c] = o; }
+      // Columns wholly inside both `[x, endX]` and `[x0, x1]` have realCover = drawnCover = 1; only input order decides.
+      if (realSubsetDrawn && endX - x >= 1) {
+        const f0 = Math.max(c0, Math.ceil(x));
+        const f1 = Math.min(c1, Math.floor(endX));
+        if (f0 < f1) {
+          if (c0 < f0) updatePartial(realCover, cover, off, c0, f0, x, endX, x0, x1, o);
+          for (let c = f0; c < f1; c++) {
+            const bestReal = realCover[c];
+            if (bestReal === undefined) continue;
+            if (bestReal < 1) { realCover[c] = 1; cover[c] = 1; off[c] = o; }
+            else {
+              const bestOff = off[c];
+              if (bestOff !== undefined && o > bestOff) off[c] = o;
+            }
+          }
+          if (f1 < c1) updatePartial(realCover, cover, off, f1, c1, x, endX, x0, x1, o);
+          continue;
+        }
       }
+      updatePartial(realCover, cover, off, c0, c1, x, endX, x0, x1, o);
     }
     from = to;
     let pass = passes.get(depth); if (!pass) { pass = { runs: [], colors: [], deco: [], clips: [] }; passes.set(depth, pass); }
@@ -212,7 +255,7 @@ function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { v
         }
         prev = o;
       }
-      if (c <= hi) { off[c] = -1; cover[c] = -1; }
+      if (c <= hi) { off[c] = -1; cover[c] = -1; realCover[c] = -1; }
     }
     // Decorations: only winners with something to stroke. Each is visible where the exact painter would leave it, i.e. not in the columns a later-painted winner of this depth takes.
     let wanted = 0;

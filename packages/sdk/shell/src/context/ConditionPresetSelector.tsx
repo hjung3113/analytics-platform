@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import type { GlobalContext } from '@ap/contracts';
 import { presetOutsideAxes, SegmentedRadio } from '@ap/components';
 import { type useConditionPreset, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 
 export function ConditionPresetSelector({ preset, global, disabled }: {
   preset: NonNullable<ReturnType<typeof useConditionPreset>>;
@@ -10,7 +10,7 @@ export function ConditionPresetSelector({ preset, global, disabled }: {
   disabled?: boolean;
 }) {
   const { lang } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const { setDraftPage } = useQueryDraft();
   const labelId = useId();
   const [notice, setNotice] = useState({ id: '', text: '' });

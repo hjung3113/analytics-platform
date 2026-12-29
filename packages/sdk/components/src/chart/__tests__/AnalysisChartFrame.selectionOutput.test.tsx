@@ -9,16 +9,18 @@ import { stubCompactTableGeometry } from '../../testing';
 import * as visibleArea from '../../visibleArea';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { Activity, useEffect, useId, useState, type ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, ANALYSIS_SELECTION_MAX_VALUES } from '@ap/kernel';
+import { PaneScreenProvider, type PaneScreen } from '@ap/kernel/host';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { EQUIPMENT_SELECTION_DIMENSION, defineEndpoint, groupId, parseDateTime, spaceId, type AnalysisSelection, type ApiResponse, type MenuQuery, type PlatformAdapter, type ScopeCheck } from '@ap/contracts';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import { Button, DetailPanelSlotProvider, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, SurfacePauseScope, useDetailPanelSlotHost } from '@ap/ui';
 import type { EChartProps } from '../EChart';
 import * as nextAnalysisBridge from '../NextAnalysisBridge';
+import { toMs } from '../analysisChartShared';
 import { itemAt } from '../../itemAt';
 
 let plot: EChartProps;
@@ -36,7 +38,7 @@ const summary = () => screen.getByRole('region', { name: '선택 요약' });
 const brush = (range: [number, number]) => act(() => plot.onEvents?.brushEnd?.({ areas: [{ coordRange: range }] }, { dispatchAction: () => {} } as never));
 const dataOf = (id: string) => (plot.option as unknown as { series: { id: string; data: unknown[] }[] }).series.find(s => s.id === id)!.data;
 beforeAll(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); });
-afterEach(cleanup);
+afterEach(() => { cleanup(); });
 
 const A: ChartSeries = { id: 'a', name: 'A', color: 'chart-blue', kind: 'bar', points: [['a', 1], ['b', 2], ['c', 3]] };
 const B: ChartSeries = { id: 'b', name: 'B', color: 'chart-series-3', kind: 'bar', points: [['a', 1], ['c', 3]] };
@@ -858,9 +860,9 @@ function ChartChipWorkspace({ frame, onAdd, hold = false }: { frame: 'live' | 'u
  * Adds the receiver panel for real: it joins the source panel's group as the active tab, as in HW Time. `below` opens it as a new row
  * instead and keeps a second candidate, so the source panel and its row «새 패널» stay in place.
  */
-function AddingWorkspace({ below = false, hold = false, again, slot, returnsOpened = slot !== undefined, stray = false, category, extraCandidate = below }: {
+function AddingWorkspace({ below = false, hold = false, again, slot, returnsOpened = slot !== undefined, stray = false, category, extraCandidate = below, holds }: {
   below?: boolean; hold?: boolean; again?: 'follow' | 'hold'; slot?: string; returnsOpened?: boolean; stray?: boolean;
-  category?: PanelAddItem['category']; extraCandidate?: boolean;
+  category?: PanelAddItem['category']; extraCandidate?: boolean; holds?: readonly string[];
 }) {
   const { route } = usePlatform();
   const [added, setAdded] = useState(false);
@@ -871,7 +873,7 @@ function AddingWorkspace({ below = false, hold = false, again, slot, returnsOpen
   return <PanelWorkspace label={chipLabel('Workspace')} persistKey="adding" initialMode="stack"
     presets={[{ id: 'chip', label: chipLabel('Preset'), layout: { type: 'group', panels: ['bars'], active: 'bars' } }]} initialPreset="chip"
     revealRequest={reveal}
-    analysisPanelAddition={{ items: [{ id: 'receiver', title: chipLabel('수신 패널'), again, category, ...(slot ? { slots: [slot] } : {}), ...(stray ? { placed: true } : {}) } as PanelAddItem,
+    analysisPanelAddition={{ items: [{ id: 'receiver', title: chipLabel('수신 패널'), again, category, holds, ...(slot ? { slots: [slot] } : {}), ...(stray ? { placed: true } : {}) } as PanelAddItem,
       ...(extraCandidate ? [{ id: 'receiver-two', title: chipLabel('둘째 수신 패널') }] : [])], onAdd: () => {
       setAdded(true);
       setReveal(current => ({ panelId: opened, seq: (current?.seq ?? 0) + 1 }));
@@ -924,7 +926,7 @@ describe('Next analysis chip actions', () => {
   });
 
   it.each([
-    ['수신 패널 · 붙잡기', 'hold'],
+    ['수신 패널 · 선택 유지', 'hold'],
     ['수신 패널', undefined],
   ] as const)('offers follow and hold when the workspace holds, and adds %s (#2862)', async (name, mode) => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
@@ -949,7 +951,7 @@ describe('Next analysis chip actions', () => {
     await user.click(await screen.findByRole('menuitem', { name: item }));
   };
 
-  const addingPage = (below: boolean, hold = false, again?: 'follow' | 'hold', slot?: string, extra: { returnsOpened?: boolean; stray?: boolean } = {}) => <I18nProvider><PlatformProvider adapter={adapter} registry={chipRegistry} slots={chipSlots}>
+  const addingPage = (below: boolean, hold = false, again?: 'follow' | 'hold', slot?: string, extra: { returnsOpened?: boolean; stray?: boolean; holds?: readonly string[] } = {}) => <I18nProvider><PlatformProvider adapter={adapter} registry={chipRegistry} slots={chipSlots}>
     <PlatformPage><AddingWorkspace below={below} hold={hold} again={again} slot={slot} {...extra} /></PlatformPage>
   </PlatformProvider></I18nProvider>;
   const tabOf = (id: string) => screen.getAllByRole('tab').find(tab => tab.dataset.tabPanelId === id);
@@ -983,7 +985,7 @@ describe('Next analysis chip actions', () => {
   };
   it.each([
     ['no `again` (as before)', true, undefined, []],
-    ['`again: hold`', true, 'hold', ['수신 패널 · 붙잡기']],
+    ['`again: hold`', true, 'hold', ['수신 패널 · 선택 유지']],
     ['`again: follow`', true, 'follow', ['수신 패널']],
     ['`again: hold` without the addition `hold`', false, 'hold', []],
     ['`again: follow` without the addition `hold`', false, 'follow', ['수신 패널']],
@@ -1042,13 +1044,28 @@ describe('Next analysis chip actions', () => {
     await screen.findByRole('menuitem', { name: '둘째 수신 패널' });
     const names = screen.getAllByRole('menuitem').map(item => item.textContent ?? '').filter(text => text.startsWith('수신 패널'))
       .map(text => text.replace(/(선택을 따라감|지금 선택으로 고정)$/, ''));
-    expect(names).toEqual(['수신 패널', '수신 패널 · 붙잡기']);
+    expect(names).toEqual(['수신 패널', '수신 패널 · 선택 유지']);
   });
 
-  it('moves focus to the added panel tab after «붙잡기» too, by the panel id of the held choice (#2862 R C5)', async () => {
+  it.each([
+    ['holds the picked key', ['equipment'], undefined, ['수신 패널', '수신 패널 · 선택 유지', '둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+    ['holds another key only', ['region'], undefined, ['수신 패널', '둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+    ['is placed and could only be held again', ['region'], 'hold', ['둘째 수신 패널', '둘째 수신 패널 · 선택 유지']],
+  ] as const)('offers «선택 유지» by what the panel can hold: it %s (#4493)', async (_name, holds, again, expected) => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
+    render(addingPage(true, true, again, again && 'bars', { holds, returnsOpened: false }));
+    const user = userEvent.setup();
+    within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }).focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('menuitem', { name: '둘째 수신 패널' });
+    expect(screen.getAllByRole('menuitem').map(item => (item.textContent ?? '').replace(/(선택을 따라감|지금 선택으로 고정)$/, ''))
+      .filter(name => name.includes('수신 패널'))).toEqual(expected);
+  });
+
+  it('moves focus to the added panel tab after «선택 유지» too, by the panel id of the held choice (#2862 R C5)', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM&equipment=a');
     render(addingPage(false, true));
-    await addFromRow('수신 패널 · 붙잡기');
+    await addFromRow('수신 패널 · 선택 유지');
     await waitFor(() => expect(tabOf('receiver')).toHaveFocus());
   });
 
@@ -1291,7 +1308,7 @@ describe('Categorized panel picker from a selection (#2744)', () => {
     render(addingPickerPage(category));
     const user = userEvent.setup();
     await user.click(within(await screen.findByRole('group', { name: '다음 분석' })).getByRole('button', { name: '새 패널' }));
-    await user.click(picker().getByRole('button', { name: '수신 패널' }));
+    await user.click(picker().getByRole('option', { name: '수신 패널' }));
     const added = await screen.findByRole('tab', { name: '수신 패널' });
     expect(added).toHaveAttribute('data-tab-panel-id', 'receiver-copy');
     expect(screen.getByRole('img', { name: /Adding chart/ })).toBeVisible();
@@ -1309,15 +1326,15 @@ describe('Categorized panel picker from a selection (#2744)', () => {
   it.each(entries)('labels the input and lists only compatible panels from %s', async entry => {
     const { user, onAdd } = await mountPicker(entry);
     expect(picker().getByText('입력: equipmentId a')).toBeVisible();
-    const column = picker().getByRole('toolbar', { name: /^기타/ });
-    expect(within(column).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['수신 패널', '둘째 수신 패널']);
+    const column = picker().getByRole('group', { name: /^기타/ });
+    expect(within(column).getAllByRole('option').map(option => option.getAttribute('aria-label'))).toEqual(['수신 패널', '둘째 수신 패널']);
     expect(picker().queryByText('종류로 만들기')).toBeNull();
     expect(picker().queryByRole('checkbox', { name: '추가하면 고정' })).toBeNull();
-    expect(picker().getByRole('searchbox')).toHaveFocus();
-    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
-    const unavailable = within(column).getByRole('button', { name: '둘째 수신 패널' });
-    expect(unavailable).toHaveFocus();
-    expect(unavailable).toHaveTextContent('사용할 수 없음');
+    expect(picker().getByRole('combobox')).toHaveFocus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    const unavailable = within(column).getByRole('option', { name: '둘째 수신 패널' });
+    expect(unavailable).toHaveAttribute('aria-selected', 'true');
+    expect(unavailable).toHaveTextContent(disabledReason);
     expect(unavailable).toHaveAccessibleDescription(expect.stringContaining(disabledReason));
     expect(within(picker().getByRole('complementary')).getByText(disabledReason)).toBeVisible();
     expect(onAdd).not.toHaveBeenCalled();
@@ -1325,15 +1342,15 @@ describe('Categorized panel picker from a selection (#2744)', () => {
 
   it.each(entries)('adds from %s with the exact selection draft', async entry => {
     const { user, onAdd, opener } = await mountPicker(entry, true, true);
-    const column = within(picker().getByRole('toolbar', { name: /^기타/ }));
-    await user.click(column.getByRole('button', { name: '수신 패널 · 붙잡기' }));
+    const column = within(picker().getByRole('group', { name: /^기타/ }));
+    await user.click(column.getByRole('option', { name: '수신 패널 · 선택 유지' }));
     expect(onAdd).toHaveBeenCalledExactlyOnceWith({ source: 'home/receiver', inputs: { equipment: { shape: 'set', values: ['a'] } }, mode: 'hold' });
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it.each([...entries, 'folded chip'] as const)('returns focus to the %s opener on Escape', async entry => {
     const { user, opener } = await mountPicker(entry);
-    expect(picker().getByRole('searchbox')).toHaveFocus();
+    expect(picker().getByRole('combobox')).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: '새 패널' })).toBeNull();
     await waitFor(() => expect(opener).toHaveFocus());
@@ -1411,7 +1428,7 @@ describe('Categorized panel picker from a selection (#2744)', () => {
     const opener = entry === 'chart' ? within(nextRow()).getByRole('button', { name: '새 패널' }) : chipOpener();
     if (entry === 'chart') await user.click(opener);
     else await openChipPicker();
-    expect(picker().getByRole('searchbox')).toHaveFocus();
+    expect(picker().getByRole('combobox')).toHaveFocus();
     act(changeScope);
     expect(search().get('scopeId')).toBe('FDRY');
     expect(opener).not.toBeInTheDocument();
@@ -1440,9 +1457,9 @@ describe('Categorized panel picker from a selection (#2744)', () => {
       await user.click(chipOpener());
       expect(subscribe).toHaveBeenCalledWith({ ...setOutput, panelId: 'labeled-bars' });
       await user.click(screen.getByRole('menuitem', { name: '새 패널' }));
-      expect(picker().getByRole('button', { name: '수신 패널' })).toBeVisible();
+      expect(picker().getByRole('option', { name: '수신 패널' })).toBeVisible();
       renameReceiver('바뀐 수신 패널');
-      expect(picker().getByRole('button', { name: '바뀐 수신 패널' })).toBeVisible();
+      expect(picker().getByRole('option', { name: '바뀐 수신 패널' })).toBeVisible();
       await user.keyboard('{Escape}');
       subscribe.mockClear();
       renameReceiver('닫힌 뒤 바뀐 수신 패널');
@@ -1459,12 +1476,12 @@ describe('Categorized panel picker from a selection (#2744)', () => {
     const { user, onAdd, openChipPicker } = await mountRoundOne({ selected });
     await user.click(within(nextRow()).getByRole('button', { name: '새 패널' }));
     expect(picker().getByText(`입력: ${label}`)).toBeVisible();
-    await user.click(picker().getByRole('button', { name: '수신 패널' }));
+    await user.click(picker().getByRole('option', { name: '수신 패널' }));
     const draft = { source: 'home/receiver', inputs: { [key]: selected } };
     expect(onAdd).toHaveBeenCalledExactlyOnceWith(draft);
     await openChipPicker();
     expect(picker().getByText(`입력: ${label}`)).toBeVisible();
-    await user.click(picker().getByRole('button', { name: '수신 패널' }));
+    await user.click(picker().getByRole('option', { name: '수신 패널' }));
     expect(onAdd.mock.calls).toEqual([[draft], [draft]]);
   });
 });
@@ -1489,7 +1506,7 @@ function SourceRowsSlot() {
   return <aside ref={ref} />;
 }
 function sourceRowsChart({ outcome = 'ok', data = { rows: [{ id: 'source-1' }] }, declared = true, url = 'equipment=a',
-  axis = 'category', mounted = true, validateScope, readRows, maxRows, wrapChart, fittedChips = false, closeOnSuperseded }: {
+  axis = 'category', mounted = true, validateScope, readRows, maxRows, wrapChart, fittedChips = false, closeOnSuperseded, publishOnPointClick }: {
   outcome?: ApiResponse<SourcePage>['outcome']; data?: SourcePage | null; declared?: boolean;
   url?: string; axis?: 'category' | 'time'; mounted?: boolean; validateScope?: PlatformAdapter['validateScope'];
   readRows?: ReadSourceRows;
@@ -1497,6 +1514,7 @@ function sourceRowsChart({ outcome = 'ok', data = { rows: [{ id: 'source-1' }] }
   wrapChart?: (chart: ReactNode) => ReactNode;
   fittedChips?: boolean;
   closeOnSuperseded?: boolean;
+  publishOnPointClick?: boolean;
 } = {}) {
   const menuQuery = vi.fn(readRows ?? (async () => ({ ...await none(), data, outcome })));
   const sourceAdapter = testAdapter({ session: () => session, menuQuery, ...(validateScope && { validateScope }) });
@@ -1507,9 +1525,15 @@ function sourceRowsChart({ outcome = 'ok', data = { rows: [{ id: 'source-1' }] }
   const chartRegistry = fittedChips ? fittedChipRegistry : range ? rangeRegistry : chipRegistry;
   const rowDeclaration = maxRows === undefined ? sourceDeclaration : { ...sourceDeclaration, maxRows };
   const declaration = closeOnSuperseded === undefined ? rowDeclaration : { ...rowDeclaration, closeOnSuperseded };
-  const chart = mounted && <AnalysisChartFrame chartId="source" title="Source" unit="s" series={[series]} xType={axis} nextAnalysis
-    analysisSelectionOutput={range ? output : setOutput} selectionActions={() => <Button>Extra</Button>}
-    nextAnalysisRows={declared ? declaration : undefined} />;
+  function SourceChart() {
+    const [pointKeys, setPointKeys] = useState<readonly string[]>([]);
+    return <AnalysisChartFrame chartId="source" title="Source" unit="s" series={[series]} xType={axis} nextAnalysis
+      analysisSelectionOutput={range ? output : setOutput} selectionActions={({ from }) => <Button>{publishOnPointClick === undefined ? 'Extra' : `Extra ${from}`}</Button>}
+      markSelection={publishOnPointClick === undefined ? undefined : {
+        pointKeys, publishOnPointClick, onChange: patch => setPointKeys(patch.pointKeys ?? []),
+      }} nextAnalysisRows={declared ? declaration : undefined} />;
+  }
+  const chart = mounted && <SourceChart />;
   const { container } = render(<I18nProvider><PlatformProvider adapter={sourceAdapter} registry={chartRegistry}
     slots={fittedChips ? { contextBar: <FittedChips /> } : chipSlots}>
     <DetailPanelSlotProvider><PlatformPage>
@@ -1527,6 +1551,21 @@ describe('Next analysis source rows', () => {
   let restoreGeometry: () => void;
   beforeEach(() => { restoreGeometry = stubCompactTableGeometry(800); });
   afterEach(() => { restoreGeometry(); });
+
+  it('keeps the published set and source rows while a plain click marks a different point', async () => {
+    sourceRowsChart({ publishOnPointClick: false });
+    await screen.findByRole('img', { name: /Source/ });
+    pointClick('b');
+    expect(search().getAll(setOutput.key)).toEqual(['a']);
+    expect(within(nextRow()).getByRole('button', { name: 'Extra b' })).toBeVisible();
+    await userEvent.click(sourceRowButton());
+    expect(await within(await sourceDrawer()).findByText('source-1')).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: '이 지점만 선택' }));
+    expect(search().getAll(setOutput.key)).toEqual(['b']);
+    pointClick('a', { shiftKey: true });
+    expect(search().getAll(setOutput.key)).toEqual(['b', 'a']);
+  });
 
   it.each([
     { incoming: 'settings', closeOnSuperseded: true, restoresRows: false },
@@ -1821,69 +1860,507 @@ describe('directRange reconciles with shared markSelection ranges', () => {
     expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
   });
 
-  it('clears URL range output and any stray markSelection.range together without touching point highlights', async () => {
-    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&range=b/c');
+  type Range = { from: string; to: string };
+  type Changed = { horizontal?: boolean; points?: [string, number][] };
+  const search = () => new URLSearchParams(window.location.search).get('range');
+  const grip = (host: HTMLElement, name: string) => host.querySelector<HTMLElement>(`[data-range-grip="${name}"]`)!;
+  function pointer(target: EventTarget, type: string, clientX: number, clientY = 10) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY });
+    Object.assign(event, { pointerId: 1, isPrimary: true });
+    act(() => { target.dispatchEvent(event); });
+  }
+  const frame = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve())); }));
+  const x = (index: number) => 20 + index * 40;
+  /** Draws a new range from one category to another; `null` leaves the pointer down. */
+  async function sweep(host: HTMLElement, from: number, to: number, end: string | null = 'pointerup') {
+    pointer(grip(host, 'sweep'), 'pointerdown', x(from));
+    pointer(window, 'pointermove', x(to));
+    await frame();
+    if (end) pointer(window, end, x(to));
+  }
+  const shownRange = (host: HTMLElement) => {
+    const active = ['start', 'end'].map(name => grip(host, name));
+    return active[0]!.firstElementChild!.hasAttribute('hidden') ? null : active.map(node => node.getAttribute('aria-valuetext')).join('/');
+  };
+
+  async function mountDirect({ range, mark, late, first = 'a' }: { range?: string; mark?: Range; late?: { apply: (screen: PaneScreen) => void }; first?: string } = {}) {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${range ? `&range=${range}` : ''}`);
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+    HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
     const markChange = vi.fn();
     const directChange = vi.fn();
-    const { rerender } = render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
-      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
-        analysisSelectionOutput={output}
-        directRange={{ value: null, onChange: directChange }}
-        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: null, onChange: markChange }} />
-    </PlatformProvider></I18nProvider>);
+    const proposals: string[] = [];
+    // The consumer's own value is not echoed: with an output the chart must not depend on it.
+    const chartWith = ({ horizontal, points = [] }: Changed = {}) => <AnalysisChartFrame chartId="sel" title="Sel" series={[{ ...lineSeries[0]!, points: [[first, 1], ['b', 2], ['c', 3], ...points] }]} unit="s" xType="category" nextAnalysis {...(horizontal && { orientation: 'horizontal' })}
+      analysisSelectionOutput={output} directRange={{ value: null, onChange: directChange }}
+      markSelection={{ pointKeys: [], range: mark ?? null, onChange: markChange }} />;
+    // A board pane whose host applies a proposal when it chooses to.
+    function Pane({ children }: { children: ReactNode }) {
+      const [current, setCurrent] = useState<PaneScreen>({ menuId: 'home', params: {}, query: window.location.search });
+      useEffect(() => { late!.apply = setCurrent; }, []);
+      return <PaneScreenProvider paneId="one" screen={current} onLeave={() => {}}
+        onChange={next => { proposals.push(new URLSearchParams(next.query).get('range') ?? ''); }}>{children}</PaneScreenProvider>;
+    }
+    const page = (changed?: Changed) => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>{late ? <Pane>{chartWith(changed)}</Pane> : chartWith(changed)}</PlatformProvider></I18nProvider>;
+    const { rerender } = render(page());
     const host = await readyDirectChart();
-    const startSlider = await waitFor(() => {
-      const el = host.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
-      expect(el).toBeTruthy();
-      return el!;
-    });
-    // Normal published range + point highlight: direct change clears URL range only and leaves point highlight untouched.
-    fireEvent.keyDown(startSlider, { key: 'ArrowRight' });
-    expect(search().has('range')).toBe(false);
-    expect(markChange).not.toHaveBeenCalled();
-    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 120, 100);
+    await waitFor(() => expect(grip(host, 'start')).toBeTruthy());
+    await frame();
+    const push = vi.spyOn(window.history, 'pushState');
+    const replace = vi.spyOn(window.history, 'replaceState');
+    // A push first stamps the entry it leaves with a replace of the same address. Only a call that changes the address is a write.
+    const left = window.location.pathname + window.location.search;
+    const writes = () => push.mock.calls.length + replace.mock.calls.filter(([, , url]) => url != null && !String(url).endsWith(left)).length;
+    return { host, directChange, markChange, proposals, writes, push, change: (changed: Changed) => rerender(page(changed)) };
+  }
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-    // Crafted URL with both URL range and stray markSelection.range: clears both in one history step (replace: true).
-    cleanup();
-    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&range=b/c');
-    markChange.mockClear();
+  const cancels = {
+    pointercancel: () => pointer(window, 'pointercancel', x(1)),
+    blur: () => { act(() => { window.dispatchEvent(new Event('blur')); }); },
+    'lost capture': (host: HTMLElement) => pointer(host, 'lostpointercapture', x(1)),
+  };
+
+  it.each([
+    ['no range', undefined],
+    ['another range', 'b/c'],
+    ['a range the axis cannot draw', 'gone-a/gone-b'],
+  ])('previews a pointer move without touching an output that holds %s', async (_name, range) => {
+    const { host, directChange, writes } = await mountDirect({ range });
+    await sweep(host, 0, 1, null);
+    expect(directChange.mock.calls).toEqual([[{ from: 'a', to: 'b' }, 'drag']]);
+    expect(shownRange(host)).toBe('a/b');
+    expect(search()).toBe(range ?? null);
+    expect(writes()).toBe(0);
+    pointer(window, 'pointerup', x(1));
+    expect(directChange.mock.lastCall).toEqual([{ from: 'a', to: 'b' }]);
+    expect(search()).toBe('a/b');
+    expect(writes()).toBe(1);
+  });
+
+  it('writes one push at release and shows the range it wrote', async () => {
+    const { host, push, writes } = await mountDirect({ range: 'b/c' });
+    await sweep(host, 0, 1);
+    expect(shownRange(host)).toBe('a/b');
+    expect(push).toHaveBeenCalledOnce();
+    expect(writes()).toBe(1);
+    expect(within(summary()).getByText(/선택 구간: a – b/)).toBeTruthy();
+  });
+
+  it('writes nothing at a release on the range the output already holds', async () => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/b' });
+    await sweep(host, 0, 1);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'a', to: 'b' }]);
+    expect(writes()).toBe(0);
+    expect(shownRange(host)).toBe('a/b');
+  });
+
+  it.each(Object.entries(cancels))('puts the output range back on %s without a write', async (_name, cancel) => {
+    const { host, directChange, writes } = await mountDirect({ range: 'b/c' });
+    await sweep(host, 0, 1, null);
+    cancel(host);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'b', to: 'c' }]);
+    expect(directChange).toHaveBeenCalledTimes(2);
+    expect(shownRange(host)).toBe('b/c');
+    expect(writes()).toBe(0);
+  });
+
+  it.each<[string, Changed]>([
+    ['its categories change', { points: [['d', 4]] }],
+    ['it turns horizontal', { horizontal: true }],
+  ])('puts the output range back without a write when %s under the gesture', async (_name, changed) => {
+    const { host, directChange, writes, change } = await mountDirect({ range: 'b/c' });
+    await sweep(host, 0, 1, null);
+    change(changed);
+    await waitFor(() => expect(directChange.mock.lastCall).toEqual([{ from: 'b', to: 'c' }]));
+    pointer(window, 'pointerup', x(1));
+    expect(directChange).toHaveBeenCalledTimes(2);
+    expect(search()).toBe('b/c');
+    expect(writes()).toBe(0);
+  });
+
+  it('writes two presses on the rail once, at the second press', async () => {
+    const { host, directChange, writes } = await mountDirect();
+    const press = (index: number) => { pointer(grip(host, 'sweep'), 'pointerdown', x(index)); pointer(window, 'pointerup', x(index)); };
+    press(2);
+    expect(directChange.mock.calls).toEqual([[{ from: 'c', to: 'c' }, 'drag']]);
+    expect(writes()).toBe(0);
+    press(0);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'a', to: 'c' }]);
+    expect(search()).toBe('a/c');
+    expect(writes()).toBe(1);
+  });
+
+  it('drops the first rail press when the next press is somewhere else', async () => {
+    const { host, directChange, writes } = await mountDirect({ range: 'b/c' });
+    pointer(grip(host, 'sweep'), 'pointerdown', x(0));
+    pointer(window, 'pointerup', x(0));
+    pointer(document.body, 'pointerdown', 400);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'b', to: 'c' }]);
+    expect(shownRange(host)).toBe('b/c');
+    expect(writes()).toBe(0);
+  });
+
+  it('drops a first rail press on the one day already picked when the next press is somewhere else', async () => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/a' });
+    const press = (index: number) => { pointer(grip(host, 'sweep'), 'pointerdown', x(index)); pointer(window, 'pointerup', x(index)); };
+    press(0);
+    pointer(document.body, 'pointerdown', 400);
+    pointer(window, 'pointerup', 400);
+    press(2);
+    expect(writes()).toBe(0);
+    expect(search()).toBe('a/a');
+    expect(directChange.mock.calls).toEqual([[{ from: 'c', to: 'c' }, 'drag']]);
+    press(1);
+    expect(search()).toBe('b/c');
+    expect(writes()).toBe(1);
+  });
+
+  it.each(['key up', 'blur'])('writes a held, repeating handle key once on %s', async end => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/c' });
+    const start = grip(host, 'start');
+    start.focus();
+    fireEvent.keyDown(start, { key: 'ArrowRight' });
+    fireEvent.keyDown(start, { key: 'ArrowRight', repeat: true });
+    expect(directChange.mock.calls).toEqual([[{ from: 'b', to: 'c' }, 'drag'], [{ from: 'c', to: 'c' }, 'drag']]);
+    expect(writes()).toBe(0);
+    if (end === 'blur') act(() => start.blur());
+    else fireEvent.keyUp(start, { key: 'ArrowRight' });
+    fireEvent.blur(start);
+    expect(directChange.mock.lastCall).toEqual([{ from: 'c', to: 'c' }]);
+    expect(search()).toBe('c/c');
+    expect(writes()).toBe(1);
+  });
+
+  it.each(['double-click on the band', 'Escape on a handle'])('clears the output once on %s', async how => {
+    const { host, directChange, writes } = await mountDirect({ range: 'a/b' });
+    if (how === 'Escape on a handle') fireEvent.keyDown(grip(host, 'end'), { key: 'Escape' });
+    else act(() => { host.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: x(0), clientY: 50 })); });
+    expect(directChange.mock.calls).toEqual([[null]]);
+    expect(search()).toBeNull();
+    expect(writes()).toBe(1);
+    expect(shownRange(host)).toBeNull();
+  });
+
+  it.each([
+    ['the write', 'b/c', { replace: true }],
+    ['no write', 'a/b', { replace: false }],
+  ])('clears a stray mark range at release in the history step of %s', async (_name, range, options) => {
+    const { host, markChange } = await mountDirect({ range, mark: { from: 'b', to: 'b' } });
+    await sweep(host, 0, 1);
+    expect(markChange.mock.calls).toEqual([[{ range: null }, options]]);
+    expect(search()).toBe('a/b');
+  });
+
+  it('draws the output range with the handles only, not as a second band', async () => {
+    const { host } = await mountDirect({ range: 'a/b' });
+    expect(shownRange(host)).toBe('a/b');
+    expect(grip(host, 'start').hasAttribute('data-active')).toBe(true);
+    expect(JSON.stringify((plot.option as { series: { markArea?: unknown }[] }).series.map(series => series.markArea))).not.toContain('선택');
+  });
+
+  it('ends the gesture and reports the new range when the address changes under it', async () => {
+    const { host, directChange } = await mountDirect({ range: 'b/c' });
+    await sweep(host, 0, 1, null);
+    act(() => { window.history.replaceState(null, '', '/?v=1&scopeId=MEM&range=c/c'); window.dispatchEvent(new PopStateEvent('popstate')); });
+    await waitFor(() => expect(shownRange(host)).toBe('c/c'));
+    expect(directChange.mock.lastCall).toEqual([{ from: 'c', to: 'c' }]);
     directChange.mockClear();
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
-      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
-        analysisSelectionOutput={output}
-        directRange={{ value: null, onChange: directChange }}
-        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: { from: 'a', to: 'b' }, onChange: markChange }} />
-    </PlatformProvider></I18nProvider>);
-    const host2 = await readyDirectChart();
-    const startSlider2 = await waitFor(() => {
-      const el = host2.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
-      expect(el).toBeTruthy();
-      return el!;
-    });
-    fireEvent.keyDown(startSlider2, { key: 'ArrowRight' });
-    expect(search().has('range')).toBe(false);
-    expect(markChange).toHaveBeenCalledWith({ range: null }, { replace: true });
-    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+    pointer(window, 'pointerup', x(1));
+    expect(directChange).not.toHaveBeenCalled();
+    expect(search()).toBe('c/c');
+  });
 
-    // Crafted URL with empty URL range and stray markSelection.range: clears stray markSelection.range without replacing history.
-    cleanup();
+  it('keeps the released range while a pane host has not handed it back, then follows the host', async () => {
+    const late = { apply: (_screen: PaneScreen) => {} };
+    const { host, proposals } = await mountDirect({ range: 'b/c', late });
+    await sweep(host, 0, 1);
+    expect(proposals).toEqual(['a/b']);
+    expect(shownRange(host)).toBe('a/b');
+    act(() => late.apply({ menuId: 'home', params: {}, query: '?v=1&scopeId=MEM&range=a/b' }));
+    expect(shownRange(host)).toBe('a/b');
+    act(() => late.apply({ menuId: 'home', params: {}, query: '?v=1&scopeId=MEM&range=b/c' }));
+    expect(shownRange(host)).toBe('b/c');
+  });
+
+  it('shows the output range again when the write is refused', async () => {
+    // The address joins the ends with a slash, so it cannot carry an end that has one.
+    const { host, directChange, writes } = await mountDirect({ range: 'b/c', first: 'a/1' });
+    await sweep(host, 0, 1);
+    expect(directChange.mock.calls).toEqual([[{ from: 'a/1', to: 'b' }, 'drag'], [{ from: 'b', to: 'c' }]]);
+    expect(shownRange(host)).toBe('b/c');
+    expect(search()).toBe('b/c');
+    expect(writes()).toBe(0);
+  });
+});
+
+describe('one reveal of the action row after a pointer drag (#4522)', () => {
+  const category = { series: [A], xType: 'category' as const };
+  const clear = () => screen.getByRole('button', { name: '지우기' });
+  async function watch(run: (reveal: Mock) => void | Promise<void>) {
+    const reveal = vi.spyOn(visibleArea, 'revealFocused');
+    try { await run(reveal as unknown as Mock); } finally { reveal.mockRestore(); }
+  }
+  async function mountFrame(props: Partial<AnalysisChartFrameProps>, search = '') {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${search}`);
+    const node = (next: Partial<AnalysisChartFrameProps>) => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <AnalysisChartFrame chartId="sel" title="Sel" series={[]} unit="s" {...frameOverrides({ ...category, ...next })} />
+    </PlatformProvider></I18nProvider>;
+    const view = render(node(props));
+    await screen.findByRole('img');
+    return (next: Partial<AnalysisChartFrameProps>) => view.rerender(node(next));
+  }
+
+  it.each([
+    { owner: 'the chart', props: {} },
+    { owner: 'the URL', props: { analysisSelectionOutput: output } },
+  ])('reveals the actions of a range $owner owns, once per drag', async ({ props }) => {
+    await mountFrame(props);
+    await watch(reveal => {
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(clear().parentElement, expect.anything());
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole('button', { name: '확대' }));
+      expect(reveal).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  const day = '2026-09-01';
+  const at = (hour: string) => `${day}T${hour}:00:00`;
+  const time = { series: [{ ...A, points: [[at('00'), 1], [at('01'), 2], [at('02'), 3]] as [string, number][] }], xType: 'time' as const };
+  const period = `&${new URLSearchParams({ from: at('00'), to: at('03') })}`;
+  const brushHours = (from: string, to: string) => brush([toMs(at(from)), toMs(at(to))]);
+
+  it('closes the open range editor in the commit that settles the drag, so the row is measured with its quick ranges', async () => {
+    await mountFrame({ ...time, nextAnalysis: false }, period);
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    await watch(reveal => {
+      let measured: string[] = [];
+      reveal.mockImplementation((row: HTMLElement) => { measured = within(row).getAllByRole('button').map(button => button.textContent ?? ''); });
+      brushHours('00', '01');
+      expect(measured).toEqual(expect.arrayContaining(['1시간', '전체', '지우기']));
+      expect(screen.queryByRole('group', { name: '시작과 끝으로 구간 선택' })).toBeNull();
+      expect(measured).toEqual(within(clear().parentElement!).getAllByRole('button').map(button => button.textContent));
+    });
+  });
+
+  it.each([false, true])('takes focus out of the editor it closes without a scroll (next analysis: %s)', async nextAnalysis => {
+    await mountFrame({ ...time, nextAnalysis, ...(nextAnalysis ? { analysisSelectionOutput: output } : {}) }, period);
+    const trigger = screen.getByRole('button', { name: '구간 선택' });
+    fireEvent.click(trigger);
+    act(() => screen.getByRole('combobox', { name: '구간 시작' }).focus());
+    const focus = vi.spyOn(trigger, 'focus');
+    brushHours('00', '01');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    // A plain focus() makes the browser scroll back to the trigger.
+    expect(focus.mock.calls.length).toBeGreaterThan(0);
+    for (const [options] of focus.mock.calls) expect(options).toEqual({ preventScroll: true });
+  });
+
+  it('shows the apply confirmation once when the action row opens it', async () => {
+    await mountFrame(time, period);
+    brushHours('00', '01');
+    await watch(reveal => {
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      const confirm = screen.getByRole('group', { name: '구간 적용 확인' });
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(confirm, expect.anything());
+      fireEvent.click(screen.getByRole('button', { name: '확대' }));
+      expect(reveal).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  const AB = { from: 'a', to: 'b' };
+  const BC = { from: 'b', to: 'c' };
+  /** A menu that keeps its own range whatever the chart proposes. */
+  const kept = (range: { from: string; to: string } | null) => ({ markSelection: { range, onChange: () => {} } });
+
+  // Decided for #4522 (FIX5): the drag scrolls in its own handler or not at all. The test that let a range echoed one commit later scroll is gone
+  // with the request that waited for it.
+  it('does not scroll for a range the menu takes in a later commit', async () => {
+    const rerender = await mountFrame(kept(null));
+    await watch(reveal => {
+      brush([0, 1]);
+      rerender(kept(AB));
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll when Reset makes the menu restore the range it declined', async () => {
+    const menu = { answer: (_: typeof AB | null) => {} };
+    function Menu() {
+      const [range, setRange] = useState(AB);
+      menu.answer = next => { if (next === null) setRange(BC); };
+      return <AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical"
+        markSelection={{ range, onChange: next => { if (next.range !== undefined) menu.answer(next.range); } }} />;
+    }
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
-    markChange.mockClear();
-    directChange.mockClear();
-    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
-      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
-        analysisSelectionOutput={output}
-        directRange={{ value: null, onChange: directChange }}
-        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: { from: 'a', to: 'b' }, onChange: markChange }} />
-    </PlatformProvider></I18nProvider>);
-    const host3 = await readyDirectChart();
-    const startSlider3 = await waitFor(() => {
-      const el = host3.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
-      expect(el).toBeTruthy();
-      return el!;
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
     });
-    fireEvent.keyDown(startSlider3, { key: 'ArrowRight' });
-    expect(markChange).toHaveBeenCalledWith({ range: null }, { replace: false });
-    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+  });
+
+  it('does not scroll when a new period brings the declined range back', async () => {
+    const frame = (range: typeof AB, to: string) => <I18nProvider><AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time}
+      period={{ from: at('00'), to: at(to) }} markSelection={{ range, onChange: () => {} }} /></I18nProvider>;
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    const view = render(frame(first, '03'));
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brushHours('01', '02');
+      view.rerender(frame(second, '04'));
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll when a chart hidden under Activity comes back with the declined range', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const node = (range: typeof AB, mode: 'visible' | 'hidden') => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <Activity mode={mode}><AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical" {...kept(range)} /></Activity>
+    </PlatformProvider></I18nProvider>;
+    const view = render(node(AB, 'visible'));
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      view.rerender(node(AB, 'hidden'));
+      view.rerender(node(BC, 'hidden'));
+      view.rerender(node(BC, 'visible'));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not show an open apply confirmation again when its chart comes back under Activity', async () => {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${period}`);
+    const node = (mode: 'visible' | 'hidden') => <I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <Activity mode={mode}><AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time} /></Activity>
+    </PlatformProvider></I18nProvider>;
+    const view = render(node('visible'));
+    await screen.findByRole('img');
+    brushHours('00', '01');
+    await watch(reveal => {
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      expect(reveal).toHaveBeenCalledTimes(1);
+      view.rerender(node('hidden'));
+      view.rerender(node('visible'));
+      expect(screen.getByRole('group', { name: '구간 적용 확인' })).toBeVisible();
+      expect(reveal).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('shows only the apply confirmation when the menu takes the dragged range in the same commit', async () => {
+    window.history.replaceState(null, '', `/?v=1&scopeId=MEM${period}`);
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    function Menu() {
+      const [range, setRange] = useState(first);
+      return <div onClickCapture={() => setRange(second)}>
+        <AnalysisChartFrame chartId="sel" title="Sel" unit="s" {...time} markSelection={{ range, onChange: () => {} }} />
+      </div>;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brushHours('01', '02');
+      fireEvent.click(screen.getByRole('button', { name: '분석 구간으로 적용' }));
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(screen.getByRole('group', { name: '구간 적용 확인' }), expect.anything());
+    });
+  });
+
+  it('does not scroll for a declined drag, nor when the menu restores that range later', async () => {
+    const rerender = await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([1, 2]);
+      rerender(kept(AB));
+      rerender(kept(AB));
+      rerender(kept(BC));
+      expect(summary().textContent).toContain('b – c');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  // Decided for #4522 (FIX6): the reader dragged this range and it is selected, so its actions are shown whether or not the menu took the proposal.
+  it('reveals the actions when the dragged range is already the selection a menu keeps', async () => {
+    await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([0, 1]);
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(clear().parentElement, expect.anything());
+    });
+  });
+
+  it('does not scroll for a drag with no area after a declined one', async () => {
+    const rerender = await mountFrame(kept(AB));
+    await watch(reveal => {
+      brush([1, 2]);
+      act(() => plot.onEvents?.brushEnd?.({ areas: [] }, { dispatchAction: () => {} } as never));
+      rerender(kept(BC));
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll for a drag that fails to snap after a declined one', async () => {
+    const first = { from: at('00'), to: at('01') };
+    const second = { from: at('01'), to: at('02') };
+    const rerender = await mountFrame({ ...time, ...kept(first) }, period);
+    await watch(reveal => {
+      brushHours('01', '02');
+      brushHours('01', '01');
+      rerender({ ...time, ...kept(second) });
+      expect(summary().textContent).toContain('01:00 –');
+      expect(reveal).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not scroll to the actions when the reader clears the range and the menu answers with the declined one', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    function Menu() {
+      const [range, setRange] = useState(AB);
+      return <AnalysisChartFrame chartId="sel" title="Sel" unit="s" series={[A]} xType="category" orientation="vertical"
+        markSelection={{ range, onChange: next => { if (next.range === null) setRange(BC); } }} />;
+    }
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}><Menu /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    await watch(reveal => {
+      brush([1, 2]);
+      const row = clear().parentElement;
+      fireEvent.click(clear());
+      expect(summary().textContent).toContain('b – c');
+      // Clear shows the brush button it focuses; the action row stays where it is.
+      expect(reveal.mock.calls.filter(([element]) => element === row)).toEqual([]);
+    });
+  });
+
+  it('leaves the scroll alone for a saved range, the range editor and a next-analysis row', async () => {
+    await watch(async reveal => {
+      await mountFrame({ analysisSelectionOutput: output }, '&range=a/b');
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+      cleanup();
+
+      await mountFrame({});
+      fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+      reveal.mockClear(); // opening the editor reveals its first field
+      fireEvent.click(within(screen.getByRole('group', { name: '시작과 끝으로 구간 선택' })).getByRole('button', { name: '선택' }));
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+      cleanup();
+
+      await mountFrame({ analysisSelectionOutput: output, nextAnalysis: true });
+      brush([0, 1]);
+      expect(clear()).toBeVisible();
+      expect(reveal).not.toHaveBeenCalled();
+    });
   });
 });

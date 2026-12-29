@@ -10,7 +10,7 @@ import {
   listEntityLinksResponseSchema,
   registeredEntityLinkPairSchema,
   taskReporterSummarySchema,
-} from '../entity-links.js';
+} from '../core/entity-links.js';
 
 describe('listEntityLinksQuerySchema pagination', () => {
   it('defaults inventory pagination to 50 and accepts the maximum page size with a cursor', () => {
@@ -103,7 +103,7 @@ describe('Survey response Entity Link registry', () => {
     expect(entityLinkRelationTypeSchema.options).not.toContain('generated_voc');
 
     // @ts-expect-error generated_voc must never become an Entity Link relation.
-    const forbiddenRelation: import('../entity-links.js').EntityLinkRelationType = 'generated_voc';
+    const forbiddenRelation: import('../core/entity-links.js').EntityLinkRelationType = 'generated_voc';
     expect(forbiddenRelation).toBe('generated_voc');
   });
 });

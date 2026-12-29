@@ -75,7 +75,8 @@ vi.mock('../../../../../lib/cross-system/useVocDetail', () => ({
 vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
   useWorkspaceActors: () => ({ actors: [] }),
 }));
-vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({
+vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../../lib/cross-system/usePermissionCheckBridge')>()),
   usePermissionCheckBridge: () => ({ data: { state: 'approved' } }),
 }));
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({

@@ -11,17 +11,16 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const label = (value: string) => ({ ko: value, en: value });
 
 function pointer(type: string, target: EventTarget, coordinate: number, nested: boolean) {
-  const event = new Event(type, { bubbles: true, cancelable: true });
-  Object.assign(event, { clientX: nested ? 0 : coordinate, clientY: nested ? coordinate : 0, pointerId: 1 });
+  const event = new MouseEvent(type, {
+    bubbles: true, cancelable: true, button: 0, clientX: nested ? 0 : coordinate, clientY: nested ? coordinate : 0,
+  });
+  Object.assign(event, { pointerId: 1, pointerType: 'mouse', isPrimary: true });
   act(() => { target.dispatchEvent(event); });
 }
 
 it.each([false, true])('persists pointer and keyboard resizing in a one-row stack (nested=%s)', async nested => {
-  const observer = installResizeObserver();
+  const observer = installResizeObserver({ deferred: !nested });
   observer.resize(1000, 650);
-  vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.parentElement;
-  });
   const storage = memoryStorage();
   const key = 'single-stack';
   const ids = nested ? ['a', 'b', 'c'] : ['a', 'b'];
@@ -40,21 +39,32 @@ it.each([false, true])('persists pointer and keyboard resizing in a one-row stac
     element.getAttribute('aria-orientation') === (nested ? 'horizontal' : 'vertical') &&
     !element.hasAttribute('data-dock-row-separator'))!;
   const value = () => Number(separator()?.getAttribute('aria-valuenow'));
-  const sashSelector = `.dv-${nested ? 'vertical' : 'horizontal'} > .dv-sash-container > .dv-sash`;
 
   try {
     const first = mount();
     await waitFor(() => {
-      expect(first.container.querySelector(sashSelector)).not.toBeNull();
+      expect(separator()).toBeInTheDocument();
       expect(value()).toBeGreaterThan(0);
     });
     const start = value();
-    const sash = first.container.querySelector(sashSelector)!;
-    pointer('pointerdown', sash, start, nested);
-    pointer('pointermove', document, start + 30, nested);
-    pointer('pointerup', document, start + 30, nested);
-    await act(async () => { await new Promise(requestAnimationFrame); });
+    const sash = separator();
+    const dock = sash.closest<HTMLElement>('[data-dock-layout]')!;
+    const surface = dock.querySelector<HTMLElement>('[data-panel-workspace-renderer]')!;
+    const rowHeight = Number.parseFloat(surface.style.getPropertyValue('--dock-rows-box'));
+    expect(rowHeight).toBe(500);
+    // A browser already has a layout box if the first press precedes observer delivery.
+    const rect = vi.spyOn(dock, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, rowHeight));
+    const origin = nested ? rowHeight / 2 : 500;
+    pointer('pointerdown', sash, origin, nested);
+    expect(dock).toHaveAttribute('data-dock-resizing');
+    if (!nested) expect(rect).toHaveBeenCalled();
+    pointer('pointermove', document, origin + 30, nested);
+    pointer('pointerup', document, origin + 30, nested);
+    await waitFor(() => expect(dock).not.toHaveAttribute('data-dock-resizing'));
     const afterPointer = value();
+    // A 30 px drag moves six points of the rendered 500 px row, or three of the 1000 px width.
+    expect(afterPointer).toBe(nested ? 56 : 53);
+    observer.deliver();
     fireEvent.keyDown(separator(), { key: nested ? 'ArrowDown' : 'ArrowRight' });
     await act(async () => { await new Promise(requestAnimationFrame); });
     const afterKeyboard = value();
@@ -63,7 +73,6 @@ it.each([false, true])('persists pointer and keyboard resizing in a one-row stac
     mount();
     await waitFor(() => expect(value()).toBeGreaterThan(0));
     expect(start).toBe(50);
-    expect(afterPointer).toBe(nested ? 55 : 53);
     expect(afterKeyboard).toBe(afterPointer + 5);
     expect(value()).toBe(afterKeyboard);
     if (nested) {

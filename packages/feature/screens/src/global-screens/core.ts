@@ -16,7 +16,7 @@ export type { ScopeSwitchInput } from '../lib/host/scope-switch';
 // The blocked-place request slot's pending read (ADR-0154 decision 6): the caller's open requests under the shared mine key.
 export { fetchPermissionRequestsMine, permissionRequestsMineKey } from '../lib/api/permission-requests';
 export type { MinePermissionRequestRow } from '../lib/api/permission-requests';
-// Session-expiry drafts (#1887): the session snapshots registered form drafts on a feature 401 and binds them to the next ready user.
+// Session-expiry drafts (#1887): the session snapshots registered form drafts when it is lost and binds them to the next ready user.
 // `registerSessionDraft`/`takeSessionDraft` serve a bridge-side form outside feature screens (and the bridge's session tests).
 export { beginSessionDraftOwner, registerSessionDraft, snapshotSessionDrafts, takeSessionDraft } from '../lib/session-draft/registry';
 export type { DraftJson } from '../lib/session-draft/registry';
@@ -24,7 +24,7 @@ export type { DraftJson } from '../lib/session-draft/registry';
 export { fetchNavCounts } from '../lib/api/nav';
 export { NAV_COUNTS_QUERY_KEY, invalidateNavCounts } from '../lib/query/navCounts';
 export { HostPrimaryAction } from '../lib/host/HostPrimaryAction';
-export { useHostSearch, useHostSeam } from '../lib/host/host-seam';
+export { setMountedHostNotice, useHostSearch, useHostSeam } from '../lib/host/host-seam';
 
 export { isRequestablePermissionState, permissionRequestProgress } from '../lib/api/permission-request-progress';
 export { permissionRequestsMineAllKey } from '../lib/api/permission-requests';
@@ -37,4 +37,4 @@ export { meBridgeQueryOptions, meCanOpenGrantedScreen } from '../lib/api/me';
 export { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../lib/api/permission-admin';
 export { workspaceAdminApproved } from '../lib/api/admin-read-denial';
 export { grantTargetRefusal, type GrantTarget } from '../features/admin/permissions/permission-grant-target';
-export { isCapability, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';
+export { SESSION_ACTOR_HEADER, isCapability, managedSystemScopeOf, roleLevelMayHold, VOC_VIEW_MENUS } from '@ap/feature-shared';

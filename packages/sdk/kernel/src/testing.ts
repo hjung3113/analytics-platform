@@ -6,13 +6,16 @@ import { House } from 'lucide-react';
 import type { PlatformMenuEntry } from './registry/registry';
 import { useToastList, type Toast } from './platform/platform';
 import { AppContext } from './platform/contexts';
+import { useMainTabIdentity } from './platform/useMainTab';
+import { slotScreenKey } from './saved-view/table-slots';
 import { contextCapabilities, type ActionResponse, type ApiResponse, type Capability, type ContextKey, type JsonValue, type ModuleScopedId, type PreferencesSnapshot, type Permission, type PlatformAdapter, type ScopeOption, type Session, type SessionUser, type SpaceDef, groupId, spaceId } from '@ap/contracts';
 
 export { registerLentPanel } from './registry/LentPanel';
 
 /** Access the active screen's table slots to register a test fixture with a live getter. */
 export function useTestSavedViewTableSlots(menuId: string, scopeId: string | null) {
-  return useContext(AppContext)?.internal.savedViewSlots.screen(JSON.stringify([menuId, scopeId]));
+  const { key } = useMainTabIdentity(null);
+  return useContext(AppContext)?.internal.savedViewSlots.screen(slotScreenKey(menuId, scopeId, key));
 }
 
 /** Every Context key 'unsupported': the no-op Global Context capability record (06 §6). */
@@ -53,6 +56,10 @@ export function testSession(permissions: readonly (Permission | ModuleScopedId)[
 const refused: ApiResponse<never> = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' };
 const refusedAction: ActionResponse<never> = { outcome: 'error', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'test', message: 'refused' };
 const empty: ApiResponse<never> = { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' };
+
+/** `resolveSelection` of a host whose session may see every equipment asked for. A panel that holds equipment draws nothing without such an answer (#4746). */
+export const resolvesEveryEquipment: PlatformAdapter['resolveSelection'] = async ({ ids }) =>
+  ({ items: [...new Set(ids)].map(id => ({ id, status: 'ok' as const, summary: { equipmentId: id, room: 'R1', axes: {} } })) });
 
 /** Adapter fixture: every method denied/empty and `subscribe` a no-op. Pass only the methods the test means. */
 export function testAdapter(over: Partial<PlatformAdapter> = {}): PlatformAdapter {

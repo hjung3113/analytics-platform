@@ -29,6 +29,7 @@ import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { TaskRequestAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import {
   type EntityLinkRow,
@@ -65,7 +66,7 @@ export interface TaskRequestsServiceDeps {
   recoveryRecorder?: RecoveryRecorder;
   consumeSelfApprovalRateLimit?: (actor: TaskRequestsActor) => Promise<void>;
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<TaskRequestAuditEvent | 'entity_link.created'>;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
   notify: NotificationNotifier;

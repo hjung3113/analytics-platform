@@ -1,9 +1,8 @@
 // turbo-cross-reads: names-only — most repo paths here are ESLint `lintText` targets. Package manifests,
-// ESLint configs, held components sources, and the design-system lint inputs (components.json, its stylesheets,
+// ESLint configs and the design-system lint inputs (components.json, its stylesheets,
 // and UI components) are `test` inputs in tooling/eslint/turbo.json.
 import { ESLint } from 'eslint';
 import type { Linter, Rule } from 'eslint';
-import tsParser from '@typescript-eslint/parser';
 import { glob, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,7 +36,6 @@ import {
 import { PACKAGE_PREFIX } from './prefix.js';
 import * as allPresets from './index.js';
 import { featureBridgeEntrySources, featureBridgeEntrySubpaths } from './feature-bridge-entries.js';
-import { componentsNonNullExceptions } from './components-non-null-exceptions.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
@@ -154,6 +152,9 @@ const rows: Row[] = [
   { file: 'packages/sdk/ui/src/x.ts', code: `import { x } from '@ap/contracts';`, rule: 'no-restricted-imports' },
   { file: 'packages/sdk/ui/src/utils/motionPreference.ts', code: `import { parseMotionPreference } from '@ap/contracts';`, rule: '' },
   { file: 'packages/sdk/ui/src/identity/personLabel.ts', code: `export { personFallbackLabel } from '@ap/contracts';`, rule: '' },
+  { file: 'packages/sdk/ui/src/theme/themePreference.ts', code: `import { parseThemePreference } from '@ap/contracts';`, rule: '' },
+  { file: 'packages/sdk/ui/src/theme/checkTheme.ts', code: `import { themeValueProblems } from '@ap/contracts';`, rule: '' },
+  { file: 'packages/sdk/ui/src/theme/themeColors.ts', code: `import { x } from '@ap/contracts';`, rule: 'no-restricted-imports' },
   { file: 'packages/sdk/ui/src/identity/other.ts', code: `import { personFallbackLabel } from '@ap/contracts';`, rule: 'no-restricted-imports' },
   { file: 'packages/sdk/ui/src/utils/motionPreference.ts', code: `import { x } from '@ap/kernel';`, rule: 'no-restricted-imports' },
   { file: 'packages/sdk/ui/src/x.ts', code: `import * as React from 'react';`, rule: '' },
@@ -300,6 +301,16 @@ const rows: Row[] = [
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `if (r.menuId === 'home') render();`, rule: 'ap/no-shell-id-literal-comparison', token: 'Registry' },
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `const g = registry.groupById(route.menu.group);`, rule: '' },
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `if (tst.tone === 'danger') render();`, rule: '' },
+  // Only `usePanes` gives the focus to a screen of the tab (#4523).
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-main')?.focus({ preventScroll: true });`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const card = document.getElementById(paneElementId(id)); card?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.querySelector<HTMLElement>('#platform-main')?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: 'document.getElementById(`platform-side-${id}`)?.focus();', rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const target = opener?.isConnected ? opener : document.getElementById('platform-main'); target?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus();`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-nav')?.focus();`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/usePanes.ts', code: `document.getElementById(paneElementId(id))?.focus();`, rule: '' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import { x } from '@ap/kernel';`, rule: 'no-restricted-imports' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import type { X } from 'react';`, rule: 'no-restricted-imports' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import { x } from '@ap/contracts';`, rule: '' },
@@ -438,6 +449,23 @@ const rows: Row[] = [
   { file: 'modules/fixture/src/x.ts', code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: 'no-restricted-imports', token: 'ADR-0076' },
   { file: 'modules/fixture/src/x.ts', code: `const m = await import('@ap/kernel/host');`, rule: 'ap/restricted-import-source', token: 'ADR-0076' },
 
+  // --- #4934: `@ap/components/host` opens the chart action list to the shell's settings folder only ---
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/x.tsx', code: `const m = await import('@ap/components/host');`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.test.tsx', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.test.tsx', code: `import { mockEchartsCanvas } from '@ap/components/testing/engines';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/test-support.ts', code: `import { testAdapter } from '@ap/kernel/testing';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/test-setup.ts', code: `const m = await import('@ap/kernel/testing');`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/__tests__/x.ts', code: `import { testAdapter } from '@ap/kernel/testing';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: '' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { x } from '@ap/components/src/chart/input/chartKeymap';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/settings/x.ts', code: `import { useQuery } from '@tanstack/react-query';`, rule: 'no-restricted-imports', token: 'query engine' },
+  { file: 'packages/sdk/shell/src/frame/x.ts', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: 'packages/sdk/shell/src/frame/x.ts', code: `const m = await import('@ap/components/host');`, rule: 'ap/restricted-import-source' },
+  { file: 'packages/sdk/shell/src/frame/__tests__/x.test.tsx', code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: MENU, code: `import { CHART_ACTIONS } from '@ap/components/host';`, rule: 'no-restricted-imports' },
+  { file: MENU, code: `const m = await import('@ap/components/host');`, rule: 'ap/restricted-import-source' },
+
   // --- app mock-server carve-out / D2 (29-36) ---
   { file: 'apps/platform-web/src/menus.ts', code: `import { x } from '@ap/mock-server';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/links/url-contract.test.ts', code: `import { x } from '@ap/mock-server';`, rule: 'no-restricted-imports' },
@@ -468,6 +496,16 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/dev/mock-assembly.tsx', code: `import { equipmentMock } from '@ap/menu-equipment/mock';`, rule: '' },
   { file: 'apps/platform-web/src/dev/mock-assembly.tsx', code: `import { DevTools } from './DevTools';`, rule: '' },
   { file: 'apps/platform-web/src/dev/DevTools.tsx', code: `import { x } from '@ap/mock-server';`, rule: '' },
+  // #4493: in the ability suite each entry is open only to the files that need it. A test menu gets none of them.
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/truth.ts', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/menus/intervalStepsData.ts', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/test-support.tsx', code: `import { memoryStorage } from '@ap/kernel/testing';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/screen.ts', code: `import type { mockEchartsCanvas } from '@ap/components/testing/engines';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/abilities.ts', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/menus/intervalSteps.tsx', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/menus/intervalSteps.tsx', code: `import { memoryStorage } from '@ap/kernel/testing';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/dev/__tests__/abilities/menus/intervalSteps.tsx', code: `await import('@ap/components/testing/engines');`, rule: 'ap/restricted-import-source' },
+  { file: 'apps/platform-web/src/dev/DevTools.tsx', code: `import { generateSyntheticDataset } from '@ap/server-conformance/datasets';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/query/published-metrics.test.ts', code: `import { x } from '@ap/mock-server';`, rule: '' },
   // #1702h: the saved-view assembly test keeps the mock-server exemption plus the app test entries (kernel/host, kernel/testing), and nothing more.
   { file: 'apps/platform-web/src/__tests__/saved-view/saved-view-assembly.test.tsx', code: `import { createLocalSavedViewStore } from '@ap/mock-server';`, rule: '' },
@@ -520,6 +558,16 @@ const rows: Row[] = [
   { file: MENU, code: `import { x } from '../api';`, rule: '' },
   { file: 'packages/sdk/kernel/src/platform.tsx', code: `import { x } from './registry';`, rule: '' },
   { file: 'packages/sdk/kernel/src/platform.tsx', code: `import('../../platform/home/src/index');`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { splitNodeAndJsdomProjects } from '../../../tooling/test-support/vitest-projects.mjs';`, rule: '' },
+  { file: 'packages/sdk/kernel/src/x.ts', code: `import { splitNodeAndJsdomProjects } from '../../../../tooling/test-support/vitest-projects.mjs';`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { testLimits } from '../../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'apps/platform-web/vite.config.ts', code: `import { testLimits } from '../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'packages/sdk/kernel/src/x.ts', code: `import { testLimits } from '../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
+  // #5053: the shared test limits are read by a Vitest config directly in the package root (an extra one too) and by the web app's
+  // combined Vite/Vitest config. A nested `vite.config.ts` (the pixel fixture builds only) and a source file with such a name stay refused.
+  { file: 'packages/sdk/contract-schemas/vitest.endpoints.config.mjs', code: `import { testLimits } from '../../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/fixtures/timeline-pixels/vite.config.ts', code: `import { testLimits } from '../../../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/src/vitest.config.ts', code: `import { testLimits } from '../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
 
   // --- hand-built query strings in menus (42-55) ---
   { file: MENU, code: `<a href="/equipment?v=1" />`, rule: 'ap/no-hand-built-url', token: 'query string' },
@@ -720,6 +768,7 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/__tests__/query/server-conformance.test.ts', code: `import { x } from '@ap/http-adapter';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/query/published-metrics.test.ts', code: `import { x } from '@ap/http-adapter';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/scripts/menu-declaration-snapshot.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: '' },
+  { file: 'apps/platform-web/scripts/__tests__/menu-declaration-snapshot.test.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: '' },
   { file: 'apps/platform-web/src/x.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/real/http-assembly.tsx', code: `import { bootstrapHttpAdapter } from '@ap/http-adapter';`, rule: '' },
   { file: 'apps/platform-web/src/real/http-assembly.tsx', code: `const m = await import('@ap/http-adapter');`, rule: '' },
@@ -996,6 +1045,9 @@ rows.push(
 
 rows.push(
   { file: `${FEATURE_PKG}/feature/FeatureBridge.tsx`, code: `import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';`, rule: '' },
+  { file: `${FEATURE_PKG}/feature/session.ts`, code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: '' },
+  { file: `${FEATURE_PKG}/feature/links.tsx`, code: `import { useHostPlatform } from '@ap/kernel/host';`, rule: '' },
+  { file: `${FEATURE_PKG}/feature/__tests__/session.test.tsx`, code: `vi.mock('@ap/kernel/host', () => ({}));`, rule: '' },
   { file: `${FEATURE_PKG}/feature/FeatureScreenPage.tsx`, code: `import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';`, rule: 'no-restricted-imports', token: 'ADR-0076' },
 );
 
@@ -1117,13 +1169,14 @@ rows.push(
   { file: 'menus/bravo/metrics/src/x.ts', code: NON_NULL_FIXTURE, rule: NON_NULL_RULE },
 );
 
-// These cases lint a whole source folder, which took 5.1 s on a loaded CI runner against the 5 s default.
-const FOLDER_LINT_TIMEOUT = 30_000;
-
-describe('components non-null assertion exceptions', () => {
+describe('Components package non-null assertion coverage', () => {
   it.each([
     { filePath: 'src/table/NewProductionFile.ts', shouldReport: true },
-    { filePath: 'src/chart/NewProductionFile.ts', shouldReport: false },
+    { filePath: 'src/chart/NextAnalysisItems.tsx', shouldReport: true },
+    { filePath: 'src/chart/__tests__/NextAnalysisItems.test.tsx', shouldReport: false },
+    { filePath: 'src/chart/__tests__/test-support.ts', shouldReport: false },
+    { filePath: 'src/test-setup.ts', shouldReport: false },
+    { filePath: 'src/mock/chart.ts', shouldReport: false },
     { filePath: 'src/dock/NewProductionFile.ts', shouldReport: true },
     { filePath: 'src/workspace/NewProductionFile.ts', shouldReport: true },
     { filePath: 'src/table/PlatformDataTable.tsx', shouldReport: true },
@@ -1134,26 +1187,6 @@ describe('components non-null assertion exceptions', () => {
     const [result] = await eslint.lintText(NON_NULL_FIXTURE, { filePath });
     expect(result?.messages.map(message => message.ruleId)).toEqual(shouldReport ? [NON_NULL_RULE] : []);
   });
-
-  it.each(Object.keys(componentsNonNullExceptions))('%s still has a production assertion', async entry => {
-    const rule = components.find(config => config.rules?.[NON_NULL_RULE] === 'error');
-    if (!rule) throw new Error('The components preset must enable the non-null assertion rule.');
-    const cwd = path.join(REPO_ROOT, 'packages/sdk/components');
-    const eslint = new ESLint({
-      cwd,
-      errorOnUnmatchedPattern: false,
-      overrideConfigFile: true,
-      overrideConfig: [{
-        ...rule,
-        ignores: rule.ignores?.filter(matcher => typeof matcher === 'string'),
-        languageOptions: { parser: tsParser },
-      }],
-    });
-    const target = path.relative(cwd, path.join(REPO_ROOT, entry));
-    const reports = await eslint.lintFiles([entry.endsWith('/') ? `${target}/**/*.{ts,tsx}` : target]);
-    expect(reports.some(result => result.messages.some(message => message.ruleId === NON_NULL_RULE)),
-      `Remove the missing or resolved exception for ${entry}`).toBe(true);
-  }, FOLDER_LINT_TIMEOUT);
 });
 
 describe('Log Dev package non-null assertion coverage', () => {
@@ -1198,6 +1231,27 @@ rows.push(
   { file: 'packages/sdk/contracts/src/values/number.ts', code: `export const a = (n: number) => n.toLocaleString('ko-KR');`, rule: '' },
   { file: 'packages/sdk/components/src/table/zonedInstant.ts', code: `export const a = new Intl.DateTimeFormat('en-US');`, rule: '' },
   { file: 'packages/sdk/components/src/table/other.ts', code: `export const a = new Intl.DateTimeFormat('en-US');`, rule: LOCALE },
+);
+
+// #4971: «nobody holds the focus» is asked of the ui package, however the comparison is written.
+const RAW_FOCUS = 'ap/no-raw-focus-body';
+rows.push(
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = () => document.activeElement === document.body;`, rule: RAW_FOCUS, token: 'isFocusUnclaimed()' },
+  { file: 'packages/sdk/ui/src/x.ts', code: `export const a = (e: Element) => e.ownerDocument.body !== e.ownerDocument.activeElement;`, rule: RAW_FOCUS },
+  { file: 'packages/sdk/shell/src/x.ts', code: `export const a = (e: Element) => { const { activeElement, body } = e.ownerDocument; return activeElement === body; };`, rule: RAW_FOCUS },
+  { file: 'platform/voc/src/x.ts', code: `export const a = () => { const { activeElement: held } = document; return () => held !== document.body; };`, rule: RAW_FOCUS },
+  { file: 'menus/bravo/metrics/src/x.ts', code: `export const a = () => { const held = document.activeElement; const last = held; return last === document.body; };`, rule: RAW_FOCUS },
+  { file: 'packages/feature/bridge/src/x.ts', code: `export const a = (e?: Element) => e?.ownerDocument.activeElement === e?.ownerDocument.body;`, rule: RAW_FOCUS },
+  { file: 'apps/platform-web/src/x.ts', code: `export const a = () => document['activeElement'] == document.body;`, rule: RAW_FOCUS },
+  { file: 'menus/mars/hw-time/src/x.ts', code: `export const a = (e: Element) => [e, document.body].includes(document.activeElement as HTMLElement);`, rule: RAW_FOCUS },
+  { file: 'platform/voc/src/x.ts', code: `export const a = () => (document.activeElement ?? document.body) === document.body;`, rule: RAW_FOCUS },
+  { file: 'packages/host/app-host/src/x.ts', code: `export const a = () => document.activeElement === document.body;`, rule: RAW_FOCUS },
+  // A variable that is set again may hold any element.
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element) => { let held = document.activeElement; held = e; return held === document.body; };`, rule: '' },
+  // Another element, `null`, a request body and tests pass; so does the definition.
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element, r: { body: unknown }) => document.activeElement === e || document.activeElement === null || r.body === e;`, rule: '' },
+  { file: 'packages/sdk/components/src/__tests__/support.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
+  { file: 'packages/sdk/ui/src/focusHome.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
 );
 
 describe('boundary + contract fixtures', () => {

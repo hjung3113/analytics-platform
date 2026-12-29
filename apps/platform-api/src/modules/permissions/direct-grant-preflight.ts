@@ -1,6 +1,9 @@
-import type { CapabilityName, PermissionGrantPreflight } from '@ap/feature-shared';
+import {
+  type CapabilityName,
+  type PermissionGrantPreflight,
+  OPEN_PERMISSION_REQUEST_STATUS_VALUES,
+} from '@ap/feature-shared/core';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
-import { OPEN_PERMISSION_REQUEST_STATUS_VALUES } from '@ap/feature-shared/enums';
 import { permissionRequests } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { overlappingDenies } from './deny-overlap.js';

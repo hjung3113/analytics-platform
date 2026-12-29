@@ -73,15 +73,17 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps) {
   const readHierarchy = hierarchyReader(deps);
   return [
     ...validationIssueEndpoints(deps),
-    declareRead(deps, 'hierarchy', HIERARCHY_PARAM_KEYS, parseHierarchyParams, async (actor, params) => {
+    markTypedHandler(declareRead(deps, 'hierarchy', HIERARCHY_PARAM_KEYS, parseHierarchyParams, async (actor, params) => {
       const parsed = parseHierarchyParams(params);
       return parsed.ok ? readHierarchy(actor, parsed.value) : { outcome: 'error', data: null, message: parsed.message };
-    }),
-    declareRead(deps, 'models', MODEL_PARAM_KEYS, judgeOf(parseModelParams), async (actor, params) => {
+    })),
+    markTypedHandler(declareRead(deps, 'models', MODEL_PARAM_KEYS, judgeOf(parseModelParams), async (actor, params) => {
       const parsed = parseModelParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      return { outcome: 'ok', data: await listModels(deps.db, { ...parsed.value, workspaceId: actor.workspace_id }, viewerOf(actor)) };
-    }),
+      const data = await deps.db.transaction(tx => listModels(tx, { ...parsed.value, workspaceId: actor.workspace_id }, viewerOf(actor)),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return { outcome: 'ok', data };
+    })),
     markTypedHandler(declareRead(deps, 'projectDetail', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
       const parsed = parseProjectParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
@@ -91,67 +93,73 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps) {
       const gate = await projectGateState(deps.db, actor.workspace_id, detail.id, viewerOf(actor));
       return { outcome: 'ok', data: { ...detail, gateTarget: gateTargetFor(detail.stage), gate } };
     })),
-    declareRead(deps, 'projectMaterials', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
+    markTypedHandler(declareRead(deps, 'projectMaterials', PROJECT_PARAM_KEYS, judgeOf(parseProjectParams), async (actor, params) => {
       const parsed = parseProjectParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      return deps.db.transaction(async (tx): Promise<EndpointResult> => {
-        if (!(await projectVisible(tx, viewerOf(actor), parsed.value))) return { outcome: 'ok', data: null };
-        return { outcome: 'ok', data: await readProjectMaterials(tx, actor.workspace_id, parsed.value) };
+      const data = await deps.db.transaction(async tx => {
+        if (!(await projectVisible(tx, viewerOf(actor), parsed.value))) return null;
+        return readProjectMaterials(tx, actor.workspace_id, parsed.value);
       }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
-    }),
-    declareRead(deps, 'roundWorkspace', Object.keys(ROUND_WORKSPACE_PARAMS), parseProjectParams, async (actor, params) => {
+      return { outcome: 'ok', data };
+    })),
+    markTypedHandler(declareRead(deps, 'roundWorkspace', Object.keys(ROUND_WORKSPACE_PARAMS), parseProjectParams, async (actor, params) => {
       const parsed = parseProjectParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       const data = await deps.db.transaction(tx => readRoundWorkspace(deps, tx, actor, parsed.value),
         { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data };
-    }),
-    declareRead(deps, 'projectEvents', EVENT_PARAM_KEYS, judgeOf(parseEventParams), async (actor, params) => {
+    })),
+    markTypedHandler(declareRead(deps, 'projectEvents', EVENT_PARAM_KEYS, judgeOf(parseEventParams), async (actor, params) => {
       const parsed = parseEventParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       const data = await listProjectEvents(deps.db, actor.workspace_id, parsed.value, viewerOf(actor));
       return { outcome: 'ok', data };
-    }),
+    })),
     markTypedHandler(declareRead(deps, 'rounds', ROUNDS_PARAM_KEYS, judgeOf(parseRoundsParams), async (actor, params) => {
       const parsed = parseRoundsParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       return { outcome: 'ok', data: await listRounds(deps.db, actor.workspace_id, parsed.value, viewerOf(actor)) };
     })),
-    declareRead(deps, 'roundLogFiles', ROUND_PARAM_KEYS, parseRoundParams, async (actor, params) => {
+    markTypedHandler(declareRead(deps, 'roundLogFiles', ROUND_PARAM_KEYS, parseRoundParams, async (actor, params) => {
       const parsed = parseRoundParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       const data = await deps.db.transaction(tx => listRoundLogFiles(tx, viewerOf(actor), parsed.value), {
         isolationLevel: 'repeatable read', accessMode: 'read only',
       });
       return { outcome: 'ok', data };
-    }),
+    })),
     markTypedHandler(declareRead(deps, 'roundDetail', ROUND_PARAM_KEYS, judgeOf(parseRoundParams), async (actor, params) => {
       const parsed = parseRoundParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const detail = await getRoundDetail(deps.db, actor.workspace_id, parsed.value, viewerOf(actor));
-      if (!detail) return { outcome: 'ok', data: null };
-      // The Gate decision history of the Round, oldest first. Readers of the Round read every decider's reason text.
-      return { outcome: 'ok', data: { ...detail, gateDecisions: await gateHistoryOfRound(deps.db, actor.workspace_id, detail.id, viewerOf(actor)), gateAvailability: await gateAvailability(deps, actor, detail) } };
+      const viewer = viewerOf(actor);
+      const data = await deps.db.transaction(async tx => {
+        const detail = await getRoundDetail(tx, actor.workspace_id, parsed.value, viewer);
+        if (!detail) return null;
+        // The Gate decision history of the Round, oldest first. Readers of the Round read every decider's reason text.
+        const gateDecisions = await gateHistoryOfRound(tx, actor.workspace_id, detail.id, viewer);
+        return { ...detail, gateDecisions, gateAvailability: await gateAvailability(deps, tx, actor, detail) };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return { outcome: 'ok', data };
     })),
     // Manual validation attachment of a round (#1451): the attachments linked to it. Same read right and visibility as the round
     // itself; an unknown or other-workspace round answers `ok` with `data: null`. The bytes go through
     // `GET /attachments/:id/download`, judged by the `validation_round` parent reader.
-    declareRead(deps, 'roundEvidence', EVIDENCE_PARAM_KEYS, judgeOf(parseEvidenceParams), async (actor, params) => {
+    markTypedHandler(declareRead(deps, 'roundEvidence', EVIDENCE_PARAM_KEYS, judgeOf(parseEvidenceParams), async (actor, params) => {
       const parsed = parseEvidenceParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      if (!(await roundInWorkspace(deps.db, actor.workspace_id, parsed.value, viewerOf(actor)))) return { outcome: 'ok', data: null };
-      const rows = await listAttachmentsByParent(deps.db, {
-        workspaceId: actor.workspace_id,
-        parentKind: 'validation_round',
-        parentId: parsed.value,
-      });
-      // The documented wire fields only (LLC-16): storage fields such as `sha256` stay inside the attachments module.
-      return {
-        outcome: 'ok',
-        data: {
+      const data = await deps.db.transaction(async tx => {
+        if (!(await roundInWorkspace(tx, actor.workspace_id, parsed.value, viewerOf(actor)))) return null;
+        const rows = await listAttachmentsByParent(tx, {
+          workspaceId: actor.workspace_id,
+          parentKind: 'validation_round',
+          parentId: parsed.value,
+        });
+        // The documented wire fields only (LLC-16): storage fields such as `sha256` stay inside the attachments module.
+        return {
           rows: rows.map(({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }) => ({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt })),
-        },
-      };
-    }),
+        };
+      }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return { outcome: 'ok', data };
+    })),
   ];
 }

@@ -29,7 +29,11 @@ export const DEFAULT_OIDC_DEPARTMENT_CLAIM = 'deptname';
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    PORT: z.coerce.number().int().positive().default(3001),
+    // 0 lets the system choose a free port, named in the start log. A blank value is refused: coercion reads it as 0.
+    PORT: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? NaN : value),
+      z.coerce.number().int().nonnegative(),
+    ).default(3001),
     HOST: z.string().default('0.0.0.0'),
     // Connection used by the running application; should be the platform_app role
     // (INSERT/SELECT/UPDATE/DELETE on non-audit tables, INSERT/SELECT only on

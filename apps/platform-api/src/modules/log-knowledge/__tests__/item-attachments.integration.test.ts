@@ -20,13 +20,14 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs, SESSION_COOKIE_NAME } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAttachmentsService } from '../../attachments/index.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { createCheckService, PLATFORM_CAPABILITY_REGISTRY } from '../../permissions/index.js';
 import { knowledgeItemAttachmentParent } from '../attachment-parent.js';
 import { hashToken } from '../../api-tokens/token-format.js';
-import { purgeUnlinkedAttachments } from '../../core/jobs/purge-unlinked-attachments.js';
+import { purgeUnlinkedAttachments } from '../../attachments/purge-unlinked-attachments.js';
 import { whileVfLockHeld } from '../../log-lifecycle/__tests__/vf-test-locks.js';
 import { allocateItemNo } from '../repositories/item-number.js';
 
@@ -545,6 +546,26 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       expect(JSON.stringify(rows)).not.toContain(FILE_NAME);
     });
 
+    it('returns the same deletion event receipt on replay', async () => {
+      const itemId = await seedItem();
+      const attachmentId = await attached(itemId);
+      const key = randomUUID();
+      const removeFile = () => act(admin, 'itemDeleteFile', { id: itemId, attachmentId, reason }, undefined, key);
+      const first = await removeFile();
+      const { rows } = await sql(
+        "select id from knowledge.item_attachment_event where item_id = $1 and attachment_id = $2 and action = 'deleted'",
+        [itemId, attachmentId],
+      );
+      expect(rows).toHaveLength(1);
+      const deleted = defined(rows[0]);
+      const data = { id: deleted.id, itemId };
+      expect(first).toMatchObject({ outcome: 'ok', version: null, replayed: false });
+      expect(first.data).toEqual(data);
+      const replayed = await removeFile();
+      expect(replayed).toMatchObject({ outcome: 'ok', version: null, replayed: true });
+      expect(replayed.data).toEqual(data);
+    });
+
     it('hides an archived attachment even without a delete event', async () => {
       const item = await seedItem();
       const file = await attached(item);
@@ -573,7 +594,7 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       const files = createAttachmentsService({
         db: runtime.db,
         storage,
-        auditService: createAuditService(),
+        auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
         idempotencyService: createIdempotencyService(),
         vocReadService: {
           async getVocDetail() { throw new Error('Item preview consulted VOC'); },

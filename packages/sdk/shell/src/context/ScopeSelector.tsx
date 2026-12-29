@@ -1,12 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Loader2, MapPin, RotateCw, ShieldAlert } from 'lucide-react';
 import { useI18n, useMessages, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { useAccessRequestRead, useScopeAccessRequest } from '@ap/components';
-import { useHostPlatform } from '@ap/kernel/host';
+import { PlatformPageOneLineHead, useAccessRequestRead, useScopeAccessRequest } from '@ap/components';
+import { useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { ShellBoundary } from '../frame/ShellBoundary';
 import { SHELL_MESSAGES } from '../messages';
 import { scopeSelectorEvents } from './scopeSelectorEvents';
-import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@ap/ui';
+import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, isFocusUnclaimed } from '@ap/ui';
 
 function recordScopeSelectorEvent(event: { nativeEvent: Event }) {
   scopeSelectorEvents.add(event.nativeEvent);
@@ -19,7 +19,6 @@ function recordScopeSelectorEvent(event: { nativeEvent: Event }) {
  */
 export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) {
   const bar = layout === 'bar';
-  const { global, setGlobal, scope, retryScope, session, url, navigate, scopeSelector } = useHostPlatform();
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const accessRequest = useScopeAccessRequest();
@@ -28,21 +27,26 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
   // so it is not unmounted with the menu content. Closing it returns focus to the Scope trigger.
   const chosenSite = useRef<string | null>(null);
   const [requestSite, setRequestSite] = useState<string | null>(null);
+  const { scopeId, status: scopeStatus, setGlobal, retryScope, session, url, navigate, scopeSelector } = useHostPlatformSelector(
+    host => ({ scopeId: host.global.scopeId, status: host.scope.status, setGlobal: host.setGlobal, retryScope: host.retryScope,
+      session: host.session, url: requestSite === null ? '' : host.url, navigate: host.navigate, scopeSelector: host.scopeSelector }), 'shallow');
   const [closedDialogs, setClosedDialogs] = useState(0);
+  // The request comes from the first screen's page; the screen beside it has a chip of its own.
+  const beside = useScreenPlace() === 'side';
   // A page's `Scope 선택` (host request, #1938) opens the list; only the title-row chip answers, because a minimized board keeps its
   // bar selector mounted but hidden. Closing without a pick returns focus to the element that asked (the gate button).
   const [open, setOpen] = useState(false);
   const requester = useRef<HTMLElement | null>(null);
   const picked = useRef(false);
   useEffect(() => {
-    if (bar) return;
+    if (bar || beside) return;
     return scopeSelector.answer(() => {
       requester.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       // A controlled Root does not call onOpenChange(true) for this, so clear the previous pick here.
       picked.current = false;
       setOpen(true);
     });
-  }, [bar, scopeSelector]);
+  }, [bar, beside, scopeSelector]);
   useEffect(() => {
     if (closedDialogs === 0) return;
     // After the dialog's own close autofocus, which is scheduled the same way and runs first.
@@ -53,24 +57,27 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
     ...session.scopes.filter(s => s.grantedRooms < s.totalRooms).map(s => ({ id: s.id, label: s.label, missing: s.totalRooms - s.grantedRooms })),
     ...(session.requestableScopes ?? []).map(s => ({ id: s.id, label: s.label, missing: s.totalRooms })),
   ] : [];
-  const current = session.scopes.find(s => s.id === global.scopeId);
-  const name = current?.label ?? global.scopeId ?? t('scopeNone');
+  const current = session.scopes.find(s => s.id === scopeId);
+  const name = current?.label ?? scopeId ?? t('scopeNone');
   const descriptionId = useId();
-  const status = scope.status === 'none' ? t('scopeNone') : scope.status === 'valid' ? t('scopeValid')
-    : scope.status === 'validating' ? t('scopeValidating') : scope.status === 'unknown_scope' ? t('scopeUnknown')
-      : scope.status === 'error' ? t('scopeCheckFailed') : t('scopeForbidden');
-  const warn = !['none', 'valid', 'validating'].includes(scope.status);
+  const status = scopeStatus === 'none' ? t('scopeNone') : scopeStatus === 'valid' ? t('scopeValid')
+    : scopeStatus === 'validating' ? t('scopeValidating') : scopeStatus === 'unknown_scope' ? t('scopeUnknown')
+      : scopeStatus === 'error' ? t('scopeCheckFailed') : t('scopeForbidden');
+  const warn = !['none', 'valid', 'validating'].includes(scopeStatus);
+  // Beside another screen the chip is narrow: the initial of a usable Scope repeats the name's first letter and gives its room up. Every other mark stays.
+  const narrow = useContext(PlatformPageOneLineHead) && !bar;
+  const marked = !narrow || scopeStatus !== 'valid';
   const capture = bar ? undefined : recordScopeSelectorEvent;
   const trigger = <DropdownMenuTrigger asChild>
-    <button ref={triggerRef} type="button" aria-label={`${t('scope')}: ${current?.label ?? global.scopeId ?? t('scopeNone')}`}
+    <button ref={triggerRef} type="button" aria-label={`${t('scope')}: ${current?.label ?? scopeId ?? t('scopeNone')}`}
       aria-describedby={descriptionId}
       onFocusCapture={capture} onPointerDownCapture={capture}
       className={cn('flex h-8 items-center rounded-md border border-border-control px-2 text-left text-sm hover:bg-surface-row-hover', bar ? 'w-52 gap-2' : 'w-full min-w-0 max-w-56 gap-1.5')}>
-      <span className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary')}>
-        {scope.status === 'validating' ? <Loader2 className="size-3 animate-spin" aria-hidden />
-          : scope.status === 'none' ? <MapPin className="size-3" aria-hidden />
+      {marked && <span data-scope-mark className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary-label')}>
+        {scopeStatus === 'validating' ? <Loader2 className="size-3 animate-spin" aria-hidden />
+          : scopeStatus === 'none' ? <MapPin className="size-3" aria-hidden />
             : warn ? <ShieldAlert className="size-3" aria-hidden /> : <span aria-hidden>{name.slice(0, 1)}</span>}
-      </span>
+      </span>}
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{name}</span>
         <span id={descriptionId} className="sr-only">{/* The chip sits in every main title row: a polite live span without role="status", so main gains no extra status landmark (#2727). */}<span data-scope-status role={bar ? 'status' : undefined} aria-live="polite">{status}</span>{current && ` · ${t('roomNames')} ${current.grantedRooms}/${current.totalRooms}`}</span>
@@ -95,18 +102,18 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
         setRequestSite(site);
       }}>
         <DropdownMenuLabel>{m('requestedScopeLabel')}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={global.scopeId ?? ''} onValueChange={v => {
+        <DropdownMenuRadioGroup value={scopeId ?? ''} onValueChange={v => {
           picked.current = true;
           // Re-picking the current Scope from a failed check retries the validation — setGlobal(same) is a
           // no-op and the check would never re-run (#183). Any other pick navigates as before.
-          if (v === global.scopeId && scope.status === 'error') retryScope(); else setGlobal({ scopeId: v });
+          if (v === scopeId && scopeStatus === 'error') retryScope(); else setGlobal({ scopeId: v });
         }}>
           {session.scopes.map(s => <DropdownMenuRadioItem key={s.id} value={s.id} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
             <span className="flex-1">{s.label}</span>
             <span className="text-tiny text-text-secondary">{t('roomNames')} {s.grantedRooms}/{s.totalRooms}</span>
           </DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
-        {scope.status === 'error' && <DropdownMenuItem onSelect={() => retryScope()} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
+        {scopeStatus === 'error' && <DropdownMenuItem onSelect={() => retryScope()} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
           <RotateCw className="mr-2 size-3.5" aria-hidden />{t('scopeRetryCheck')}
         </DropdownMenuItem>}
         {accessRequest && requestSites.length > 0 && <>
@@ -143,7 +150,7 @@ function SiteRows({ state, site, onRequest, onStatus }: { state: AccessRequestSt
   useLayoutEffect(() => {
     if (shown.read === 'error' || !retryFocus.current) return;
     retryFocus.current = false;
-    if (document.activeElement === null || document.activeElement === document.body) requestRow.current?.focus();
+    if (isFocusUnclaimed()) requestRow.current?.focus();
   }, [shown.read, shown.pending]);
   // An admin who may grant the site to themself also gets the console's prefilled grant form (#3764), whatever the request's own state.
   const grantRow = shown.grantHref === undefined ? null : <DropdownMenuItem data-access-request="grant" onSelect={() => { if (shown.grantHref !== undefined) onStatus(shown.grantHref); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">

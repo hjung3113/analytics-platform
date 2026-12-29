@@ -1,18 +1,21 @@
-import type { EntityLinkStatus, EntityLinkVisibility } from '@ap/feature-shared/enums';
+import type {
+  EntityLinkStatus,
+  EntityLinkVisibility,
+  EntityLinkEntityType,
+  EntityLinkRelationType,
+} from '@ap/feature-shared/core';
 import { stateLiteral } from '../../db/schema/check-values.js';
-import type { EntityLinkEntityType, EntityLinkRelationType } from '@ap/feature-shared';
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import {
   type EntityLinkRow,
-  type ReleasedTaskVocLink,
   detachEntityLink as detachEntityLinkRepo,
   insertActiveEntityLink,
   selectActiveEntityLink as selectActiveEntityLinkRepo,
   selectActiveLinksForEndpoint as selectActiveLinksForEndpointRepo,
   selectActiveLinksForEndpoints as selectActiveLinksForEndpointsRepo,
-  selectEligibleVocLinksForReleasedTask as selectEligibleVocLinksForReleasedTaskRepo,
+  selectOrderedEntityLinks as selectOrderedEntityLinksRepo,
 } from './repo.js';
 
 /**
@@ -22,7 +25,7 @@ import {
  * sites change only their import.
  */
 
-export type { EntityLinkRow, LinkEndpointRow, ReleasedTaskVocLink } from './repo.js';
+export type { EntityLinkRow, LinkEndpointRow } from './repo.js';
 
 export async function createEntityLink(
   tx: Tx,
@@ -78,13 +81,6 @@ export async function selectActiveLinksForEndpoints(
   },
 ): Promise<EntityLinkRow[]> {
   return selectActiveLinksForEndpointsRepo(db, input);
-}
-
-export async function selectEligibleVocLinksForReleasedTask(
-  db: Db | Tx,
-  input: { workspaceId: string; taskId: string },
-): Promise<ReleasedTaskVocLink[]> {
-  return selectEligibleVocLinksForReleasedTaskRepo(db, input);
 }
 
 export async function detachEntityLink(
@@ -146,4 +142,9 @@ export async function readRecoveryDependencies(
       WHERE a.depth < 3
     ) SELECT DISTINCT type,id FROM affected WHERE type IN ('voc','finding','task') ORDER BY type,id`);
   return rows.rows;
+}
+
+/** Entity Link rows of an owner's selection (`SELECT el.*` over `core.entity_links_app`), oldest first. */
+export async function readOrderedEntityLinks(db: Tx, linksSql: SQL): Promise<EntityLinkRow[]> {
+  return selectOrderedEntityLinksRepo(db, linksSql);
 }

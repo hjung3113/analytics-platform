@@ -6,7 +6,7 @@ import {
   createEntityLinkRequestSchema,
   detachEntityLinkRequestSchema,
   listEntityLinksQuerySchema,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 
 import { HttpError, fieldsFromZodIssues, sendError } from '../../lib/errors.js';
 import { requireSession } from '../../middleware/require-session.js';

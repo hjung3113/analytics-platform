@@ -3,52 +3,66 @@ import type { createHierarchyRefresh } from './hierarchy-refresh';
 import type { PaletteSession } from '../context/paletteFocus';
 import type { PageFocus, createPageNavigation } from '../context/pageNavigation';
 import type { PortCache } from '../scope/selection-port-cache';
-import type { MenuEntry } from '../registry/registry';
 import type { DraftStore } from '../query/draft-state';
-import type { QueryEngine } from '../query/query-engine';
+import type { createQueryClient, QueryEngine } from '../query/query-engine';
 import { PANE_USAGE_VIAS, type MainUsageVia, type Pair, type SpaceDef } from '@ap/contracts';
 import type { createSavedViewChanges } from '../saved-view/my-menus';
 import type { SupportRegistry } from '../saved-view/useSavedViewSupport';
 import type { createViewSlotStore } from '../saved-view/table-slots';
+import type { OpenRecords } from '../saved-view/open-view';
 import type { HostPlatform, Recent, Toast } from './types';
+import type { ScreenVisit } from './visit';
 import type { SessionDraftStore } from './sessionDraft';
+import type { TabMemory, TabWorkStore } from './tab-memory';
 import type { CarriedSelection, CarryProof, OriginRecord } from './return-origin';
 import type { NavigationGuard } from './navigationGuard';
 import type { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import type { AddressStatePolicy } from '../context/address-state-location';
+import type { DownloadAhead } from './link-preload';
+import type { PaneScreen } from './PaneProviders';
+import type { SideFocus } from './side-focus';
+import type { Place, SideEdit, SideScreen, SideScreenInput } from './tab-stamp';
+import type { RecentScreensStore, ScreenRecent } from '../context/recentScreens';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
-export type ScreenFields = 'detailExpanded' | 'setDetailExpanded' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
+export type ScreenFields = 'visit' | 'detailExpanded' | 'setDetailExpanded' | 'settingsOpen' | 'setSettingsOpen' | 'queryHistory' | 'queryDraft' | 'queryPolicy' | 'url' | 'appliedUrl' | 'pathname' | 'route' | 'platformScreen' | 'arrivalNotice' | 'contractError' | 'metricInit' | 'global' | 'page' | 'extras' | 'pageParam' | 'pageParams' | 'pageNavigation' | 'navigate' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'reportError' | 'reportShellError' | 'returnTarget' | 'returnOrigin' | 'scope' | 'scopeGeneration' | 'retryScope' | 'currentSpace';
 /** Shell navigation state that always follows the main screen, even when read from inside a pane (ADR-0049). */
 export type MainBoundFields = 'visibleMenus' | 'sidebarSpace' | 'spaceResume' | 'spaceEntry' | 'switchSpace' | 'recentHref';
 export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'paneId' | 'paneLabel'> & {
-  rejectedBasis: { levelKey: string } | null;
+  rejectedBasis: { levelKey: string; /** A refused write left the address as it was; absent when the address recovered to the parent step. */ addressKept?: true } | null;
   explicitSavedViewEntry: boolean;
   setPage: (patch: Parameters<HostPlatform['setPage']>[0], options?: PageWriteOptions) => void;
   /** Event-time page values for kernel writers. Null means the source screen was left. */
   pageParamsNow: (key: string) => string[] | null;
+  /** The applied conditions as the committed address says them at the call, also before a render has read it. Null means the source screen was left. */
+  appliedNow: () => Pick<HostPlatform, 'global' | 'page'> | null;
   returnCarry?: CarriedSelection;
+  /** «최근 본 화면» of the place this screen is drawn in, null where none is kept; read it with `useRecentScreens`. */
+  recent: ScreenRecent | null;
   /** Identifies the validation that authorized this screen's current Scope. */
   scopeValidationId: number | null;
   analysisSelectionAvailability: ReturnType<typeof createAnalysisSelectionAvailability>;
 };
 export type PageWriteOptions = NonNullable<Parameters<HostPlatform['setPage']>[1]> & { run?: CommitOptions['run'] };
 export type MainBound = Pick<HostPlatform, MainBoundFields>;
-export type AppState = Omit<HostPlatform, ScreenFields | MainBoundFields | 'screenMode' | 'paneId' | 'paneLabel'>;
+export type AppState = Omit<HostPlatform, ScreenFields | MainBoundFields | 'screenMode' | 'paneId' | 'paneLabel' | 'favorites'>;
 /** App-internal handles the screen layers need; never part of the public `usePlatform()` value. */
 export type AppInternal = {
+  favorites: { get: () => string[]; subscribe: (listener: () => void) => () => void };
   selectionPortCache: PortCache;
   /** The Kernel's own query client and session generation (ADR-0086); never on `HostPlatform`. */
   queryEngine: QueryEngine;
+  registerIsolatedReadClient: (client: ReturnType<typeof createQueryClient>) => () => void;
   hierarchyRefresh: ReturnType<typeof createHierarchyRefresh>;
   screenSessionGeneration: string;
   currentRevision: () => number;
-  enters: (menu: MenuEntry) => boolean;
   usageSessionId: string;
   /** Saved View support the screens declare (`useSavedViewSupport`), read by the host hook `useSavedViews`. */
   savedViewChanges: ReturnType<typeof createSavedViewChanges>;
   savedViewSupports: SupportRegistry;
   savedViewSlots: ReturnType<typeof createViewSlotStore>;
+  /** The stored copy each main screen of this person came from, per store (#4523). */
+  openRecords: OpenRecords;
   userIdRef: { readonly current: string };
   /** Main-screen navigation trail for usage `entry` (#605): the last navigation's `via` and the menu of the screen shown before. Never persisted. A board pane keeps its own trail in `useScreenState` (`PaneUsageTrail`). */
   usageNav: { current: UsageNavTrail };
@@ -56,9 +70,17 @@ export type AppInternal = {
   /** Unsaved-edit guards and the pending leave request (ADR-0115). */
   guard: NavigationGuard;
   sessionDrafts: SessionDraftStore;
+  /** What the Kernel remembers per live tab, as this generation sees it. */
+  tabMemory: TabMemory;
+  /** Its part that keeps what a person made in a screen (#4523); null where nothing brings a screen back, as in a preview. */
+  tabWork: TabWorkStore | null;
   initialUrl: string;
   addressState?: ReturnType<typeof import('../context/address-state-location').createAddressStateLocation>;
   addressPolicy: AddressStatePolicy;
+  /** The Host's ahead-of-need download runner; absent, a rest on a menu link downloads nothing (#4380). */
+  downloadAhead: DownloadAhead | undefined;
+  /** The host keeps live tabs on the main screen (ADR-0190). Fixed for the life of the Provider. */
+  mainTabs: boolean;
   recordVisit: (menuId: string, url: string) => void;
   rememberScope: (scopeId: string) => void;
   /** Former space id → current id for the per-space resume store (`PlatformProvider.spaceIdMigrations`). */
@@ -67,15 +89,54 @@ export type AppInternal = {
 export type UsageNavTrail = { user: string; via: MainUsageVia | null; seen: boolean; prev: string | null };
 export type AppValue = { pub: AppState; internal: AppInternal };
 
+export const IsolatedReadContext = createContext<{ engine: QueryEngine; readSignal: (callerSignal?: AbortSignal) => AbortSignal | null } | null>(null);
 export const AppContext = createContext<AppValue | null>(null);
-export const MainBoundContext = createContext<MainBound | null>(null);
-export const ScreenContext = createContext<ScreenState | null>(null);
+
+/** The main screen's live tabs (ADR-0190) for the person and deployment being drawn; null in a host that did not ask for `mainTabs`. */
+export type MainTabs = {
+  subscribe: (listener: () => void) => () => void;
+  screenKey: () => string;
+  /** The id of the live tab that is shown. */
+  tab: () => string;
+  /** The person has several tabs, as `setSeveral` said last, also before a reload. */
+  several: () => boolean;
+  setSeveral: (several: boolean) => void;
+  /** `activate` and `open` take another tab than the shown one; for that one they write nothing, except `activate` at an address without a menu. */
+  activate: (tab: string, href: string, side?: readonly SideScreenInput[], options?: TabWriteOptions) => boolean;
+  open: (tab: string, href: string, options?: TabOpenOptions) => boolean;
+  /** The screen beside the first one, as the shown entry says; null where there is none. The caller admits it before drawing it. */
+  side: () => PaneScreen | null;
+  /** Every side screen of the shown entry, with its id. */
+  sides: () => readonly SideScreen[];
+  /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
+  sideOpenings: () => number;
+  /** The one request for the focus of a screen in the shown tab. */
+  sideFocus: SideFocus;
+  /** The record of what was seen in the side screen of `id` in the tab of `screenKey`. */
+  sideRecent: (screenKey: string, place: Place) => RecentScreensStore;
+  /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it. */
+  forget: (tab: string) => void;
+  /** The tabs the person has, and the closed ones they can open again. A tab told before and now in neither ends at once, also under its own board; only the one that shows a menu waits for the next call. */
+  holdTabs: (open: readonly string[], closed: readonly string[]) => void;
+  /** What a screen of the shown tab holds that its address does not. A store of its own, so only who reads it renders with it. */
+  unsavedWork: TabMemory['unsaved'];
+  /** Writes a side-screen edit while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
+  writeSide: (screenKey: string, write: SideWrite, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;
+};
+/** A side-screen edit sent to `writeSide`; `open` gets its new id once before dispatch. */
+export type SideWrite = Extract<SideEdit, { do: 'edit' | 'close' }> | Omit<Extract<SideEdit, { do: 'open' }>, 'id'>;
+/** What a pane says of each of its writes: one that only fills in defaults is no move (#4523). */
+export type PaneWriteKind = NonNullable<CommitOptions['kind']>;
+export type TabWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
+export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly SideScreenInput[] };
+export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
+export const MainTabContext = createContext<MainTabs | null>(null);
+/** The side screen's id inside `SideScreenProvider`, or null outside it. Never empty while mounted. */
+export const SideScreenContext = createContext<string | null>(null);
+/** True in what the analysis board itself draws; a menu screen inside it is false again (#4641). Read it through `useFailurePlace`. */
+export const BoardFailureContext = createContext(false);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */
 export type SavedViewTraversal = { departureMenuId: string | null; departureScopeId: string | null };
-export const SavedViewTraversalContext = createContext<SavedViewTraversal | null>(null);
-// A pane gets its own context object: React re-renders every ScreenContext reader under the main provider when the main
-// screen changes, even below a nested provider of the same context, so a shared object would wake all panes (C3).
-export const PaneScreenContext = createContext<ScreenState | null>(null);
 export const LentPanelPlatformContext = createContext<HostPlatform | null>(null);
 /**
  * Inside a lent panel: the source output keys it may write, each to one receiver key (#2763). `receiver` is assembled from the
@@ -101,8 +162,10 @@ export const RecentContext = createContext<readonly Recent[] | null>(null);
 
 /** `redirect`: replace an alias address by its canonical one (ADR-0093) — the same arrival, so a pending focus request and the address-bar hash survive. */
 export type AddressTransition = { from: string; to: string };
-export type ScreenNavigationOptions = NonNullable<Parameters<HostPlatform['navigate']>[1]> & {
+export type ScreenNavigationOptions = Omit<NonNullable<Parameters<HostPlatform['navigate']>[1]>, 'via'> & {
+  via?: MainUsageVia | null;
   restoreHidden?: readonly Pair[];
+  onWritten?: () => void;
 };
 export type CommitOptions = {
   /** Defaults to navigation. Scope changes and arrival rewrites bypass the leave guard. */
@@ -110,6 +173,8 @@ export type CommitOptions = {
   carryProof?: CarryProof;
   analysisSelection?: boolean;
   preserveSelectionUndo?: boolean;
+  /** Another view of the shown step (`drill.viewKeys`): the main screen keeps its scroll place. */
+  keepsScroll?: boolean;
   focus?: PageFocus;
   /** An alias redirect keeps the query and adds missing keys from a retired menu's preset (#2330). */
   redirectPage?: Readonly<Record<string, string>>;
@@ -117,10 +182,14 @@ export type CommitOptions = {
   restoreHidden?: readonly Pair[];
   /** Host only: a replace held by the unsaved-edit guard like a push (board open, #2061). */
   guard?: boolean;
-  /** Host only: runs after any confirmed leave and before the write. False cancels the move (#2061). */
+  /** The screen rewrites its own conditions. Held for an answer, the write lands only if the discard moved no history. */
+  amends?: boolean;
+  /** Host only: runs after any confirmed leave and before the write. False cancels the move (#2061); so does a history move of its own (#4523). */
   run?: (address: AddressTransition) => boolean;
   /** Runs once after this write reached the address (`setPage` `onWritten`). */
   onWritten?: () => void;
+  /** Runs when the address asked for is the one shown already, so nothing is written (`navigate` `onShown`). */
+  onSame?: () => void;
 };
 export type ScreenAddress = {
   /** The browser URL for the main screen, or the pane's virtual path and query. */
@@ -131,6 +200,9 @@ export type ScreenAddress = {
 
 /** What the screen state hook needs from its owner: where the URL lives and how a write or a navigation lands. */
 export type ScreenSource = ScreenAddress & {
+  /** The settings window over the main screen (ADR-0191); a pane has none. */
+  settingsOpen?: boolean;
+  setSettingsOpen?: (on: boolean) => void;
   /** Fresh for each accepted My Menus visit, even if its source menu is already open. */
   arrivalNotice?: HostPlatform['arrivalNotice'];
   pendingAddressState?: boolean;
@@ -140,12 +212,20 @@ export type ScreenSource = ScreenAddress & {
   origin?: OriginRecord;
   mintCarry?: (href: string, carried: CarriedSelection, scopeId: string | null) => CarryProof;
   draftStore?: DraftStore;
+  /** Where the owner of the place keeps what was seen in it; absent (a board pane), nothing is kept. */
+  recentStore?: RecentScreensStore;
   availability?: ScreenState['analysisSelectionAvailability'];
   mode: 'main' | 'pane';
   paneId: string | null;
   paneLabel?: string | null;
+  /** Identity key for this screen visit, minted at the address owner. */
+  visitKey: symbol;
+  /** Reads the address owner's current visit key at call time, or null once the owner is gone. */
+  readVisitKey: () => symbol | null;
   /** Event-time write base, including any pane proposal since the rendered address. */
   readAddress: () => ScreenAddress | null;
+  /** Event-time accepted address from the owner. Never includes an unanswered pane proposal. */
+  readAccepted: () => ScreenAddress | null;
   navigation: ReturnType<typeof createPageNavigation>;
   /** Writes this screen's own address (history for main, `onChange` for a pane). Stable identity. False when nothing was written. */
   commit: (next: string, how: 'push' | 'replace', options?: CommitOptions) => boolean;

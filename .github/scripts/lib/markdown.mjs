@@ -23,15 +23,14 @@ export function* scanLines(content) {
   }
 }
 
-// External skills and references are copied in unchanged and keep their own links and paths. A vendored folder carries the vendoring
-// record `SOURCE.md` (.agents/README.md); first-party skills in the same roots are living documents and are checked.
-const VENDOR_ROOTS = ['.agents/skills/', '.agents/references/'];
+// External skills are copied in unchanged and keep their own links and paths. A vendored folder carries the vendoring
+// record `SOURCE.md` (.agents/README.md); first-party skills beside it are living documents and are checked.
+const VENDOR_ROOT = '.agents/skills/';
 export const LOCAL_SCRATCH = '.review/';
 
 /** True when `file` (repo-relative) sits in a vendored folder. `hasRecord(folder)` defaults to a SOURCE.md on disk under `root`. */
 export function isVendored(file, root, hasRecord = (folder) => existsSync(path.join(root, folder, 'SOURCE.md'))) {
-  const vendorRoot = VENDOR_ROOTS.find((prefix) => file.startsWith(prefix));
-  if (!vendorRoot) return false;
-  const folder = file.slice(vendorRoot.length).split('/')[0];
-  return file.includes('/', vendorRoot.length) && hasRecord(`${vendorRoot}${folder}`);
+  if (!file.startsWith(VENDOR_ROOT)) return false;
+  const folder = file.slice(VENDOR_ROOT.length).split('/')[0];
+  return file.includes('/', VENDOR_ROOT.length) && hasRecord(`${VENDOR_ROOT}${folder}`);
 }

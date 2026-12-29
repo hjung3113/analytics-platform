@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { entityLinkDetachedDetailSchema } from '../entity-link.js';
+import { entityLinkDetachedDetailSchema } from '../../core/audit/entity-link.js';
 
 const LINK = '01919b8c-0000-7000-8000-000000000001';
 const SOURCE = '01919b8c-0000-7000-8000-000000000002';

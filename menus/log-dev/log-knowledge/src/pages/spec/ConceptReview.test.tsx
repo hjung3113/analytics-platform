@@ -151,6 +151,7 @@ describe('production concept review', () => {
     fireEvent.click(within(original).getByRole('button', { name: '거절' }));
     fireEvent.change(within(original).getByLabelText(/거절 사유/), { target: { value: '아직 보내지 않은 입력' } });
     fireEvent.click(screen.getByRole('button', { name: '다음' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
     await waitFor(() => expect(original.isConnected).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: '이전' }));
     const restored = await screen.findByRole('article', { name: '검토 p0' });

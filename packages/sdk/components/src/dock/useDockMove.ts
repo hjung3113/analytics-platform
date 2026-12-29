@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
 import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
+import { canStartPointerPress } from '../workspace/pointerOwner';
 import type { DockDrop } from './dockTypes';
 import type { FreeGroup } from './engine/tree';
-import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type Point } from './dockMoveGeometry';
+import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, dockLineClip, groupAt, landingCaption, landingClip, movableDockTab, moveTarget, offsetFrom, ownedDockElements, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
 
 const LIFT_OPACITY = 0.8;
 const LIFT_LAYER = 22;
 const NEIGHBOR_MS = 220;
+const NEIGHBOR_TIMING = { duration: NEIGHBOR_MS, easing: 'ease-out', fill: 'both' } as const;
 const SETTLE_MS = 440;
 const SPRING_RATE = Math.sqrt(430);
 const SETTLE_SAMPLES = 28;
@@ -16,18 +17,20 @@ const STILL = { x: 0, y: 0 };
 const FULL = { right: 0, bottom: 0 };
 
 type Crop = typeof FULL;
-type Pose = { offset: Point; crop: Crop };
+type Pose = { offset: Point; crop: Crop; opacity?: number };
 type NeighborPose = Pose & { box: MoveBox };
 type Effect = { animations: Animation[]; from: NeighborPose; to: NeighborPose; backing?: HTMLElement };
-type Surface = GroupBox & { frame: HTMLElement; body: HTMLElement | null; slot: HTMLElement | null; active: string };
+type Surface = GroupBox & { frame: HTMLElement; active: string };
 export type DockMovePress = (event: PointerEvent, beforeMeasure?: (event: PointerEvent) => void) => boolean;
 type Placement = { group: FreeGroup; box: MoveBox };
-type Preview = { key: string; edit: MoveEdit; position: DockDrop['position']; places: readonly Placement[]; landing: MoveBox };
-type Visual = { frame: MoveBox; body?: MoveBox };
+type Preview = { key: string; edit: MoveEdit; position: DockDrop['position']; places: readonly Placement[]; landing: MoveBox; clip?: MoveBox };
+type PaintBox = MoveBox & { opacity: number };
 type Options = {
   root: RefObject<HTMLElement | null>;
   generation: unknown;
   gridGeneration: unknown;
+  settleGeneration?: unknown;
+  selectingDuringSettle?: () => boolean;
   project?: (edit: MoveEdit) => readonly Placement[] | null;
   judge?: (drop: DockDrop) => boolean;
   label: (position: DockDrop['position'], id: string) => string;
@@ -45,26 +48,17 @@ const cropTo = (from: MoveBox, to: MoveBox): Crop => ({
   bottom: Math.max(0, from.height - to.height),
 });
 
-function owned(root: HTMLElement, selector: string) {
-  return [...root.querySelectorAll<HTMLElement>(selector)].filter(element => element.closest('[data-dock-layout]') === root);
-}
-
 function surfacesOf(root: HTMLElement): Surface[] {
-  const bodies = new Map(owned(root, '[data-dock-panel][data-dock-visible="true"]').map(element =>
-    [element.dataset.dockPanel, element.closest<HTMLElement>('.dv-render-overlay')]));
-  return owned(root, '.dv-groupview:not([data-dock-floating])').flatMap(frame => {
+  return ownedDockElements(root, '[data-dock-group]:not([data-dock-floating],[hidden])').flatMap(frame => {
     const header = frame.querySelector<HTMLElement>(':scope > .dv-tabs-and-actions-container');
     const active = header?.querySelector<HTMLElement>(`${TAB}[aria-selected="true"]`)?.dataset.tabPanelId;
     if (!header || !active) return [];
     return [{
-      frame, active, box: boxOf(frame), header: boxOf(header),
-      body: bodies.get(active) ?? null,
-      slot: frame.querySelector<HTMLElement>(':scope > .dv-content-container'),
+      frame, active, box: boxOf(frame), header: boxOf(header), clip: dockLineClip(root, frame),
       tabs: [...header.querySelectorAll<HTMLElement>(TAB)].flatMap(tab => {
         const id = tab.dataset.tabPanelId;
         return id === undefined ? [] : [{ id, box: boxOf(tab) }];
       }),
-      locked: frame.classList.contains('dv-locked-groupview'),
     }];
   });
 }
@@ -94,24 +88,21 @@ function holdStyle(element: HTMLElement, key: Keyframe) {
   return animation;
 }
 
-function poseFrames(surface: Surface, poses: Pose[], lifted: boolean) {
-  return [surface.frame, surface.body, surface.slot].flatMap((element) => {
-    if (!element) return [];
-    const frames = poses.map(pose => {
-      // Dockview reads this empty slot to position its independently retained body.
-      if (element === surface.slot) return { transform: translate(offsetFrom(STILL, pose.offset)) };
-      return { ...keyframe(pose), ...(lifted && { opacity: LIFT_OPACITY, zIndex: LIFT_LAYER }) };
-    });
-    return [{ element, frames }];
-  });
+function poseFrame(pose: Pose, lifted: boolean): Keyframe {
+  return { ...keyframe(pose), opacity: pose.opacity ?? (lifted ? LIFT_OPACITY : 1),
+    ...(lifted && { zIndex: LIFT_LAYER }) };
 }
 
 function visualPose(effect: Effect): NeighborPose {
   const { animations, from, to } = effect;
   const t = animations[0]?.effect?.getComputedTiming().progress ?? 0;
   const mix = (start: number, end: number) => start + (end - start) * t;
-  return { offset: { x: mix(from.offset.x, to.offset.x), y: mix(from.offset.y, to.offset.y) },
-    crop: { right: mix(from.crop.right, to.crop.right), bottom: mix(from.crop.bottom, to.crop.bottom) },
+  const mixPose = (start: Pose, end: Pose): Pose => ({
+    offset: { x: mix(start.offset.x, end.offset.x), y: mix(start.offset.y, end.offset.y) },
+    crop: { right: mix(start.crop.right, end.crop.right), bottom: mix(start.crop.bottom, end.crop.bottom) },
+    opacity: mix(start.opacity ?? 1, end.opacity ?? 1),
+  });
+  return { ...mixPose(from, to),
     box: { x: mix(from.box.x, to.box.x), y: mix(from.box.y, to.box.y),
       width: mix(from.box.width, to.box.width), height: mix(from.box.height, to.box.height) } };
 }
@@ -125,7 +116,7 @@ function spring(progress: number, displacement: number, velocity: number) {
   return Math.sign(offset) === Math.sign(displacement) ? offset : 0;
 }
 
-function settle(element: HTMLElement, from: MoveBox, to: MoveBox, velocity: Point, { opacity, slot }: { opacity?: [number, number]; slot?: HTMLElement | null } = {}) {
+function settle(element: HTMLElement, from: MoveBox, to: MoveBox, velocity: Point, { opacity }: { opacity?: [number, number] } = {}) {
   const delta = offsetFrom(from, to);
   const crop = cropTo(to, from);
   if (Math.hypot(delta.x, delta.y, crop.right, crop.bottom) < 0.5 && !opacity) return [];
@@ -137,23 +128,37 @@ function settle(element: HTMLElement, from: MoveBox, to: MoveBox, velocity: Poin
       ...(opacity && { opacity: opacity[0] + (opacity[1] - opacity[0]) * t, zIndex: LIFT_LAYER }),
     };
   });
-  const options = { duration: SETTLE_MS };
-  const animation = element.animate(frames, options);
-  if (!slot) return [animation];
-  const anchor = slot.animate(frames.map((_, index) => {
-    const t = index / (SETTLE_SAMPLES - 1);
-    return { transform: translate({ x: -spring(t, delta.x, velocity.x), y: -spring(t, delta.y, velocity.y) }) };
-  }), options);
-  return [animation, anchor];
+  return [element.animate(frames, { duration: SETTLE_MS })];
 }
 
 function withCrop(box: MoveBox, crop: Crop) {
   return { ...box, width: box.width - crop.right, height: box.height - crop.bottom };
 }
 
+function paintedBox(element: HTMLElement, box = boxOf(element)): PaintBox {
+  const { clipPath, opacity } = getComputedStyle(element);
+  // Dock poses only clip the trailing edges. Computed inset() may omit repeated sides.
+  const [top = 0, right = top, bottom = top] = (clipPath.match(/^inset\(([^)]+)\)/)?.[1]?.split(' round ')[0] ?? '')
+    .split(' ').filter(Boolean).map(Number.parseFloat);
+  return { ...withCrop(box, { right, bottom }), opacity: opacity === '' ? 1 : Number(opacity) };
+}
+
+function rebase(before: PaintBox, committed: MoveBox): Pose {
+  return { offset: offsetFrom(before, committed), crop: cropTo(committed, before), opacity: before.opacity };
+}
+
+function displaced({ offset, crop, opacity }: Pose) {
+  return Math.hypot(offset.x, offset.y, crop.right, crop.bottom) >= 0.5 || (opacity ?? 1) !== 1;
+}
+
 function samePreview(a: Preview | null, b: Preview | null) {
   if (!a || !b) return a === b;
-  return a.key === b.key && JSON.stringify(a.places) === JSON.stringify(b.places);
+  return a.key === b.key && a.places.length === b.places.length && a.places.every(({ group, box }, index) => {
+    const other = b.places[index];
+    return other !== undefined && group.active === other.group.active
+      && group.panels.length === other.group.panels.length && group.panels.every((id, at) => id === other.group.panels[at])
+      && box.x === other.box.x && box.y === other.box.y && box.width === other.box.width && box.height === other.box.height;
+  });
 }
 
 function sameTabGeometry(surface: Surface) {
@@ -178,14 +183,22 @@ function sameTabGeometry(surface: Surface) {
 export function useDockMove(options: Options) {
   const live = useRef(options);
   const clearHeld = useRef<(() => void) | null>(null);
-  const clearSettle = useRef<(() => void) | null>(null);
+  const settling = useRef<{ finish: (handoff?: boolean) => void } | null>(null);
+  const clearDepartingGhost = useRef<(() => void) | null>(null);
   const { start, cancel, clearStatus, status } = usePointerDrag<Preview, never>();
   useLayoutEffect(() => { live.current = options; });
   useLayoutEffect(() => {
     cancel();
     clearStatus();
-    clearSettle.current?.();
+    if (!live.current.selectingDuringSettle?.()) {
+      settling.current?.finish();
+      clearDepartingGhost.current?.();
+    }
   }, [options.generation, cancel, clearStatus]);
+  useLayoutEffect(() => {
+    settling.current?.finish();
+    clearDepartingGhost.current?.();
+  }, [options.settleGeneration]);
   useLayoutEffect(() => {
     const root = options.root.current;
     const fonts = root?.ownerDocument.fonts;
@@ -201,7 +214,8 @@ export function useDockMove(options: Options) {
     const end = () => {
       cancel();
       clearHeld.current?.();
-      clearSettle.current?.();
+      settling.current?.finish();
+      clearDepartingGhost.current?.();
     };
     const unsubscribe = subscribeMotion(() => { if (prefersReducedMotion()) end(); });
     return () => { unsubscribe(); end(); };
@@ -210,51 +224,45 @@ export function useDockMove(options: Options) {
   const press: DockMovePress = (event, beforeMeasure) => {
     const initial = live.current;
     const root = initial.root.current;
-    if (!initial.project || !root || event.button !== 0 || event.isPrimary === false) return false;
-    const id = movableDockTab(event.target, root)?.dataset.tabPanelId;
-    if (!id) return false;
+    if (!initial.project || !root || !canStartPointerPress(event, root)) return false;
+    const pressedTab = movableDockTab(event.target, root);
+    const id = pressedTab?.dataset.tabPanelId;
+    if (!pressedTab || !id) return false;
+    const tabBefore = boxOf(pressedTab);
     beforeMeasure?.(event);
     const setup = live.current;
     if (!setup.project || setup.root.current !== root) return false;
     if (setup.gridGeneration !== initial.gridGeneration) return false;
     // Activation or peek dismissal can replace the pressed node before the gesture starts.
-    const tab = owned(root, TAB).find(candidate => candidate.dataset.tabPanelId === id && movableDockTab(candidate, root));
-    const grid = owned(root, '.dv-grid-view')[0];
+    const tab = ownedDockElements(root, TAB).find(candidate => candidate.dataset.tabPanelId === id && movableDockTab(candidate, root));
+    const surface = ownedDockElements(root, '[data-panel-workspace-renderer]')[0];
     const win = tab?.ownerDocument.defaultView;
-    if (!tab || !grid || !win) return false;
+    if (!tab || !surface || !win) return false;
+    const grid = surface;
 
-    clearSettle.current?.();
-    const groups = surfacesOf(root);
-    const source = groups.find(group => group.tabs.some(tab => tab.id === id));
-    if (!source || source.locked) return false;
-    const geometry = { bounds: boxOf(grid), groups, floating: owned(root, '[data-dock-floating]').map(boxOf) };
-    const origin = boxOf(root);
-    const dockview = grid.closest<HTMLElement>('.dv-dockview');
-    const dockviewBox = dockview && boxOf(dockview);
-    const liftedPanel = source.tabs.length === 1;
-    const pickupBox = liftedPanel ? source.box : boxOf(tab);
+    let groups: Surface[];
+    let source: Surface;
+    let geometry: MoveGeometry;
+    let origin: MoveBox;
+    let surfaceBox: MoveBox;
+    let liftedPanel: boolean;
+    let pickupBox: MoveBox;
+    let regrab: Map<HTMLElement, PaintBox> | undefined;
+    let lineScroll: Map<Element, { left: number; top: number }> | undefined;
+    let sourceOffset = STILL;
     const down = pointerPoint(event);
-    const animated = !prefersReducedMotion() && typeof tab.animate === 'function';
-    const viewport = { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
-    const labels = DOCK_MOVE_POSITIONS.map(side => {
-      const label = root.ownerDocument.createElement('span');
-      label.className = 'text-sm break-keep';
-      label.textContent = setup.label(side, id);
-      return { side, label };
-    });
-    const ruler = decoration(root, 'data-dock-landing');
-    ruler.setAttribute('data-dock-caption-ruler', '');
-    ruler.append(...labels.map(({ label }) => label));
-    const captions = new Map(labels.map(({ side, label }) => [side, { label, size: boxOf(label) }]));
-    ruler.remove();
+    let animated = false;
+    const viewport = { x: 0, y: 0, width: win.innerWidth, height: win.innerHeight };
+    const captions = new Map<DockDrop['position'], { label: HTMLElement; size: MoveBox }>();
 
     let over: Preview | null = null;
     let displayed: Preview | null = null;
     let cache: { key: string; preview: Preview | null } | undefined;
     let area: HTMLElement | undefined;
     let ghost: HTMLElement | undefined;
-    let flight: Animation[] = [];
-    let pickupStyle: Animation[] = [];
+    let flight: Animation | undefined;
+    let pickupStyle: Animation | undefined;
+    let pickupStyleUntil = 0;
     let pickupClip = FULL;
     let raised = false;
     const neighbors = new Map<Surface, Effect>();
@@ -263,7 +271,7 @@ export function useDockMove(options: Options) {
     let sampledAt = performance.now();
     let frame: number | undefined;
     let committed = false;
-    const available = () => tab.isConnected && root.isConnected && !tab.closest('.dv-locked-groupview')
+    const available = () => tab.isConnected && grid.isConnected && root.isConnected && !!movableDockTab(tab, root)
       && live.current.generation === setup.generation;
     const absolute = (box: MoveBox): MoveBox => ({ ...box, ...add(box, geometry.bounds) });
     // Taking an active tab out of a group moves the tab. The surviving group follows the tabs that stay in it.
@@ -291,10 +299,10 @@ export function useDockMove(options: Options) {
         backing?.remove();
       });
       neighbors.clear();
-      flight.forEach(animation => animation.cancel());
-      pickupStyle.forEach(animation => animation.cancel());
-      flight = [];
-      pickupStyle = [];
+      flight?.cancel();
+      pickupStyle?.cancel();
+      flight = undefined;
+      pickupStyle = undefined;
       root?.removeAttribute('data-dock-gesturing');
       if (clearHeld.current === clear) clearHeld.current = null;
     }
@@ -309,22 +317,23 @@ export function useDockMove(options: Options) {
         const pose = { box, offset: offsetFrom(box, group.box), crop: cropTo(group.box, box) };
         const previous = neighbors.get(group);
         const prior = previous?.to.box ?? group.box;
-        if (box.x === prior.x && box.y === prior.y && box.width === prior.width && box.height === prior.height) continue;
-        const from = previous ? visualPose(previous) : rest;
+        const sampled = regrab?.get(group.frame);
+        const first = sampled && { ...rebase(sampled, group.box), box: sampled };
+        const handingOff = first && displaced(first);
+        if (!handingOff && box.x === prior.x && box.y === prior.y && box.width === prior.width && box.height === prior.height) continue;
+        const from = first ?? (previous ? visualPose(previous) : rest);
         previous?.animations.forEach(animation => animation.cancel());
-        const timing = { duration: NEIGHBOR_MS, easing: 'ease-out', fill: 'both' } as const;
-        const animations = poseFrames(group, [from, pose], false).map(({ element, frames }) =>
-          element.animate(frames, timing));
+        const animations = [group.frame.animate([poseFrame(from, false), poseFrame(pose, false)], NEIGHBOR_TIMING)];
         let backing = previous?.backing;
         const extent = { ...group.box, width: Math.max(from.box.width, box.width), height: Math.max(from.box.height, box.height) };
-        if (dockview && dockviewBox && (extent.width > group.box.width || extent.height > group.box.height)) {
+        if (extent.width > group.box.width || extent.height > group.box.height) {
           if (!backing) {
-            backing = decoration(dockview, 'data-dock-neighbor');
-            dockview.prepend(backing);
+            backing = decoration(grid, 'data-dock-neighbor');
+            grid.prepend(backing);
           }
-          position(backing, extent, dockviewBox);
+          position(backing, extent, surfaceBox);
           animations.push(backing.animate([from, pose].map(item =>
-            keyframe({ offset: item.offset, crop: cropTo(extent, item.box) })), timing));
+            keyframe({ offset: item.offset, crop: cropTo(extent, item.box) })), NEIGHBOR_TIMING));
         } else {
           backing?.remove();
           backing = undefined;
@@ -336,16 +345,17 @@ export function useDockMove(options: Options) {
     const paint = () => {
       frame = undefined;
       const caption = over && captions.get(over.position);
-      if (displayed !== over) {
+      const changed = displayed !== over;
+      if (changed) {
         displayed = over;
         area?.remove();
         area = undefined;
         if (over) {
           area = decoration(root, 'data-dock-landing');
           position(area, over.landing, origin);
+          area.style.clipPath = landingClip(over.landing, over.clip);
           if (caption) area.append(caption.label);
         }
-        if (animated) previewNeighbors(over);
       }
       if (!animated) return;
 
@@ -353,8 +363,9 @@ export function useDockMove(options: Options) {
         root.setAttribute('data-dock-gesturing', 'held');
         raised = true;
       }
+      if (changed || regrab) previewNeighbors(displayed);
       const offset = offsetFrom(cursor, down);
-      const crop = liftedPanel && over ? cropTo(pickupBox, over.landing) : FULL;
+      const crop = liftedPanel && over ? cropTo(source.box, over.landing) : FULL;
       if (over && caption) {
         const pickup = withCrop({ ...pickupBox, ...add(pickupBox, offset) }, crop);
         const { label, size } = caption;
@@ -370,80 +381,104 @@ export function useDockMove(options: Options) {
         ghost.className = 'text-sm break-keep';
         position(ghost, pickupBox, origin);
       }
-      const { slot } = source;
-      const surfaces = ghost ? [ghost] : [source.frame, source.body];
-      if (!pickupStyle.length || pickupClip.right !== crop.right || pickupClip.bottom !== crop.bottom) {
-        pickupStyle.forEach(animation => animation.cancel());
-        pickupStyle = surfaces.flatMap(element => element
-          ? [holdStyle(element, { opacity: LIFT_OPACITY, zIndex: LIFT_LAYER, clipPath: clipPath(crop) })] : []);
+      const element = ghost ?? source.frame;
+      if (!pickupStyle || pickupClip.right !== crop.right || pickupClip.bottom !== crop.bottom) {
+        const handoff = liftedPanel && regrab?.get(source.frame);
+        const style = { opacity: LIFT_OPACITY, zIndex: LIFT_LAYER, clipPath: clipPath(crop) };
+        const now = performance.now();
+        if (handoff) pickupStyleUntil = now + NEIGHBOR_MS;
+        const duration = pickupStyleUntil - now;
+        let initial = style;
+        if (handoff) {
+          initial = { ...style, opacity: handoff.opacity, clipPath: clipPath(cropTo(boxOf(element), handoff)) };
+        } else if (duration > 0 && pickupStyle?.playState === 'running') {
+          const current = getComputedStyle(element);
+          initial = { ...style, opacity: Number(current.opacity), clipPath: current.clipPath };
+        }
+        pickupStyle?.cancel();
+        pickupStyle = initial === style ? holdStyle(element, style) : element.animate([initial, style], { ...NEIGHBOR_TIMING, duration });
         pickupClip = crop;
       }
-      for (const [index, element] of [...surfaces, slot].entries()) {
-        if (!element || (ghost && element === slot)) continue;
-        const movement = element === slot ? offsetFrom(STILL, offset) : offset;
-        const key = { transform: translate(movement) };
-        const existing = flight[index];
-        const effect = existing?.effect;
-        if (effect && 'setKeyframes' in effect && typeof effect.setKeyframes === 'function') effect.setKeyframes([key, key]);
-        else {
-          existing?.cancel();
-          flight[index] = holdStyle(element, key);
-        }
+      const key = { transform: translate(add(offset, sourceOffset)) };
+      const effect = flight?.effect;
+      if (effect && 'setKeyframes' in effect && typeof effect.setKeyframes === 'function') effect.setKeyframes([key, key]);
+      else {
+        flight?.cancel();
+        flight = holdStyle(element, key);
       }
+      regrab = undefined;
     };
 
-    function visualBoxes(pickup: Crop): Map<string, Visual> {
-      return new Map<string, Visual>(groups.flatMap(group => {
+    function visualBoxes(): Map<string, PaintBox> {
+      return new Map<string, PaintBox>(groups.flatMap(group => {
         const anchor = groupAnchor(group);
         if (anchor === undefined) return [];
-        const neighbor = neighbors.get(group);
-        const { crop } = neighbor ? visualPose(neighbor) : REST;
-        const clip = group === source && liftedPanel ? pickup : crop;
-        return [[anchor, { frame: withCrop(boxOf(group.frame), clip),
-          body: group.body ? withCrop(boxOf(group.body), clip) : undefined }]];
+        return [[anchor, regrab?.get(group.frame) ?? paintedBox(group.frame)]];
       }));
     }
 
-    function transition(boxes: Map<string, Visual>, pickup: { box: MoveBox; ghost: HTMLElement } | undefined, velocity: Point, { afterDrop }: { afterDrop: boolean }) {
+    function transition(boxes: Map<string, PaintBox>, pickup: { box: MoveBox; ghost: HTMLElement } | undefined, velocity: Point, { afterDrop }: { afterDrop: boolean }) {
       if (!root?.isConnected) { pickup?.ghost.remove(); return; }
       const after = surfacesOf(root).flatMap(group => {
         const before = boxes.get(group.active) ?? group.tabs.map(tab => boxes.get(tab.id)).find(Boolean);
         return before ? [{ group, before }] : [];
       });
       let animations: Animation[] = [];
+      let ghostAnimations: Animation[] = [];
       let nextFrame: number | undefined;
       root.setAttribute('data-dock-gesturing', 'settling');
-      const finish = () => {
-        if (clearSettle.current !== finish) return;
-        clearSettle.current = null;
+      const finish = (handoff = false) => {
+        if (settling.current?.finish !== finish) return;
+        settling.current = null;
         if (nextFrame !== undefined) cancelAnimationFrame(nextFrame);
         animations.forEach(animation => animation.cancel());
-        pickup?.ghost.remove();
         root.removeAttribute('data-dock-gesturing');
-        if (root.isConnected) live.current.onSettled?.();
+        if (handoff && pickup) {
+          // The inert ghost finishes its original flight independently of the new drag.
+          clearDepartingGhost.current?.();
+          if (nextFrame !== undefined) {
+            ghostAnimations.forEach(animation => animation.cancel());
+            ghostAnimations = playGhost();
+          }
+          const remove = () => {
+            if (clearDepartingGhost.current !== remove) return;
+            clearDepartingGhost.current = null;
+            ghostAnimations.forEach(animation => animation.cancel());
+            pickup.ghost.remove();
+          };
+          clearDepartingGhost.current = remove;
+          void Promise.allSettled(ghostAnimations.map(animation => animation.finished)).then(remove);
+        } else {
+          ghostAnimations.forEach(animation => animation.cancel());
+          pickup?.ghost.remove();
+          if (root.isConnected) live.current.onSettled?.();
+        }
       };
-      clearSettle.current = finish;
+      settling.current = { finish };
+
+      function playGhost() {
+        if (!pickup || !root) return [];
+        const target = ownedDockElements(root, TAB).find(tab => tab.dataset.tabPanelId === id);
+        if (!target) { pickup.ghost.remove(); return []; }
+        const to = boxOf(target);
+        position(pickup.ghost, to, origin);
+        return settle(pickup.ghost, pickup.box, to, velocity, { opacity: [LIFT_OPACITY, 0] });
+      }
 
       function play() {
-        if (clearSettle.current !== finish) return;
+        if (settling.current?.finish !== finish) return;
+        nextFrame = undefined;
         animations.forEach(animation => animation.cancel());
+        ghostAnimations.forEach(animation => animation.cancel());
+        ghostAnimations = playGhost();
         animations = after.flatMap(({ group, before }) => {
           const lifted = liftedPanel && group.active === id;
           const speed = lifted ? velocity : STILL;
-          const opacity: [number, number] | undefined = lifted ? [LIFT_OPACITY, 1] : undefined;
-          const frame = settle(group.frame, before.frame, group.box, speed, { opacity, slot: group.slot });
-          const body = group.body && before.body ? settle(group.body, before.body, boxOf(group.body), speed, { opacity }) : [];
-          return [...frame, ...body];
+          const opacity: [number, number] | undefined = lifted || before.opacity !== 1 ? [before.opacity, 1] : undefined;
+          return settle(group.frame, before, group.box, speed, { opacity });
         });
-        if (pickup && root) {
-          const target = owned(root, TAB).find(tab => tab.dataset.tabPanelId === id);
-          if (target) {
-            const to = boxOf(target);
-            position(pickup.ghost, to, origin);
-            animations.push(...settle(pickup.ghost, pickup.box, to, velocity, { opacity: [LIFT_OPACITY, 0] }));
-          } else pickup.ghost.remove();
-        }
-        if (animations.length) void Promise.allSettled(animations.map(animation => animation.finished)).then(finish);
+        const running = [...animations, ...ghostAnimations];
+        if (running.length) void Promise.allSettled(running.map(animation => animation.finished)).then(() => finish());
         else finish();
       }
 
@@ -452,22 +487,15 @@ export function useDockMove(options: Options) {
         return;
       }
 
-      // Dockview assigns retained overlay coordinates on the next frame. Pin the new frame and
-      // the still-positioned body to their release coordinates until that write has run.
-      animations = after.flatMap(({ group, before }) => {
+      // Hold the release pose until the spring starts from the committed geometry.
+      animations = after.map(({ group, before }) => {
         const lifted = liftedPanel && group.active === id;
-        const frame = { offset: offsetFrom(before.frame, group.box), crop: cropTo(group.box, before.frame) };
-        return poseFrames(group, [frame], lifted).flatMap(({ element, frames: [first] }) => {
-          if (!first) return [];
-          let held = first;
-          if (element === group.body && before.body) {
-            const box = boxOf(element);
-            held = { ...held, ...keyframe({ offset: offsetFrom(before.body, box), crop: cropTo(box, before.body) }) };
-          }
-          return [holdStyle(element, held)];
-        });
+        return holdStyle(group.frame, poseFrame(rebase(before, group.box), lifted));
       });
-      if (pickup) position(pickup.ghost, pickup.box, origin);
+      if (pickup) {
+        position(pickup.ghost, pickup.box, origin);
+        ghostAnimations = [holdStyle(pickup.ghost, { opacity: LIFT_OPACITY })];
+      }
       nextFrame = requestAnimationFrame(play);
     }
 
@@ -475,19 +503,76 @@ export function useDockMove(options: Options) {
       source: tab,
       isSourceAvailable: available,
       sourceAttributes: ['class'],
+      shield: root,
       previewMode: 'imperative',
+      onStart() {
+        animated = !prefersReducedMotion() && typeof tab.animate === 'function';
+        const previous = settling.current;
+        let visibleTab: MoveBox | undefined;
+        if (previous && animated) {
+          // Sample either the running settle or its paused release pose before clearing transforms.
+          regrab = new Map();
+          for (const group of surfacesOf(root)) {
+            regrab.set(group.frame, paintedBox(group.frame, group.box));
+          }
+          visibleTab = boxOf(tab);
+        }
+        previous?.finish(animated);
+        groups = surfacesOf(root);
+        const nextSource = groups.find(group => group.tabs.some(tab => tab.id === id));
+        if (!nextSource) return;
+        source = nextSource;
+        geometry = { bounds: boxOf(grid), groups, floating: ownedDockElements(root, '[data-dock-floating]').map(boxOf) };
+        origin = boxOf(root);
+        surfaceBox = geometry.bounds;
+        liftedPanel = source.tabs.length === 1;
+        const frame = regrab?.get(source.frame);
+        if (liftedPanel && frame) sourceOffset = offsetFrom(frame, source.box);
+        const currentTab = visibleTab ?? boxOf(tab);
+        pickupBox = liftedPanel ? { ...source.box, ...add(source.box, sourceOffset) }
+          : down.x >= tabBefore.x && down.x <= tabBefore.x + tabBefore.width && Math.abs(currentTab.x - tabBefore.x) > 1
+            ? { ...currentTab, x: tabBefore.x }
+            : currentTab;
+        lineScroll = new Map(ownedDockElements(root, '[data-dock-scrolls]').map(line => [line, { left: line.scrollLeft, top: line.scrollTop }]));
+        const ruler = decoration(root, 'data-dock-landing');
+        ruler.setAttribute('data-dock-caption-ruler', '');
+        const labels = DOCK_MOVE_POSITIONS.map(side => {
+          const label = root.ownerDocument.createElement('span');
+          label.className = 'text-sm break-keep';
+          label.textContent = live.current.label(side, id);
+          return { side, label };
+        });
+        ruler.append(...labels.map(({ label }) => label));
+        for (const { side, label } of labels) {
+          captions.set(side, { label, size: boxOf(label) });
+        }
+        ruler.remove();
+        clearHeld.current = clear;
+      },
       geometry() {
         const changed = () => cancel();
+        const scrolled = (event: Event) => {
+          // Revealing a focused tab can scroll its own strip without moving the dock.
+          // Scrolling a dock line moves its groups, so end the drag — ignore a delayed clamp event already sampled at start.
+          const target = event.target;
+          if (!(target instanceof Element) || !root.contains(target)) { changed(); return; }
+          if (!target.hasAttribute('data-dock-scrolls') || target.closest('[data-dock-layout]') !== root) return;
+          const sampled = lineScroll?.get(target);
+          if (sampled && target.scrollLeft === sampled.left && target.scrollTop === sampled.top) return;
+          changed();
+        };
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+          if (clearHeld.current !== clear) return;
           const size = boxOf(root);
           if (size.width !== origin.width || size.height !== origin.height) cancel();
         });
         observer?.observe(root);
         win.addEventListener('resize', changed);
-        win.addEventListener('scroll', changed, true);
-        return { stop() { observer?.disconnect(); win.removeEventListener('resize', changed); win.removeEventListener('scroll', changed, true); } };
+        win.addEventListener('scroll', scrolled, true);
+        return { stop() { observer?.disconnect(); win.removeEventListener('resize', changed); win.removeEventListener('scroll', scrolled, true); } };
       },
       previewAt(point: DragPoint) {
+        if (clearHeld.current !== clear) return null;
         const next = pointerPoint(point);
         const now = performance.now();
         if (next.x !== cursor.x || next.y !== cursor.y) {
@@ -504,6 +589,7 @@ export function useDockMove(options: Options) {
       },
       samePreview,
       sameDrop(rendered) {
+        if (clearHeld.current !== clear) return true;
         const judged = resolve(cursor, true);
         if (!displayed && !rendered && !judged) return true;
         const bounds = boxOf(grid);
@@ -515,22 +601,20 @@ export function useDockMove(options: Options) {
       },
       onDrop(preview) {
         committed = true;
-        const pickupCrop = liftedPanel ? cropTo(pickupBox, preview.landing) : FULL;
-        const boxes = animated ? visualBoxes(pickupCrop) : null;
+        const boxes = animated ? visualBoxes() : null;
         const tabPickup = ghost && { ghost, box: boxOf(ghost) };
         ghost = undefined;
         const velocity = performance.now() - sampledAt > 80 ? STILL : speed;
         clear();
-        // Reconcile before animating: the live chart observes the committed size at release.
-        flushSync(() => live.current.onDrop(preview.edit));
+        // Commit before animating: the live chart observes the committed size at release.
+        live.current.onDrop(preview.edit);
         if (boxes) transition(boxes, tabPickup, velocity, { afterDrop: true });
         return undefined;
       },
       onEnd() {
-        if (committed) return;
-        const canReturn = animated && available() && root.getAttribute('data-dock-gesturing') === 'held';
-        const crop = liftedPanel && displayed ? cropTo(pickupBox, displayed.landing) : FULL;
-        const boxes = canReturn ? visualBoxes(crop) : null;
+        if (committed || clearHeld.current !== clear) return;
+        const canReturn = animated && available() && (raised || regrab);
+        const boxes = canReturn ? visualBoxes() : null;
         const tabPickup = canReturn && ghost ? { ghost, box: boxOf(ghost) } : undefined;
         if (tabPickup) ghost = undefined;
         clear();
@@ -538,7 +622,6 @@ export function useDockMove(options: Options) {
         if (available()) tab.focus({ preventScroll: true });
       },
     });
-    if (began) clearHeld.current = clear;
     return began;
   }
 

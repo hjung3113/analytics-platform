@@ -284,7 +284,8 @@ export type ObservedApply = { counts: ImportApplyCounts; status: ImportJobStatus
 export type ApplySnapshot =
   | { kind: 'current'; counts: ImportApplyCounts; status: ImportJobStatus }
   | { kind: 'last_confirmed'; counts: ImportApplyCounts; status: ImportJobStatus }
-  | { kind: 'unconfirmed' };
+  /** `afterApply`: apply calls were sent and nothing about them could be read. */
+  | { kind: 'unconfirmed'; afterApply?: boolean };
 
 export function observedFromDetail(detail: ImportDetail | null | undefined): ObservedApply | null {
   if (!detail?.applyCounts) return null;

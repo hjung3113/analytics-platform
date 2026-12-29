@@ -13,12 +13,12 @@ function decodePreference<T>(raw: string | null, decode: (raw: string) => T | nu
 }
 
 /** Shared legacy sources are consumed once, even if browser storage refuses migration or cleanup. */
-export function readBrowserPreference<T>(key: string, options: { legacyKey: string; decode: (raw: string) => T | null; fallback: T; decodeLegacy?: (raw: string) => T | null; migrate?: (value: T) => boolean }): T {
+export function readBrowserPreference<T>(key: string, options: { legacyKey?: string; decode: (raw: string) => T | null; fallback: T; decodeLegacy?: (raw: string) => T | null; migrate?: (value: T) => boolean }): T {
   try {
     const storage = localStorage;
     const current = storage.getItem(key);
     // Section booleans already use an owned key; they are not migration sources.
-    if (key === options.legacyKey) return decodePreference(current, options.decode, options.fallback);
+    if (options.legacyKey === undefined || key === options.legacyKey) return decodePreference(current, options.decode, options.fallback);
     let consumed = consumedLegacy.get(storage);
     if (!consumed) { consumed = new Map(); consumedLegacy.set(storage, consumed); }
     let source = consumed.get(options.legacyKey);

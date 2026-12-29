@@ -1,9 +1,9 @@
 // Param judgments of the regression suite reads (#1479 D-c). A refusal is a message for the engine's params judgment (`error` outcome).
 
+import { isUuid } from '../../../lib/input/fields.js';
 import { parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };
 
 export const SUITE_SORT_IDS = ['updatedAt', 'name', 'createdAt'] as const;
@@ -17,13 +17,13 @@ export function parseSuitesParams(params: Record<string, unknown>): { ok: true; 
   const parsed = parseListParams(params, SUITE_SORT_IDS, {}, { id: 'updatedAt', desc: true });
   if (!parsed.ok) return parsed;
   if (params.datasetId === undefined) return parsed;
-  if (typeof params.datasetId !== 'string' || !UUID.test(params.datasetId)) return { ok: false, message: 'datasetId must be a uuid string' };
+  if (!isUuid(params.datasetId)) return { ok: false, message: 'datasetId must be a uuid string' };
   return { ok: true, value: { ...parsed.value, datasetId: params.datasetId.toLowerCase() } };
 }
 
 export function parseSuiteDetailParams(params: Record<string, unknown>): { ok: true; value: string } | Fail {
   const v = params.suiteId;
-  return typeof v === 'string' && UUID.test(v) ? { ok: true, value: v.toLowerCase() } : { ok: false, message: 'suiteId must be a uuid string' };
+  return isUuid(v) ? { ok: true, value: v.toLowerCase() } : { ok: false, message: 'suiteId must be a uuid string' };
 }
 
 export function parseSuiteRunsParams(params: Record<string, unknown>): { ok: true; value: { suiteId: string; page: number; pageSize: number } } | Fail {

@@ -1,9 +1,10 @@
 import { MoreHorizontal, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '@ap/kernel';
-import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, useImeEnterGuard, useSurfacePaused } from '@ap/ui';
+import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, useImeEnterGuard } from '@ap/ui';
 import { MAX_SHEETS, type Sheet } from './boardModel';
 import { boardText } from './text';
+import { useTabRow } from './useTabRow';
 
 export type SheetTabsProps = {
   sheets: readonly Sheet[];
@@ -28,37 +29,21 @@ export function SheetTabs({ sheets, activeId, panelId, onSwitch, onAdd, onRename
   const { lang } = useI18n();
   const text = boardText(lang);
   const [editing, setEditing] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
-  // A tab drag cannot finish on a covered board.
-  const paused = useSurfacePaused();
-  if (paused && dragging !== null) setDragging(null);
-  const list = useRef<HTMLDivElement>(null);
+  const { list, dragging, tabOf, onKeyDown, dragProps } = useTabRow({ ids: sheets.map(s => s.id), onMove });
   const refocus = useRef<string | null>(null);
   const renameNext = useRef(false);
   const ime = useImeEnterGuard();
   const active = sheets.find(s => s.id === activeId) ?? sheets[0];
   const activeIndex = sheets.findIndex(s => s.id === active.id);
   const full = sheets.length >= MAX_SHEETS;
-  const tabs = () => Array.from(list.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
 
   useEffect(() => {
     if (editing !== null || refocus.current === null) return;
     const id = refocus.current;
     refocus.current = null;
-    tabs().find(tab => tab.dataset.sheetId === id)?.focus();
-  }, [editing]);
+    tabOf(id)?.focus();
+  });
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = tabs();
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    if (at === -1) return;
-    const target = event.key === 'ArrowRight' ? items[(at + 1) % items.length]
-      : event.key === 'ArrowLeft' ? items[(at - 1 + items.length) % items.length]
-        : event.key === 'Home' ? items[0] : event.key === 'End' ? items[items.length - 1] : null;
-    if (!target) return;
-    event.preventDefault();
-    target.focus();
-  };
   const commit = (id: string, name: string) => { refocus.current = id; onRename(id, name); setEditing(null); };
 
   return <div data-board-sheet-strip className="flex h-[41px] shrink-0 items-stretch border-t border-border-subtle bg-surface-sidebar">
@@ -76,12 +61,8 @@ export function SheetTabs({ sheets, activeId, panelId, onSwitch, onAdd, onRename
           onBlur={event => { if (editing === sheet.id) commit(sheet.id, event.currentTarget.value); }}
           className="my-1 w-36 shrink-0 rounded-sm border border-border-control bg-surface-card px-2 text-sm" />
         : <button key={sheet.id} type="button" role="tab" id={`board-tab-${sheet.id}`} data-sheet-id={sheet.id} aria-selected={sheet.id === active.id} aria-controls={panelId}
-          tabIndex={sheet.id === active.id ? 0 : -1} draggable
+          tabIndex={sheet.id === active.id ? 0 : -1} {...dragProps(sheet.id)}
           onClick={() => onSwitch(sheet.id)} onDoubleClick={() => setEditing(sheet.id)}
-          onDragStart={event => { setDragging(sheet.id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', sheet.id); }}
-          onDragOver={event => { if (dragging !== null) event.preventDefault(); }}
-          onDrop={event => { event.preventDefault(); if (dragging !== null && dragging !== sheet.id) onMove(dragging, sheets.findIndex(s => s.id === sheet.id)); setDragging(null); }}
-          onDragEnd={() => setDragging(null)}
           className={cn('relative max-w-48 shrink-0 truncate border-r border-border-subtle px-4 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
             sheet.id === active.id ? 'bg-surface-row-selected font-semibold text-text-primary' : 'text-text-secondary hover:bg-surface-row-hover',
             dragging === sheet.id && 'opacity-50')}>

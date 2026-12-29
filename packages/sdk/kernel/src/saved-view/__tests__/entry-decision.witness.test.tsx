@@ -1,12 +1,15 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { useLayoutEffect, useState } from 'react';
+import { useContext, useLayoutEffect, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type PlatformAdapter, type SavedViewSupport } from '@ap/contracts';
 import { useHostPlatform, useLeaveRequest, useSavedViews } from '../../host';
+import { AppContext } from '../../platform/contexts';
 import { readHistoryIdx } from '../../platform/navigationGuard';
+import { slotScreenKey } from '../table-slots';
+import { PANELS_SLOT } from '../useSavedViewPanels';
 import { createRegistry, I18nProvider, PlatformProvider, useSavedViewSupport, useUnsavedGuard } from '../../index';
-import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView, testSession, testSpace, ToastProbe, useTestSavedViewTableSlots } from '../../testing';
+import { createFakeSavedViewStore as createFakeStore, noContext, testAdapter, testSavedView, testSession, testSpace, ToastProbe } from '../../testing';
 
 const deadline = 3000;
 const beforeDeadline = 2900;
@@ -82,6 +85,8 @@ function reference(arrival: Arrival, events: readonly Event[]): Observation {
         held = false;
         originalDeadlineApplies = false;
         result.toasts = 0;
+        // The panels start again with the session, so an open view hands its own out once more (#4733).
+        result.slots += Number(result.selected !== null);
         break;
       case 'deadline':
       case 'scope-deadline':
@@ -204,7 +209,8 @@ it.each(scenarios)('matches the entry model for %s arrival and %j', async (arriv
     views = useSavedViews();
     leave = useLeaveRequest();
     useUnsavedGuard(events.includes('pick'), { leaves: 'address' });
-    const slots = useTestSavedViewTableSlots('home', host.global.scopeId);
+    const app = useContext(AppContext);
+    const slots = app?.internal.savedViewSlots.screen(slotScreenKey('home', host.global.scopeId, '', PANELS_SLOT));
     useLayoutEffect(() => {
       if (!slots) return;
       const apply = slots.apply.bind(slots);

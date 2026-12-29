@@ -1,4 +1,5 @@
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 // uploadAttachmentCommand integration tests — issue #393.
 //
 // The POST /attachments mutation frame (transaction + advisory lock +
@@ -25,6 +26,7 @@ import Fastify from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import {
   type StorageBackend,
@@ -32,13 +34,14 @@ import {
   type StoragePutInput,
   StorageUnavailableError,
 } from '../../../lib/storage/index.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { createEntityLinksService } from '../../entity-links/service.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { createVocReadService } from '../../voc/read-service.js';
 import { type AttachmentsService, createAttachmentsService } from '../service.js';
+import { vocFollowUpReader } from '../../voc/follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -184,7 +187,7 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
     dbHandle = createDb(APP_URL);
     migrateHandle = createDb(MIGRATE_URL);
     storage = createFakeStorage();
-    const auditService = createAuditService();
+    const auditService = createAuditService(CORE_AUDIT_EVENTS);
     const checkService = createCheckService({ db: dbHandle.db });
     const idempotencyService = createIdempotencyService();
     const vocReadService = createVocReadService({
@@ -194,7 +197,8 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
         db: dbHandle.db,
         checkService,
         auditService,
-        providers: buildEntityLinkProviders(),
+        providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
+        vocFollowUp: vocFollowUpReader,
       }),
     });
     serviceDeps = {
@@ -345,9 +349,9 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
     const key = randomUUID();
     const args = commandArgs({ actorId: ghostActorId, idempotencyKey: key });
 
-    // The original pg error is rethrown as-is (no wrapping) — code 23503.
+    // The query error is rethrown as-is: Drizzle's wrapper with the pg error (23503) in `cause`.
     await expect(attachmentsService.uploadAttachmentCommand(args)).rejects.toMatchObject({
-      code: '23503',
+      cause: { code: '23503' },
     });
 
     const puts = storagePuts();
@@ -455,7 +459,7 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
       let waiting = 0;
       while (Date.now() < deadline && waiting === 0) {
         const res = await migrateHandle.pool.query<{ n: number }>(
-          "select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted",
+          `select count(*)::int as n from ${LOCKS_IN_THIS_DATABASE} l where locktype = 'advisory' and not granted`,
         );
         waiting = res.rows[0]?.n ?? 0;
         if (waiting === 0) await new Promise<void>((resolve) => setTimeout(resolve, 25));

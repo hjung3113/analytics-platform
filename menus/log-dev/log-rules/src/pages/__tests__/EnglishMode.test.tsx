@@ -165,7 +165,7 @@ describe('validation rules screens in English mode (#3761)', () => {
     mount(`&tab=coverage&modelId=${modelId}&softwareId=${softwareId}&focus=ROBOT%2FREADY`);
     expect(await screen.findByRole('link', { name: 'Model specification' })).toBeTruthy();
     expect(await screen.findByText('Model basis: 1 specification requirement')).toBeTruthy();
-    expect(screen.getByText('Specification coverage 100% · Composition information, not a pass result')).toBeTruthy();
+    expect(await screen.findByText('Specification coverage 100% · Composition information, not a pass result')).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'View ROBOT/READY detail' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Declaring Rules' })).toBeTruthy();
     const dialog = await screen.findByRole('dialog');
@@ -258,7 +258,7 @@ describe('dataset routes in English mode (#3761)', () => {
     const search = await screen.findByPlaceholderText("모델 코드·이름 검색");
     fireEvent.change(search, { target: { value: 'Retired' } });
     await waitFor(() => expect(screen.queryByRole('listbox')?.textContent).not.toContain('Etch tool'));
-    fireEvent.click(screen.getByRole('option', { name: 'Retired tool · ACME (비활성)' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Retired tool · ACME (비활성)' }));
     await waitFor(() => expect(picker.textContent).toBe('Retired tool · ACME (비활성)'));
     fireEvent.click(screen.getByRole('button', { name: 'switch' }));
     expect(picker.textContent).toBe('Retired tool · ACME (Inactive)');

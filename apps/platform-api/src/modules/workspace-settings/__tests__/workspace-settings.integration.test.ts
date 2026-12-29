@@ -10,6 +10,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
 import { denyCapability, grantCapability } from '../../../test-support/permissions-fixtures.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -185,7 +186,7 @@ describe.skipIf(!runIntegration)('workspace settings (#195)', () => {
 
   it.each([
     {},
-    { 'voc-task': { good_min_percent: 80 } },
+    { 'voc-task': {} },
     { unknown: { good_min_percent: 80, warn_min_percent: 50 } },
     { 'milestone-outcome': { good_min_percent: 80, warn_min_percent: 50 } },
     { 'voc-task': { good_min_percent: 80, warn_min_percent: 50, extra: 1 } },
@@ -244,6 +245,119 @@ describe.skipIf(!runIntegration)('workspace settings (#195)', () => {
       ).rows,
     ).toEqual(before.rows);
     expect(await auditCount()).toBe(0);
+  });
+
+  it('A1: merges a single cutoff with the stored pair under the lock so another admin warn survives', async () => {
+    const first = await request('PATCH', adminCookie, {
+      coverage_thresholds: { 'voc-task': { warn_min_percent: 50 } },
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.json<SettingsBody>().coverage_thresholds['voc-task']).toEqual({
+      good_min_percent: 75,
+      warn_min_percent: 50,
+    });
+
+    const second = await request('PATCH', adminCookie, {
+      coverage_thresholds: { 'voc-task': { good_min_percent: 85 } },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json<SettingsBody>().coverage_thresholds['voc-task']).toEqual({
+      good_min_percent: 85,
+      warn_min_percent: 50,
+    });
+
+    const audit = await migrateHandle.pool.query<{ detail: unknown }>(
+      "select detail from core.audit_log where workspace_id = $1 and event_type = 'workspace_settings_updated' order by created_at asc, id asc",
+      [WORKSPACE_ID],
+    );
+    expect(audit.rows).toEqual([
+      {
+        detail: {
+          changes: {
+            coverage_thresholds: {
+              'voc-task': {
+                from: { good_min_percent: 75, warn_min_percent: 40 },
+                to: { good_min_percent: 75, warn_min_percent: 50 },
+              },
+            },
+          },
+        },
+      },
+      {
+        detail: {
+          changes: {
+            coverage_thresholds: {
+              'voc-task': {
+                from: { good_min_percent: 75, warn_min_percent: 50 },
+                to: { good_min_percent: 85, warn_min_percent: 50 },
+              },
+            },
+          },
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    { 'voc-task': { good_min_percent: 40 } },
+    { 'voc-task': { good_min_percent: 30 } },
+    { 'voc-task': { warn_min_percent: 75 } },
+    { 'voc-task': { warn_min_percent: 80 } },
+  ])(
+    'rejects a single-cutoff PATCH whose merged pair breaks warn < good (%j) without writing or materializing a row',
+    async (coverage_thresholds) => {
+      const response = await request('PATCH', adminCookie, { coverage_thresholds });
+      expect(response.statusCode).toBe(422);
+      expect(response.json<{ code: string }>().code).toBe('validation.failed');
+      expect((await request('GET', adminCookie)).json<SettingsBody>().coverage_thresholds).toEqual(
+        defaultBands,
+      );
+      expect(await auditCount()).toBe(0);
+      expect(
+        (
+          await appHandle.pool.query(
+            'select * from core.workspace_settings where workspace_id = $1',
+            [WORKSPACE_ID],
+          )
+        ).rowCount,
+      ).toBe(0);
+    },
+  );
+
+  it('rejects a single-cutoff PATCH invalid against a previously saved cutoff and lets full-pair and later same-cutoff writes succeed', async () => {
+    const raiseWarn = await request('PATCH', adminCookie, {
+      coverage_thresholds: { 'voc-task': { warn_min_percent: 60 } },
+    });
+    expect(raiseWarn.statusCode).toBe(200);
+
+    const staleGood = await request('PATCH', adminCookie, {
+      coverage_thresholds: { 'voc-task': { good_min_percent: 55 } },
+    });
+    expect(staleGood.statusCode).toBe(422);
+    expect(staleGood.json<{ code: string }>().code).toBe('validation.failed');
+    expect((await request('GET', adminCookie)).json<SettingsBody>().coverage_thresholds['voc-task']).toEqual({
+      good_min_percent: 75,
+      warn_min_percent: 60,
+    });
+    expect(await auditCount()).toBe(1);
+
+    const fullPair = await request('PATCH', adminCookie, {
+      coverage_thresholds: { 'voc-task': { good_min_percent: 90, warn_min_percent: 55 } },
+    });
+    expect(fullPair.statusCode).toBe(200);
+    expect(fullPair.json<SettingsBody>().coverage_thresholds['voc-task']).toEqual({
+      good_min_percent: 90,
+      warn_min_percent: 55,
+    });
+
+    const laterSameCutoff = await request('PATCH', adminCookie, {
+      coverage_thresholds: { 'voc-task': { good_min_percent: 82 } },
+    });
+    expect(laterSameCutoff.statusCode).toBe(200);
+    expect(laterSameCutoff.json<SettingsBody>().coverage_thresholds['voc-task']).toEqual({
+      good_min_percent: 82,
+      warn_min_percent: 55,
+    });
   });
 
   async function actorCookie(roleLevel: 'admin' | 'developer' | 'user', denied = false) {
@@ -345,7 +459,7 @@ describe.skipIf(!runIntegration)('workspace settings (#195)', () => {
       let waiting = 0;
       for (let attempt = 0; attempt < 200 && waiting < 3; attempt++) {
         const locks = await migrateHandle.pool.query<{ count: string }>(
-          `select count(distinct w.pid)::text as count from pg_locks w join pg_locks t on t.pid = w.pid where not w.granted and t.relation = 'core.workspace_settings'::regclass`,
+          `select count(distinct w.pid)::text as count from ${LOCKS_IN_THIS_DATABASE} w join pg_locks t on t.pid = w.pid where not w.granted and t.relation = 'core.workspace_settings'::regclass`,
         );
         waiting = Number(locks.rows[0]?.count ?? 0);
         if (waiting < 3) await new Promise((resolve) => setTimeout(resolve, 10));

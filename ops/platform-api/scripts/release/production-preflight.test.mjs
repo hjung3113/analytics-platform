@@ -370,6 +370,16 @@ test('ops gitignore covers .env.production but not its example', () => {
   assert.ok(!ignore.some((l) => /\.env\.production\.example|^\.env\.\*$/.test(l)));
 });
 
+// Compose 2.24.0 turns an unquoted number into `%!s(int=3001)` when a second file adds to the same environment (#4792).
+test('compose files: every number and boolean in an environment mapping is quoted', () => {
+  for (const file of [production, smoke]) {
+    const blocks = file.match(/^ {4}environment:\n(?: {6}.*\n)+/gm);
+    assert.ok(blocks.length > 5, 'the environment mappings are found');
+    for (const block of blocks)
+      assert.doesNotMatch(block, /: +([-+]?\d+(\.\d+)?|true|false|yes|no|on|off) *(#.*)?$/im);
+  }
+});
+
 test('production compose: no mock IdP, no fixture seed, production mode, real OIDC', () => {
   assert.doesNotMatch(production, /mock-oauth2-server|network_mode|^ {2}oidc:/m);
   assert.doesNotMatch(production, /SEED_MODE: (core|personas|scale)/);

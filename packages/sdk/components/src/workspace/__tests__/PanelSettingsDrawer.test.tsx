@@ -65,7 +65,7 @@ it('reaches both segments by keyboard and captures the current selection on hold
   await userEvent.tab();
   expect(document.activeElement).toBe(radio('따라가기'));
   fireEvent.keyDown(radio('따라가기'), { key: 'ArrowRight' });
-  expect(document.activeElement).toBe(radio('붙잡기'));
+  expect(document.activeElement).toBe(radio('선택 유지'));
   expect(update.mock.lastCall?.[0].instances[0].inputs).toEqual([{ ...link, mode: 'hold', value: active }]);
 });
 

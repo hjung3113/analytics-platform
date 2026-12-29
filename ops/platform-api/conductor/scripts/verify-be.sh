@@ -29,8 +29,8 @@ print_summary() {
 }
 run_check be-tsc "$L/be-tsc.log" pnpm --filter @ap/platform-api exec tsc --noEmit
 run_check typecheck "$L/typecheck.log" feature_ops feature:typecheck
-run_check boundaries "$L/boundaries.log" node "$FEATURE_OPS/scripts/check-boundaries.mjs"
-run_check boundaries-test "$L/boundaries-test.log" node "$FEATURE_OPS/scripts/check-boundaries.test.mjs"
+run_check boundaries "$L/boundaries.log" node tooling/architecture/check-boundaries.mjs
+run_check boundaries-test "$L/boundaries-test.log" node tooling/architecture/check-boundaries.test.mjs
 run_check drift "$L/drift.log" feature_ops gate:db-migration-drift
 if { git diff --name-only origin/develop...HEAD; git status --short; } | grep -q "$FEATURE_SHARED"; then
   run_check shared-vitest "$L/shared.log" run_vitest "$FEATURE_SHARED"; fi

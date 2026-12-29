@@ -9,20 +9,56 @@ const answerIds = ['motion-breakdown', 'motion-distribution', 'motion-equipment'
 const pane = (page: Page, id: string) => page.locator(`[data-dock-panel="${id}"]`);
 const tab = (page: Page, id: string) => page.locator(`[data-tab-panel-id="${id}"]`);
 const trend = (page: Page) => pane(page, 'default-trend');
+const selection = (page: Page) => page.getByRole('region', { name: '분석 선택 요약' });
+const exclusion = (page: Page, id: string) => pane(page, id).getByText(/^선택 미적용/);
+/** Mock runs of the ten PHOTO equipment on these December days: one run every seven hours on a fixed wall-clock grid (#4865). */
+const runsOn = (fromDay: number, toDay: number) => {
+  const next = (day: number) => Math.ceil((Date.UTC(2026, 11, day) - Date.UTC(2026, 8, 19, 12, 30)) / (7 * 3_600_000));
+  return 10 * (next(toDay + 1) - next(fromDay));
+};
+const detachedNotice = '선택 미적용 · 구간 분포의 연결이 해제돼 있습니다.';
+
+test('legacy and v1 workbench addresses restore the distribution link independently of the trend range', async ({ page, context }, testInfo) => {
+  const address = drillPath + '&trendRange=12-03/12-04';
+  await page.goto(address);
+  const comparison = (tab: Page) => tab.getByRole('region', { name: '다른 설비와 비교', exact: true });
+  await expect(selection(page)).toContainText(/12-04 · [\d,]+회차/);
+  await expect(exclusion(page, 'motion-distribution')).toHaveCount(0);
+  await expect(comparison(page)).toHaveCount(0);
+  await trend(page).getByRole('button', { name: '구간 분포 연결됨', exact: true }).click();
+  await expect(exclusion(page, 'motion-distribution')).toHaveText(detachedNotice);
+  await expect.poll(() => query(page).get('distributionLink')).toBe('detached');
+  const detached = page.url();
+  const source = 'PHOTO0103/PM/PM1/Pump';
+  const active = 'PHOTO0105/PM/PM1/Pump';
+  const restored = new URL(detached);
+  restored.searchParams.append('compareSource', source);
+  restored.searchParams.append('compareSource', active);
+  restored.searchParams.set('compareActive', active);
+  const arrival = await context.newPage();
+  try {
+    await arrival.goto(restored.href);
+    await expect(exclusion(arrival, 'motion-distribution')).toHaveText(detachedNotice);
+    await expect(exclusion(arrival, 'motion-breakdown')).toHaveCount(0);
+    await expect(selection(arrival)).toContainText(/12-04 · [\d,]+회차/);
+    const tabs = comparison(arrival).getByRole('tab');
+    await expect(tabs).toHaveCount(2);
+    await expect(tabs.nth(0)).toHaveAccessibleName('PHOTO0103 · PM1 · Pump');
+    await expect(tabs.nth(1)).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
+    await expect(comparison(arrival).getByRole('tab', { selected: true })).toHaveAccessibleName('PHOTO0105 · PM1 · Pump');
+    await expect(comparison(arrival).getByRole('img', { name: '설비별 실행 시간 분포', exact: true })).toBeVisible();
+    await evidence(arrival, testInfo, '4061-v1-detached-comparison');
+    await trend(arrival).getByRole('button', { name: '구간 분포 연결 해제됨', exact: true }).click();
+    await expect(exclusion(arrival, 'motion-distribution')).toHaveCount(0);
+    expect(query(arrival).has('distributionLink')).toBe(false);
+    expect(query(arrival).get('trendRange')).toBe('12-03/12-04');
+  } finally {
+    await arrival.close();
+  }
+});
 
 async function visibleAnswers(page: Page) {
   for (const id of answerIds) await expect(pane(page, id)).toHaveAttribute('data-dock-visible', 'true');
-}
-
-async function expectPopulation(page: Page, panel: string, label: string) {
-  const population = pane(page, panel).getByRole('group', { name: label, exact: true });
-  await expect(population).toHaveText(new RegExp(`^${label}PM1 · Pump · 설비 [\\d,]+대 · [\\d,]+건$`));
-  await expect(population.locator('svg[aria-hidden="true"]')).toHaveCount(1);
-  expect(await population.locator('span[title]').evaluate(text => {
-    const line = text.getBoundingClientRect();
-    const labelBox = text.previousElementSibling!.getBoundingClientRect();
-    return text.scrollWidth <= text.clientWidth && Math.abs(labelBox.top - line.top) <= 1;
-  })).toBe(true);
 }
 
 async function expectTrendOrder(source: Locator, after: Locator) {
@@ -48,6 +84,9 @@ async function drag(page: Page, target: Locator, from: number, to: number) {
 
 test.beforeEach(async ({ page }) => { await signInAs(page, 'admin'); });
 
+/** The address value of the days a trend control shows, as `12-03 → 12-05`. */
+const rangeOf = (label: string) => { const [from, to = from] = label.split(' → '); return `${from}/${to}`; };
+
 test('uses the accepted dock after a live drill and restores the classic panels on exit', async ({ page }) => {
   await page.goto(queryPath + pins);
   await expect(pane(page, 'current')).toBeVisible();
@@ -70,7 +109,7 @@ test('uses the accepted dock after a live drill and restores the classic panels 
   expect(table.y).toBeGreaterThan(bottom.y + bottom.height);
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '패널 추가', exact: true });
-  await expect(picker.getByRole('button', { name: /추세|히스토그램/ })).toHaveCount(0);
+  await expect(picker.getByRole('option', { name: /추세|히스토그램/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await tree.locator('[data-id="PM/Pump"]').getByText('Pump', { exact: true }).first().click();
   await expect(pane(page, 'motion-breakdown')).toHaveCount(0);
@@ -78,7 +117,7 @@ test('uses the accepted dock after a live drill and restores the classic panels 
   await expect(pane(page, 'current')).toBeVisible();
 });
 
-test('opens a deep link with local selection, preserves it in split and toggles the compact drawer layout', async ({ page }) => {
+test('opens a deep link, writes a direct selection at release, preserves it in split and toggles the compact drawer layout', async ({ page }) => {
   await page.goto(drillPath + pins);
   await visibleAnswers(page);
   const source = trend(page);
@@ -86,15 +125,15 @@ test('opens a deep link with local selection, preserves it in split and toggles 
   const rail = source.locator('[data-chart-direct-range]');
   const label = source.locator('[data-motion-range]');
   await expect(rail).toBeVisible();
-  for (const id of answerIds) await expectPopulation(page, id, '전체 기간');
+  await expect(selection(page)).toContainText(/회차 · 선택 없음/);
   await expect(pane(page, 'motion-equipment').getByRole('columnheader', { name: '건수', exact: true })).toBeVisible();
   const trendControls = source.locator('header').filter({ has: page.locator('[data-motion-range]') });
   await expectTrendOrder(source, trendControls.getByRole('button', { name: '확대', exact: true }));
   await drag(page, rail, 0.2, 0.55);
   await expect(label).toHaveText(/12-\d{2} → 12-\d{2}/);
-  for (const id of answerIds) await expectPopulation(page, id, '선택 구간');
-  expect(query(page).has('trendRange')).toBe(false);
+  await expect(selection(page)).toContainText(/2026-12-\d{2} · [\d,]+회차/);
   const chosen = await label.innerText();
+  await expect.poll(() => query(page).get('trendRange')).toBe(rangeOf(chosen));
   const end = source.getByRole('slider', { name: '구간 끝', exact: true });
   await end.press('End');
   await expect(label).toHaveText(/12-10$/);
@@ -107,6 +146,7 @@ test('opens a deep link with local selection, preserves it in split and toggles 
   await expect(label).toHaveText(/12-09$/);
   await source.getByRole('button', { name: '구간 지우기' }).click();
   await expect(label).toHaveText('전체 기간');
+  await expect.poll(() => query(page).has('trendRange')).toBe(false);
   expect(chosen).not.toContain('전체 기간');
   await source.getByRole('radio', { name: '겹쳐 보기' }).click();
   await drag(page, rail, 0.2, 0.55);
@@ -118,17 +158,17 @@ test('opens a deep link with local selection, preserves it in split and toggles 
   await equipment.getByRole('button', { name: /상세 열기$/ }).first().click();
   await expect.poll(() => query(page).has('focus')).toBe(true);
   await expect(pane(page, 'motion-distribution')).toHaveAttribute('data-dock-visible', 'false');
-  await expectPopulation(page, 'motion-breakdown', '전체 기간');
-  await expectPopulation(page, 'motion-equipment', '전체 기간');
+  await expect(pane(page, 'motion-breakdown')).toHaveAttribute('data-dock-visible', 'true');
+  await expect(pane(page, 'motion-equipment')).toHaveAttribute('data-dock-visible', 'true');
   await page.getByRole('button', { name: '상세 닫기', exact: true }).click();
   await expect(pane(page, 'motion-distribution')).toHaveAttribute('data-dock-visible', 'true');
   for (const id of ['previous', 'current', 'table']) {
     await tab(page, id).click();
-    await expect(pane(page, id).getByText('조회 기간 전체 · 선택 구간 미적용', { exact: true })).toBeVisible();
+    await expect(exclusion(page, id)).toHaveCount(0);
   }
 });
 
-test('adds three visible answers below a layout arranged before entering the drill', async ({ page }) => {
+test('opens the three answers at their declared places in a layout arranged before entering the drill, the breakdown in the group of the current step', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('platform:workspace:v2:admin:hw-time:hw-time-v2', JSON.stringify({
       version: 2, preset: 'step', layout: { mode: 'fit', root: { type: 'branch', dir: 'row', sizes: [45, 55], children: [
@@ -139,12 +179,22 @@ test('adds three visible answers below a layout arranged before entering the dri
   });
   await page.goto(drillPath);
   await visibleAnswers(page);
-  const current = tab(page, 'current').locator('xpath=ancestor::*[@role="tablist"][1]');
-  await expect(current.locator(tab(page, 'previous'))).toHaveCount(1);
-  await expect(pane(page, 'current')).toHaveAttribute('data-dock-visible', 'true');
+  const tabsBeside = (id: string) => () => tab(page, id).locator('xpath=ancestor::*[@role="tablist"][1]').locator('[data-tab-panel-id]')
+    .evaluateAll(tabs => tabs.map(each => each.getAttribute('data-tab-panel-id')));
+  // The two groups of the person stay, and the breakdown leads the one of `current` (hw-time.md S6).
+  await expect.poll(tabsBeside('tree')).toEqual(['tree']);
+  await expect.poll(tabsBeside('current')).toEqual(['motion-breakdown', 'current', 'previous']);
+  // The answers share the row of those groups: the only row below it is the trend.
+  const tree = (await tab(page, 'tree').boundingBox())!;
+  const trendTop = (await trend(page).boundingBox())!.y;
+  for (const id of answerIds) {
+    const answer = (await tab(page, id).boundingBox())!;
+    expect(Math.abs(answer.y - tree.y)).toBeLessThanOrEqual(1);
+    expect(answer.y).toBeLessThan(trendTop);
+  }
 });
 
-test('a direct edit clears a restored Brush range and reduced motion keeps the same result', async ({ page }) => {
+test('a direct edit replaces a restored Brush range and reduced motion keeps the same result', async ({ page }) => {
   const address = drillPath + '&trendRange=12-03/12-04';
   const select = async () => {
     await page.goto(address);
@@ -153,14 +203,95 @@ test('a direct edit clears a restored Brush range and reduced motion keeps the s
     await expect(label).toHaveText('12-03 → 12-04');
     const rail = source.locator('[data-chart-direct-range]');
     await drag(page, rail, 0.35, 0.66);
-    await expect.poll(() => query(page).has('trendRange')).toBe(false);
-    await expect(label).toHaveText(/12-\d{2} → 12-\d{2}/);
     await expect(label).not.toHaveText('12-03 → 12-04');
-    return label.innerText();
+    await expect(label).toHaveText(/12-\d{2} → 12-\d{2}/);
+    const chosen = await label.innerText();
+    await expect.poll(() => query(page).get('trendRange')).toBe(rangeOf(chosen));
+    return chosen;
   };
   const regular = await select();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await select()).toBe(regular);
+});
+
+test('writes a dragged range once at release and restores it after leaving the menu and going Back', async ({ page }) => {
+  await page.goto(drillPath);
+  await visibleAnswers(page);
+  const source = trend(page);
+  const rail = source.locator('[data-chart-direct-range]');
+  const label = source.locator('[data-motion-range]');
+  await expect(rail).toBeVisible();
+  const entries = await page.evaluate(() => history.length);
+  const box = (await rail.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.3, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, y, { steps: 8 });
+  await expect(label).not.toHaveText('전체 기간');
+  expect(query(page).has('trendRange')).toBe(false);
+  await page.mouse.up();
+  await expect.poll(() => query(page).has('trendRange')).toBe(true);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  const range = query(page).get('trendRange');
+  const chosen = await label.innerText();
+  expect(rangeOf(chosen)).toBe(range);
+  const answer = await selection(page).innerText();
+
+  await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: 'Configuration', exact: true }).click();
+  await expect(page).toHaveURL(/\/configuration/);
+  await page.goBack();
+  await visibleAnswers(page);
+  await expect(label).toHaveText(chosen);
+  expect(query(page).get('trendRange')).toBe(range);
+  await expect.poll(() => selection(page).innerText()).toBe(answer);
+});
+
+for (const [name, picked] of [
+  ['a date range', '&trendRange=12-05/12-06'],
+  ['an equipment', '&motionEquipment=PHOTO0105'],
+  ['an equipment and a date range', '&motionEquipment=PHOTO0105&trendRange=12-05/12-06'],
+] as const) {
+  test(`keeps the trend dates, the reason and the next actions in view with ${name} picked`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(drillPath + picked);
+    const source = trend(page);
+    const plot = source.locator('canvas').first();
+    await expect(plot).toBeVisible();
+    await expect(exclusion(page, 'default-trend')).toBeVisible();
+    const next = source.getByRole('group', { name: '다음 분석' });
+    await expect(next).toHaveCount(picked.includes('trendRange') ? 1 : 0);
+    const bottom = (locator: Locator) => locator.evaluate(node => node.getBoundingClientRect().bottom);
+    // Every box that scrolls between the plot and the panel must already show the plot's last line, which is the dates.
+    await expect.poll(() => plot.evaluate((node, pane) => {
+      const end = node.getBoundingClientRect().bottom;
+      const cuts: number[] = [];
+      for (let box = node.parentElement; box; box = box.parentElement) {
+        if (getComputedStyle(box).display !== 'contents') cuts.push(end - box.getBoundingClientRect().bottom);
+        if (box.matches(pane)) break;
+      }
+      return Math.max(...cuts);
+    }, '[data-dock-panel="default-trend"]')).toBeLessThanOrEqual(0.5);
+    const panelEnd = await bottom(source);
+    expect(await bottom(exclusion(page, 'default-trend'))).toBeLessThanOrEqual(panelEnd + 0.5);
+    if (picked.includes('trendRange')) expect(await bottom(next)).toBeLessThanOrEqual(panelEnd + 0.5);
+    await evidence(page, testInfo, `trend-in-view-${name.replaceAll(' ', '-')}`);
+  });
+}
+
+test('keeps a panel body inside the panel under the reason it ignores the selection', async ({ page }, testInfo) => {
+  await page.goto(drillPath + '&motionEquipment=PHOTO0105&distributionLink=detached');
+  for (const id of ['previous', 'current', 'motion-distribution']) {
+    await tab(page, id).click();
+    const body = pane(page, id);
+    await expect(exclusion(page, id)).toBeVisible();
+    await expect(body.locator('canvas').first()).toBeVisible();
+    // The pane scrolls. A full-height body under the reason overflows it by the height of the reason.
+    await expect.poll(() => body.evaluate(node => {
+      const scroller = node.closest('.scrollbar-panel') ?? node.querySelector('.scrollbar-panel')!;
+      return scroller.scrollHeight - scroller.clientHeight;
+    }), id).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, `reason-above-${id}`);
+  }
 });
 
 test.describe('overwriting an undrawable Brush', () => {
@@ -174,6 +305,7 @@ test.describe('overwriting an undrawable Brush', () => {
       const label = plot.locator('[data-motion-range]');
       if (hiddenByFilter) {
         await expect(next).toBeVisible();
+        await expect(plot.getByRole('button', { name: '구간 분포 연결됨', exact: true })).toBeVisible();
         await plot.getByRole('button', { name: '패널 표시 설정' }).click();
         const settings = page.getByRole('dialog', { name: '패널 표시 설정' });
         await settings.getByRole('button', { name: '필터 추가' }).click();
@@ -186,22 +318,18 @@ test.describe('overwriting an undrawable Brush', () => {
       await expect(next).toHaveCount(0);
       expect(query(page).get('trendRange')).toBe(brush);
       await drag(page, plot.locator('[data-chart-direct-range]'), 0.41, 0.75);
-      await expect.poll(() => query(page).has('trendRange')).toBe(false);
       await expect(label).toHaveText(/^12-(0[5-9]|10) → 12-(0[5-9]|10)$/);
-      const population = answerIds.map(id => pane(page, id).getByRole('group', { name: '선택 구간' }));
-      for (const panel of population) await expect(panel).toBeVisible();
+      await expect.poll(async () => query(page).get('trendRange') === rangeOf(await label.innerText())).toBe(true);
+      await visibleAnswers(page);
       const [from, to] = (await label.innerText()).split(' → ').map(date => Number(date.slice(3)));
-      const count = `PM1 · Pump · 설비 10대 · ${30 * (to! - from! + 1)}건`;
-      for (const panel of population) {
-        await expect(panel.locator('span[title]')).toHaveText(count);
-        if (hiddenByFilter) await expect(panel).toHaveAccessibleDescription('조회 조건 · 동작 시간');
-      }
-      await expect(next).toHaveCount(0);
+      await expect(selection(page)).toContainText(`· ${runsOn(from!, to!)}회차`);
+      for (const id of answerIds) await expect(exclusion(page, id)).toHaveCount(0);
+      await expect(next).toBeVisible();
     });
   }
 });
 
-const layoutKey = 'platform:workspace:v2:admin:hw-time:hw-time-v2';
+const layoutKey = 'platform:workspace:preference:v2:["admin","hw-time","hw-time-v2"]';
 const layoutMenu = (page: Page) => page.getByRole('button', { name: '배치', exact: true });
 
 test('offers one preset and preserves an edited layout through the drawer and reload', async ({ page }) => {
@@ -279,7 +407,7 @@ for (const intent of ['docked', 'hidden', 'floating'] as const) {
       expect(await activePins()).toContain('distribution');
       await expect(page.getByRole('menuitem', { name: /다시 보기.*분포|분포.*다시 보기/ })).toHaveCount(0);
       await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-      await expect(page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /히스토그램/ })).toHaveCount(0);
+      await expect(page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /히스토그램/ })).toHaveCount(0);
       await page.keyboard.press('Escape');
     };
     const expectReturn = async () => {
@@ -308,10 +436,11 @@ test('adds a panel to the compact tab group after editing tabs with the drawer o
   await tab(page, 'tree').click();
   await expect(tab(page, 'tree')).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: '패널 추가', exact: true }).click();
-  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /판정 비율 도넛/ }).click();
+  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /판정 비율 도넛/ }).click();
   const compactTabs = tab(page, 'motion-equipment').locator('xpath=ancestor::*[@role="tablist"][1]');
   await expect(compactTabs.locator(tab(page, 'donut'))).toHaveCount(1);
-  await expect(tab(page, 'motion-breakdown')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(page, 'donut')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(page, 'tree')).toHaveAttribute('aria-selected', 'true');
 });
 
 test('an in-flight range edit continues in the current answers after a verdict link', async ({ page }, testInfo) => {
@@ -333,29 +462,23 @@ test('an in-flight range edit continues in the current answers after a verdict l
   await page.mouse.move(box.x + box.width * 0.9, y, { steps: 8 });
   await page.mouse.up();
   await expect(source.locator('[data-direct-range-moving]')).toHaveCount(0);
-  for (const id of answerIds) await expectPopulation(page, id, '선택 구간');
+  await expect(selection(page)).toContainText(/2026-12-\d{2} · [\d,]+회차/);
   await expect(label).toHaveText(/^12-\d{2} → 12-\d{2}$/);
   const selected = await label.innerText();
   const band = source.getByRole('slider', { name: '구간 이동', exact: true });
   await expect(band).toHaveAttribute('aria-valuetext', selected.replace(' → ', ' – '));
   await expect(band).toHaveAttribute('data-active', '');
   const [from, to] = selected.split(' → ').map(date => Number(date.slice(3)));
-  const runs = 30 * (to! - from! + 1);
-  for (const id of answerIds) {
-    await expect(pane(page, id).getByRole('group', { name: '선택 구간', exact: true }))
-      .toHaveText(`선택 구간PM1 · Pump · 설비 10대 · ${runs}건`);
-  }
+  await visibleAnswers(page);
+  await expect(selection(page)).toContainText(`· ${runsOn(from!, to!)}회차`);
   await evidence(page, testInfo, 'verdict-link-current-range');
 
   await source.getByRole('button', { name: '구간 지우기', exact: true }).click();
   await expect(label).toHaveText('전체 기간');
   await expect(band).toHaveAttribute('tabindex', '-1');
   await expect(band).not.toHaveAttribute('data-active', '');
-  for (const id of answerIds) {
-    await expectPopulation(page, id, '전체 기간');
-    await expect(pane(page, id).getByRole('group', { name: '전체 기간', exact: true }))
-      .toHaveText('전체 기간PM1 · Pump · 설비 10대 · 240건');
-  }
+  await visibleAnswers(page);
+  await expect(selection(page)).toContainText(`${runsOn(3, 10)}회차 · 선택 없음`);
 });
 
 test.describe('raw table placement and reveal', () => {
@@ -364,7 +487,7 @@ test.describe('raw table placement and reveal', () => {
   const main = (page: Page) => page.locator('#platform-main');
   const scrollTop = (page: Page) => main(page).evaluate(node => node.scrollTop);
   const add = (page: Page) => page.getByRole('button', { name: '패널 추가', exact: true });
-  const choice = (page: Page) => page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: '원본 표', exact: true });
+  const choice = (page: Page) => page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: '원본 표', exact: true });
 
   const outerHeight = (page: Page, id: string) => tab(page, id).evaluate(node => Math.round(node.closest('.dv-groupview')!.getBoundingClientRect().height));
 
@@ -465,26 +588,94 @@ test.describe('raw table placement and reveal', () => {
     }
   });
 
+  function observeRawTableReveal(page: Page, trackScrollCalls = false) {
+    return main(page).evaluateHandle((node, trackScrollCalls) => {
+      const clampTop = (top: number) => Math.max(0, Math.min(node.scrollHeight - node.clientHeight, top));
+      const alignment = () => {
+        const row = node.querySelector('[data-tab-panel-id="table"]')?.closest('.dv-groupview');
+        if (!row) return null;
+        const page = row.closest('[data-platform-page]');
+        const chrome = ['[data-page-sticky-header]', '[data-query-bar][data-query-bar-collapsed]']
+          .reduce((height, selector) => height + (page?.querySelector(selector)?.getBoundingClientRect().height ?? 0), 0);
+        const top = node.scrollTop;
+        const underChrome = node.getBoundingClientRect().top + chrome;
+        const target = clampTop(top + row.getBoundingClientRect().top - underChrome);
+        return { top, target };
+      };
+      const attempts: { call: number; from: number; target: number; destination: number; immediate: number; positions: number[] }[] = [];
+      let calls = 0;
+      if (trackScrollCalls) {
+        const scroll = node.scrollTo;
+        node.addEventListener('scroll', () => {
+          const last = attempts.at(-1);
+          if (last?.call === calls) last.positions.push(node.scrollTop);
+        });
+        node.scrollTo = (...args: [options?: ScrollToOptions] | [x: number, y: number]) => {
+          // A new call can cancel the previous animation even if there is no row to measure or no immediate delta.
+          const call = ++calls;
+          const before = alignment();
+          const requestedTop = typeof args[0] === 'number' ? args[1] : args[0]?.top;
+          const destination = clampTop(requestedTop ?? node.scrollTop);
+          Reflect.apply(scroll, node, args);
+          // Read in the scroll call's own stack so a later frame cannot hide an animation in Reduce.
+          if (before) attempts.push({ call, from: before.top, target: before.target, destination, immediate: node.scrollTop, positions: [] });
+        };
+      }
+      return { alignment, observe: () => ({ final: alignment(), calls, attempts }) };
+    }, trackScrollCalls);
+  }
+
+  // The browser can round scroll offsets while Dockview positions rows at fractional pixels.
+  const tolerance = 1;
+
+  async function expectRawTableReveal(reveal: Awaited<ReturnType<typeof observeRawTableReveal>>) {
+    await expect.poll(() => reveal.evaluate(({ alignment }) => {
+      const current = alignment();
+      return current && current.top > 0 ? Math.abs(current.top - current.target) : Infinity;
+    }), { message: 'the raw-table reveal scrolls the row under the sticky chrome within the available scroll range' }).toBeLessThanOrEqual(tolerance);
+  }
+
   for (const input of ['mouse', 'keyboard'] as const) {
     test(`reveals a newly added table by ${input}`, async ({ page }, testInfo) => {
       await page.emulateMedia({ reducedMotion: input === 'keyboard' ? 'reduce' : 'no-preference' });
       await page.goto(drillPath);
       await visibleAnswers(page);
-      await main(page).evaluate(node => {
-        const scroll = node.scrollTo.bind(node);
-        Object.defineProperty(node, 'scrollTo', { value: (options: ScrollToOptions) => {
-          if (options.behavior) node.dataset.testScrollBehavior = options.behavior;
-          scroll(options);
-        } });
-      });
       await add(page).click();
+      const reveal = await observeRawTableReveal(page, true);
       if (input === 'mouse') await choice(page).click();
-      else await choice(page).press('Enter');
+      else {
+        const search = page.getByRole('dialog', { name: '패널 추가' }).getByRole('combobox');
+        await expect(search).toBeFocused();
+        await page.keyboard.type('원본 표');
+        await expect(choice(page)).toHaveAttribute('aria-selected', 'true');
+        await page.keyboard.press('Enter');
+      }
       await expect(rawTab(page)).toBeFocused();
       await expectRow(page);
+      await expectRawTableReveal(reveal);
       await expect(rawTab(page)).toBeInViewport();
-      expect(await scrollTop(page)).toBeGreaterThan(0);
-      await expect(main(page)).toHaveAttribute('data-test-scroll-behavior', input === 'keyboard' ? 'instant' : 'smooth');
+      const observed = await reveal.evaluate(({ observe }) => observe());
+      await testInfo.attach('raw-table-reveal-scroll', { body: JSON.stringify(observed), contentType: 'application/json' });
+      const movements = observed.attempts.filter(({ from, target }) => Math.abs(from - target) > tolerance);
+      expect(movements, 'the reveal has a scroll destination away from its starting position').not.toHaveLength(0);
+      if (input === 'keyboard') {
+        for (const { target, immediate } of movements) {
+          expect(Math.abs(immediate - target), 'the Reduce reveal reaches its destination synchronously').toBeLessThanOrEqual(tolerance);
+        }
+      } else {
+        const attempt = movements.at(-1);
+        const final = observed.final;
+        // Scroll notifications can coalesce. Compare the same-stack read with the later aligned offset.
+        const arrivedLater = !!attempt && !!final
+          && attempt.call === observed.calls
+          && Math.abs(attempt.immediate - attempt.from) <= tolerance
+          && Math.abs(attempt.immediate - attempt.destination) > tolerance
+          && Math.abs(attempt.immediate - final.top) > tolerance
+          && Math.abs(attempt.destination - final.top) <= tolerance
+          && Math.abs(attempt.destination - final.target) <= tolerance
+          && Math.abs(final.top - final.target) <= tolerance;
+        expect(arrivedLater, 'the last mouse reveal scroll reaches the aligned destination after its call returns').toBe(true);
+      }
       await evidence(page, testInfo, `raw-table-open-${input}`);
     });
   }
@@ -494,7 +685,7 @@ test.describe('raw table placement and reveal', () => {
     await visibleAnswers(page);
     await tab(page, 'current').click();
     await page.getByRole('group', { name: '다음 분석' }).getByRole('button', { name: '새 패널', exact: true }).click();
-    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('button', { name: '원본 표', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('option', { name: '원본 표', exact: true }).click();
     await expect(rawTab(page)).toBeFocused();
     await expectRow(page);
   });
@@ -663,10 +854,10 @@ test.describe('raw table placement and reveal', () => {
     await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-mode', 'stack');
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 445], ['default-trend', 295], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
   });
 
-  test('preserves L2 stored standalone row heights across load, hide and reopen (Hidden Panels and Panel Add)', async ({ page }) => {
+  test('preserves L2 stored standalone row heights across load, hide and reopen (the marked row, Hidden Panels and Panel Add)', async ({ page }, testInfo) => {
     await page.addInitScript(key => {
       localStorage.setItem(key, JSON.stringify({
         version: 2, preset: 'step',
@@ -696,17 +887,33 @@ test.describe('raw table placement and reveal', () => {
     // Hide keeps chart rows at 420 / 270 px; Panel Add marks a hidden panel as already present.
     await hideRawTable(page);
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    const reveal = await observeRawTableReveal(page);
     await add(page).click();
-    await expect(choice(page)).toBeDisabled();
-    await page.keyboard.press('Escape');
+    await expect(choice(page)).toContainText('이미 있음');
+    await expect(choice(page)).toBeEnabled();
 
-    // Reopen from Hidden Panels restores 480 px row height, focus and scroll.
+    // One press on the marked row shows the hidden panel again: 480 px row height, focus and scroll.
+    await choice(page).click();
+    await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(rawTab(page)).toBeFocused();
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 480]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await expectRow(page);
+    await expectRawTableReveal(reveal);
+    await expect(rawTab(page)).toBeInViewport();
+    await evidence(page, testInfo, 'l2-reopen-already-shown');
+
+    // Reopen from Hidden Panels restores the same.
+    await hideRawTable(page);
+    await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
+    await main(page).evaluate(node => { node.scrollTop = 0; });
     await reopenFromHidden(page);
     await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 480]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expectRawTableReveal(reveal);
+    await expect(rawTab(page)).toBeInViewport();
+    await evidence(page, testInfo, 'l2-reopen-hidden-panels');
 
     // Delete (unpin + delete), scroll back to top, then reopen via Panel Add (new row gets 570 px while saved chart rows stay 420 / 270 px).
     await deleteRawTable(page);
@@ -718,7 +925,9 @@ test.describe('raw table placement and reveal', () => {
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expectRawTableReveal(reveal);
+    await expect(rawTab(page)).toBeInViewport();
+    await evidence(page, testInfo, 'l2-reopen-panel-add');
   });
 
   test('preserves L3 stored closed-stack chart heights across load, open, close and reopen', async ({ page }) => {
@@ -749,12 +958,12 @@ test.describe('raw table placement and reveal', () => {
     // Open via chart selection action ("새 패널" -> "원본 표"): keeps 420 / 270 and opens new table row at 570 px.
     await tab(page, 'current').click();
     await page.getByRole('group', { name: '다음 분석' }).getByRole('button', { name: '새 패널', exact: true }).click();
-    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('button', { name: '원본 표', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('option', { name: '원본 표', exact: true }).click();
     await expect(rawTab(page)).toHaveAttribute('aria-selected', 'true');
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
 
     // Close (unpin + delete): chart rows stay 420 / 270 px.
     await deleteRawTable(page);
@@ -768,7 +977,7 @@ test.describe('raw table placement and reveal', () => {
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
   });
 
   test('preserves L6 stored stack shared-tab-group heights, position and focus across load, hide, delete and reopen', async ({ page }) => {
@@ -821,7 +1030,7 @@ test.describe('raw table placement and reveal', () => {
     await expect(rawTab(page)).toBeFocused();
     await expect.poll(() => maxHeightError(page, [['motion-breakdown', 420], ['default-trend', 270], ['table', 570]]), { timeout: 5000 }).toBeLessThanOrEqual(1);
     await expectRow(page);
-    expect(await scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
   });
 
   test('uses non-linked step-4 stack heights when the trend target differs from the drill', async ({ page }) => {

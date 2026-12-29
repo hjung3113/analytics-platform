@@ -1,6 +1,5 @@
 import { z } from 'zod/v4';
-// eslint-disable-next-line ap/no-relative-package-escape -- Emit the shared worker grammar beside the private runtime schemas.
-import { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX } from '../../contracts/src/worker-identity.ts';
+import { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX } from './canonical-policy.ts';
 import { sha256Schema } from './values.ts';
 
 export { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX };

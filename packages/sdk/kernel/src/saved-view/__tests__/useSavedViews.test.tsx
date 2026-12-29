@@ -45,7 +45,7 @@ function mountAutoApply(store: FakeStore, Content = Probe, search = '', adapterO
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session, ...adapterOverrides })} savedViews={store}><Content /></PlatformProvider></I18nProvider>);
   return replace;
 }
-const KEY = 'platform:saved-view:selected:u1:home';
+const KEY = 'platform:saved-view:main-selected:v2:["u1","home"]';
 beforeEach(() => window.sessionStorage.clear());
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); vi.restoreAllMocks(); });
 
@@ -480,7 +480,7 @@ it('checks a recovered selection on a new parameterized pathname and preserves i
   act(() => { host.setGlobal({ lineNames: ['L2'] }); });
   expect(views.selected?.view.id).toBe('l1');
   act(() => { host.navigate('/items/b' + query(['L2'])); });
-  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBeNull());
+  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBe(''));
   expect(views.selected).toBeNull();
 });
 
@@ -814,6 +814,21 @@ it.each(['no default', 'missing default', 'unavailable list'] as const)(
     expect(replace.mock.calls.filter(([, , url]) => String(url).includes('from='))).toHaveLength(1);
   },
 );
+it('stores a new view started before the default period was written without that period (#4592)', async () => {
+  const get = deferred();
+  const store = createFakeStore([], { 'u1:home': 'missing' });
+  store.getHold.set('missing', get.promise);
+  mountAutoApply(store);
+  await waitFor(() => expect(store.reads).toContain('get'));
+  expect(host.global.from).toBeNull();
+  const start = views.startSave();
+  await act(async () => get.release());
+  await waitFor(() => expect(host.global.from).toBe('2026-09-25T00:00:00'));
+  await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: { context: {} } } }); });
+  expect([...store.rows.values()].map(view => 'context' in view && view.context)).toEqual([{}]);
+  expect(host.global.from).toBe('2026-09-25T00:00:00');
+  expect(views.selected).toBeNull();
+});
 it('applies the default period when the saved-view controller is disabled', () => {
   const store = createFakeStore();
   const replace = mountAutoApply(store, NoSupportProbe);
@@ -866,7 +881,7 @@ it('a reload drops the selection when the explicit address differs from the save
   window.sessionStorage.setItem(KEY, 'l1');
   mount(store, `/${query(['L2'])}`);
   await waitFor(() => expect(views.status).toBe('ready'));
-  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBeNull());
+  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBe(''));
   expect(window.location.search).toBe(query(['L2']));
   expect(views.selected).toBeNull();
 });
@@ -884,7 +899,77 @@ it('in-page changes after picking show 수정됨 and keep the selection; Back to
   act(() => window.history.forward());
   await waitFor(() => expect(host.global.lineNames).toEqual(['L2']));
   await waitFor(() => expect(views.selected).toBeNull());
-  expect(window.sessionStorage.getItem(KEY)).toBeNull();
+  expect(window.sessionStorage.getItem(KEY)).toBe('');
+});
+
+describe('Context reset on saved-view selection', () => {
+  const nextPeriod = { ...period, to: '2026-09-03T00:00:00' };
+
+  function mountWithReset(saved: ReturnType<typeof viewOf>, menuId: string, resetKey: string) {
+    const declared = createRegistry({
+      spaces: [testSpace({ homeMenuId: menuId })], groups: registry.groups, menus: [{
+        ...menu(menuId, '/', true, true), pageKeys: [resetKey, 'sort', 'marker'],
+        contextResetKeys: [resetKey], savedViewResetKeys: ['marker'],
+      }],
+    });
+    function ResetProbe() {
+      useSavedViewSupport({ ...support, menuId, pageKeys: [resetKey, 'sort'] });
+      return <NoSupportProbe />;
+    }
+    window.history.replaceState(null, '', `${at(declared.menus, 0).path}${query(['L1'])}&${resetKey}=outgoing&sort=ascending&marker=old&foreign=kept`);
+    render(<I18nProvider><PlatformProvider registry={declared} adapter={testAdapter({ session: () => session })}
+      savedViews={createFakeStore([saved])}><ResetProbe /></PlatformProvider></I18nProvider>);
+  }
+
+  it.each([
+    ['home', 'resultSelection'],
+    ['inventory-analysis', 'resultPage'],
+  ])('changes Context and drops declared result state in one navigation for %s', async (menuId, resetKey) => {
+    const saved = viewOf({ id: 'changed', context: { ...nextPeriod, lineNames: ['L1'] } });
+    mountWithReset(saved, menuId, resetKey);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    const initial = window.location.pathname + window.location.search;
+    const push = vi.spyOn(window.history, 'pushState');
+    const replace = vi.spyOn(window.history, 'replaceState');
+    await act(async () => { expect(await views.select(saved.id)).toMatchObject({ ok: true }); });
+    expect(push).toHaveBeenCalledTimes(1);
+    const destination = new URL(String(push.mock.calls[0]?.[2]), window.location.origin);
+    expect(destination.searchParams.get('to')).toBe(nextPeriod.to);
+    expect(destination.searchParams.get(resetKey)).toBeNull();
+    expect(destination.searchParams.get('marker')).toBeNull();
+    expect(destination.searchParams.get('sort')).toBe('ascending');
+    expect(destination.searchParams.get('foreign')).toBe('kept');
+    expect(replace.mock.calls.every(([, , href]) => href === initial)).toBe(true);
+    expect(window.location.href).toBe(destination.href);
+    expect(host.page).toEqual([['sort', 'ascending']]);
+  });
+
+  it('preserves page state when the condition set leaves applied Context unchanged', async () => {
+    const saved = viewOf({ id: 'same', context: { ...period, lineNames: ['L1'], roomNames: ['R1'] } });
+    mountWithReset(saved, 'home', 'resultSelection');
+    await waitFor(() => expect(views.status).toBe('ready'));
+    const initial = window.location.href;
+    await act(async () => {
+      expect(await views.select(saved.id)).toMatchObject({ ok: true, unsupported: [{ kind: 'context', key: 'roomNames' }] });
+    });
+    expect(views.selected?.view.id).toBe(saved.id);
+    expect(window.location.href).toBe(initial);
+    expect(host.page).toEqual([['resultSelection', 'outgoing'], ['sort', 'ascending'], ['marker', 'old']]);
+  });
+
+  it('restores an explicit menu view’s saved result state with its changed Context', async () => {
+    const saved = viewOf({ id: 'menu-view', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1,
+      context: { ...nextPeriod, lineNames: ['L1'] }, page: [['resultSelection', 'saved'], ['sort', 'descending']] });
+    mountWithReset(saved, 'home', 'resultSelection');
+    await waitFor(() => expect(views.status).toBe('ready'));
+    await act(async () => { expect(await views.select(saved.id)).toMatchObject({ ok: true }); });
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('to')).toBe(nextPeriod.to);
+    expect(params.get('resultSelection')).toBe('saved');
+    expect(params.get('sort')).toBe('descending');
+    expect(params.get('marker')).toBeNull();
+    expect(params.get('foreign')).toBe('kept');
+  });
 });
 
 const drillPageKeys = ['level', 'detail', 'basis', 'row', 'filter'];
@@ -906,8 +991,8 @@ it.each([
   'applies and previews a saved view with a change to $change using the same transient reset', async ({ context, page, cleared }) => {
     const declared = createRegistry({
       spaces: drillRegistry.spaces, groups: drillRegistry.groups, menus: [{
-        ...menu('home', '/', true, true), drill: at(drillRegistry.menus, 0).drill,
-        contextResetKeys: drillPageKeys, pageKeys: [...drillPageKeys, 'mark', 'other'],
+        ...menu('home', '/', true, true), drill: { levels: [], ...at(drillRegistry.menus, 0).drill, viewKeys: ['rows'] },
+        contextResetKeys: drillPageKeys, pageKeys: [...drillPageKeys, 'mark', 'other', 'rows'],
         repeatedPageKeys: ['mark'], savedViewResetKeys: ['mark'],
       }],
     });
@@ -920,7 +1005,7 @@ it.each([
       host = useHostPlatform();
       return null;
     }
-    const initial = query(['L1']) + '&level=PM&detail=Chuck&basis=day&mark=overlap&mark=second&other=kept';
+    const initial = query(['L1']) + '&level=PM&detail=Chuck&basis=day&mark=overlap&mark=second&other=kept&rows=source';
     window.history.replaceState(null, '', '/' + initial);
     render(<I18nProvider><PlatformProvider registry={declared} adapter={testAdapter({ session: () => session })}
       savedViews={createFakeStore([saved])}><ProbeDrill /></PlatformProvider></I18nProvider>);
@@ -935,6 +1020,8 @@ it.each([
     expect(applied.searchParams.getAll('mark')).toEqual(cleared ? [] : ['overlap', 'second']);
     expect(applied.searchParams.get('other')).toBe('kept');
     expect(applied.searchParams.get('filter')).toBe('saved');
+    // #4381: the view holds no other view of the step, so neither opens one.
+    expect(applied.searchParams.has('rows')).toBe(false);
   },
 );
 
@@ -1374,7 +1461,7 @@ it.each([
   expect(outcome).toEqual({ ok: false, reason });
   expect(window.location.search).toBe(query(['L1']));
   expect(views.selected).toBeNull();
-  expect(window.sessionStorage.getItem(KEY)).toBeNull();
+  expect(window.sessionStorage.getItem(KEY)).toBe('');
 });
 it('a view saved for an older menu schema is refused without touching the address', async () => {
   const stale = viewOf({ id: 'old', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 0, context: {}, page: [], chartOptions: {}, layout: null, panels: null } as never);
@@ -1461,13 +1548,15 @@ it('after a conflict the selection stays as 수정됨, and the second save sends
   expect(views.state.modified).toBe(true);
   expect(host.global.lineNames).toEqual(['L2']);
   let second: Awaited<ReturnType<SavedViews['saveToSelected']>> | undefined;
-  await act(async () => { second = await views.saveToSelected(); });
+  const over = views.startSave().overwrite();
+  expect(over.loss?.newerCopy?.version).toBe(5);
+  await act(async () => { second = await over.save({ confirmedVersion: 5 }); });
   expect(second?.ok).toBe(true);
   expect(update).toHaveBeenLastCalledWith('l1', expect.anything(), { expectedVersion: 5 });
   expect(store.rows.get('l1')).toMatchObject({ version: 6, context: { lineNames: ['L2'] } });
   expect(views.selected?.view.id).toBe('l1');
 });
-it.each([['conflict', true], ['forbidden', false], ['unavailable', false], ['invalid', false]] as const)('saveToSelected answered %s rereads the view list: %s', async (reason, rereads) => {
+it.each([['conflict', true], ['forbidden', false], ['unavailable', true], ['invalid', false]] as const)('saveToSelected answered %s rereads the view list: %s', async (reason, rereads) => {
   const store = createFakeStore([L1]);
   mount(store, `/${query(['L1'])}`);
   await waitFor(() => expect(views.status).toBe('ready'));
@@ -1775,7 +1864,7 @@ it('a permission notification that revokes the selected view drops the selection
   live.notify();
   // `selected` is hidden while the new generation loads; the stored selection is dropped only when the list answer lacks the view.
   await waitFor(() => expect(views.selected).toBeNull());
-  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBeNull());
+  await waitFor(() => expect(window.sessionStorage.getItem(KEY)).toBe(''));
 });
 
 it('a restore started under one menu declaration is dropped when the declaration is replaced meanwhile', async () => {
@@ -2247,7 +2336,7 @@ const heldPanels: MenuViewPanels = { version: 1, instances: [
 ] };
 const followingPanels: MenuViewPanels = { ...heldPanels, instances: [heldPanels.instances[0]!, { ...heldPanels.instances[1]!, inputs: [{ key: 'room', from: 'src.room', mode: 'follow' }] }] };
 const menuView = (over: Parameters<typeof viewOf>[0]) => viewOf({ kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, context: period, page: [], chartOptions: {}, layout: null, savedScopeId: 'MEM', panels: heldPanels, ...over });
-const HELD_VIEW = menuView({ id: 'h1', name: '붙잡은 뷰' });
+const HELD_VIEW = menuView({ id: 'h1', name: '선택 유지 뷰' });
 let screenPanels: MenuViewPanels | null = null;
 let setScreen: (value: MenuViewPanels | null) => void = () => {};
 let holdsNow: (() => boolean) | undefined;

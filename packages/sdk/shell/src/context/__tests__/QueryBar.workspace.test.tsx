@@ -193,7 +193,7 @@ it('folds measured overflow and lists the full accessible chip labels', async ()
   const more = screen.getByRole('button', { name: '+3' });
   await userEvent.click(more);
   const list = await screen.findByRole('dialog', { name: /조건/ });
-  expect(within(list).getByRole('group', { name: '기간 09-25 → 09-27 (2일)' })).toBeVisible();
+  expect(within(list).getByRole('group', { name: '기간 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '조건 묶음 설비 기준' })).toBeVisible();
   expect(within(list).getByRole('group', { name: '집계 시간' })).toBeVisible();
   await userEvent.keyboard('{Escape}');
@@ -535,6 +535,44 @@ function mockMeasuredLane(initialWidth: number, chipWidth: (text: string) => num
   };
 }
 
+it('uses the full Apply period width in the chip and probe and folds it whole when it no longer fits', async () => {
+  const measure = mockMeasuredLane(400, text => text.startsWith('기간') ? 220 : text.startsWith('+') ? 30 : 60);
+  mount();
+  const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
+  const probe = lane.querySelector('[data-context-chip-measure]')!;
+  const periodValue = '2026-09-25 → 2026-09-27 (2일)';
+  const periodLabel = `기간 ${periodValue}`;
+  const periodChip = within(lane).getByRole('button', { name: periodLabel });
+  expect(periodChip).toHaveTextContent(periodLabel);
+  expect(periodChip).toHaveAttribute('aria-label', periodLabel);
+  expect(periodChip).toHaveAttribute('title', periodLabel);
+  expect(periodChip).not.toHaveClass('max-w-48');
+  expect(periodChip).toHaveClass('w-max');
+
+  for (const label of [periodLabel, '조건 묶음 설비 기준', '집계 시간']) {
+    const visible = within(lane).getByRole('button', { name: label });
+    const measured = Array.from(probe.children).find(node => node.textContent === label);
+    expect(measured).toHaveClass(visible.className, { exact: true });
+    if (label !== periodLabel) expect(visible).toHaveClass('max-w-48');
+  }
+
+  periodChip.focus();
+
+  measure.resize(lane, 240);
+
+  expect(periodChip).not.toBeInTheDocument();
+  const more = within(lane).getByRole('button', { name: '+3' });
+  expect(more).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(within(list).getByRole('group', { name: periodLabel })).toHaveTextContent(periodValue);
+
+  measure.resize(lane, 400);
+
+  expect(list).not.toBeInTheDocument();
+  expect(within(lane).getByRole('button', { name: periodLabel })).toHaveFocus();
+});
+
 it('remeasures exchanged keys and surviving nodes and recovers after zero chips fit', async () => {
   let periodWidth = 60;
   const measure = mockMeasuredLane(200, text => {
@@ -609,6 +647,16 @@ function mountReadOnlyDisclosure() {
     },
   };
 }
+
+it('exposes folded review conditions as visible labeled summaries without edit controls', () => {
+  const { disclosure, trigger } = mountReadOnlyDisclosure();
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  const content = within(disclosure());
+  expect(content.queryAllByRole('button')).toHaveLength(0);
+  expect(content.getByRole('group', { name: '조건 묶음 설비 기준' })).toBeVisible();
+  expect(content.getByRole('group', { name: '집계 시간' })).toBeVisible();
+});
 
 it('returns focus on Escape while an earlier read-only disclosure close is still pending', () => {
   vi.useFakeTimers();
@@ -1003,4 +1051,75 @@ it('uses a draft filter bar’s applied chips when the extension has no summary'
   await userEvent.keyboard('{Escape}');
   expect(chip).toHaveAccessibleName(/^집계 시간/);
   expect(screen.queryByRole('button', { name: /^집계 일/ })).toBeNull();
+});
+
+it('keeps focus on the query disclosure when apply switches the bar form while reading (#4819)', async () => {
+  function ReloadingPage() {
+    const [reading, setReading] = useState(false);
+    return <PlatformPage layout="fill" queryResult={done}>
+      <button type="button" onClick={() => setReading(true)}>start-read</button>
+      <button type="button" onClick={() => setReading(false)}>finish-read</button>
+      {reading ? <p>loading</p> : <Workspace />}
+    </PlatformPage>;
+  }
+  mount({ page: <ReloadingPage /> });
+  const user = userEvent.setup();
+  const handle = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  handle.focus();
+  await user.keyboard('{Enter}');
+  const dialog = await screen.findByRole('dialog', { name: '조회 조건' });
+  fireEvent.change(within(dialog).getByLabelText('시작일'), { target: { value: '2026-09-24' } });
+  const applyButton = within(dialog).getByRole('button', { name: '적용' });
+  applyButton.focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull());
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+
+  // Simulate the page unmounting and remounting its workspace bar while reading (workspace true -> false -> true).
+  fireEvent.click(screen.getByRole('button', { name: 'start-read' }));
+  fireEvent.click(screen.getByRole('button', { name: 'finish-read' }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+});
+
+it('does not steal focus moved elsewhere when the query bar switches form (#4819)', async () => {
+  function ReloadingPage() {
+    const [reading, setReading] = useState(false);
+    return <PlatformPage layout="fill" queryResult={done}>
+      <button type="button">outside</button>
+      <button type="button" onClick={() => setReading(true)}>start-read</button>
+      <button type="button" onClick={() => setReading(false)}>finish-read</button>
+      {reading ? <p>loading</p> : <Workspace />}
+    </PlatformPage>;
+  }
+  mount({ page: <ReloadingPage /> });
+  const outside = screen.getByRole('button', { name: 'outside' });
+  outside.focus();
+  fireEvent.click(screen.getByRole('button', { name: 'start-read' }));
+  fireEvent.click(screen.getByRole('button', { name: 'finish-read' }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(outside).toHaveFocus();
+});
+
+it('yields delayed close autofocus when focus moves elsewhere after the workspace popover closes (#4819)', () => {
+  vi.useFakeTimers();
+  try {
+    mount({ page: <PlatformPage layout="fill" queryResult={done}>
+      <button type="button">outside</button>
+      <Workspace />
+    </PlatformPage> });
+    const handle = screen.getByRole('button', { name: '조회 조건 펼치기' });
+    fireEvent.click(handle);
+    const dialog = screen.getByRole('dialog', { name: '조회 조건' });
+    fireEvent.change(within(dialog).getByLabelText('시작일'), { target: { value: '2026-09-24' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '적용' }));
+    expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+    const outside = screen.getByRole('button', { name: 'outside' });
+    outside.focus();
+    expect(outside).toHaveFocus();
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(outside).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+  }
 });

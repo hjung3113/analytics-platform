@@ -4,6 +4,7 @@
 // so a code found only under another vendor is `new` — a vendor move is never inferred. An inactive row keeps its
 // key: a file naming it is a `conflict`, never a second row.
 
+import { IMPORT_PLAN_STATES } from '@ap/feature-shared/enums';
 import { validateCatalogInput } from './catalog-input.js';
 import { toCodeKey } from './code-key.js';
 import type { ImportEntity } from './import-mapping.js';
@@ -13,7 +14,8 @@ export interface RowError {
   code: string;
 }
 
-export type PlanState = 'pending' | 'new' | 'unchanged' | 'update' | 'conflict' | 'error';
+export type PlanState = (typeof IMPORT_PLAN_STATES)[number];
+export { IMPORT_PLAN_STATES };
 
 export interface SimpleNormalized {
   code: string;
@@ -417,7 +419,6 @@ export function planRows(entity: ImportEntity, rows: readonly PlanInput[], catal
   });
 }
 
-export const IMPORT_PLAN_STATES: readonly PlanState[] = ['pending', 'new', 'unchanged', 'update', 'conflict', 'error'];
 
 /** Job status after a validation: no `error` and no `conflict` row → `validated`. */
 export const statusAfterValidate = (counts: Readonly<Record<PlanState, number>>): 'validated' | 'review_required' =>

@@ -10,6 +10,7 @@ import { GlobalContextBar } from '../GlobalContextBar';
 const menu = { id: 'home', group: groupId('overview'), primary: true, path: '/', icon: House, label: { ko: '조회', en: 'Query' }, description: { ko: '', en: '' }, permission: 'platform:view' as const, requiresScope: false, context: { ...noContext, time: 'apply' as const }, pageType: 'analysis' as const, features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: ['filter'], query: { mode: 'apply' as const } };
 const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: menu.label, icon: House, space: spaceId('mars') }], menus: [menu] });
 const global = { ...emptyGlobal, from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' };
+const historyPeriodName = /기간 2026-09-01 → 2026-09-01 \(1일\)/;
 let draft: ReturnType<typeof useQueryDraft>;
 function Probe() { draft = useQueryDraft(); return null; }
 async function openHistory(user: ReturnType<typeof userEvent.setup>) {
@@ -35,7 +36,7 @@ it('opens history directly from the folded overflow and restores focus', async (
   const user = userEvent.setup();
   mount();
   const overflow = await openHistory(user);
-  expect(await screen.findByRole('button', { name: /기간 09-01/ })).toBeVisible();
+  expect(await screen.findByRole('button', { name: historyPeriodName })).toBeVisible();
   expect(screen.queryByRole('button', { name: '최근 조건' })).toBeNull();
   await user.keyboard('{Escape}');
   await waitFor(() => expect(overflow).toHaveFocus());
@@ -44,7 +45,7 @@ it.each(['Enter', 'Space'] as const)('restores a clean draft with %s and returns
   mount();
   const user = userEvent.setup();
   const trigger = await openHistory(user);
-  const restore = await screen.findByRole('button', { name: /기간 09-01/ });
+  const restore = await screen.findByRole('button', { name: historyPeriodName });
   act(() => restore.focus());
   await user.keyboard(key === 'Enter' ? '{Enter}' : ' ');
   await waitFor(() => expect(draft.draft.page).toEqual([['filter', 'own-history']]));
@@ -57,7 +58,7 @@ it.each(['Enter', 'Space'] as const)('restores a clean draft with %s and returns
 it('does not expose raw page keys in history summaries', async () => {
   mount();
   await openHistory(userEvent.setup());
-  const restore = await screen.findByRole('button', { name: /기간 09-01/ });
+  const restore = await screen.findByRole('button', { name: historyPeriodName });
   expect(restore).not.toHaveTextContent('filter');
   expect(restore).not.toHaveTextContent('own-history');
 });
@@ -85,7 +86,7 @@ it('has no control without an injected store', () => {
 it('labels a history entry from less than a minute ago as just now', async () => {
   mount(true, [{ ...entries[0], lastAppliedAt: Date.now() - 20_000 }]);
   await openHistory(userEvent.setup());
-  await screen.findByRole('button', { name: /기간 09-01/ });
+  await screen.findByRole('button', { name: historyPeriodName });
   expect(screen.getByText('방금')).toBeVisible();
 });
 
@@ -93,7 +94,7 @@ it('keeps keyboard focus through clear confirmation, cancellation and the empty 
   const store = mount();
   vi.mocked(store.clear).mockImplementation(async () => { vi.mocked(store.list).mockResolvedValue([]); });
   await openHistory(userEvent.setup());
-  await screen.findByRole('button', { name: /기간 09-01/ });
+  await screen.findByRole('button', { name: historyPeriodName });
   const clear = screen.getByRole('button', { name: '모두 지우기' });
   act(() => clear.focus());
   fireEvent.click(clear);
@@ -115,7 +116,7 @@ it.each(['click', 'Enter'] as const)('confirms replacing a dirty draft selected 
   mount();
   const user = userEvent.setup();
   const trigger = await openHistory(user);
-  const restore = await screen.findByRole('button', { name: /기간 09-01/ });
+  const restore = await screen.findByRole('button', { name: historyPeriodName });
   act(() => draft.setDraftPage({ filter: 'unapplied' }));
   const choose = async () => {
     if (gesture === 'click') await user.click(restore);
@@ -151,7 +152,7 @@ it('pairs each restore button with its delete button and focuses the surviving r
   vi.mocked(store.remove).mockImplementation(async () => { vi.mocked(store.list).mockResolvedValue([entries[1]]); });
   const user = userEvent.setup();
   await openHistory(user);
-  const first = await screen.findByRole('button', { name: /기간 09-01/ });
+  const first = await screen.findByRole('button', { name: historyPeriodName });
   const last = await screen.findByRole('button', { name: /현재 사용할 수 없음/ });
   const list = screen.getByRole('list', { name: '최근 조회 조건' });
   const [firstRow, lastRow] = within(list).getAllByRole('listitem');
@@ -176,7 +177,7 @@ it.each([
   mount();
   const user = userEvent.setup();
   await openHistory(user);
-  const first = await screen.findByRole('button', { name: /기간 09-01/ });
+  const first = await screen.findByRole('button', { name: historyPeriodName });
   const last = await screen.findByRole('button', { name: /현재 사용할 수 없음/ });
   const buttons = [first, last];
   const start = from === null ? screen.getByRole('list', { name: '최근 조회 조건' }) : buttons[from];
@@ -204,7 +205,7 @@ it('leads a history row with the declared drill steps only when the page opts in
   const user = userEvent.setup();
   mountWith(true);
   await openHistory(user);
-  const row = await screen.findByRole('button', { name: /기간 09-01/ });
+  const row = await screen.findByRole('button', { name: historyPeriodName });
   // Declared order (line → tool), not the candidate's pair order; the step keeps its `valueLabel` name over the menu's raw item.
   expect(row).toHaveTextContent(/라인 L1 · 설비 설비 EQ7 · 필터 x/);
   expect(row).not.toHaveTextContent('설비 eq7');
@@ -212,7 +213,7 @@ it('leads a history row with the declared drill steps only when the page opts in
     cleanup();
     mountWith(off);
     await openHistory(user);
-    const plain = await screen.findByRole('button', { name: /기간 09-01/ });
+    const plain = await screen.findByRole('button', { name: historyPeriodName });
     expect(plain).toHaveTextContent('설비 eq7 · 필터 x');
     expect(plain).not.toHaveTextContent('라인');
     expect(plain).not.toHaveTextContent('EQ7');

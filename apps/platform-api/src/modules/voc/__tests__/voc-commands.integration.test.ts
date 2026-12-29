@@ -20,8 +20,11 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
+import { LOCKS_IN_THIS_DATABASE } from '../../../test-support/lock-scope.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
@@ -32,6 +35,7 @@ import { createCheckService } from '../../permissions/check-service.js';
 import { type ConversationService, createConversationService } from '../conversation-service.js';
 import { createVocReadService } from '../read-service.js';
 import { type VocService, createVocService } from '../service.js';
+import { vocFollowUpReader } from '../follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -131,7 +135,7 @@ describe.skipIf(!runIntegration)('VOC application commands (#392)', () => {
   beforeAll(async () => {
     dbHandle = createDb(APP_URL);
     migrateHandle = createDb(MIGRATE_URL);
-    const auditService = createAuditService();
+    const auditService = createAuditService(SHIPPED_AUDIT_EVENTS);
     const checkService = createCheckService({ db: dbHandle.db });
     const idempotencyService = createIdempotencyService();
     const vocReadService = createVocReadService({
@@ -141,7 +145,8 @@ describe.skipIf(!runIntegration)('VOC application commands (#392)', () => {
         db: dbHandle.db,
         checkService,
         auditService,
-        providers: buildEntityLinkProviders(),
+        providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
+        vocFollowUp: vocFollowUpReader,
       }),
     });
     vocService = createVocService({
@@ -575,7 +580,7 @@ describe.skipIf(!runIntegration)('VOC application commands (#392)', () => {
       let waiting = 0;
       while (Date.now() < deadline && waiting === 0) {
         const res = await migrateHandle.pool.query<{ n: number }>(
-          "select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted",
+          `select count(*)::int as n from ${LOCKS_IN_THIS_DATABASE} l where locktype = 'advisory' and not granted`,
         );
         waiting = res.rows[0]?.n ?? 0;
         if (waiting === 0) await new Promise<void>((resolve) => setTimeout(resolve, 25));

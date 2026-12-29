@@ -1,4 +1,4 @@
-import type { Plugin } from 'vite';
+import type { Connect, Plugin } from 'vite';
 import { WP8_GRANTS_MOCK_PATH } from './wp8-grants-mock-path';
 
 export { WP8_GRANTS_MOCK_PATH };
@@ -49,16 +49,14 @@ export function createWp8GrantsMock() {
 
 export function wp8GrantsMockPlugin(): Plugin {
   const reply = createWp8GrantsMock();
-  return {
-    name: 'wp8-grants-mock',
-    configureServer(server) {
-      server.middlewares.use(WP8_GRANTS_MOCK_PATH, (req, res) => {
-        const path = new URL(req.url ?? '/', 'http://localhost').pathname;
-        const { status, body } = reply(req.method, path);
-        res.statusCode = status;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify(body));
-      });
-    },
+  const attach = (server: { middlewares: Connect.Server }) => {
+    server.middlewares.use(WP8_GRANTS_MOCK_PATH, (req, res) => {
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+      const { status, body } = reply(req.method, path);
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(body));
+    });
   };
+  return { name: 'wp8-grants-mock', configureServer: attach, configurePreviewServer: attach };
 }

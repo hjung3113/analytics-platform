@@ -4,10 +4,9 @@
  * systems registered by hand outside the platform. The data comes through the feature bridge (`GET /managed-systems/space-links` and `GET /managed-systems`), so the
  * screen needs a real server (mock preview shows 실서버 필요). `console:access` only: the link is navigation metadata and grants nothing (ADR-0068 decision 1); the server decides each read.
  */
-import { lazy } from 'react';
 import { Server } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { PlatformMenuEntry } from '@ap/kernel';
+import { screenModule, type PlatformMenuEntry } from '@ap/kernel';
 
 export const manifests: PlatformMenuEntry[] = [
   {
@@ -16,6 +15,6 @@ export const manifests: PlatformMenuEntry[] = [
     description: { ko: '업무 시스템별 추적 시스템 연결 · 연결 상태', en: 'Tracked system links by business system · Link status' },
     path: '/operations/systems', icon: Server, permission: 'console:access',
     requiresScope: false, context: contextCapabilities(), pageType: 'catalog', features: NO_FEATURES, pageKeys: [],
-    component: lazy(() => import('./pages/Systems')),
+    component: screenModule(() => import('./pages/Systems')),
   },
 ];

@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { EMPTY_GROUP_LABEL, formatNumber, type PageGroup } from '@ap/contracts';
 import { formatText, useMessages, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import type { DisplayUnit } from './columnGroups';
 import { itemAt } from '../itemAt';
 
@@ -68,9 +68,9 @@ export function groupHeaderLayout<C extends { id: string }>(input: readonly C[] 
   return { leading: displayed.slice(0, end), trailing: displayed.slice(end), leadSubtotal: null };
 }
 
-export const groupCountText = (count: number, lang: Lang) => formatText(COMPONENTS_MESSAGES.tableGroupCount, lang, { count: formatNumber(count, lang) });
+export const groupCountText = (count: number, lang: Lang) => formatText(TABLE_MESSAGES.tableGroupCount, lang, { count: formatNumber(count, lang) });
 export const groupToggleName = (label: string, collapsed: boolean, lang: Lang) =>
-  formatText(collapsed ? COMPONENTS_MESSAGES.tableGroupExpand : COMPONENTS_MESSAGES.tableGroupCollapse, lang, { label });
+  formatText(collapsed ? TABLE_MESSAGES.tableGroupExpand : TABLE_MESSAGES.tableGroupCollapse, lang, { label });
 
 type GroupRowCell = { id: string; style: CSSProperties; subtotal: boolean; className?: string };
 type HeaderProps = {
@@ -96,7 +96,7 @@ type HeaderProps = {
 /** A group header row's content: collapse button, label, result-wide count and subtotal cells (labelled as whole-result). */
 export function GroupHeaderCells({ lang, item, lead, trailing, leadingCells, renderCells = (cells, render) => cells.map(render), onToggle, cellClassName, labelClassName = 'text-sm' }: HeaderProps): ReactNode {
   const { group, collapsed, continued, rowsOnPage } = item;
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const total = (id: string) => {
     const value = group.subtotals?.[id];
     return value === undefined ? null : <>

@@ -6,8 +6,8 @@ export type PlatformLocation = {
   read: () => string | null;
   /** Browser fragment, including '#', read separately from the app-relative URL. */
   readFragment?: () => string;
-  /** `state` is the new entry's `history.state`; absent = null, as before hidden page keys (ADR-0105). */
-  push: (url: string, state?: unknown) => void;
+  /** `state` is the new entry's `history.state`; absent = null, as before hidden page keys (ADR-0105). `keepFragment`: the new entry shows the same arrival, so it keeps the address-bar `#fragment`. */
+  push: (url: string, state?: unknown, options?: { keepFragment?: boolean }) => void;
   /** `keepFragment`: a kernel rewrite of the same arrival (alias redirect, default materialization) keeps the address-bar `#fragment`; the write stays one history call. `state`: as for `push`. */
   replace: (url: string, options?: { keepFragment?: boolean; state?: unknown }) => void;
   /** The current entry's `history.state`. A boundary without it carries no hidden page keys. */
@@ -23,7 +23,7 @@ export function createBrowserLocation(): PlatformLocation {
   return {
     read: () => window.location.pathname + window.location.search,
     readFragment: () => window.location.hash,
-    push: (url, state) => window.history.pushState(state ?? null, '', url),
+    push: (url, state, options) => window.history.pushState(state ?? null, '', options?.keepFragment ? url + window.location.hash : url),
     replace: (url, options) => window.history.replaceState(options?.state ?? null, '', options?.keepFragment ? url + window.location.hash : url),
     readState: () => window.history.state,
     go: delta => window.history.go(delta),
@@ -52,7 +52,7 @@ export function createBasePathLocation(basePath: string): PlatformLocation {
       ? '/' + window.location.pathname.slice(base.length) + window.location.search
       : null,
     readFragment: () => window.location.hash,
-    push: (url, state) => window.history.pushState(state ?? null, '', href(url)),
+    push: (url, state, options) => window.history.pushState(state ?? null, '', href(url) + (options?.keepFragment ? window.location.hash : '')),
     replace: (url, options) => window.history.replaceState(options?.state ?? null, '', href(url) + (options?.keepFragment ? window.location.hash : '')),
     readState: () => window.history.state,
     go: delta => window.history.go(delta),

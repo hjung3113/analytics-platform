@@ -102,7 +102,7 @@ it('shows a compact committed range with counts, existing actions and clear', as
   const line = within(summary()).getByText('선택 구간: A – B').closest<HTMLElement>('[data-reveal-x]')!;
   expect(line).toHaveClass('flex');
   expect(line).not.toHaveClass('overflow-x-auto');
-  expect(line).toHaveTextContent('Series: n=2 · avg 2 · max 3');
+  expect(line).toHaveTextContent('Series: n=2 · avg 2 s · max 3 s');
   expect(within(line).getByRole('button', { name: 'Range action' })).toBeTruthy();
   expect(within(summary()).getByText('활성 행: A')).toHaveClass('sr-only');
   expect(within(summary()).queryByRole('combobox')).toBeNull();

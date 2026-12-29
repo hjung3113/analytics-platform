@@ -98,20 +98,20 @@ const modelsMenu: MenuEntry = {
 };
 
 const roundMenu = (permission: Permission = 'platform:view'): MenuEntry => ({
-  id: 'log-model-round',
+  id: 'log-model-project',
   parent: 'log-models',
   navHidden: true,
   group: groupId('logModels'),
   label: { ko: 'Round 상세', en: 'Round detail' },
   description: { ko: 'Round 상세', en: 'Round detail' },
-  path: '/log/models/:projectId/rounds/:roundId',
+  path: '/log/models/:projectId',
   icon: Cpu,
   permission,
   requiresScope: false,
   pageType: 'management',
   context: contextCapabilities(),
   features: NO_FEATURES,
-  pageKeys: ['request', 'attempt', 'vfItem', 'issue', 'returnTo'],
+  pageKeys: ['round', 'stage', 'view', 'request', 'attempt', 'vfItem', 'issue', 'returnTo'],
 });
 
 const testInvalidateAction = defineAction<Record<string, unknown>, Record<string, unknown>>({
@@ -234,7 +234,46 @@ async function selectOption(ariaLabel: string, optionText: string) {
   click(option);
 }
 
+/** Chooses an option with the keyboard only: the focus is in the option list, outside the page, when the answer takes the select away. */
+async function selectByKeyboard(ariaLabel: string, optionText: string) {
+  const press = (node: HTMLElement, key: string) => act(() => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+  const trigger = element(`[role="combobox"][aria-label="${ariaLabel}"]`);
+  act(() => trigger.focus());
+  press(trigger, 'Enter');
+  await waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.trim() === optionText);
+  if (!option) throw new Error(`Missing option ${optionText}`);
+  act(() => option.focus());
+  press(option, 'Enter');
+}
+
 describe('MyQueuePage', () => {
+
+  it('reserves authored and legacy request labels for each exact queue destination', async () => {
+    const first = makeRow({ itemId: 'signal-a', title: 'Seal  check' });
+    const legacy = makeRow({ itemId: 'legacy-item' });
+    const otherRequest = '24470000-0000-4000-8000-000000000302';
+    const rows = [
+      first,
+      makeRow({ itemId: 'signal-b', title: 'Seal check' }),
+      makeRow({ itemId: 'signal-c', title: 'Seal check · signal-a' }),
+      makeRow({ itemId: 'signal-d', title: 'Seal check · signal-a · 2' }),
+      makeRow({ itemId: 'signal-e', title: 'legacy-item · 요청 14470000' }),
+      legacy,
+      { ...legacy, requestId: otherRequest },
+    ];
+    createHarness(() => ok(makeResponse({ rows })));
+    const links = () => [...container.querySelectorAll<HTMLAnchorElement>('a[href*="vfItem="]')];
+    await waitFor(() => expect(links().map(link => link.textContent)).toEqual([
+      'Seal  check · signal-a · 3', 'Seal check · signal-b', 'Seal check · signal-a', 'Seal check · signal-a · 2',
+      'legacy-item · 요청 14470000 · signal-e', 'legacy-item · 요청 14470000', 'legacy-item · 요청 24470000',
+    ]));
+    expect(new Set(links().map(link => link.getAttribute('aria-label')?.replace(/ +/g, ' '))).size).toBe(rows.length);
+    expect(links().map(link => {
+      const url = new URL(link.href);
+      return [url.searchParams.get('request'), url.searchParams.get('vfItem')];
+    })).toEqual(rows.map(row => [row.requestId, row.itemId]));
+  });
 
   const itemLabelCases = [
     { scenario: 'same item at different minutes', changes: {}, tagged: true },
@@ -441,9 +480,10 @@ describe('MyQueuePage', () => {
 
     const roundUrl = new URL(roundAnchor!.getAttribute('href')!, 'http://localhost');
     expect(host.registry.matchRoute(roundUrl.pathname)).toMatchObject({
-      menu: { id: 'log-model-round' },
-      params: { projectId: PROJECT_1, roundId: ROUND_1 },
+      menu: { id: 'log-model-project' },
+      params: { projectId: PROJECT_1 },
     });
+    expect(roundUrl.searchParams.get('round')).toBe(ROUND_1);
     expect(roundUrl.searchParams.get('request')).toBe(REQUEST_1);
     expect(roundUrl.searchParams.get('attempt')).toBe(ATTEMPT_1);
     expect(roundUrl.searchParams.get('vfItem')).toBeNull();
@@ -451,22 +491,23 @@ describe('MyQueuePage', () => {
 
     const itemUrl = new URL(itemAnchor!.getAttribute('href')!, 'http://localhost');
     expect(host.registry.matchRoute(itemUrl.pathname)).toMatchObject({
-      menu: { id: 'log-model-round' },
-      params: { projectId: PROJECT_1, roundId: ROUND_1 },
+      menu: { id: 'log-model-project' },
+      params: { projectId: PROJECT_1 },
     });
+    expect(itemUrl.searchParams.get('round')).toBe(ROUND_1);
     expect(itemUrl.searchParams.get('request')).toBe(REQUEST_1);
     expect(itemUrl.searchParams.get('attempt')).toBe(ATTEMPT_1);
     expect(itemUrl.searchParams.get('vfItem')).toBe('VF-002');
     expect(itemUrl.searchParams.get('returnTo')).toContain('/log-dev/log-my-queue');
 
-    // Absent log-model-round → resolveLink returns kind: 'none' → no link
+    // Absent log-model-project → resolveLink returns kind: 'none' → no link
     act(() => root.unmount());
     root = createRoot(container);
     createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })] })), { includeRoundMenu: false });
     await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
     expect(document.querySelectorAll('a[href]')).toHaveLength(0);
 
-    // Present log-model-round without permission → allowed: false → no link
+    // Present log-model-project without permission → allowed: false → no link
     act(() => root.unmount());
     root = createRoot(container);
     createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })] })), { includeRoundMenu: true, roundPermission: 'console:access' });
@@ -531,7 +572,7 @@ describe('MyQueuePage', () => {
   it('shows the denied panel (never empty) on initial forbidden and withdraws rows/counts when forbidden follows ok', async () => {
     createHarness(() => forbidden);
     await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정'));
-    expect(document.body.textContent).toContain('내가 결정할 수 있는 로그 검증 항목');
+    expect(document.body.textContent).toContain('내가 결정할 로그 검증 항목');
     expect(document.body.textContent).not.toContain('결정할 로그 검증 항목이 없습니다.');
     // #3728: a denial is a neutral notice; asking again cannot change the answer, so there is no retry.
     expect([...document.querySelectorAll('h2')].map(heading => heading.textContent)).toContain('로그 검증 항목 결정 권한이 없습니다.');
@@ -812,6 +853,79 @@ describe('MyQueuePage', () => {
       expect(document.body.textContent).not.toContain('VF-PROTECTED');
     } finally {
       network(true);
+    }
+  });
+});
+
+describe('focus after a select in the toolbar starts a new read (#4819)', () => {
+  const queue = () => element('[data-testid="vf-my-queue-frame"]');
+  const slowSecondRead = (answer: () => ApiResponse<never>) => {
+    let release: () => void = () => undefined;
+    let reads = 0;
+    const host = createHarness(() => {
+      reads += 1;
+      if (reads === 1) return ok(makeResponse({ rows: [makeRow()] }));
+      return new Promise<ApiResponse<never>>(resolve => { release = () => resolve(answer()); });
+    });
+    return { host, release: () => act(async () => { release(); }) };
+  };
+
+  it.each([{ label: '정렬', option: '대기 시작 최신순' }])('$label by keyboard and by mouse: the list holds the focus while it reads and after the answer', async ({ label, option }) => {
+    for (const choose of [selectByKeyboard, selectOption]) {
+      const read = slowSecondRead(() => ok(makeResponse({ rows: [makeRow()] })));
+      await waitFor(() => expect(document.querySelector(`[role="combobox"][aria-label="${label}"]`)).not.toBeNull());
+      await choose(label, option);
+      await waitFor(() => expect(document.querySelector('[role="combobox"]')).toBeNull());
+      expect(document.activeElement === queue()).toBe(true);
+      await read.release();
+      await waitFor(() => expect(document.querySelector(`[role="combobox"][aria-label="${label}"]`)).not.toBeNull());
+      expect(document.activeElement === queue()).toBe(true);
+      act(() => root.unmount());
+      root = createRoot(container);
+    }
+  });
+
+  it('keeps the focus in the page when the new read is refused', async () => {
+    const read = slowSecondRead(() => forbidden);
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    await selectByKeyboard('정렬', '대기 시작 최신순');
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).toBeNull());
+    await read.release();
+    await waitFor(() => expect(document.querySelector('[role="status"]')?.textContent ?? '').not.toContain('불러오는'));
+    expect(document.activeElement === queue()).toBe(true);
+  });
+
+  it('leaves the focus where the person moved it during the read', async () => {
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    const read = slowSecondRead(() => ok(makeResponse({ rows: [makeRow()] })));
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    await selectByKeyboard('정렬', '대기 시작 최신순');
+    act(() => outside.focus());
+    await read.release();
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    expect(document.activeElement === outside).toBe(true);
+    outside.remove();
+  });
+});
+
+describe('focus after a button of the list starts a new read (#4971)', () => {
+  it('«다음» and «이전»: the list area holds it while the list reads and after the answer', async () => {
+    createHarness(q => ok(makeResponse({
+      rows: [makeRow({ itemId: q.params.cursor ? 'VF-012' : 'VF-011' })], total: 2, nextCursor: q.params.cursor ? null : 'page-2',
+    })));
+    const frame = () => element('[data-testid="vf-my-queue-frame"]');
+    await waitFor(() => expect(document.body.textContent).toContain('VF-011'));
+    for (const [name, id] of [['다음', 'VF-012'], ['이전', 'VF-011']] as const) {
+      const pressed = button(name);
+      act(() => pressed.focus());
+      expect(document.activeElement === pressed).toBe(true);
+      click(pressed);
+      expect(pressed.isConnected).toBe(false);
+      await act(async () => {});
+      expect(document.activeElement === frame()).toBe(true);
+      await waitFor(() => expect(document.body.textContent).toContain(id));
+      expect(document.activeElement === frame()).toBe(true);
     }
   });
 });

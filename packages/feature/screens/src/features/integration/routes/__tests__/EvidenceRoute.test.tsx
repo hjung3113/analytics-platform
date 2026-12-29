@@ -19,7 +19,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { type ReactNode, useLayoutEffect, useSyncExternalStore } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -985,6 +985,19 @@ it('keeps the list controls when only the selected detail is denied (#2677)', as
   expect(screen.getByRole('tablist')).toBeInTheDocument();
   expect(screen.getByRole('searchbox')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '새로고침' })).toBeInTheDocument();
+});
+
+it('shows a retryable error, not a permission denial, when the selected detail answers 401 (#4342)', async () => {
+  let refused = true;
+  installFetch(undefined, () => refused ? response({ code: 'auth.session_invalid' }, 401) : response(item));
+  await mount(`/integration/evidence?selected=${ID}`);
+  const panel = await screen.findByTestId('evidence-panel');
+  const retry = await within(panel).findByRole('button', { name: '다시 시도' });
+  expect(document.querySelector('[data-state="denied"]')).toBeNull();
+  expect(screen.getByRole('button', { name: '새로고침' })).toBeEnabled();
+  refused = false; // the same user had already signed in again
+  fireEvent.click(retry);
+  expect(await within(panel).findByRole('link', { name: 'Finding 보기' })).toBeInTheDocument();
 });
 
 it('reads a failed catalog again when a selected-detail denial mounts and names the archive (#2768)', async () => {

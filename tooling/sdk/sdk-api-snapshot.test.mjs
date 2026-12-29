@@ -108,10 +108,11 @@ test('declared: the fragment package cell declares packages in every form found 
   row(5, '@ap/component, @ap/comp, @ap/u');
   // A subpath declares its package; other text in the cell declares nothing and does not throw.
   row(6, '`@ap/ui/styles.css`, Kernel(호스트) 2.0');
+  writeFileSync(join(root, 'changes', '7-strip.md'), '| 다음 릴리스 (#7) | `@ap/chart` | 스트립 | 없음 |\n');
   try {
     assert.deepEqual(
       [...declaredFragmentPackages(root)].sort(),
-      ['app-host', 'comp', 'component', 'components', 'contracts', 'kernel', 'shell', 'u', 'ui'].map((name) => `@ap/${name}`).sort(),
+      ['app-host', 'chart', 'comp', 'component', 'components', 'contracts', 'kernel', 'shell', 'u', 'ui'].map((name) => `@ap/${name}`).sort(),
     );
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

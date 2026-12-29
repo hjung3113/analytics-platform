@@ -1,3 +1,4 @@
+import type { DiagnosticBodyState, DiagnosticTable } from '@ap/feature-shared';
 import { and, asc, count, eq, sql } from 'drizzle-orm';
 import { attemptDiagnostics as d, attemptDiagnosticItems as i, executionAttempts as a, executionRequests as q, validationRounds as r } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
@@ -11,7 +12,7 @@ export async function diagnosticTarget(tx: Tx, workspaceId: string, attemptId: s
     .where(and(eq(a.workspaceId, workspaceId), eq(a.id, attemptId), roundVisibleSql(viewer, ref(r.id))));
   return target ? { requestId: target.requestId, sourceOwner: (target.sampleSet as { sourceOwner?: string }).sourceOwner ?? '' } : null;
 }
-const bodyState = sql<'live' | 'erased_retention' | 'erased_admin'>`case when ${i.erasedAt} is null then 'live' when ${i.erasedCause} = 'retention' then 'erased_retention' else 'erased_admin' end`;
+const bodyState = sql<DiagnosticBodyState>`case when ${i.erasedAt} is null then 'live' when ${i.erasedCause} = 'retention' then 'erased_retention' else 'erased_admin' end`;
 export interface DiagnosticListQuery { attemptId: string; ruleResultId?: string | undefined; page: number; pageSize: number }
 export interface DiagnosticItemQuery { attemptId: string; producer: string; itemKey: string; tableKey?: string | undefined; rowOffset?: number | undefined }
 
@@ -27,7 +28,7 @@ export async function listDiagnostics(tx: Tx, workspaceId: string, query: Diagno
   }).from(i).innerJoin(d, and(eq(d.workspaceId, i.workspaceId), eq(d.id, i.diagnosticId))).where(where).orderBy(asc(d.producer), asc(i.ordinal)).limit(query.pageSize).offset(query.page * query.pageSize);
   return { access: allowed ? 'granted' as const : 'no_permission' as const, documents: documents.map((doc) => ({ ...doc, createdAt: doc.createdAt.toISOString() })), rows, total: Number(total?.n ?? 0) };
 }
-interface StoredTable { tableKey: string; title?: string | null; columns: { key: string; label: string | null; type: 'string' | 'number' | 'boolean' }[]; rows: Record<string, string | number | boolean | null>[] }
+type StoredTable = Pick<DiagnosticTable, 'tableKey' | 'columns' | 'rows'> & { title?: string | null };
 export async function readDiagnosticItem(tx: Tx, workspaceId: string, query: DiagnosticItemQuery) {
   const [row] = await tx.select({ producer: d.producer, itemKey: i.itemKey, origin: i.origin, ruleResultId: i.ruleResultId, title: i.title, explanation: i.explanation, evidenceRefs: i.evidence, bodyState, tables: i.tables })
     .from(i).innerJoin(d, and(eq(d.workspaceId, i.workspaceId), eq(d.id, i.diagnosticId)))

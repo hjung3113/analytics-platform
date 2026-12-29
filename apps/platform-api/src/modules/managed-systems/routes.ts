@@ -1,11 +1,9 @@
 // Managed Systems routes (Slice 2 #10). Thin controllers per AGENTS.md:65-66
 // — every domain transaction happens inside managed-system-service.
 
-import { VOC_CREATE_MODES } from '@ap/feature-shared/enums';
+import { VOC_CREATE_MODES, spaceLinksResponseSchema } from '@ap/feature-shared/core';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-
-import { spaceLinksResponseSchema } from '@ap/feature-shared';
 
 import { HttpError, fieldsFromZodIssues, sendError } from '../../lib/errors.js';
 import { optionalIdempotencyKey } from '../../lib/http-headers.js';
@@ -29,6 +27,7 @@ const createBodySchema = z.object({
 // any client payload that includes it with `validation.immutable_field`
 // (FO ADR-0017 slug immutability).
 const updateBodySchema = z.object({
+  expected_updated_at: z.string().datetime().optional(),
   name: z.string().min(1).max(200).optional(),
   external_key: z.string().min(1).max(200).nullable().optional(),
   default_owner_actor_id: z.string().uuid().nullable().optional(),

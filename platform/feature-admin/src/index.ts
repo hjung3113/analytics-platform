@@ -6,10 +6,9 @@
  * `console:access` (the `workspace-admin` rule) AND `features:access` (declared redundantly while the feature space still gates it; it stays when the space goes) keep the section out of reach for non-admins; the screens' own `PermissionGate` stays a display hint (the backend decides).
  * The 권한 요청 검토 and 부여 목록 menus live in `@ap/menu-access` (a package owns one space group).
  */
-import { lazy } from 'react';
 import { Network, Server, SlidersHorizontal } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, carrySetId, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 
 /** The app's `features` carry set (`managedSystem` list scope + `returnTo`); declared in the app's registry call, joined here per menu. */
 const FEATURES_CARRY_SET = carrySetId('features');
@@ -23,7 +22,7 @@ export const manifests: MenuEntry[] = [
     path: '/flow/managed-systems', icon: Server, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureManagedSystems')),
+    component: screenModule(() => import('./pages/FeatureManagedSystems')),
   },
   {
     id: 'analytics-areas', group: GROUP, label: { ko: '분석 영역', en: 'Analytics areas' },
@@ -31,7 +30,7 @@ export const manifests: MenuEntry[] = [
     path: '/flow/analytics-areas', icon: Network, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['system', 'includeArchived', 'focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureAnalyticsAreas')),
+    component: screenModule(() => import('./pages/FeatureAnalyticsAreas')),
   },
   {
     id: 'settings', group: GROUP, label: { ko: '흐름 정책', en: 'Workflow policy' },
@@ -39,6 +38,6 @@ export const manifests: MenuEntry[] = [
     path: '/flow/settings', icon: SlidersHorizontal, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['section', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureSettings')),
+    component: screenModule(() => import('./pages/FeatureSettings')),
   },
 ];

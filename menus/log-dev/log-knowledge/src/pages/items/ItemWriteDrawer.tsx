@@ -196,7 +196,12 @@ function WriteFormBody({ target, draftState, onReload, guard }: { target: ItemWr
         .then(res => settle(res, () => { toast(tx(itemMessages.revisionSaved)); setPage({ drawer: null, rev: null }); })).catch(() => undefined);
     } else {
       const { detail } = target;
-      void derive.run(deriveInput(detail.item.id, detail.revision.revisionNo, form)).then(res => settle(res, data => { toast(tx(itemMessages.relatedCreated)); goToItem(data); })).catch(() => undefined);
+      void derive.run(deriveInput(detail.item.id, detail.revision.revisionNo, form)).then(res => settle(res, data => {
+        toast(tx(itemMessages.relatedCreated));
+        // An unsent comment of the source Item can hold this move. Close the form first (a replace never asks), so staying cannot send it again.
+        if (data) setPage({ drawer: null }, { replace: true });
+        goToItem(data);
+      })).catch(() => undefined);
     }
   };
 

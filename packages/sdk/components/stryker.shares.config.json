@@ -2,7 +2,7 @@
   "testRunner": "vitest",
   "vitest": { "configFile": "vitest.config.ts", "related": false },
   "mutate": ["src/dock/engine/shares.ts"],
-  "testFiles": ["src/dock/engine/__tests__/shares.test.ts"],
+  "testFiles": ["src/dock/engine/__tests__/shares.node.test.ts"],
   "coverageAnalysis": "perTest",
   "reporters": ["clear-text", "json"],
   "jsonReporter": { "fileName": "../../../.review/3548-stryker-shares.json" },

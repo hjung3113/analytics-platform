@@ -9,10 +9,11 @@ import { panelDeclarations } from '../analysis/panelDeclaration';
  * Export belongs to the table (`export` bundle). The drawer reuses the shared stack and trend panels with that one row.
  */
 import { ChevronRight, Inbox, PanelRight } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useI18n, useMenuFetch, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
 import {
   LoadingBlock, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
+  usePanelPreview,
 } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
 import { useHwTimeFilterContext } from '../../shared/HwTimeFilterContext';
@@ -24,6 +25,7 @@ import { checkedHtmJudgement, htmStatusText, htmStatusView } from '../../shared/
 import { MOTION_EQUIPMENT_KEY, hwTime, isHwTimeTrendId, type HtmJudgement, type HwTimeLevelData, type HwTimeRow, type HwTimeTableRow } from '../../endpoints';
 import { MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { shownDrill } from '../../shared/shownDrill';
+import { useStableCallback } from '../../shared/useStableCallback';
 import { useHwTimeLevel } from '../../shared/data';
 import { rowIdLabel } from '../../shared/format';
 import { TableRowDetailDrawer, TableRowMissing } from './TableRowDetailDrawer';
@@ -108,7 +110,7 @@ const NO_SERIES: readonly string[] = [];
 const FOCUS_RULE = [{ key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: isHwTimeTrendId }];
 const NO_FOCUS_RULE: typeof FOCUS_RULE = [];
 
-export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, addressFocusOwner = 'table', onOpenFocus }: PageProps & {
+export default function RawTablePanel({ linked = false, equipment, highlightedRowIds, local = false, addressFocusOwner = 'table', onOpenFocus, onDrill }: PageProps & {
   linked?: boolean;
   equipment?: readonly string[];
   highlightedRowIds?: readonly string[];
@@ -118,7 +120,10 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   addressFocusOwner?: 'table' | 'workspace';
   /** Told on each row open when the workspace renders the drawer, so a repeated open of the same row registers it again (#3662). */
   onOpenFocus?: () => void;
+  /** The analysis workspace owns the range and writes it with the destination drill. */
+  onDrill?: (id: string) => void;
 }) {
+  const preview = usePanelPreview();
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
   const { pageParam, setPage } = usePlatform();
@@ -169,11 +174,15 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   // The page owns its resets (TableUrlState): a new query starts the local table on its first page again.
   const queryKey = JSON.stringify(queryDrill);
   if (local && localState.query !== queryKey) setLocalState(current => ({ ...current, page: current.query === '' ? current.page : null, query: queryKey }));
-  const tableInvalid = !local && (legacyChartSort ? !parsedPage.ok : tableState.invalid);
-  const urlState: TableUrlState | undefined = local ? { page: localState.page, sorting: localState.sorting, onChange: ({ page, sorting }) => setLocalState(current => ({ ...current, page, sorting })) } : legacyChartSort && parsedPage.ok ? {
+  const tableInvalid = (!local || preview) && (legacyChartSort ? !parsedPage.ok : tableState.invalid);
+  const addressState: TableUrlState | undefined = legacyChartSort && parsedPage.ok ? {
     page: parsedPage.page === 1 ? null : parsedPage.page, sorting: [],
     onChange: ({ page, sorting }, reason) => setPage({ sort: encodeTableSort(sorting), page: page === null ? null : String(page) }, { replace: reason === 'clamp' }),
   } : tableState.urlState;
+  // The SDK keeps automatic writes local in preview mode. Start from the first table's sort, with its page reset.
+  const urlState: TableUrlState | undefined = preview ? (addressState && { ...addressState, page: null })
+    : local ? { page: localState.page, sorting: localState.sorting, onChange: ({ page, sorting }) => setLocalState(current => ({ ...current, page, sorting })) }
+      : addressState;
 
   const listed = response ? levelRowsOf(response) : NO_ROWS;
   const dataRows = listed.filter(row => !row.auxiliary);
@@ -188,17 +197,21 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
 
   // The raw table's Module action follows the same type → Motion → Module path as the charts.
   const responseType = !levelQ.showingPrevious && resultSeries?.length ? response?.moduleType : undefined;
-  const enter = useCallback((value: string) => {
+  const enter = useStableCallback((value: string) => {
     const type = filter?.types.find(type => type.id === filter.moduleType?.id && type.modules.includes(value));
     const typeId = type?.id ?? responseType;
     if (!typeId) return;
     const selectedMotion = pageParam('drillMotion');
     const motion = selectedMotion && modulesForMotion(type, selectedMotion).includes(value) ? selectedMotion : null;
     // A Module needs a Motion now: first open its type when no compatible Motion has been chosen.
+    if (onDrill) {
+      onDrill(motion ? `${typeId}/${motion}/${value}` : typeId);
+      return;
+    }
     setPage({ moduleType: typeId, drillMotion: motion, drillModule: motion ? value : null, row: null, trend: null, focus: null,
       [MOTION_BASIS_KEY]: motion && typeId === pageParam('moduleType') ? pageParam(MOTION_BASIS_KEY) : null });
-  }, [filter, pageParam, responseType, setPage]);
-  const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: filter?.moduleType || responseType ? enter : undefined });
+  });
+  const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: !preview && (filter?.moduleType || responseType) ? enter : undefined });
 
   const megRows = listed.length - dataRows.length;
   const rowCount = megRows > 0 ? (m('tablePageSubItemRowsMegRows', { length: String(dataRows.length), megRows: String(megRows) }))
@@ -220,9 +233,9 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
-        rowAction={(row, { compact }) => row.auxiliary ? null
+        rowAction={preview ? undefined : (row, { compact }) => row.auxiliary ? null
           : <RowAction compact={compact} icon={PanelRight} label={m('tablePageView', { value: String(rowIdLabel(row.id)) })} text={m('tablePageView2')} onClick={() => openRow(row.id)} />}
-        export={panelDeclarations.table.csvExport ? {
+        export={!preview && panelDeclarations.table.csvExport ? {
           rows: async (request, signal) => {
             const response = await exports.fetch(exportParams(queryDrill, { ...request, sorting: serverSorting(request.sorting) }), signal);
             return response.data && filter ? { ...response, data: response.data.map(row => filterRow(row, activeSeries)) } : response;

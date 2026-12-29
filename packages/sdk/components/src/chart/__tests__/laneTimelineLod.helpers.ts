@@ -52,7 +52,9 @@ export function rasterContext(width: number, rows: number[]) {
   let pendingRects: Box[] = []; let paths: number[][] = [];
   const composite = (row: number, c: number, alpha: number, color: string) => {
     if (alpha <= 0 || c < 0 || c >= width) return;
-    const pixel = itemAt(pixels.get(row)!, c);
+    const rowPixels = pixels.get(row);
+    if (!rowPixels) throw new TypeError(`Missing raster sample row ${row}`);
+    const pixel = itemAt(rowPixels, c);
     for (const [k, v] of pixel) pixel?.set(k, v * (1 - alpha));
     pixel?.set(color, (pixel?.get(color) ?? 0) + alpha);
   };
@@ -113,7 +115,9 @@ export function rasterContext(width: number, rows: number[]) {
     beginPath() { pendingRects = []; paths = []; },
     rect(x: number, y: number, w: number, h: number) { pendingRects.push([x, y, w, h]); },
     clip() {
-      const next = pendingRects; st.clip = st.clip ? next.flatMap(n => st.clip!.flatMap(c => {
+      const next = pendingRects;
+      const previous = st.clip;
+      st.clip = previous ? next.flatMap(n => previous.flatMap(c => {
         const x0 = Math.max(n[0], c[0]); const x1 = Math.min(n[0] + n[2], c[0] + c[2]); const y0 = Math.max(n[1], c[1]); const y1 = Math.min(n[1] + n[3], c[1] + c[3]);
         return x1 > x0 && y1 > y0 ? [[x0, y0, x1 - x0, y1 - y0] as Box] : [];
       })) : next;

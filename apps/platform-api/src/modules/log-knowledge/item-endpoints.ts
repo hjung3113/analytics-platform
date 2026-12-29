@@ -6,7 +6,8 @@
 import { KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS } from '@ap/feature-shared';
 import { z } from 'zod';
 
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import { UUID_PATTERN, isUuid } from '../../lib/input/fields.js';
+import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import {
   LOG_KNOWLEDGE_ITEMS_MENU_ID,
@@ -19,16 +20,15 @@ import { pgTimestampText } from '../../lib/pg-timestamp.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import type { Viewer } from './repositories/access-visibility.js';
-import { MODEL_SORT_IDS, listModels } from './repositories/catalog-read.js';
+import { MODEL_SORT_IDS, listExploreModels } from './repositories/catalog-read.js';
 import { readItemActivity, type ItemActivityPosition } from './repositories/item-activity-read.js';
 import { ITEM_SORT_IDS, getItemDetail, getModelProfile, listItems } from './repositories/item-read.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REVISION_NO_MAX = 1_000_000;
 const LIST_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters'] as const;
 const ITEM_DEFAULT_SORT = { id: 'updatedAt', desc: true } as const;
 
-function spec(id: string, menuId: string, paramKeys: readonly string[]) {
+function spec<Id extends string>(id: Id, menuId: string, paramKeys: readonly string[]) {
   return {
     id,
     menuId,
@@ -42,14 +42,14 @@ function spec(id: string, menuId: string, paramKeys: readonly string[]) {
 
 export type Judge = (params: Record<string, unknown>) => { ok: true } | { ok: false; message: string };
 
-export function declareRead(
+export function declareRead<Id extends string, Result extends EndpointResult>(
   deps: LogKnowledgeDeps,
-  id: string,
+  id: Id,
   menuId: string,
   paramKeys: readonly string[],
   judge: Judge,
-  run: (viewer: Viewer, params: Record<string, unknown>) => Promise<EndpointResult>,
-): MenuEndpointDeclaration {
+  run: (viewer: Viewer, params: Record<string, unknown>) => Promise<Result>,
+) {
   return {
     spec: spec(id, menuId, paramKeys),
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
@@ -62,7 +62,7 @@ export function declareRead(
       if (!judged.ok) return { outcome: 'error', data: null, message: judged.message };
       return run({ workspaceId: args.actor.workspace_id, actorId: args.actor.actor_id }, args.params);
     },
-  };
+  } satisfies MenuEndpointDeclaration;
 }
 
 const exploreJudge: Judge = (params) =>
@@ -72,7 +72,7 @@ const itemsJudge: Judge = (params) =>
 
 const uuidParam = (params: Record<string, unknown>, key: string): string | null => {
   const value = params[key];
-  return typeof value === 'string' && UUID.test(value) ? value : null;
+  return isUuid(value) ? value : null;
 };
 
 const modelProfileJudge: Judge = (params) =>
@@ -94,7 +94,7 @@ export const ITEM_ACTIVITY_ID = 'logKnowledge.itemActivity';
 
 const ACTIVITY_PARAM_KEYS = ['itemId', 'categories', 'cursor', 'limit'] as const;
 const activityParams = z.object({
-  itemId: z.string().regex(UUID).transform((id) => id.toLowerCase()),
+  itemId: z.string().regex(UUID_PATTERN).transform((id) => id.toLowerCase()),
   categories: z.array(z.enum(KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES)).min(1)
     .refine((categories) => new Set(categories).size === categories.length)
     .transform((categories) => categories.sort()).optional(),
@@ -113,13 +113,13 @@ const activityCursorSchema = z.object({
   expires: z.number(),
 }).strict();
 
-export function itemActivityEndpoint(deps: LogKnowledgeDeps): MenuEndpointDeclaration {
+export function itemActivityEndpoint(deps: LogKnowledgeDeps) {
   // Authentication proves the payload was encoded by this instance for this exact query; the schema checks its shape.
   const cursors = createSealedCursor(activityCursorSchema);
 
   const invalidParams = { ok: false, message: 'invalid Item activity params' } as const;
   const judge: Judge = (params) => activityParams.safeParse(params).success ? { ok: true } : invalidParams;
-  return declareRead(deps, ITEM_ACTIVITY_ID, LOG_KNOWLEDGE_ITEMS_MENU_ID, ACTIVITY_PARAM_KEYS, judge, async (viewer, params) => {
+  return markTypedHandler(declareRead(deps, ITEM_ACTIVITY_ID, LOG_KNOWLEDGE_ITEMS_MENU_ID, ACTIVITY_PARAM_KEYS, judge, async (viewer, params) => {
     const { itemId, categories, cursor, limit } = activityParams.parse(params);
     const binding = Buffer.from(JSON.stringify([viewer.workspaceId, viewer.actorId, itemId, limit, categories ?? null]));
     const prior = cursor ? cursors.decode(binding, cursor) : null;
@@ -132,30 +132,33 @@ export function itemActivityEndpoint(deps: LogKnowledgeDeps): MenuEndpointDeclar
       outcome: 'ok',
       data: olderAfter ? { ...page, olderCursor: cursors.encode(binding, { after: olderAfter, expires }) } : page,
     };
-  });
+  }));
 }
 
-export function itemEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[] {
+export function itemEndpoints(deps: LogKnowledgeDeps) {
   return [
-    declareRead(deps, 'logKnowledge.exploreModels', LOG_KNOWLEDGE_MODELS_MENU_ID, LIST_PARAM_KEYS, exploreJudge, async (viewer, params) => {
+    markTypedHandler(declareRead(deps, 'logKnowledge.exploreModels', LOG_KNOWLEDGE_MODELS_MENU_ID, LIST_PARAM_KEYS, exploreJudge, async (viewer, params) => {
       const { workspaceId } = viewer;
       const parsed = parseListParams(params, MODEL_SORT_IDS, CATALOG_FILTER_SPECS.models);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const page = await listModels(deps.db, { ...parsed.value, workspaceId }, viewer, { withItemCount: true });
+      const page = await deps.db.transaction(tx => listExploreModels(tx, { ...parsed.value, workspaceId }, viewer),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data: page };
-    }),
-    declareRead(deps, 'logKnowledge.modelProfile', LOG_KNOWLEDGE_MODELS_MENU_ID, ['modelId'], modelProfileJudge, async (viewer, params) => {
-      const profile = await getModelProfile(deps.db, viewer, viewer.workspaceId, uuidParam(params, 'modelId') as string);
+    })),
+    markTypedHandler(declareRead(deps, 'logKnowledge.modelProfile', LOG_KNOWLEDGE_MODELS_MENU_ID, ['modelId'], modelProfileJudge, async (viewer, params) => {
+      const modelId = uuidParam(params, 'modelId') as string;
+      const profile = await deps.db.transaction(tx => getModelProfile(tx, viewer, viewer.workspaceId, modelId),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data: profile };
-    }),
-    declareRead(deps, 'logKnowledge.items', LOG_KNOWLEDGE_ITEMS_MENU_ID, LIST_PARAM_KEYS, itemsJudge, async (viewer, params) => {
+    })),
+    markTypedHandler(declareRead(deps, 'logKnowledge.items', LOG_KNOWLEDGE_ITEMS_MENU_ID, LIST_PARAM_KEYS, itemsJudge, async (viewer, params) => {
       const { workspaceId } = viewer;
       const parsed = parseListParams(params, ITEM_SORT_IDS, ITEM_FILTER_SPECS, ITEM_DEFAULT_SORT);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       const page = await listItems(deps.db, { ...parsed.value, workspaceId }, viewer);
       return { outcome: 'ok', data: page };
-    }),
-    declareRead(deps, 'logKnowledge.itemDetail', LOG_KNOWLEDGE_ITEMS_MENU_ID, ['itemId', 'revisionNo'], itemDetailJudge, async (viewer, params) => {
+    })),
+    markTypedHandler(declareRead(deps, 'logKnowledge.itemDetail', LOG_KNOWLEDGE_ITEMS_MENU_ID, ['itemId', 'revisionNo'], itemDetailJudge, async (viewer, params) => {
       const revisionNo = revisionNoOf(params);
       const detail = await getItemDetail(
         deps.db,
@@ -165,6 +168,6 @@ export function itemEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclaration[]
         revisionNo === 'invalid' ? null : revisionNo,
       );
       return { outcome: 'ok', data: detail };
-    }),
+    })),
   ];
 }

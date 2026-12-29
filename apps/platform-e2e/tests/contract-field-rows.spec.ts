@@ -5,11 +5,7 @@ import { evidence } from './support';
 const PX_TOLERANCE = 1;
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/field-rows-fixture', route => route.fulfill({
-    contentType: 'text/html',
-    body: '<!doctype html><html lang="ko"><meta charset="utf-8"><title>권한 정보</title><div id="fixture"></div><script type="module" src="/src/dev/__tests__/field-rows.fixture.tsx"></script></html>',
-  }));
-  await page.goto('/field-rows-fixture');
+  await page.goto('/src/dev/fixtures/field-rows/index.html');
   await expect(page.getByRole('heading', { name: '권한 상세' })).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; });
 });
@@ -443,67 +439,63 @@ async function expectListGeometry(list: Locator, rem: number, columns: number) {
   expect(Math.abs(geometry.width - rem * geometry.rem), 'visible list width').toBeLessThanOrEqual(PX_TOLERANCE);
 }
 
-test('T1 FieldList picks columns from the caller’s width in a wider section', async ({ page }) => {
-  const lists = page.getByRole('region', { name: '목록 너비 지정' }).locator('dl');
-  await expectListGeometry(lists.nth(0), 20, 1);
-  await expectListGeometry(lists.nth(1), 30, 2);
-});
-
-test('T2 a full-width date list keeps its width and the whole dates', async ({ page }) => {
-  const section = page.getByRole('region', { name: '부모를 채우는 날짜 목록' });
-  await expectListGeometry(section.locator('dl'), 35, 2);
-  const clipped = await section.getByRole('textbox').evaluateAll(inputs => inputs.map(input => input.scrollWidth - input.clientWidth));
-  expect(clipped).toHaveLength(3);
-  expect(Math.max(...clipped), 'clipped date pixels').toBeLessThanOrEqual(0);
-});
-
-test('T3 a FieldList flex item takes the remaining width', async ({ page }) => {
-  await expectListGeometry(page.getByRole('region', { name: '가로 배치' }).locator('dl'), 39, 2);
-});
-
-test('T4 a FieldList grid item spans the caller’s two tracks and their gap', async ({ page }) => {
-  const width = (60 - 2) / 3 * 2 + 1;
-  await expectListGeometry(page.getByRole('region', { name: '격자 배치' }).locator('dl'), width, 2);
-});
-
-test('T5 negative margins expand a FieldList across the parent inset', async ({ page }) => {
-  await expectListGeometry(page.getByRole('region', { name: '여백을 상쇄하는 목록' }).locator('dl'), 28, 2);
-});
-
-test('T6 rows without an inset keep the caller’s list padding across the threshold', async ({ page }) => {
-  const lists = page.getByRole('region', { name: '목록 여백' }).locator('dl');
-  for (const [index, width, columns] of [[0, 27, 1], [1, 28, 2]] as const) {
-    const list = lists.nth(index);
-    await expectListGeometry(list, width, columns);
-    const offsetRem = await list.evaluate(el => {
-      const label = el.querySelector('dt')!.getBoundingClientRect();
-      return (label.left - el.getBoundingClientRect().left) / parseFloat(getComputedStyle(document.documentElement).fontSize);
+// One load of the fixture page: every step only reads it, and the step names the rule that failed.
+test('T1–T8 FieldList takes its columns and spacing from the caller’s layout', async ({ page }) => {
+  await test.step('T1 FieldList picks columns from the caller’s width in a wider section', async () => {
+    const lists = page.getByRole('region', { name: '목록 너비 지정' }).locator('dl');
+    await expectListGeometry(lists.nth(0), 20, 1);
+    await expectListGeometry(lists.nth(1), 30, 2);
+  });
+  await test.step('T2 a full-width date list keeps its width and the whole dates', async () => {
+    const section = page.getByRole('region', { name: '부모를 채우는 날짜 목록' });
+    await expectListGeometry(section.locator('dl'), 35, 2);
+    const clipped = await section.getByRole('textbox').evaluateAll(inputs => inputs.map(input => input.scrollWidth - input.clientWidth));
+    expect(clipped).toHaveLength(3);
+    expect(Math.max(...clipped), 'clipped date pixels').toBeLessThanOrEqual(0);
+  });
+  await test.step('T3 a FieldList flex item takes the remaining width', async () => {
+    await expectListGeometry(page.getByRole('region', { name: '가로 배치' }).locator('dl'), 39, 2);
+  });
+  await test.step('T4 a FieldList grid item spans the caller’s two tracks and their gap', async () => {
+    const width = (60 - 2) / 3 * 2 + 1;
+    await expectListGeometry(page.getByRole('region', { name: '격자 배치' }).locator('dl'), width, 2);
+  });
+  await test.step('T5 negative margins expand a FieldList across the parent inset', async () => {
+    await expectListGeometry(page.getByRole('region', { name: '여백을 상쇄하는 목록' }).locator('dl'), 28, 2);
+  });
+  await test.step('T6 rows without an inset keep the caller’s list padding across the threshold', async () => {
+    const lists = page.getByRole('region', { name: '목록 여백' }).locator('dl');
+    for (const [index, width, columns] of [[0, 27, 1], [1, 28, 2]] as const) {
+      const list = lists.nth(index);
+      await expectListGeometry(list, width, columns);
+      const offsetRem = await list.evaluate(el => {
+        const label = el.querySelector('dt')!.getBoundingClientRect();
+        return (label.left - el.getBoundingClientRect().left) / parseFloat(getComputedStyle(document.documentElement).fontSize);
+      });
+      expect(offsetRem, `${width}rem label inset`).toBe(1.5);
+    }
+  });
+  await test.step('T7 divider and direct-child padding classes reach default rows', async () => {
+    const row = page.getByRole('region', { name: '행 구분선' }).locator('dl > div').first();
+    const geometry = await row.evaluate(el => {
+      const style = getComputedStyle(el);
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return {
+        border: parseFloat(style.borderBottomWidth),
+        top: parseFloat(style.paddingTop) / rem,
+        bottom: parseFloat(style.paddingBottom) / rem,
+      };
     });
-    expect(offsetRem, `${width}rem label inset`).toBe(1.5);
-  }
-});
-
-test('T7 divider and direct-child padding classes reach default rows', async ({ page }) => {
-  const row = page.getByRole('region', { name: '행 구분선' }).locator('dl > div').first();
-  const geometry = await row.evaluate(el => {
-    const style = getComputedStyle(el);
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    return {
-      border: parseFloat(style.borderBottomWidth),
-      top: parseFloat(style.paddingTop) / rem,
-      bottom: parseFloat(style.paddingBottom) / rem,
-    };
+    expect(geometry).toEqual({ border: 1, top: 0.75, bottom: 0.75 });
   });
-  expect(geometry).toEqual({ border: 1, top: 0.75, bottom: 0.75 });
-});
-
-test('T8 a hidden FieldList does not create a grid gap', async ({ page }) => {
-  const section = page.getByRole('region', { name: '숨긴 목록' });
-  const { distance, gap } = await section.evaluate(el => {
-    const [above, below] = Array.from(el.querySelectorAll('p'), p => p.getBoundingClientRect());
-    return { distance: below!.top - above!.bottom, gap: parseFloat(getComputedStyle(el).rowGap) };
+  await test.step('T8 a hidden FieldList does not create a grid gap', async () => {
+    const section = page.getByRole('region', { name: '숨긴 목록' });
+    const { distance, gap } = await section.evaluate(el => {
+      const [above, below] = Array.from(el.querySelectorAll('p'), p => p.getBoundingClientRect());
+      return { distance: below!.top - above!.bottom, gap: parseFloat(getComputedStyle(el).rowGap) };
+    });
+    expect(distance).toBe(gap);
   });
-  expect(distance).toBe(gap);
 });
 
 test('T9 content-sized FieldLists keep values on one line and columns stable', async ({ page }) => {

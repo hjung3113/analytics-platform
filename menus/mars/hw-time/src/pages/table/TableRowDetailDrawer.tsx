@@ -1,7 +1,7 @@
 import { DetailDrawer, QueryView } from '@ap/components';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button } from '@ap/ui';
-import { isThemeColorToken, readColorToken } from '@ap/ui/theme';
+import { isThemeColorToken, readColorToken, useThemeRevision } from '@ap/ui/theme';
 import { isHwTimeTrendId, type HwTimeBlock, type HwTimeLevelData, type HwTimeRow, type HwTimeSeries } from '../../endpoints';
 import { HW_TIME_MESSAGES } from '../../messages';
 import { useHwTimeTrend, type useHwTimeLevel } from '../../shared/data';
@@ -14,6 +14,7 @@ import { unitOf, type TableLevel } from './tableData';
 /** One line per series of the row: colour swatch (the series' theme token), name and value with unit; a missing value reads 미측정. */
 function SeriesLegend({ series, values, lang }: { series: readonly HwTimeSeries[]; values: Record<string, number | null>; lang: 'ko' | 'en' }) {
   const m = useMessages(HW_TIME_MESSAGES);
+  useThemeRevision(); // swatches read token colours while rendering, as in LegendTree
   return <ul aria-label={m('tablePageBreakdownLegend')} className="flex flex-col gap-1 text-xs text-text-secondary">
     {series.map(item => {
       const value = values[item.id] ?? null;

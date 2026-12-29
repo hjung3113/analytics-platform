@@ -8,6 +8,7 @@ import {
   TooltipTrigger,
 } from '../components/shadcn/tooltip.js';
 import { cn } from '../utils/cn.js';
+import { isFocusUnclaimed } from '../focusHome';
 
 export interface ActiveFilterBarProps {
   messages?: Partial<{ label: string; remove: (label: string) => string; reset: string }>;
@@ -42,7 +43,7 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
     pending.current = focused && !isFinal ? { key, nextKey, fallback, trigger } : null;
     action();
     if (!focused || !isFinal) return;
-    if (document.activeElement !== document.body && document.activeElement !== trigger) return;
+    if (!isFocusUnclaimed() && document.activeElement !== trigger) return;
     const target = returnFocusRef?.current ?? fallback;
     if (target?.isConnected) target.focus();
   };
@@ -50,7 +51,7 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
     const move = pending.current;
     if (!move || (move.key === null ? items.length > 0 : items.some(item => item.key === move.key))) return;
     pending.current = null;
-    if (document.activeElement !== document.body && document.activeElement !== move.trigger) return;
+    if (!isFocusUnclaimed() && document.activeElement !== move.trigger) return;
     const target = items.length === 0 ? returnFocusRef?.current ?? move.fallback
       : (move.nextKey ? removeButtons.current.get(move.nextKey) : null) ?? clear.current;
     if (target?.isConnected) target.focus();
@@ -66,7 +67,7 @@ export function ActiveFilterBar({ items, onClearAll, className, messages, return
         {items.map(({ key, label, onRemove }, index) => (
           <span
             key={key}
-            className="inline-flex items-center gap-1 rounded-md bg-accent-primary/10 pl-2 text-accent-primary"
+            className="inline-flex items-center gap-1 rounded-md bg-accent-primary/10 pl-2 text-accent-primary-label"
           >
             {label}
             <Tooltip>

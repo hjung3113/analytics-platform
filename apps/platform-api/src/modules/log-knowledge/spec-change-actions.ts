@@ -6,11 +6,12 @@
 // reads the latest published revision; retire/confirm read the row's model unlocked, take the lock, then lock the row.
 
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { MenuActionInvalidError, type ActionHandlerResult, type FieldError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { MenuActionInvalidError, markTypedHandler, type FieldError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { viewerOf } from './repositories/access-visibility.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import {
@@ -53,8 +54,8 @@ export interface SpecChangeActionDeps {
 
 type AuditType = 'change_added' | 'change_retired' | 'change_confirmed';
 
-export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+export function specChangeActions(deps: SpecChangeActionDeps) {
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(
@@ -74,8 +75,8 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
       detail,
     });
 
-  const base = (op: keyof typeof INPUT_KEYS, concurrency: 'none' | 'version') => ({
-    id: `logKnowledge.${op}`,
+  const base = <Op extends keyof typeof INPUT_KEYS>(op: Op, concurrency: 'none' | 'version') => ({
+    id: `logKnowledge.${op}` as const,
     menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
     inputKeys: INPUT_KEYS[op],
     permission: SPEC_MENU_PERMISSION,
@@ -169,7 +170,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
       ...(replacesChangeId ? { replacesChangeId } : {}),
     });
 
-  const specChangeAdd: MenuActionDeclaration = {
+  const specChangeAdd = markTypedHandler({
     receiptPaths: { targets: ['changeId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
@@ -180,7 +181,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
     spec: base('specChangeAdd', 'none'),
     authorize,
     validate: (input) => validateSpecChange('specChangeAdd', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const parsed = parseSpecChangeAdd(input);
       if (!parsed.ok) throw new Error('action specChangeAdd: validate passed but parse failed');
       const value = parsed.value;
@@ -192,7 +193,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
       await auditAdded(tx, actor, changeId, value.modelId, value, basedOnRevNo);
       return { data: { changeId }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   /** Model lock first, then the row; the row is re-read locked, and an unknown row is `null` (not_found). */
   const lockedVersion = async (tx: Tx, actor: PlatformActor, input: Record<string, unknown>) => {
@@ -205,7 +206,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
     return row ? String(row.rowVersion) : null;
   };
 
-  const specChangeRetire: MenuActionDeclaration = {
+  const specChangeRetire = markTypedHandler({
     receiptPaths: { targets: ['changeId', 'replacementChangeId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specChange', input.changeId],
@@ -218,7 +219,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
     authorize,
     validate: (input) => validateSpecChange('specChangeRetire', input),
     currentVersion: lockedVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseSpecChangeRetire(input);
       if (!parsed.ok) throw new Error('action specChangeRetire: validate passed but parse failed');
@@ -244,9 +245,9 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
       });
       return { data: { changeId: row.id, ...(replacementId ? { replacementChangeId: replacementId } : {}) }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const specChangeConfirm: MenuActionDeclaration = {
+  const specChangeConfirm = markTypedHandler({
     receiptPaths: { targets: ['changeId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specChange', input.changeId],
@@ -256,7 +257,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
     authorize,
     validate: (input) => validateSpecChange('specChangeConfirm', input),
     currentVersion: lockedVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseSpecChangeConfirm(input);
       if (!parsed.ok) throw new Error('action specChangeConfirm: validate passed but parse failed');
@@ -271,7 +272,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
       });
       return { data: { changeId: row.id }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [specChangeAdd, specChangeRetire, specChangeConfirm];
 }

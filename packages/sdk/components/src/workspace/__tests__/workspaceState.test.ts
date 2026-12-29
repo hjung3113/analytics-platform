@@ -7,10 +7,13 @@ import { dockRoot } from '../../dock/workspaceGeometry';
 import { topLevelRows } from '../../dock/displayModel';
 import { applyCommand } from '../state/commands';
 import { migrate } from '../state/migrate';
-import { presetRoot, readWorkspace } from '../state/read';
+import { presetRoot } from '../state/preset';
+import { readWorkspace } from '../state/read';
 import * as hostile from './hostileWorkspaceInputs';
 import { seedWorkspacePreference, workspacePreferenceRecord } from './workspacePreferenceSeed';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference, type PanelWorkspaceStorage } from '../state/storage';
+import { drawnRows } from '../state/rows';
+import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../state/storage';
+import { readRawRecord, writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { Command, Ctx, PanelWorkspaceLayout, WorkspacePreset, WorkspaceSpec, WorkspaceState } from '../state/types';
 import { storedPercent } from '../../../../../../tooling/test-support/storedPercent'; // O-1 owner decision
 import { dockGroups, type DockNode } from '../../dock/schema';
@@ -93,10 +96,10 @@ function resizeFixture(previous: Fixture, next: Fixture, sharedRows: WorkspaceSp
   return next.rows?.reduce((state, px, index) => editFixture(state, { type: 'resizeRow', index, px }, spec, measurement), current) ?? current;
 }
 function fromStorage(key: string, spec: WorkspaceSpec, storage: PanelWorkspaceStorage) {
-  return readFixture(readWorkspacePreference(standaloneWorkspaceKeys(key), storage), spec);
+  return readFixture(readRawRecord(storage, standaloneWorkspaceKeys(key)), spec);
 }
 function toStorage(key: string, state: Fixture, storage: PanelWorkspaceStorage) {
-  writeWorkspacePreference(standaloneWorkspaceKeys(key), state.engine ?? migrate(state)!, storage);
+  writeRawBaseRecord(storage, standaloneWorkspaceKeys(key), state.engine ?? migrate(state)!);
 }
 
 const focusAfterHide = (before: Fixture, after: Fixture, id: string, primary: string) => {
@@ -481,7 +484,7 @@ describe('height mode and rows (#686)', () => {
     });
 
     it('a new workspace starts with the declarations seen, so a later shrink is not undone', () => {
-      expect(initialFixture(preferredSpec).preferredSeen).toEqual({ kpi: 480 });
+      expect(initialFixture({ ...preferredSpec, initialMode: 'stack' }).preferredSeen).toEqual({ kpi: 480 });
       expect(initialFixture(rowSpec).preferredSeen).toBeUndefined();
     });
 
@@ -507,7 +510,7 @@ describe('height mode and rows (#686)', () => {
     const state = stackFixture(base, 'stack', [300, 300, 600]);
     expect(state.layout).toMatchObject({ sizes: [25, 25, 50] });
     expect(Object.keys(state.engine!)).toEqual(['version', 'preset', 'layout']); // O-1 owner decision
-    expect(Object.keys(editFixture(state, { type: 'mode', mode: 'fit' }).engine!)).toEqual(['version', 'preset', 'layout']); // O-1 owner decision
+    expect(Object.keys(editFixture(state, { type: 'mode', mode: 'fit' }).engine!)).toEqual(['version', 'preset', 'layout', 'otherMode']); // O-1 owner decision; #4493 keeps the mode left
   });
 
   describe('row lineage after commands', () => {
@@ -669,7 +672,11 @@ describe('placement below (#2398)', () => {
     expect(stageFixture(previous, { ...remaining, rowMinimum: () => 650 }, ['extra'], 400).rows).toEqual([650]);
     const taller = saved([720, 500]);
     const grown = { ...remaining, preferredHeights: new Map([['trend', 800]]), rowPreferred: () => 800 };
-    expect(stageFixture(taller, grown, ['extra'], 600).rows).toEqual([720]);
+    const raised = stageFixture(taller, grown, ['extra'], 600);
+    expect(raised.rows).toEqual([800]);
+    // It is drawn as high as it was.
+    const { layout } = raised.engine!;
+    expect(layout.mode === 'stack' && drawnRows(layout.rows, grown, 600).map(({ px }) => px)).toEqual([720]);
   });
 
   it('a panel without placement still joins the primary group as a tab', () => {

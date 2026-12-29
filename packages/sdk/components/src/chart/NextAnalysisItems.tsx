@@ -1,10 +1,10 @@
 import { useContext, useId, useRef, useState, type ReactNode, type Ref } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { AnalysisSelection } from '@ap/contracts';
-import { useDrill, useI18n, useMessages, usePlatform, usePlatformOptional } from '@ap/kernel';
-import { useAnalysisSelectionChannelName } from '@ap/kernel/host';
+import { ChevronDown, ChevronRight, Columns2, type LucideIcon } from 'lucide-react';
+import { DATE_SELECTION_DIMENSION, formatExactPeriod, periodFromDayRange, periodFromTimeRange, type AnalysisSelection } from '@ap/contracts';
+import { useDrill, useI18n, useMessages, usePlatform, usePlatformOptional, type DrillNavigationOptions } from '@ap/kernel';
+import { useAnalysisSelectionChannelName, useOpenBeside } from '@ap/kernel/host';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { NEXT_ANALYSIS_MESSAGES } from './nextAnalysisMessages';
 import { analysisSelectionLabel } from '../filters/analysisSelectionLabel';
 import { AnalysisPanelAddContext, hasCategorizedPanels, type AnalysisPanelDestinations, type AnalysisPanelDraft, type PanelAddItem } from '../workspace/PanelAdd';
 import { PanelListRows } from '../workspace/PanelListRows';
@@ -12,9 +12,9 @@ import { PanelPickerContent, type PanelPickerRow } from '../workspace/PanelPicke
 import { drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { usePublishNextAnalysis } from './NextAnalysisBridge';
 import { keepFocusAfterPanelAdd } from '../dock/focusTab';
-import { capturePageFocusReturn } from '../state/pageFocus';
+import { capturePageFocusReturn, keepMovedFocus } from '../state/pageFocus';
 
-export type NextAnalysisPointDrill = { level: string; value: string | null };
+export type NextAnalysisPointDrill = { level: string; value: string | null; options?: (value: string) => DrillNavigationOptions | undefined };
 
 type Props = {
   output?: { panelId: string; key: string } | null;
@@ -27,7 +27,8 @@ type Choice = Pick<PanelPickerRow, 'category' | 'kind'> & {
   previewDescription?: string;
 };
 type SelectionPanelAction = { label: string; reason?: never; choices: Choice[]; addsPanel: true; inputLabel: string; direction?: never };
-type GroupAction = { label: string } & (
+/** `icon`: the action leaves this screen as it is and shows another place, so its button is outlined. */
+type GroupAction = { label: string; icon?: LucideIcon } & (
   | { reason: string; choices?: never }
   /** `addsPanel`: each choice adds the panel named by its `id` to the workspace around the row. */
   | { reason?: never; choices: Choice[]; direction?: 'right'; addsPanel?: boolean }
@@ -49,9 +50,35 @@ const selectionDropMessage = {
   length: 'chartNextSelectionLength',
 } as const;
 
+/** The ends of a selected range; on a day axis they are day labels, on a time axis wall clocks. */
+type Range = { from: string; to: string };
+
+/** «옆에 열기» (#4523): the menus that can stand beside this screen, with the selected range as their period. Null where nothing can, or the range is no period. */
+function useBesideAction(range: Range | null, dayAxis: boolean): GroupAction | null {
+  const beside = useOpenBeside();
+  const global = usePlatformOptional()?.global;
+  const { tx, lang } = useI18n();
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
+  if (!beside?.menus.length || !range || !global) return null;
+  const period = (dayAxis ? periodFromDayRange : periodFromTimeRange)(range, global);
+  if (!period) return null;
+  return { label: m('chartNextBeside'), icon: Columns2, choices: beside.menus.map(({ menu, usesPeriod, full }) => ({
+    id: menu.id, label: tx(menu.label),
+    reason: full ? m('chartNextBesideFull', { max: String(beside.maxScreens ?? 8) }) : undefined,
+    note: usesPeriod ? m('chartNextBesideApplies', { range: formatExactPeriod(period.from, period.to, lang) }) : m('chartNextBesideNotApplied'),
+    onSelect: () => beside.open(menu.id, period),
+  })) };
+}
+
+/** The action alone, for a selection row that draws no «다음 분석» items. */
+export function OpenBesideMenu({ range, dayAxis }: { range: Range; dayAxis: boolean }) {
+  const action = useBesideAction(range, dayAxis);
+  return action && <ActionMenu action={action} />;
+}
+
 function usePanelChoices() {
   const { tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   return (workspace: AnalysisPanelDestinations, item: PanelAddItem & { placed: boolean }, draft: Omit<AnalysisPanelDraft, 'mode'>, reason?: string): Choice[] => {
     const add = (input: AnalysisPanelDraft): unknown => {
       const opened: unknown = workspace.onAdd(input);
@@ -61,7 +88,8 @@ function usePanelChoices() {
     const preview = { category: item.category, kind: item.kind, previewDescription: item.description && tx(item.description) };
     const follow = { ...preview, id: item.id, label: title, reason, onSelect: () => add(draft) };
     const placed = item.placed ? item.again : undefined;
-    if (!workspace.hold) return placed === 'hold' ? [] : [follow];
+    const canHold = workspace.hold && Object.keys(draft.inputs).every(key => item.holds?.includes(key) ?? true);
+    if (!canHold) return placed === 'hold' ? [] : [follow];
     const hold = {
       ...preview, id: `${item.id}:hold`, panelId: item.id, label: m('chartNextPanelHold', { panel: title }), reason,
       note: m('chartNextPanelHoldNote'), onSelect: () => add({ ...draft, mode: 'hold' }),
@@ -80,14 +108,15 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
   const { depth, levels, enter, invalid, trail } = useDrill();
   const basisMemory = useDrillBasisChoice(platform, trail);
   const { tx, t, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   const panelChoices = usePanelChoices();
   const menu = platform.route?.menu;
+  const panels = menu ? platform.registry.panels(menu.id) : [];
+  const channel = panels.find(panel => panel.id === output?.panelId)?.outputs.find(item => item.key === output?.key)?.selection;
+  const besideAction = useBesideAction(selection?.shape === 'range' ? selection : null, channel?.dimension === DATE_SELECTION_DIMENSION);
   if (!menu || !platform.canOpen(menu.id)) return [];
 
-  const panels = platform.registry.panels(menu.id);
-  const channel = panels.find(panel => panel.id === output?.panelId)?.outputs.find(item => item.key === output?.key)?.selection;
-  const value = selection?.shape === 'set' && selection.values.length === 1 ? selection.values[0]! : null;
+  const value = selection?.shape === 'set' && selection.values.length === 1 ? selection.values[0] ?? null : null;
   const singleRequired = m('chartNextSingle');
   const actions: GroupAction[] = [];
   const next = invalid ? undefined : levels[depth];
@@ -95,15 +124,15 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
     const drillValue = pointDrill ? pointDrill.value : value;
     const label = m('chartNextDrill');
     const defaultLabel = tx(next.label);
-    const bases = drillValue ? drillBasisChoices(platform, next.key, drillValue, defaultLabel, lang) : undefined;
+    const bases = drillValue ? drillBasisChoices(platform, next.key, drillValue, defaultLabel, lang, () => pointDrill?.options?.(drillValue)?.page) : undefined;
     actions.push(drillValue ? {
       label, choices: bases?.map(basis => ({
         ...basis, onSelect: () => {
           const picked = basis.id || undefined;
           basisMemory.remember(next.key, drillValue, picked);
-          enter(next.key, drillValue, { basis: picked });
+          enter(next.key, drillValue, { ...pointDrill?.options?.(drillValue), basis: picked });
         },
-      })) ?? [{ id: next.key, label: `${defaultLabel} · ${drillValue}`, onSelect: () => enter(next.key, drillValue) }],
+      })) ?? [{ id: next.key, label: `${defaultLabel} · ${drillValue}`, onSelect: () => enter(next.key, drillValue, pointDrill?.options?.(drillValue)) }],
     } : { label, reason: singleRequired });
   }
 
@@ -157,6 +186,7 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
       if (choices.length) actions.push({ label, choices, direction: 'right' });
     }
   }
+  if (besideAction) actions.push(besideAction);
   return actions;
 }
 
@@ -168,9 +198,8 @@ function ChoiceRows({ choices }: { choices: readonly Choice[] }) {
 export function SelectionPanelPicker({ action, close, onCloseAutoFocus, id }: {
   action: SelectionPanelAction; close: () => void; onCloseAutoFocus?: (event: Event) => void; id?: string;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
   const rows = action.choices.map(({ previewDescription, ...choice }) => ({
-    ...choice, description: previewDescription, status: choice.reason === undefined ? undefined : m('panelAddUnavailable'),
+    ...choice, description: previewDescription,
     onSelect: () => { choice.onSelect?.(); },
   }));
   return <PanelPickerContent rows={rows} categorized label={action.label} inputLabel={action.inputLabel}
@@ -208,11 +237,12 @@ function ActionMenu({ action, focusKey }: { action: GroupAction; focusKey?: stri
     <span id={id} className="text-text-secondary">{action.reason}</span>
   </>;
   const Icon = action.direction === 'right' ? ChevronRight : ChevronDown;
+  const Lead = action.icon;
   const choices = action.addsPanel
     // The addition can rebuild this row before the menu closes, so the focus hand-off starts on select, not on close.
     ? action.choices.map(choice => ({ ...choice, onSelect: () => addPanelFromChoice(choice, () => trigger.current) }))
     : action.choices;
-  const button = <Button ref={trigger} data-focus-key={action.addsPanel ? focusKey : undefined} type="button" size="toolbar" variant="ghost">{action.label}<Icon className="size-3.5" aria-hidden /></Button>;
+  const button = <Button ref={trigger} data-focus-key={action.addsPanel ? focusKey : undefined} type="button" size="toolbar" variant={Lead ? 'secondary' : 'ghost'}>{Lead && <Lead className="size-3.5" aria-hidden />}{action.label}<Icon className="size-3.5" aria-hidden /></Button>;
   if ('inputLabel' in action) return <Popover open={open} onOpenChange={setPickerOpen}>
     <PopoverTrigger asChild onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setPickerOpen(true); } }}>{button}</PopoverTrigger>
     <SelectionPanelPicker action={{ ...action, choices: action.choices.map(choice => ({ ...choice, onSelect: () => {
@@ -226,14 +256,14 @@ function ActionMenu({ action, focusKey }: { action: GroupAction; focusKey?: stri
   </Popover>;
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
-    <DropdownMenuContent align="start"><ChoiceRows choices={choices} /></DropdownMenuContent>
+    <DropdownMenuContent align="start" onCloseAutoFocus={keepMovedFocus}><ChoiceRows choices={choices} /></DropdownMenuContent>
   </DropdownMenu>;
 }
 
 /** A workspace can use the same choices and focus behavior with explicit inputs instead of a chart selection. */
 export function ToolbarAnalysisPanelAdd({ workspace }: { workspace: AnalysisPanelDestinations }) {
   const { tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   const panelChoices = usePanelChoices();
   const focusKey = useId();
   const choices = workspace.items.flatMap(item => {

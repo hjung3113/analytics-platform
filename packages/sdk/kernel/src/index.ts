@@ -1,5 +1,5 @@
 export { createBrowserLocation, createBasePathLocation, type PlatformLocation } from './context/location';
-export { drillEntryPage, useDrill, type DrillInvalid, type DrillLevelState, type DrillState, type DrillTrailStep } from './context/drill';
+export { drillEntryPage, useDrill, type DrillInvalid, type DrillLevelState, type DrillNavigationOptions, type DrillState, type DrillTrailStep } from './context/drill';
 export { ANALYSIS_SELECTION_MAX_VALUES, AnalysisSelectionInstances, analysisSelectionParam, parseAnalysisSelection, useAnalysisSelectionChips, useAnalysisSelectionInputs, useAnalysisSelectionReader, useAnalysisSelectionOutput, HeldAnalysisSelections, type HeldAnalysisSelection, type AnalysisSelectionChip, type AnalysisSelectionOutputOptions, type AppliedAnalysisSelection, type ChipSelectionEditor, type ReplaceChipSelection } from './context/analysisSelection';
 export type { AnalysisSelectionAvailability, AnalysisSelectionCompare } from './context/analysisSelectionAvailability';
 export type { AddressTransition } from './platform/contexts';
@@ -12,25 +12,31 @@ export type { CarryProof } from './platform/return-origin';
 export { RETURN_CONTEXT_LABELS, PlatformLink, PlatformProvider, usePlatform, usePlatformOptional, useRecentLinks, useRecentVisits, useScopeValidationId, useUnsavedGuard, type MenuPlatform, type AccessRequestSlot, type AccessRequestState, type AnalysisActionsProps, type AnalysisActionsSlot, type DroppedSelection, type FeatureEntry, type FeatureSlot, type HomeTodoSlot, type ObjectLink, type ObjectLinkOptions, type ObjectSelectionLink, type ObjectSelectionLinkOptions, type LinkOptions, type LinkResolution, type SelectionLinkResolution, type NavCountsSlot, type NotificationsSlot, type PlannedSpace, type PlatformSlots, type Recent, type ReturnContextKey, type ReturnOrigin, type ScopeControlSlot, type SpaceNavSectionSlot, type ScopeState, type Toast, type ToastAction, type ToastOptions, type UndeclaredMenu, type UndeclaredMenusSlot, type VocComposeContext, type VocComposeContextItem, type VocAvailability, type VocComposeProps, type VocComposeSlot } from './platform/platform';
 export type { UnsavedGuardOptions } from './platform/navigationGuard';
 export { useSavedViewSupport, diagnoseSavedView } from './saved-view';
-export { useSavedViewPanels, type SavedViewPanelsOutcome } from './saved-view/useSavedViewPanels';
+export { useTabWork, type PlaceDestination, type TabWork, type WorkFacts, type WorkLoses } from './platform/useTabWork';
+export { useSavedViewPanels, type SavedViewPanelsOutcome, type UnsavedPanels } from './saved-view/useSavedViewPanels';
+export { useSavedViewOpened } from './saved-view/useSavedViewOpened';
 export { followInput, followInstead, freePanelId, holdInput, holdsSelection, namesInstance, resolveHeldInputs } from './saved-view/panel-graph';
 export { customGroupItemId, customGroupMembers, customGroupReadState, expandCustomGroups } from './saved-view/expand-custom-groups';
 export type { ExpandCustomGroupsInput, ExpandCustomGroupsResult } from './saved-view/expand-custom-groups';
 export type { DiagnoseCode, DiagnoseContext, DiagnoseReason, Migration, SavedViewDiagnosis } from './saved-view';
+export { IsolatedMenuReadProvider } from './query/IsolatedMenuReadProvider';
 export { useMenuAction, type MenuActionState } from './query/action';
 export { useScreenReadRetry } from './platform/hierarchy-refresh';
 export { useEndpointRefreshEpoch, useEntityAudit, useEntityQuery, useMenuFetch, useMenuQuery, usePlatformQuery, type AuditMore, type AuditMoreError, type AuditMoreLast, type AuditMoreStatus, type MenuFetch, type MenuQueryOptions, type MenuQueryState, type PlatformQueryOptions, type QueryState, type QueryStatus, type RequestState } from './query/query';
-export { useProtectedPlatformQuery } from './query/protected-query';
+export { useProtectedPlatformQuery, type ProtectedPlatformQueryOptions } from './query/protected-query';
+export { useProtectedRead, type ProtectedRead, type ProtectedReadOptions } from './query/protected-read';
 export { useProtectedCursorList, type ProtectedCursorList, type ProtectedCursorListOptions } from './query/cursor-paging';
+export { useProtectedChunks, type ProtectedChunkDescriptor, type ProtectedChunkPart, type ProtectedChunks, type ProtectedChunksOptions } from './query/chunks';
+export { CONTEXT_LABELS } from './context/contextLabels';
 export {
-  CONTEXT_LABELS, CUSTOM_GROUP_LABELS, createRegistry, isBoardPath, PAGE_TYPE_LABELS, pathFor, routeParamNames, RegistryError,
+  CUSTOM_GROUP_LABELS, createRegistry, isBoardPath, PAGE_TYPE_LABELS, pathFor, routeParamNames, RegistryError,
   type AnyGroupId, type GroupDef, type MenuEntry, type MissingLinkTarget, type ModuleGroupDef, type ModuleMenuEntry, type PageProps, type PlatformGroupDef, type MenuSuccessor, type PlatformMenuEntry, type Registry, type RetiredMenu, type RouteMatch, withPagePreset,
 } from './registry/registry';
 export { mountModule, type MountOptions } from './registry/module';
 
 export { useEquipmentAxes, UNDO_WINDOW_MS } from './platform/platform';
 export { usePreferenceController, usePreferenceState } from './platform/preferenceContext';
-export type { PreferenceController, PreferenceFailure, PreferenceState } from './platform/preferenceController';
+export type { PreferenceController, PreferenceFailure, PreferenceState, PreferenceWriteOptions } from './platform/preferenceController';
 export { labelledCondition } from './context/equipmentAxes';
 
 export { useConditionPreset, useQueryContext, type ConditionPresetView } from './query/condition-preset';
@@ -40,6 +46,7 @@ export type { PortContext, PortFailure, PortStatus, AxisOptionsParams, Equipment
 
 
 export { useSessionDraft } from './platform/useSessionDraft';
+export { useSideBySide } from './platform/useOpenBeside';
 export { lookupPeopleNames } from './people/lookupPeopleNames';
 export { PeopleNamesScope, useActorLabels, usePeopleNames } from './people/usePeopleNames';
 
@@ -50,3 +57,6 @@ export { disabledReason, projectQueryInputs, projectDisplayInputs, panelQueryIde
 export type { RegisteredPanel } from './registry/panels';
 export { LentPanel, useLentPanel, type LentPanelOptions, type LentPanelProps, type LentPanelRegistration } from './registry/LentPanel';
 export type { LentPanelBindingValues, LentPanelReason, LentPanelVerdict, RegisteredLentPanel } from './registry/lent-panels';
+export { screenModule } from './platform/screen-module';
+
+export { usePlatformSelector, usePageParam, usePageParams } from './platform/subscriptions';

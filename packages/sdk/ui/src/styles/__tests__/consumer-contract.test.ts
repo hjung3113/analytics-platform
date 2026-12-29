@@ -2,7 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compile } from '@tailwindcss/node';
 import { expect, it } from 'vitest';
-import { POPPER_CONTENT_MOTION } from '../../utils/motion.js';
+import { POPPER_CONTENT_MOTION, TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
 
 /**
  * Consumer contract for the package's four design-system stylesheets (ADR-0058, moved from FeedbackOps by ADR-0046;
@@ -88,8 +88,8 @@ it(
     expect(css).toContain(
       'button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }',
     );
-    expect(css).toContain('input::placeholder, textarea::placeholder { color: #9ca3af; }');
-    expect(css).toContain('border-color: #e5e7eb;');
+    expect(css).toContain('input::placeholder, textarea::placeholder { color: rgb(var(--text-placeholder)); }');
+    expect(css).toContain('border-color: rgb(var(--border-default-fallback));');
 
     // v3 `space-y` selector, not the v4 `> :not(:last-child)` shape.
     expect(css).toContain('.space-y-1\\.5 > :not([hidden]) ~ :not([hidden])');
@@ -239,6 +239,26 @@ it(
     expect(css).toContain('animation-iteration-count: 1 !important;');
     expect(css).toContain('transition-duration: 0ms !important;');
     expect(css).toContain('scroll-behavior: auto !important;');
+  },
+  COMPILE_TIMEOUT,
+);
+
+it(
+  'documented imports compile the delayed tooltip entrance with shared timing',
+  async () => {
+    const css = await compileConsumerCss(TOOLTIP_CONTENT_MOTION.split(' '));
+    const delayed = String.raw`.data-\[state\=delayed-open\]\:`;
+    const state = '[data-state="delayed-open"]';
+    const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+    const ruleBody = (utility: string) =>
+      css.match(new RegExp(`${escapeRegExp(`${delayed}${utility}${state}`)} \\{([^}]+)\\}`))?.[1];
+
+    // Match declarations rather than spacing: tw-animate-css 1.5 adds spaces between var() args and around `/`.
+    expect(ruleBody('animate-in')).toMatch(/animation:\s*enter\s+var\(--tw-animation-duration,\s*var\(--tw-duration,\s*\.15s\)\)\s*var\(--tw-ease,\s*ease\)/);
+    expect(ruleBody('fade-in-0')).toContain('--tw-enter-opacity: 0;');
+    expect(ruleBody('animation-duration-base')).toContain('--tw-animation-duration: var(--motion-duration-base);');
+    expect(ruleBody('ease-enter')).toContain('--tw-ease: var(--motion-ease-enter);');
+    expect(css).not.toContain('[data-state="instant-open"]');
   },
   COMPILE_TIMEOUT,
 );

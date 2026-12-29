@@ -5,6 +5,7 @@ import { ownerVisible } from './draft-read.js';
 // BEFORE a revision number is allocated, so `draft_rev_no` is gapless per draft. `draft_revision` is insert-only (the
 // runtime role holds no UPDATE or DELETE on it, and a trigger refuses both for every role).
 
+import type { DraftAuthorAuth, DraftOrigin, DraftProposalType, DraftStatus } from '@ap/feature-shared/enums';
 import { type SQL, and, eq, sql } from 'drizzle-orm';
 
 import { knowledgeDraftRevisions, knowledgeDrafts, knowledgeItems } from '../../../db/schema/knowledge.js';
@@ -60,12 +61,12 @@ export async function readTargetItem(tx: Tx, viewer: Viewer, itemId: string): Pr
 export interface NewDraft {
   workspaceId: string;
   actorId: string;
-  proposalType: 'create' | 'revise';
+  proposalType: DraftProposalType;
   targetItemId: string | null;
   baseRevisionNo: number | null;
   ownerModelId: string | null;
   ownerSoftwareId: string | null;
-  origin: 'human' | 'ai' | 'validator';
+  origin: DraftOrigin;
   validatorRef?: ValidatorRef | undefined;
 }
 
@@ -132,7 +133,7 @@ export async function insertDraftRevision(
   draftRevNo: number,
   actorId: string,
   proposal: NormalizedProposal,
-  authorAuth: 'session' | 'token',
+  authorAuth: DraftAuthorAuth,
 ): Promise<string> {
   const payloadDigest = proposalDigest(proposal);
   await tx.insert(dr).values({
@@ -170,7 +171,7 @@ export async function latestProposal(tx: Tx, workspaceId: string, draft: Pick<Dr
 
 /** The mutable columns of `draft` (the column grant lists exactly these). */
 export interface DraftPatch {
-  status?: string;
+  status?: DraftStatus;
   latestDraftRev?: number;
   submittedAt?: Date | SQL;
   closedAt?: Date | SQL;

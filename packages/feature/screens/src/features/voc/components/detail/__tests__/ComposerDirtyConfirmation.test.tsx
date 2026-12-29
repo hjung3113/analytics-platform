@@ -9,11 +9,11 @@
 
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ComposerSection } from '../ComposerSection';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Mock RichEditor ────────────────────────────────────────────────────────
 
@@ -108,21 +108,13 @@ const ME_ADMIN: MeResponse = {
   workspace_id: 'ws-1111',
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('ComposerSection DirtyConfirmation', () => {
   it('shows DirtyConfirmation dialog when close is requested with a dirty composer draft', async () => {
     const onCloseRequest = vi.fn();
     render(<ComposerSection voc={BASE_VOC} me={ME_ADMIN} onCloseRequest={onCloseRequest} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     // The close button should be visible (onCloseRequest prop enables it).

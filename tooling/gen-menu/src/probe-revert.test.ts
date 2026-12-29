@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildRevertSteps } from '../scripts/probe.ts';
 import { APP_PKG, MENUS_TS, MOCK_ASSEMBLY_TSX, STYLE_CSS } from './generate.ts';
 import { CODEOWNERS } from './codeowners.ts';
+import { OWNERS_JSON } from './owners-json.ts';
 
 /** #805: the revert must put pnpm-lock.yaml back and install frozen, so a re-resolve cannot leave `M pnpm-lock.yaml`. */
 const SNAPSHOT_LOCK = 'lockfileVersion: snapshot\n';
@@ -51,6 +52,14 @@ describe('probe revert fallback follows the placement', () => {
     const root = tempRoot(SNAPSHOT_LOCK);
     buildRevertSteps(snapshots, root).fallbackRestore();
     expect(readFileSync(join(root, CODEOWNERS), 'utf8')).toBe(snapshots.codeowners);
+  });
+
+  it('restores the pre-probe owners.json bytes on fallback', () => {
+    const root = tempRoot(SNAPSHOT_LOCK);
+    mkdirSync(dirname(join(root, OWNERS_JSON)), { recursive: true });
+    writeFileSync(join(root, OWNERS_JSON), 'rewritten\n');
+    buildRevertSteps({ ...snapshots, owners: 'owners\n' }, root).fallbackRestore();
+    expect(readFileSync(join(root, OWNERS_JSON), 'utf8')).toBe('owners\n');
   });
 
   it('platform placement: fallbackRestore removes platform/gen-probe, and the frozen install still restores the lockfile', () => {

@@ -22,13 +22,14 @@
 
 import { createHash } from 'node:crypto';
 
+import { isUuid } from '../../lib/input/fields.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionForbiddenError,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
@@ -38,7 +39,7 @@ import { PASTE_MAX_BYTES, parsePastedText, pasteDelimiter, sanitizeImportFileNam
 import { modelHeaderFailure, recognizeModelHeaders } from './domain/import-headers.js';
 import { applySlots, parseSlots } from './import-admission.js';
 import { IMPORT_APPLY_BUDGET_MS, runApply } from './import-apply-service.js';
-import { UUID_PATTERN, importAuthorizer } from './import-actions.js';
+import { importAuthorizer } from './import-actions.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { insertJob, insertRows } from './repositories/import-repo.js';
 
@@ -55,20 +56,20 @@ const pasteShapeErrors = (input: Record<string, unknown>): FieldError[] => {
 
 const applyShapeErrors = (input: Record<string, unknown>): FieldError[] => {
   const errors: FieldError[] = [];
-  if (typeof input.jobId !== 'string' || !UUID_PATTERN.test(input.jobId)) errors.push({ path: ['jobId'], code: 'required' });
+  if (!isUuid(input.jobId)) errors.push({ path: ['jobId'], code: 'required' });
   const v = input.expectedPlanVersion;
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) errors.push({ path: ['expectedPlanVersion'], code: 'invalid' });
   return errors;
 };
 
-export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclaration[] {
+export function importIntakeActions(deps: LogKnowledgeDeps) {
   const authorize = importAuthorizer(deps.checkService);
 
-  const importPaste: MenuActionDeclaration = {
+  const importPaste = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (_input, receipt) => replayTargetsOf(['knowledge.importJob', replayField(receipt, 'jobId')]),
     spec: {
-      id: 'logKnowledge.importPaste',
+      id: 'logKnowledge.importPaste' as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       inputKeys: ['text', 'sourceName'],
       permission: CATALOG_MENU_PERMISSION,
@@ -78,7 +79,7 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
     },
     authorize,
     validate: pasteShapeErrors,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const text = input.text as string;
       const release = parseSlots.tryTake();
       // Not recorded for replay (an `invalid` answer), so retrying with the same key works.
@@ -116,18 +117,19 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
         jobId,
         parsed.rows.map((row, i) => ({ rowNo: i + 1, raw: row.cells, parseErrors: row.parseErrors })),
       );
-      return { data: { jobId, rowCount: parsed.rows.length, status: mapping ? 'mapped' : 'uploaded' }, version: null };
+      const status = mapping ? 'mapped' as const : 'uploaded' as const;
+      return { data: { jobId, rowCount: parsed.rows.length, status }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const importApply: MenuActionDeclaration = {
+  const importApply = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['outcome', 'reason', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
       ['knowledge.importJob', replayField(receipt, 'jobId')],
     ),
     spec: {
-      id: 'logKnowledge.importApply',
+      id: 'logKnowledge.importApply' as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       inputKeys: ['jobId', 'expectedPlanVersion'],
       permission: CATALOG_MENU_PERMISSION,
@@ -137,11 +139,11 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
     },
     authorize,
     validate: applyShapeErrors,
-    async handle(_tx: Tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(_tx: Tx, actor, input) {
       if (!deps.runnerPool) throw new Error('action importApply: the log-knowledge deps carry no runner pool');
       if (!deps.tokenIsActive) throw new Error('action importApply: the log-knowledge deps carry no token active check');
       const release = applySlots.tryTake();
-      if (!release) return { data: { outcome: 'busy' }, version: null };
+      if (!release) return { data: { outcome: 'busy' as const }, version: null };
       try {
         let result: Awaited<ReturnType<typeof runApply>>;
         try {
@@ -165,15 +167,15 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
           throw error;
         }
         await deps.applyHooks?.afterApply?.();
-        if (result.kind === 'not_found') return { data: { outcome: 'not_found' }, version: null };
-        if (result.kind === 'busy') return { data: { outcome: 'busy' }, version: null };
-        if (result.kind === 'conflict') return { data: { outcome: 'conflict', reason: result.code }, version: null };
-        return { data: { outcome: 'progress', ...result.progress }, version: null };
+        if (result.kind === 'not_found') return { data: { outcome: 'not_found' as const }, version: null };
+        if (result.kind === 'busy') return { data: { outcome: 'busy' as const }, version: null };
+        if (result.kind === 'conflict') return { data: { outcome: 'conflict' as const, reason: result.code }, version: null };
+        return { data: { outcome: 'progress' as const, ...result.progress }, version: null };
       } finally {
         release();
       }
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [importPaste, importApply];
 }

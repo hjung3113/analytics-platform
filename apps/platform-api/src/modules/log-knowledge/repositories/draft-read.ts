@@ -4,6 +4,7 @@
 // `draft` (a not-yet-submitted draft is private to its author); nobody else sees any draft. A list row never carries
 // `proposal_json` (title only, from the latest revision). Actors are returned as ids.
 
+import type { DraftOrigin, DraftProposalType, DraftReviewDecision, DraftStatus } from '@ap/feature-shared/enums';
 import { type SQL, and, asc, count, desc, eq, ilike, inArray, notInArray, or, sql } from 'drizzle-orm';
 import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 
@@ -26,14 +27,14 @@ export interface DraftViewer {
 
 export interface DraftListRow {
   id: string;
-  origin: string;
-  proposalType: string;
+  origin: DraftOrigin;
+  proposalType: DraftProposalType;
   targetItemId: string | null;
   baseRevisionNo: number | null;
   ownerModelId: string | null;
   ownerSoftwareId: string | null;
   title: string;
-  status: string;
+  status: DraftStatus;
   latestDraftRev: number;
   submitterActorId: string;
   /** The item an approval posted (null unless the draft is approved). */
@@ -81,7 +82,7 @@ const joinLatest = and(eq(r.workspaceId, d.workspaceId), eq(r.draftId, d.id), eq
 const title = sql<string>`${r.proposalJson} ->> 'title'`;
 const ownerModel = sql`coalesce(${d.ownerModelId}, ${sw.modelId})`;
 
-export async function listDrafts(tx: Tx, q: ListQuery, viewer: DraftViewer): Promise<Page<DraftListRow>> {
+export async function listDrafts(tx: Tx, q: ListQuery, viewer: DraftViewer) {
   const c = q.conditions;
   const text = q.q === null || q.q.trim() === '' ? undefined : ilike(title, `%${escapeLike(q.q.trim())}%`);
   const ownerModelFilter = inOrNot(ownerModel as unknown as AnyPgColumn, c.ownerModelId);
@@ -139,7 +140,7 @@ export async function listDrafts(tx: Tx, q: ListQuery, viewer: DraftViewer): Pro
       updatedAt: iso(draft.updatedAt),
       createdAt: iso(draft.createdAt),
     })),
-  };
+  } satisfies Page<DraftListRow>;
 }
 
 export interface DraftDetail {
@@ -154,7 +155,7 @@ export interface DraftDetail {
   /** Review decisions, newest first. */
   reviews: {
     id: string;
-    decision: string;
+    decision: DraftReviewDecision;
     reviewedDraftRevNo: number;
     approvedDigest: string | null;
     selfApproval: boolean;
@@ -173,7 +174,7 @@ export interface DraftDetail {
 }
 
 /** One draft the viewer may see (same rule as the list); null when it is missing, another workspace's or hidden from them. */
-export async function getDraftDetail(tx: Tx, workspaceId: string, draftId: string, viewer: DraftViewer): Promise<DraftDetail | null> {
+export async function getDraftDetail(tx: Tx, workspaceId: string, draftId: string, viewer: DraftViewer) {
   const [row] = await tx
     .select({ draft: d, proposal: r.proposalJson, title, postedItemId: postedItem })
     .from(d)
@@ -224,7 +225,7 @@ export async function getDraftDetail(tx: Tx, workspaceId: string, draftId: strin
     targetItemVersion,
     targetLatestRevisionNo,
     proposal: row.proposal,
-  };
+  } satisfies DraftDetail;
 }
 
 

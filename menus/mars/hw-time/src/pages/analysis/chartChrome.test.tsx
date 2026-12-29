@@ -19,7 +19,7 @@ it('shows complete totals in the PHOTO overview when all equipment have PM, TR a
   const panel = within(screen.getByRole('region', { name: 'panel current' }));
   fireEvent.click(panel.getByRole('button', { name: '표로 보기' }));
   const table = await panel.findByRole('table');
-  expect(within(table).getByRole('columnheader', { name: '합계' })).toBeTruthy();
+  expect(within(table).getByRole('columnheader', { name: '합계 (초)' })).toBeTruthy();
   expect(within(table).queryByText(/≥|미측정/)).toBeNull();
   expect(panel.queryByText(/미측정 계열이 있는 행의 합계/)).toBeNull();
 });

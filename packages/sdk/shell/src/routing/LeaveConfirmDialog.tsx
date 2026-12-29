@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useContext, useRef } from 'react';
 import { useI18n } from '@ap/kernel';
-import { useHostPlatform, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES } from '@ap/ui';
+import { useHostPlatformSelector, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES, isFocusUnclaimed } from '@ap/ui';
+import { LoseFocusContext } from '../frame/sideSplit';
 
 // Shell-owned copy, localized through the same tx port as Registry/menu text.
 const copy = {
@@ -12,6 +13,22 @@ const copy = {
   leave: { ko: '변경 버리고 이동', en: 'Discard changes and leave' },
 };
 
+/** A menu item disappears when its menu closes; follow Radix's `aria-labelledby` chain out to the control that opened it. */
+function starterOf(active: Element | null): HTMLElement | null {
+  if (!(active instanceof HTMLElement) || isFocusUnclaimed()) return null;
+  let control: HTMLElement = active;
+  const seen = new Set<HTMLElement>();
+  for (;;) {
+    const menu: HTMLElement | null = control.closest<HTMLElement>('[role="menu"]');
+    if (!menu) return control;
+    const labelId: string | null = menu.getAttribute('aria-labelledby');
+    const trigger: HTMLElement | null = labelId ? menu.ownerDocument.getElementById(labelId) : null;
+    if (!trigger || seen.has(trigger)) return control;
+    seen.add(trigger);
+    control = trigger;
+  }
+}
+
 /** One host for every Kernel-held navigation; the Kernel alone owns the pending request. */
 export function LeaveConfirmDialog() {
   const request = useLeaveRequest();
@@ -20,7 +37,8 @@ export function LeaveConfirmDialog() {
 
 function PendingLeave({ request }: { request: LeaveRequest }) {
   const { tx } = useI18n();
-  const { setPaletteOpen, route } = useHostPlatform();
+  const loseFocus = useContext(LoseFocusContext);
+  const { setPaletteOpen, route } = useHostPlatformSelector(({ setPaletteOpen, route }) => ({ setPaletteOpen, route }), 'shallow');
   const { paletteSession, paletteOpen } = useOverlayState();
   const safe = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -49,18 +67,17 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
       onOpenAutoFocus={event => {
         event.preventDefault();
         // §26: the control that started the move, whatever usage `via` it carries (a link, a button, a drawer control). A
-        // history move and a move nothing focused started fall back to main.
-        const active = document.activeElement;
-        opener.current = request.via !== 'history' && active instanceof HTMLElement && active !== document.body ? active : null;
+        // history move and a move nothing focused started have none.
+        opener.current = request.via !== 'history' ? starterOf(document.activeElement) : null;
         safe.current?.focus();
       }}
       onCloseAutoFocus={event => {
         event.preventDefault();
         if (confirmed.current) return;
-        // A starter that is gone, hidden or disabled cannot take focus back; main takes it then.
+        // A starter that is gone, hidden or disabled cannot take focus back; a screen in front takes it then.
         const starter = opener.current;
         starter?.focus({ preventScroll: true });
-        if (!starter || document.activeElement !== starter) document.getElementById('platform-main')?.focus({ preventScroll: true });
+        if (!starter || document.activeElement !== starter) loseFocus();
       }}>
       <AlertDialogHeader>
         <AlertDialogTitle>{tx(question.title)}</AlertDialogTitle>

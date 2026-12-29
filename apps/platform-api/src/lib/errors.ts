@@ -3,7 +3,7 @@
 // or call `sendError` from a handler; application services raise the same
 // instance and a Fastify error handler renders the envelope.
 
-import type { ErrorCode, RoleLevel, SimilarityPreviewBudgetDetail } from '@ap/feature-shared';
+import type { ErrorCode, RoleLevel } from '@ap/feature-shared/core';
 import type { FastifyReply } from 'fastify';
 
 const STATUS_BY_PREFIX: ReadonlyArray<[string, number]> = [
@@ -42,7 +42,8 @@ export type DetailField = {
 };
 
 export type DetailShape =
-  | SimilarityPreviewBudgetDetail
+  /** A paid-budget denial; the product that spends the budget owns the full wire schema. */
+  | { budget_period: string; retry_after_seconds: number }
   | {
       fields: DetailField[];
       hint?: string | undefined;

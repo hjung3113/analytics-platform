@@ -13,6 +13,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { DRAFT_PROPOSAL_TYPES, type DraftAuthorAuth, type DraftOrigin, type DraftProposalType, type ItemTypeCode } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { bounded, requiredText, uuid } from '../../../lib/input/fields.js';
@@ -32,8 +33,6 @@ import {
 import type { ItemSubjectValue } from './item-subject-input.js';
 import { canonicalJson } from './spec-hash.js';
 
-export const DRAFT_PROPOSAL_TYPES = ['create', 'revise'] as const;
-export type DraftProposalType = (typeof DRAFT_PROPOSAL_TYPES)[number];
 export const DRAFT_REASON_MAX = 500;
 /** Version of the stored proposal shape (`draft_revision.schema_version`). */
 export const DRAFT_SCHEMA_VERSION = 1;
@@ -71,10 +70,10 @@ function unknownKeyErrors(raw: Record<string, unknown>, type: DraftProposalType)
   return errors;
 }
 
-export interface NormalizedProposal {
+export interface NormalizedProposal<TypeCode extends string = ItemTypeCode> {
   ownerModelId?: string;
   ownerSoftwareId?: string;
-  typeCode: string;
+  typeCode: TypeCode;
   title: string;
   observation: string | null;
   expected: string | null;
@@ -100,10 +99,10 @@ export function parseProposal(type: DraftProposalType, raw: unknown): ProposalPa
 }
 
 /** The stored form: unset owner fields and an omitted `subjects` are absent, never `null`. */
-export function normalizeProposal(parsed: {
+export function normalizeProposal<TypeCode extends string>(parsed: {
   ownerModelId?: string | null | undefined;
   ownerSoftwareId?: string | null | undefined;
-  typeCode: string;
+  typeCode: TypeCode;
   title: string;
   observation: string | null;
   expected: string | null;
@@ -112,8 +111,8 @@ export function normalizeProposal(parsed: {
   evidence: EvidencePointer[];
   subjects?: ItemSubjectValue[] | undefined;
   changeNote?: string | undefined;
-}): NormalizedProposal {
-  const out: NormalizedProposal = {
+}): NormalizedProposal<TypeCode> {
+  const out: NormalizedProposal<TypeCode> = {
     typeCode: parsed.typeCode,
     title: parsed.title,
     observation: parsed.observation,
@@ -130,7 +129,7 @@ export function normalizeProposal(parsed: {
 }
 
 /** SHA-256 (lower-case hex) of the canonical JSON of the normalized proposal. */
-export function proposalDigest(proposal: NormalizedProposal): string {
+export function proposalDigest(proposal: NormalizedProposal<string>): string {
   return createHash('sha256').update(canonicalJson(proposal)).digest('hex');
 }
 
@@ -178,8 +177,7 @@ const validatorRefSchema = z
 export type ValidatorRef = z.infer<typeof validatorRefSchema>;
 
 /** Where a draft comes from, derived from the server's view of the caller only (never from input). */
-export type DraftOrigin = 'human' | 'ai' | 'validator';
-export function deriveOrigin(authKind: 'session' | 'token', actorType: string, hasValidatorRef: boolean): DraftOrigin {
+export function deriveOrigin(authKind: DraftAuthorAuth, actorType: string, hasValidatorRef: boolean): DraftOrigin {
   if (authKind === 'token' && actorType === 'system') return hasValidatorRef ? 'validator' : 'ai';
   return 'human';
 }

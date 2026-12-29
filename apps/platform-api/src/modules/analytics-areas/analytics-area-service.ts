@@ -16,25 +16,25 @@
 // both for the parent operation.
 
 import { and, asc, count, eq, isNull } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 
-import type { AuditEventType } from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
-import { analyticsAreas, managedSystems } from '../../db/schema/core.js';
+import { analyticsAreas } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
+import { lockManagedSystem } from '../managed-systems/read-projections.js';
 import type { ActorContext, CheckService } from '../permissions/check-service.js';
 
 // FO ADR-0017 AA slug shape — same lower-kebab rule as MS slug.
 export const AA_SLUG_REGEX = /^[a-z][a-z0-9-]*$/;
 
-const REGISTERED: AuditEventType = 'analytics_area_registered';
-const UPDATED: AuditEventType = 'analytics_area_updated';
-const ARCHIVED: AuditEventType = 'analytics_area_archived';
+const REGISTERED: CoreAuditEvent = 'analytics_area_registered';
+const UPDATED: CoreAuditEvent = 'analytics_area_updated';
+const ARCHIVED: CoreAuditEvent = 'analytics_area_archived';
 
 export interface RegisterAnalyticsAreaBody {
   managed_system_id: string;
@@ -250,21 +250,11 @@ export function createAnalyticsAreaService(deps: AnalyticsAreaServiceDeps) {
     // `READ COMMITTED` lets the archive tx commit between our parent
     // read and our AA INSERT, leaving an active AA under an archived
     // parent — the exact state Section B Q1/Q2 has to clean up.
-    const msRows = await tx
-      .select({
-        id: managedSystems.id,
-        workspaceId: managedSystems.workspaceId,
-        archivedAt: managedSystems.archivedAt,
-      })
-      .from(managedSystems)
-      .where(eq(managedSystems.id, body.managed_system_id))
-      .for('update')
-      .limit(1);
-    const ms = msRows[0];
-    if (!ms || ms.workspaceId !== actor.workspace_id) {
+    const ms = await lockManagedSystem(tx, actor.workspace_id, body.managed_system_id);
+    if (!ms) {
       throw new HttpError('not_found.record', 'managed_system not found in workspace');
     }
-    if (ms.archivedAt !== null) {
+    if (ms.archived_at !== null) {
       throw new HttpError(
         'conflict.parent_archived',
         'cannot register an Analytics Area under an archived Managed System',
@@ -290,8 +280,7 @@ export function createAnalyticsAreaService(deps: AnalyticsAreaServiceDeps) {
       }
       inserted = row;
     } catch (err) {
-      const pgErr = err as DatabaseError;
-      if (pgErr?.code === '23505') {
+      if (isUniqueViolation(err)) {
         throw new HttpError('conflict.duplicate_slug', 'slug already in use under this MS', {
           fields: [{ path: ['slug'], code: 'duplicate_slug' }],
         });
@@ -358,19 +347,8 @@ export function createAnalyticsAreaService(deps: AnalyticsAreaServiceDeps) {
         // FO ADR-0019 Section E: lock the parent MS row so a concurrent
         // archive-MS tx cannot flip parent.archived_at between our read
         // and our AA UPDATE.
-        const parentRows = await tx
-          .select({ archivedAt: managedSystems.archivedAt })
-          .from(managedSystems)
-          .where(
-            and(
-              eq(managedSystems.workspaceId, actor.workspace_id),
-              eq(managedSystems.id, existing.managedSystemId),
-            ),
-          )
-          .for('update')
-          .limit(1);
-        const parent = parentRows[0];
-        if (parent && parent.archivedAt !== null) {
+        const parent = await lockManagedSystem(tx, actor.workspace_id, existing.managedSystemId);
+        if (parent && parent.archived_at !== null) {
           throw new HttpError(
             'conflict.parent_archived',
             'parent managed_system is archived; analytics_area cannot be updated (ADR-0019 Section B Q1)',
@@ -464,17 +442,7 @@ export function createAnalyticsAreaService(deps: AnalyticsAreaServiceDeps) {
         // path still short-circuits — but it pins the ordering for the
         // audit-row narrative (cascade vs. standalone) and prevents the
         // S-004 race from producing inconsistent intermediate states.
-        await tx
-          .select({ id: managedSystems.id })
-          .from(managedSystems)
-          .where(
-            and(
-              eq(managedSystems.workspaceId, actor.workspace_id),
-              eq(managedSystems.id, existing.managedSystemId),
-            ),
-          )
-          .for('update')
-          .limit(1);
+        await lockManagedSystem(tx, actor.workspace_id, existing.managedSystemId);
 
         if (existing.archivedAt !== null) {
           const dto = toDto(existing);

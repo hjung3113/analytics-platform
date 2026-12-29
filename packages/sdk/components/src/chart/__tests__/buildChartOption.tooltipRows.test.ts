@@ -67,7 +67,7 @@ describe('an axis tooltip whose series lines all fit (#3499)', () => {
     const series = tenSeries().slice(0, 3);
     const plain = linesOf(lines(series), series);
     expect(linesOf(lines(series, withLayout(9)), series)).toEqual(plain);
-    expect(plain.slice(1).map(text)).toEqual(['S0: 미확인', 'S1: 9 s', 'S2: 8 s']);
+    expect(plain.slice(1).map(text)).toEqual(['S0: 미측정', 'S1: 9 s', 'S2: 8 s']);
   });
 
   it('a ten-series chart in a chart tall enough for every line shows every SDK row', () => {

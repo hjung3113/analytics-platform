@@ -22,16 +22,16 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   root = document.body.appendChild(document.createElement('div'));
   root.dataset.dockLayout = '';
-  root.innerHTML = `<div class="ap-dock"><div class="dv-grid-view">${['a', 'b'].map(id => `
-    <div class="dv-groupview"><div class="dv-tabs-and-actions-container"><div role="tab" tabindex="0"
+  root.innerHTML = `<div class="ap-dock"><div data-panel-workspace-renderer>${['a', 'b'].map(id => `
+    <div data-dock-group><div class="dv-tabs-and-actions-container"><div role="tab" tabindex="0"
       aria-selected="true" data-tab-panel-id="${id}">${id}</div></div><div class="dv-content-container"></div></div>`).join('')}
     </div></div>`;
   function bounds(element: Element, x: number, y: number, width: number, height: number) {
     element.getBoundingClientRect = () => DOMRect.fromRect({ x, y, width, height });
   }
   bounds(root, 0, 0, 600, 400);
-  bounds(root.querySelector('.dv-grid-view')!, 0, 0, 600, 400);
-  root.querySelectorAll('.dv-groupview').forEach((frame, index) => {
+  bounds(root.querySelector('[data-panel-workspace-renderer]')!, 0, 0, 600, 400);
+  root.querySelectorAll('[data-dock-group]').forEach((frame, index) => {
     const left = index * 304;
     bounds(frame, left, 0, 296, 400);
     bounds(frame.querySelector('.dv-tabs-and-actions-container')!, left, 0, 296, 36);
@@ -79,6 +79,22 @@ function setup({ allowed = true } = {}) {
 }
 
 describe('fit workspace pointer move', () => {
+  it('clips the Fit landing paint while keeping the full projected placement', () => {
+    const { move } = setup();
+    root.querySelector('[data-panel-workspace-renderer]')!.getBoundingClientRect = () => new DOMRect(0, 0, 640, 400);
+    const target = root.querySelectorAll('[data-dock-group]')[1]!;
+    const line = document.createElement('div');
+    line.dataset.dockScrolls = '';
+    line.getBoundingClientRect = () => new DOMRect(0, 0, 595, 388);
+    Object.defineProperties(line, { clientWidth: { value: 595 }, clientHeight: { value: 388 } });
+    target.before(line);
+    line.append(target);
+    move();
+    const marker = root.querySelector<HTMLElement>(selector)!;
+    expect(marker.style.width).toBe('296px');
+    expect(marker.style.clipPath).toBe('inset(0px 5px 12px 0px)');
+  });
+
   it('refuses the original press if the grid generation changes during peek dismissal', () => {
     const { result, source, rerender } = setup();
     const down = pointer('pointerdown', 60, 18);
@@ -179,6 +195,44 @@ describe('fit workspace pointer move', () => {
     write.mockRestore();
   });
 
+  it('hands off the held release pose before settle playback starts', () => {
+    const { move, onDrop, result, source } = setup();
+    const frame = source.closest<HTMLElement>('[data-dock-group]')!;
+    const animate = vi.mocked(HTMLElement.prototype.animate);
+    move();
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(onDrop).toHaveBeenCalledOnce();
+    expect(root.dataset.dockGesturing).toBe('settling');
+    const [playback] = frames.keys();
+    expect(playback).toBeDefined();
+
+    // jsdom has no layout or WAAPI playback. Model the pinned frame until its effects are cleared.
+    frame.getBoundingClientRect = () => DOMRect.fromRect({
+      ...box(root.dataset.dockGesturing === 'settling' ? 120 : 0, 296),
+    });
+    const down = pointer('pointerdown', 150, 18);
+    act(() => {
+      source.addEventListener('pointerdown', () => result.current.press(down), { once: true });
+      source.dispatchEvent(down);
+    });
+    expect(frames.has(playback!)).toBe(true);
+    expect(root.dataset.dockGesturing).toBe('settling');
+    animate.mockClear();
+    act(() => {
+      window.dispatchEvent(pointer('pointermove', 156, 18));
+      expect(frames.has(playback!)).toBe(false);
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach(callback => callback(0));
+    });
+    expect(root.dataset.dockGesturing).toBe('held');
+    expect(animate.mock.calls.filter((_, index) => animate.mock.contexts[index] === frame))
+      .toContainEqual([
+        [{ transform: 'translate(126px, 0px)' }, { transform: 'translate(126px, 0px)' }],
+        { duration: 1, fill: 'both' },
+      ]);
+  });
+
   it.each(['Escape', 'pointercancel', 'blur', 'removed', 'generation', 'refused', 'changed'])(
     'T5 ends a %s move without committing', async reason => {
       const { move, source, onDrop, rerender, project, unmount } = setup({ allowed: reason !== 'refused' });
@@ -229,5 +283,56 @@ describe('fit workspace pointer move', () => {
     expect(root.querySelector('[data-dock-landing], [data-dock-lifted-tab]')).toBeNull();
     expect(animations.length).toBeGreaterThan(0);
     for (const animation of animations) expect(animation.cancel).toHaveBeenCalled();
+  });
+
+  it('ends the drag when a scrolling dock line scrolls inside the root, but ignores tab-strip scroll (#4753)', () => {
+    const { move, onDrop, unmount } = setup();
+    move();
+    expect(root.querySelector(selector)).not.toBeNull();
+    // Scrolling a tab strip inside the root keeps the drag alive.
+    const strip = root.querySelector('.dv-tabs-and-actions-container')!;
+    act(() => { strip.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    const nestedDock = document.createElement('section');
+    nestedDock.setAttribute('data-dock-layout', '');
+    const nestedLine = document.createElement('div');
+    nestedLine.setAttribute('data-dock-scrolls', '');
+    nestedDock.append(nestedLine);
+    strip.parentElement!.append(nestedDock);
+    act(() => { nestedLine.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // Scrolling a [data-dock-scrolls] line inside the root ends the drag without committing.
+    const line = document.createElement('div');
+    line.setAttribute('data-dock-scrolls', '');
+    root.querySelector('[data-panel-workspace-renderer]')!.append(line);
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(root.querySelector(selector)).toBeNull();
+    unmount();
+  });
+
+  it('ignores a delayed scroll event whose line offset matches the position sampled at drag start, and cancels once it moves (#4753)', () => {
+    const line = document.createElement('div');
+    line.setAttribute('data-dock-scrolls', '');
+    line.scrollLeft = 94;
+    const { move, onDrop, unmount } = setup();
+    root.querySelector('[data-panel-workspace-renderer]')!.append(line);
+    move();
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // Delayed clamp scroll event arriving after drag start at the already-sampled offset keeps the drag alive.
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // A real scroll movement during the drag still cancels it.
+    line.scrollLeft = 60;
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(root.querySelector(selector)).toBeNull();
+    unmount();
   });
 });

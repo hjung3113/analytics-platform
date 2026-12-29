@@ -6,7 +6,7 @@ import { useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 
 import { OutlineBadge } from '../../../ui/index';
-import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle, cn } from '@ap/ui';
+import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle, cn, requestFormExit } from '@ap/ui';
 import * as React from 'react';
 
 import { PERMISSION_REVIEW_TEXT as COPY, PERMISSION_RISK_REVIEW_TEXT } from '../../../lib/copy/admin-permissions';
@@ -64,6 +64,8 @@ export function PermissionRequestDetail({
     (request.requested_managed_system_id ? (managedSystemName ?? COPY.system[lang]) : COPY.all[lang]);
   const staleAlertRef = React.useRef<HTMLParagraphElement>(null);
   const [decisionFooter, setDecisionFooter] = React.useState<HTMLDivElement | null>(null);
+  const exitRef = React.useRef<((proceed: () => void) => void) | null>(null);
+  const requestClose = () => requestFormExit(exitRef, onClose);
   // Explicit success boundary: a completed review remounts the decision form
   // with a clean draft even when the refetched detail keeps the same revision.
   // ID/revision changes remount via the panel key; unchanged reads never bump
@@ -153,6 +155,7 @@ export function PermissionRequestDetail({
         {...(onDecisionSucceeded ? { onDecisionSucceeded } : {})}
         {...(onActionPicked ? { onActionPicked } : {})}
         onReviewCompleted={() => setReviewEpoch((epoch) => epoch + 1)}
+        exitRef={exitRef}
       />
     </div>
   );
@@ -170,7 +173,7 @@ export function PermissionRequestDetail({
       headerActions: <OutlineBadge className="shrink-0 whitespace-nowrap">{permissionRequestStatusText[request.status][lang]}</OutlineBadge>,
       body,
       footer: hasPermissionDecisionActions(request) ? <div ref={setDecisionFooter} /> : undefined,
-      requestClose: onClose,
+      requestClose,
     });
   }
 
@@ -189,7 +192,7 @@ export function PermissionRequestDetail({
         <OutlineBadge>{permissionRequestStatusText[request.status][lang]}</OutlineBadge>
         <div className="flex items-center gap-1">
           <DetailPanelFullscreenToggle expandLabel={COPY.expandPanel[lang]} collapseLabel={COPY.collapsePanel[lang]} />
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label={COPY.closePanel[lang]}>
+          <Button type="button" variant="ghost" size="sm" onClick={requestClose} aria-label={COPY.closePanel[lang]}>
             {COPY.close[lang]}
           </Button>
         </div>

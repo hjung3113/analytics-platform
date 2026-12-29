@@ -1,5 +1,3 @@
-import { formatNumber } from '@ap/contracts';
-import type { Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { isNotApplicable } from './chartApplicability';
@@ -12,7 +10,7 @@ export type RowTotal = { value: number; partial: boolean; missing: string[] };
 
 /**
  * The fills a segment label colour is guaranteed for: every bar fill the chart palette offers (`ChartSeries.color`), each with the text
- * token that reads on it at 4.5:1 or more against the real token values (`chartValueLabels.test.ts` reads the token CSS and pins every pair).
+ * token that reads on it at 4.5:1 or more against the real token values (`chartValueLabels.node.test.ts` reads the token CSS and pins every pair).
  * A fill outside this set (any other `ThemeColorToken` is accepted by the type) gets `text-primary` on a surface-colour chip.
  */
 /* eslint-disable shadcn/no-raw-colors -- CSS variable names for token(), not classes */
@@ -31,16 +29,13 @@ export function segmentLabelStyle(fill: ThemeColorToken): { text: 'text-primary'
   const text = (SEGMENT_TEXT as Partial<Record<ThemeColorToken, 'text-primary' | 'text-on-accent'>>)[fill];
   return text ? { text, chip: false } : { text: 'text-primary', chip: true };
 }
+/** The text of a value that stands past the end of its bar: that of ordinary text. */
+export const OUTSIDE_VALUE_TEXT: ThemeColorToken = 'text-primary';
 /* eslint-enable shadcn/no-raw-colors */
 
 /** ECharts label style of a value inside a bar piece: the resolved text colour, on a `surface` chip when `segmentLabelStyle` asks for one. */
 export function insideLabelStyle(text: { color: string; chip: boolean }, surface: string) {
   return { color: text.color, ...(text.chip ? { backgroundColor: surface, borderRadius: 2, padding: 0 } : {}) };
-}
-
-/** Segment label: grouped digits, no compact notation (1,234 / 12.3), so it reads like the uncompacted numbers beside it; the exact value stays in the tooltip. */
-export function shortNumber(v: number, lang: Lang): string {
-  return formatNumber(v, lang, { maximumFractionDigits: Math.abs(v) >= 100 ? 0 : 1 });
 }
 
 /** Average glyph advance of a bold total plus its padding; sizes the grid room for the widest total. */
@@ -51,10 +46,6 @@ export function labelWidth(text: string): number {
 }
 
 export type LabelRect = { x: number; y: number; width: number; height: number };
-/** A segment label stays when ECharts' own resolved label box fits the resolved bar box in both directions (the padding keeps it off the edges). */
-export function labelFitsSegment(label: LabelRect, segment: LabelRect): boolean {
-  return label.width + LABEL_PAD <= Math.abs(segment.width) && label.height <= Math.abs(segment.height);
-}
 
 /**
  * Per category total of the shown series. `mayClientSum`: the client adds the shown segments. Otherwise only `serverTotals` count, and only while every
@@ -70,12 +61,12 @@ export function resolveRowTotals(i: {
     for (const s of i.displayed) {
       const y = s.points.find(([label]) => label === x)?.[1] ?? null;
       if (isNotApplicable(s, x, y)) continue;
-      if (y === null) missing.push(s.name); else { sum += y; measured++; }
+      if (y === null || !Number.isFinite(y)) missing.push(s.name); else { sum += y; measured++; }
     }
     if (measured === 0) continue;
     if (i.mayClientSum) { out.set(x, { value: sum, partial: missing.length > 0, missing }); continue; }
     const server = i.allShown ? i.serverTotals?.get(x) : undefined;
-    if (server !== undefined && server !== null) out.set(x, { value: server, partial: missing.length > 0, missing });
+    if (server != null && Number.isFinite(server)) out.set(x, { value: server, partial: missing.length > 0, missing });
   }
   return out;
 }

@@ -13,7 +13,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import { toCodeKey } from '../domain/code-key.js';
 import { buildTargetKey } from '../domain/spec-target-key.js';
 import { findEquivalents } from '../repositories/concept.js';
@@ -254,7 +254,7 @@ describe.skipIf(!runIntegration)('concept mapping (#1196 e)', () => {
       expect(JSON.stringify(trail)).not.toContain(eventKey('prop'));
       const { rows } = await appSql(
         `select event_type, subject_type from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0) where subject_id = $3`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), out.mappingId],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), out.mappingId],
       );
       expect(rows).toEqual([]); // 0119: source event is asserted in `trail` above; no caller-aware Admin projection yet.
     });
@@ -464,6 +464,29 @@ describe.skipIf(!runIntegration)('concept mapping (#1196 e)', () => {
   });
 
   describe('reads', () => {
+    it('reads an older stored similarity basis with omitted score fields as-is', async () => {
+      const modelId = await newModel('stored-basis');
+      const conceptId = (await appSql(
+        `insert into knowledge.common_concept (workspace_id, kind, canonical_label, label_key, created_by)
+         values ($1, 'event', 'Stored basis', 'STORED BASIS', $2) returning id`,
+        [WORKSPACE_ID, admin.id],
+      )).rows[0].id as string;
+      const similarityBasis = { field_overlap: 0.6 };
+      const mappingId = (await appSql(
+        `insert into knowledge.spec_concept_mapping
+           (workspace_id, concept_id, model_id, target_kind, target_key, relation_kind, origin, similarity_score, similarity_basis, proposed_by)
+         values ($1, $2, $3, 'event', $4, 'related', 'similarity', 0.6, $5, $6) returning id`,
+        [WORKSPACE_ID, conceptId, modelId, eventKey('stored-basis'), similarityBasis, admin.id],
+      )).rows[0].id as string;
+
+      const reply = await read('conceptMappings', { modelId, kind: 'event', reviewState: 'proposed' });
+      expect(reply).toMatchObject({
+        outcome: 'ok',
+        data: { total: 1, rows: [{ id: mappingId, relationKind: 'related', origin: 'similarity', targetName: null, targetState: 'target_gone' }] },
+      });
+      expect(reply.data.rows[0].similarityBasis).toEqual(similarityBasis);
+    });
+
     it('conceptMappings filters by model, concept, state and kind, pages 0-based, and answers the concept and model names', async () => {
       const { a, b } = await pair('list');
       const first = await proposeOk(a, 'list');

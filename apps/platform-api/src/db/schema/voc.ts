@@ -339,6 +339,8 @@ export const vocPublicUpdates = vocSchema.table(
   }),
 );
 
+const PUBLIC_UPDATE_REVIEW_CANDIDATE_STATUSES = ['pending', 'dismissed', 'actioned'] as const;
+
 export const publicUpdateReviewCandidates = vocSchema.table(
   'public_update_review_candidates',
   {
@@ -360,7 +362,7 @@ export const publicUpdateReviewCandidates = vocSchema.table(
     triggeredByActorId: uuid('triggered_by_actor_id')
       .notNull()
       .references(() => actors.id),
-    status: text('status').notNull().default('pending'),
+    status: text('status', { enum: PUBLIC_UPDATE_REVIEW_CANDIDATE_STATUSES }).notNull().default('pending'),
     resolvedByActorId: uuid('resolved_by_actor_id').references(() => actors.id),
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),
     dismissalReason: text('dismissal_reason'),
@@ -384,7 +386,7 @@ export const publicUpdateReviewCandidates = vocSchema.table(
     ),
     statusCheck: check(
       'public_update_review_candidates_status_check',
-      sql`${t.status} IN ('pending', 'dismissed', 'actioned')`,
+      sql`${t.status} IN ${checkValues(PUBLIC_UPDATE_REVIEW_CANDIDATE_STATUSES, ', ')}`,
     ),
     resolutionCheck: check(
       'public_update_review_candidates_resolution_check',

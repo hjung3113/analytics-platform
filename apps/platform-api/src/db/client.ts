@@ -7,10 +7,12 @@
 // the wrong role from process.env.
 
 import { type NodePgDatabase, drizzle } from 'drizzle-orm/node-postgres';
+import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 
 import * as core from './schema/core.js';
 import * as permission from './schema/permission.js';
+import type { DrizzleTx } from './tx.js';
 
 const schema = { ...core, ...permission };
 
@@ -18,6 +20,51 @@ export type Db = NodePgDatabase<typeof schema>;
 
 /** A `Db` bound to one checked-out connection: everything (and every transaction) on it uses that connection only. */
 export const dbOnClient = (client: pg.PoolClient): Db => drizzle(client, { schema });
+
+// Drizzle builds relational schema metadata when binding a client. Reuse the
+// adapter across checkouts of that client, while Drizzle creates a fresh transaction each time.
+const transactionDbs = new WeakMap<pg.PoolClient, Db>();
+
+/** Own checkout through transaction startup and cleanup. Drizzle 0.45.4 starts BEGIN before its release guard. */
+export async function transactionOnPool<T>(
+  db: Db,
+  work: (tx: DrizzleTx) => Promise<T>,
+  config?: PgTransactionConfig,
+): Promise<T> {
+  if (!('$client' in db) || !(db.$client instanceof pg.Pool)) {
+    throw new Error('Expected a pool-backed database');
+  }
+  const client = await db.$client.connect();
+  let discard = true;
+  let callbackFailure: Error | undefined;
+  try {
+    let clientDb = transactionDbs.get(client);
+    if (!clientDb) {
+      clientDb = dbOnClient(client);
+      transactionDbs.set(client, clientDb);
+    }
+    const result = await clientDb.transaction(async tx => {
+      try {
+        return await work(tx);
+      } catch (cause) {
+        callbackFailure = new Error('Transaction callback failed', { cause });
+        throw callbackFailure;
+      }
+    }, config);
+    discard = false;
+    return result;
+  } catch (error) {
+    // The adapter rethrows this marker only after ROLLBACK resolves.
+    if (callbackFailure && error === callbackFailure) {
+      discard = false;
+      throw callbackFailure.cause;
+    }
+    throw error;
+  } finally {
+    if (discard) client.release(true);
+    else client.release();
+  }
+}
 
 export interface DbHandle {
   db: Db;
@@ -64,6 +111,7 @@ export function createDb(url: string, opts: CreateDbOptions = {}): DbHandle {
   });
   if (onPoolError) attachPoolErrorListener(pool, onPoolError);
   const db = drizzle(pool, { schema });
+  db.transaction = (work, config) => transactionOnPool(db, work, config);
   return {
     db,
     pool,

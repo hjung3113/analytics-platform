@@ -31,6 +31,7 @@ export type VfMyQueueRow = {
   softwareLabel: string | null;
   roundSeq: number;
   itemId: string;
+  title?: string;
   itemKind: string;
   reviewKind: VfReviewKind;
   checkIds: string[];

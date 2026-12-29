@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { AUDIT_EVENT_TYPES, CAPABILITIES, isSensitiveCapability } from '@ap/feature-shared';
+import { CAPABILITIES, isSensitiveCapability } from '@ap/feature-shared';
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_ACTION_BY_EVENT_TYPE, PLATFORM_AUDIT_ACTIONS } from '../audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
+import { PLATFORM_AUDIT_ACTIONS } from '../../core/audit/index.js';
 import { parseAuditQuery } from '../audit-query.js';
 import { toAuditEvent } from '../audit-service.js';
 import { platformVocab } from './platform-vocab.js';
@@ -14,14 +15,13 @@ describe('audit action map vs @ap/contracts AuditAction', () => {
   it('uses only platform actions, and the action list is the whole platform vocabulary', () => {
     const vocabulary = platformActions();
     expect([...PLATFORM_AUDIT_ACTIONS].sort()).toEqual([...vocabulary].sort());
-    for (const type of AUDIT_EVENT_TYPES) {
-      expect(vocabulary, type).toContain(AUDIT_ACTION_BY_EVENT_TYPE[type]);
+    for (const [type, action] of Object.entries(SHIPPED_AUDIT_ACTIONS)) {
+      expect(vocabulary, type).toContain(action);
     }
-    expect(Object.keys(AUDIT_ACTION_BY_EVENT_TYPE).sort()).toEqual([...AUDIT_EVENT_TYPES].sort());
   });
 
   it('has no sync event: a future system recompute needs its own decision', () => {
-    expect(AUDIT_EVENT_TYPES.filter((t) => AUDIT_ACTION_BY_EVENT_TYPE[t] === 'sync')).toEqual([]);
+    expect(Object.keys(SHIPPED_AUDIT_ACTIONS).filter((t) => SHIPPED_AUDIT_ACTIONS[t] === 'sync')).toEqual([]);
   });
 
   it.each([
@@ -107,7 +107,7 @@ describe('audit action map vs @ap/contracts AuditAction', () => {
     ['knowledge.access.rule_added', 'create'],
     ['knowledge.access.rule_revoked', 'retire'],
   ] as const)('%s → %s', (type, action) => {
-    expect(AUDIT_ACTION_BY_EVENT_TYPE[type]).toBe(action);
+    expect(SHIPPED_AUDIT_ACTIONS[type]).toBe(action);
   });
 });
 
@@ -123,7 +123,7 @@ describe('toAuditEvent field mapping', () => {
   };
 
   it('maps a user row to the contract AuditEvent without changes/reason', () => {
-    expect(toAuditEvent(row)).toEqual({
+    expect(toAuditEvent(row, SHIPPED_AUDIT_ACTIONS)).toEqual({
       id: row.id,
       at: row.at,
       actor: 'sub-1',
@@ -134,7 +134,7 @@ describe('toAuditEvent field mapping', () => {
   });
 
   it('preserves optional display names without changing the exact actor and target IDs', () => {
-    expect(toAuditEvent({ ...row, actorLabel: 'Kim Minseo' }, 'Example VOC')).toMatchObject({
+    expect(toAuditEvent({ ...row, actorLabel: 'Kim Minseo' }, SHIPPED_AUDIT_ACTIONS, 'Example VOC')).toMatchObject({
       actor: 'sub-1',
       actorLabel: 'Kim Minseo',
       target: { id: row.subjectId, label: 'Example VOC' },
@@ -148,7 +148,7 @@ describe('toAuditEvent field mapping', () => {
   });
 
   it('marks a system actor as source system', () => {
-    expect(toAuditEvent({ ...row, actorType: 'system' }).source).toBe('system');
+    expect(toAuditEvent({ ...row, actorType: 'system' }, SHIPPED_AUDIT_ACTIONS).source).toBe('system');
   });
 });
 

@@ -1,12 +1,13 @@
 import { decodePageConditions, PageConditionError } from './page-conditions';
 import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './condition-preset';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect } from 'react';
 import { buildQuery, calendarPeriod, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, missingRequiredContext, pageConditionKeys, parseQuery, sameGlobal, shift, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair, type PlatformAdapter, type Session } from '@ap/contracts';
-import { createHistoryState, useScreenHistory, canonicalHistoryQuery, historyChanged } from './query-history';
+import { createHistoryState, deriveScreenHistory, useScreenHistoryEffects, canonicalHistoryQuery, historyChanged } from './query-history';
 import { queryHistoryId, type QueryHistoryStore, type QueryHistoryKey, type QueryHistoryEntry } from '@ap/contracts';
 import { classifyMetricInit } from '../registry/metric-init';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
-import { CONTEXT_LABELS, CUSTOM_GROUP_LABELS, type MenuEntry } from '../registry/registry';
+import { CONTEXT_LABELS } from '../context/contextLabels';
+import { CUSTOM_GROUP_LABELS, type MenuEntry } from '../registry/registry';
 import { dropResetKeys } from '../context/paneContext';
 import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import { parseAnalysisSelection } from '../context/analysisSelectionCodec';
@@ -14,7 +15,8 @@ import type { QueryDraft, QueryMissing } from './query-draft';
 import type { ScopeState } from '../platform/platform';
 import type { HostPlatform } from '../platform/types';
 import { QUERY_TARGET_LABEL } from '../i18n';
-import { shallowEqual, useStable } from '../stable';
+import { shallowEqual } from '../stable';
+import type { nextDerivation } from '../stable-derivation';
 
 export type DraftValues = QueryDraft['draft'];
 type Values = DraftValues;
@@ -28,9 +30,53 @@ export function createDraftStore() {
     get: () => snapshot,
     subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     put: (next: Snapshot) => { if (snapshot !== next) { snapshot = next; listeners.forEach(fn => fn()); } },
+    /** Writes without a notice. Only for a state whose readers already draw the same content. */
+    settle: (next: Snapshot) => { snapshot = next; },
   };
 }
 export type DraftStore = ReturnType<typeof createDraftStore>;
+
+/**
+ * One draft store per live tab (ADR-0190), so unapplied conditions and history rows never cross tabs. `of` is the tab's own store, for a
+ * screen's writers; a `view` follows whichever tab `current` names, for the one screen subscription that outlives a tab switch.
+ */
+export function createTabDrafts() {
+  const stores = new Map<string, { store: DraftStore; release: () => void }>();
+  const drafts = new Set<() => void>();
+  const histories = new Set<() => void>();
+  const of = (tab: string): DraftStore => {
+    let held = stores.get(tab);
+    if (!held) {
+      const store = createDraftStore();
+      const stopDraft = store.subscribe(() => { for (const listener of drafts) listener(); });
+      const stopHistory = store.history.subscribe(() => { for (const listener of histories) listener(); });
+      held = { store, release: () => { stopDraft(); stopHistory(); } };
+      stores.set(tab, held);
+    }
+    return held.store;
+  };
+  const listen = (set: Set<() => void>, listener: () => void) => { set.add(listener); return () => { set.delete(listener); }; };
+  const view = (current: () => string): DraftStore => ({
+    get: () => of(current()).get(),
+    put: next => of(current()).put(next),
+    settle: next => of(current()).settle(next),
+    subscribe: listener => listen(drafts, listener),
+    history: {
+      active: () => of(current()).history.active(),
+      retain: () => of(current()).history.retain(),
+      get: () => of(current()).history.get(),
+      put: next => of(current()).history.put(next),
+      subscribe: listener => listen(histories, listener),
+    },
+  });
+  return { of, view, drop(ends: (tab: string) => boolean) {
+    for (const [tab, held] of stores) {
+      if (!ends(tab)) continue;
+      held.release();
+      stores.delete(tab);
+    }
+  } };
+}
 
 export type DraftInputs = {
   hiddenKeys: readonly string[];
@@ -166,22 +212,24 @@ function dirtyFields(applied: Values, draft: Values): string[] {
   const valuesOf = (page: Pair[], key: string) => JSON.stringify(page.filter(([k, v]) => k === key && v !== '').map(([, v]) => v));
   return [...changed, ...keys.filter(key => valuesOf(applied.page, key) !== valuesOf(draft.page, key))];
 }
-export function useScreenDraft(rawInput: DraftInputs) {
+export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDerivation>, rawInput: DraftInputs, local: DraftStore, active: { current: boolean }, snapshot: ReturnType<DraftStore['get']>, historySnapshot: ReturnType<DraftStore['history']['get']>) {
   // The screen state rebuilds this object every render; one identity per distinct content keeps `queryDraft` and `queryHistory` stable (#824).
-  const input = useStable(rawInput, shallowEqual);
-  const [local] = useState(createDraftStore);
-  const active = useRef(true);
-  useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const input = retain('draftInput', rawInput, shallowEqual);
   const store = input.store ?? local;
-  const snapshot = useSyncExternalStore(store.subscribe, store.get);
   const mode = input.menu?.query?.mode ?? 'live';
-  useLayoutEffect(() => {
+  // What this render draws. Once written down it reconciles to itself, so reading it back keeps the identity of `queryDraft`.
+  const drawn = derive('draft-state/drawn', [snapshot, input], () => reconcile(snapshot, input));
+  function reconcileAddress() {
     if (mode !== 'apply') return;
-    const next = reconcile(store.get(), input);
+    // A store that still holds the state this render started from gets what was drawn, so no reader has anything new to hear.
+    // A store that moved on since may reconcile to something else, and a cleared `pending` changes `canApply` and `applying`: both are announced.
+    const held = store.get();
+    const next = held === snapshot ? drawn : reconcile(held, input);
+    const write = held === snapshot ? store.settle : store.put;
     const { pending } = next;
-    if (pending?.target !== input.url) { store.put(next); return; }
+    if (pending?.target !== input.url) { write(next); return; }
     const acknowledgement = pending.record ? historyAcknowledgement(input) : 'discard';
-    store.put(acknowledgement === 'waiting' ? next : { ...next, pending: null });
+    if (acknowledgement === 'waiting') write(next); else store.put({ ...next, pending: null });
     if (pending.record && acknowledgement === 'record') {
       const event = pending.record;
       void Promise.resolve().then(async () => {
@@ -193,16 +241,21 @@ export function useScreenDraft(rawInput: DraftInputs) {
         if (view.tag?.session === input.session && view.tag.revision === input.revision && view.tag.identity === input.identity && view.tag.port === event.port) store.history.put({ ...view, status: 'unavailable', rows: [] });
       });
     }
-  });
-  const replace = useCallback((values: Values) => {
+  }
+  const replace = derive('draft-state/replace', [store, input], () => (values: Values) => {
     const previous = reconcile(store.get(), input);
     const next = normalize(input, values);
     store.put({ ...previous, draft: next, pageBasis: next.global, lastRestoreRevision: previous.editRevision + 1, editRevision: previous.editRevision + 1, historyInitialized: true });
-  }, [store, input]);
-  const normalizeFor = useCallback((values: Values) => normalize(input, values), [input]);
-  const queryHistory = useScreenHistory(input, store, normalizeFor, replace);
-  const queryDraft = useMemo((): QueryDraft => draftApi(input, store, reconcile(snapshot, input), active), [input, store, snapshot, active]);
-  return { queryHistory, queryDraft };
+  });
+  const normalizeFor = derive('draft-state/normalizeFor', [input], () => (values: Values) => normalize(input, values));
+  const historyState = deriveScreenHistory(derive, input, store, normalizeFor, replace, historySnapshot);
+  const queryDraft = derive('draft-state/queryDraft', [input, store, drawn, active], (): QueryDraft => draftApi(input, store, drawn, active));
+  return { historyState, queryHistory: historyState.queryHistory, queryDraft, reconcileAddress };
+}
+export function useScreenDraftEffects({ historyState, reconcileAddress }: ReturnType<typeof deriveScreenDraft>, active: { current: boolean }) {
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, [active]);
+  useLayoutEffect(reconcileAddress);
+  useScreenHistoryEffects(historyState);
 }
 function draftApi(input: DraftInputs, store: DraftStore, state: Snapshot, active: { current: boolean }): QueryDraft {
   const mode = input.menu?.query?.mode ?? 'live';

@@ -11,14 +11,15 @@ import { lockOwnerAccess, viewerOf } from '../log-knowledge/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
+  markTypedHandler,
   type MenuActionDeclaration,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import type { KnowledgeLookup } from '../log-knowledge/index.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import {
   LIFECYCLE_INPUT_KEYS,
   type LifecycleInput,
@@ -64,8 +65,8 @@ type ProjectOp = 'projectCreate' | 'projectSetStage' | 'projectReopen' | 'projec
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 const openProjectExists = (path: string) => () => invalid({ path: [path], code: 'open_project_exists' });
 
-export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+export function projectActions(deps: ProjectActionDeps) {
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(
@@ -110,8 +111,8 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
     return row;
   }
 
-  const base = (op: ProjectOp, concurrency: 'none' | 'version') => ({
-    id: `logLifecycle.${op}`,
+  const base = <Op extends ProjectOp>(op: Op, concurrency: 'none' | 'version') => ({
+    id: `logLifecycle.${op}` as const,
     menuId: LOG_MODELS_MENU_ID,
     inputKeys: LIFECYCLE_INPUT_KEYS[op],
     permission: LIFECYCLE_PROJECT_MENU_PERMISSION,
@@ -120,7 +121,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
     invalidates: INVALIDATES,
   });
 
-  const done = (version: number): ActionHandlerResult => ({ data: { version: String(version) }, version: String(version) });
+  const done = (version: number) => ({ data: { version: String(version) }, version: String(version) });
 
   /** The software must be a version of the model of the workspace (refusal `softwareId: not_found`). */
   async function checkSoftware(tx: Tx, workspaceId: string, modelId: string, softwareId: string, viewerActorId: string) {
@@ -149,7 +150,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
   }
 
   // ---- create -------------------------------------------------------------------------------------------------
-  const projectCreate: MenuActionDeclaration = {
+  const projectCreate = markTypedHandler({
     receiptPaths: { targets: ['projectId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
@@ -159,7 +160,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
     spec: base('projectCreate', 'none'),
     authorize,
     validate: (input) => validateLifecycleInput('projectCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('projectCreate', input);
       const model = await deps.knowledgeLookup.getModel(tx, ws, value.modelId, actor.actor_id);
@@ -210,17 +211,17 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
         : project.rowVersion;
       return { data: { projectId: project.id, version: String(version) }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // ---- set stage ----------------------------------------------------------------------------------------------
-  const projectSetStage: MenuActionDeclaration = {
+  const projectSetStage = markTypedHandler({
     receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id]),
     spec: base('projectSetStage', 'version'),
     authorize,
     validate: (input) => validateLifecycleInput('projectSetStage', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('projectSetStage', input);
       const row = await lockExisting(tx, actor, value.id, 'projectSetStage');
@@ -237,17 +238,17 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
       }
       return done(await moveStage(tx, actor, row, to, value.reason ?? null));
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // ---- reopen -------------------------------------------------------------------------------------------------
-  const projectReopen: MenuActionDeclaration = {
+  const projectReopen = markTypedHandler({
     receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id]),
     spec: base('projectReopen', 'version'),
     authorize,
     validate: (input) => validateLifecycleInput('projectReopen', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('projectReopen', input);
       const row = await lockExisting(tx, actor, value.id, 'projectReopen');
@@ -273,17 +274,17 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
       await record(tx, actor, 'reopened', row.id, { from, to });
       return done(version);
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   // ---- update -------------------------------------------------------------------------------------------------
-  const projectUpdate: MenuActionDeclaration = {
+  const projectUpdate = markTypedHandler({
     receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id], ['knowledge.software', input.softwareId]),
     spec: base('projectUpdate', 'version'),
     authorize,
     validate: (input) => validateLifecycleInput('projectUpdate', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const value = parsed('projectUpdate', input);
       const row = await lockExisting(tx, actor, value.id, 'projectUpdate');
@@ -329,7 +330,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
       await record(tx, actor, 'updated', row.id, { changed });
       return done(version);
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [projectCreate, projectSetStage, projectReopen, projectUpdate];
 }

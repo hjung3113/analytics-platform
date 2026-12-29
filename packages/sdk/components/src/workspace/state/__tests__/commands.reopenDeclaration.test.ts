@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
 import { panelOrder, type FreeGroup } from '../../../dock/engine/tree';
+import { DOCK_GAP } from '../../../dock/layoutGeometry';
 import { rowPreferredOf } from '../../../dock/workspaceGeometry';
 import { applyCommand } from '../commands';
 import { initializedWorkspace, restoreWorkspace } from '../read';
-import { layoutRows, STACK_GAP } from '../rows';
+import { layoutRows } from '../rows';
 import { settleViewport } from '../scope';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys } from '../storage';
+import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Ctx, WorkspaceState } from '../types';
 
 const viewport = { visible: 800, fitBaseline: 740, oneRow: 760 };
@@ -24,7 +26,7 @@ function comparisonContext(visibleTargets: number, hiddenTargets = visibleTarget
       { type: 'branch', dir: 'row', sizes: [18, 82], children: [group('tree'), group('layers')] },
       group(previousChart),
     ] } }],
-    preferredHeights, rowPreferred: rowPreferredOf(preferredHeights, new Map(), STACK_GAP),
+    preferredHeights, rowPreferred: rowPreferredOf(preferredHeights, new Map(), DOCK_GAP),
   } };
 }
 
@@ -39,8 +41,8 @@ function reloadHidden(state: WorkspaceState, ctx: Ctx): WorkspaceState {
     setItem: (key: string, value: string) => { wire.set(key, value); },
   };
   const keys = standaloneWorkspaceKeys('reopen-declaration');
-  writeWorkspacePreference(keys, state, storage);
-  const opened = restoreWorkspace(readWorkspacePreference(keys, storage), { ...ctx, viewport: null });
+  writeRawBaseRecord(storage, keys, state);
+  const opened = restoreWorkspace(readRawRecord(storage, keys), { ...ctx, viewport: null });
   expect(opened.hasStoredState).toBe(true);
   expect(opened.state.hiddenLayout).toEqual(state.hiddenLayout);
   return settleViewport(opened.state, opened, ctx);

@@ -3,12 +3,18 @@ import { createPageNavigation } from '../context/pageNavigation';
 import type { LentPanelProps } from '../registry/LentPanel';
 import type { LentPanelOutputs } from './contexts';
 import type { HostPlatform } from './types';
+import type { ScreenVisit } from './visit';
 
 const noWrite = () => {};
 const scopeSelector = { open: noWrite, answer: () => noWrite, available: () => false, subscribe: () => noWrite };
 
-/** The embedded source has bound reads and no ownership of a navigable screen. */
-export function lentPanelPlatform(receiver: HostPlatform, inputs: LentPanelProps['inputs']): HostPlatform {
+export type LentVisitOwner = {
+  readonly visit: ScreenVisit;
+  visible: boolean;
+  readonly url: string;
+};
+
+export function lentSyntheticAddress(inputs: Pick<LentPanelProps['inputs'], 'context' | 'page'>) {
   const global = structuredClone(inputs.context);
   const page: Pair[] = [];
   for (const [key, value] of Object.entries(inputs.page)) {
@@ -18,9 +24,32 @@ export function lentPanelPlatform(receiver: HostPlatform, inputs: LentPanelProps
   }
   const pathname = '/';
   const url = pathname + buildQuery(global, page);
+  return { global, page, pathname, url };
+}
+
+export function createLentVisitOwner(signal: AbortSignal, url: string, current: () => boolean): LentVisitOwner {
+  const owner: LentVisitOwner = {
+    visible: false,
+    url,
+    visit: {
+      isCurrent: () => !signal.aborted && owner.visible && current(),
+      isCurrentAt: applied => owner.visit.isCurrent() && applied === owner.url,
+    },
+  };
+  return owner;
+}
+
+/** The embedded source has bound reads and no ownership of a navigable screen. */
+export function lentPanelPlatform(receiver: HostPlatform, inputs: LentPanelProps['inputs'], owner?: LentVisitOwner): HostPlatform {
+  const { global, page, pathname, url } = lentSyntheticAddress(inputs);
+  const visit: ScreenVisit = owner ? owner.visit : {
+    isCurrent: () => receiver.visit.isCurrent(),
+    isCurrentAt: applied => receiver.visit.isCurrent() && applied === url,
+  };
   return {
     ...receiver,
     global, page, url, pathname, appliedUrl: url,
+    visit,
     route: null, platformScreen: null, extras: [], contractError: null, metricInit: { phase: 'skip' }, currentSpace: null,
     scope: global.scopeId === null
       ? { scopeId: null, status: 'none', validatedFor: null, grantedRooms: [] }
@@ -31,7 +60,7 @@ export function lentPanelPlatform(receiver: HostPlatform, inputs: LentPanelProps
     pageNavigation: createPageNavigation(url),
     navigate: () => false, setPage: noWrite, setGlobal: noWrite, resetContext: noWrite, switchSpace: noWrite,
     spaceEntry: () => null, spaceResume: () => null, recentHref: () => null,
-    detailExpanded: false, setDetailExpanded: noWrite, retryScope: noWrite, scopeSelector,
+    detailExpanded: false, setDetailExpanded: noWrite, settingsOpen: false, setSettingsOpen: noWrite, retryScope: noWrite, scopeSelector,
     // Cross-menu link and return state belong to the action slot's receiving screen.
     resolveLink: () => ({ kind: 'none', href: null, allowed: false, droppedPageKeys: [] }),
     linkTo: () => { throw new Error('Lent panel navigation belongs to the receiving screen'); },

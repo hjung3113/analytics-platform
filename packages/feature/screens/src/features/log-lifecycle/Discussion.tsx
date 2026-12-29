@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, personFallbackLabel, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
-import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
-import { type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type Project, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
+import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, personFallbackLabel, useFocusHome, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS, type EvidenceRef } from '@ap/feature-shared';
+import { ISSUE_READ_FOLLOWS, type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type Project, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, projectText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
+import { useHostUnsavedGuard } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
 import { evaluateSubject, proveRead, requireRight } from './readAdmission';
 import { useWriteAdmission } from './useWriteAdmission';
@@ -32,7 +33,7 @@ export function ActorName({ api, id }: { api: LifecycleApi; id: string }) {
 }
 
 type Draft = Record<string, string>;
-type EvidencePointer = { fileRef: string; line: number; fileSha256: string };
+type EvidencePointer = EvidenceRef;
 /** The finished rule-result link, kept with the Round so a retry or a drawer swap still reports it. */
 export type LinkDone = { issueId: string; added: boolean; count: number | null };
 type LinkChain = { issueId: string; refs: EvidencePointer[] | null };
@@ -86,6 +87,9 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
   const commentSlots = useDiscussionSlots(comment);
   const registerSlots = useDiscussionSlots(register);
   const linkSlots = useDiscussionSlots(linking);
+  // The text outlives its drawer and tab, so only leaving the Round drops it. A link is picked, not typed.
+  useHostUnsavedGuard([commentSlots, registerSlots].some(store =>
+    Object.values(store.slots).some(entry => Object.values(entry.draft).some(value => value.trim() !== ''))));
   const commentAction = useWriteAction(comment.generation, comment.active);
   const registerAction = useWriteAction(register.generation, register.active);
   const occurrenceAction = useWriteAction(linking.generation, linking.active);
@@ -352,7 +356,7 @@ function TextField({ id, label, value, limit, multiline = true, required = false
 const textError = (value: string | undefined, limit: number, required: string | null) => required !== null && !(value ?? '').trim() ? required : length(value ?? '') > limit ? 'tooLong' : undefined;
 /** A pending send or an answer awaiting the same-request retry locks the draft so a new key cannot duplicate it. */
 const lockedBy = (result: WriteResult | null, pending: boolean) => pending || !!result?.retry;
-function WriteFeedback({ controller, slotKey, onRetry }: { controller: DiscussionController; slotKey: string; onRetry?(): void }) {
+function WriteFeedback({ controller, slotKey, onRetry }: { controller: DiscussionController; slotKey: string; onRetry?(): void; }) {
   const { tx } = useHostText();
   const { result } = controller.slot(slotKey);
   if (!result || result.outcome === 'ok') return null;
@@ -375,7 +379,8 @@ export function CommentComposer({ controller, slotKey, input, label, disabled = 
     onValid: values => { void controller.submit(slotKey, action, { ...input, body: values.body }); },
   });
   const submit = handleSubmit({ body });
-  return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
+  const home = useFocusHome<HTMLFormElement>();
+  return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2 outline-hidden" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }} {...home}>
     <TextField id={id} label={label} value={body} limit={COMMENT_BODY_MAX} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }}
       footerAction={<Button type="submit" variant="primary" size="toolbar" className="ml-auto" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button>} />
     <WriteFeedback controller={controller} slotKey={slotKey} />
@@ -418,18 +423,19 @@ export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, n
   const restart = useCallback(() => setCursors(old => old.length ? [] : old), []);
   const pages: (string | undefined)[] = [undefined, ...cursors];
   const loadMore = (next: string) => setCursors(old => old.includes(next) ? old : [...old, next]);
-  return <ol aria-label={label} className="grid gap-3">{pages.map((cursor, i) => {
+  const home = useFocusHome<HTMLOListElement>();
+  return <ol aria-label={label} className="grid gap-3 outline-hidden" {...home}>{pages.map((cursor, i) => {
     const parts = { cursor, last: i === pages.length - 1, select, render, empty, onMore: loadMore, onRestart: restart };
     return !cursor && firstPage
       ? <FeedPageView key="first" {...parts} query={firstPage} />
       : <FeedPage<T, D> key={cursor ?? 'first'} api={api} name={name} params={params} {...parts} />;
   })}</ol>;
 }
-export function useIssueTableRead(api: LifecycleApi, roundId: string, cursor: string | undefined, generation: number, onRefresh: () => void, enabled: boolean) {
-  const readKey = JSON.stringify([roundId, cursor, generation]);
+export function useIssueTableRead(api: LifecycleApi, roundId: string, cursor: string | undefined, onRefresh: () => void, enabled: boolean) {
+  const readKey = JSON.stringify([roundId, cursor]);
   const query = api.useRead<CursorPage<ValidationIssueRow>>('validationIssues', {
     roundId, limit: ISSUE_LIMITS.pageDefault, ...(cursor ? { cursor } : {}),
-  }, enabled, readKey);
+  }, enabled, readKey, ISSUE_READ_FOLLOWS);
   useRefreshed(query.completedAt, onRefresh, readKey);
   return query;
 }
@@ -470,7 +476,9 @@ export function RoundDiscussion({ api, round, canContribute, controller }: {
   api: LifecycleApi; round: RoundDetail; canContribute: boolean; controller: DiscussionController;
 }) {
   const { tx } = useHostText();
-  return <Section title={tx(discussionText.roundDiscussionTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
+  // A refused read or write takes the whole form away, and its own home with it.
+  const home = useFocusHome<HTMLElement>();
+  return <Section title={tx(discussionText.roundDiscussionTitle)} {...home}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
     <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem api={api} comment={c} />} firstPage={controller.firstPage} />
     {controller.commentRefusal && <WriteError result={controller.commentRefusal} />}
     {canContribute && !controller.awaitingCommentProof && !controller.commentSubject.isLost ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} disabled={!controller.commentSubject.isHeld} /> : null}

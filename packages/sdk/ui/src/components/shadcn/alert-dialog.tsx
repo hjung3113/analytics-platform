@@ -1,4 +1,5 @@
 import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
+import { useDialogKeepsFocus } from '../useDialogKeepsFocus';
 import { useDialogReturnFocus } from '../useDialogReturnFocus';
 import * as AlertDialogPrimitive from '@radix-ui/react-dialog';
 import * as React from 'react';
@@ -16,7 +17,7 @@ export const AlertDialogOverlay = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
-    className={cn('fixed inset-0 z-50 bg-black/80', SCRIM_MOTION, className)}
+    className={cn('fixed inset-0 z-50 bg-scrim-modal', SCRIM_MOTION, className)}
     {...props}
     ref={ref}
   />
@@ -32,11 +33,12 @@ export const AlertDialogContent = React.forwardRef<
 >(({ className, onInteractOutside, above = false, ...props }, ref) => {
   const visible = useOverlayVisible('modal');
   const returnFocus = useDialogReturnFocus(props);
+  const content = useDialogKeepsFocus(ref);
   return visible ? (
   <AlertDialogPortal>
     <AlertDialogOverlay className={above ? 'z-70' : undefined} />
     <AlertDialogPrimitive.Content
-      ref={ref}
+      ref={content}
       role="alertdialog"
       className={cn(
         'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg ap-query-loading-clear',

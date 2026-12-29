@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
@@ -18,10 +19,12 @@ import {
   insertVocClusterRow,
 } from '../../../test-support/voc-cluster-fixtures.js';
 import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createEntityLink, createEntityLinksService } from '../../entity-links/index.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { createVocReadService } from '../read-service.js';
+import { vocFollowUpReader } from '../follow-up-reader.js';
 
 const workspaceId = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(
@@ -416,8 +419,9 @@ describe.skipIf(!runIntegration)('VOC detail follow-up provenance (#1225)', () =
     const entityLinksService = createEntityLinksService({
       db: db.db,
       checkService,
-      auditService: createAuditService(),
-      providers: buildEntityLinkProviders(),
+      auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
+      providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
+      vocFollowUp: vocFollowUpReader,
     });
     const reader = createVocReadService({ db: db.db, checkService, entityLinksService });
     await db.db.transaction(async (tx) => {

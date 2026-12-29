@@ -6,7 +6,7 @@ import { useFeatureSession } from './feature/session';
 const HomeTodo = lazy(() => import('./pages/HomeTodo'));
 
 /**
- * Renders nothing unless the feature session is `ready`: on mock, while pending and after a 401 the home shows no `내 할 일` and no `실서버 필요`,
+ * Renders nothing unless the feature session is `ready`: on mock, while pending and after the session is lost the home shows no `내 할 일` and no `실서버 필요`,
  * and the page chunk is never requested (ADR-0070 decision 5, 8). The gate unmounts the page in the same commit the session leaves `ready`.
  */
 function Todo() {

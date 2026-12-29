@@ -119,7 +119,7 @@ it('shares bin status, count and percentage across plot, tooltip, table and CSV'
   const status = { tone: 'danger', label: 'Limit exceeded', reason: 'Consumer judgement' } as const;
   const data = histogramData({ ...base, bins, binStatus: bin => bin.start >= 1 ? status : undefined }, 'en');
   expect(data.total).toBe(4);
-  expect(data.tableValues[1]).toEqual(['1 s', '2 s', '1', '25%', '■ Limit exceeded · Consumer judgement']);
+  expect(data.tableValues[1]).toEqual(['1', '2', '1', '25', '■ Limit exceeded · Consumer judgement']);
   expect(data.csvValues[1]).toEqual([1, 2, 1, 25, '■ Limit exceeded', 'Consumer judgement']);
   expect(data.legend.at(-1)?.status).toEqual(status);
   const option = data.option([]) as unknown as Option;

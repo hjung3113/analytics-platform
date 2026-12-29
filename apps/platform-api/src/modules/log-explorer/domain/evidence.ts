@@ -13,10 +13,7 @@ export const EVIDENCE_MAX = EVIDENCE_REFS_MAX;
 export const FILE_REF_MAX = EVIDENCE_FILE_REF_MAX;
 export const NOTE_MAX = EVIDENCE_NOTE_MAX;
 export const LINE_MAX = 2_000_000_000;
-export interface EvidenceKey {
-  fileRef: string;
-  line: number;
-}
+export type EvidenceKey = Pick<EvidenceRef, 'fileRef' | 'line'>;
 
 type Parse<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
 

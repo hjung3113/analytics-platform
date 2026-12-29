@@ -4,7 +4,7 @@ import { CustomChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import { expect, it } from 'vitest';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 import { token } from '../EChart';
 import { statusBacking, statusBorderColor, statusFill } from '../chartStatus';
 import { itemAt } from '../../itemAt';

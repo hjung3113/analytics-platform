@@ -26,6 +26,8 @@ export type PanelInputs<K extends string = string> = {
  * ADR-0059). Declare an equipment set by this name: any other spelling is an ordinary dimension and loses «조건으로» without an error.
  */
 export const EQUIPMENT_SELECTION_DIMENSION = 'equipmentId';
+/** The range dimension of a day axis: its ends are day labels that `periodFromDayRange` turns into a period («옆에 열기»). */
+export const DATE_SELECTION_DIMENSION = 'date';
 
 export type PanelDeclaration<K extends string = string> = {
   readonly id: string;

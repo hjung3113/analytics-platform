@@ -20,6 +20,12 @@ import { toast } from 'sonner';
 import { InternalCommentComposer } from '../InternalCommentComposer';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
+import { jsonResponse } from '../../../../../test/json-response';
+import {
+  makeInternalCommentReceipt,
+  makePublicUpdateReceipt,
+  makeReporterReplyReceipt,
+} from './_fixtures';
 
 const ME_ID = '00000000-0000-0000-0000-000000000002';
 
@@ -27,7 +33,7 @@ const VOC = {
   id: '00000000-0000-4000-8000-000000000011',
   display_id: 'VOC-0001',
   title: 'Test',
-  primary_managed_system_id: 'ms-1',
+  primary_managed_system_id: '00000000-0000-4000-8000-000000000020',
   analytics_area_id: null,
   reporter_id: ME_ID,
   owner_user_id: null,
@@ -104,7 +110,7 @@ const CASES: ComposerCase[] = [
     name: 'ReporterReplyComposer',
     root: 'reporter-reply-composer',
     dropzone: 'reporter-reply-attachment-dropzone',
-    submit: '답변 보내기',
+    submit: '답글 보내기',
     render: () => (
       <Controlled>{(p) => <ReporterReplyComposer voc={VOC} me={ME} {...p} />}</Controlled>
     ),
@@ -129,26 +135,23 @@ const CASES: ComposerCase[] = [
   },
 ];
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
 function installFetch(outcome: 'ok' | 'fail'): void {
-  globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== 'POST') return jsonResponse({});
     if (outcome === 'fail') {
       return jsonResponse({ error: { code: 'internal', message: '서버 오류' } }, 500);
     }
-    // Union of the three success bodies; each composer reads only its own fields.
-    return jsonResponse({
-      voc: VOC,
-      public_update: { id: 'p1' },
-      reporter_reply: { id: 'r1' },
-      internal_comment: { id: 'i1' },
-    });
+    const url = String(input);
+    if (url.includes('/public-updates')) {
+      return jsonResponse(makePublicUpdateReceipt(VOC), 201);
+    }
+    if (url.includes('/reporter-replies')) {
+      return jsonResponse(makeReporterReplyReceipt(VOC, { actor_id: ME_ID }), 201);
+    }
+    if (url.includes('/internal-comments')) {
+      return jsonResponse(makeInternalCommentReceipt(VOC, { actor_id: ME_ID }), 201);
+    }
+    return jsonResponse({});
   }) as typeof globalThis.fetch;
 }
 
@@ -264,8 +267,8 @@ describe('ReporterReplyComposer success toast', () => {
       editorWithin('reporter-reply-composer').commands.setContent('답장');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '답변 보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: '답글 보내기' }));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('답장이 등록되었습니다.'));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('답글이 등록되었습니다.'));
   });
 });

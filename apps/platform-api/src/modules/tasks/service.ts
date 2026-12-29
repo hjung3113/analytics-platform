@@ -15,6 +15,7 @@ import {
   type TaskDto,
   type TaskPriority,
   LIST_DEFAULT_LIMIT,
+  SHARED_ALLOWLISTS,
   registeredEntityLinkPairSchema,
   splitTaskListTokens,
 } from '@ap/feature-shared';
@@ -52,12 +53,12 @@ import { sanitizeRichContentOrThrow } from '../../lib/rich-content/sanitize-or-t
 import { assertActiveAnalyticsAreaForManagedSystem } from '../analytics-areas/index.js';
 import { findWorkspaceActorIds } from '../auth/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { TaskAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import {
   type EntityLinkRow,
   createEntityLink,
   selectActiveLinksForEndpoint,
-  selectEligibleVocLinksForReleasedTask,
 } from '../entity-links/commands.js';
 import { assertLinkManagedSystemCompatibility } from '../entity-links/service.js';
 import { checkFindingManage, findingRoleRequired, hasElevatedFindingRole } from '../findings/authorization.js';
@@ -75,6 +76,7 @@ import {
   type TaskReleasedReviewCandidatesPayload,
   type VocReferenceReader,
   canReadVocAsSource,
+  selectEligibleVocLinksForReleasedTask,
   selectVocForUpdate,
   enqueueReleasedTaskReviewCandidates,
 } from '../voc/index.js';
@@ -104,7 +106,7 @@ export interface TasksActor {
 export interface TasksServiceDeps {
   recoveryRecorder?: RecoveryRecorder;
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<TaskAuditEvent | 'task_created_from_request' | 'task_linked_to_request'>;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
   notify: NotificationNotifier;
@@ -175,7 +177,7 @@ function taskCommentToDto(row: TaskCommentRow): TaskCommentDto {
 
 function sanitizeCommentBody(doc: unknown): unknown {
   return sanitizeRichContentOrThrow({
-    surface: 'internal-comment',
+    allowlist: SHARED_ALLOWLISTS['internal-comment'],
     doc,
     fieldPath: ['body_rich_content'],
   });

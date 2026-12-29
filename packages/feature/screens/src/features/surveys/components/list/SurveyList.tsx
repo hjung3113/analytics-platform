@@ -70,6 +70,7 @@ export function SurveyList({
   const hostTarget = useHostPrimaryActionTarget();
   const canRequestManage = permissionState === 'request_access';
   const [status, setStatus] = React.useState<SurveyStatus | 'all'>('all');
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
   const [search, setSearch] = React.useState('');
   const [viewMode, setViewMode] = React.useState<'list' | 'card'>('list');
   const visible = surveys.filter(
@@ -124,6 +125,7 @@ export function SurveyList({
         action={
           <div className="flex items-center gap-2">
             <Input
+              ref={searchInputRef}
               aria-label="설문 검색"
               inputSize="toolbar"
               className="max-w-xs"
@@ -190,6 +192,7 @@ export function SurveyList({
                 : {
                     action: {
                       label: '필터 초기화',
+                      focusTarget: searchInputRef,
                       onClick: () => {
                         setStatus('all');
                         setSearch('');

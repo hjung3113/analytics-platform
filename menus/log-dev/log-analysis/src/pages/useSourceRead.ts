@@ -1,39 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { clientCorrelationId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
-import { useMenuFetch, usePlatform } from '@ap/kernel';
+import { useMenuFetch, useProtectedPlatformQuery } from '@ap/kernel';
 
-/** A caller-driven read: abort on condition/session changes; never show the previous source body under a new identity. */
+/**
+ * A caller-driven read on the kernel's protected single read (contract §17), which owns the abort, the identity and the
+ * masking of an earlier answer. `useProtectedRead` does not fit: it reads again when a write invalidates the endpoint, and an
+ * unconfirmed `evidenceHandoff` invalidates `handoffCheck`, which would block the retry of that same write.
+ */
 export function useSourceRead<P, T>(endpoint: EndpointSpec<P, T>, params: P | null, requested = true, snapshot?: string) {
-  const enabled = requested && params !== null;
-  const request = useMenuFetch(endpoint);
-  const { revision, user } = usePlatform();
-  const latest = useRef(request.fetch);
-  useLayoutEffect(() => { latest.current = request.fetch; });
-  const [round, setRound] = useState(0);
-  const [activation, setActivation] = useState({ enabled, epoch: 0 });
-  const epoch = activation.enabled === enabled ? activation.epoch : activation.epoch + 1;
-  if (activation.enabled !== enabled) setActivation({ enabled, epoch });
-  const key = JSON.stringify([endpoint.id, params, revision, user.id, round, enabled, epoch, snapshot]);
-  const [settled, setSettled] = useState<{ key: string; response: ApiResponse<T> | null; cancelled: boolean } | null>(null);
-  if (!enabled && settled !== null) setSettled(null);
-  const controller = useRef<AbortController | null>(null);
-  const ready = request.ready;
-  useEffect(() => {
-    if (!enabled || !ready || params === null) return;
-    const abort = new AbortController();
-    controller.current = abort;
-    void latest.current(params, abort.signal).then(response => {
-      if (!abort.signal.aborted) setSettled({ key, response, cancelled: response.message === 'aborted' });
-    }).catch(() => {
-      // The HTTP adapter returns envelopes. Surface an unexpected rejection as a failure without declaring it retryable.
-      if (!abort.signal.aborted) {
-        setSettled({ key, response: { outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId() }, cancelled: false });
-      }
-    });
-    return () => abort.abort();
-    // key is the serialized request identity; params objects are rebuilt during render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- key includes every param and session field; latest updates in layout effect
-  }, [key, enabled, ready]);
-  const result = settled?.key === key ? settled : null;
-  return { response: result?.response ?? null, loading: enabled && ready && result === null, cancelled: result?.cancelled ?? false, failed: result !== null && !result.cancelled && (!result.response || result.response.outcome !== 'ok'), cancel: () => { controller.current?.abort(); setSettled({ key, response: null, cancelled: true }); }, retry: () => setRound(n => n + 1) };
+  const { fetch, ready } = useMenuFetch(endpoint);
+  const open = requested && params !== null && ready;
+  const query = useProtectedPlatformQuery<T>(
+    // The HTTP adapter returns envelopes. Surface an unexpected rejection as a failure without declaring it retryable.
+    signal => fetch(params as P, signal).catch((): ApiResponse<T> => ({ outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId() })),
+    // These endpoints take no global Context, so a Context change is not a new read. `RoundSourceView` also reads them inside
+    // another menu's screen, whose sidebar hierarchy a refusal here says nothing about.
+    { enabled: open, identity: 'session', pageInputs: [endpoint.id, params, snapshot], endpointMenuId: endpoint.menuId },
+  );
+  const { response } = query;
+  const cancelled = query.cancelled === true || response?.message === 'aborted';
+  return {
+    response,
+    loading: open && response === null && !cancelled,
+    cancelled,
+    failed: response !== null && !cancelled && response.outcome !== 'ok',
+    cancel: () => query.cancel?.(),
+    retry: query.refetch,
+  };
 }

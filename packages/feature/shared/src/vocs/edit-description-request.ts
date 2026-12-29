@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { ErrorCode } from '../errors/codes.js';
+import type { ErrorCode } from '../core/errors/codes.js';
 import { attachmentIdsSchema, tipTapDocSchema } from './create-request.js';
 import { isTipTapDocBlank } from './rich-content.js';
 

@@ -23,8 +23,8 @@ const items = Array.from({ length: 12 }, (_, i) => ({
 const series: ChartSeries = { id: 'a', name: 'A', kind: 'bar', color: 'chart-series-1', points: items.map(item => [item.label, item.value]) };
 type Datum = { name?: string; value: number; itemStyle: { color: string } };
 const option = () => plot.option as {
-  xAxis?: { data?: string[]; axisLabel?: { formatter: (key: string) => string } };
-  yAxis?: { data?: string[]; axisLabel?: { formatter: (key: string) => string } };
+  xAxis?: { data?: string[]; axisLabel?: { fitNames: { names: string[] } } };
+  yAxis?: { data?: string[]; axisLabel?: { fitNames: { names: string[] } } };
   series: { data: (number | Datum)[] }[];
   tooltip: { formatter: (params: unknown) => string };
 };
@@ -54,7 +54,7 @@ it.each(['vertical', 'horizontal'] as const)('keeps five categories and appends 
   expect(values()).toEqual([12, 11, 10, 9, 8, 28]);
   const axis = (orientation === 'horizontal' ? option().yAxis : option().xAxis)!;
   expect(axis.data).toHaveLength(6);
-  expect(axis.axisLabel?.formatter(axis.data!.at(-1)!)).toBe('기타');
+  expect(axis.axisLabel?.fitNames.names).toEqual([...axis.data!.slice(0, -1), '기타']);
   expect(option().series[0]?.data.at(-1)).toMatchObject({ itemStyle: { color: readColorToken('chart-remainder') } });
   expect(option().tooltip.formatter([{ seriesId: 'a', seriesIndex: 0, dataIndex: 5 }])).toContain('기타 (7개 범주 묶음)');
 });

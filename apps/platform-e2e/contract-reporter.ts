@@ -1,6 +1,6 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
+import type { FullConfig, FullResult, Reporter, TestCase, TestResult, TestStep, Suite } from '@playwright/test/reporter';
 
 /**
  * Per-contract pass/fail report with evidence screenshots (#44). Each test is one contract check;
@@ -8,7 +8,7 @@ import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/tes
  * failure screenshot — are copied next to the report so the folder can be read without Playwright.
  * Every attempt is kept: a failure followed by a passing retry is reported as flaky, never as a clean pass.
  */
-type Attempt = { retry: number; status: TestResult['status']; error: string | null; evidence: string[] };
+type Attempt = { retry: number; status: TestResult['status']; step: string | null; error: string | null; evidence: string[] };
 type Row = { file: string; area: string; check: string; outcome: ReturnType<TestCase['outcome']>; attempts: Attempt[] };
 
 const MARK: Record<Row['outcome'], string> = {
@@ -20,18 +20,25 @@ const MARK: Record<Row['outcome'], string> = {
 
 export default class ContractReporter implements Reporter {
   private readonly outputDir: string;
+  private declared: TestCase[] = [];
   private readonly tests = new Map<string, { test: TestCase; attempts: Attempt[] }>();
 
   constructor(options: { outputDir?: string } = {}) {
     this.outputDir = resolve(options.outputDir ?? './contract-report');
   }
 
-  onBegin() {
+  onBegin(_config?: FullConfig, suite?: Suite) {
+    this.declared = suite?.allTests() ?? [];
+  }
+
+  /** Waits for the first result: `--list` and a run whose server did not start must leave the earlier report alone. */
+  private clearOutput() {
     rmSync(this.outputDir, { recursive: true, force: true });
     mkdirSync(join(this.outputDir, 'evidence'), { recursive: true });
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
+    if (this.tests.size === 0) this.clearOutput();
     const evidence: string[] = [];
     result.attachments
       .filter(a => (a.name.startsWith('evidence:') || a.name === 'screenshot') && (a.path || a.body))
@@ -43,12 +50,13 @@ export default class ContractReporter implements Reporter {
         evidence.push(`evidence/${file}`);
       });
     const entry = this.tests.get(test.id) ?? { test, attempts: [] };
-    entry.attempts.push({ retry: result.retry, status: result.status, error: result.error?.message?.replace(/\u001b\[[0-9;]*m/g, '').split('\n')[0] ?? null, evidence });
+    entry.attempts.push({ retry: result.retry, status: result.status, step: failedStep(result), error: result.error?.message?.replace(/\u001b\[[0-9;]*m/g, '').split('\n')[0] ?? null, evidence });
     this.tests.set(test.id, entry);
   }
 
   onEnd(result: FullResult) {
-    const rows: Row[] = [...this.tests.values()].map(({ test, attempts }) => ({
+    if (this.tests.size === 0) return;
+    const rows: Row[] = [...this.tests.values()].sort((a, b) => this.compare(a.test, b.test)).map(({ test, attempts }) => ({
       file: basename(test.location.file),
       area: test.titlePath().slice(3, -1).join(' › '), check: test.title, outcome: test.outcome(), attempts,
     }));
@@ -62,7 +70,7 @@ export default class ContractReporter implements Reporter {
       '| --- | --- | --- | --- |',
       ...rows.map(r => {
         const multi = r.attempts.length > 1;
-        const errors = r.attempts.filter(a => a.error).map(a => `<br><sub>${multi ? `시도 ${a.retry + 1}: ` : ''}${escape(a.error!)}</sub>`).join('');
+        const errors = r.attempts.filter(a => a.error).map(a => `<br><sub>${multi ? `시도 ${a.retry + 1}: ` : ''}${a.step ? `${escape(a.step)} — ` : ''}${escape(a.error!)}</sub>`).join('');
         const shots = r.attempts.flatMap(a => a.evidence.map(e => ({ e, retry: a.retry })))
           .map(({ e, retry }, i) => `[${multi ? `시도${retry + 1}-` : ''}${i + 1}](${e})`).join(' ');
         return `| ${r.area} | ${r.check}${errors} | ${MARK[r.outcome]} | ${shots} |`;
@@ -73,7 +81,34 @@ export default class ContractReporter implements Reporter {
     writeFileSync(join(this.outputDir, 'results.json'), JSON.stringify({ status: result.status, rows }, null, 2));
   }
 
+  /**
+   * File, line, then declaration order for tests a loop declares on one line: the same rows whatever order tests finish in and however CI
+   * split them. Project order is not used, because a merge lists projects in the order its shards bring them; the name only breaks a tie.
+   */
+  private compare(a: TestCase, b: TestCase): number {
+    const project = (test: TestCase) => test.titlePath()[1] ?? '';
+    return a.location.file.localeCompare(b.location.file) || a.location.line - b.location.line
+      || project(a).localeCompare(project(b)) || this.declared.indexOf(a) - this.declared.indexOf(b);
+  }
+
   printsToStdio() { return false; }
+}
+
+/**
+ * The named `test.step` path that holds the test's first error, so a test merged from several checks still says which one failed. The
+ * error is matched by message: a step may have failed and been caught, and a soft assertion does not fail the step it is in.
+ */
+function failedStep(result: TestResult): string | null {
+  const message = result.error?.message;
+  if (message === undefined) return null;
+  const find = (steps: readonly TestStep[]): string[] | null => {
+    for (const step of steps) {
+      const inner = find(step.steps);
+      if (inner || step.error?.message === message) return [...(step.category === 'test.step' ? [step.title] : []), ...(inner ?? [])];
+    }
+    return null;
+  };
+  return find(result.steps)?.join(' › ') || null;
 }
 
 function slug(text: string) {

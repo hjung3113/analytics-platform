@@ -2,20 +2,21 @@ import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { TargetPicker, type TargetPickerRequest } from './TargetPicker';
 import { useCustomGroupOptions } from './customGroupOptions';
 import { createPortal } from 'react-dom';
-import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
-import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
-import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
+import { useConditionPreset, queryMissingSentence, useI18n, useMessages } from '@ap/kernel';
+import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useAfterPress, useHostPlatformSelector, useReadHostPlatform, useScreenIdentity, useScreenPlace, type HostPlatform } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
-import { AnalysisSelectionChipZone } from '@ap/components';
-import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
+import { AnalysisSelectionChipZone, PlatformPageHeadInLine } from '@ap/components';
+import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost, isFocusUnclaimed } from '@ap/ui';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 import { ShareControl, ShareControlSession, ShareIssuingIcon } from './ShareControl';
 import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBarTools, type QueryBarTool } from './queryBarTools';
+import { CarriedPeriodMark, useCarriedPeriodChip } from './carriedPeriod';
 import { CONDITION_CHIP } from './contextChip';
 import { scopeSelectorEvents } from './scopeSelectorEvents';
 
@@ -29,16 +30,20 @@ export type QueryBarProps = {
 
 type WorkspaceEditorSurface = 'popover' | 'retained' | 'pinned';
 
-function isQueryApplying({ route, global, queryDraft, queryPolicy }: ReturnType<typeof useHostPlatform>) {
+function isQueryApplying({ route, global, queryDraft, queryPolicy }: HostPlatform) {
   const scopeChosen = !route?.menu.requiresScope || global.scopeId !== null;
   return scopeChosen && (queryDraft.applying || queryPolicy.autoApplyingDefault === true);
 }
 
+/** The chosen Scope is being checked: nothing is asked of the user, and the check ends by itself. */
+function isScopeChecking({ route, scope }: Pick<HostPlatform, 'route' | 'scope'>) {
+  return route?.menu.requiresScope === true && scope.status === 'validating' && scope.scopeId !== null;
+}
+
 /** Remount transient editor state on logical screen/session switches; Kernel owns retained drafts. */
 export function QueryBar(props: QueryBarProps) {
-  const platform = useHostPlatform();
-  const m = useMessages(SHELL_MESSAGES);
-  const pending = isQueryApplying(platform);
+  const m = useMessages(CONDITION_MESSAGES);
+  const pending = useHostPlatformSelector(isQueryApplying);
   const applyingText = m('queryApplying');
   const screenKey = useScreenIdentity();
   const [saidFor, setSaidFor] = useState(screenKey);
@@ -71,18 +76,40 @@ function useStableSlot(slot: ReactNode, restoreFocus: boolean) {
 function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: QueryBarProps & { workspace: boolean; pinText: { pin: string; unpin: string } }) {
   const builtInView = isValidElement(viewSlot) && viewSlot.type === SavedViewControl;
   const builtInHistory = isValidElement(historySlot) && historySlot.type === QueryHistoryControl;
-  const platform = useHostPlatform();
-  const { route, global, scope, screenMode, equipmentAxes, session } = platform;
-  const shareStickyTop = platform.arrivalNotice?.kind === 'share' ? 'top-[var(--page-query-sticky-top,50px)]' : undefined;
-  const query = useQueryDraft();
+  const { route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore } = useHostPlatformSelector(({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }) => ({ route, global, scope, screenMode, equipmentAxes, session, queryPolicy, metricInit, queryHistoryStore }), 'shallow');
+  const isApplying = useHostPlatformSelector(isQueryApplying);
+  const readPlatform = useReadHostPlatform();
+  const shareArrival = useHostPlatformSelector(platform => platform.arrivalNotice?.kind === 'share');
+  const headInLine = useContext(PlatformPageHeadInLine);
+  const carriedChip = useCarriedPeriodChip();
+  const plainStickyTop = headInLine ? 'top-0' : undefined;
+  const shareStickyTop = shareArrival ? 'top-[var(--page-query-sticky-top,50px)]' : plainStickyTop;
+  const query = useHostPlatformSelector(platform => platform.queryDraft);
   const { draft, dirty, missing, canApply, applying, setDraftGlobal, apply, revert, reset } = query;
   const extension = useQueryBarExtension();
   const compact = useCompactPageDensity();
   const inset = compact ? 'px-4' : 'px-3';
   const { lang, t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
+  const lostDisclosure = useRef<HTMLButtonElement | null>(null);
+  const setDisclosure = useCallback((node: HTMLButtonElement | null) => {
+    if (node) {
+      if (lostDisclosure.current === node) lostDisclosure.current = null;
+      disclosure.current = node;
+      return;
+    }
+    const previous = disclosure.current;
+    disclosure.current = null;
+    if (previous && document.activeElement === previous) lostDisclosure.current = previous;
+  }, []);
+  useLayoutEffect(() => {
+    const lost = lostDisclosure.current;
+    lostDisclosure.current = null;
+    if (!lost || lost.isConnected || !isFocusUnclaimed()) return;
+    disclosure.current?.focus({ preventScroll: true });
+  });
   const [foldedLane, setFoldedLane] = useState<HTMLDivElement | null>(null);
   const [summaryProbe, setSummaryProbe] = useState<HTMLSpanElement | null>(null);
   const editor = useRef<HTMLDivElement>(null);
@@ -97,7 +124,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const focusedApply = useRef<HTMLButtonElement | null>(null);
   const [targetRequest, setTargetRequest] = useState<TargetPickerRequest>();
   const clearTargetRequest = useCallback(() => setTargetRequest(undefined), []);
-  const board = screenMode === 'pane';
+  const board = useScreenPlace() === 'pane';
   const preference = `platform:query-bar-collapsed:${route?.menu.id}`;
   // `null` = no stored choice yet. Without one, an arrival whose URL already carries an applied query starts collapsed (#1892);
   // a bar that cannot run yet (required conditions missing) starts expanded. A stored choice always wins.
@@ -113,21 +140,38 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const [ownedEvents] = useState(() => new WeakSet<Event>());
   const focusPin = useRef(false);
   const collapsed = useRef(false); // Close autofocus runs after the surface unmounts.
+  const activeBar = useRef(false);
+  useLayoutEffect(() => {
+    activeBar.current = true;
+    return () => { activeBar.current = false; };
+  }, []);
+  const shouldReturnCloseFocus = () => {
+    if (!activeBar.current || !collapsed.current) return false;
+    const active = document.activeElement;
+    return isFocusUnclaimed() || active === document.documentElement || !active?.isConnected;
+  };
   const [pagePinTarget, setPagePinTarget] = useState<HTMLDivElement | null>(null);
   const [popoverSurface, setPopoverSurface] = useState<HTMLDivElement | null>(null);
   const queryOpener = useRef<HTMLButtonElement | null>(null);
   const interactedOutside = useRef(false);
   const pinTrigger = useRef<HTMLButtonElement>(null);
   const actionsRow = useRef<HTMLDivElement>(null);
+  // Whose choice the fold is: the person's acts at once, the bar's own waits for a press to end.
+  const [chosen, setChosen] = useState(false);
+  const setChoice = (open: boolean) => { setChosen(true); collapsePreference.choose(!open); };
+  const decide = (open: boolean) => { setChosen(false); collapsePreference.choose(!open); };
   const [seenApply, setSeenApply] = useState(query.appliedRevision);
   if (query.appliedRevision !== seenApply) {
     setSeenApply(query.appliedRevision);
-    if (query.appliedRevision !== undefined && !(workspace && pinned)) collapsePreference.choose(true);
+    if (query.appliedRevision !== undefined && !(workspace && pinned)) decide(false);
   }
   const choice = collapsePreference.choice === null ? null : !collapsePreference.choice;
-  const setChoice = (open: boolean) => collapsePreference.choose(!open);
   // Until the decision is taken an address with an applied period is drawn collapsed already, so the common deep link has no open-then-fold flash.
-  const expanded = choice ?? !(global.from !== null && global.to !== null);
+  const wanted = choice ?? !(global.from !== null && global.to !== null);
+  const settledFold = useAfterPress(wanted, choice === null || isApplying);
+  const expanded = chosen ? wanted : settledFold;
+  // Opening the folded bar's menu seals the fold, as an edit seals it open: the bar does not unfold by itself under the menu or the tool it opens.
+  const sealFold = (menuOpen: boolean) => { if (menuOpen && !expanded) setChoice(false); };
   if (workspace !== previousWorkspace) {
     setPreviousWorkspace(workspace);
     // Keep an editor in use inline without adding a layer above its child overlays or folding its tools.
@@ -143,17 +187,20 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const overflowTools = !expanded || (workspace && pinned);
   const stableView = useStableSlot(viewSlot, !overflowTools);
   const stableHistory = useStableSlot(historySlot, !overflowTools);
+  const showFoldedActions = !expanded || workspace;
+  // Keep the overflow menu and its trigger mounted when the bar switches between plain and workspace rows.
+  const { host: foldedActionsHost, adopt: adoptFoldedActions } = useMovableHost({ enabled: showFoldedActions, tag: 'div', className: 'contents' });
   if (!overflowTools && tool !== null) setTool(null);
   const tools = { folded: overflowTools, active: tool, close: closeTool, anchorRef: overflow, reportViewAvailable: setViewAvailable };
   // Scope and metric validation settle after mount, so the arrival decision is taken once they have; an edit seals it as expanded.
   // A Scope that is absent or failed is a finished state that cannot run a query: it settles the decision as expanded, it does not wait.
-  const scopeStatus = platform.scope.status;
+  const scopeStatus = scope.status;
   const scopeSettled = scopeStatus === 'valid' || scopeStatus === 'forbidden' || scopeStatus === 'unknown_scope' || scopeStatus === 'error' || (scopeStatus === 'none' && global.scopeId === null);
-  const pendingDefault = platform.queryPolicy.autoApplyingDefault === true;
-  const settled = !pendingDefault && platform.metricInit.phase === 'skip' && (platform.queryPolicy.ready || scopeSettled);
+  const pendingDefault = queryPolicy.autoApplyingDefault === true;
+  const settled = !pendingDefault && metricInit.phase === 'skip' && (queryPolicy.ready || scopeSettled);
   if (choice === null && !pendingDefault && (dirty.length > 0 || settled)) {
-    const applied = settled && platform.queryPolicy.ready && global.from !== null && global.to !== null && canApply && missing.length === 0 && dirty.length === 0 && !applying && !platform.queryPolicy.idle;
-    setChoice(!applied);
+    const applied = settled && queryPolicy.ready && global.from !== null && global.to !== null && canApply && missing.length === 0 && dirty.length === 0 && !applying && !queryPolicy.idle;
+    decide(!applied);
   }
   const [editError, setEditError] = useState<string | null>(null);
   const conditionPreset = useConditionPreset();
@@ -192,7 +239,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   useLayoutEffect(() => {
     const previous = focusedApply.current;
     if (!expanded && previous) {
-      if (document.activeElement === document.body || document.activeElement === previous) disclosure.current?.focus();
+      if (isFocusUnclaimed() || document.activeElement === previous) disclosure.current?.focus();
       focusedApply.current = null;
     }
   }, [expanded, seenApply]);
@@ -206,7 +253,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     setChoice(open);
     if (!board) collapsePreference.toggle(!open);
     if (!open) {
-      if (!workspace) disclosure.current?.focus();
+      if (!workspace && !board) disclosure.current?.focus();
       else if (inline) focusQueryHandle();
     }
   };
@@ -228,13 +275,13 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     catch { setEditError(m('queryInvalidEdit')); }
   };
   const g = draft.global;
-  const source = JSON.stringify([platform.url, g.from, g.to]);
   const [invalidDates, setInvalidDates] = useState<{ source: string; dates: PeriodDates } | null>(null);
+  const source = useHostPlatformSelector(({ url }) => invalidDates ? JSON.stringify([url, g.from, g.to]) : null);
   if (invalidDates && invalidDates.source !== source) setInvalidDates(null);
   const dates = invalidDates?.source === source ? invalidDates.dates : periodDates(g);
   const editPeriod = (next: PeriodDates) => {
     const period = periodFromDates(next);
-    setInvalidDates(period ? null : { source, dates: next });
+    setInvalidDates(period ? null : { source: JSON.stringify([readPlatform().url, g.from, g.to]), dates: next });
     if (period) write(period);
   };
   // GlobalContextBar mounts the bar only for a route whose query mode is `apply`.
@@ -242,9 +289,10 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const cap = route.menu.context;
   // A chosen custom group the query will refuse (ADR-0164): resolved here, where it outlives the folding editor, and said with the other reasons before Apply.
   const groups = useCustomGroupOptions({ scopeId: g.scopeId, selectedGroupIds: g.condition?.[CUSTOM_GROUP_AXIS] ?? NO_GROUPS, canEditCondition: cap.condition === 'apply' });
-  const applyingReason = isQueryApplying(platform) ? m('queryApplying') : null;
+  const applyingReason = isApplying ? m('queryApplying') : null;
   const reasons = missing.map(item => ({ key: item.key, reason: item.key === 'customGroupMembershipBasis' ? m('customGroupCurrentOnly') : queryMissingSentence(lang, item.label) }));
-  if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m('queryScopeRequired') });
+  const checkingScope = isScopeChecking({ route, scope });
+  if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m(checkingScope ? 'queryScopeChecking' : 'queryScopeRequired') });
   const periodInputInvalid = invalidDates?.source === source;
   if (periodInputInvalid) reasons.push({ key: 'period-input', reason: m('queryInvalidPeriodInput') });
   if (editError) reasons.push({ key: 'edit', reason: editError });
@@ -253,6 +301,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   if (!canApply && !reasons.length && !applyingReason) reasons.push({ key: 'validation', reason: m('queryValidationError') });
   const hasIssues = Boolean(applyingReason) || reasons.length > 0;
   const reasonId = `${id}-reasons`;
+  // A running Scope check asks nothing of the user and ends by itself, so a folded bar takes no row for it: the row would push the page down and back on every opening.
+  const quiet = !expanded && checkingScope && !applyingReason && reasons.every(item => item.key === 'scope');
   const summaryOptions = { lang, axes: equipmentAxes, context: cap, pageSummary: extension?.pageSummary };
   // The seeded default period is not a change (#913) but is not applied either: until Apply the summary still reads as the draft.
   // The period is one change however many of its ends moved (`오늘` moves both, `최근 7일` only `from`).
@@ -299,14 +349,24 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const applied = formatQuerySummary(global, { ...summaryOptions, pageSummary: extension?.appliedPageSummary, preset: summaryPreset(conditionPreset, 'applied') });
   const foldedSummary = editing ? summary : applied;
   const invalid = (key: string) => missing.some(item => item.key === key);
-  const liveReasonNodes = reasons.map(r => (!workspace || expanded) && conditionEditorKeys.includes(r.key)
+  const reasonNodes = reasons.map(r => (!workspace || expanded) && conditionEditorKeys.includes(r.key)
     ? <Button key={r.key} type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: r.key, opener: event.currentTarget })}>{r.reason}</Button>
     : <p key={r.key}>{r.reason}</p>);
+  // The plain bar draws the reasons above its buttons. What they say is always current; only the height they take waits for a press to end.
+  // A reason that needs more room than that is announced and linked at once, and drawn in full after the press.
+  const reasonsRow = useRef<HTMLDivElement>(null);
+  const [reasonsHeight, setReasonsHeight] = useState(0);
+  const reasonsDrawn = JSON.stringify([reasons, applyingReason, quiet, conditionEditorKeys]);
+  useLayoutEffect(() => {
+    const content = reasonsRow.current?.firstElementChild;
+    if (content) setReasonsHeight(content.getBoundingClientRect().height);
+  }, [reasonsDrawn, diagnosticsHost, expanded, workspace]);
+  const reservedHeight = useAfterPress(reasonsHeight, !board && !workspace && (!settled || isApplying));
   const diagnostics = diagnosticsHost && createPortal(
-    <Alert id={reasonId} role={undefined} className={hasIssues ? undefined : 'contents'}>
+    <Alert id={reasonId} role={undefined} className={!hasIssues ? 'contents' : quiet ? 'sr-only' : undefined}>
       <AlertDescription>
         <div className="flex flex-wrap items-center gap-1 break-keep">
-          <div role="status" className="flex flex-wrap items-center gap-1 empty:absolute">{liveReasonNodes}</div>
+          <div role="status" className="flex flex-wrap items-center gap-1 empty:absolute">{reasonNodes}</div>
           {applyingReason && <p>{applyingReason}</p>}
         </div>
       </AlertDescription>
@@ -315,18 +375,24 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const resetDraft = () => { reset(); setInvalidDates(null); setEditError(null); };
   const draftStatus = changes > 0 ? <span className="text-xs text-text-secondary">{m('queryUnappliedChanges', { count: changes })}</span>
     : notApplied && <span className="text-xs text-text-secondary">{m('queryNotApplied')}</span>;
+  const applyingNow = applying || isApplying;
+  const applyBlockedByHint = extension?.applyHint !== undefined;
+  const applyDisabled = pendingDefault || (!applyBlockedByHint && (reasons.length > 0 || (!canApply && !applying)));
+  const applyAriaDisabled = applyBlockedByHint || (!applyDisabled && applyingNow);
   const applyAction = <>
     <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
-      <span className={extension?.applyHint !== undefined ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
-        <Button type="button" size="toolbar" disabled={pendingDefault || (extension?.applyHint === undefined && (!canApply || hasIssues))} aria-disabled={extension?.applyHint !== undefined ? true : undefined}
-          aria-describedby={extension?.applyHint === undefined ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
-            if (extension?.applyHint !== undefined) return;
+      <span className={applyBlockedByHint ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
+        <Button type="button" size="toolbar" disabled={applyDisabled} aria-disabled={applyAriaDisabled ? true : undefined}
+          // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
+          className={!applyBlockedByHint && applyAriaDisabled ? 'aria-disabled:opacity-50 aria-disabled:hover:bg-accent-primary' : undefined}
+          aria-describedby={!applyBlockedByHint ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
+            if (applyBlockedByHint || applyingNow) return;
             focusedApply.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
             apply();
           }}>{t('apply')}</Button>
       </span>
-    </TooltipTrigger>{extension?.applyHint !== undefined && <TooltipContent>{extension.applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
-    {extension?.applyHint !== undefined && <span id={`${reasonId}-apply-hint`} className="sr-only">{extension.applyHint}</span>}
+    </TooltipTrigger>{applyBlockedByHint && <TooltipContent>{extension.applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
+    {applyBlockedByHint && <span id={`${reasonId}-apply-hint`} className="sr-only">{extension.applyHint}</span>}
   </>;
   const switcher = cap.condition === 'apply' ? conditionPreset : null;
   const hasTargets = TARGET_KEYS.some(key => cap[key] === 'apply');
@@ -366,14 +432,16 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {applyAction}
     {!hasFields && carried.length === 0 && editorPin}
   </div>;
+  // On a one-line page they sit in the page's `⋯`, by name.
+  const actionsInMenu = headInLine && !editing;
   const foldedActions = <div role="group" aria-label={m('queryActionsLabel')} className="flex shrink-0 items-center gap-2">
     {(!workspace || !expanded) && draftStatus}
     {(!workspace || !expanded && builtInHistory) && stableHistory.present && <span ref={stableHistory.adopt} className={workspace ? 'hidden' : 'contents'} />}
     {(!workspace || !expanded && builtInView) && stableView.present && <span ref={stableView.adopt} className={workspace ? 'hidden' : 'contents'} />}
     {editing && (!workspace || !expanded) && applyAction}
-    <ShareControl overflowRef={overflow} align="end" renderOverflow={({ label: shareLabel, description: shareDescription, busy, issuing, copy, addressItem }) => <DropdownMenu modal={false}>
+    <ShareControl overflowRef={overflow} align="end" renderOverflow={({ label: shareLabel, description: shareDescription, busy, issuing, copy, addressItem }) => <DropdownMenu modal={false} onOpenChange={sealFold}>
       <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
-        <DropdownMenuTrigger asChild><Button ref={overflow} type="button" variant="ghost" size="icon-sm" aria-label={m('queryActionsLabel')} title={m('queryActionsLabel')} aria-busy={issuing || undefined}><ShareIssuingIcon><MoreHorizontal className="size-4" aria-hidden /></ShareIssuingIcon></Button></DropdownMenuTrigger>
+        <DropdownMenuTrigger asChild><Button ref={overflow} type="button" variant="ghost" size={actionsInMenu ? 'toolbar' : 'icon-sm'} aria-label={m('queryActionsLabel')} title={m('queryActionsLabel')} aria-busy={issuing || undefined}><ShareIssuingIcon><MoreHorizontal className="size-4" aria-hidden /></ShareIssuingIcon>{actionsInMenu && m('queryActionsLabel')}</Button></DropdownMenuTrigger>
       </TooltipTrigger><TooltipContent>{m('queryActionsLabel')}</TooltipContent></Tooltip></TooltipProvider>
       <DropdownMenuContent align="end" onCloseAutoFocus={event => {
         if (nextTool.current === null) return;
@@ -383,13 +451,15 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       }}>
         <DropdownMenuItem disabled={pendingDefault} onSelect={revertDraft}>{m('queryRevertDraft')}</DropdownMenuItem>
         <DropdownMenuItem disabled={pendingDefault} onSelect={resetDraft}>{t('resetContext')}</DropdownMenuItem>
-        {overflowTools && builtInHistory && platform.queryHistoryStore && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'history'; }}>{m('historyButton')}</DropdownMenuItem>}
+        {overflowTools && builtInHistory && queryHistoryStore && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'history'; }}>{m('historyButton')}</DropdownMenuItem>}
         {overflowTools && builtInView && viewAvailable && <DropdownMenuItem disabled={pendingDefault} onSelect={() => { nextTool.current = 'view'; }}>{m('queryViewSelect')}</DropdownMenuItem>}
         <DropdownMenuItem disabled={busy} aria-description={shareDescription} onSelect={copy}>{shareLabel}</DropdownMenuItem>
         {addressItem}
       </DropdownMenuContent>
     </DropdownMenu>} />
   </div>;
+  const foldedActionsSlot = showFoldedActions ? <div ref={adoptFoldedActions} className="contents" /> : null;
+  const foldedActionsPortal = foldedActionsHost && showFoldedActions ? createPortal(foldedActions, foldedActionsHost, 'folded-actions') : null;
   const remove = (key: string) => {
     const fields: Record<string, Partial<GlobalContext>> = { time: { from: null, to: null }, roomNames: { roomNames: null }, line: { lineNames: null }, prcGroup: { prcGroups: null }, selection: { selection: null }, lot: { lotIds: null }, ppid: { ppid: null }, recipe: { recipeIds: null }, metric: { metricId: null, metricVersion: null } };
     if (key.startsWith('condition:')) {
@@ -436,13 +506,14 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {toolPortals}
     {diagnostics}
   </div>;
-  const trigger = <Button ref={disclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
+  const trigger = <Button ref={setDisclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
   if (workspace) {
     const appliedPreset = summaryPreset(conditionPreset, 'applied');
     const preset = appliedPreset?.presets.find(item => item.id === appliedPreset.id);
     const outsideApplied = new Set(appliedPreset ? presetOutsideAxes(global, appliedPreset).map(axis => `condition:${axis}`) : []);
     const queryChips = querySummaryItems(global, { lang, axes: equipmentAxes, context: cap })
       .filter(item => !outsideApplied.has(item.key))
+      .map(carriedChip)
       .map(item => {
         if (item.capability === 'unsupported') return { ...item, value: `${item.value} · ${t('notUsed')}` };
         if (item.capability === 'reference') return { ...item, value: `${item.value} · ${t('referenceOnly')}` };
@@ -472,15 +543,15 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             query: chips, queryOpen: expanded, queryEditorId: editorId, chip: CONDITION_CHIP,
             onQueryChip: event => toggleFrom(event.currentTarget),
             queryHandle: <PopoverTrigger asChild>
-              <Button ref={disclosure} type="button" variant="secondary" size="toolbar" className="shrink-0"
+              <Button ref={setDisclosure} type="button" variant="secondary" size="toolbar" className="shrink-0"
                 aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={editorId}
                 title={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')}
                 onClick={event => { event.preventDefault(); toggleFrom(event.currentTarget); }}>
                 {expanded ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
-                {label?.visible ?? m('queryConditionsTitle')}
+                {!headInLine && (label?.visible ?? m('queryConditionsTitle'))}
               </Button>
             </PopoverTrigger>,
-            actions: foldedActions,
+            actions: foldedActionsSlot, actionsNeeded: editing,
             pinnedTarget: pagePinTarget,
             selection: <AnalysisSelectionChipZone workspace fallbackFocus={disclosure} />,
           }} />
@@ -506,7 +577,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             }}
             onCloseAutoFocus={event => {
               event.preventDefault();
-              if (collapsed.current && !interactedOutside.current) focusQueryHandle();
+              if (shouldReturnCloseFocus() && !interactedOutside.current) focusQueryHandle();
             }}>
             {popoverOpen && editorBody}
           </PopoverContent>
@@ -518,13 +589,17 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         data-context-editor-pinned={pinned ? '' : undefined} data-context-editor-retained={pinned ? undefined : ''}
         className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} onKeyDown={closeInlineOnEscape}>{editorBody}</section>}
       {editorPortals}
+      {foldedActionsPortal}
     </>;
   }
   const foldedText = `${editing ? m('queryEditing') : m('queryAppliedConditions')} · ${foldedSummary}`;
   const sticky = !board && !expanded;
+  // A bar without chips has no period chip to mark, so the range the screen was opened with stands beside the summary.
+  const carriedPeriod = board ? undefined : querySummaryItems(global, summaryOptions).map(carriedChip).find(item => item.onClear);
   return <><section role="region" aria-label={label?.region ?? m('queryConditionsTitle')} data-query-bar data-canvas-band data-query-bar-collapsed={sticky ? '' : undefined} className={cn('min-w-0 border-b border-border-chrome bg-surface-band', sticky && ['sticky z-20', shareStickyTop ?? 'top-[50px]'])}>
     <div className={board ? `flex h-12 min-w-0 items-center gap-2 overflow-x-auto ${inset}` : `flex min-h-12 min-w-0 items-center gap-2 ${expanded ? 'flex-wrap' : ''} ${inset}`}>
-      {board ? <Popover open={expanded} onOpenChange={toggle}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" side="bottom" className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto" onOpenAutoFocus={event => { event.preventDefault(); focusEditor(focusOnOpen.current ?? 'first'); }} onCloseAutoFocus={event => { event.preventDefault(); disclosure.current?.focus(); }}>{content}</PopoverContent></Popover> : trigger}
+      {board ? <Popover open={expanded} onOpenChange={toggle}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" side="bottom" className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto" onOpenAutoFocus={event => { event.preventDefault(); focusEditor(focusOnOpen.current ?? 'first'); }} onCloseAutoFocus={event => { event.preventDefault(); if (shouldReturnCloseFocus()) disclosure.current?.focus(); }}>{content}</PopoverContent></Popover> : trigger}
+      {carriedPeriod && <CarriedPeriodMark item={carriedPeriod} onCleared={() => disclosure.current?.focus({ preventScroll: true })} />}
       {!expanded && <div ref={setFoldedLane} className="relative flex min-w-0 flex-1 items-center">
         {board
           ? <Button type="button" variant="ghost" size="toolbar" className="min-w-0 shrink justify-start" aria-label={m('queryViewFullConditions')} onClick={() => toggle(true)}><span className="truncate">{foldedText}</span></Button>
@@ -534,15 +609,19 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         </div>
         <AnalysisSelectionChipZone fit={{ container: foldedLane, summary: summaryProbe }} fallbackFocus={disclosure} />
       </div>}
-      {!expanded && foldedActions}
+      {!expanded && foldedActionsSlot}
       {expanded && <ShareControl compact={false} align="start" />}
     </div>
     {!board && !expanded && <WorkspaceQueryBarRow />}
     {!board && expanded && <div ref={adoptEditor} className="contents" />}
-    {(!board || !expanded) && <div ref={adoptDiagnostics} className={hasIssues ? `${inset} pb-2` : undefined} />}
+    {(!board || !expanded) && <div ref={reasonsRow} data-query-reasons
+      {...(reservedHeight !== reasonsHeight && { className: 'h-[var(--query-reasons-height)] overflow-hidden', style: { '--query-reasons-height': `${reservedHeight}px` } as CSSProperties })}>
+      <div ref={adoptDiagnostics} className={hasIssues && !quiet ? `${inset} pb-2` : undefined} />
+    </div>}
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
     {editorPortals}
+    {foldedActionsPortal}
   </>;
 }
 

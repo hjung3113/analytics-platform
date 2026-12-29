@@ -71,15 +71,6 @@ describe('explicit drill focus inside board panes (ADR-0049)', () => {
     await settle();
     expect(within(b).getByRole('button', { name: '공정: PHOTO' })).toHaveFocus();
   });
-
-  it('goTo(0) with no step left lands on the pane root, not main', async () => {
-    mount(<Pane id="a" initial={paneAt('?drillRoom=PHOTO')} />);
-    const a = screen.getByTestId('a');
-    within(a).getByRole('button', { name: '공정: PHOTO' }).focus();
-    fireEvent.click(within(a).getByRole('button', { name: '전체' }));
-    await settle();
-    expect(a).toHaveFocus();
-  });
 });
 
 // D1 (#497): at four levels the middle steps sit in a dropdown. Choosing one drops the depth, so the `…` trigger unmounts

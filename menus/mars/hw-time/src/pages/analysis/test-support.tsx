@@ -1,21 +1,31 @@
-import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
+import { StrictMode, createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { AnalysisSelectionChipZone } from '@ap/components';
-import { groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery } from '@ap/contracts';
+import { EQUIPMENT_SELECTION_DIMENSION, groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { testAdapter, testSession } from '@ap/kernel/testing';
+import { resolvesEveryEquipment, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { LayoutDashboard } from 'lucide-react';
-import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMotionStats, type HwTimeRuns } from '../../endpoints';
+import { HW_TIME_MOTION_COLORS, MOTION_EQUIPMENT_KEY, type HwTimeMatrix, type HwTimeMotionStats, type HwTimeRuns } from '../../endpoints';
 import { manifests } from '../../index';
 import { fixtureHierarchy, fixtureTypes } from './hierarchy.fixtures';
 import { emptyMotionDaysFixture } from './motionDays.fixture';
+import { CATALOG_IDS } from './stepped';
 
 const RealWorkspace = createContext(false);
 const RealChart = createContext<string | undefined>(undefined);
+/** The stored names a saved view uses, spelled out here so that a changed rule fails the tests. */
+export const HELD_SOURCE_ID = 'held-source';
+export const heldOutput = { key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' } as const;
+export function instanceSlot({ id, source }: PanelInstance): string {
+  if (source.kind === 'declared' && (id === 'current' ? source.panel === 'moduleMotions' : id === source.panel && CATALOG_IDS.some(panel => panel === id))) return id;
+  return `saved-instance-${id.replace(/[^a-z0-9-]/g, char => `_${char.charCodeAt(0).toString(16).padStart(4, '0')}`)}`;
+}
 export const chartRenders = vi.fn<(chartId: string) => void>();
+/** Every panel the screen brought to the front, and whether it asked for the focus. */
+export const reveals = vi.fn<(panelId: string, how: { focus: boolean }) => void>();
 
 export async function openPanelPicker(trigger = screen.getByRole('button', { name: '패널 추가' })) {
   fireEvent.click(trigger);
@@ -28,14 +38,17 @@ vi.mock('@ap/components', async importOriginal => {
   return { ...actual,
     PanelWorkspace: function WorkspaceHarness(p: import('@ap/components').PanelWorkspaceProps) {
       const [active, setActive] = useState('current');
-      const seq = p.revealRequest?.seq, panelId = p.revealRequest?.panelId;
-      useEffect(() => { if (panelId) setActive(panelId); }, [seq, panelId]);
-      if (useContext(RealWorkspace)) return <actual.PanelWorkspace {...p} />;
+      const real = useContext(RealWorkspace);
+      const seq = p.revealRequest?.seq, panelId = p.revealRequest?.panelId, onHandled = p.revealRequest?.onHandled;
+      // Like the real one, it answers each request once it has taken it.
+      const focus = p.revealRequest?.focus === true;
+      useEffect(() => { if (!real && panelId) { reveals(panelId, { focus }); setActive(panelId); onHandled?.(); } }, [real, seq, panelId, focus, onHandled]);
+      if (real) return <actual.PanelWorkspace {...p} />;
       return <div data-testid="workspace" data-config={JSON.stringify({ revealRequest: p.revealRequest, ids: p.panels.map(panel => panel.id), primary: p.panels.find(panel => panel.primary)?.id, preset: p.presets[0], persistKey: p.persistKey, placement: Object.fromEntries(p.panels.map(panel => [panel.id, panel.placement])), pins: Object.fromEntries(p.panels.map(panel => [panel.id, panel.pin?.pinned])), keep: p.panels.flatMap(panel => panel.keep ? [panel.id] : []), titles: Object.fromEntries(p.panels.map(panel => [panel.id, panel.title.ko])) })}>
       <div role="tablist" aria-label="workspace test tabs">{p.panels.map(panel => <button key={panel.id} role="tab" aria-description={panel.badge?.description.ko} data-count={panel.badge?.count} aria-selected={active === panel.id} onClick={() => setActive(panel.id)}>{panel.id}</button>)}</div>
       <div data-testid="workspace-actions">{p.toolbarActions}</div>
       {p.analysisPanelAddition && <button onClick={() => p.analysisPanelAddition!.onAdd({ source: 'hw-time/table', mode: 'hold', inputs: { motionEquipment: { shape: 'set', values: ['PHOTO0105'] } } })}>hold table</button>}
-      {p.panels.map(panel => <section key={panel.id} aria-label={`panel ${panel.id}`}>{panel.pin && <button onClick={panel.pin.onToggle}>{`pin ${panel.id}`}</button>}{panel.onRemove && <button onClick={panel.onRemove}>{`remove ${panel.id}`}</button>}{panel.render()}</section>)}
+      {p.panels.map(panel => <section key={panel.id} aria-label={`panel ${panel.id}`}>{panel.pin && <button onClick={panel.pin.onToggle}>{`pin ${panel.id}`}</button>}{(panel.onRemove ?? panel.onRemoveRequest) && <button onClick={() => panel.onRemoveRequest ? panel.onRemoveRequest(done => done()) : panel.onRemove?.()}>{`remove ${panel.id}`}</button>}{panel.render()}</section>)}
     </div>;
     },
     AnalysisChart: (p: import('@ap/components').AnalysisChartProps) => useContext(RealChart) === p.chartId ? <actual.AnalysisChart {...p} /> : <section aria-label={String(p.title)}>
@@ -123,17 +136,18 @@ function DetailSlot() {
   const { ref } = useDetailPanelSlotHost();
   return <aside ref={ref} />;
 }
-export async function renderOverview(search = '', respond: (request: MenuQuery) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode } = {}) {
+export async function renderOverview(search = '', respond: (request: MenuQuery, signal?: AbortSignal) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children, listEquipmentFacts, resolveSelection = resolvesEveryEquipment, sessionAdapter, strict = false }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode; listEquipmentFacts?: PlatformAdapter['listEquipmentFacts']; resolveSelection?: PlatformAdapter['resolveSelection']; sessionAdapter?: Pick<PlatformAdapter, 'session' | 'subscribe'>; strict?: boolean } = {}) {
   const { default: HwTimePage } = await import('../../HwTimePage');
-  const adapter = testAdapter({ session: () => session, menuQuery: async request => { requests.push(request); return respond(request); } });
+  const adapter = testAdapter({ session: () => session, resolveSelection, ...(listEquipmentFacts && { listEquipmentFacts }), ...sessionAdapter, menuQuery: async (request, signal) => { requests.push(request); return respond(request, signal); } });
   const conditions = `${applied ? '&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00' : ''}${targeted ? '&roomNames=PHOTO' : ''}`;
   window.history.replaceState(null, '', `/mars/hw-time?view=overview&v=1&scopeId=MEM${conditions}${search}`);
   const page = showDetail ? <DetailPanelSlotProvider><HwTimePage params={{}} /><DetailSlot /></DetailPanelSlotProvider> : <HwTimePage params={{}} />;
   const app = (store: typeof savedViews) => <I18nProvider><PlatformProvider adapter={adapter} registry={applied ? registry : waitingRegistry} savedViews={store} slots={slots}>{children}{showSelectionChips && <AnalysisSelectionChipZone />}<RealChart.Provider value={realChart}>{realWorkspace ? <RealWorkspace.Provider value>{page}</RealWorkspace.Provider> : page}</RealChart.Provider></PlatformProvider></I18nProvider>;
-  const { rerender } = render(app(savedViews));
+  const tree = (store: typeof savedViews) => strict ? <StrictMode>{app(store)}</StrictMode> : app(store);
+  const { rerender } = render(tree(savedViews));
   if (waitForData) await screen.findByTestId('hw-current', {}, { timeout: 5000 });
   await settle();
-  return { replaceStore: (store: typeof savedViews) => rerender(app(store)) };
+  return { replaceStore: (store: typeof savedViews) => rerender(tree(store)) };
 }
 
 let restoreGeometry: (() => void) | undefined;

@@ -1,9 +1,10 @@
 // Log knowledge draft audit detail schemas (#1198 a). Non-sensitive and body-free: ids, the proposal type, the origin,
 // the draft revision number, the payload digest and the status before/after — never the title, body, evidence or the
 // withdraw reason or the review rationale, which live in `knowledge.draft_revision` / `knowledge.draft` (read through their endpoints).
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
+
+import { DRAFT_ORIGINS, DRAFT_PROPOSAL_TYPES, DRAFT_STATUSES } from '../enums/log-knowledge.js';
 
 export const LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_TYPES = [
   'knowledge.draft.created',
@@ -18,13 +19,13 @@ export const LOG_KNOWLEDGE_DRAFT_AUDIT_EVENT_TYPES = [
 /** Subject id of the draft events is the draft id. */
 export const LOG_KNOWLEDGE_DRAFT_SUBJECT_TYPES = ['knowledge_draft'] as const;
 
-const STATUS = z.enum(['draft', 'submitted', 'changes_requested', 'approved', 'rejected', 'withdrawn']);
+const STATUS = z.enum(DRAFT_STATUSES);
 
 const draftDetail = z
   .object({
     draftId: z.string().uuid(),
-    proposalType: z.enum(['create', 'revise']),
-    origin: z.enum(['human', 'ai', 'validator']),
+    proposalType: z.enum(DRAFT_PROPOSAL_TYPES),
+    origin: z.enum(DRAFT_ORIGINS),
     targetItemId: z.string().uuid().nullable(),
     draftRevNo: z.number().int().min(1),
     payloadDigest: z.string().regex(/^[0-9a-f]{64}$/),
@@ -52,7 +53,7 @@ const reviewDetail = z
     reviewId: z.string().uuid(),
     draftRevNo: z.number().int().min(1),
     payloadDigest: z.string().regex(/^[0-9a-f]{64}$/),
-    origin: z.enum(['human', 'ai', 'validator']),
+    origin: z.enum(DRAFT_ORIGINS),
   })
   .strict();
 
@@ -65,7 +66,7 @@ export const knowledgeDraftApprovedDetailSchema = z
     itemId: z.string().uuid(),
     revisionNo: z.number().int().min(1),
     selfApproval: z.boolean(),
-    origin: z.enum(['human', 'ai', 'validator']),
+    origin: z.enum(DRAFT_ORIGINS),
   })
   .strict();
 export const knowledgeDraftRejectedDetailSchema = reviewDetail;

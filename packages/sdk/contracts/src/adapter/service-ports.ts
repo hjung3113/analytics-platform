@@ -1,4 +1,5 @@
 import type { ActionResponse } from './action.js';
+import type { ResponseCapacity } from './response.js';
 import { LOG_ARCHIVE_MAX_BYTES, type LogArchiveEntry } from './log-archive.js';
 import type { Text } from '../i18n.js';
 import type { JsonValue } from '../links/saved-view.js';
@@ -8,8 +9,8 @@ import type { JsonValue } from '../links/saved-view.js';
  * `@ap/contract-schemas`, which `equivalence.test.ts` proves equal to these types.
  */
 
-/** Preference key grammar (ADR-0098): `favorites`, `recents`, `lastScope`, `lang`, `motion`, or `columns:<preferenceKey>`. Never carries an account id. */
-export const PREFERENCE_KEY_PATTERN = /^(?:favorites|recents|lastScope|lang|motion|columns:[A-Za-z0-9_.-]{1,100})$/;
+/** Preference key grammar (ADR-0098): `favorites`, `recents`, `lastScope`, `lang`, `motion`, `theme`, `chartKeys`, or `columns:<preferenceKey>`. Never carries an account id. */
+export const PREFERENCE_KEY_PATTERN = /^(?:favorites|recents|lastScope|lang|motion|theme|chartKeys|columns:[A-Za-z0-9_.-]{1,100})$/;
 /** At most this many keys per patch/import request and per account. */
 export const PREFERENCE_KEYS_MAX = 200;
 /** Serialized JSON bytes (UTF-8) of one value / of a whole request body. */
@@ -72,9 +73,5 @@ export type UploadedFile = {
 
 /** The upload result may carry the adapter's capacity decision alongside the ordinary write envelope. */
 export type UploadFileResponse = ActionResponse<UploadedFile> & {
-  capacity?: {
-    reason: 'busy' | 'rate_limit';
-    /** Server delay in whole seconds, when supplied. */
-    retryAfterSeconds?: number;
-  };
+  capacity?: ResponseCapacity;
 };

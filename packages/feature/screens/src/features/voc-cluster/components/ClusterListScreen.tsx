@@ -14,7 +14,7 @@ import { useHostNavigate, useHostSearch } from '../../../lib/host/host-seam';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import { searchHref } from '../../../lib/host/search';
 import { parseRouteSearch } from '../../../lib/host/search-fields';
-import { Button } from '@ap/ui';
+import { Button, type FormExitRef } from '@ap/ui';
 import { Plus } from 'lucide-react';
 import * as React from 'react';
 import { useState } from 'react';
@@ -22,6 +22,7 @@ import { useState } from 'react';
 export function ClusterListScreen({
   onCreated,
   renderDetail,
+  leave,
 }: {
   /** Called with the new cluster's id and primary system after creation. */
   onCreated: (id: string, managedSystemId: string) => void;
@@ -30,6 +31,8 @@ export function ClusterListScreen({
     clusterId: string,
     options: { onClose: () => void },
   ) => React.ReactNode | undefined;
+  /** The exit request of the draft in the detail such a host draws: a tab that hides the detail asks it first. */
+  leave?: FormExitRef | undefined;
 }): React.ReactElement {
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
@@ -66,11 +69,14 @@ export function ClusterListScreen({
 
   // The shell reports whether it is reconciling a selection that left the
   // VISIBLE list (tab filter or refetch) or the user closed the panel. A
-  // reconcile replaces (no Back trap); a genuine close pushes so Back re-opens.
-  const closeDetail = React.useCallback((opts?: { reconcile?: boolean }): void => {
+  // reconcile replaces (no Back trap) and asks first where the shell says so (`guard`);
+  // a genuine close pushes so Back re-opens.
+  const closeDetail = React.useCallback((opts?: { reconcile?: boolean; guard?: boolean }): void => {
     const { search: current, navigate: go } = latest.current;
     const { selected: _selected, ...rest } = current;
-    go(searchHref('/voc-clusters', rest), { replace: opts?.reconcile === true });
+    const href = searchHref('/voc-clusters', rest);
+    if (opts?.guard === true) go(href, { replace: true, guard: true });
+    else go(href, { replace: opts?.reconcile === true });
   }, []);
 
   // First-row defaulting (original UI behavior): only on the FIRST successful
@@ -111,6 +117,7 @@ export function ClusterListScreen({
         onSuggestionModeChange={changeSuggestionMode}
         managedSystemId={managedSystemId}
         resetTabFor={resetTabFor}
+        leave={leave}
         {...(renderDetail !== undefined ? { renderDetail } : {})}
         primaryAction={
           canCreate ? (

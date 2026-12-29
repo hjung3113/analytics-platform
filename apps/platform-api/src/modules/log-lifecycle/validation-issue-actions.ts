@@ -5,7 +5,7 @@ import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { MenuActionForbiddenError, MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError, MenuActionNotFoundError, type ActionHandlerResult, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { parseValidationIssueInput, type ValidationIssueAction } from './domain/validation-issue-input.js';
@@ -86,7 +86,13 @@ async function translateNotFound<T>(fn: () => Promise<T>): Promise<T> {
     throw e;
   }
 }
-export function withNotFoundTranslation(declaration: MenuActionDeclaration): MenuActionDeclaration {
+type TranslatedAction<Result extends ActionHandlerResult> = Omit<MenuActionDeclaration, 'handle'> & {
+  handle(...args: Parameters<MenuActionDeclaration['handle']>): Promise<Result>;
+};
+
+export function withNotFoundTranslation<Result extends ActionHandlerResult>(
+  declaration: TranslatedAction<Result>,
+): TranslatedAction<Result> {
   const { authorizeKeyMismatch } = declaration;
   return {
     ...declaration,
@@ -99,7 +105,7 @@ export function withNotFoundTranslation(declaration: MenuActionDeclaration): Men
 }
 
 /** #1808 H3: the state change. Rights come from `transitionPolicy` only (triage; waived adds the Gate right and a human). */
-function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof createValidationIssueService>): MenuActionDeclaration {
+function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof createValidationIssueService>) {
   // An unknown target state is judged with the triage rule; `validate` refuses it right after.
   const allowed = async (actor: PlatformActor, tx: Tx, input: unknown) => {
     if (currentAuthContext().kind !== 'session') return false;
@@ -108,7 +114,7 @@ function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof cr
     for (const capability of policy.capabilities) if (!await holdsMenuPermission(deps.checkService, actor, capability, { tx })) return false;
     return !policy.humanOnly || actorIsHuman(tx, actor.workspace_id, actor.actor_id);
   };
-  return {
+  return markTypedHandler(withNotFoundTranslation({
     receiptPaths: {
       targets: ['issueId'],
       fixed: ['state'],
@@ -149,7 +155,7 @@ function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof cr
         return { data, version: String(data.seq) };
       } catch (e) { return fieldErrors(e); }
     },
-  };
+  }));
 }
 
 /**
@@ -175,12 +181,12 @@ const issueReceiptPaths: Record<Exclude<ValidationIssueAction, 'changeState'>, M
   deleteFile: { targets: ['issueId'], metadata: { id: 'Deletion event of the checked issue.' } },
 };
 
-export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
+export function validationIssueActions(deps: LogLifecycleDeps) {
   const service = createValidationIssueService(deps);
-  return Object.entries(operations).map(([name, op]): MenuActionDeclaration => {
+  const actions = Object.entries(operations).map(([name, op]) => {
     const gate = writeGate(deps, op);
     const allowed = (actor: PlatformActor, tx: Tx) => currentAuthContext().kind === 'session' && gate.holds(actor, tx);
-    return {
+    return markTypedHandler(withNotFoundTranslation({
       receiptPaths: issueReceiptPaths[op],
       replayTargets: (input, receipt) => replayTargetsOf(
         ['lifecycle.project', input.projectId],
@@ -215,6 +221,7 @@ export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclar
         try { return { data: await service.handle(tx, actor, op, input), version: null }; }
         catch (e) { return fieldErrors(e); }
       },
-    };
-  }).concat(changeStateAction(deps, service)).map(withNotFoundTranslation);
+    }));
+  });
+  return [...actions, changeStateAction(deps, service)];
 }

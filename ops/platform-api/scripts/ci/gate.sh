@@ -36,6 +36,14 @@ step() {
   "$@"
 }
 
+# A step whose command carries a credential (the admin connection URL): the log names the stage, never the command.
+quiet_step() {
+  local label=$1
+  shift
+  printf '\n==> %s\n' "$label"
+  "$@"
+}
+
 stage_static() {
   local base=""
   if [ "${1:-}" = "--base" ]; then
@@ -45,14 +53,15 @@ stage_static() {
     exit 2
   fi
   step feature_ops feature:typecheck
-  step stage_static_extra
+  step node "$FEATURE_REPO_ROOT/tooling/architecture/check-boundaries.test.mjs"
+  (step stage_static_extra) # in its own shell: what it unsets stays set for the lint below
   step env FEATURE_LINT_BASE="${base:-${FEATURE_LINT_BASE:-origin/main}}" pnpm --filter @ap/platform-api-ops lint
 }
 
 # Unified root typecheck/lint/test already cover package suites and production boundaries.
 # This stage contains only additional gates required by CI.
 stage_static_extra() {
-  step node "$FEATURE_OPS/scripts/check-boundaries.test.mjs"
+  unset NODE_OPTIONS # an inherited value such as --test-shard would leave tests out without a failure
   step node "$FEATURE_OPS/scripts/test-integration.test.mjs"
   step node "$FEATURE_OPS/scripts/release/release-identity.test.mjs"
   step node "$FEATURE_OPS/scripts/release/production-preflight.test.mjs"
@@ -66,10 +75,28 @@ stage_static_extra() {
   step node --test "$FEATURE_OPS/scripts/release/migration-additive-check.test.mjs"
   step node --test "$FEATURE_OPS/scripts/release/web-image-output-check.test.mjs"
   step node "$FEATURE_OPS/edge/nginx.test.mjs"
+  step node --test "$FEATURE_OPS/edge/precompress-brotli.test.mjs"
+  step node --test "$FEATURE_OPS/edge/brotli-image-check.test.mjs"
+  step node --test "$FEATURE_OPS/edge/brotli-docs.test.mjs"
   step node "$FEATURE_OPS/scripts/db/cutover-0076.test.mjs"
   step node "$FEATURE_OPS/scripts/db/set-role-passwords.test.mjs"
-  step node --test "$FEATURE_OPS/scripts/backup/backup.test.mjs"
+  step node "$FEATURE_OPS/scripts/db/test-db-guard.test.mjs"
+  # One process a file, as many at a time as this process has CPUs: in one file these tests run one after another (#4905).
+  step node --test --test-concurrency="$(node -p 'os.availableParallelism()')" \
+    "$FEATURE_OPS/scripts/backup/backup.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/maintenance-lock.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/restore.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-data-settings-stops.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-data-settings.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-data-volume-moves.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-data-volumes.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-installed-images.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-ordering.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-pins-edge.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-pins.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-stopped-backend.test.mjs"
   step node --test "$FEATURE_OPS/conductor/scripts/preview-fixtures.test.mjs"
+  step node --test "$FEATURE_OPS/conductor/scripts/app-preview.test.mjs"
   step node apps/platform-e2e/tests-real/database-safety.test.ts
   step node apps/platform-e2e/tests-real/token-evidence-config.test.ts
   step node apps/platform-e2e/tests-real/token-evidence-safety.test.ts
@@ -117,7 +144,7 @@ stage_integration() {
   # psql and the cutover must connect where the check above looked.
   unset PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGSERVICE PGSERVICEFILE PGOPTIONS
 
-  step psql "$admin_url" -X -q -v ON_ERROR_STOP=1 -f "$FEATURE_OPS/scripts/db/init.sql"
+  quiet_step 'psql: initialising the disposable server (init.sql)' psql "$admin_url" -X -q -v ON_ERROR_STOP=1 -f "$FEATURE_OPS/scripts/db/init.sql"
 
   # #1227: a Survey case once stalled 15 s with a silent server log. In GitHub Actions the Postgres is the
   # job-local service container (.github/workflows/ci.yml), so a server-wide setting is safe there; the URL
@@ -125,7 +152,7 @@ stage_integration() {
   # The settings expose server-side evidence only: lock waits, statements over 1 s, and connection arrival
   # times. A pause in the test client before it queries over a reused pooled connection stays invisible here.
   if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
-    step psql "$admin_url" -X -q -v ON_ERROR_STOP=1 \
+    quiet_step 'psql: server-side diagnostics settings' psql "$admin_url" -X -q -v ON_ERROR_STOP=1 \
       -c "alter system set log_lock_waits = on" \
       -c "alter system set log_min_duration_statement = 1000" \
       -c "alter system set log_connections = on" \
@@ -135,11 +162,26 @@ stage_integration() {
   local env_file
   env_file="$(mktemp)"
   # Expanded now: the EXIT trap runs after this function's locals are gone.
-  trap "rm -f '$env_file'" EXIT
+  trap "rm -f '$env_file' '$env_file.grant-error'" EXIT
   grep -Ev '^DATABASE_URL(_MIGRATE)?=' "$FEATURE_OPS/.env.example" > "$env_file"
+  # This stage created the server's `platform` database from init.sql for this run alone: it authorizes its own
+  # target (#4382, scripts/db/test-db-guard.mjs). Only the grant generator's stdout is used and it must be exactly
+  # the two lines for this target: the file is sourced as shell. The wrapper and the bootstrap check it again.
+  local grant_lines
+  if ! grant_lines=$(node "$FEATURE_OPS/scripts/db/test-db-guard.mjs" grant "$host" "$port" platform 2>"$env_file.grant-error"); then
+    cat "$env_file.grant-error" >&2
+    echo "gate.sh integration: could not generate the reset grant; no suite ran" >&2
+    exit 2
+  fi
+  rm -f "$env_file.grant-error"
+  if [ "$grant_lines" != "TEST_DB_ALLOW_RESET=1"$'\n'"TEST_DB_RESET_TARGET=$host:$port/platform" ]; then
+    echo "gate.sh integration: the reset grant generator did not print exactly the two grant lines; no suite ran" >&2
+    exit 2
+  fi
   {
     echo "DATABASE_URL=postgres://platform_app:platform_app@$host:$port/platform"
     echo "DATABASE_URL_MIGRATE=postgres://platform_migrate:platform_migrate@$host:$port/platform"
+    printf '%s\n' "$grant_lines"
   } >> "$env_file"
 
   # Fresh provisioning: init.sql created the replay roles and database `platform`; the cutover replays
@@ -149,7 +191,7 @@ stage_integration() {
     # shellcheck disable=SC1090
     . "$env_file"
     set +a
-    step env CUTOVER_ADMIN_URL="$admin_url" bash "$FEATURE_OPS/scripts/db/cutover-0076-platform-identity.sh" all
+    quiet_step 'cutover-0076: replay, rename, migrate (admin connection)' env CUTOVER_ADMIN_URL="$admin_url" bash "$FEATURE_OPS/scripts/db/cutover-0076-platform-identity.sh" all
   )
   step env PLATFORM_API_ENV_FILE="$env_file" pnpm --filter @ap/platform-api test:integration ${shard_args[@]+"${shard_args[@]}"}
 }

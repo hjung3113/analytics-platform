@@ -3,7 +3,7 @@ import { browserPreferenceKey } from './support';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, openSwitcher, chooseSystem, headerMore, periodPreset, startWithQueryBarOpen } from './contract-helpers';
-import { chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, settledBox, setScenario, signInAs } from './support';
+import { chooseWorkspacePreset, evidence, expectFooterClear, expectSelectionFooterClear, expectStatisticsInTip, expandPageHead, holdRangeDrag, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, scrollOffsets, settleOn, settledBox, setScenario, signInAs } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -65,6 +65,315 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       })) };
     });
   }
+
+  // #4522: the refusal notice, its recovery button and the panel menu all fit a narrow pane.
+  test('좁은 칸의 조회 거절: 패널 제목·안내·다시 조회 버튼이 겹치거나 잘리지 않는다', async ({ page }, testInfo) => {
+    const refused = 'v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00';
+    const sheet = boardSheet('narrow', '좁은 칸', '1x2', [boardScreen(refused), null]);
+    sheet.arrangement = { '1x2': { columns: [35, 65], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=narrow');
+    const pane = boardPane(page, 1);
+    for (const title of ['지표 요약', 'Job 처리량 추세']) {
+      const panel = pane.getByRole('region', { name: title, exact: true });
+      const retry = panel.locator('header').getByRole('button', { name: '이 2대 빼고 다시 조회' });
+      await expect(retry).toBeVisible();
+      const card = (await settledBox(panel))!;
+      const button = (await settledBox(retry))!;
+      const menu = (await settledBox(panel.getByRole('button', { name: `${title} 더보기` })))!;
+      expect(button.x).toBeGreaterThanOrEqual(card.x);
+      expect(button.x + button.width).toBeLessThanOrEqual(card.x + card.width);
+      const apart = button.x + button.width <= menu.x || menu.x + menu.width <= button.x
+        || button.y + button.height <= menu.y || menu.y + menu.height <= button.y;
+      expect(apart, `${title}: recovery button and panel menu do not overlap`).toBe(true);
+      expect(await panel.getByRole('heading', { name: title }).evaluate(h => h.scrollWidth - h.clientWidth)).toBeLessThanOrEqual(0);
+      const heading = (await settledBox(panel.getByRole('heading', { name: title })))!;
+      expect(Math.abs(heading.y + heading.height / 2 - (menu.y + menu.height / 2)), `${title}: level with the panel menu`).toBeLessThanOrEqual(1);
+      if (title === '지표 요약') {
+        const info = (await settledBox(panel.locator('header').getByRole('button', { name: '설명', exact: true })))!;
+        expect(Math.abs(info.y + info.height / 2 - (menu.y + menu.height / 2)), 'the info button stays on the first line').toBeLessThanOrEqual(1);
+      }
+    }
+    const banner = pane.locator('[data-outcome-banner]');
+    const strip = (await settledBox(banner))!;
+    const open = (await settledBox(banner.getByRole('button', { name: '조건 열기' })))!;
+    expect(open.x + open.width).toBeLessThanOrEqual(strip.x + strip.width);
+    expect(open.y + open.height).toBeLessThanOrEqual(strip.y + strip.height);
+    expect(await banner.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    // Wrapped lines keep the other wrapped banner's 6px padding inside the 1px border.
+    const firstLine = (await settledBox(banner.getByText('집계 불가 ·', { exact: true })))!;
+    expect(firstLine.y - strip.y).toBeGreaterThanOrEqual(7);
+    expect(strip.y + strip.height - (open.y + open.height)).toBeGreaterThanOrEqual(7);
+    const reason = banner.getByText('영향 설비 2대', { exact: true });
+    expect(await reason.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await evidence(page, testInfo, 'board-narrow-refusal');
+  });
+
+  test('가장 좁은 칸에서도 공유 안내의 패널 링크가 잘리지 않고 포커스가 보인다 (#4522)', async ({ page }, testInfo) => {
+    const refused = 'v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00';
+    const sheet = boardSheet('narrowest-refusal', '가장 좁은 칸', '1x2', [boardScreen(refused), null]);
+    sheet.arrangement = { '1x2': { columns: [25, 75], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=narrowest-refusal');
+    const banner = boardPane(page, 1).locator('[data-outcome-banner]');
+    await expect(banner.getByRole('button', { name: '조건 열기' })).toBeVisible();
+    await expect(banner.getByRole('button', { name: '확인할 항목' })).toBeAttached();
+    const strip = (await settledBox(banner))!;
+    for (const button of await banner.getByRole('button').all()) {
+      const name = await button.innerText();
+      const box = (await settledBox(button))!;
+      expect(box.x, name).toBeGreaterThanOrEqual(strip.x);
+      expect(box.x + box.width, name).toBeLessThanOrEqual(strip.x + strip.width);
+      // An inner scroller clips a link that is laid out inside the strip.
+      await button.focus();
+      await expect(button, name).toBeInViewport({ ratio: 1 });
+    }
+    expect(await banner.evaluate(element => Array.from(element.querySelectorAll('*')).filter(child => getComputedStyle(child).overflowX === 'auto' && child.scrollWidth > child.clientWidth).length)).toBe(0);
+    await evidence(page, testInfo, 'board-narrowest-refusal');
+    // Menus choose the names: one with no place to break is broken inside the strip.
+    const name = banner.getByRole('button', { name: '지표 요약', exact: true });
+    await name.evaluate(element => { element.textContent = 'EQUIPMENT_UTILIZATION_AND_DOWNTIME_REASON_SUMMARY_BY_PROCESS_GROUP'; });
+    const long = banner.getByRole('button', { name: /^EQUIPMENT_/ });
+    await long.focus();
+    await expect(long).toBeInViewport({ ratio: 1 });
+    expect(await long.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await banner.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test('좁은 칸에서 고른 구간의 요약과 조작이 서로 겹치지 않는다 (#4522)', async ({ page }, testInfo) => {
+    const sheet = boardSheet('selection', '좁은 칸 구간', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null]);
+    sheet.arrangement = { '1x2': { columns: [35, 65], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=selection');
+    await expectSelectionFooterClear(page, boardPane(page, 1).getByRole('region', { name: 'Job 처리량 추세', exact: true }));
+    await evidence(page, testInfo, 'board-narrow-selection');
+  });
+
+  test('가장 좁은 칸에서도 고른 구간의 글자가 요약 밖으로 나가지 않는다 (#4522)', async ({ page }, testInfo) => {
+    const sheet = boardSheet('narrowest', '가장 좁은 칸', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null]);
+    sheet.arrangement = { '1x2': { columns: [25, 75], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=narrowest');
+    await expectSelectionFooterClear(page, boardPane(page, 1).getByRole('region', { name: 'Job 처리량 추세', exact: true }));
+    await evidence(page, testInfo, 'board-narrowest-selection');
+  });
+
+  // #4522: the plot is taller than a 2x2 pane, so the action row opens below what the reader sees; in the cycle-time screen the dock panel scrolls too.
+  // That dock panel is too low for the range statistics beside the plot, so they stand behind the info button (§16).
+  for (const [menu, menuId, title, inTip] of [['생산성 개요', 'productivity-overview', 'Job 처리량 추세', []], ['사이클타임 상세', 'cycle-time', '사이클타임 추세', ['P50', 'P95']]] as const) {
+    test(`2x2 칸의 ${menu}에서 구간을 끌어 고르면 조작이 보이는 만큼 한 번 스크롤한다 (#4522)`, async ({ page }, testInfo) => {
+      const sheet = boardSheet('short', '낮은 칸', '2x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, menuId), null, null, null]);
+      await signInWithBoard(page, 'engineer', boardOf(sheet));
+      await page.goto('/board?sheet=short');
+      const panel = boardPane(page, 1).getByRole('region', { name: title, exact: true }).filter({ has: page.getByRole('img') }).first();
+      const before = await holdRangeDrag(page, panel);
+      await nextFrames(page);
+      expect(await scrollOffsets(panel), 'nothing moves while the drag is still going').toEqual(before);
+      await page.mouse.up();
+      await expectFooterClear(panel, { statistics: inTip.length > 0 ? 'tip' : 'footer' });
+      expect(await scrollOffsets(panel), 'the pane scrolled').not.toEqual(before);
+      await evidence(page, testInfo, `board-2x2-${menuId}`);
+      // Only the drag scrolls: the reader's own scroll afterwards stays where they put it.
+      await panel.getByRole('img').first().evaluate(element => element.scrollIntoView({ block: 'start' }));
+      const chosen = await scrollOffsets(panel);
+      await nextFrames(page);
+      expect(await scrollOffsets(panel)).toEqual(chosen);
+      if (inTip.length > 0) await expectStatisticsInTip(page, panel, inTip);
+    });
+  }
+
+  // #4531: ECharts keeps a drag alive until the mouse button is released, so the release used to select the range the reader had cancelled.
+  test('구간을 끌다가 Escape를 누르면 그 끌기만 취소되고 고른 구간과 화면은 그대로다 (#4531)', async ({ page }) => {
+    const sheet = boardSheet('cancel', '끌기 취소', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'cycle-time'), null]);
+    sheet.arrangement = { '1x2': { columns: [35, 65], rows: [[100], [100]], collapsed: [] } };
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=cancel');
+    const panel = boardPane(page, 1).getByRole('region', { name: '사이클타임 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    const chosen = panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /);
+    const toggle = panel.getByRole('button', { name: '구간 선택', exact: true });
+    const cancel = async (part?: readonly [number, number]) => {
+      const before = await holdRangeDrag(page, panel, 'x', part);
+      const plot = (await panel.getByRole('img').first().boundingBox())!;
+      await page.mouse.move(plot.x + plot.width + 60, plot.y + plot.height / 2, { steps: 4 });
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await nextFrames(page);
+      expect(await scrollOffsets(panel), 'nothing scrolled').toEqual(before);
+      await expect(toggle, 'range selection is still on').toHaveAttribute('aria-pressed', 'true');
+    };
+
+    await cancel();
+    await expect(chosen, 'the release selects nothing').toHaveCount(0);
+
+    // The same gesture works right away.
+    await holdRangeDrag(page, panel);
+    await page.mouse.up();
+    await expect(chosen).toBeVisible();
+    const kept = await chosen.innerText();
+
+    const other = [0.5, 0.85] as const;
+    await cancel(other);
+    await expect(chosen, 'the earlier selection stays').toHaveText(kept);
+
+    await holdRangeDrag(page, panel, 'x', other);
+    await page.mouse.up();
+    await expect(chosen).toBeVisible();
+    await expect(chosen).not.toHaveText(kept);
+  });
+
+  // #4531: the release of a cancelled drag is still a click on the plot, which the editor took for a click outside itself.
+  test('끌기를 Escape로 취소하고 그림 위에서 버튼을 놓아도 구간 편집기는 남고, 다음 Escape나 바깥 클릭으로 닫힌다 (#4531)', async ({ page }) => {
+    const sheet = boardSheet('editor-stays', '편집기 유지', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'cycle-time'), null]);
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=editor-stays');
+    const panel = boardPane(page, 1).getByRole('region', { name: '사이클타임 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    const plot = panel.getByRole('img').first();
+    const editor = page.getByRole('dialog', { name: '시작과 끝으로 구간 선택' });
+    const toggle = panel.getByRole('button', { name: '구간 선택', exact: true });
+    // The click that closes a dismissed popover arrives one task after the release.
+    const cancelOnPlot = async () => {
+      await holdRangeDrag(page, panel, 'x', [0.6, 0.85]);
+      await expect(editor).toBeVisible();
+      await plot.evaluate(element => { element.addEventListener('click', () => { element.setAttribute('data-clicked', ''); }, { once: true }); });
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await expect(plot, 'the release was a click on the plot').toHaveAttribute('data-clicked', '');
+      await plot.evaluate(element => { element.removeAttribute('data-clicked'); });
+      await nextFrames(page);
+      await expect(editor, 'the editor stays').toBeVisible();
+      await expect(panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /)).toHaveCount(0);
+    };
+
+    await cancelOnPlot();
+    await page.keyboard.press('Escape');
+    await expect(editor).toHaveCount(0);
+
+    await toggle.click();
+    await cancelOnPlot();
+    await page.mouse.click(2, 2);
+    await expect(editor).toHaveCount(0);
+  });
+
+  // #4531: the chart library starts to listen outside its canvas only after a move inside it, so it never heard this release.
+  test('플롯에서 누르자마자 밖으로 빠져나가 놓아도 구간을 고르고, 다음 누름이 앞의 끌기를 이어받지 않는다 (#4531)', async ({ page }) => {
+    const sheet = boardSheet('fast', '빠른 끌기', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'cycle-time'), null]);
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=fast');
+    const panel = boardPane(page, 1).getByRole('region', { name: '사이클타임 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    const chosen = panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /);
+    // Puts the plot and range selection in place.
+    await holdRangeDrag(page, panel);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(chosen).toHaveCount(0);
+
+    const plot = (await settledBox(panel.getByRole('img').first()))!;
+    const middle = plot.y + plot.height / 2;
+    await page.mouse.move(plot.x + plot.width * 0.5, middle);
+    await page.mouse.down();
+    await page.mouse.move(plot.x + plot.width + 60, middle);
+    await page.mouse.up();
+    await expect(chosen, 'a release outside selects').toBeVisible();
+    const kept = await chosen.innerText();
+
+    await page.mouse.move(plot.x + plot.width * 0.25, middle);
+    await page.mouse.down();
+    await page.mouse.up();
+    await nextFrames(page);
+    await expect(chosen, 'the next press is only a click').toHaveText(kept);
+  });
+
+  // #4531: the button can be released in another window, which this page never hears of.
+  test('끌던 중에 창이 포커스를 잃으면 그 끌기는 끝나고, Escape는 원래 뜻대로 편집기를 닫으며 다시 끌 수 있다 (#4531)', async ({ page }) => {
+    const sheet = boardSheet('blur', '창 전환', '1x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'cycle-time'), null]);
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=blur');
+    const panel = boardPane(page, 1).getByRole('region', { name: '사이클타임 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    const chosen = panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /);
+    const editor = page.getByRole('dialog', { name: '시작과 끝으로 구간 선택' });
+    await holdRangeDrag(page, panel);
+    await expect(editor).toBeVisible();
+    // Playwright keeps every page focused, so the event is sent by hand. The mouse and its capture are real.
+    await page.evaluate(() => { window.dispatchEvent(new FocusEvent('blur')); });
+    await page.keyboard.press('Escape');
+    await expect(editor, 'Escape is not taken by a drag that is over').toHaveCount(0);
+    await page.mouse.up();
+    await nextFrames(page);
+    await expect(chosen, 'the release selects nothing').toHaveCount(0);
+
+    await holdRangeDrag(page, panel);
+    await page.mouse.up();
+    await expect(chosen, 'a new drag selects').toBeVisible();
+  });
+
+  // Focus inside the editor the drag closes used to go back to its button with a scroll, which hid the row again.
+  test('2x2 칸에서 빠른 구간을 쓴 뒤 끌어 골라도 조작이 보인 채로 남고, 적용 확인도 보인다 (#4522)', async ({ page }, testInfo) => {
+    const sheet = boardSheet('editor', '편집기 뒤 끌기', '2x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`), null, null, null]);
+    await signInWithBoard(page, 'engineer', boardOf(sheet));
+    await page.goto('/board?sheet=editor');
+    const panel = boardPane(page, 1).getByRole('region', { name: 'Job 처리량 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    await panel.getByRole('button', { name: '구간 선택', exact: true }).click();
+    await page.getByRole('group', { name: '빠른 구간 선택', exact: true }).first().getByRole('button', { name: '4시간' }).click();
+    await holdRangeDrag(page, panel);
+    await page.mouse.up();
+    await expectFooterClear(panel);
+    const summary = panel.getByRole('region', { name: '선택 요약' });
+    await nextFrames(page);
+    for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+
+    await summary.getByRole('button', { name: '분석 구간으로 적용' }).click();
+    const confirm = summary.getByRole('group', { name: '구간 적용 확인' });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    for (const name of ['적용', '취소']) await expect(confirm.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+    await evidence(page, testInfo, 'board-2x2-confirm');
+  });
+
+  test('«다음 분석» 줄이 조작을 두는 차트는 편집기를 쓴 뒤 끌어 골라도 스크롤하지 않는다 (#4522)', async ({ page }) => {
+    await signInWithBoard(page, 'engineer', boardOf(boardSheet('next', '다음 분석', '2x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, 'hw-time'), null, null, null])));
+    await page.goto('/board?sheet=next');
+    const panel = boardPane(page, 1);
+    const plot = panel.getByRole('img').first();
+    await expect(plot).toBeVisible();
+    const trigger = panel.getByRole('button', { name: '구간 선택', exact: true });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('combobox', { name: '구간 시작' })).toBeFocused();
+    // The chart's lower rows: its toolbar button is then above what the pane shows.
+    await plot.evaluate(element => element.scrollIntoView({ block: 'end' }));
+    await holdRangeDrag(page, panel, 'y');
+    await expect(trigger).not.toBeInViewport();
+    const before = await scrollOffsets(plot);
+    await page.mouse.up();
+    await expect(panel.getByRole('region', { name: '선택 요약' }).getByText(/^선택 구간: /)).toBeAttached();
+    await expect(page.getByRole('combobox', { name: '구간 시작' })).toHaveCount(0);
+    await nextFrames(page);
+    expect(await scrollOffsets(plot)).toEqual(before);
+  });
+
+  // The pane's width changes in the DOM only, so nothing but the banner's own observer can notice it.
+  test('공유 안내 띠는 다시 그리지 않아도 칸 너비가 줄면 여러 줄의 여백을 갖춘다 (#4522)', async ({ page }, testInfo) => {
+    const refused = 'v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00';
+    await signInWithBoard(page, 'engineer', boardOf(boardSheet('drag', '너비 끌기', '1x1', [boardScreen(refused)])));
+    await page.goto('/board?sheet=drag');
+    const banner = boardPane(page, 1).locator('[data-outcome-banner]');
+    const reason = banner.getByText('집계 불가 ·', { exact: true });
+    await expect(reason).toBeVisible();
+    expect((await settledBox(banner))!.height).toBe(40);
+    const frame = await banner.evaluateHandle(element => element.parentElement!);
+    const wide = await frame.evaluate(element => element.clientWidth);
+    for (let width = wide; width >= 400; width -= 60) {
+      await frame.evaluate((element, px) => { element.style.width = `${px}px`; }, width);
+      await nextFrames(page);
+    }
+    const strip = (await settledBox(banner))!;
+    const last = (await settledBox(banner.getByRole('button', { name: '조건 열기' })))!;
+    expect(last.y, 'the actions wrapped').toBeGreaterThan((await settledBox(reason))!.y + 16);
+    expect((await settledBox(reason))!.y - strip.y).toBeGreaterThanOrEqual(7);
+    expect(strip.y + strip.height - (last.y + last.height)).toBeGreaterThanOrEqual(7);
+    await evidence(page, testInfo, 'board-banner-resized');
+    await frame.evaluate(element => { element.style.width = ''; });
+    await expect.poll(async () => (await banner.boundingBox())!.height, 'one line again').toBe(40);
+  });
 
   test('칸 크기 D: 화면 안 비교, 열 조절·같은 열 접기 저장, 최대화 복원과 포커스', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -182,19 +491,19 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     const firstRoomChip = first.getByText('공정 PHOTO', { exact: true }).filter({ visible: true });
     await expect(firstHead).toContainText('생산성 개요');
     await expect(firstRoomChip).toBeVisible();
-    const originalPeriodChip = '기간 09-25 → 09-27 (2일)';
-    const originalPeriod = boardContext(page, 1).getByRole('button', { name: '기간: 09-25 → 09-27 (2일)' });
+    const originalPeriodChip = '기간 2026-09-25 → 2026-09-27 (2일)';
+    const originalPeriod = boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 → 2026-09-27 (2일)' });
     await expect(originalPeriod).toBeVisible();
 
     await boardPane(page, 2).getByRole('button', { name: '칸 2 선택' }).click();
     await boardPeriodPreset(page, 2, '최근 7일');
-    await expect(boardContext(page, 2).getByRole('button', { name: '기간: 09-20 → 09-26 (7일)' })).toBeVisible();
-    await expect(boardPaneHead(page, 2).locator('[data-pane-chip="time"]')).toHaveText('기간 09-20 → 09-26 (7일)');
+    await expect(boardContext(page, 2).getByRole('button', { name: '기간: 2026-09-20 → 2026-09-26 (7일)' })).toBeVisible();
+    await expect(boardPaneHead(page, 2).locator('[data-pane-chip="time"]')).toHaveText('기간 2026-09-20 → 2026-09-26 (7일)');
     await expect(firstHead.locator('[data-pane-chip="time"]')).toHaveText(originalPeriodChip);
     await expect(firstRoomChip).toBeVisible();
 
     await first.getByRole('button', { name: '칸 1 선택' }).click();
-    await expect(boardContext(page, 1).getByRole('button', { name: '기간: 09-25 → 09-27 (2일)' })).toBeVisible();
+    await expect(boardContext(page, 1).getByRole('button', { name: '기간: 2026-09-25 → 2026-09-27 (2일)' })).toBeVisible();
     // Opening the board from the rail replaces the main screen's entry (ADR-0087, #893): going back to it is `최소화`, which returns to the recorded address.
     await page.getByRole('button', { name: '최소화' }).click();
     await expect.poll(() => page.url()).toBe(originalMainUrl);
@@ -206,7 +515,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
 
   test('일괄 적용: 모든 칸이 같은 조건이 되고 실행 취소가 차이 칩을 복원한다', async ({ page }, testInfo) => {
     const paneQuery = `v=1&scopeId=MEM&${PERIOD}`;
-    const sourcePeriod = '기간: 09-25 → 09-27 (2일)';
+    const sourcePeriod = '기간: 2026-09-25 → 2026-09-27 (2일)';
     await signInWithBoard(page, 'engineer', boardOf(boardSheet('apply', '적용', '1x2', [
       boardScreen(`${paneQuery}&roomNames=PHOTO`), boardScreen(`${paneQuery}&roomNames=ETCH`),
     ])));
@@ -250,7 +559,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await expect(boardPaneHead(page, 1)).toContainText('사이클타임 상세');
     await expect(cycleTimeBody(page, 1)).toBeVisible();
     await boardPeriodPreset(page, 1, '어제');
-    const changedPeriod = '09-25 → 09-25 (1일)';
+    const changedPeriod = '2026-09-25 → 2026-09-25 (1일)';
     await expect(boardContext(page, 1)).toContainText(changedPeriod);
 
     await page.reload();
@@ -330,11 +639,11 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
 });
 
 /**
- * A vertical engine sash (`.dv-sash` between two side-by-side panels) inside `scope`: the tallest one that is taller than wide.
+ * The tallest vertical separator between side-by-side panels inside `scope`.
  * Returns its locator index and box so a test can drag it and find the same boundary again after a reload (#754).
  */
 async function verticalSash(scope: Locator) {
-  const sashes = scope.locator('.dv-sash');
+  const sashes = scope.getByRole('separator').and(scope.locator('[aria-orientation="vertical"]'));
   const count = await sashes.count();
   let best: { sash: Locator; box: { x: number; y: number; width: number; height: number } } | undefined;
   for (let i = 0; i < count; i++) {
@@ -1039,6 +1348,21 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     expect(await outside()).toBe(true);
   });
 
+  test('보드 패널 본문은 그룹 자리의 너비 변경을 따른다 (#1173)', async ({ page }) => {
+    await signInWithDockBoard(page, [populated('dock', '1x2', 2)]);
+    await dockReady(page, 2);
+    const slot = groupOfTab(page, 1).locator(':scope > [data-dock-slot]');
+    const overlay = slot.locator(':scope > *').filter({ has: page.locator('[data-dock-visible="true"]') });
+    await expect(overlay).toBeVisible();
+    const initial = await overlay.elementHandle();
+    for (const width of [500, 800]) {
+      // Change the body's allocation only. The viewport and the dock layout stay the same.
+      await slot.evaluate((element, px) => { element.style.width = `${px}px`; }, width);
+      await expect.poll(() => overlay.evaluate(element => element.getBoundingClientRect().width)).toBe(width);
+      expect(await overlay.evaluate((element, original) => element === original, initial)).toBe(true);
+    }
+  });
+
   test('창을 줄여 좁은 폭이 된 직후에도 보드에 가로 스크롤이 없다', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInWithDockBoard(page, [populated('dock', '2x2', 4)]);
@@ -1280,7 +1604,7 @@ test.describe('분석 보드 dock 렌더러 (ADR-0067)', () => {
     const target = groupBody(page, 2);
     const box = (await target.boundingBox())!;
     const source = (await paneTab(page, 5).boundingBox())!;
-    const preview = page.locator('[data-dock-layout] .dv-drop-target-dropzone, [data-dock-layout] .dv-drop-target-anchor');
+    const preview = page.locator('[data-dock-layout] [data-dock-native-target]:not([hidden])');
     const hoverAt = async (x: number, y: number) => {
       await page.mouse.move(x, y, { steps: 8 });
       for (let i = 0; i < 4; i++) { await nextFrames(page); await page.mouse.move(x + (i % 2 === 0 ? -2 : 2), y); }
@@ -1394,8 +1718,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     const peek = workspace(page).locator('[data-dock-floating="summary"]');
     await expect(peek).toBeVisible();
     await expect(rail).toHaveAttribute('aria-expanded', 'true');
-    // Measure the outer floating window, including any engine-owned header, rather than just panel content.
-    const peekBox = () => peek.evaluate(element => (element.closest('.dv-resize-container') ?? element).getBoundingClientRect().toJSON() as { top: number; height: number });
+    const peekBox = () => peek.evaluate(element => element.getBoundingClientRect().toJSON() as { top: number; height: number });
     await expect.poll(async () => (await peekBox()).height).toBeGreaterThanOrEqual(200);
     const primaryHeader = groupOf(page, TITLES.trend).locator('.dv-tabs-and-actions-container');
     const header = (await primaryHeader.boundingBox())!;
@@ -1412,7 +1735,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await expect(rail).toHaveCount(0);
     await expect(peek).toBeVisible();
     await expect.poll(async () => (await page.evaluate(() => Object.entries(localStorage) // O-1 owner decision
-      .filter(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)))) // O-1 owner decision
+      .filter(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)))) // O-1 owner decision
       .some(([key, value]) => storedPercent({ getItem: () => value }, key)?.floating?.some(panel => panel.panelId === 'summary'))).toBe(true); // O-1 owner decision
     await page.reload();
     await expect(workspace(page)).toBeVisible();
@@ -1443,22 +1766,31 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     }
   });
 
+  const storedCyclePreference = (page: Page) => page.evaluate(() => {
+    const value = Object.entries(localStorage)
+      .find(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key))?.[1];
+    return value ? JSON.parse(value) as { layout?: { mode?: string }; panels?: Record<string, { place?: { at?: string } }> } : null;
+  });
+
   for (const action of ['peek click', 'press', 'off-tab release', 'drop', 'Escape'] as const) {
     test(`fit grid selects an inactive tab on mouse ${action}`, async ({ page }) => {
       await page.goto(CYCLE);
       await workspaceReady(page);
       const grid = workspace(page);
-      const tabs = grid.locator('.dv-grid-view [role="tab"][data-tab-panel-id]');
+      const tabs = grid.locator('[data-dock-group]:not([data-dock-floating])').getByRole('tab');
       const inactive = tabs.and(grid.locator('[aria-selected="false"]')).first();
       await expect(inactive).toBeVisible();
       const id = await inactive.getAttribute('data-tab-panel-id');
-      const source = grid.locator(`.dv-grid-view [role="tab"][data-tab-panel-id="${id}"]`);
+      const source = tabs.and(grid.locator(`[data-tab-panel-id="${id}"]`));
       const peek = grid.locator('[data-dock-floating="summary"]');
       if (action === 'peek click') {
         await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
         await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+        await expect.poll(async () => (await storedCyclePreference(page))?.panels?.summary?.place?.at).toBe('edge');
         await page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) }).click();
         await expect(peek).toBeVisible();
+      } else {
+        await expect.poll(async () => (await storedCyclePreference(page))?.layout?.mode).toBe('fit');
       }
       await expect(source).toHaveAttribute('aria-selected', 'false');
       const writes = await page.evaluateHandle(() => {
@@ -1466,7 +1798,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
         const original = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
           original.call(this, key, value);
-          if (this === localStorage && /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)) count++;
+          if (this === localStorage && /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)) count++;
         };
         return () => count;
       });
@@ -1505,6 +1837,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await workspaceReady(page);
     await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
     await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+    await expect.poll(async () => (await storedCyclePreference(page))?.panels?.summary?.place?.at).toBe('edge');
     const rail = page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) });
     await rail.click();
     const peek = workspace(page).locator('[data-dock-floating="summary"]');
@@ -1517,7 +1850,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
       const original = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
         original.call(this, key, value);
-        if (this === localStorage && /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)) writes.push(value);
+        if (this === localStorage && /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)) writes.push(value);
       };
       return writes;
     });
@@ -1701,11 +2034,37 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     expect(await mainScrolls(page)).toBe(false);
   });
 
+  test('겹친 두 팝업은 Esc 한 번에 맨 위 하나만 닫힌다 (#4835)', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expandedBarsAtLoad(page);
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await collapseBars(page);
+    const trigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+    const query = page.getByRole('dialog', { name: '조회 조건', exact: true });
+    await trigger.click();
+    const choice = page.getByRole('radio', { name: '서버 오류 (error)' });
+    await choice.click();
+    // The switch rebuilds the screen, and the editor whose stored choice is open comes back above the scenario popover.
+    await expect(query).toBeVisible();
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(query).toHaveCount(0);
+    await nextFrames(page);
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+  });
+
   test('마우스로 끈 패널 경계 크기는 저장되고 새로고침 뒤에도 남는다 (#754)', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(CYCLE);
     const stored = async () => (await page.evaluate(() => Object.entries(localStorage) // O-1 owner decision
-      .filter(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)))) // O-1 owner decision
+      .filter(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)))) // O-1 owner decision
       .map(([key, value]) => storedPercent({ getItem: () => value }, key)!); // O-1 owner decision
     await workspaceReady(page);
     // workspaceReady switches the fresh (stacked) workspace to fit; the preference is written 300 ms after each change while the
@@ -1718,7 +2077,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
       last = now;
       return settled;
     }, { message: 'the fit-mode preference stops changing before the clear', intervals: [400], timeout: 10_000 }).toBe(true);
-    await page.evaluate(() => { Object.keys(localStorage).filter(key => key.startsWith('platform:workspace:v2:')).forEach(key => { localStorage.removeItem(key); }); }); // O-1 owner decision
+    await page.evaluate(() => { Object.keys(localStorage).filter(key => key.startsWith('platform:workspace:preference:v2:')).forEach(key => { localStorage.removeItem(key); }); }); // O-1 owner decision
     expect(await stored()).toEqual([]);
     const before = await verticalSash(workspace(page));
     await dragSashBy(page, before.sash, 120);
@@ -1745,7 +2104,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await page.getByRole('menuitem', { name: '숨기기' }).click();
     await expect(page.getByRole('button', { name: '숨긴 패널 1' })).toBeEnabled();
     const stored = async () => (await page.evaluate(() => Object.entries(localStorage) // O-1 owner decision
-      .filter(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)))) // O-1 owner decision
+      .filter(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key)))) // O-1 owner decision
       .map(([key, value]) => storedPercent({ getItem: () => value }, key)!); // O-1 owner decision
     // The preference is written 300 ms after the change.
     await expect.poll(stored).toMatchObject([{ preset: 'focus', hidden: ['distribution'] }]);
@@ -1819,7 +2178,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     }
   }
 
-  const nativeOverlay = (page: Page) => workspace(page).locator('.dv-drop-target-dropzone, .dv-drop-target-anchor');
+  const nativeOverlay = (page: Page) => workspace(page).locator('[data-dock-native-target]:not([hidden])');
 
   test('화면 맞춤에서 빈 머리 영역을 끌면 묶음 전체가 옮겨지고 새로고침 뒤에도 남는다', async ({ page }, testInfo) => {
     await page.goto(CYCLE);
@@ -1839,7 +2198,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     };
     await expectMerged();
     const stored = () => page.evaluate(() => {
-      const value = Object.entries(localStorage).find(([key]) => /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key))?.[1];
+      const value = Object.entries(localStorage).find(([key]) => /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/.test(key))?.[1];
       return value ? JSON.parse(value).layout : null;
     });
     await expect.poll(stored).toMatchObject({
@@ -1923,7 +2282,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await expect(overlay).toHaveCount(0);
     await page.mouse.up();
     await expect(workspace(page).locator('[data-dock-gesturing]')).toHaveCount(0);
-    await expect(workspace(page).locator('.dv-drop-target')).toHaveCount(0);
+    await expect(nativeOverlay(page)).toHaveCount(0);
     expect(await tabs()).toEqual(before);
   });
 
@@ -1940,7 +2299,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     const boardTabLabels = () => page.locator('[role="tab"][data-tab-panel-id][aria-label^="칸 "]').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label')));
     const innerTabLabels = () => workspace(page).getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.textContent?.trim()));
     const stored = () => page.evaluate(() => JSON.stringify(Object.entries(localStorage)
-      .filter(([key]) => key.startsWith('platform:board:v2:') || key.startsWith('platform:workspace:v2:')).sort(([a], [b]) => a.localeCompare(b)))); // O-1 owner decision
+      .filter(([key]) => key.startsWith('platform:board:v2:') || key.startsWith('platform:workspace:preference:v2:')).sort(([a], [b]) => a.localeCompare(b)))); // O-1 owner decision
     await expect(boardTab(1)).toBeVisible();
     await expect(boardTab(2)).toBeVisible();
     // Nothing happens: let the debounced layout saves (300 ms) land, so the snapshot holds the settled state.
@@ -1977,7 +2336,7 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
 test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 
   const CYCLE = `/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`;
-  const STORE = /^platform:workspace:v2:.+:cycle-time:drilldown$/; // O-1 owner decision
+  const STORE = /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/; // O-1 owner decision
   const TITLES = { summary: '사이클타임 요약', trend: '사이클타임 추세', distribution: '사이클타임 분포', slow: '느린 실행' } as const;
   const ROUNDING = 2;
   /** A row created from a panel takes that panel's `preferredHeight` plus the 40px strip (ADR-0130, cycle time's declarations). */
@@ -1999,13 +2358,25 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     if (!(await modeRadio(page, name).isVisible())) await modeMenu(page).click();
     return modeRadio(page, name);
   }
-  async function chooseMode(page: Page, name: '화면 맞춤' | '아래로 쌓기') { await (await modeItem(page, name)).click(); }
+  async function chooseMode(page: Page, name: '화면 맞춤' | '아래로 쌓기') {
+    await (await modeItem(page, name)).click();
+    await layoutMenuClosed(page);
+  }
   const mainScrolls = (page: Page) => page.locator('#platform-main').evaluate(element => element.scrollHeight > element.clientHeight + 1);
   const heightOf = async (locator: Locator) => (await locator.boundingBox())!.height;
   const rowPx = (page: Page) => rowSeparators(page).evaluateAll(items => items.map(item => Number(item.getAttribute('aria-valuenow'))));
   const bound = (page: Page, index: number, name: 'aria-valuemin' | 'aria-valuemax') => rowSeparators(page).nth(index).getAttribute(name).then(Number);
   const stored = async (page: Page) => (await page.evaluate(pattern => Object.entries(localStorage).filter(([key]) => new RegExp(pattern).test(key)), STORE.source)) // O-1 owner decision
     .map(([key, value]) => storedPercent({ getItem: () => value }, key)!); // O-1 owner decision
+  /**
+   * The stored row heights inside each separator's range. A height the person did not drag is stored whole and drawn no higher than the
+   * visible area (06 §12.8, #3660), so the stored number can be higher than the drawn one.
+   */
+  const storedInRange = async (page: Page) => {
+    const ranges = await rowSeparators(page).evaluateAll(items => items.map(item => [Number(item.getAttribute('aria-valuemin')), Number(item.getAttribute('aria-valuemax'))] as const));
+    const rows: number[] | undefined = (await stored(page))[0]?.rows;
+    return rows?.map((px, index) => Math.max(ranges[index]![0], Math.min(px, ranges[index]![1])));
+  };
   const cycleRequests = (page: Page) => page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query')
     .filter(entry => /^analytics\.cycle\.(kpi|trend|dist|slow)$/.test(String((entry as PerformanceMark).detail?.endpoint))).length);
   const near = (actual: number, expected: number, tolerance = ROUNDING) => Math.abs(actual - expected) <= tolerance;
@@ -2215,8 +2586,9 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
   test('탭을 끌 때만 아래 띠가 나타나고, 놓으면 새 마지막 줄이 된다', async ({ page }, testInfo) => {
     await openStack(page);
     const before = await rowPx(page);
-    // The 300 ms layout save has flushed: the snapshot holds the stack state, not the value before it.
-    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows: before }]);
+    // Nothing happens: `openStack` chose the preset and the mode already in use, which is no edit (#3660). Give a wrongly made 300 ms save time to land.
+    await page.waitForTimeout(600);
+    expect(await stored(page)).toEqual([]);
     const storedBefore = JSON.stringify(await stored(page));
     const total = await heightOf(root(page));
     await expect(dropStrip(page)).toHaveCount(0);
@@ -2251,6 +2623,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 
   test('엔진 끌기로 탭을 첫 줄 위쪽 가장자리에 놓으면 새 첫 줄이 패널 선호 높이이고 나머지 줄은 px를 지킨다', async ({ page }) => {
     await openStack(page);
+    // The default arrangement is not stored until an edit; an edited height also shows that the rows keep the user's px.
+    await resizeFirstRow(page);
     await page.locator('#platform-main').evaluate(element => { element.scrollTo(0, 0); });
     const before = await rowPx(page);
     await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows: before }]);
@@ -2276,7 +2650,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     await expect(group.getByRole('tab')).toHaveCount(2);
     const rows = await rowPx(page);
     // Let the 300 ms layout save flush first, so the snapshot holds the stack state rather than the value before it.
-    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows }]);
+    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack' }]);
+    await expect.poll(() => storedInRange(page)).toEqual(rows);
     const snapshot = JSON.stringify(await stored(page));
     await startMouseDrag(page, group.locator('.dv-void-container'));
     await expect(dropStrip(page)).toHaveCount(0);
@@ -2348,7 +2723,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 
   test('좁은 폭에서는 쌓기가 꺼지고(모드 라디오는 이유와 함께 비활성) 저장값은 그대로이며, 넓히면 돌아온다', async ({ page }) => {
     await openStack(page);
-    const rows = await rowPx(page);
+    // The default arrangement is not stored until an edit, and the narrow display must keep a stored value.
+    const rows = await resizeFirstRow(page);
     await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows }]);
     const snapshot = JSON.stringify(await stored(page));
     await page.setViewportSize({ width: 800, height: 900 });
@@ -2407,9 +2783,20 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     // that still has a range, or on the first one when none does.
     const ranges = await rowSeparators(page).evaluateAll(items => items.map(item => Number(item.getAttribute('aria-valuemax')) - Number(item.getAttribute('aria-valuemin'))));
     const movable = Math.max(0, ranges.findIndex(range => range > 0));
+    // Nobody moved anything yet, so nothing is stored.
+    expect(await stored(page)).toEqual([]);
     await rowSeparators(page).nth(movable).focus();
     await page.keyboard.press(ranges[movable]! > 0 ? 'ArrowUp' : 'ArrowDown');
-    await expect.poll(async () => (await stored(page))[0]?.rows).toEqual(await rowPx(page));
+    // The moved row is stored as drawn; the others keep their exact declared height (preferredHeight + 40px strip: trend 460, summary/distribution 480, slow 460).
+    const declaredRows = [460, 480, 460];
+    await expect.poll(async () => (await stored(page))[0]?.rows?.[movable]).toBe((await rowPx(page))[movable]);
+    // This pane is too short for the heights the other rows ask for: they keep their exact declared height in storage while drawn lower.
+    const drawn = await rowPx(page);
+    const expectedStored = declaredRows.map((px, index) => (index === movable ? drawn[index]! : px));
+    expect((await stored(page))[0]?.rows).toEqual(expectedStored);
+    const lowered = expectedStored.map((px, index) => index !== movable && px > drawn[index]!);
+    expect(lowered).toEqual(drawn.map((_, index) => index !== movable));
+    expect(await storedInRange(page)).toEqual(await rowPx(page));
     expect(await boardTabLabels()).toEqual(labels);
     expect(await boardKey()).toBe(board);
     // The board's own boundaries keep their percent contract: same values, never a px range.
@@ -2446,7 +2833,7 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 // tolerances from browser measurements (`ROUNDING` is a placeholder for the engine's pixel rounding, not a measurement).
 test.describe('쌓기 기본값과 상호작용 (#701)', () => {
   const CYCLE = `/mars/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`;
-  const STORE = /^platform:workspace:v2:.+:cycle-time:drilldown$/; // O-1 owner decision
+  const STORE = /^platform:workspace:preference:v2:\["(?:[^"\\]|\\.)*","cycle-time","drilldown"\]$/; // O-1 owner decision
   const TITLES = { summary: '사이클타임 요약', trend: '사이클타임 추세', distribution: '사이클타임 분포', slow: '느린 실행' } as const;
   const ROUNDING = 2;
 
@@ -2739,6 +3126,25 @@ test.describe('분석 보드 최소화·복원 (#893 893c)', () => {
     await expect(chip(page)).toHaveCount(0);
   });
 
+  test('넓은 보드를 최소화했다 되돌리면 한 묶음으로 모이지 않고 원래 두 칸으로 바로 나온다 (#4978)', async ({ page }) => {
+    await openSeededBoard(page);
+    await page.getByRole('button', { name: '최소화' }).click();
+    await expect(chip(page)).toBeVisible();
+    await page.evaluate(() => {
+      const strips: number[] = [];
+      Object.assign(window, { strips });
+      const look = () => {
+        const dock = document.querySelector('[data-dock-layout]');
+        if (dock && dock.getClientRects().length > 0) strips.push(dock.querySelectorAll('[role="tablist"]').length);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await chip(page).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { strips: number[] }).strips.length)).toBeGreaterThan(5);
+    expect(new Set(await page.evaluate(() => (window as unknown as { strips: number[] }).strips))).toEqual(new Set([2]));
+  });
+
   test('반복 왕복은 history 항목을 늘리지 않고, 명시적 최소화는 칩으로, 자동 최소화는 목적지로 포커스를 준다', async ({ page }) => {
     await openSeededBoard(page);
     const length = () => page.evaluate(() => history.length);
@@ -2963,7 +3369,7 @@ test.describe('분석 보드 창 (#893 893d)', () => {
     await page.getByRole('menuitem', { name: '왼쪽 위' }).click();
     const before = await box(windowFrame(page));
     // The window stops under the ordinary screen's page header and never covers it (UX-3).
-    const head = await box(page.locator('[data-page-sticky-header] > header'));
+    const head = await box(page.locator('[data-page-sticky-header] header'));
     expect(before.y).toBeGreaterThanOrEqual(Math.round(head.y + head.height));
     await expect(mainHeading(page)).toBeVisible();
     await page.getByRole('button', { name: '최대화', exact: true }).click();

@@ -3,7 +3,7 @@ import { isValidElement, useCallback, useContext, useEffect, useId, useLayoutEff
 import { createPortal } from 'react-dom';
 import { formatInstant, type ApiResponse } from '@ap/contracts';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, TransientOverlayScope } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, StatusBadge, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { PanelFrame } from '../archetypes/Panel';
 import { useGroupedFailureNotice, useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { DockChartPaneId, useDockPendingChart } from '../dock/DockChartHead';
@@ -16,6 +16,7 @@ import { DataTrustIndicatorContent, isQueryTrustNotice } from './DataTrustIndica
 import { emptyCauses, emptyOutcomeText } from './emptyCause';
 import { useOutcomeRecovery } from './OutcomeActions';
 import { useElementSize } from './useElementSize';
+import { ELAPSED_SECONDS, SLOW_SECONDS, usePanelSeconds } from './usePanelSeconds';
 import { classifyOutcome, outcomeDiagnostic, outcomePresentation, outcomeTone } from './outcomePresentation';
 import { chartTrustText, trustCoverageText, trustInstantText, type ChartTrust } from './trustFormat';
 
@@ -39,9 +40,6 @@ export type QueryPanelOptions<T> = {
   | { kind: 'kpi'; columns: readonly string[] }
 );
 
-const ELAPSED_SECONDS = 3;
-const SLOW_SECONDS = 10;
-const SECOND_MS = 1000;
 const KPI_GRID = 'query-kpi-grid grid grid-flow-col auto-cols-fr divide-x divide-border-subtle';
 const PAGE_FLOW_FILL_COLUMN = 'flex flex-auto flex-col';
 const BARS = ['h-1/5', 'h-2/5', 'h-1/3', 'h-1/2', 'h-2/5', 'h-1/5'] as const;
@@ -82,22 +80,6 @@ function PanelPlaceholder<T>({ panel, loading }: { panel: QueryPanelOptions<T>; 
   </div>;
 }
 
-function usePanelSeconds(visible: boolean, cancel?: () => void) {
-  const [elapsed, setElapsed] = useState({ visible, cancel, seconds: 0 });
-  if (elapsed.visible !== visible || elapsed.cancel !== cancel) setElapsed({ visible, cancel, seconds: 0 });
-  useEffect(() => {
-    if (!visible) return;
-    const start = Date.now();
-    const timer = setInterval(() => {
-      const seconds = Math.floor((Date.now() - start) / SECOND_MS);
-      setElapsed({ visible, cancel, seconds });
-      if (seconds >= SLOW_SECONDS) clearInterval(timer);
-    }, SECOND_MS);
-    return () => clearInterval(timer);
-  }, [visible, cancel]);
-  return elapsed.seconds;
-}
-
 function PanelOutcomeDetails({ response, grouped, priorLabel, label, isRefusal, iconOnly, inlineRecovery, onRetry }: {
   response: ApiResponse<unknown>; grouped: boolean; priorLabel?: string; label: string; isRefusal: boolean; iconOnly: boolean; inlineRecovery: boolean; onRetry: () => void;
 }) {
@@ -116,7 +98,8 @@ function PanelOutcomeDetails({ response, grouped, priorLabel, label, isRefusal, 
     }
     onRetry();
   }, recoveryOptions);
-  return <PanelBadge tone="neutral">
+  // Wraps inside itself where the label and the recovery button are wider than the panel.
+  return <StatusBadge tone="neutral" className="max-w-full min-w-0 flex-wrap whitespace-normal">
     {priorLabel}
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild><Button type="button" size={iconOnly ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={label}>
@@ -145,7 +128,7 @@ function PanelOutcomeDetails({ response, grouped, priorLabel, label, isRefusal, 
       </PopoverContent>
     </Popover>
     {!priorLabel && inlineRecovery && action && <> · {action}</>}
-  </PanelBadge>;
+  </StatusBadge>;
 }
 
 function PanelMenuRecovery({ response, onRetry }: { response: ApiResponse<unknown>; onRetry: () => void }) {
@@ -200,7 +183,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     const active = previous.ownerDocument.activeElement;
     if (previous.isConnected && !previous.closest('[inert], :disabled')) return;
     lastFocused.current = null;
-    if (active === previous || active === previous.ownerDocument.body) focus();
+    if (active === previous || isFocusUnclaimed(previous.ownerDocument)) focus();
   });
   const [menuOpen, setMenuOpen] = useState(false);
   const handledMenuAction = useRef(false);
@@ -294,21 +277,26 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const delayActions = <>{narrowAction}{cancelAction}</>;
   const visibleOutcome = !loading && !query.cancelled && refusalLabel ? response : visibleError;
   const compactError = narrowHeader && visibleError !== null && !priorLabel;
-  const signal = <>
+  const titleLine = <>
     {panel.titleNote}
     {(workspace || (showDelay && !slow)) && <span role="status" className="sr-only">{showDelay && (slow ? m('panelSlow') : delayLabel)}</span>}
     {showDelay && seconds >= ELAPSED_SECONDS && <PanelBadge tone="warning">
       {slow ? <span role={workspace ? undefined : 'status'} aria-hidden={workspace ? true : undefined}>{m('panelSlow')}</span> : <span aria-hidden>{m('panelElapsed', { seconds })}</span>}
     </PanelBadge>}
     {inlineDelay && delayActions}
-    {query.cancelled && <PanelBadge>{m('panelCancelled')}{retry}</PanelBadge>}
+    {/* The one region for how a read ended. `aria-live` keeps it readable while the pane's modal menu, which holds «취소», hides the rest.
+        A cancel changes only the text: a role arriving together with the words can cost the announcement. */}
+    <span role={announceFailure ? 'status' : undefined} aria-live="polite" aria-atomic="true" aria-label={panel.title} className="sr-only">
+      {query.cancelled ? m('panelCancelled') : announceFailure && `${failureNotice} · ${priorLabel ?? ''}`}
+    </span>
+  </>;
+  // Each carries a recovery button, so it takes the next line before it can reach the panel menu.
+  const recoverySignal = query.cancelled || visibleOutcome ? <>
+    {query.cancelled && <StatusBadge tone="neutral" className="max-w-full min-w-0 flex-wrap whitespace-normal">{m('panelCancelled')}{retry}</StatusBadge>}
     {visibleOutcome && <PanelOutcomeDetails response={visibleOutcome} grouped={notice.grouped} priorLabel={priorLabel}
       label={refusalLabel ?? failureNotice} isRefusal={refusalLabel !== undefined} iconOnly={Boolean(priorLabel) || (compactError && hasFailureCause)}
       inlineRecovery={visibleError !== null && !compactError} onRetry={retryQuery} />}
-    <span role={announceFailure ? 'status' : undefined} aria-live="polite" aria-atomic="true" aria-label={panel.title} className="sr-only">
-      {announceFailure && `${failureNotice} · ${priorLabel ?? ''}`}
-    </span>
-  </>;
+  </> : null;
   const delayOverflow = useMemo(() => !inlineDelay && (narrowQuery || cancelQuery) ? (item: QueryMenuItem) => <>
     {narrowQuery && item(m('panelNarrow'), () => narrowQuery())}
     {cancelQuery && item(t('cancel'), cancelQuery)}
@@ -353,7 +341,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     className={cn(panelClass, 'flex h-full min-h-0 flex-col focus-visible:-outline-offset-2')}
     onFocus={event => { lastFocused.current = event.target; }}
     onBlur={event => { if (event.relatedTarget && event.relatedTarget !== event.target.ownerDocument.body) lastFocused.current = null; }}>
-    {headTarget && createPortal(<div data-workspace-query-head className="flex items-center gap-1">{signal}</div>, headTarget)}
+    {headTarget && createPortal(<div data-workspace-query-head className="flex items-center gap-1">{titleLine}{recoverySignal}</div>, headTarget)}
     {workspaceId && compactError && <WorkspaceRecovery id={workspaceId} response={visibleError} onRetry={retryQuery} />}
     {panel.subtitle && <p className="truncate px-4 text-xs text-text-secondary">{panel.subtitle}</p>}
     {content}{footer}
@@ -361,7 +349,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   </QueryPanelTrustContext.Provider></DeclaredQueryPanelContext.Provider>;
   return <QueryPanelTrustContext.Provider value={panelTrust}><PanelFrame ref={bindPanel} tabIndex={-1} aria-describedby={notice.bannerId} id={id} title={panel.title} subtitle={panel.subtitle}
     className={cn(panelClass, 'scroll-mt-40', compactError && '[&>header]:px-2 [&>header_h2]:min-w-0', fill && PAGE_FLOW_FILL_COLUMN)}
-    bodyClassName={fill ? PAGE_FLOW_FILL_COLUMN : undefined} badge={signal} trust={dataTrust} footer={footer}
+    bodyClassName={fill ? PAGE_FLOW_FILL_COLUMN : undefined} note={titleLine} badge={recoverySignal} trust={dataTrust} footer={footer}
     actions={<Popover open={menuOpen} onOpenChange={setMenuOpen}>
         <PopoverTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={m('panelMenu', { panel: panel.title })}><MoreHorizontal aria-hidden /></Button></PopoverTrigger>
         <PopoverContent padding="compact" align="end" onCloseAutoFocus={event => {

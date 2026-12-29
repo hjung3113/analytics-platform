@@ -5,6 +5,9 @@
 // fixtures as platform_migrate), bytes in the shared memory storage. Uploads are seeded rows: intake has its own suites.
 
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { attachmentPreviewSchema } from '@ap/contract-schemas';
 import ExcelJS from 'exceljs';
@@ -20,7 +23,11 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
+import { devLogExplorerServerOptions } from '../../../test-support/log-explorer-dev-assembly.js';
 import { memoryStorage } from '../../../test-support/memory-storage.js';
+import { grantCapability } from '../../../test-support/permissions-fixtures.js';
+import { createSyntheticScenario } from '../../log-explorer/adapters/synthetic/index.js';
+import { sourceAssemblyFromEnv } from '../../log-explorer/source-assembly.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -29,7 +36,7 @@ const tag = `prv-${randomUUID().slice(0, 8)}`;
 const H = (c: string) => c.repeat(64);
 const CELL_TEXT = 'synthetic-cell-text';
 const CSV = `name,value\n${CELL_TEXT},1\nsynthetic-b,2\n`;
-const ISSUE_TABLES = ['validation_issue_attachment_event', 'validation_issue_transition', 'validation_issue_comment', 'validation_issue_number', 'validation_issue'];
+const ISSUE_TABLES = ['validation_issue_attachment_event', 'validation_issue_occurrence', 'validation_issue_transition', 'validation_issue_comment', 'validation_issue_number', 'validation_issue'];
 const ENDPOINT = 'logLifecycle.issueAttachmentPreview';
 
 interface Person { id: string; cookie: string; csrf: string }
@@ -55,6 +62,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
   const people: string[] = [];
   const vendors: string[] = [];
   const models: string[] = [];
+  const software: string[] = [];
   const projects: string[] = [];
   const issues: string[] = [];
   const attachments: string[] = [];
@@ -70,11 +78,13 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` } });
     return { id, cookie: session, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
-  async function preview(params: Record<string, unknown>, who: Person = viewer, server: FastifyInstance = app): Promise<Answer> {
-    const res = await server.inject({ method: 'POST', url: '/api/v1/menu-query', headers: cookie(who), payload: { endpoint: ENDPOINT, context: {}, params } });
+  async function menuQuery(server: FastifyInstance, endpoint: string, params: Record<string, unknown>, headers: Record<string, string> = cookie(viewer)): Promise<Answer> {
+    const res = await server.inject({ method: 'POST', url: '/api/v1/menu-query', headers, payload: { endpoint, context: {}, params } });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
   }
+  const preview = (params: Record<string, unknown>, who: Person = viewer, server: FastifyInstance = app) =>
+    menuQuery(server, ENDPOINT, params, cookie(who));
   const window = (issueId: string, attachmentId: string) => ({ issueId, attachmentId, from: 1, limit: 50 });
   const download = (id: string, who: Person = viewer) => app.inject({ method: 'GET', url: `/attachments/${id}/download`, headers: cookie(who) });
   const readAudits = async (id: string) => (await sql("select actor_id, subject_type, detail from core.audit_log where event_type = 'attachment_read' and subject_id = $1 order by created_at", [id])).rows;
@@ -95,7 +105,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     await sql("update voc.voc_attachments set parent_kind = 'validation_issue', parent_id = $2, linked_at = now() where id = $1", [attachmentId, issueId]);
     await sql("insert into log_lifecycle.validation_issue_attachment_event (workspace_id, issue_id, attachment_id, action, actor_id) values ($1,$2,$3,'attached',$4)", [WORKSPACE, issueId, attachmentId, writer.id]);
   }
-  async function seedProject(access: 'internal' | 'restricted'): Promise<{ projectId: string; roundId: string }> {
+  async function seedProject(access: 'internal' | 'restricted', sampleSet = { files: [{ fileRef: 'synthetic.log', order: 1, sha256: H('a') }], sourceOwner: 'synthetic' }): Promise<{ projectId: string; roundId: string }> {
     const code = `${tag}-${models.length}`;
     const vendorId = String(defined((await sql('insert into knowledge.vendor (workspace_id,code,code_key,name,created_by,updated_by) values ($1,$2,$2,$2,$3,$3) returning id', [WORKSPACE, `${code}-v`, writer.id])).rows[0]).id);
     vendors.push(vendorId);
@@ -103,8 +113,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     models.push(modelId);
     const projectId = String(defined((await sql("insert into log_lifecycle.development_project (workspace_id,model_id,kind,owner_actor_id,created_by,updated_by) values ($1,$2,'new',$3,$3,$3) returning id", [WORKSPACE, modelId, writer.id])).rows[0]).id);
     projects.push(projectId);
-    const sampleSet = JSON.stringify({ files: [{ fileRef: 'synthetic.log', order: 1, sha256: H('a') }], sourceOwner: 'synthetic' });
-    const roundId = String(defined((await sql("insert into log_lifecycle.validation_round (workspace_id,project_id,seq,stage,status,sample_set,sample_manifest_digest,created_by,updated_by) values ($1,$2,1,'registered','open',$3,$4,$5,$5) returning id", [WORKSPACE, projectId, sampleSet, H('a'), writer.id])).rows[0]).id);
+    const roundId = String(defined((await sql("insert into log_lifecycle.validation_round (workspace_id,project_id,seq,stage,status,sample_set,sample_manifest_digest,created_by,updated_by) values ($1,$2,1,'registered','open',$3,$4,$5,$5) returning id", [WORKSPACE, projectId, JSON.stringify(sampleSet), H('a'), writer.id])).rows[0]).id);
     return { projectId, roundId };
   }
   async function seedIssue(target: { projectId: string; roundId: string }): Promise<string> {
@@ -143,6 +152,9 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     const client = await migrate.pool.connect();
     try {
       await client.query('begin');
+      await client.query('alter table log_lifecycle.validation_issue_evidence_ref disable trigger validation_issue_evidence_ref_append_only');
+      await client.query('delete from log_lifecycle.validation_issue_evidence_ref where occurrence_id in (select id from log_lifecycle.validation_issue_occurrence where issue_id = any($1))', [issues]);
+      await client.query('alter table log_lifecycle.validation_issue_evidence_ref enable trigger validation_issue_evidence_ref_append_only');
       for (const table of ISSUE_TABLES) {
         await client.query(`alter table log_lifecycle.${table} disable trigger ${table}_append_only`);
         await client.query(`delete from log_lifecycle.${table} where ${table === 'validation_issue' ? 'id' : 'issue_id'} = any($1)`, [issues]);
@@ -151,10 +163,12 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
       await client.query('delete from voc.voc_attachments where id = any($1)', [attachments]);
       await client.query('delete from log_lifecycle.validation_round where project_id = any($1)', [projects]);
       await client.query('delete from log_lifecycle.development_project where id = any($1)', [projects]);
+      await client.query('delete from knowledge.software_version where id = any($1)', [software]);
       await client.query('delete from knowledge.equipment_model where id = any($1)', [models]);
       await client.query('delete from knowledge.vendor where id = any($1)', [vendors]);
       await client.query('delete from core.api_tokens where actor_id = any($1)', [people]);
-      for (const [table, column] of [['core.idempotency_keys', 'actor_id'], ['core.audit_log', 'actor_id'], ['core.sessions', 'actor_id'], ['core.actors', 'id']]) {
+      await client.query("delete from core.rate_limits where route_group = 'explorer_usage' and key like any($1)", [people.map(id => `%${id}%`)]);
+      for (const [table, column] of [['core.idempotency_keys', 'actor_id'], ['core.audit_log', 'actor_id'], ['permission.permission_grants', 'actor_id'], ['core.sessions', 'actor_id'], ['core.actors', 'id']]) {
         await client.query(`delete from ${table} where ${column} = any($1)`, [people]);
       }
       await client.query('commit');
@@ -299,6 +313,149 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     expect((await download(fileId)).statusCode).toBe(403);
     expect(storageReads).toEqual([]);
     expect(await readAudits(fileId)).toEqual([]);
+  });
+
+  it('keeps exact Round Source and linked Issue-file grants independent in one reader session (#4133 C1)', async () => {
+    const { sampleSet } = createSyntheticScenario('typical');
+    const file = defined(sampleSet.files.find(({ fileRef }) => fileRef === 'synthetic/a.log'));
+    const evidence = { fileRef: file.fileRef, line: 3, fileSha256: file.sha256 };
+    const sourceText = '합성 a line 3';
+    const otherFile = defined(sampleSet.files.find(({ fileRef }) => fileRef === 'synthetic/b.log'));
+    const wrongManifest = await seedProject('internal', { sourceOwner: sampleSet.sourceOwner, files: [{ ...otherFile, order: 1 }] });
+    const { projectId } = wrongManifest;
+    const softwareId = String(defined((await sql(
+      `insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
+       select workspace_id, model_id, '1.0', '1.0', 'Synthetic C1', $2, $2
+       from log_lifecycle.development_project where id = $1 returning id`, [projectId, writer.id],
+    )).rows[0]).id);
+    software.push(softwareId);
+    await sql("update log_lifecycle.validation_round set status = 'closed', closed_at = now(), closed_by = $2, row_version = row_version + 1 where id = $1", [wrongManifest.roundId, writer.id]);
+    const addRound = async (seq: number) => String(defined((await sql(
+      `insert into log_lifecycle.validation_round
+       (workspace_id, project_id, seq, stage, status, closed_at, closed_by, sample_set, sample_manifest_digest, created_by, updated_by)
+       values ($1,$2,$3,'registered','closed',now(),$5,$4::jsonb,$6,$5,$5) returning id`,
+      [WORKSPACE, projectId, seq, JSON.stringify(sampleSet), writer.id, H('d')],
+    )).rows[0]).id);
+    // Restricting the Issue's first Round later leaves its occurrence Round and their project readable.
+    await sql('update log_lifecycle.development_project set software_id = $2, row_version = row_version + 1 where id = $1', [projectId, softwareId]);
+    const firstRoundId = await addRound(2);
+    await sql('update log_lifecycle.development_project set software_id = null, row_version = row_version + 1 where id = $1', [projectId]);
+    const roundId = await addRound(3);
+    const { issueId, fileId } = await issueWithFile({ projectId, roundId: firstRoundId });
+    const occurrenceId = defined((await sql(
+      `insert into log_lifecycle.validation_issue_occurrence (workspace_id, project_id, issue_id, round_id, linker_actor_id)
+       values ($1,$2,$3,$4,$5) returning id`, [WORKSPACE, projectId, issueId, roundId, writer.id],
+    )).rows[0]).id;
+    await sql(
+      `insert into log_lifecycle.validation_issue_evidence_ref (workspace_id, occurrence_id, file_ref, line, file_sha256, linker_actor_id)
+       values ($1,$2,$3,$4,$5,$6)`, [WORKSPACE, occurrenceId, evidence.fileRef, evidence.line, evidence.fileSha256, writer.id],
+    );
+    await grantCapability(db, WORKSPACE, viewer.id, 'explorer.source.read', null, admin.id);
+
+    const root = await mkdtemp(join(tmpdir(), 'w-4133-source-grants-'));
+    const grantFile = join(root, 'grants.json');
+    const writeGrant = (actorId: string) => writeFile(grantFile, JSON.stringify([{ workspaceId: WORKSPACE, actorId, sourceOwner: sampleSet.sourceOwner }]));
+    const { sourceOwnerAccess } = sourceAssemblyFromEnv({
+      LOG_EXPLORER_SOURCE_PROVIDER: 'directory',
+      LOG_EXPLORER_SOURCE_ROOTS: JSON.stringify({ [sampleSet.sourceOwner]: root }),
+      LOG_EXPLORER_SOURCE_GRANTS_FILE: grantFile,
+    });
+    const options = devLogExplorerServerOptions(sourceOwnerAccess, 'typical');
+    const port = defined(options.sourceReadPort);
+    const getWindow = vi.fn<typeof port.getWindow>((input, ctx) => port.getWindow(input, ctx));
+    let server: FastifyInstance | undefined;
+    try {
+      await writeGrant(viewer.id);
+      const readerServer = await buildServer({ config: loadConfig(), dbHandle: db, storage, logExplorer: { ...options, sourceReadPort: { ...port, getWindow } } });
+      server = readerServer;
+      const sourceParams = { roundId, sourceOwner: sampleSet.sourceOwner, fileRef: evidence.fileRef, line: evidence.line, before: 0, after: 0 };
+      const previewParams = { ...window(issueId, fileId), from: 2 };
+      const source = (params = sourceParams) => menuQuery(readerServer, 'logExplorer.window', params);
+      const issue = () => menuQuery(readerServer, 'logLifecycle.validationIssueDetail', { issueId });
+      const previewFile = () => preview(previewParams, viewer, readerServer);
+      const allowedSource = { outcome: 'ok', data: { state: 'ok', reason: null, rows: [{ fileRef: evidence.fileRef, fileOrder: file.order, line: evidence.line, text: sourceText }] } };
+      const absentSource = { outcome: 'ok', data: { state: 'source_absent', reason: 'source_missing', rows: [] } };
+      const expectedPreview = { attachmentId: fileId, rows: [{ row: 2, cells: [CELL_TEXT, '1'] }, { row: 3, cells: ['synthetic-b', '2'] }], nextFrom: null };
+
+      const linked = await issue();
+      expect(linked).toMatchObject({ outcome: 'ok', data: {
+        id: issueId, projectId, firstRoundId, occurrences: { rows: [{ id: occurrenceId, roundId, evidence: [evidence] }] },
+      } });
+      const exact = await source();
+      expect(exact).toMatchObject(allowedSource);
+      expect(getWindow).toHaveBeenCalledExactlyOnceWith(
+        { sourceOwner: sampleSet.sourceOwner, fileRef: evidence.fileRef, line: evidence.line, before: 0, after: 0 },
+        expect.objectContaining({ trustedSampleSet: sampleSet }),
+      );
+      const allowed = await previewFile();
+      expect(allowed.outcome).toBe('ok');
+      expect(attachmentPreviewSchema.parse(allowed.data)).toMatchObject(expectedPreview);
+      const issued = await readerServer.inject({
+        method: 'POST', url: '/api-tokens', headers: { ...cookie(viewer), 'x-csrf-token': viewer.csrf },
+        payload: { name: `${tag}-c1-preview`, scopes: ['workspace.read'] },
+      });
+      expect(issued.statusCode).toBe(201);
+      const tokenOnly = await menuQuery(readerServer, ENDPOINT, previewParams, {
+        authorization: `Bearer ${issued.json<{ token: string }>().token}`,
+      });
+      expect(tokenOnly).toMatchObject({ outcome: 'forbidden', data: null });
+
+      // Leave a grant for the same owner and workspace, assigned to a different actor.
+      await writeGrant(writer.id);
+      getWindow.mockClear();
+      const sourceRefusal = await source();
+      expect(sourceRefusal).toMatchObject({ outcome: 'ok', data: { state: 'permission_denied', reason: 'source_owner_not_granted', rows: [] } });
+      expect(JSON.stringify(sourceRefusal)).not.toContain(sourceText);
+      expect(getWindow).not.toHaveBeenCalled();
+      const sourceAudit = (await sql(
+        "select detail from core.audit_log where actor_id = $1 and event_type = 'explorer.source.read' and detail->>'result' = 'permission_denied'",
+        [viewer.id],
+      )).rows;
+      expect(sourceAudit).toMatchObject([{ detail: { endpoint: 'window', sourceOwner: sampleSet.sourceOwner, rowCount: 0, bytes: 0, viaToken: false } }]);
+      expect(JSON.stringify(sourceAudit)).not.toContain(sourceText);
+      const previewAfterSourceRefusal = await previewFile();
+      expect(previewAfterSourceRefusal.outcome).toBe('ok');
+      expect(attachmentPreviewSchema.parse(previewAfterSourceRefusal.data)).toMatchObject(expectedPreview);
+
+      await writeGrant(viewer.id);
+      await sql("update knowledge.software_version set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [softwareId]);
+      const readsBefore = storageReads.length;
+      const auditsBefore = await readAudits(fileId);
+      const allowedAudit = {
+        actor_id: viewer.id, subject_type: 'attachment',
+        detail: { attachment_id: fileId, parent_kind: 'validation_issue', parent_id: issueId, via: 'preview', window: { from: previewParams.from, limit: previewParams.limit } },
+      };
+      expect(auditsBefore).toEqual([allowedAudit, allowedAudit]);
+      expect(readsBefore).toBeGreaterThan(0);
+      const issueRefusal = await previewFile();
+      expect(issueRefusal).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+      expect(JSON.stringify(issueRefusal)).not.toContain(CELL_TEXT);
+      const rejectedDownload = await readerServer.inject({ method: 'GET', url: `/attachments/${fileId}/download`, headers: cookie(viewer) });
+      expect(rejectedDownload.statusCode).toBe(403);
+      expect(rejectedDownload.body).not.toContain(CELL_TEXT);
+      expect(storageReads.slice(readsBefore)).toEqual([]);
+      const auditsAfter = await readAudits(fileId);
+      expect(auditsAfter).toEqual(auditsBefore);
+      const hiddenIssue = await issue();
+      expect(hiddenIssue).toMatchObject({ outcome: 'ok', data: null });
+      const sourceAfterIssueRefusal = await source();
+      expect(sourceAfterIssueRefusal).toMatchObject(allowedSource);
+
+      getWindow.mockClear();
+      const controls = {
+        wrongRound: await source({ ...sourceParams, roundId: randomUUID() }),
+        hiddenRound: await source({ ...sourceParams, roundId: firstRoundId }),
+        wrongManifest: await source({ ...sourceParams, roundId: wrongManifest.roundId }),
+      };
+      for (const answer of Object.values(controls)) {
+        expect(answer).toMatchObject(absentSource);
+        expect(JSON.stringify(answer)).not.toContain(sourceText);
+      }
+      expect(getWindow).not.toHaveBeenCalled();
+    } finally {
+      await server?.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('reads an XLSX sheet through the menu after writing exactly one body-free audit row', async () => {

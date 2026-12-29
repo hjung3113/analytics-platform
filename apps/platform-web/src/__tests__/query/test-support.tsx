@@ -91,6 +91,9 @@ function familyOf(menuId: string) {
 /** Families surveyed in their own file (`endpoint-outcomes.<family>.test.tsx`); this file holds the survey both files run so CI shards spread the survey. */
 export const SEPARATE_SURVEY_FAMILIES: readonly string[] = ['hw-time'];
 
+/** Panels HW Time declares but only its linked layout draws: they have no pin, and the drilled address without pins reads them. */
+export const HW_TIME_LAYOUT_PANELS: readonly string[] = ['motion-breakdown', 'motion-distribution', 'motion-equipment'];
+
 export function addresses(menu: MenuEntry) {
   if (!menu.component) return [];
   const routeKeys = routeParamNames(menu.path);
@@ -107,6 +110,7 @@ export function addresses(menu: MenuEntry) {
     for (const [key, value] of Object.entries(range)) base.set(key, value);
   }
   if (menu.context.roomNames === 'apply') base.set('roomNames', 'PHOTO');
+  if (menu.id === 'mcc') base.set('selectedEquipmentIds', equipmentId);
   if (menu.id === 'improvement-item') params.itemId = '13280000-0000-4000-8000-000000000001';
   for (const [key, value] of Object.entries(pageSamples)) {
     if (menu.pageKeys?.includes(key)) base.set(key, value);
@@ -117,6 +121,9 @@ export function addresses(menu: MenuEntry) {
   }
   if (menu.id === 'log-knowledge-search') searches.push(new URLSearchParams([...base, ['q', 'STEP_PROCESS']]));
   if (menu.id === 'configuration') searches.push(new URLSearchParams([...base, ['axis', 'equipment']]));
+  if (menu.id === 'log-model-project') {
+    searches.push(new URLSearchParams([...base, ['round', routeSamples.roundId!], ['stage', 'validate'], ['view', 'verify']]));
+  }
   for (const level of menu.drill?.levels ?? []) {
     const value = drillSamples[level.key];
     if (!value) break;
@@ -133,14 +140,17 @@ export function addresses(menu: MenuEntry) {
     for (const panel of menu.panels ?? []) {
       // The Module step renders the automatic trend under its own dock ID.
       const drill = panel.id === 'trend' && motion ? motion : deepest;
-      if (!panel.endpoints.length) continue;
+      if (!panel.endpoints.length || (menu.id === 'hw-time' && HW_TIME_LAYOUT_PANELS.includes(panel.id))) continue;
       const pinned = new URLSearchParams([...drill, ['pins', panel.id]]);
       // The linked layout replaces the legacy histogram. An alternate trend keeps that read reachable.
       if (menu.id === 'hw-time' && panel.id === 'distribution') pinned.set('trend', 'PM2/Pump');
       searches.push(pinned);
     }
   }
-  return searches.map(search => ({ params, search }));
+  const result: { params: Record<string, string>; search: URLSearchParams; manageProject?: boolean; setup?: () => Promise<void> }[] =
+    searches.map(search => ({ params, search }));
+  if (menu.id === 'log-model-project') result.push({ params, search: base, manageProject: true });
+  return result;
 }
 
 function DetailHost() {
@@ -153,7 +163,7 @@ const SDK_LOADING = '[role="status"][aria-busy="true"]';
 const LOADING_WAIT_MS = 3000;
 const LOADING_POLL_MS = 10;
 
-export async function mount(menu: MenuEntry, { search, params }: Address, {
+export async function mount(menu: MenuEntry, { search, params, manageProject, setup }: Address, {
   crashes, endpointOutcomes, answered, readPanel,
 }: { crashes?: string[]; endpointOutcomes?: Overrides; answered?: Set<string>; readPanel?: ReadPanel } = {}) {
   const Page = menu.component;
@@ -203,6 +213,14 @@ export async function mount(menu: MenuEntry, { search, params }: Address, {
   </I18nProvider>, crashes ? { onCaughtError: error => crashes.push(`React error boundary: ${String(error)}`) } : undefined);
   await act(async () => { await vi.dynamicImportSettled(); });
   await settleMount();
+  if (manageProject) {
+    await userEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
+    await settleMount();
+  }
+  if (setup) {
+    await setup();
+    await settleMount();
+  }
   for (const panel of panelsToOpen) {
     const name = formatText(panel.title, 'ko', { module: search.get('drillModule') ?? 'Module' });
     const target = `${menu.id} / ${panel.id} (${name}) at ${address}`;
@@ -477,7 +495,11 @@ export async function exerciseOutcomes(menu: MenuEntry, address: Address, contro
  * Registers the outcome survey of every menu whose family `takes` accepts, with the whole-survey checks over the endpoints
  * those families own. `minCovered` keeps that file's share of the first assembled survey's reach as a floor.
  */
-export function surveyMenus({ takes, minCovered }: { takes: (family: string) => boolean; minCovered: number }) {
+export function surveyMenus({ takes, minCovered, interactiveAddresses }: {
+  takes: (family: string) => boolean;
+  minCovered: number;
+  interactiveAddresses?: (menu: MenuEntry, base: readonly Address[]) => Address[];
+}) {
   const fileMenus = menus.filter(menu => takes(familyOf(menu.id)));
   const owned = new Set(MOCK_ENDPOINTS.filter(({ spec }) => takes(familyOf(spec.menuId))).map(({ spec }) => spec.id));
 
@@ -504,7 +526,9 @@ export function surveyMenus({ takes, minCovered }: { takes: (family: string) => 
     const tested = new Set<string>();
     const followUps = new Map<string, { address: Address; overrides: Overrides }>();
     let combined: { address: Address; control: ScreenState; readCount: number } | undefined;
-    for (const address of addresses(menu)) {
+    const base = addresses(menu);
+    const interactive = interactiveAddresses?.(menu, base) ?? [];
+    for (const address of [...base, ...interactive]) {
       const baseline = await mount(menu, address, { answered });
       const control = screenState();
       const registered = [...baseline.keys()].filter(endpoint => endpointIds.has(endpoint));
@@ -512,7 +536,7 @@ export function surveyMenus({ takes, minCovered }: { takes: (family: string) => 
         .map(endpoint => ({ endpoint, readPanel: hiddenReadPanel(menu, endpoint) }));
       cleanup();
       // An all-read refusal can replace the workspace, so compare it against an unpinned address.
-      if (!address.search.has('pins') && registered.length > (combined?.readCount ?? 0)) {
+      if (!address.setup && !address.search.has('pins') && registered.length > (combined?.readCount ?? 0)) {
         combined = { address, control, readCount: registered.length };
       }
       const panelControls = new Map<string, ScreenState>();

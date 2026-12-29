@@ -6,16 +6,10 @@
 // `service.unavailable` instead of an opaque 500. Shared by the root error
 // handler and the plugin-scoped platform transport handler.
 
+import { DrizzleQueryError } from 'drizzle-orm/errors';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { statusForCode } from './errors.js';
-
-/** Postgres SQLSTATEs raised by the budgets. */
-const TIMEOUT_SQLSTATES: ReadonlySet<string> = new Set([
-  '57014', // query_canceled (statement_timeout)
-  '55P03', // lock_not_available (lock_timeout)
-  '25P03', // idle_in_transaction_session_timeout
-]);
 
 /** pg-pool raises these without a code when `connectionTimeoutMillis` expires. */
 const ACQUIRE_TIMEOUT_MESSAGES: ReadonlySet<string> = new Set([
@@ -38,7 +32,9 @@ const CONNECTION_LOST_MESSAGES: ReadonlySet<string> = new Set([
  * These messages carry no code, so the message alone is not evidence: any code
  * can `throw new Error('Connection terminated')`. pg raises them from
  * pg/lib/client.js, so require the error's creation site (top stack frame) to
- * be in the pg client. drizzle 0.38 does not wrap driver errors.
+ * be in the pg client. pg-pool replaces that stack on a pooled query; there the proof
+ * is Drizzle's query wrapper, whose `cause` is what the driver call threw. That holds while
+ * we register no value converter (`toPostgres`, a pg type parser), which pg would run inside the call.
  */
 const PG_CLIENT_FRAME = /[\\/]pg[\\/]lib[\\/]client\.js:/;
 
@@ -54,27 +50,34 @@ export type DbTimeoutKind =
   | 'pool_acquire'
   | 'connection_lost';
 
-const KIND_BY_SQLSTATE: Record<string, DbTimeoutKind> = {
-  '57014': 'statement',
-  '55P03': 'lock',
-  '25P03': 'idle_in_transaction',
-};
+/** Postgres SQLSTATEs raised by the budgets. */
+const KIND_BY_SQLSTATE: ReadonlyMap<string, DbTimeoutKind> = new Map([
+  ['57014', 'statement'], // query_canceled (statement_timeout)
+  ['55P03', 'lock'], // lock_not_available (lock_timeout)
+  ['25P03', 'idle_in_transaction'], // idle_in_transaction_session_timeout
+]);
 
-/** Classify `err` (or its `cause` chain) as a DB time-budget error, else null. */
-export function dbTimeoutKind(err: unknown): DbTimeoutKind | null {
+/** The first DB time-budget error of `err` and its `cause` chain: its kind and the SQLSTATE that error itself carries. */
+function dbTimeout(err: unknown): { kind: DbTimeoutKind; sqlstate?: string } | null {
   let current: unknown = err;
+  let thrownByDriver = false;
   for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
     const code = (current as { code?: unknown }).code;
-    if (typeof code === 'string' && TIMEOUT_SQLSTATES.has(code)) {
-      return KIND_BY_SQLSTATE[code] ?? null;
+    const kind = typeof code === 'string' ? KIND_BY_SQLSTATE.get(code) : undefined;
+    if (kind) return { kind, sqlstate: code as string };
+    if (ACQUIRE_TIMEOUT_MESSAGES.has(current.message)) return { kind: 'pool_acquire' };
+    if (CONNECTION_LOST_MESSAGES.has(current.message) && (thrownByDriver || raisedByPgClient(current))) {
+      return { kind: 'connection_lost' };
     }
-    if (ACQUIRE_TIMEOUT_MESSAGES.has(current.message)) return 'pool_acquire';
-    if (CONNECTION_LOST_MESSAGES.has(current.message) && raisedByPgClient(current)) {
-      return 'connection_lost';
-    }
+    thrownByDriver = current instanceof DrizzleQueryError;
     current = (current as { cause?: unknown }).cause;
   }
   return null;
+}
+
+/** Classify `err` (or its `cause` chain) as a DB time-budget error, else null. */
+export function dbTimeoutKind(err: unknown): DbTimeoutKind | null {
+  return dbTimeout(err)?.kind ?? null;
 }
 
 /**
@@ -88,13 +91,9 @@ export function replyIfDbTimeout(
   req: FastifyRequest,
   reply: FastifyReply,
 ): FastifyReply | null {
-  const kind = dbTimeoutKind(err);
-  if (!kind) return null;
-  const sqlstate = (err as { code?: unknown }).code;
-  req.log.warn(
-    { kind, ...(typeof sqlstate === 'string' ? { sqlstate } : {}) },
-    'db time budget exceeded',
-  );
+  const timeout = dbTimeout(err);
+  if (!timeout) return null;
+  req.log.warn(timeout, 'db time budget exceeded');
   return reply.code(statusForCode('service.unavailable')).send({
     code: 'service.unavailable',
     message: 'service temporarily unavailable',

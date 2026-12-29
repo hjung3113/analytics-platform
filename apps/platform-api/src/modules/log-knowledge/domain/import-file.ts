@@ -6,6 +6,7 @@
 import { parse as parseCsv } from 'csv-parse/sync';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import type { IMPORT_FILE_TYPES } from '@ap/feature-shared/enums';
 
 export const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 export const IMPORT_MAX_ROWS = 5000;
@@ -17,7 +18,7 @@ export const IMPORT_ZIP_MAX_ENTRIES = 200;
 export const IMPORT_ZIP_MAX_TOTAL_BYTES = 40 * 1024 * 1024;
 export const IMPORT_ZIP_MAX_ENTRY_BYTES = 25 * 1024 * 1024;
 
-export type ImportFileType = 'csv' | 'xlsx';
+export type ImportFileType = (typeof IMPORT_FILE_TYPES)[number];
 
 export type ImportFileRefusal =
   | 'file_too_large'

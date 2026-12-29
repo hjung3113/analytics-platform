@@ -9,18 +9,20 @@
 
 import { ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
 import { ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
+import { ITEM_TYPE_CODES, PROCESSING_STATES, VERIFICATION_STATES } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { REQUIRED, bounded, isUuid, requiredText, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { parseRelations } from './item-relation-input.js';
 import { parseSubjects } from './item-subject-input.js';
+import { EVIDENCE_SOURCE_KINDS } from './item-vocabulary.js';
 
-export const ITEM_TYPE_CODES = ['anomaly', 'needs_check', 'behavior_note', 'guideline'] as const;
-export const VERIFICATION_STATES = ['not_checked', 'observed', 'verified', 'disputed'] as const;
-export const PROCESSING_STATES = ['open', 'under_investigation', 'resolved'] as const;
 export const ASSESSMENT_DIMENSIONS = ['verification', 'processing'] as const;
-export const EVIDENCE_SOURCE_KINDS = ['log_file', 'spec', 'image', 'validation_run', 'other', 'attachment'] as const;
+
+export type Assessment =
+  | { dimension: 'verification'; newState: (typeof VERIFICATION_STATES)[number]; rationale: string }
+  | { dimension: 'processing'; newState: (typeof PROCESSING_STATES)[number]; rationale: string };
 
 export const TITLE_MAX = 200;
 export const BODY_MAX = 20000;
@@ -185,12 +187,12 @@ export const ITEM_INPUT_SCHEMAS = {
       newState: z.string(REQUIRED),
       rationale: requiredText(RATIONALE_MAX),
     })
-    .superRefine((value, ctx) => {
+    .superRefine((value, ctx): value is typeof value & Assessment => {
       const allowed: readonly string[] =
         value.dimension === 'verification' ? VERIFICATION_STATES : PROCESSING_STATES;
-      if (!allowed.includes(value.newState)) {
-        ctx.addIssue({ code: 'custom', path: ['newState'], message: 'invalid_state' });
-      }
+      if (allowed.includes(value.newState)) return true;
+      ctx.addIssue({ code: 'custom', path: ['newState'], message: 'invalid_state' });
+      return false;
     }),
   derive: z
     .object({

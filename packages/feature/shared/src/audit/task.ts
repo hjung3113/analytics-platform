@@ -2,8 +2,7 @@
 // `task_status_changed` records a board transition; `task_comment_created`
 // records a Task comment; `task_milestone_assigned` records a Milestone
 // assignment or unassignment (#514 B1b). The public-update review-candidate
-// events are VOC events and live in voc.ts. Imported by audit-events.ts to
-// register into AUDIT_EVENT_DETAIL_SCHEMAS.
+// events are VOC events and live in voc.ts.
 
 import { z } from 'zod';
 import { taskStatusSchema } from '../tasks/status.js';

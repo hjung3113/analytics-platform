@@ -56,6 +56,23 @@ describe('PlatformDataTable scroll (#2813)', () => {
     expect(scrolledRows).toContain(`r${firstRows.length + 10}`);
   });
 
+  it('keeps the sorted order through the rows it draws after a scroll (#4583)', async () => {
+    mountTable();
+    await screen.findByText('row 0');
+    const header = screen.getByRole('columnheader', { name: /Value/ });
+    await act(async () => { fireEvent.click(header.querySelector('button')!); });
+    expect(header).toHaveAttribute('aria-sort', 'descending');
+    const firstRows = bodyRows().map(row => row.dataset.rowId);
+    // Every row by its place in the table, read window by window over the whole length.
+    const seen = new Map<number, string | undefined>();
+    for (let top = 0; top < ROWS.length; top += 5) {
+      await scrollTo(top * ROW_HEIGHT);
+      for (const row of bodyRows()) seen.set(Number(row.dataset.index), row.dataset.rowId);
+    }
+    expect(firstRows.length).toBeLessThan(ROWS.length);
+    expect([...seen].sort(([a], [b]) => a - b)).toEqual(ROWS.map((_, i) => [i, `r${ROWS.length - 1 - i}`]));
+  });
+
   it('renders the scrolled window as before', async () => {
     mountTable();
     await screen.findByText('row 0');

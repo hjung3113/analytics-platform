@@ -3,6 +3,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 // Same visibility as the Round: `platform:view` and the round in the actor's workspace; anything else answers `null`,
 // never "no links", so a caller cannot tell an unreadable Round from an unknown one. A link is returned only while its
 // attachment is still active under that Round (the attachment end's read judge is the round's, `roundAttachmentParent`).
+// Callers supply their transaction for the Round, links, and files.
 // This function reads; it decides nothing about the Gate.
 
 import type { Tx } from '../../db/tx.js';
@@ -28,21 +29,19 @@ export async function readRoundEvidenceLinks(
   actor: PlatformActor,
   roundId: string,
 ): Promise<RoundEvidenceLink[] | null> {
-  if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view'))) return null;
+  if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view', { tx: deps.db }))) return null;
   if (!(await roundInWorkspace(deps.db, actor.workspace_id, roundId, viewerOf(actor)))) return null;
-  const [links, attachments] = await Promise.all([
-    selectActiveLinksForEndpoint(deps.db, {
-      workspaceId: actor.workspace_id,
-      endpointType: 'validation_round',
-      endpointId: roundId,
-      side: 'target',
-    }),
-    listAttachmentsByParent(deps.db, {
-      workspaceId: actor.workspace_id,
-      parentKind: 'validation_round',
-      parentId: roundId,
-    }),
-  ]);
+  const links = await selectActiveLinksForEndpoint(deps.db, {
+    workspaceId: actor.workspace_id,
+    endpointType: 'validation_round',
+    endpointId: roundId,
+    side: 'target',
+  });
+  const attachments = await listAttachmentsByParent(deps.db, {
+    workspaceId: actor.workspace_id,
+    parentKind: 'validation_round',
+    parentId: roundId,
+  });
   const byId = new Map(attachments.map((a) => [a.id, a]));
   const result: RoundEvidenceLink[] = [];
   for (const link of links) {

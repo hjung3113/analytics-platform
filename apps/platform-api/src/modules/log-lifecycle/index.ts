@@ -19,7 +19,7 @@ import { requestActions } from './request-actions.js';
 import { requestEndpoints } from './request-endpoints.js';
 import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION, roundActions } from './round-actions.js';
 
-export function logLifecycleContribution(deps: LogLifecycleContributionDeps): MenuDispatchContribution {
+export function buildLogLifecycleContribution(deps: LogLifecycleContributionDeps) {
   return {
     endpoints: [
       ...lifecycleEndpoints(deps),
@@ -48,8 +48,10 @@ export function logLifecycleContribution(deps: LogLifecycleContributionDeps): Me
       VF_ITEM_DECIDE_PERMISSION,
       VF_FOLLOWUP_REQUEST_PERMISSION,
     ],
-  };
+  } satisfies MenuDispatchContribution;
 }
+
+export const logLifecycleContribution: (deps: LogLifecycleContributionDeps) => MenuDispatchContribution = buildLogLifecycleContribution;
 
 export { issueAttachmentParent, projectAttachmentParent, roundAttachmentParent, roundLogAttachmentParent } from './attachment-parent.js';
 export type { LogLifecycleContributionDeps, LogLifecycleDeps } from './deps.js';

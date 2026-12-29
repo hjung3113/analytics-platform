@@ -16,23 +16,10 @@ import { resolveTargets } from './spec-targets.js';
 
 const m = specConceptMappings;
 const k = commonConcepts;
+type StoredMapping = typeof m.$inferSelect;
 
-export interface ConceptRow {
-  id: string;
-  kind: string;
-  canonicalLabel: string;
-  labelKey: string;
-}
-export interface MappingRow {
-  id: string;
-  conceptId: string;
-  modelId: string;
-  targetKind: string;
-  targetKey: string;
-  relationKind: string;
-  reviewState: string;
-  rowVersion: number;
-}
+type ConceptRow = Pick<typeof k.$inferSelect, 'id' | 'kind' | 'canonicalLabel' | 'labelKey'>;
+type MappingRow = Pick<StoredMapping, keyof typeof mappingColumns>;
 
 const mappingColumns = {
   id: m.id,
@@ -75,7 +62,7 @@ export async function conceptById(tx: Tx, workspaceId: string, id: string): Prom
 /** Create-or-pick by (kind, label key): a concept row asserts nothing, so reusing one is always safe. */
 export async function pickOrCreateConcept(
   tx: Tx,
-  values: { workspaceId: string; actorId: string; kind: string; canonicalLabel: string; labelKey: string; description: string | null },
+  values: { workspaceId: string; actorId: string; kind: ConceptRow['kind']; canonicalLabel: string; labelKey: string; description: string | null },
 ): Promise<ConceptRow> {
   await tx
     .insert(k)
@@ -97,7 +84,7 @@ export async function pickOrCreateConcept(
 }
 
 /** The row of this exact pair in any state (the unique indexes allow one open row or one rejected row per pair). */
-export async function pairRow(tx: Tx, workspaceId: string, conceptId: string, modelId: string, targetKey: string): Promise<{ id: string; reviewState: string } | null> {
+export async function pairRow(tx: Tx, workspaceId: string, conceptId: string, modelId: string, targetKey: string): Promise<Pick<MappingRow, 'id' | 'reviewState'> | null> {
   const [row] = await tx
     .select({ id: m.id, reviewState: m.reviewState })
     .from(m)
@@ -112,9 +99,9 @@ export async function insertMapping(
     actorId: string;
     conceptId: string;
     modelId: string;
-    targetKind: string;
+    targetKind: MappingRow['targetKind'];
     targetKey: string;
-    relationKind: string;
+    relationKind: MappingRow['relationKind'];
     similarity: { score: number; basis: SimilarityBasis } | null;
   },
 ): Promise<string> {
@@ -176,7 +163,7 @@ export async function reviewMapping(
 export interface EquivalentTarget {
   conceptId: string;
   modelId: string;
-  targetKind: string;
+  targetKind: MappingRow['targetKind'];
   targetKey: string;
 }
 
@@ -208,34 +195,8 @@ export async function findEquivalents(tx: Tx, workspaceId: string, modelId: stri
 export interface ConceptMappingFilters {
   modelId?: string;
   conceptId?: string;
-  reviewState?: string;
-  kind?: string;
-}
-export interface ConceptMappingView {
-  id: string;
-  conceptId: string;
-  conceptLabel: string;
-  kind: string;
-  modelId: string;
-  modelName: string;
-  targetKind: string;
-  targetKey: string;
-  /** The target's display name in the model's current published spec; null when it is gone. */
-  targetName: string | null;
-  /** `target_gone`: the current published revision no longer holds the key (the row is kept, never deleted). */
-  targetState: 'present' | 'target_gone';
-  relationKind: string;
-  reviewState: string;
-  origin: string;
-  similarityScore: number | null;
-  similarityBasis: unknown;
-  rejectReason: string | null;
-  proposedBy: string;
-  proposedAt: string;
-  reviewedBy: string | null;
-  reviewedAt: string | null;
-  /** `row_version`: the `expectedVersion` of confirm / reject. */
-  version: number;
+  reviewState?: MappingRow['reviewState'];
+  kind?: MappingRow['targetKind'];
 }
 
 export async function listConceptMappings(
@@ -244,7 +205,7 @@ export async function listConceptMappings(
   workspaceId: string,
   filters: ConceptMappingFilters,
   paging: { page: number; pageSize: number },
-): Promise<{ total: number; rows: ConceptMappingView[] }> {
+) {
   const where = and(
     eq(m.workspaceId, workspaceId),
     visibleModelSql(viewer, ref(m.modelId)),
@@ -284,7 +245,8 @@ export async function listConceptMappings(
         reviewState: row.reviewState,
         origin: row.origin,
         similarityScore: row.similarityScore,
-        similarityBasis: row.similarityBasis,
+        // The writer uses these score fields. Pass stored JSON through, including objects with omitted fields.
+        similarityBasis: row.similarityBasis as Partial<SimilarityBasis> | null,
         rejectReason: row.rejectReason,
         proposedBy: row.proposedBy,
         proposedAt: row.proposedAt.toISOString(),
@@ -300,8 +262,8 @@ export interface DecidedMember {
   conceptId: string;
   modelId: string;
   targetKey: string;
-  reviewState: string;
-  relationKind: string;
+  reviewState: MappingRow['reviewState'];
+  relationKind: MappingRow['relationKind'];
 }
 
 /**

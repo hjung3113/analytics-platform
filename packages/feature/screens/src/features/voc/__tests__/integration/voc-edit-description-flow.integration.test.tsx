@@ -13,10 +13,8 @@
 // Test framework: Vitest + @testing-library/react (O-6 in PLAN-21).
 
 import type { VocDetailEnvelope } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── sonner mock ──────────────────────────────────────────────────────────────
@@ -67,6 +65,8 @@ vi.mock('@ap/ui', async (importOriginal) => {
 
 import { toast } from 'sonner';
 import { DescriptionSection } from '../../components/detail/DescriptionSection';
+import { jsonResponse } from '../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../test/query-wrapper';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -112,22 +112,6 @@ const VOC_TRIAGED: VocDetailEnvelope = {
   triage_state: 'triaged',
 };
 
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('Edit description flow — integration (C6.3)', () => {
@@ -144,7 +128,7 @@ describe('Edit description flow — integration (C6.3)', () => {
 
   // ── Test 1: 설명 수정 button visible for reporter on own untriaged VOC ────────
   it('shows 설명 수정 button when isReporterOnOwnVoc=true', () => {
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -158,7 +142,7 @@ describe('Edit description flow — integration (C6.3)', () => {
 
   // ── Test 2: 설명 수정 button hidden when gate fails ───────────────────────────
   it('hides 설명 수정 button when isReporterOnOwnVoc=false', () => {
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -172,7 +156,7 @@ describe('Edit description flow — integration (C6.3)', () => {
   // ── Test 3: Click 설명 수정 → modal opens with prefilled title ────────────────
   it('opens EditDescriptionModal with prefilled title when 설명 수정 clicked', async () => {
     const user = userEvent.setup();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -219,7 +203,7 @@ describe('Edit description flow — integration (C6.3)', () => {
       });
     }) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -275,7 +259,7 @@ describe('Edit description flow — integration (C6.3)', () => {
       }),
     ) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -321,7 +305,7 @@ describe('Edit description flow — integration (C6.3)', () => {
       ),
     ) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -367,7 +351,7 @@ describe('Edit description flow — integration (C6.3)', () => {
       ),
     ) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>

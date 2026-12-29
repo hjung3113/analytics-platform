@@ -21,7 +21,7 @@ Page
 
 `notice`(`ReactNode`, `null`·`false`이면 그리지 않음)는 Apply 조회 바(`slots.contextBar`) 바로 위에 그리는 선택 페이지 수준 안내 슬롯이다. 링크 이관 안내처럼 자동으로 열리는 조회 조건 편집기에 가려지면 안 되는 안내에 쓴다.
 
-**페이지 조건 레이어(Candidate, 소유자 시각 확인 전):** `pageConditions`를 선언한 analysis/overview 메뉴에서만 `PlatformPage`가 자동 제공하는 본문 overlay 자리다. fill/flow 모두 sticky 머리·조회 바 아래 본문 시작 가장자리에 놓고, 보드에서는 칸의 본문 안에 둔다(ADR-0049). 폭은 `--page-condition-layer-width` 360px이며 칸이 더 좁으면 칸 폭을 따른다. 높이는 `visibleArea`와 `--page-sticky-offset`이 계산한 보이는 본문 끝까지다. 내부 스크롤은 하나이며 레이어를 열어도 본문의 폭과 결과를 바꾸지 않는다. scrim·바깥 클릭 닫기·본문 inert·포커스 가두기를 쓰지 않는다. 본문 콘텐츠 위 z-10, sticky 머리/조회 바 z-20 아래이며, 별도 오른쪽 DetailDrawer aside와 사이드바·Context 바를 덮지 않는다. 상세 크게 보기와 모달은 레이어보다 위에 놓이고 기존 상세의 본문 inert가 우선한다. 레이어의 상호작용 원본은 [Components §13](../components/13-01-page-condition-layer.md#13-shared-component-layers)이다. pin/rail은 제공하지 않는다.
+**페이지 조건 레이어(Candidate, 소유자 시각 확인 전):** `pageConditions`를 선언한 analysis/overview 메뉴에서만 `PlatformPage`가 자동 제공하는 본문 overlay 자리다. fill/flow 모두 sticky 머리·조회 바 아래 본문 시작 가장자리에 놓고, 보드에서는 칸의 본문 안에 둔다(ADR-0049). 폭은 [`--page-condition-layer-width`](../../../packages/sdk/ui/src/styles/tokens.css)를 쓰며 칸이 더 좁으면 칸 폭을 따른다. 높이는 `visibleArea`와 `--page-sticky-offset`이 계산한 보이는 본문 끝까지다. 내부 스크롤은 하나이며 레이어를 열어도 본문의 폭과 결과를 바꾸지 않는다. scrim·바깥 클릭 닫기·본문 inert·포커스 가두기를 쓰지 않는다. 본문 콘텐츠 위 z-10, sticky 머리/조회 바 z-20 아래이며, 별도 오른쪽 DetailDrawer aside와 사이드바·Context 바를 덮지 않는다. 상세 크게 보기와 모달은 레이어보다 위에 놓이고 기존 상세의 본문 inert가 우선한다. 레이어의 상호작용 원본은 [Components §13](../components/13-01-page-condition-layer.md#13-shared-component-layers)이다. pin/rail은 제공하지 않는다.
 
 이 Slot 외의 위치에 페이지가 직접 전역 UI를 삽입하지 않는다. 상세 내용은 등록 경계로 넘기고, 셸이 main 옆의 전체 높이 오른쪽 aside 배치를 소유한다(§13).
 

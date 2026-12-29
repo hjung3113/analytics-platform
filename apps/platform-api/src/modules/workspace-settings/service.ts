@@ -1,16 +1,17 @@
 import {
-  type AuditEventType,
   COVERAGE_METRIC_IDS,
   type CoverageThresholdPair,
+  type CoverageThresholdPairPatch,
   type CoverageThresholds,
   type WorkspaceSettingsUpdatedDetail,
+  coverageThresholdPairSchema,
   resolveCoverageThresholds,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
-import { HttpError } from '../../lib/errors.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import { type DetailField, HttpError, fieldsFromZodIssues } from '../../lib/errors.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import type { ActorContext, CheckService } from '../permissions/check-service.js';
 import {
   type PermissionSelfApproval,
@@ -19,7 +20,7 @@ import {
   updateWorkspaceSettings,
 } from './repo.js';
 
-const UPDATED: AuditEventType = 'workspace_settings_updated';
+const UPDATED: CoreAuditEvent = 'workspace_settings_updated';
 const DEFAULT_PERMISSION_SELF_APPROVAL: PermissionSelfApproval = 'allowed';
 const DEFAULT_SURVEY_ANONYMITY_THRESHOLD = 5;
 
@@ -33,7 +34,7 @@ export interface ResolvedWorkspaceSettings {
 export interface UpdateWorkspaceSettingsBody {
   voc_cluster_suggestions_enabled?: boolean | undefined;
   coverage_thresholds?:
-    | Partial<Record<(typeof COVERAGE_METRIC_IDS)[number], CoverageThresholdPair | undefined>>
+    | Partial<Record<(typeof COVERAGE_METRIC_IDS)[number], CoverageThresholdPairPatch | undefined>>
     | undefined;
   permission_self_approval?: PermissionSelfApproval | undefined;
   survey_anonymity_threshold?: number | undefined;
@@ -119,9 +120,31 @@ export function createWorkspaceSettingsService(deps: WorkspaceSettingsServiceDep
         };
         const changes: WorkspaceSettingsUpdatedDetail['changes'] = {};
         const mergedBands = { ...resolvedCurrent.coverage_thresholds };
+        const invalidBandFields: DetailField[] = [];
         for (const id of COVERAGE_METRIC_IDS) {
-          const pair = body.coverage_thresholds?.[id];
-          if (pair !== undefined) mergedBands[id] = pair;
+          const patchPair = body.coverage_thresholds?.[id];
+          if (patchPair === undefined) continue;
+          const storedPair = resolvedCurrent.coverage_thresholds[id];
+          const mergedPair: CoverageThresholdPair = {
+            good_min_percent: patchPair.good_min_percent ?? storedPair.good_min_percent,
+            warn_min_percent: patchPair.warn_min_percent ?? storedPair.warn_min_percent,
+          };
+          const checked = coverageThresholdPairSchema.safeParse(mergedPair);
+          if (!checked.success) {
+            for (const field of fieldsFromZodIssues(checked.error.issues)) {
+              invalidBandFields.push({
+                ...field,
+                path: ['coverage_thresholds', id, ...field.path],
+              });
+            }
+          } else {
+            mergedBands[id] = checked.data;
+          }
+        }
+        if (invalidBandFields.length > 0) {
+          throw new HttpError('validation.failed', 'invalid workspace settings body', {
+            fields: invalidBandFields,
+          });
         }
         const metricChanges: Partial<
           Record<

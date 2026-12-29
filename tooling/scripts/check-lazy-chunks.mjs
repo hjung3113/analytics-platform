@@ -1,5 +1,5 @@
 // Heavy engines that only lazy screens use must stay out of what the app loads at start:
-//   - Dockview (ADR-0067 decision 2, review D11);
+//   - the panel workspace renderer (ADR-0187);
 //   - the rich-text editor (@tiptap / ProseMirror) that `@ap/ui` rich-content brings: `@ap/ui` declares `sideEffects` so a barrel
 //     import from a start-up module does not pull it in (#706).
 // Reads a built app (`vite build --mode mock` emits index.html + assets/*.js and no manifest): the entry scripts named in
@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
  * the check fails with "missing from the build" rather than passing for nothing.
  */
 export const LAZY_ENGINES = [
-  'dockview', // Dockview (ADR-0067)
+  'data-panel-workspace-renderer', // DockEngine (ADR-0187)
   'ProseMirror', // rich-text editor view (@tiptap / prosemirror-view, #706)
   'linkifyjs', // rich-text editor link parsing, the editor's other large part (#821)
   '__ec_inner_', // echarts (EChartImpl)
@@ -113,7 +113,7 @@ function selfTest() {
   const kept = [];
   const buildKept = (files) => { const dir = build(files); kept.push(dir); return dir; };
   const page = (...scripts) => `<!doctype html><html><head>${scripts.map((src) => `<script type="module" crossorigin src="${src}"></script>`).join('')}</head><body></body></html>`;
-  const engine = 'const dv="dockview-react";export{dv as e};';
+  const engine = 'const dock="data-panel-workspace-renderer";export{dock as e};';
   const cases = [
     ['lazy engine behind a dynamic import', true, {
       'index.html': page('/assets/index-a.js'),
@@ -132,7 +132,7 @@ function selfTest() {
       'assets/mid-b.js': 'export*from"./DockEngine-c.js";',
       'assets/DockEngine-c.js': engine,
     }],
-    ['engine inlined into the entry', false, { 'index.html': page('/assets/index-a.js'), 'assets/index-a.js': 'const x="dockview-core";' }],
+    ['engine inlined into the entry', false, { 'index.html': page('/assets/index-a.js'), 'assets/index-a.js': 'const x="data-panel-workspace-renderer";' }],
     ['a base path before the asset folder', true, {
       'index.html': page('/sub/assets/index-a.js'),
       'assets/index-a.js': 'const L=()=>import("./DockEngine-c.js");',
@@ -149,9 +149,9 @@ function selfTest() {
   ];
   for (const [name, wanted, files] of cases) {
     const dir = build(files);
-    try { expect(name, checkLazyChunks(dir, ['dockview']), wanted); } finally { rmSync(dir, { recursive: true, force: true }); }
+    try { expect(name, checkLazyChunks(dir, ['data-panel-workspace-renderer']), wanted); } finally { rmSync(dir, { recursive: true, force: true }); }
   }
-  const pair = ['dockview', 'ProseMirror'];
+  const pair = ['data-panel-workspace-renderer', 'ProseMirror'];
   const editor = { 'index.html': page('/assets/index-a.js'), 'assets/DockEngine-c.js': engine, 'assets/Editor-d.js': 'const c="ProseMirror";' };
   expect('both engines lazy', checkLazyChunks(buildKept({ ...editor, 'assets/index-a.js': 'const L=()=>import("./DockEngine-c.js"),M=()=>import("./Editor-d.js");' }), pair), true);
   expect('editor in the entry', checkLazyChunks(buildKept({ ...editor, 'assets/index-a.js': 'import"./Editor-d.js";const L=()=>import("./DockEngine-c.js");' }), pair), false);

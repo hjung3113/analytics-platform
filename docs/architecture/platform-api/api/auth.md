@@ -60,6 +60,14 @@ SHA-256 hex digest, using the shared token hash function. Every cookie lookup
 Migration `0137_session_cookie_hash` deletes all old sessions; everyone must
 log in again once after the upgrade (owner decision, 2026-11-15).
 
+A cookie request to the feature API may name the Actor its screen belongs to in
+`X-AP-Session-Actor` (the `session.user.id` that bootstrap answered; #4342). When
+that is not the Actor of the cookie session, `requireSession` answers `401
+auth.session_invalid` before the handler runs. Without the header nothing is
+compared, and an API token call ignores it. The platform web app sends it with
+every feature JSON request. It narrows what a session may do and never grants
+anything: the Actor always comes from the cookie.
+
 `GET /me` requires a valid session and workspace membership; it returns the
 session Actor's identity, `workspace_id` and `platform_return_origins`:
 the origins configured in `PLATFORM_RETURN_ORIGINS` (FO ADR-0071), `[]` when
@@ -84,7 +92,7 @@ All six are session-only (cookie): a token call gets `403 permission.session_req
 
 **Token call authentication order** (root hooks, before routes):
 
-1. The rate limiter runs first: a Bearer call is keyed `<workspace_id>:token:<token_id>`; a token that authenticates gets that bucket (`POST /api/v1/menu-action` a separate mutation-sized one, 10/min); every rejected authentication (unknown, malformed, revoked, expired, wrong owner, empty credential) counts in the per-IP bucket. The outcome is resolved once and reused by step 2.
+1. The rate limiter runs first: a Bearer call is keyed `<workspace_id>:token:<token_id>`; a token that authenticates gets that bucket (`POST /api/v1/menu-action` a separate mutation-sized one, 10/min; `POST /api/v1/menu-query` stays in the 100/min token bucket and never uses the 600/min session menu-query bucket, even when a session cookie is also present); every rejected authentication (unknown, malformed, revoked, expired, wrong owner, empty credential) counts in the per-IP bucket. The outcome is resolved once and reused by step 2.
 2. `Authorization: Bearer …` present (the scheme alone, with an empty or blank credential, counts as present) → the cookie is ignored. Look up by SHA-256 (constant-time compare); the token must exist, be unrevoked and unexpired, belong to this workspace, and its owner must be the issuer (personal, not a system Actor) or a system Actor (service). Any failure is one `401 auth.token_invalid` (unknown, revoked, expired and malformed are indistinguishable) with the same response body. Failures tied to a stored token (`revoked`, `expired`, `owner_mismatch`, `workspace`) append an `api_token.auth_failed` audit row. `malformed` and `unknown` attempts write only a warning containing the parseable prefix and reason; they never query the system Actor or append audit rows.
 3. The route must set `config.tokenCallable`, else `403 permission.session_required` (+ `api_token.session_required_denied`). This is the route-level refusal only: a session-only or out-of-scope capability inside a token-callable menu port is the port's judged denial, `200 { outcome: 'forbidden' }`, audited as `api_token.session_required_denied` with `capability`.
 4. The request runs with a token auth context; `last_used_at`/`last_used_ip` are stamped at most once a minute. CSRF is not applied to a token call (no ambient credential); cookie requests are unchanged. A cookie request that is state-changing and carries `Sec-Fetch-Site` other than `same-origin` is refused with `403 permission.cross_site_request` before any handler ([ADR-0138](../../../adr/0138-cross-site-guard-for-cookie-state-changing-requests.md), [05](../05-permission-policy.md)).
@@ -106,7 +114,8 @@ on that Managed System. The requester must have Task-conversion authority on
 the target. An unknown, foreign-workspace or unauthorized target returns the
 same HTTP 404 `not_found.record` response. A malformed UUID returns HTTP 422
 `validation.failed`. When supplied together, both actor filters apply. Scoped
-responses are sent with `Cache-Control: no-store`.
+responses are sent with `Cache-Control: no-store`. A server without the Reference
+product refuses this filter with HTTP 422 `validation.failed`.
 
 The response is `{ actors: [{ id, display_name, email, role_level, actor_type }] }`.
 `actor_type` is `internal_member` or `system`; `role_level` remains

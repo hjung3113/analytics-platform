@@ -7,7 +7,7 @@ export type TooltipSegments = readonly (string | undefined)[];
 
 /**
  * The item tooltip of a chart kind that draws its items itself (every `AnalysisChart` kind: histogram, scatter, box plot, Pareto, Top-N bar,
- * heatmap, donut). The kind declares the hovered item's segments and the SDK renders the tooltip: the shared chart theme
+ * heatmap, donut, Sankey). The kind declares the hovered item's segments and the SDK renders the tooltip: the shared chart theme
  * (`chartTheme().tooltip`, which carries `CHART_TOOLTIP_FIT`),
  * so a line longer than the chart wraps inside it (#3496, #3498), and in HTML mode, whose formatter string ECharts sets as markup, so every
  * segment is escaped. A hover that is not one of the kind's items resolves to `undefined` and shows nothing.

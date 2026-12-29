@@ -1,50 +1,84 @@
-import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, lazy, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartBar, ChartNoAxesCombined, History, Inbox, ListTree, TriangleAlert } from 'lucide-react';
-import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type MenuViewPanels, type PanelDeclaration, type PanelInstance, type PanelInstanceInput } from '@ap/contracts';
-import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
+import { EQUIPMENT_SELECTION_DIMENSION, isAnswered, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type PanelInstanceInput } from '@ap/contracts';
+import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, AnalysisSelectionInstances, formatText, parseAnalysisSelection, useAnalysisSelectionInputs, useDrill, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useQueryContext, useSavedViewOpened, useSideBySide, type DrillNavigationOptions, type DrillTrailStep, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
-  AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
-  getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
+  AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, QueryView, StateMessage,
+  column, conditional, declaredWorkspace, DeclaredWorkspace, focusChartPlot, focusPageFallback, getAnalysisSelectionFilterBadge, panelSlots, preset, resolveAnalysisSelectionFilter, split, tabs, usePanelOptions, usePinnedPanels, useWorkspacePanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type MadeChartPanel, type NextAnalysisRows, type OpenPanel, type PanelOption, type PanelOptionValues, type WorkspacePanels, type WorkspacePlacement, type WorkspaceRole,
 } from '@ap/components';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { HW_TIME_MOTION_COLORS, HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
-import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_RANGE_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
+import { HW_TIME_EQUIPMENT_COMPARISON_MESSAGES, HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_RANGE_MESSAGES, HW_TIME_RUN_SOURCE_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { TREND_RANGE_OUTPUT } from '../../panels';
 import { formatSeconds } from '../../shared/format';
 import { useHwTimeLevel } from '../../shared/data';
 import { htmEmphasisStatus, htmGroupStatusView, htmStatusView } from '../../shared/htm';
 import { DAY_BASIS_ID, HW_TIME_DRILL, MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { CHART_MARK_KEYS, FRAME_MARK_KEY } from '../../shared/chartMarkKeys';
-import { frameMarksOverLimit, frameTarget, hasFrameMarks, isTrendFrameForSlot, useFrameMarks, withoutFrameMarks } from '../../shared/useFrameMarks';
+import { frameMarksOverLimit, frameMarkTarget, frameTarget, isTrendFrameForSlot, useFrameMarks } from '../../shared/useFrameMarks';
 import { equipmentDaysDisplay, useHwTimeFilterKeys, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
-import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
+import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, resolveTrendTarget, typeCheck, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
+import { describeRecentScreen } from '../../shared/recentScreen';
+import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, isTrendTarget, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
 import { TableRowDetailDrawer, type TableRowDetail } from '../table/TableRowDetailDrawer';
 import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
 import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
-import { FullPeriodTab, MOTION_ANSWERS, MotionAnswer, motionLayout } from './MotionRangePanels';
-import { createMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
+import { EquipmentComparisonPanel, type EquipmentComparisonTab } from './EquipmentComparisonPanel';
+import { MOTION_ANSWER_PANELS, MotionAnswer, type MotionAnswerId, type MotionDaysQuery } from './MotionRangePanels';
+import { NoticedBody, SelectionNotice, SelectionSummary, type NoticeReason } from './SelectionSummary';
+import { arriveAtRuns, NO_RUNS, runsScreenId, type RunsRequest } from './runsArrival';
+import { RunSourceTable } from './RunSourceTable';
+import { createMotionRangeSelection, motionRangeDrillPatch, NO_INPUTS, useMotionRangeSelection, useTrendBrush, useTrendRangeDates, type MotionDrillPath, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
-import { heatmapValues, hiddenMatrixPopulation, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
-import { buildSavedPanels, defaultPanels, defaultTableInput, exceedsPanelLimit, fillsTablePin, followPanel, heldOf, heldOutput, heldSourceFor, heldTableInput, isEquipmentOutput, isHeldSource, keepHeld, newPanelInstance, newFollowingTable, instanceSlot, keepPinned, noPanels, planAdd, planTableHold, preserveFollowingTable, SAME_PANEL_MAX, withFollowingTable, withFollowingTableAt, type AddedPanel, type AddIntent, type CustomPanels, type PanelConfiguration } from './heldPanels';
-import { CATALOG_IDS, DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT, HW_TIME_WORKSPACE_KEY, PREVIOUS_CHART_SHARE, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, stepPreset, workspaceOptions, type CatalogId, type Step, hierarchyChoice, pointMotions, unavailableHierarchyInput, type HierarchyInput } from './stepped';
+import { drawsBar, heatmapValues, hiddenBars, hiddenMatrixPopulation, VERDICT_CATEGORIES, verdictEmphasis } from './newPanelData';
+import { CATALOG_IDS, DEFAULT_TREND_SLOT, HW_TIME_WORKSPACE_KEY, chartRows, panelCatalog, projectBarData, rowLabel, stepOf, workspaceOptions, type CatalogId, type Step, hierarchyChoice, pointMotions, unavailableHierarchyInput, type HierarchyInput } from './stepped';
 import { panelDeclarations, panelRunTarget, projectDisplayInputs, projectQueryInputs, workspacePanelContext } from './panelDeclaration';
 
-import { RecipePanel } from './RecipeFace';
+/** The recipe and its source-counting model load only when a panel is turned over, so the screen chunk carries no `?raw` sources (v0.40 review-quality Q3). */
+const RecipeBack = lazy(() => import('./PanelRecipe'));
 import { ChartPanel } from './ChartPanel';
 import { HW_TIME_CHART_FIELDS } from '../../chartFields';
 
+/** `pins` values accepted on read only, so an address written by a newer build still opens after a rollback (#4493). Never catalog panels or writers. */
+const TOLERATED_FUTURE_PINS: readonly string[] = ['motion-distribution', 'motion-equipment'];
+
 /** Lowest plot height before its panel body scrolls (px). */
 const CHART_FILL_MIN = 200;
+/** Raw tables that open at once: one following and one held, to compare before and after (#2862 ②). */
+const SAME_PANEL_MAX = 2;
 const BAR_ROW_PITCH = 28;
+/** Raw tables, two at most, share one row below the step's panels so both can be read at once. */
+const RAW_TABLE_ROW: WorkspacePlacement = { row: 'table-pair' };
+/** The row of the Module step's own trend. */
+const TREND_ROW: WorkspacePlacement = { below: 40 };
 // Body heights in the picked layout. The workspace adds the tab strip to each row.
 const RAW_TABLE_STACK_HEIGHTS = { step: 405, trend: 255, table: 530 };
 const sourceRowId = (row: HwTimeTableRow) => row.id;
+
+function SelectionDistribution({ link, inputs, query, equipment, color, onOpen, fallback }: {
+  link?: MotionRangeLink;
+  inputs?: readonly PanelInstanceInput[];
+  query: MotionDaysQuery;
+  equipment: boolean;
+  color: Parameters<typeof MotionAnswer>[0]['color'];
+  onOpen: (id: string) => void;
+  fallback: ReactNode;
+}) {
+  const { range } = useMotionRangeSelection(link);
+  if (!link || (!equipment && !range && !link.brush)) return fallback;
+  return <NoticedBody notice={!link.distributionLinked && <SelectionNotice reason="detached" link={link} equipment={equipment} requestedRange={!!link.brush} />}>
+    <MotionAnswer id="motion-distribution" panel={panelDeclarations.distribution.id} link={link} inputs={inputs}
+      query={query} color={color} focus={null} onOpen={onOpen} />
+  </NoticedBody>;
+}
+
 export function chartStatuses(data: HwTimeMatrix, lang: 'ko' | 'en') {
   const byLabel = new Map(data.cells.map(cell => [rowLabel(cell.equipmentId, cell.moduleId), cell]));
   const pointStatusOf = (point: Pick<ChartPoint, 'x' | 'seriesId'>) => htmStatusView(byLabel.get(point.x)?.motions[point.seriesId], lang);
@@ -81,7 +115,6 @@ function matricesView(queries: MatrixQueries, required: readonly string[], body:
 function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter; currentId: string | null; onDrill: (id: string) => void; root: React.RefObject<HTMLDivElement | null> }) {
   const m = useMessages(S);
   const shared = useMessages(HW_TIME_MESSAGES);
-  const { setPage } = usePlatform();
   const path = currentId?.split('/') ?? [];
   const pathIds = path.map((_, index) => path.slice(0, index + 1).join('/'));
   const [expansion, setExpansion] = useState(() => ({ currentId, ids: new Set(pathIds) }));
@@ -105,8 +138,7 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
     const checks = filter.selectionFor(type.id);
     if (module) return checks.modules.includes(module);
     if (motion) return checks.motions.includes(motion);
-    if (checks.motions.length === type.motions.length) return true;
-    return checks.motions.length === 0 ? false : 'mixed';
+    return typeCheck(type, checks);
   };
   const onCheck = (id: string, checked: boolean) => {
     const [typeId, motion, module] = id.split('/');
@@ -125,7 +157,7 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
   };
   return <div ref={root} className="flex h-full min-h-0 flex-col gap-2 p-2">
     <div className="min-h-0 flex-1 overflow-auto"><LegendTree label={m('tree')} nodes={nodes} visible={visible} checkedOf={checkedOf} onCheck={onCheck}
-      onVisibleChange={() => setPage({ module: null, motion: null }, { replace: true })}
+      onVisibleChange={filter.checkAll}
       drillOnName canDrill={() => true} expanded={expansion.ids} onExpandedChange={ids => setExpansion({ currentId, ids })}
       currentId={currentId} currentLabel={m('current')} hint={m('treeHint')} onDrill={onDrill} /></div>
     {filter.unusable.length > 0 && <p className="t-caption text-text-secondary">{shared('filterUnusable')}: {filter.unusable.join(', ')}</p>}
@@ -133,12 +165,19 @@ function Hierarchy({ filter, currentId, onDrill, root }: { filter: HwTimeFilter;
   </div>;
 }
 
+/** The screens a measured point opens: its Module with that equipment, or the source runs behind it. */
+type PointView = 'module' | 'runs';
 type BarsProps = {
   depth: Step; queries: MatrixQueries; typeId: string | null; motionId: string | null; moduleId: string | null; filter: HwTimeFilter;
   values: PanelOptionValues;
   onOpenTrend: (target: string, row: string) => void;
+  onDrill: (id: string, row?: string) => void;
+  drillOptions: (id: string) => DrillNavigationOptions;
+  onCompareEquipment?: (mark: EquipmentComparisonTarget) => void;
+  onOpenPoint: (mark: EquipmentComparisonTarget, view: PointView) => void;
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
+  preservePublishedSelection?: boolean;
   highlightedValues?: readonly string[];
   markTarget?: string;
   retainMarkedPanel?: () => void;
@@ -187,27 +226,33 @@ function useMatrices(queries: MatrixQueries) {
 }
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
-function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
-  const { pageParam, setPage } = usePlatform();
+function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, onDrill, drillOptions, onCompareEquipment, onOpenPoint, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
+  const setPage = usePlatformSelector(platform => platform.setPage);
   const matrices = useMatrices(queries);
-  const row = pageParam('row');
-  const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
+  const row = usePageParam('row');
+  const verdict = verdictCodec.decode(usePageParam('verdict') ?? '');
   const revealTrend = useStableCallback(onOpenTrend);
+  const drillTo = useStableCallback(onDrill);
+  const compareEquipment = useStableCallback((mark: EquipmentComparisonTarget) => onCompareEquipment?.(mark));
+  const openPoint = useStableCallback(onOpenPoint);
   const write = useStableCallback(setPage);
   const markSelection = useFrameMarks(markTarget ?? frameTarget(previous ? 'previous' : 'current'), retainMarkedPanel);
-  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} setPage={write}
-    previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
+  return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} onDrill={drillTo} drillOptions={drillOptions} onCompareEquipment={onCompareEquipment ? compareEquipment : undefined} onOpenPoint={openPoint} setPage={write}
+    previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} preservePublishedSelection={preservePublishedSelection} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
 }
 
-const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
+const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, onDrill, drillOptions, onCompareEquipment, onOpenPoint, previous = false, allMotions = false, analysisSelectionOutput, preservePublishedSelection, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
+  const compare = useMessages(HW_TIME_EQUIPMENT_COMPARISON_MESSAGES);
+  const runSource = useMessages(HW_TIME_RUN_SOURCE_MESSAGES);
   const { lang } = useI18n();
   const data = typeId ? matrices[typeId] : undefined;
   const moduleType = filter.types.find(type => type.id === typeId);
   const legend = depth < 3 || allMotions;
   const [hiddenSeriesIds, setHiddenSeriesIds] = useState<ReadonlySet<string>>(() => new Set());
-  const shaped = chartRows({ depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, moduleType, motionId, moduleId, selection: filter.selectionFor, values, lang, allMotions, hiddenSeriesIds: legend ? hiddenSeriesIds : undefined });
+  const bars = { depth, matrices, typeOrder: filter.types.map(type => type.id), typeId, moduleType, motionId, moduleId, values, lang, allMotions };
+  const shaped = chartRows({ ...bars, selection: filter.selectionFor, hiddenSeriesIds: legend ? hiddenSeriesIds : undefined });
   const onVisibleSeriesChange = (ids: string[]) => {
     const shown = new Set(ids);
     setHiddenSeriesIds(previouslyHidden => {
@@ -223,11 +268,11 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   const title = barsTitle({ depth, typeId, motionId, moduleId, previous, allMotions });
   const drillLevel = previous ? undefined : HW_TIME_DRILL.levels[depth - 1]?.key;
   const drillValue = (point: ChartPoint) => depth === 3 ? point.x.split(' · ')[1] : point.seriesId;
+  const drillId = (value: string) => [...([typeId, motionId].slice(0, depth - 1)), value].join('/');
   const drill = (point: ChartPoint) => {
     const value = drillValue(point);
     if (!drillLevel || value === undefined) return;
-    const later = Object.fromEntries(HW_TIME_DRILL.levels.slice(depth).map(level => [level.key, null]));
-    setPage({ ...later, ...(depth === 1 && { [MOTION_BASIS_KEY]: null }), [drillLevel]: value, row: point.x, trend: null, focus: null });
+    onDrill(drillId(value), point.x);
   };
   const openTrend = (point: ChartPoint) => {
     const module = depth === 4 ? moduleId : point.x.split(' · ')[1];
@@ -256,18 +301,42 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     ? cell.moduleId === moduleId && cell.equipmentId === selected
     : rowLabel(cell.equipmentId, cell.moduleId) === selected));
   const activeCategory = hasObservation && shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
+  const canCompareEquipment = onCompareEquipment !== undefined && depth > 1;
+  /** The equipment, Module and Motion of a measured point. */
+  const pointMark = ({ x, seriesId, value }: ChartPoint): EquipmentComparisonTarget | undefined => {
+    if (depth === 1 || !typeId || value === null || !Number.isFinite(value)) return;
+    const [equipmentId, module] = depth === 4 ? [x, moduleId] : x.split(' · ');
+    if (!equipmentId || !module || !data?.equipment.includes(equipmentId)) return;
+    return { equipmentId, params: { moduleType: typeId, drillModule: module, drillMotion: seriesId } };
+  };
+  const markedPointKey = markSelection?.range == null && markSelection?.pointKeys?.length === 1 ? markSelection.pointKeys[0] : undefined;
+  const selectedComparison = (category: string) => {
+    if (markedPointKey === undefined) return;
+    // Display bindings identify a point by series and category, including when bars are stacked.
+    const series = shaped.series.find(item => shaped.visibleSeriesIds.includes(item.id) && JSON.stringify([item.id, category]) === markedPointKey);
+    const point = series?.points.find(([x]) => x === category);
+    return series && point ? pointMark({ x: category, seriesId: series.id, value: point[1] }) : undefined;
+  };
   const pointActions = (point: ChartPoint) => {
     const actions: ChartPointAction[] = [];
     const value = drillValue(point);
-    if (drillLevel && value !== undefined) actions.push({ id: 'drill', label: m('drillTo', { value }), onSelect: drill });
+    const source = pointMark(point);
+    if (source) {
+      const { moduleType, drillMotion, drillModule } = source.params;
+      if (moduleType !== typeId || drillMotion !== motionId || drillModule !== moduleId) actions.push({ id: 'module', label: m('openModule'), onSelect: () => onOpenPoint(source, 'module') });
+      actions.push({ id: 'runs', label: runSource('source'), onSelect: () => onOpenPoint(source, 'runs'), keepsFocus: true });
+    }
+    // At the Module choice «모듈 상세» is the step down.
+    if (drillLevel && value !== undefined && !(source && depth === 3)) actions.push({ id: 'drill', label: m('drillTo', { value }), onSelect: drill });
     if (depth > 1) actions.push({ id: 'trend', label: m('openTrend'), onSelect: openTrend });
+    if (source && canCompareEquipment) actions.push({ id: 'equipment-comparison', label: compare('action'), onSelect: () => onCompareEquipment?.(source), keepsFocus: true });
     return actions;
   };
   let chartId = previous ? 'hw-previous' : 'hw-current';
   if (allMotions) chartId = 'hw-module-motions';
   const scaleText = depth === 1 ? m('scaleTypes', { equipment: String(shaped.equipmentCount), types: String(filter.types.length) })
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
-  const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue } : undefined;
+  const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue, options: (value: string) => drillOptions(drillId(value)) } : undefined;
   const sourceMotion = allMotions ? null : motionId;
   const sourceType = filter.types.find(type => type.id === typeId) ?? filter.moduleType;
   const sourceMotions = sourceType ? filter.selectionFor(sourceType.id).motions : filter.motions;
@@ -282,10 +351,19 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     }),
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
+  const exclusions = drawsBar(shaped) ? [] : hiddenBars(bars, filter);
+  // The frame's tools sit in the panel head, so a chart the checks emptied leaves together with them.
+  if (exclusions.length) return <FilteredPanelNotice exclusions={exclusions} />;
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
-      highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput} markSelection={markSelection}
-      nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
+      highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
+      markSelection={markSelection && canCompareEquipment && analysisSelectionOutput && preservePublishedSelection
+        ? { ...markSelection, publishOnPointClick: false } : markSelection}
+      nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill || canCompareEquipment} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
+      selectionActions={canCompareEquipment ? ({ from, to }) => {
+        const source = from === to && selectedComparison(from);
+        return source && <Button type="button" size="toolbar" onClick={() => onCompareEquipment?.(source)}>{compare('action')}</Button>;
+      } : undefined}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
       legend={legend} visibleSeriesIds={shaped.visibleSeriesIds} onVisibleSeriesChange={legend ? onVisibleSeriesChange : undefined}
       legendPlacement="bottom" toolsReveal="always" xType="category" orientation="horizontal" stacked
@@ -318,7 +396,7 @@ function Heatmap({ query, filter, typeId, motionId, verdict, markSelection }: {
 }) {
   const m = useMessages(S);
   const { lang } = useI18n();
-  const { setPage } = usePlatform();
+  const setPage = usePlatformSelector(platform => platform.setPage);
   const checks = filter.selectionFor(typeId);
   const exclusion = filterExclusion(filter, typeId, null, motionId);
   // «상세» highlights the equipment–Module row and opens the workspace's equipment drawer with values per Module (#3639).
@@ -339,192 +417,28 @@ function Heatmap({ query, filter, typeId, motionId, verdict, markSelection }: {
   }}</QueryView>;
 }
 
-function declaredPanelId(instance: PanelInstance): string | undefined {
-  return instance.source.kind === 'declared' ? instance.source.panel : undefined;
-}
-
-/**
- * The configuration for this render. Another user or Scope clears local additions. Opening a view can change the step and query Context in the
- * same navigation, so an open carries across that change. Connection edits stay within their owner.
- * Ordinary additions reset on a query change, and a drill in the same query keeps held tables.
- */
-function resetConfig(state: { owner: string; query: string; config: PanelConfiguration; opening: boolean }, owner: string, query: string, samePopulation: boolean): PanelConfiguration | undefined {
-  if (state.owner !== owner) return defaultPanels;
-  if (samePopulation || state.opening) return;
-  if (state.config.kind === 'custom' && state.config.connectionsEdited) return;
-  if (state.query === query) return { ...keepHeld(state.config), viewId: state.config.viewId };
-  return keepPinned(state.config);
-}
-
-function droppedWorkspaceSlots(previous: PanelConfiguration, next: PanelConfiguration): string[] {
-  if (previous.kind !== 'custom') return [];
-  const kept = new Set(next.kind === 'custom' ? next.added.map(panel => panel.slot) : []);
-  return [...new Set(previous.added
-    .filter(panel => panel.slot !== 'current' && !kept.has(panel.slot))
-    .map(panel => panel.slot))];
-}
-
-type PendingWorkspaceRemoval = {
-  owner: string;
-  viewId: string | undefined;
-  ids: readonly string[];
-};
-
-function useWorkspacePanels(owner: string, query: string, step: Step, {
-  pinned, publisherFor, unpin,
-}: { pinned: readonly string[]; publisherFor: (config: PanelConfiguration, at?: Step) => ReturnType<typeof selectionPublisher>; unpin: (id: string) => void }) {
-  const population = JSON.stringify([step, query]);
-  const [state, setState] = useState<{
-    owner: string;
-    query: string;
-    population: string;
-    config: PanelConfiguration;
-    opening: boolean;
-    clearTablePin: boolean;
-    lifetime: object;
-    pendingRemoval: PendingWorkspaceRemoval | null;
-    removed: { ids: readonly string[]; seq: number } | null;
-  }>(() => ({ owner, query, population, config: defaultPanels, opening: false, clearTablePin: false, lifetime: {}, pendingRemoval: null, removed: null }));
-  const samePopulation = state.population === population;
-  const reset = resetConfig(state, owner, query, samePopulation);
-  const next = reset ?? state.config;
-  const config = withFollowingTable(next, pinned.includes('table'));
-  const lifetime = reset ? {} : state.lifetime;
-  const sameLayoutScope = state.owner === owner && state.config.viewId === config.viewId;
-  const dropped = reset && sameLayoutScope ? droppedWorkspaceSlots(state.config, next) : [];
-  const existingPending = sameLayoutScope && state.pendingRemoval?.owner === owner && state.pendingRemoval.viewId === config.viewId
-    ? state.pendingRemoval.ids : [];
-  const pendingIds = dropped.length > 0 ? [...new Set([...existingPending, ...dropped])] : existingPending;
-  const pendingRemoval: PendingWorkspaceRemoval | null = pendingIds.length > 0 ? { owner, viewId: config.viewId, ids: pendingIds } : null;
-  if (state.owner !== owner || !samePopulation || state.opening || config !== next) {
-    // A following-table allocation alone keeps a pending address-pin clear.
-    const clearTablePin = state.owner === owner && samePopulation && !state.opening && state.clearTablePin;
-    setState({ owner, query, population, config, opening: false, clearTablePin, lifetime, pendingRemoval, removed: state.removed });
-  }
-  const deliverRemoved = useCallback((expectedOwner: string, expectedViewId: string | undefined) => {
-    setState(current => {
-      const pending = current.pendingRemoval;
-      if (!pending || pending.owner !== expectedOwner || pending.viewId !== expectedViewId) return current;
-      if (current.owner !== expectedOwner || current.config.viewId !== expectedViewId) {
-        return { ...current, pendingRemoval: null };
-      }
-      return {
-        ...current,
-        pendingRemoval: null,
-        removed: { ids: pending.ids, seq: (current.removed?.seq ?? 0) + 1 },
-      };
-    });
-  }, []);
-  useLayoutEffect(() => {
-    if (!state.clearTablePin) return;
-    // Clear the address pin only after the hold plan commits successfully.
-    unpin('table');
-    setState(current => ({ ...current, clearTablePin: false }));
-  }, [state.clearTablePin, unpin]);
-  const projectCandidates = (candidate: CustomPanels, { acrossSteps = false } = {}): [MenuViewPanels, ...MenuViewPanels[]] => {
-    candidate = preserveFollowingTable(candidate);
-    const atStep = (at: Step) => {
-      const { source, reserved } = publisherFor(candidate, at);
-      return buildSavedPanels(candidate, acrossSteps ? undefined : at, reserved ?? source);
-    };
-    const current = atStep(step);
-    if (!acrossSteps || step === 4) return [current];
-    // The module step can need a separate saved chart in place of a shared output-only reference.
-    return [current, atStep(4)];
-  };
-  const project = (candidate: CustomPanels, options?: { acrossSteps?: boolean }) => {
-    const [current, module] = projectCandidates(candidate, options);
-    return module && exceedsPanelLimit(module) ? module : current;
-  };
-  const overflows = (plan: ReturnType<typeof planAdd>) => plan.overflows
-    || (plan.config !== null && exceedsPanelLimit(project(plan.config, { acrossSteps: plan.config.connectionsEdited })));
-  // A rejected mapping draft in the settings drawer (#2762 ③); the drawer clears it when accepted, discarded or closed.
-  const [saveBlocked, setSaveBlocked] = useState<Text>();
-  useSavedViewPanels({
-    lifetime,
-    saveBlocked,
-    value: config.kind === 'custom' ? project(config) : null,
-    onOpen: (outcome, viewId) => {
-      let next: PanelConfiguration;
-      switch (outcome) {
-        case null: next = defaultPanels; break;
-        case 'unreadable': next = { kind: 'unreadable' }; break;
-        default: {
-          const added: AddedPanel[] = [];
-          const sources: PanelInstance[] = [];
-          for (const instance of outcome.instances) {
-            if (isHeldSource(instance)) sources.push(instance);
-            else added.push({ slot: instanceSlot(instance), instance });
-          }
-          next = { kind: 'custom', added, sources };
-        }
-      }
-      setState(current => ({ ...current, config: { ...next, viewId }, opening: true, lifetime: {}, pendingRemoval: null }));
-    },
-    onViewIdChange: viewId => setState(current => current.config.viewId === (viewId ?? undefined) ? current
-      : { ...current, config: { ...current.config, viewId: viewId ?? undefined }, pendingRemoval: null }),
-  });
-  /** Every add path: refused as a whole when the saved panels would pass the v1 limit (R C2); `slot` is what it opened or reveals. */
-  const add = (id: string, intent?: AddIntent, options?: { materialize?: boolean; pin?: boolean; targetSlot?: string }): { ok: boolean; slot: string } => {
-    const plan = planAdd(config, id, step, intent, options?.materialize, options?.targetSlot);
-    if (overflows(plan)) return { ok: false, slot: plan.slot };
-    const pinAlias = options?.pin && id !== 'table' && plan.slot !== id;
-    if (plan.config || pinAlias) setState(current => {
-      const { viewId, followingTable, pinSlots } = current.config;
-      return { ...current, config: {
-        ...(plan.config ?? current.config),
-        viewId, followingTable,
-        pinSlots: pinAlias ? new Map(pinSlots).set(id, plan.slot) : pinSlots,
-      } };
-    });
-    return { ok: true, slot: plan.slot };
-  };
-  /** A chart made from settings (#2761) joins the added panels in its own slot; refused like any add past the v1 limit. */
-  const addChart = (instance: PanelInstance, { pin }: { pin: boolean }): { ok: boolean; slot: string } => {
-    const slot = instanceSlot(instance);
-    const custom = config.kind === 'custom' ? config : { ...noPanels, viewId: config.viewId, followingTable: config.followingTable, pinSlots: config.pinSlots };
-    const next: CustomPanels = { ...custom, added: [...custom.added, { slot, instance, ...(pin && { pinned: true as const }) }] };
-    if (exceedsPanelLimit(project(next, { acrossSteps: next.connectionsEdited }))) return { ok: false, slot };
-    setState(current => ({ ...current, config: { ...next, viewId: current.config.viewId } }));
-    return { ok: true, slot };
-  };
-  const forgetPin = (id: string) => setState(current => {
-    if (!current.config.pinSlots?.has(id)) return current;
-    const pinSlots = new Map(current.config.pinSlots);
-    pinSlots.delete(id);
-    return { ...current, config: { ...current.config, pinSlots } };
-  });
-  /** «따라가기로 바꾸기»: the panel drops its held values and reads the URL again. */
-  const follow = (slot: string) => setState(current => current.config.kind !== 'custom' ? current : { ...current, config: { ...current.config,
-    added: current.config.added.map(panel => panel.slot === slot ? followPanel(panel) : panel) } });
-  const remove = (instanceId: string) => setState(current => {
-    if (current.config.kind !== 'custom') return current;
-    const disconnect = (instance: PanelInstance) => {
-      const inputs = instance.inputs.filter(input => !input.from.startsWith(`${instanceId}.`));
-      return inputs.length === instance.inputs.length ? instance : { ...instance, inputs };
-    };
-    const added = current.config.added.filter(panel => panel.instance.id !== instanceId)
-      .map(panel => ({ ...panel, instance: disconnect(panel.instance) }));
-    return { ...current, config: { ...current.config, added, sources: current.config.sources.map(disconnect) } };
-  });
-  /** A connection edit keeps the configuration across drills and queries; a mapping-only edit keeps the reset rules as they were (#2762). */
-  const editConnections = (config: CustomPanels, { connections }: { connections: boolean }) => setState(current => ({ ...current,
-    config: { ...config, ...(connections && { connectionsEdited: true as const }), viewId: current.config.viewId } }));
-  const planHold = (candidate: PanelConfiguration, slot: string, chip: AnalysisSelectionChip, from?: string) =>
-    planTableHold(withFollowingTableAt(candidate, slot), slot, chip, next => projectCandidates(next, { acrossSteps: next.connectionsEdited }), from);
-  const holdTable = (slot: string, chip: AnalysisSelectionChip, options: { from?: string; clearPin: boolean }) => setState(current => {
-    if (current.owner !== owner || current.population !== population) return current;
-    const plan = planHold(current.config, slot, chip, options.from);
-    if (plan.kind === 'refused') return current;
-    // A hold is a local edit: the configuration keeps its view and pin slots, and its following table unless the hold took it over (#3080).
-    const { viewId, followingTable, pinSlots } = current.config;
-    const kept = followingTable && instanceSlot(followingTable) !== slot ? followingTable : undefined;
-    return { ...current, config: { ...plan.config, viewId, followingTable: kept, pinSlots }, clearTablePin: current.clearTablePin || options.clearPin };
-  });
-  return { config, removed: state.removed, pendingRemoval, deliverRemoved, add, addChart, setSaveBlocked, remove, follow, forgetPin, editConnections, project, holdTable,
-    planHold: (slot: string, chip: AnalysisSelectionChip, from?: string) => planHold(config, slot, chip, from),
-    additionOverflows: (id: string) => overflows(planAdd(config, id, step)) };
-}
+const markFor = (key: string) => ({ marks: { key } });
+/** Which panels are open and what each one keeps through a drill, a query change, a pin and a save (#4493). */
+const PANELS = panelSlots({
+  source: { panel: panelDeclarations.moduleMotions.id, role: { id: 'current', depth: 4 }, reserved: 'held-source' },
+  keep: { depth: 'held', query: 'pinned' }, pins: 'pins', toleratedPins: TOLERATED_FUTURE_PINS, layoutPerView: true,
+  // D6, open with the owner: a panel only its pin opened has no «삭제». Delete this line if it should.
+  closePinned: false,
+  // D7, open with the owner: a chart a hold took its values from cannot go. Delete this line if it can.
+  closeSource: false,
+  panels: {
+    table: { beside: 'table-held', forward: true, inputs: { [MOTION_EQUIPMENT_KEY]: { dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' } } },
+    trend: { address: { item: 'trend' }, clears: [TREND_RANGE_OUTPUT.key], role: { depth: 4, slot: DEFAULT_TREND_SLOT },
+      marks: { key: FRAME_MARK_KEY, of: (raw, slot) => isTrendFrameForSlot(frameMarkTarget(raw) ?? '', slot) } },
+    moduleMotions: { marks: { key: FRAME_MARK_KEY, of: (raw, slot) => frameMarkTarget(raw) === frameTarget(slot) } },
+    heatmap: markFor(CHART_MARK_KEYS.heatmap), scatter: markFor(CHART_MARK_KEYS.scatter), donut: markFor(CHART_MARK_KEYS.donut),
+    pareto: markFor(CHART_MARK_KEYS.pareto), equipmentDays: markFor(CHART_MARK_KEYS.equipmentDays),
+    distribution: {}, motionTable: {}, boundHistory: {},
+  },
+});
+type Panels = WorkspacePanels<undefined>;
+/** What the workspace on screen answers for the page: the range a drill keeps, and what else ends with a closed panel. */
+type Mounted = { owner: string; options: (next: MotionDrillPath) => DrillNavigationOptions; closed: (panel: OpenPanel, cleared: readonly string[]) => void };
 
 function WorkspaceFocusDrawer({ focus, opens, moduleStep, onClose }: {
   focus: string; opens: number; moduleStep: boolean; onClose: () => void;
@@ -556,11 +470,20 @@ function readChartMarks(read: MenuPlatform['pageParams']) {
   return { marks, overLimit };
 }
 
+function workspaceTrendTarget(path: Parameters<typeof workspacePanelContext>[0]) {
+  return panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext(path)));
+}
+
 export function AnalysisWorkspace() {
+  const { invalid: invalidDrill } = useDrill();
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
   const m = useMessages(S);
-  const { pageParam, pageParams, setPage, session, revision } = usePlatform();
+  const pageParam = usePlatformSelector(platform => platform.pageParam);
+  const pageParams = usePlatformSelector(platform => platform.pageParams);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const session = usePlatformSelector(platform => platform.session);
+  const revision = usePlatformSelector(platform => platform.revision);
   const { marks, overLimit } = useMemo(() => readChartMarks(pageParams), [pageParams]);
   const context = useQueryContext();
   const [detailOpens, setDetailOpens] = useState(0);
@@ -570,44 +493,37 @@ export function AnalysisWorkspace() {
   const dayPanel = step === 3 && pageParam(MOTION_BASIS_KEY) === DAY_BASIS_ID ? panelDeclarations.equipmentDays : null;
   const owner = JSON.stringify([session.user.id, revision, context.scopeId]);
   const workspaceOwner = JSON.stringify([owner, context]);
+  const mounted = useRef<Mounted | null>(null);
+  const register = useCallback((options: Mounted['options'], closed: Mounted['closed']) => {
+    const registration = { owner: workspaceOwner, options, closed };
+    mounted.current = registration;
+    return () => { if (mounted.current === registration) mounted.current = null; };
+  }, [workspaceOwner]);
   const options = useMemo(() => workspaceOptions(step), [step]);
   const state = usePanelOptions(options);
-  const pins = usePinnedPanels('pins', CATALOG_IDS);
+  const pinKey = usePinnedPanels('pins', CATALOG_IDS);
   const trend = pageParam('trend');
+  const trendBrush = useTrendBrush();
   const catalog = useMemo(() => panelCatalog({ step, typeId, motionId, moduleId, trend }), [step, typeId, motionId, moduleId, trend]);
-  const { pinned } = pins;
-  const publisherFor = useCallback((config: PanelConfiguration, at = step) => {
-    const available = at === step ? catalog : panelCatalog({ step: at, typeId, motionId, moduleId, trend });
-    return selectionPublisher(config, available, at, trend, pinned, at === step ? dayPanel : null);
-  }, [catalog, step, typeId, motionId, moduleId, trend, pinned, dayPanel]);
-  const savedPanels = useWorkspacePanels(owner, JSON.stringify(context), step, { pinned, publisherFor, unpin: pins.unpin });
-  const publisher = useMemo(() => publisherFor(savedPanels.config), [publisherFor, savedPanels.config]);
-  // A saved view can pin a panel the catalog no longer has. Its reason slot shows the panel, so the opened address drops that pin
-  // (one replace) instead of warning; until then the rule accepts it. A plain address with an unknown pin still warns.
-  const missingPins = savedPanels.config.kind === 'custom' ? savedPanels.config.added.flatMap(({ instance }) => {
-    const panel = declaredPanelId(instance);
-    return panel !== undefined && !CATALOG_IDS.some(id => id === panel) ? [panel] : [];
-  }) : [];
-  const pinRules = pins.rules.map(rule => ({ ...rule, valid: (raw: string) => rule.valid(raw) || missingPins.includes(raw) }));
-  const rawPins = pageParams('pins');
-  const stalePins = rawPins.filter(id => missingPins.includes(id));
-  const stalePinsKey = JSON.stringify([rawPins, stalePins]);
-  useEffect(() => {
-    if (stalePins.length === 0) return;
-    const rest = rawPins.filter(id => !stalePins.includes(id));
-    setPage({ pins: rest.length > 0 ? rest : null }, { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `stalePinsKey` is the value identity of `rawPins`/`stalePins`
-  }, [stalePinsKey, setPage]);
+  const panels = useWorkspacePanels(PANELS, {
+    depth: step, depthOf: param => stepOf(param('moduleType'), param('drillMotion'), param('drillModule')),
+    status: Object.fromEntries(catalog.map(({ id, requirement }) => [id, requirement ? 'denied' as const : 'ready' as const])),
+    away: dayPanel ? [dayPanel.id] : [], onClosed: (panel, cleared) => mounted.current?.closed(panel, cleared),
+  });
+  // A saved view can pin a panel the catalog no longer has. The hook takes that pin out of the address; until then the rule accepts it.
+  // A plain address with an unknown pin still warns.
+  const pinRules = pinKey.rules.map(rule => ({ ...rule, valid: (raw: string) => rule.valid(raw) || panels.missingPins.includes(raw) || TOLERATED_FUTURE_PINS.includes(raw) }));
   const selectionInputs = useAnalysisSelectionInputs(panelDeclarations.table.id);
   const selectionRejected = selectionInputs.rejected.includes(MOTION_EQUIPMENT_KEY);
   const keys = useHwTimeDrillRules(undefined, [...state.rules, ...pinRules,
+    { key: COMPARE_SOURCE_KEY, label: HW_TIME_EQUIPMENT_COMPARISON_MESSAGES.source, repeated: true, valid: raw => !!readComparisonTarget(raw) },
+    { key: COMPARE_ACTIVE_KEY, label: HW_TIME_EQUIPMENT_COMPARISON_MESSAGES.action, valid: raw => !!readComparisonTarget(raw) },
+    { key: DISTRIBUTION_LINK_KEY, label: MOTION_ANSWER_PANELS['motion-distribution'].title, valid: raw => raw === DISTRIBUTION_DETACHED },
+    { key: TABLE_VIEW_KEY, label: HW_TIME_RUN_SOURCE_MESSAGES.source, valid: raw => raw === TABLE_VIEW_RUNS },
     { key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: raw => HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'verdict', label: N.verdict, valid: raw => verdictCodec.decode(raw) !== null },
     { key: 'date', label: N.date, valid: raw => validPanelDate(raw, context.from, context.to) },
-    { key: 'trend', label: S.trend, valid: raw => {
-      const parts = raw.split('/');
-      return parts.length === 2 && parts.every(isHierarchyId);
-    } },
+    { key: 'trend', label: S.trend, valid: isTrendTarget },
     { key: MOTION_EQUIPMENT_KEY, label: S.selectionEquipment, repeated: true, valid: raw => !selectionRejected && HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'row', label: HW_TIME_WORKSPACE_MESSAGES.activeRow, valid: raw => {
       if (HW_TIME_EQUIPMENT_ID_PATTERN.test(raw)) return true;
@@ -657,17 +573,24 @@ export function AnalysisWorkspace() {
   const typeIds = types.map(type => type.id);
   const firstType = typeIds[0];
   const required = step <= 2 ? typeIds : typeId === null ? [] : [typeId];
-  return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
+  // Validate applicability before enabling any additional matrix request for a restored tab.
+  const comparisonTargets = admittedComparisons(pageParams(COMPARE_SOURCE_KEY), filter.selectionFor);
+  const requiredMatrices = [...new Set([...required, ...comparisonTargets.map(target => target.params.moduleType)])];
+  const stepOptions = (trail: readonly DrillTrailStep[]): DrillNavigationOptions => {
+    const next = { type: trail[0]?.value ?? null, motion: trail[1]?.value ?? null, module: trail[2]?.value ?? null };
+    if (mounted.current?.owner === workspaceOwner) return mounted.current.options(next);
+    // Without a mounted workspace, only the address can supply a range.
+    const target = workspaceTrendTarget({ step, typeId, motionId, moduleId, trend });
+    const { page } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
+      target, brush: trendBrush ? pageParam(TREND_RANGE_OUTPUT.key) : null });
+    return { page };
+  };
+  return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={panels.selection.instances} publishers={panels.selection.publishers}>
     {markNotice}
-    <DrillLayout fill>
-      <DetailOpenContext value={detailOpened}>{firstType !== undefined && <MatrixSource type={firstType} types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks }} values={state.values} onChange={state.setValue}
-        onDrill={id => {
-          const [type, motion, module] = id.split('/');
-          if (type === undefined) return;
-          const sameMotion = !!motion && type === typeId && motion === motionId;
-          setPage({ moduleType: type, drillMotion: motion ?? null, drillModule: module ?? null,
-            [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: null, trend: null, focus: null });
-        }} />}</MatrixSource>}</DetailOpenContext>
+    <DrillLayout fill stepOptions={stepOptions} recentScreens={screen => describeRecentScreen(screen, lang, types, hierarchy.status === 'done')}>
+      {!invalidDrill && firstType !== undefined && <DetailOpenContext value={detailOpened}>
+        <MatrixSource type={firstType} types={typeIds} required={requiredMatrices}>{queries => <Workspace {...{ workspaceOwner, step, queries, filter, typeId, motionId, moduleId, options, trend, panels, catalog, dayPanel, marks, comparisonTargets, register }} values={state.values} onChange={state.setValues} />}</MatrixSource>
+      </DetailOpenContext>}
     </DrillLayout>
   </AnalysisSelectionInstances>
     {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} opens={detailOpens}
@@ -675,20 +598,24 @@ export function AnalysisWorkspace() {
   </HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */
-function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highlightedValues'> & { instanceId?: string }) {
+function SelectionSourceBars({ instanceId, ...props }: Omit<BarsProps, 'highlightedValues' | 'preservePublishedSelection'> & {
+  instanceId?: string;
+}) {
   const panelId = panelDeclarations.moduleMotions.id;
   const { highlighted, selection } = useAnalysisSelectionOutput(panelId, MOTION_EQUIPMENT_KEY, { instanceId, subscribeHighlight: instanceId !== undefined });
   const showingPrevious = props.typeId ? props.queries[props.typeId]?.showingPrevious : false;
   const output = useMemo(() => showingPrevious ? null : { panelId, key: MOTION_EQUIPMENT_KEY, instanceId }, [showingPrevious, instanceId, panelId]);
   const highlightedValues = highlighted && selection?.shape === 'set' ? selection.values : noHighlightedEquipment;
-  return <Bars {...props} highlightedValues={instanceId ? highlightedValues : undefined} analysisSelectionOutput={instanceId ? output : undefined} />;
+  const preservePublishedSelection = selection?.shape === 'set' && selection.values.length > 0;
+  return <Bars {...props} highlightedValues={instanceId ? highlightedValues : undefined}
+    analysisSelectionOutput={instanceId ? output : undefined} preservePublishedSelection={preservePublishedSelection} />;
 }
 
 type TableSelectionSource = Parameters<typeof resolveAnalysisSelectionFilter>[0]['source'];
 
 function tableSelection(read: ReturnType<ReturnType<typeof useAnalysisSelectionReader>>, source: TableSelectionSource, {
-  unread = false, inputs = [], urlUse,
-}: { unread?: boolean; inputs?: readonly PanelInstanceInput[]; urlUse?: PanelInstanceInput['use'] } = {}) {
+  unread = false, inputs = [],
+}: { unread?: boolean; inputs?: readonly PanelInstanceInput[] } = {}) {
   const { applied, rejectedHeld, requestedFilters, unavailableSources } = read;
   const input = inputs.find(input => input.key === MOTION_EQUIPMENT_KEY);
   const failedHold = unread || rejectedHeld.includes(MOTION_EQUIPMENT_KEY);
@@ -698,20 +625,20 @@ function tableSelection(read: ReturnType<ReturnType<typeof useAnalysisSelectionR
   const problem = failedSource ? 'followUnavailable' : holdProblem;
   const blocked = failedSource || (failedHold && input?.use !== 'highlight');
   const received = applied.filter(input => input.key === MOTION_EQUIPMENT_KEY);
-  const appliedFilter = received.find(input => (urlUse ?? input.use) === 'filter');
+  const appliedFilter = received.find(input => input.use === 'filter');
   const filter = resolveAnalysisSelectionFilter({
-    requested: urlUse !== 'highlight' && requestedFilters.includes(MOTION_EQUIPMENT_KEY),
+    requested: requestedFilters.includes(MOTION_EQUIPMENT_KEY),
     applied: appliedFilter?.selection,
     source,
   });
-  const highlighted = received.find(input => (urlUse ?? input.use) === 'highlight')?.selection;
+  const highlighted = received.find(input => input.use === 'highlight')?.selection;
   return { problem, blocked, filter, highlightedRowIds: highlighted?.shape === 'set' ? highlighted.values : undefined } as const;
 }
 
 const filteredEquipment = ({ filter, blocked }: ReturnType<typeof tableSelection>) =>
   !blocked && filter.kind === 'filtered' && filter.selection.shape === 'set' ? filter.selection.values : undefined;
 
-function WorkspaceTable({ selection, local }: { selection: ReturnType<typeof tableSelection>; local: boolean }) {
+function WorkspaceTable({ selection, local, onDrill }: { selection: ReturnType<typeof tableSelection>; local: boolean; onDrill: BarsProps['onDrill'] }) {
   const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { problem, blocked, filter, highlightedRowIds } = selection;
   const detailOpened = use(DetailOpenContext);
@@ -719,156 +646,66 @@ function WorkspaceTable({ selection, local }: { selection: ReturnType<typeof tab
     {problem && <div role="alert"><StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace(problem)} /></div>}
     {!blocked && (filter.kind === 'waiting' ? <LoadingBlock /> :
       <RawTablePanel params={{}} linked equipment={filteredEquipment(selection)} highlightedRowIds={highlightedRowIds} local={local} addressFocusOwner="workspace"
-        onOpenFocus={detailOpened} />)}
+        onOpenFocus={detailOpened} onDrill={onDrill} />)}
   </>;
 }
 
-function HeldWorkspaceTable({ inputs, unread, source, local }: {
+function HeldWorkspaceTable({ inputs, unread, source, local, onDrill }: {
   inputs: readonly PanelInstanceInput[];
   unread: boolean;
   source: TableSelectionSource;
   local: boolean;
+  onDrill: BarsProps['onDrill'];
 }) {
   const read = useAnalysisSelectionReader(panelDeclarations.table.id)(inputs);
-  return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} local={local} />;
+  return <WorkspaceTable selection={tableSelection(read, source, { unread, inputs })} local={local} onDrill={onDrill} />;
 }
 
-function HeldTablePanel({ instance, instances, ...table }: {
-  instance: PanelInstance;
-  instances: readonly PanelInstance[];
-  source: TableSelectionSource;
-  local: boolean;
-}) {
-  const { held, unread } = useMemo(() => heldOf(instance, instances), [instance, instances]);
-  return <HeldAnalysisSelections held={held}><HeldWorkspaceTable {...table} inputs={instance.inputs} unread={unread} /></HeldAnalysisSelections>;
-}
-
-const declarationOf = (id: string): PanelDeclaration | undefined => Object.hasOwn(panelDeclarations, id) ? panelDeclarations[id as CatalogId] : undefined;
-
-function settingsInstance(slot: string, declaration: PanelDeclaration | undefined, stored: PanelInstance | undefined, instances: readonly PanelInstance[]): PanelInstance {
-  const instance = stored ?? newPanelInstance(slot, declaration?.id ?? slot, instances.map(instance => instance.id));
-  const outputs = declaration?.outputs.flatMap(({ key, selection }) =>
-    selection && !instance.outputs.some(output => output.key === key) ? [{ key, dimension: selection.dimension, shape: selection.shape }] : []);
-  return outputs?.length ? { ...instance, outputs: [...instance.outputs, ...outputs] } : instance;
-}
-
-/**
- * The raw table slots in order (#2862 ②): the first two open, a saved view may hold more (R C13); two share a row of their own. Titles,
- * layout, «새 패널» and the address ownership all read this one state (R C14).
- */
-function rawTables(slots: readonly { id: string; instance?: PanelInstance; item?: { id: string; disabledReason?: Text } }[]) {
-  const all = slots.filter(({ item }) => item?.id === 'table' && !item.disabledReason);
-  const open = all.slice(0, SAME_PANEL_MAX);
-  const held = open.map(({ instance }) => instance !== undefined && holdsSelection(instance));
-  const second = open[1]?.id;
-  const sameMode = second !== undefined && held[0] === held[1];
-  const otherMode: AddIntent['mode'] = held[0] ? 'follow' : 'hold';
-  return {
-    open,
-    // The declared slot owns the linked pin when open, regardless of the saved order.
-    pinSlot: open.find(({ id }) => id === 'table')?.id ?? open[0]?.id,
-    overflow: new Set(all.slice(SAME_PANEL_MAX).map(({ id }) => id)),
-    /** The address's row, page and sort belong to the first; the second keeps its own (R C7). */
-    local: (id: string) => second === id,
-    /** Two of one mode: the second is numbered (R C5). */
-    numbered: (id: string) => sameMode && second === id,
-    /** One open, or two of one mode: «새 패널» still offers the other mode, which changes the later one (R C3, C5). */
-    again: open.length === 1 || sameMode ? otherMode : undefined,
-  };
-}
+const equipmentOutput = { key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' } as const;
 
 type DayPanel = typeof panelDeclarations.equipmentDays | null;
-
-const catalogPinSlot = (config: PanelConfiguration, id: string) => config.pinSlots?.get(id) ?? id;
+type CatalogItem = ReturnType<typeof panelCatalog>[number];
+/** What marks and the equipment selection call an open panel. The Module step's own trend has a dock place of its own, but they say `trend`. */
+const nameOf = ({ by, slot }: OpenPanel) => by === 'role' ? 'trend' : slot;
 
 const catalogMarkKey = (id: CatalogId) => Object.hasOwn(CHART_MARK_KEYS, id) ? CHART_MARK_KEYS[id as keyof typeof CHART_MARK_KEYS] : undefined;
 // With a verdict filter, an explicit empty selection overrides the donut's legacy followed slice.
 const NO_DONUT_MARK = '[]';
 
-function workspaceExtraPanels(config: PanelConfiguration, catalog: ReturnType<typeof panelCatalog>, step: Step, trend: string | null,
-  pinned: readonly string[], dayPanel: DayPanel) {
-  const added = config.kind === 'custom' ? config.added : [];
-  const extras = added.filter(panel => panel.slot !== 'current' && (step !== 4 || panel.slot !== 'trend')).map(({ slot, instance, heldFrom }) => ({
-    id: slot, instance, heldFrom, item: catalog.find(item => item.id === declaredPanelId(instance)),
-  }));
-  const autoIds = new Set([...pinned, ...(trend || step === 4 ? ['trend'] : [])]);
-  // A pinned raw table uses its future instance slot even before an edit materializes it.
-  const followingTable = config.followingTable ?? newFollowingTable(config);
-  const taken = new Set(extras.map(extra => extra.id));
-  const automatic = [...autoIds].flatMap(id => {
-    const item = catalog.find(item => item.id === id);
-    // The pinned raw table is the following one: it is not drawn again while a following instance is open, or when two tables already are
-    // (#2862 ②). A held table alone (kept across a drill) leaves it drawn. Other panels keep their own slot rule (R C11).
-    const tableInstances = extras.filter(extra => extra.item?.id === 'table');
-    const tableTaken = id === 'table' && fillsTablePin(tableInstances);
-    const slot = id === 'table' ? instanceSlot(followingTable) : id === 'trend' && step === 4 ? id : catalogPinSlot(config, id);
-    return item && !tableTaken && !taken.has(slot) ? [{ id: slot, item, instance: undefined, heldFrom: undefined }] : [];
-  });
-  // When the heatmap is the primary panel, keep its saved pin or slot for the default basis.
-  const extraPanels = [...extras, ...automatic].filter(({ item }) => !dayPanel || item?.id !== dayPanel.id);
-  return { added, extras, automatic, extraPanels, dayPanel, followingTable };
-}
-
 const sourcePanelId = panelDeclarations.moduleMotions.id;
 
-function selectionPublisher(config: PanelConfiguration, catalog: ReturnType<typeof panelCatalog>, step: Step, trend: string | null,
-  pinned: readonly string[], dayPanel: DayPanel) {
-  const work = workspaceExtraPanels(config, catalog, step, trend, pinned, dayPanel);
-  const { added, extraPanels } = work;
-  const sources = config.kind === 'custom' ? config.sources : [];
-  const saved = [...added.map(entry => entry.instance), ...sources];
-  const motionSlots = extraPanels.filter(({ item }) => item?.id === sourcePanelId && !item.disabledReason);
-  const slot = motionSlots[0]?.id ?? (step === 4 ? 'current' : undefined);
-  const stored = added.find(entry => entry.slot === slot)?.instance;
-  const source = slot ? settingsInstance(slot, panelDeclarations.moduleMotions, stored, saved) : undefined;
-  const staleOutput = source && !source.outputs.some(isEquipmentOutput);
-  // Use an output-only reference without a chart, or when saving the chart would hide it or rewrite a stale output.
-  const reserved = !source || isHeldSource(source) || staleOutput ? heldSourceFor({ kind: 'custom', added, sources }, { reservedOnly: true }) : undefined;
-  const reservedSource = reserved?.sources.find(instance => instance.id === reserved.id);
-  const instances = saved.map(instance => source?.id === instance.id ? source : instance);
-  // A drawn chart still publishes its declared channel when its saved output metadata is stale.
-  const live = source && staleOutput
-    ? { ...newPanelInstance(source.id, sourcePanelId, instances.map(instance => instance.id)), outputs: [heldOutput] } : source;
-  if (live && !instances.some(instance => instance.id === live.id)) instances.push(live);
-  // A converted #2862 hold names the old output-only equipment channel. Resolve that reference for live reads only.
-  const aliases = new Set(sources.filter(isHeldSource).flatMap(instance =>
-    instance.outputs.filter(isEquipmentOutput).map(output => panelOutputRef(instance.id, output.key))));
-  const runtime = live && aliases.size ? instances.map(instance => ({
-    ...instance, inputs: instance.inputs.map(input => input.mode === 'follow' && aliases.has(input.from)
-      ? { ...input, from: defaultTableInput(live).from } : input),
-  })) : instances;
-  const byId = new Map(runtime.map(instance => [instance.id, instance]));
-  return { work, slot, source, live, reserved: reservedSource, sources: reserved?.sources ?? sources, instances: runtime, byId, aliases,
-    owners: new Map([[MOTION_EQUIPMENT_KEY, live?.id ?? null]]),
-    selectionHost: motionSlots.length <= 1 ? slot : undefined,
-  };
-}
-
-function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onOpenTrend' | 'analysisSelectionOutput' | 'highlightedValues'> & {
-  owner: string;
-  options: readonly PanelOption[]; onChange: (id: string, value: string | boolean) => void;
-  step: Step; trend: string | null; pins: ReturnType<typeof usePinnedPanels>; onDrill: (id: string) => void;
-  catalog: ReturnType<typeof panelCatalog>; publisher: ReturnType<typeof selectionPublisher>;
-  savedPanels: ReturnType<typeof useWorkspacePanels>;
+function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 'onDrill' | 'drillOptions' | 'onOpenTrend' | 'onCompareEquipment' | 'onOpenPoint' | 'analysisSelectionOutput' | 'highlightedValues' | 'preservePublishedSelection'> & {
+  /** Session, Scope and query conditions. */
+  workspaceOwner: string;
+  options: readonly PanelOption[]; onChange: (next: PanelOptionValues) => void;
+  step: Step; trend: string | null; panels: Panels;
+  catalog: readonly CatalogItem[]; dayPanel: DayPanel;
   marks: ReadonlyMap<string, readonly string[]>;
+  comparisonTargets: readonly EquipmentComparisonTarget[];
+  register: (options: Mounted['options'], closed: Mounted['closed']) => () => void;
 }) {
-  const { owner, step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher, marks } = props;
-  const { pendingRemoval, deliverRemoved } = savedPanels;
-  const currentViewId = savedPanels.config.viewId;
-  useLayoutEffect(() => {
-    if (!pendingRemoval) return;
-    if (pendingRemoval.owner === owner && pendingRemoval.viewId === currentViewId) {
-      deliverRemoved(owner, currentViewId);
-    }
-  }, [pendingRemoval, owner, currentViewId, deliverRemoved]);
-  // The Module step's automatic row has its own dock identity. The catalog and saved panel instances still use the trend declaration.
-  const workspaceSlot = (id: string) => step === 4 && id === 'trend' ? DEFAULT_TREND_SLOT : id;
+  const { workspaceOwner, step, queries, filter, typeId, motionId, moduleId, trend, panels, catalog, dayPanel, marks } = props;
+  const { scope } = panels.workspace;
+  /** Another period, Scope or session starts every body afresh, inside the workspace that stays. */
+  const fresh = (body: ReactNode) => <Fragment key={workspaceOwner}>{body}</Fragment>;
+  const freshBody = (role: WorkspaceRole): WorkspaceRole => ({ ...role, render: () => fresh(role.render()) });
   const common = useMessages(HW_TIME_MESSAGES);
-  const workspace = useMessages(HW_TIME_WORKSPACE_MESSAGES);
+  const workspaceText = useMessages(HW_TIME_WORKSPACE_MESSAGES);
   const { lang, tx } = useI18n();
-  const [settings, setSettings] = useState<{ id: string; trigger: HTMLButtonElement; query: string } | null>(null);
-  const [explained, setExplained] = useState<string | null>(null);
-  const [reveal, setReveal] = useState<(NonNullable<PanelWorkspaceProps['revealRequest']> & { population?: string }) | null>(null);
+  // Runs is a view of the first following table, or of `run-source` without one. The address holds it, a saved view does not.
+  const runsInAddress = usePageParam(TABLE_VIEW_KEY) === TABLE_VIEW_RUNS;
+  /** The temporary table that shows its own rows after its runs, with no raw table open. */
+  const [ownRowsOpen, setOwnRowsOpen] = useState(false);
+  if (runsInAddress && ownRowsOpen) setOwnRowsOpen(false);
+  /** The page that follows takes it (`arriveAtRuns`). */
+  const [runsRequest, setRunsRequest] = useState<RunsRequest | null>(null);
+  const [rangeDrop, setRangeDrop] = useState<{ departure: MenuPlatform['page']; arrival?: MenuPlatform['page'] } | null>(null);
+  const [owner, setOwner] = useState(workspaceOwner);
+  if (owner !== workspaceOwner) {
+    setOwner(workspaceOwner);
+    setOwnRowsOpen(false);
+    setRangeDrop(null);
+  }
   const workspaceRoot = useRef<HTMLDivElement>(null);
   const hierarchyRoot = useRef<HTMLDivElement>(null);
   const [hierarchyRequest, setHierarchyRequest] = useState<{ next: HierarchyInput; parent: string | null; motionChoices?: ReadonlySet<string> } | null>(null);
@@ -877,7 +714,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     const type = filter.types.find(item => item.id === typeId);
     const motionChoices = next === 'motion' && type ? new Set(pointMotions(type, moduleId).map(motion => `${type.id}/${motion}`)) : undefined;
     setHierarchyRequest({ next, parent, motionChoices });
-    setReveal(current => ({ panelId: 'tree', seq: (current?.seq ?? 0) + 1, restoreHidden: true, exitMaximize: true }));
+    panels.show('tree', { restoreHidden: true, exitMaximize: true });
   };
   useEffect(() => {
     if (!hierarchyRequest) return;
@@ -904,82 +741,177 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     });
     return () => cancelAnimationFrame(frame);
   }, [hierarchyRequest]);
-  // A reveal that follows the one just requested: the first table of a new pair, with the same options (R C1, R2 C1).
-  const followUp = useRef<{ restoreHidden?: boolean } | null>(null);
-  useEffect(() => {
-    if (trend && step !== 4) setReveal(current => ({ panelId: 'trend', seq: (current?.seq ?? 0) + 1 }));
-  }, [trend, step]);
-  const { pageParam, pageParams, setPage, toast, can } = usePlatform();
+  const page = usePlatformSelector(platform => platform.page);
+  const pageParam = usePlatformSelector(platform => platform.pageParam);
+  const pageParams = usePlatformSelector(platform => platform.pageParams);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const toast = usePlatformSelector(platform => platform.toast);
+  // The notice belongs to the arrival from an accepted explicit write. Discard it on the next page.
+  const rangeDropped = !!rangeDrop && page !== rangeDrop.departure && (!rangeDrop.arrival || page === rangeDrop.arrival);
+  if (rangeDrop && page !== rangeDrop.departure && !rangeDrop.arrival) setRangeDrop({ ...rangeDrop, arrival: page });
+  else if (rangeDrop?.arrival && page !== rangeDrop.arrival) setRangeDrop(null);
+  const reportRangeDrop = useStableCallback(() => setRangeDrop({ departure: page }));
   const context = useQueryContext();
-  const { scopeId } = context;
-  const { added, extras, automatic, extraPanels: placedPanels, dayPanel, followingTable } = publisher.work;
-  // A shared highlight can reopen its known catalog chart. Custom definitions and other panel inputs are untouched.
-  const addressPanels = catalog.flatMap(item => {
-    const key = catalogMarkKey(item.id);
-    const categorical = key && marks.has(key) && item.id !== dayPanel?.id && !placedPanels.some(panel => panel.item?.id === item.id);
-    const frame = item.id === 'moduleMotions' && hasFrameMarks(pageParams(FRAME_MARK_KEY), frameTarget(item.id));
-    return (categorical || frame) && !placedPanels.some(panel => panel.id === item.id)
-      ? [{ id: item.id, item, instance: undefined, heldFrom: undefined }] : [];
-  });
-  const declaredExtras = [...placedPanels, ...addressPanels];
+  const { from, to } = context;
+  const comparisons = new Map<string, EquipmentComparisonTab>();
+  for (const target of from && to ? props.comparisonTargets : []) {
+    const { equipmentId, params } = target;
+    const query = queries[params.moduleType];
+    if (!query) continue;
+    const response = query.showingPrevious ? null : query.response;
+    const id = comparisonSubjectId(target);
+    if (!response || !isAnswered(response.outcome)) {
+      comparisons.set(id, { target, query });
+      continue;
+    }
+    const matrix = response.outcome === 'ok' ? response.data : null;
+    if (!matrix?.equipment.includes(equipmentId) || !matrix.modules.includes(params.drillModule)) continue;
+    const cell = matrix.cells.find(cell => cell.equipmentId === equipmentId && cell.moduleId === params.drillModule);
+    const value = cell?.motions[params.drillMotion]?.value;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      comparisons.set(id, { target, query, value });
+    }
+  }
+  const comparisonIds = [...comparisons.keys()];
+  const requestedActive = pageParam(COMPARE_ACTIVE_KEY);
+  const activeComparison = requestedActive && comparisons.has(requestedActive) ? requestedActive : comparisonIds[0];
+  const writeComparison = (sources: readonly string[], active?: string) => {
+    setPage({ [COMPARE_SOURCE_KEY]: sources.length ? sources : null, [COMPARE_ACTIVE_KEY]: active ?? null });
+  };
+  const compareEquipment = (target: EquipmentComparisonTarget) => {
+    if (!from || !to) return;
+    const active = comparisonSubjectId(target);
+    const sources = props.comparisonTargets.map(comparisonSubjectId);
+    if (active === requestedActive && sources.includes(active)) return;
+    writeComparison([...new Set([...sources, active])], active);
+  };
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const date = pageParam('date');
-  const target = panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext({ step, typeId, motionId, moduleId, trend })));
-  const defaultTrend = step === 4 && !!typeId && !!motionId && !!moduleId && target === `${moduleId}/${motionId}`
-    && declaredExtras.some(({ id, item }) => id === 'trend' && item?.requirement === undefined);
-  const linked = defaultTrend && !filterExclusion(filter, typeId, moduleId, motionId);
-  const awayExtras = new Set(linked ? declaredExtras.filter(({ item }) => item?.id === 'distribution').map(({ id }) => id) : []);
-  const extraPanels = awayExtras.size ? declaredExtras.filter(({ id }) => !awayExtras.has(id)) : declaredExtras;
-  const trendParams = { moduleType: typeId ?? '', drillModule: moduleId ?? '', drillMotion: motionId ?? '' };
+  const target = workspaceTrendTarget({ step, typeId, motionId, moduleId, trend });
+  const resolved = target ? resolveTrendTarget(filter.types, target, typeId) : undefined;
+  const trendPanels = panels.open.filter(({ panel }) => panel === 'trend' && !catalog.some(({ id, requirement }) => id === 'trend' && requirement));
+  const hasTrendPanel = trendPanels.length > 0;
+  const trendSlot = trendPanels[0] ? nameOf(trendPanels[0]) : 'trend';
+  // A page that opens with a trend, or reaches another period, Scope, session or drill step with one, shows it in front, whatever tab the layout has there.
+  // This only selects its tab: a hidden trend stays hidden and another maximized panel stays maximized. The Module step has it in a row of its own.
+  useEffect(() => {
+    if (trend && step !== 4) panels.show(trendSlot);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per owner and step: the panel model brings another trend forward itself.
+  }, [workspaceOwner, step]);
+  const targetExcluded = !!resolved && !!filterExclusion(filter, resolved.type.id, resolved.moduleId, resolved.motionId);
+  const hasTarget = !!resolved && !targetExcluded;
+  const linked = hasTarget && hasTrendPanel && step === 4 && target === `${moduleId}/${motionId}`;
+  // The linked layout draws the distribution itself. That needs the hierarchy's answer, which comes after the panels, so it is set apart here.
+  const isAway = ({ panel }: OpenPanel) => linked && panel === 'distribution';
+  const trendParams = { moduleType: resolved?.type.id ?? '', drillModule: resolved?.moduleId ?? '', drillMotion: resolved?.motionId ?? '' };
   const motionParams = { ...trendParams, ...(verdict ? { verdict } : {}), ...(date ? { date } : {}) };
-  const trendQuery = useMenuQuery(hwTimeOverview.runs, trendParams, { enabled: defaultTrend });
+  const brushRange = useTrendBrush();
+  const trendQuery = useMenuQuery(hwTimeOverview.runs, trendParams, { enabled: !!resolved && (hasTrendPanel || (hasTarget && !!brushRange)) });
   const trendDates = useTrendRangeDates(trendQuery);
-  const generation = JSON.stringify([owner, context, linked, motionParams]);
+  const rangeStore = useMemo(createMotionRangeSelection, [typeId, motionId, moduleId, trendParams.moduleType, target, scope, workspaceOwner, verdict, date]);
   const selectedEquipment = pageParams(MOTION_EQUIPMENT_KEY);
-  const revealPopulation = JSON.stringify([generation, step, currentViewId, selectedEquipment]);
-  const rangeStore = useMemo(createMotionRangeSelection, [generation]);
-  const brush = parseAnalysisSelection('range', pageParams(TREND_RANGE_OUTPUT.key));
-  const brushRange = brush?.shape === 'range' ? brush : null;
-  const brushFrom = brushRange?.from;
-  const brushTo = brushRange?.to;
+  const equipment = selectedEquipment.length ? [...new Set(selectedEquipment)].sort() : undefined;
+  const brushValue = brushRange ? pageParam(TREND_RANGE_OUTPUT.key) : null;
+  const rangeOptions = useCallback((next: MotionDrillPath): DrillNavigationOptions => {
+    const { page: patch, dropped } = motionRangeDrillPatch(filter.types, next, { type: typeId, motion: motionId, module: moduleId,
+      target, brush: brushValue });
+    // The runs belong to one Module and Motion: they follow a move to another Module and end with a step up.
+    const page = patch && runsInAddress && next.module ? { ...patch, [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS } : patch;
+    return { page, onWritten: dropped ? reportRangeDrop : undefined };
+  }, [filter.types, typeId, motionId, moduleId, target, brushValue, runsInAddress, reportRangeDrop]);
+  /** The table goes back to its own rows without a history step: the panel that showed the runs was deleted. */
+  const endRuns = () => {
+    setOwnRowsOpen(false);
+    if (runsInAddress) setPage({ [TABLE_VIEW_KEY]: null }, { replace: true });
+  };
+  useSavedViewOpened(() => setOwnRowsOpen(false));
+  const closed = useStableCallback<Parameters<Mounted['closed']>, void>((panel, cleared) => {
+    if (panel.slot === primaryTable) endRuns();
+    if (panel.panel !== 'trend' || panel.item === null || trendPanels.length > 1 || !cleared.length) return;
+    reportRangeDrop();
+  });
+  const { register } = props;
+  useLayoutEffect(() => register(rangeOptions, closed), [register, rangeOptions, closed]);
+  const drillOptions = useCallback((id: string) => {
+    const [type = null, motion = null, module = null] = id.split('/');
+    return rangeOptions({ type, motion, module });
+  }, [rangeOptions]);
+  /** A range clear that reached the address: the control that had the focus as it was used, and the range and step it was used on. */
+  const cleared = useRef<{ source: HTMLElement; range: string; place: string } | null>(null);
+  const place = JSON.stringify([typeId, motionId, moduleId, target]);
+  const clearBrush = useCallback((source: HTMLElement) => {
+    const range = brushValue;
+    const focused = source.ownerDocument.activeElement === source;
+    setPage({ [TREND_RANGE_OUTPUT.key]: null }, { onWritten: () => {
+      if (range !== null && focused) cleared.current = { source, range, place };
+    } });
+  }, [setPage, brushValue, place]);
+  // After the clear is drawn: without its range an overlay may go back to the split view, which has no plot of its own.
   useLayoutEffect(() => {
-    if (brushFrom && brushTo) rangeStore.setLocal(null);
-  }, [rangeStore, brushFrom, brushTo]);
-  const clearBrush = () => setPage({ [TREND_RANGE_OUTPUT.key]: null });
-  const motionLink: MotionRangeLink | undefined = linked ? { store: rangeStore, brush: brushRange, clearBrush, trendDates,
-    target: { module: motionParams.drillModule, motion: motionParams.drillMotion } } : undefined;
-  const motionQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: linked });
+    const request = cleared.current;
+    // The range is still drawn: the clear is on its way.
+    if (!request || (request.place === place && request.range === brushValue)) return;
+    cleared.current = null;
+    const { source } = request;
+    if (request.place !== place || brushValue !== null) return;
+    if (source.isConnected && !source.matches(':disabled')) return;
+    if (!isFocusUnclaimed() && document.activeElement !== source) return;
+    const slot = trendPanels[0]?.slot ?? '';
+    const panel = workspaceRoot.current?.querySelector<HTMLElement>(`[data-dock-panel=${JSON.stringify(slot)}][data-dock-visible="true"]`);
+    if (!panel) focusPageFallback(workspaceRoot.current);
+    else if (!focusChartPlot(panel)) panel.focus({ preventScroll: true });
+  });
+  const distributionLinked = pageParam(DISTRIBUTION_LINK_KEY) !== DISTRIBUTION_DETACHED;
+  const motionLink: MotionRangeLink | undefined = hasTarget ? { store: rangeStore, brush: brushRange, clearBrush, trendDates, distributionLinked,
+    toggleDistributionLink: () => setPage({ [DISTRIBUTION_LINK_KEY]: distributionLinked ? DISTRIBUTION_DETACHED : null }) } : undefined;
+  // Unlinked, the distribution ignores the range and the selected equipment. Its declaration stays.
+  const distributionInputs = distributionLinked ? undefined : NO_INPUTS;
+  const selectedParams = { ...motionParams, ...(equipment && { [MOTION_EQUIPMENT_KEY]: equipment }) };
+  const motionQuery = useMenuQuery(hwTimeOverview.motionDays, selectedParams, { enabled: hasTarget });
+  const detachedQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: hasTarget && !distributionLinked && !!equipment });
+  const onDrill = (id: string, row?: string) => {
+    const [type, motion, module] = id.split('/');
+    if (type === undefined) return;
+    const sameMotion = !!motion && type === typeId && motion === motionId;
+    const { page: patch, onWritten } = drillOptions(id);
+    if (!patch && pageParam('row') === (row ?? null) && pageParam('focus') === null) return;
+    setPage({ moduleType: type, drillMotion: motion ?? null, drillModule: module ?? null,
+      [MOTION_BASIS_KEY]: sameMotion ? pageParam(MOTION_BASIS_KEY) : null, row: row ?? null, focus: null, ...patch }, { onWritten });
+  };
+  const drillFromTable = useStableCallback(onDrill);
+  const changeMotion = (motion: string) => {
+    const { page: patch, onWritten } = rangeOptions({ type: typeId, motion, module: moduleId });
+    if (!patch && pageParam('focus') === null) return;
+    setPage({ drillMotion: motion, focus: null, ...patch }, { onWritten });
+  };
   const focus = pageParam('focus');
-  const compactMotion = linked && focus !== null;
   const reportOpen = use(DetailOpenContext);
   const openEquipment = (equipmentId: string) => {
     setPage({ focus: equipmentId }, { replace: true });
     reportOpen?.();
   };
-  // «붙잡기» (#2862): each held table reads its own values (R C4); a chart a held value came from stays while it holds (R C7).
-  const savedInstances = useMemo(() => savedPanels.config.kind === 'custom'
-    ? [...savedPanels.config.added.map(panel => panel.instance), ...savedPanels.config.sources] : [], [savedPanels.config]);
-  const sources = savedPanels.config.kind === 'custom' ? savedPanels.config.sources : [];
-  // The raw-table row is outside the step preset groups. Two tables share it so both can be read at once.
-  const tables = rawTables(extraPanels);
-  const stackRawTable = step === 4 && tables.open.length > 0;
-  const linkedTableStack = linked && stackRawTable;
-  useEffect(() => {
-    const pending = followUp.current;
-    if (pending === null) return;
-    followUp.current = null;
-    if (reveal?.population !== revealPopulation) return;
-    // Found in the new configuration: making the pinned table an instance can move it to a free slot (R2 C1).
-    const first = tables.open.find(({ id }) => id !== reveal?.panelId)?.id;
-    if (first !== undefined) setReveal(current => ({
-      panelId: first, seq: (current?.seq ?? 0) + 1, ...pending, focus: true, population: revealPopulation,
-    }));
-  }, [reveal, revealPopulation, tables.open]);
-  const heldSlots = extras.filter(({ id, instance, item }) => item?.id === 'table' && holdsSelection(instance) && !tables.overflow.has(id));
-  const keptSources = new Set(heldSlots.flatMap(({ heldFrom }) => heldFrom ? [heldFrom] : []));
-  const rawTableIds = new Set(tables.open.map(({ id }) => id));
-  const extraIds = extraPanels.map(({ id }) => id).filter(id => !rawTableIds.has(id));
+  // The first two raw tables open and share a row of their own; a saved view may hold more (#2862 ②, R C13).
+  const tables = panels.open.filter(({ panel, problem }) => panel === 'table' && problem !== 'overflow');
+  const [firstTable, secondTable] = tables;
+  /** Two of one mode: the second is numbered (R C5). One that cannot be read counts by what it stores, so its title stays (#4493 Q11). */
+  const numberedTable = firstTable && secondTable && holdsSelection(firstTable.instance) === holdsSelection(secondTable.instance) ? secondTable.slot : undefined;
+  const primaryTable = firstTable && !holdsSelection(firstTable.instance) ? firstTable.slot : undefined;
+  const temporaryTable = !primaryTable && (runsInAddress ? hasTarget : ownRowsOpen);
+  const runTableSlot = primaryTable ?? 'run-source';
+  const showingRuns = runsInAddress && motionLink !== undefined;
   const currentId = [typeId, motionId, moduleId].filter(Boolean).join('/') || null;
+  const shownPath: MotionDrillPath = { type: typeId, motion: motionId, module: moduleId };
+  const runsScreen = runsInAddress ? runsScreenId(context, shownPath, pageParam(MOTION_BASIS_KEY)) : null;
+  const runsArrival = useRef(NO_RUNS);
+  const sideBySide = useSideBySide();
+  useEffect(() => {
+    const { next, act } = arriveAtRuns(runsArrival.current, { screen: runsScreen, page, canRender: showingRuns, request: runsRequest });
+    runsArrival.current = next;
+    if (act) panels.show(runTableSlot, { restoreHidden: true, exitMaximize: true, ...(act === 'focus' && { focus: true }) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per committed page and request: a table opened later must not take the front again.
+  }, [runsScreen, page, showingRuns, runsRequest]);
+  const stackRawTable = ((step === 4 || linked) && tables.length > 0) || temporaryTable;
+  const linkedTableStack = linked && stackRawTable;
   const sourceQuery = typeId && step === 4 ? queries[typeId] : undefined;
   const sourceResponse = sourceQuery?.showingPrevious ? null : sourceQuery?.response;
   const source = typeId && sourceResponse && isAnswered(sourceResponse.outcome)
@@ -988,8 +920,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const sourceEquipment = source && (source.motions.length
     ? (sourceResponse?.data?.cells ?? []).filter(cell => source.motionsByModule.has(cell.moduleId)).map(cell => cell.equipmentId)
     : []);
-  const { slot: sourceSlot, source: chartSource, live, reserved, sources: draftSources, selectionHost } = publisher;
-  const sourceId = live?.id;
+  const { slot: sourceSlot, publishers } = panels.selection;
+  const sourceId = publishers.get(MOTION_EQUIPMENT_KEY) ?? undefined;
   const currentHostsSelection = sourceSlot === 'current';
   const selectionOutput = useAnalysisSelectionOutput(sourcePanelId, MOTION_EQUIPMENT_KEY,
     { available: sourceEquipment, instanceId: sourceId, subscribeHighlight: false });
@@ -999,21 +931,15 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const trendTarget = target;
   const onOpenTrend = (target: string, row: string) => {
     const patch: Record<string, string | null> = { trend: target, row };
-    if (target !== trendTarget) patch[TREND_RANGE_OUTPUT.key] = null;
-    setPage(patch);
-    setReveal(current => ({ panelId: 'trend', seq: (current?.seq ?? 0) + 1 }));
+    const changesTarget = target !== trendTarget;
+    if (changesTarget) patch[TREND_RANGE_OUTPUT.key] = null;
+    const dropsRange = changesTarget && !!brushRange;
+    setPage(patch, { onWritten: dropsRange ? reportRangeDrop : undefined });
+    panels.show(trendPanels[0]?.slot ?? (step === 4 ? DEFAULT_TREND_SLOT : 'trend'));
   };
   const readTableSelection = useAnalysisSelectionReader(panelDeclarations.table.id);
-  const followingTables = tables.open.map(({ id, instance }) => {
-    if (instance && holdsSelection(instance)) return { id };
-    const implicit = added.some(entry => entry.slot === id && entry.implicitFollow);
-    const inputs = !implicit && instance ? publisher.byId.get(instance.id)?.inputs : undefined;
-    // Without a chart, an output-only reference reads the declaration's URL channel.
-    const urlInput = live ? undefined : inputs?.find(input => input.mode === 'follow'
-      && input.key === MOTION_EQUIPMENT_KEY && publisher.aliases.has(input.from));
-    const read = readTableSelection(urlInput ? undefined : inputs);
-    return { id, selection: tableSelection(read, tableSource, { inputs, urlUse: urlInput?.use }) };
-  });
+  const followingTables = tables.map(({ slot, instance, reads: inputs }) =>
+    holdsSelection(instance) ? { slot } : { slot, selection: tableSelection(readTableSelection(inputs), tableSource, { inputs }) });
   const first = followingTables[0]?.selection;
   const second = followingTables[1]?.selection;
   const firstEquipment = first && filteredEquipment(first);
@@ -1022,8 +948,10 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const secondLevel = useHwTimeLevel({ [MOTION_EQUIPMENT_KEY]: secondEquipment }, secondEquipment !== undefined);
   const badges = [first && getAnalysisSelectionFilterBadge(first.filter, firstLevel, data => data.rows.length),
     second && getAnalysisSelectionFilterBadge(second.filter, secondLevel, data => data.rows.length)];
-  const heldBadge = (instance: PanelInstance) => {
-    const { unread, count } = heldOf(instance, savedInstances);
+  const heldBadge = ({ held, problem }: OpenPanel) => {
+    if (problem === 'checking' || problem === 'unconfirmed' || problem === 'checkFailed') return undefined;
+    const unread = problem !== null, selection = held[MOTION_EQUIPMENT_KEY]?.selection;
+    const count = !unread && selection?.shape === 'set' ? selection.values.length : 0;
     const text = unread ? HW_TIME_WORKSPACE_MESSAGES.heldRejected : HW_TIME_WORKSPACE_MESSAGES.heldPanel;
     return { tone: unread ? 'warning' as const : 'neutral' as const, description: { ko: formatText(text, 'ko', { count }), en: formatText(text, 'en', { count }) } };
   };
@@ -1044,14 +972,16 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const currentTitle = barsTitle({ ...props, depth: step, dayBasis: dayPanel !== null });
   const marksFor = (key: string, retainPanel?: () => void): NonNullable<AnalysisChartProps['markSelection']> => {
     const write = (keys: readonly string[], filters: { date?: string | null } = {}) => {
+      const dateWrite = 'date' in filters;
+      const pageFilters = dateWrite ? { ...filters, [DISTRIBUTION_LINK_KEY]: null } : filters;
       if (keys.length > ANALYSIS_SELECTION_MAX_VALUES) {
         toast(formatText(N.markLimit, lang, { limit: ANALYSIS_SELECTION_MAX_VALUES }), { tone: 'warning' });
-        if ('date' in filters) setPage(filters);
+        if (dateWrite) setPage(pageFilters);
         return;
       }
       const emptyMark = key === CHART_MARK_KEYS.donut && verdict ? NO_DONUT_MARK : null;
       const value = keys.length ? analysisSelectionParam({ shape: 'set', values: keys }) : emptyMark;
-      setPage({ ...filters, [key]: value }, { onWritten: value === null ? retainPanel : undefined });
+      setPage({ ...pageFilters, [key]: value }, { onWritten: value === null ? retainPanel : undefined });
     };
     const daily = key === CHART_MARK_KEYS.equipmentDays || key === CHART_MARK_KEYS.dayDrill;
     return {
@@ -1067,372 +997,323 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       exclusions={display.kind === 'filtered' ? display.exclusions : undefined} />;
     return <p role="status" className="text-sm text-text-secondary">{filter.empty ? common('filterNoneSelected') : N.equipmentDaysUnavailable[lang]}</p>;
   };
-  const withRecipe = (slot: string, panel: string, front: ReactNode, { primary = false, canPin = false } = {}) =>
-    <RecipePanel id={panel} open={explained === slot} context={panelContext} primary={primary} canPin={canPin} onClose={() => setExplained(null)}>{front}</RecipePanel>;
-  const restoredPrimary = added.find(panel => panel.slot === 'current')?.instance;
-  const currentDeclaration = step === 4 && restoredPrimary ? declaredPanelId(restoredPrimary) : undefined;
-  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend };
-  const fullPeriod = (content: ReactNode) => <FullPeriodTab linked={linked}>{content}</FullPeriodTab>;
+  const selectionNote = (reason: NoticeReason) => <SelectionNotice
+    reason={reason} link={motionLink} equipment={!!equipment} requestedRange={!!brushRange} />;
+  /** Goes to a page and then runs `arrived`, also when the address already holds every value: that writes no history step. */
+  const goTo = (patch: Record<string, string | string[] | null>, arrived: () => void) => {
+    const held = Object.entries(patch).every(([key, value]) => {
+      const now = pageParams(key);
+      const next = value === null ? [] : [value].flat();
+      return now.length === next.length && next.every((item, index) => item === now[index]);
+    });
+    if (held) arrived();
+    else setPage(patch, { onWritten: arrived });
+  };
+  const askForRuns = (path: MotionDrillPath, basis: string | null) => setRunsRequest({ screen: runsScreenId(context, path, basis) });
+  const openRuns = () => goTo({ [TABLE_VIEW_KEY]: TABLE_VIEW_RUNS }, () => askForRuns(shownPath, pageParam(MOTION_BASIS_KEY)));
+  const openOwnRows = () => setPage({ [TABLE_VIEW_KEY]: null }, { onWritten: () => {
+    // A table shows its own rows without a choice.
+    setOwnRowsOpen(tables.length === 0);
+    panels.show(primaryTable ?? firstTable?.slot ?? runTableSlot, { focus: true, restoreHidden: true, exitMaximize: true });
+  } });
+  const openPoint: BarsProps['onOpenPoint'] = ({ equipmentId, params }, view) => {
+    const { moduleType, drillMotion, drillModule } = params;
+    const sameTarget = resolved?.type.id === moduleType && resolved.motionId === drillMotion && resolved.moduleId === drillModule;
+    const dropsRange = !!brushValue && !sameTarget;
+    const basis = moduleType === typeId && drillMotion === motionId ? pageParam(MOTION_BASIS_KEY) : null;
+    goTo({ ...params, [MOTION_BASIS_KEY]: basis,
+      row: equipmentId, focus: null, trend: null, [TREND_RANGE_OUTPUT.key]: sameTarget ? brushValue : null,
+      [MOTION_EQUIPMENT_KEY]: [equipmentId], [TABLE_VIEW_KEY]: view === 'runs' ? TABLE_VIEW_RUNS : null,
+    }, () => {
+      if (dropsRange) reportRangeDrop();
+      if (view === 'runs') askForRuns({ type: moduleType, motion: drillMotion, module: drillModule }, basis);
+    });
+  };
+  const barInputs = { queries, typeId, motionId, moduleId, filter, values: props.values, onOpenTrend, onDrill, drillOptions, onCompareEquipment: compareEquipment, onOpenPoint: openPoint };
+  const runSource = () => motionLink && <RunSourceTable link={motionLink} query={motionQuery} params={selectedParams} onBack={openOwnRows} />;
+  const showsRuns = ({ slot }: OpenPanel) => showingRuns && slot === primaryTable;
+  const targetMatrix = resolved ? queries[resolved.type.id] : typeId ? queries[typeId] : undefined;
+  const populationMatrices = targetMatrix ? [targetMatrix] : Object.values(queries);
+  const equipmentMissing = equipment !== undefined && populationMatrices.length > 0
+    && populationMatrices.every(query => query.status === 'done' && query.response && isAnswered(query.response.outcome))
+    && equipment.some(id => !populationMatrices.some(query => {
+      const matrix = query.response?.data;
+      return resolved ? matrix?.cells.some(cell => cell.equipmentId === id && cell.moduleId === resolved.moduleId
+        && cell.motions[resolved.motionId]?.value != null) : matrix?.equipment.includes(id);
+    }));
   const color = sourceResponse?.data?.motions.find(motion => motion.id === motionId)?.color ?? HW_TIME_MOTION_COLORS[0];
   const titles = HW_TIME_RANGE_MESSAGES;
-  const [breakdownId, distributionId, equipmentId] = MOTION_ANSWERS;
-  const answers = {
-    [breakdownId]: { title: titles.breakdown, minWidth: 165 },
-    [distributionId]: { title: titles.linkedDistribution, minWidth: 145 },
-    [equipmentId]: { title: titles.equipmentList, minWidth: 180 },
-  };
-  // While linked, the answer the layout puts in front is the primary panel; the step bars sit behind it.
-  const motionPanels: PanelWorkspacePanel[] = motionLink ? MOTION_ANSWERS.map((id, index) => ({
-    id, primary: index === 0, icon: ChartNoAxesCombined, ...answers[id], preferredHeight: 390, placement: { row: 'motion-answers' },
-    render: () => <MotionAnswer id={id} link={motionLink} query={motionQuery} color={color} focus={focus} onOpen={openEquipment} />,
-  })) : [];
+  const answerQuery = (inputs?: readonly PanelInstanceInput[]) => inputs && equipment ? detachedQuery : motionQuery;
+  const motionAnswer = (id: MotionAnswerId): WorkspaceRole => ({
+    ...MOTION_ANSWER_PANELS[id], icon: ChartNoAxesCombined, height: 390, placement: { row: 'motion-answers' }, onOpenSettings: undefined,
+    render: () => {
+      const inputs = id === 'motion-distribution' ? distributionInputs : undefined;
+      return <NoticedBody notice={inputs && selectionNote('detached')}>
+        <MotionAnswer id={id} link={motionLink} inputs={inputs} query={answerQuery(inputs)} color={color} focus={focus} onOpen={openEquipment} />
+      </NoticedBody>;
+    },
+  });
   const stepPanelHeight = linkedTableStack ? RAW_TABLE_STACK_HEIGHTS.step : 640;
-  const panels: PanelWorkspacePanel[] = [
-    { id: 'tree', icon: ListTree, title: S.tree, minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => <Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /> },
-    ...(step > 1 ? [{ id: 'previous', icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: (step - 1) as Step, previous: true }), minWidth: 200, preferredHeight: stepPanelHeight, preserveStackRowHeight: true, render: () => fullPeriod(<Bars {...barInputs} depth={(step - 1) as Step} previous />) }] : []),
-    { id: 'current', icon: ChartBar, title: linked ? titles.currentStep : currentTitle, primary: !linked, minWidth: 320, preferredHeight: stepPanelHeight, preserveStackRowHeight: true,
-      declarationId: currentDeclaration,
-      analysisSelectionSourceId: currentHostsSelection ? sourcePanelId : undefined,
-      render: () => {
-        const front = dayPanel
-          ? renderEquipmentDays(marksFor(CHART_MARK_KEYS.dayDrill), currentTitle)
-          : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />;
-        return fullPeriod(currentDeclaration ? withRecipe('current', currentDeclaration, front, { primary: !linked }) : front);
-      } },
-    ...motionPanels,
-    ...extraPanels.map(({ id, instance, item }): PanelWorkspacePanel => {
-      const keep = keptSources.has(id) ? { reason: HW_TIME_WORKSPACE_MESSAGES.heldSource } : undefined;
-      const fromAddress = addressPanels.some(panel => panel.id === id);
-      const markKey = item && extraPanels.find(panel => panel.item?.id === item.id)?.id === id ? catalogMarkKey(item.id) : undefined;
-      const retainPanel = fromAddress && item ? () => { savedPanels.add(item.id); } : undefined;
-      const markSelection = markKey ? marksFor(markKey, retainPanel) : undefined;
-      const onRemove = instance || fromAddress ? () => {
-        const frameMarks = pageParams(FRAME_MARK_KEY);
-        let remainingFrameMarks: readonly string[] | undefined;
-        if (item?.id === 'trend') remainingFrameMarks = withoutFrameMarks(frameMarks, target => isTrendFrameForSlot(target, id));
-        if (item?.id === 'moduleMotions') {
-          const ownTarget = frameTarget(id);
-          remainingFrameMarks = withoutFrameMarks(frameMarks, target => target === ownTarget);
-        }
-        const clearsMarks = markKey !== undefined || remainingFrameMarks !== undefined;
-        const markPatch = {
-          ...(markKey ? { [markKey]: null } : {}),
-          ...(remainingFrameMarks ? { [FRAME_MARK_KEY]: remainingFrameMarks } : {}),
-        };
-        if (!instance) {
-          if (clearsMarks) setPage(markPatch);
-          return;
-        }
-        savedPanels.remove(instance.id);
-        if (item?.id === 'table') {
-          const remaining = extraPanels.filter(extra => extra.item?.id === 'table' && extra.id !== id);
-          // Keep the pin when a remaining table satisfies it. Otherwise the pin would open a replacement.
-          if (!fillsTablePin(remaining)) pins.unpin('table');
-        } else if (id === 'trend' && trend) {
-          const remainingPins = pins.pinned.filter(pin => pin !== id);
-          setPage({ ...markPatch, trend: null, [TREND_RANGE_OUTPUT.key]: null, pins: remainingPins.length > 0 ? remainingPins : null });
-          return;
-        } else if (item && catalogPinSlot(savedPanels.config, item.id) === id) {
-          savedPanels.forgetPin(item.id);
-          if (clearsMarks && pins.isPinned(item.id)) {
-            const remainingPins = pins.pinned.filter(pin => pin !== item.id);
-            setPage({ ...markPatch, pins: remainingPins.length > 0 ? remainingPins : null });
-            return;
-          }
-          pins.unpin(item.id);
-        }
-        if (clearsMarks) setPage(markPatch);
-      } : undefined;
-      if (instance?.source.kind === 'chart') {
-        const { config } = instance.source;
-        const read = readChartPanel(HW_TIME_CHART_FIELDS, instance, can);
-        return { id, icon: ChartNoAxesCombined, title: read.status === 'ok' ? read.title : { ko: instance.id, en: instance.id }, preferredHeight: 360, minWidth: 200,
-          onRemove, keep, render: () => <ChartPanel instance={instance} config={config} read={read} matrix={typeId ? queries[typeId] : undefined} drill={{ moduleType: typeId, drillModule: moduleId, drillMotion: motionId }} filter={filter} /> };
-      }
-      if (!item || tables.overflow.has(id)) {
-        const panel = (instance && declaredPanelId(instance)) ?? instance?.id ?? id;
-        const reason = tables.overflow.has(id) ? workspace('samePanelMax', { max: SAME_PANEL_MAX })
-          : workspace(!instance || instance.source.kind === 'declared' ? 'missingPanel' : 'unsupportedPanel', { id: panel });
-        return { id, title: item?.title ?? { ko: panel, en: panel }, float: false, collapse: false,
-          onRemove, keep, render: () => <PanelNotice title={reason} /> };
-      }
-      const panel = item.id;
-      // One table mode per slot: held tables read their own values (R C4), the rest follow the URL.
-      const heldTable = panel === 'table' && instance && holdsSelection(instance) ? instance : undefined;
-      const secondTable = tables.local(id);
-      const tableIndex = followingTables.findIndex(table => table.id === id);
-      const renderPanel = (panel: CatalogId) => {
-        if (item.requirement) {
-          const fact = unavailableHierarchyInput(item.requirement.next, filter.moduleType, motionId, moduleId);
-          return fact ? <PanelNotice title={tx(fact)} /> : <PanelSelectionNotice
-            next={item.requirement.next} alternateTrend={item.requirement.alternateTrend && (panel === 'trend' || panel === 'scatter' || panel === 'distribution')} choose={chooseInput} />;
-        }
-        switch (panel) {
-          case 'distribution': return <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />;
-          case 'heatmap': {
-            const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
-            const display = projectDisplayInputs(panelDeclarations.heatmap, panelContext);
-            const query = input.moduleType ? queries[input.moduleType] : undefined;
-            return input.moduleType && query ? <Heatmap query={query} filter={filter} typeId={input.moduleType} motionId={display.drillMotion} verdict={display.verdict} markSelection={markSelection} />
-              : <PanelNotice title={tx(P.noTypeData)} />;
-          }
-          case 'trend': {
-            const display = projectDisplayInputs(panelDeclarations.trend, panelContext);
-            return trendTarget ? <RunQueryPanel
-              kind={panel} target={trendTarget} filter={filter} date={display.date}
-              trendSlot={id} equipmentSelectionInstanceId={step === 4 ? id : undefined}
-              sharedTrendQuery={defaultTrend && id === 'trend' ? trendQuery : undefined}
-              motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
-          }
-          case 'scatter': {
-            const input = projectQueryInputs(panelDeclarations.scatter, panelContext);
-            const target = panelRunTarget(panel, input);
-            return target ? <RunQueryPanel kind={panel} target={target} filter={filter} verdict={input.verdict} date={input.date} markSelection={markSelection} /> : <PanelNotice title={tx(P.noTarget)} />;
-          }
-          case 'motionTable': {
-            const input = projectQueryInputs(panelDeclarations.motionTable, panelContext);
-            return input.drillModule ? <MotionTablePanel moduleId={input.drillModule} filter={filter} /> : <PanelSelectionNotice next="module" choose={chooseInput} />;
-          }
-          case 'moduleMotions': {
-            const input = projectQueryInputs(panelDeclarations.moduleMotions, panelContext);
-            const display = projectDisplayInputs(panelDeclarations.moduleMotions, panelContext);
-            return <SelectionSourceBars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions
-              markTarget={frameTarget(id)} retainMarkedPanel={retainPanel} instanceId={sourceSlot === id ? sourceId : undefined} />;
-          }
-          case 'table': {
-            if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} />;
-            const selection = followingTables[tableIndex]?.selection;
-            return selection ? <WorkspaceTable selection={selection} local={secondTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
-          }
-          case 'donut': {
-            const data = matrixData(projectQueryInputs(panelDeclarations.donut, panelContext));
-            return matricesView(queries, data.required, <VerdictDonut matrices={data.matrices} filter={filter} verdict={verdict}
-              markSelection={markSelection} onVerdictChange={markKey
-                ? next => setPage({ verdict: next, [markKey]: null }, { onWritten: retainPanel }) : undefined} />);
-          }
-          case 'pareto': {
-            const data = matrixData(projectQueryInputs(panelDeclarations.pareto, panelContext));
-            return matricesView(queries, data.required, <ParetoPanel matrices={data.matrices} filter={filter} markSelection={markSelection} />);
-          }
-          case 'equipmentDays': return renderEquipmentDays(markSelection);
-          case 'boundHistory': return <BoundHistoryPanel input={endpointInput(panel)} />;
-        }
-      };
-      // A held table is named apart from the following one; two of one mode are numbered (R C5).
-      const both = (message: Text, text: Text): Text => ({ ko: formatText(message, 'ko', { panel: text.ko }), en: formatText(message, 'en', { panel: text.en }) });
-      const base = heldTable ? both(HW_TIME_WORKSPACE_MESSAGES.heldTitle, item.title) : item.title;
-      const title = tables.numbered(id) ? both(HW_TIME_WORKSPACE_MESSAGES.secondTitle, base) : base;
-      const isRawTable = rawTableIds.has(id);
-      const placement = isRawTable ? { placement: { row: 'table-pair' }, preserveStackRowHeight: true }
-        : step === 4 && panel === 'trend' ? { placement: 'below' as const, preserveStackRowHeight: true } : {};
-      const badge = heldTable ? heldBadge(heldTable) : badges[tableIndex];
-      const canPin = panel === 'table' ? tables.pinSlot === id : catalogPinSlot(savedPanels.config, panel) === id;
-      let preferredHeight = 360;
-      if (isRawTable) preferredHeight = RAW_TABLE_STACK_HEIGHTS.table;
-      if (linkedTableStack && id === 'trend') preferredHeight = RAW_TABLE_STACK_HEIGHTS.trend;
-      return { id, declarationId: panel, icon: ChartNoAxesCombined, title, ...placement, preferredHeight, minWidth: 200,
-        onRemove,
-        badge,
-        keep,
-        pin: canPin ? { pinned: pins.isPinned(panel), onToggle: () => {
-          const unpinning = pins.isPinned(panel);
-          // A panel shown only by its pin is the following one: it stays as a following instance, beside a held table too (R2 C11).
-          const automaticPin = automatic.find(extra => extra.item.id === panel);
-          const result = savedPanels.add(panel, automaticPin ? { mode: 'follow' } : undefined, {
-            pin: !unpinning,
-            targetSlot: panel === 'table' ? undefined : automaticPin?.id ?? id,
-          });
-          if (!result.ok) toast(limitReason[lang], { tone: 'warning' });
-          // Unpinning still takes effect when there is no room to keep the instance (R C2, C11).
-          if (result.ok || unpinning) pins.toggle(panel);
-        } } : undefined,
-        render: () => {
-          const content = withRecipe(id, panel, renderPanel(panel), { canPin });
-          return panel === 'table' ? fullPeriod(content) : content;
-        } };
-    }),
-  ];
-  const settingsPanel = panels.find(panel => panel.id === settings?.id);
-  if (settings && (!settingsPanel || settings.query !== settingsQuery)) setSettings(null);
-  const storedPanel = added.find(panel => panel.slot === settingsPanel?.id)?.instance;
-  const declarationId = (storedPanel && declaredPanelId(storedPanel))
-    ?? extraPanels.find(panel => panel.id === settingsPanel?.id)?.item?.id ?? (currentHostsSelection && settingsPanel?.id === 'current' ? sourcePanelId : '');
-  const declaration = declarationOf(declarationId);
-  const instanceAt = (slot: string, declaration: PanelDeclaration | undefined) =>
-    settingsInstance(slot, declaration, added.find(panel => panel.slot === slot)?.instance
-      ?? (declaration?.id === 'table' && slot === instanceSlot(followingTable) ? followingTable : undefined), savedInstances);
-  const selectionSource = reserved ?? chartSource;
-  const isReservedPublisher = (panel: PanelInstance) => draftSources.includes(panel) && isHeldSource(panel);
-  const selected = settingsPanel && instanceAt(settingsPanel.id, declaration);
-  const implicit = selected && added.find(panel => panel.instance.id === selected.id)?.implicitFollow;
-  const drawerPanel = selected && implicit && selectionSource ? { ...selected, inputs: [defaultTableInput(selectionSource)] } : selected;
-  const instance = selected && isHeldSource(selected) ? storedPanel : drawerPanel;
-  const drawerInstances = new Map(settingsPanel ? savedInstances.map(panel => [panel.id, panel]) : []);
-  if (selectionSource) drawerInstances.set(selectionSource.id, selectionSource);
-  if (instance) drawerInstances.set(instance.id, instance);
-  const renderedPanel = (instance: PanelInstance) => {
-    const slot = instance.id === selectionSource?.id ? sourceSlot : added.find(entry => entry.instance.id === instance.id)?.slot;
-    return panels.find(panel => panel.id === slot);
-  };
-  const outputDeclaration = (panel: PanelInstance, key: string) => {
-    const declarationId = declaredPanelId(panel);
-    return declarationId === undefined ? undefined : declarationOf(declarationId)?.outputs.find(output => output.key === key)?.selection;
-  };
-  const settingsConfig = (slot: string, updated: PanelInstance): CustomPanels => {
-    const entries = new Map(added.map(panel => [panel.instance.id, panel]));
-    const editedInstances = [updated, ...added.filter(panel => panel.instance.id !== updated.id).map(panel => panel.instance)];
-    if (!reserved && chartSource && sourceSlot && namesInstance(editedInstances, chartSource.id)) {
-      entries.set(chartSource.id, { ...entries.get(chartSource.id), slot: sourceSlot, instance: chartSource });
+  /** The body of a catalog panel. Without `open` it is the read-only preview of «패널 추가». */
+  const renderCatalogPanel = (item: CatalogItem, open?: OpenPanel) => {
+    const panel = item.id;
+    const name = open ? nameOf(open) : panel;
+    // Only a shared highlight opened it: it stays when that highlight is cleared.
+    const markOnly = open?.by === 'address' && !open.pin?.pinned && open.item === null;
+    const retainPanel = markOnly ? () => panels.retain(open.slot) : undefined;
+    const markKey = open?.index === 0 ? catalogMarkKey(panel) : undefined;
+    const markSelection = markKey ? marksFor(markKey, retainPanel) : undefined;
+    if (item.requirement) {
+      const fact = unavailableHierarchyInput(item.requirement.next, filter.moduleType, motionId, moduleId);
+      return fact ? <PanelNotice title={tx(fact)} /> : <PanelSelectionNotice
+        next={item.requirement.next} alternateTrend={item.requirement.alternateTrend && (panel === 'trend' || panel === 'scatter' || panel === 'distribution')} choose={chooseInput} />;
     }
-    const previous = entries.get(updated.id);
-    const before = instance?.inputs.find(input => input.key === MOTION_EQUIPMENT_KEY);
-    const after = updated.inputs.find(input => input.key === MOTION_EQUIPMENT_KEY);
-    let entry: AddedPanel = { slot, instance: updated, heldFrom: previous?.heldFrom, ...(previous?.pinned && { pinned: previous.pinned }) };
-    if (declaration?.id === panelDeclarations.table.id && after?.mode !== 'hold') entry = { slot, instance: updated };
-    if (declaration?.id === panelDeclarations.table.id && before?.mode !== 'hold' && after?.mode === 'hold') {
-      const held = heldTableInput(after);
-      const writer = [...drawerInstances.values()].find(panel => panel.outputs.some(output => panelOutputRef(panel.id, output.key) === after.from));
-      const heldFrom = writer && (renderedPanel(writer)?.id ?? (isReservedPublisher(writer) ? selectionHost : undefined));
-      entry = { slot, heldFrom, instance: { ...updated, inputs: updated.inputs.map(input => input === after ? held : input) } };
+    switch (panel) {
+      case 'distribution': {
+        const distributionTarget = panelRunTarget('scatter', projectQueryInputs(panelDeclarations.distribution, panelContext));
+        return <SelectionDistribution link={distributionTarget === target ? motionLink : undefined} inputs={distributionInputs}
+          equipment={!!equipment} color={color} query={answerQuery(distributionInputs)}
+          onOpen={openEquipment} fallback={<NoticedBody notice={(!motionLink || distributionTarget !== target) && selectionNote('conditions')}>
+            <DistributionPanel input={panelContext} filter={filter} choose={chooseInput} />
+          </NoticedBody>} />;
+      }
+      case 'heatmap': {
+        const input = projectQueryInputs(panelDeclarations.heatmap, panelContext);
+        const display = projectDisplayInputs(panelDeclarations.heatmap, panelContext);
+        const query = input.moduleType ? queries[input.moduleType] : undefined;
+        return input.moduleType && query ? <Heatmap query={query} filter={filter} typeId={input.moduleType} motionId={display.drillMotion} verdict={display.verdict} markSelection={markSelection} />
+          : <PanelNotice title={tx(P.noTypeData)} />;
+      }
+      case 'trend': {
+        const display = projectDisplayInputs(panelDeclarations.trend, panelContext);
+        return trendTarget ? <RunQueryPanel
+          kind={panel} target={trendTarget} filter={filter} date={display.date}
+          trendSlot={open && name} equipmentSelectionInstanceId={step === 4 && open ? name : undefined}
+          sharedTrendQuery={resolved && name === trendSlot ? trendQuery : undefined}
+          defaultOverlay={linked} selectionNotice={open && selectionNote('trend')}
+          motionLink={name === trendSlot ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
+      }
+      case 'scatter': {
+        const input = projectQueryInputs(panelDeclarations.scatter, panelContext);
+        const target = panelRunTarget(panel, input);
+        return target ? <RunQueryPanel kind={panel} target={target} filter={filter} verdict={input.verdict} date={input.date} markSelection={markSelection} /> : <PanelNotice title={tx(P.noTarget)} />;
+      }
+      case 'motionTable': {
+        const input = projectQueryInputs(panelDeclarations.motionTable, panelContext);
+        return input.drillModule ? <MotionTablePanel moduleId={input.drillModule} filter={filter} onMotion={changeMotion} /> : <PanelSelectionNotice next="module" choose={chooseInput} />;
+      }
+      case 'moduleMotions': {
+        const input = projectQueryInputs(panelDeclarations.moduleMotions, panelContext);
+        const display = projectDisplayInputs(panelDeclarations.moduleMotions, panelContext);
+        if (!open) return <Bars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions />;
+        return <SelectionSourceBars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions
+          markTarget={frameTarget(name)} retainMarkedPanel={retainPanel} instanceId={sourceSlot === name ? sourceId : undefined} />;
+      }
+      case 'table': {
+        const local = !open || open.index === 1;
+        if (open && holdsSelection(open.instance)) return <HeldWorkspaceTable inputs={open.reads ?? open.instance.inputs} unread={open.problem !== null} local={local} source={tableSource} onDrill={drillFromTable} />;
+        const selection = open ? followingTables.find(({ slot }) => slot === open.slot)?.selection : tableSelection(readTableSelection(), tableSource);
+        return selection ? <WorkspaceTable selection={selection} local={local} onDrill={drillFromTable} /> : <PanelNotice title={tx(P.noPanelInput)} />;
+      }
+      case 'donut': {
+        const data = matrixData(projectQueryInputs(panelDeclarations.donut, panelContext));
+        return matricesView(queries, data.required, <VerdictDonut matrices={data.matrices} filter={filter} verdict={verdict}
+          markSelection={markSelection} onVerdictChange={markKey
+            ? next => setPage({ verdict: next, [markKey]: null, [DISTRIBUTION_LINK_KEY]: null }, { onWritten: retainPanel }) : undefined} />);
+      }
+      case 'pareto': {
+        const data = matrixData(projectQueryInputs(panelDeclarations.pareto, panelContext));
+        return matricesView(queries, data.required, <ParetoPanel matrices={data.matrices} filter={filter} markSelection={markSelection} />);
+      }
+      case 'equipmentDays': return renderEquipmentDays(markSelection);
+      case 'boundHistory': return <BoundHistoryPanel input={endpointInput(panel)} />;
     }
-    entries.set(updated.id, entry);
-    return { ...savedPanels.config, kind: 'custom', added: [...entries.values()], sources: draftSources };
   };
-  const editSettings = (next: MenuViewPanels, { section }: { section: PanelSettingsSection }) => {
-    const updated = next.instances.find(panel => panel.id === instance?.id);
-    if (!updated || !settingsPanel) return;
-    const config = settingsConfig(settingsPanel.id, updated);
-    const retained = new Set(next.instances.map(panel => panel.id));
-    // «매핑»·«모양» replace only a chart's source; only a «연결» edit changes connections (the drawer names the section, #3124).
-    savedPanels.editConnections({ ...config, sources: config.sources.filter(source => retained.has(source.id)) }, { connections: section === 'connections' });
+  const hierarchy: WorkspaceRole = {
+    icon: ListTree, title: S.tree, minWidth: 200, height: stepPanelHeight, preserveStackRowHeight: true,
+    render: () => <NoticedBody notice={selectionNote('hierarchy')}><Hierarchy filter={filter} currentId={currentId} onDrill={onDrill} root={hierarchyRoot} /></NoticedBody>,
   };
+  const previousStep = (step - 1) as Step;
+  const previous: WorkspaceRole = {
+    icon: History, title: linked ? titles.previousStep : barsTitle({ ...props, depth: previousStep, previous: true }), minWidth: 200, height: stepPanelHeight,
+    preserveStackRowHeight: true,
+    // Opening the previous step takes 34% of the current chart and leaves the hierarchy's width alone.
+    placement: { before: 'current', share: 34 },
+    render: () => <NoticedBody notice={selectionNote('summary')}><Bars {...barInputs} depth={previousStep} previous /></NoticedBody>,
+  };
+  const current: WorkspaceRole = {
+    icon: ChartBar, title: linked ? titles.currentStep : currentTitle, minWidth: 320, height: stepPanelHeight, preserveStackRowHeight: true,
+    declarationId: step === 4 && panels.selection.stored ? sourcePanelId : undefined,
+    selectionSourceId: currentHostsSelection ? sourcePanelId : undefined,
+    render: () => <NoticedBody notice={selectionNote(dayPanel ? 'conditions' : 'summary')}>{dayPanel
+      ? renderEquipmentDays(marksFor(CHART_MARK_KEYS.dayDrill), currentTitle)
+      : <SelectionSourceBars {...barInputs} depth={step} instanceId={currentHostsSelection ? sourceId : undefined} />}</NoticedBody>,
+  };
+  const runSourceTable = conditional({
+    title: S.table, placement: RAW_TABLE_ROW, preserveStackRowHeight: true, minWidth: 200, height: RAW_TABLE_STACK_HEIGHTS.table,
+    onRemove: endRuns, onOpenSettings: undefined,
+    render: () => showingRuns ? runSource() : <NoticedBody notice={selectionNote('sourceRange')}>
+      <WorkspaceTable selection={tableSelection(readTableSelection(), tableSource)} local={tables.length > 0} onDrill={drillFromTable} />
+    </NoticedBody>,
+  }, temporaryTable);
+  const noticeReason = (item: CatalogItem, open: OpenPanel): NoticeReason | undefined => {
+    switch (item.id) {
+      case 'table': {
+        if (holdsSelection(open.instance)) return 'held';
+        const selection = followingTables.find(({ slot }) => slot === open.slot)?.selection;
+        return selection && filteredEquipment(selection) ? 'sourceRange' : 'conditions';
+      }
+      case 'distribution': return item.requirement && 'conditions';
+      // A trend with a target puts the reason on its last line (`RunQueryPanel`).
+      case 'trend': return trendTarget && !item.requirement ? undefined : 'trend';
+      case 'scatter': return 'scatter';
+      case 'boundHistory': return 'history';
+      case 'equipmentDays': return 'conditions';
+      case 'heatmap': case 'moduleMotions': case 'motionTable': case 'donut': case 'pareto': return 'summary';
+    }
+  };
+  const noticed = (item: CatalogItem, open: OpenPanel, body: ReactNode) => {
+    const reason = noticeReason(item, open);
+    return reason ? <NoticedBody notice={selectionNote(reason)}>{body}</NoticedBody> : body;
+  };
+  const holdDrop = (slot: string): WorkspaceRole['analysisSelectionDrop'] => ({
+    reason: ({ key, dimension, selection }) => {
+      const other = key !== equipmentOutput.key || dimension !== equipmentOutput.dimension;
+      const refused = other ? 'value' : panels.refused.hold(slot, { [key]: selection });
+      if (!refused) return;
+      if (refused === 'instances') return limitReason;
+      const message = HW_TIME_WORKSPACE_MESSAGES[refused === 'value' ? 'heldEquipmentOnly' : refused === 'inputs' ? 'heldInputsFull' : 'heldConfigurationInvalid'];
+      const params = { max: PANEL_INSTANCE_INPUTS_MAX };
+      return { ko: formatText(message, 'ko', params), en: formatText(message, 'en', params) };
+    },
+    onDrop: ({ key, selection }) => panels.hold(slot, { [key]: selection }),
+  });
+  /** A panel of the catalog while it is open. One with a problem keeps its title and badge, and `reason` draws it (Q11). */
+  const catalogBody = (item: CatalogItem, open: OpenPanel): WorkspaceRole => {
+    // A third table is kept as it was saved, without a place of its own.
+    if (open.problem === 'overflow') return { title: item.title, float: false, collapse: false, render: () => null };
+    const { slot } = open;
+    const isTable = item.id === 'table';
+    const held = isTable && holdsSelection(open.instance);
+    // A held table is named apart from the following one; two of one mode are numbered (R C5).
+    const both = (message: Text, text: Text): Text => ({ ko: formatText(message, 'ko', { panel: text.ko }), en: formatText(message, 'en', { panel: text.en }) });
+    const base = held ? both(HW_TIME_WORKSPACE_MESSAGES.heldTitle, item.title) : item.title;
+    const trendRow = slot === DEFAULT_TREND_SLOT ? TREND_ROW : 'below';
+    const placement = isTable ? RAW_TABLE_ROW : step === 4 && item.id === 'trend' ? trendRow : undefined;
+    let height = 360;
+    if (isTable) height = RAW_TABLE_STACK_HEIGHTS.table;
+    if (linkedTableStack && nameOf(open) === trendSlot) height = RAW_TABLE_STACK_HEIGHTS.trend;
+    return { declarationId: item.id, icon: ChartNoAxesCombined, title: isTable && numberedTable === slot ? both(HW_TIME_WORKSPACE_MESSAGES.secondTitle, base) : base,
+      placement, preserveStackRowHeight: placement && true, height, minWidth: 200,
+      badge: showsRuns(open) ? undefined : held ? heldBadge(open) : badges[followingTables.findIndex(table => table.slot === slot)],
+      analysisSelectionDrop: isTable ? holdDrop(slot) : undefined,
+      render: () => drawCatalogPanel(item, open) };
+  };
+  const drawCatalogPanel = (item: CatalogItem, open: OpenPanel) => showsRuns(open) ? runSource() : noticed(item, open, renderCatalogPanel(item, open));
+  const inConditions = (body: ReactNode) => <NoticedBody notice={selectionNote('conditions')}>{body}</NoticedBody>;
+  const itemOf = (open: OpenPanel | undefined) => catalog.find(({ id }) => id === open?.panel);
 
-  /** Adds and reveals; returns the slot it opened (for the «새 패널» focus hand-off) or nothing when the saved panels would be too many. */
-  const addPanel = (id: string, pin: boolean, options?: { restoreHidden: boolean }, intent?: AddIntent): string | undefined => {
-    // A pinned panel shows without an instance; a hold or explicit follow makes it one first, so a second instance can sit beside it (#2862 ②).
-    const pinnedOnly = intent !== undefined && automatic.some(panel => panel.item.id === id);
-    const result = savedPanels.add(id, intent, { materialize: pinnedOnly, pin });
-    if (!result.ok) {
-      toast(limitReason[lang], { tone: 'warning' });
-      return undefined;
-    }
-    if (pin) pins.pin(id);
-    // The slot added or changed is shown first (it leaves a maximized panel or comes back from hidden); when it makes a new pair, the first
-    // table is brought forward next, so both read at once (R C1).
-    const [first, second] = tables.open;
-    followUp.current = id === 'table' && first && !second && first.id !== result.slot ? { ...options } : null;
-    const rawTable = id === 'table';
-    setReveal(current => ({ panelId: result.slot, seq: (current?.seq ?? 0) + 1, ...options,
-      ...(rawTable && { focus: true, restoreHidden: true, exitMaximize: true, population: revealPopulation }),
-    }));
-    return workspaceSlot(result.slot);
-  };
-  /** A chart made from settings keeps «추가하면 고정» on its own entry: it is not a catalog panel, so the `pins` key does not hold it. */
-  const addChart = (chart: PanelInstance, pin: boolean) => {
-    const result = savedPanels.addChart(chart, { pin });
-    if (!result.ok) toast(limitReason[lang], { tone: 'warning' });
-    else setReveal(current => ({ panelId: result.slot, seq: (current?.seq ?? 0) + 1 }));
-  };
-  const visibleCatalog = linked ? catalog.filter(item => item.id !== 'trend' && item.id !== 'distribution') : catalog;
-  const toolbarCatalog = visibleCatalog.map(item => {
-    const requirement = item.requirement;
-    if (requirement) {
-      const fact = unavailableHierarchyInput(requirement.next, filter.moduleType, motionId, moduleId);
-      return fact ? { ...item, disabledReason: fact, shortDisabledReason: fact, requirement: undefined } : item;
-    }
-    return savedPanels.additionOverflows(item.id) ? { ...item, disabledReason: limitReason } : item;
+  const addItems = catalog.filter(({ id }) => !linked || (id !== 'trend' && id !== 'distribution')).map(item => {
+    const fact = item.requirement && unavailableHierarchyInput(item.requirement.next, filter.moduleType, motionId, moduleId);
+    return fact ? { ...item, disabledReason: fact, shortDisabledReason: fact, requirement: undefined } : item;
   });
-  const toolbarRequirements = new Map(toolbarCatalog.flatMap(item => item.requirement ? [[item.id, item.requirement.next] as const] : []));
-  // «새 패널» for the raw table is judged on its real slots (#2862 ②, R C3).
-  const additionItems = visibleCatalog.map(item => item.id !== 'table' || !tables.open.length ? item
-    : { ...item, slots: tables.open.map(({ id }) => id), ...(tables.again ? { again: tables.again } : {}) });
-  const workspacePanels = panels.map((panel): PanelWorkspacePanel => {
-    if (tables.overflow.has(panel.id) || motionPanels.includes(panel)) return panel;
-    const isOpenTable = rawTableIds.has(panel.id);
-    return { ...panel, id: workspaceSlot(panel.id),
-      analysisSelectionDrop: isOpenTable ? {
-        reason: chip => {
-          const plan = savedPanels.planHold(panel.id, chip, selectionHost);
-          if (plan.kind === 'held') return;
-          if (plan.reason === 'panelsFull') return limitReason;
-          const message = HW_TIME_WORKSPACE_MESSAGES[plan.reason];
-          const params = { max: PANEL_INSTANCE_INPUTS_MAX };
-          return { ko: formatText(message, 'ko', params), en: formatText(message, 'en', params) };
-        },
-        onDrop: chip => {
-          // Clear the pin when holding the only table so it does not open a replacement following table.
-          savedPanels.holdTable(panel.id, chip, { from: selectionHost, clearPin: tables.open.length === 1 && pins.isPinned('table') });
-        },
-      } : undefined,
-      // The settings drawer borrows the shared detail slot; an open equipment detail keeps its `focus` and returns on close (#3662).
-      onOpenSettings: trigger => setSettings({ id: panel.id, trigger, query: settingsQuery }),
-    };
+  // Only its place in the layout: the Module step always has a trend there (`catalogBody`), the earlier steps have none.
+  const trendPlace = conditional({ title: panelDeclarations.trend.title, placement: TREND_ROW, render: () => null }, false);
+  const freshRoles = <R extends Readonly<Record<string, WorkspaceRole>>>(roles: R) => Object.fromEntries(Object.entries(roles).map(([id, role]) => [id, freshBody(role)])) as R;
+  const shared = {
+    key: HW_TIME_WORKSPACE_KEY, label: HW_TIME_WORKSPACE_MESSAGES.workspace, mode: stackRawTable ? 'stack' : 'fit',
+    panels, away: panels.open.filter(isAway).map(({ slot }) => slot),
+    bodies: Object.fromEntries(catalog.map(item => [item.id, (open: OpenPanel) => freshBody(catalogBody(item, open))])) as Record<CatalogId, (open: OpenPanel) => WorkspaceRole>,
+    reason: (open: OpenPanel, sentence: string) => {
+      if (open.problem === 'checking' || open.problem === 'unconfirmed' || open.problem === 'checkFailed') return undefined;
+      const item = itemOf(open);
+      if (item && open.problem !== 'overflow') return fresh(drawCatalogPanel(item, open));
+      const own = open.problem === 'overflow' ? workspaceText('samePanelMax', { max: SAME_PANEL_MAX }) : open.panel !== null && workspaceText('missingPanel', { id: open.panel });
+      return fresh(inConditions(<PanelNotice title={own || sentence} />));
+    },
+    charts: { height: 360, body: (chart: MadeChartPanel) => fresh(inConditions(
+      <ChartPanel chart={chart} matrix={typeId ? queries[typeId] : undefined} drill={{ moduleType: typeId, drillModule: moduleId, drillMotion: motionId }} filter={filter} />)) },
+    settings: { subject: settingsQuery },
+    explain: { except: Object.keys(MOTION_ANSWER_PANELS), back: (panel: string, onClose: () => void, { panel: open }: { panel?: OpenPanel }) => {
+      if (open && showsRuns(open)) return fresh(runSource());
+      const item = itemOf(open);
+      const back = <RecipeBack id={panel} context={panelContext} primary={!open && !linked} canPin={!!open?.pin} onClose={onClose} />;
+      return fresh(open && item ? noticed(item, open, back) : <NoticedBody notice={selectionNote('summary')}>{back}</NoticedBody>);
+    } },
+    // #3999 (owner decision 2A): these options change every panel, so they sit in the workspace row, folded.
+    options: { items: props.options, value: props.values, onChange: props.onChange },
+    add: {
+      items: addItems, shown: dayPanel ? [dayPanel.id] : [], chartDisabledReason: undefined,
+      preview: ({ id }: { id: string }) => { const item = addItems.find(other => other.id === id); return item && fresh(renderCatalogPanel(item)); },
+      reasonAction: ({ id }: { id: string }) => {
+        const next = addItems.find(item => item.id === id)?.requirement?.next;
+        return next && { label: hierarchyChoice[next], onSelect: () => chooseInput(next) };
+      },
+    },
+  } as const;
+  // Beside another screen the panels share two groups whatever its width, so the width a drawer takes changes no arrangement. Such a
+  // workspace fits its height, and an open raw table would keep one line under a trend with a row of its own.
+  const trendInTab = sideBySide && stackRawTable;
+  const declaration = linked ? declaredWorkspace({
+    ...shared, form: 'motion', primary: 'motion-breakdown',
+    roles: freshRoles({
+      tree: hierarchy, previous, current,
+      'motion-breakdown': motionAnswer('motion-breakdown'), 'motion-distribution': motionAnswer('motion-distribution'), 'motion-equipment': motionAnswer('motion-equipment'),
+      'run-source': runSourceTable, [DEFAULT_TREND_SLOT]: trendPlace,
+    }),
+    layout: preset('step', HW_TIME_WORKSPACE_MESSAGES.defaultLayout, column(
+      [60, split(
+        [20, tabs('tree', 'previous')],
+        [25, tabs('motion-breakdown', 'current')],
+        [23, tabs('motion-distribution', '*')],
+        [32, tabs('motion-equipment')],
+      )],
+      [40, tabs(DEFAULT_TREND_SLOT)],
+    )),
+    // An open equipment detail narrows the workspace, so the answers share two groups whatever its width.
+    compact: { below: sideBySide || focus !== null ? Infinity : 0, layout: trendInTab ? split(
+      [49, tabs('motion-breakdown', 'motion-distribution', 'tree', DEFAULT_TREND_SLOT)],
+      [51, tabs('motion-equipment', 'previous', 'current', '*')],
+    ) : column(
+      [60, split(
+        [49, tabs('motion-breakdown', 'motion-distribution', 'tree')],
+        [51, tabs('motion-equipment', 'previous', 'current', '*')],
+      )],
+      [40, tabs(DEFAULT_TREND_SLOT)],
+    ) },
+  }) : declaredWorkspace({
+    ...shared, form: 'classic', primary: 'current',
+    compact: { below: sideBySide ? Infinity : 0, layout: trendInTab ? split([30, tabs('tree')], [70, tabs('current', 'previous', '*', DEFAULT_TREND_SLOT)]) : column(
+      [60, split([30, tabs('tree')], [70, tabs('current', 'previous', '*')])],
+      [40, tabs(DEFAULT_TREND_SLOT)],
+    ) },
+    // This step does not have these panels, so the arrangement made where it does waits for them.
+    away: [...shared.away, ...Object.keys(MOTION_ANSWER_PANELS), ...(step > 1 ? [] : ['previous']), ...(step < 4 ? [DEFAULT_TREND_SLOT] : [])],
+    roles: freshRoles({ tree: hierarchy, previous: conditional(previous, step > 1), current, 'run-source': runSourceTable, [DEFAULT_TREND_SLOT]: trendPlace }),
+    // The left hierarchy is about 220px in the approved 1440px desktop capture.
+    layout: preset('step', HW_TIME_WORKSPACE_MESSAGES.defaultLayout, column(
+      [60, split(
+        [20, tabs('tree')],
+        [80, split([34, tabs('previous')], [66, tabs('current', '*')])],
+      )],
+      [40, tabs(DEFAULT_TREND_SLOT)],
+    )),
   });
-  const stepLayout = stepPreset(step, extraIds);
-  const presets = [linked ? { ...stepLayout, layout: motionLayout(extraIds, { compact: false }) } : stepLayout];
   return <div ref={workspaceRoot} className="flex min-h-0 flex-1 flex-col gap-2">
     {filter.empty && <p role="status" className="text-sm text-text-secondary">{common('filterNoneSelected')}</p>}
-    {savedPanels.config.kind === 'unreadable' && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace('unreadablePanels')} />}
-    {settings && settingsPanel && instance && <PanelSettingsDrawer key={settings.id} title={settingsPanel.title} panel={instance}
-      value={{ version: 1, instances: [...drawerInstances.values()] }} trigger={settings.trigger} onClose={() => setSettings(null)}
-      projectCandidate={updated => savedPanels.project(settingsConfig(settingsPanel.id, updated), { acrossSteps: true })}
-      validateCandidate={candidate => exceedsPanelLimit(candidate) ? limitReason : undefined}
-      mapping={instance.source.kind === 'chart' ? { fields: HW_TIME_CHART_FIELDS, granted: can } : undefined} onValidationChange={savedPanels.setSaveBlocked}
-      declaredInputs={[...declaration?.queryInputs.page ?? [], ...declaration?.displayInputs.page ?? []]}
-      sourceReference={key => {
-        if (declaration?.id !== panelDeclarations.table.id || key !== MOTION_EQUIPMENT_KEY || !selectionSource) return;
-        const expected = outputDeclaration(selectionSource, key);
-        const output = selectionSource.outputs.find(output => output.key === key);
-        if (output && output.shape === expected?.shape && output.dimension === expected.dimension) return panelOutputRef(selectionSource.id, key);
-      }}
-      sourceTitle={panel => renderedPanel(panel)?.title} outputLabel={({ panel, output }) => outputDeclaration(panel, output.key)?.label}
-      selectionOf={({ panel, output }) => {
-        // The output-only source records the equipment channel for «새 패널» holds.
-        // Once following, it reads the same live channel as the active publisher.
-        if (isReservedPublisher(panel)) {
-          if (selectionSource && isEquipmentOutput(output)) {
-            return parseAnalysisSelection(output.shape, pageParams(output.key));
-          }
-          return null;
-        }
-        const writer = renderedPanel(panel);
-        const selection = outputDeclaration(panel, output.key);
-        if (!writer || writer.id !== sourceSlot || selection?.shape !== output.shape || selection.dimension !== output.dimension) return null;
-        return parseAnalysisSelection(output.shape, pageParams(output.key));
-      }}
-      onChange={editSettings} />}
-    <FilterNoticeScope filter={filter}><PanelWorkspace panels={workspacePanels} presets={presets} initialPreset="step" initialMode={stackRawTable ? 'stack' : 'fit'}
-      awayPanels={Array.from(awayExtras, workspaceSlot)}
-      defaultLayoutRevision={`${linked ? 'motion' : 'classic'}:${stackRawTable ? 'stack' : 'fit'}`}
-      compactLayout={compactMotion ? motionLayout(extraIds, { compact: true }) : undefined} compactBelow={compactMotion ? Infinity : 0}
-      panelSplits={{
-        previous: { before: 'current', share: PREVIOUS_CHART_SHARE },
-        ...(step === 4 && { [DEFAULT_TREND_SLOT]: { below: DEFAULT_TREND_SHARE } }),
-      }}
-      panelMenuItems={id => [
-        ...(heldSlots.some(slot => slot.id === id) ? [{ id: 'follow', label: HW_TIME_WORKSPACE_MESSAGES.followInstead, onSelect: () => savedPanels.follow(id) }] : []),
-      ]}
-      panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
-      revealRequest={reveal && (reveal.population === undefined || reveal.population === revealPopulation)
-        ? { ...reveal, panelId: workspaceSlot(reveal.panelId) } : null}
-      removedPanels={savedPanels.removed}
-      toolbarActions={<>
-        {/* #3999 (owner decision 2A): these options change every panel, so they sit in the workspace row, folded. */}
-        <PanelOptions collapsed options={props.options} values={props.values} onChange={props.onChange} />
-        <PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
-        const next = toolbarRequirements.get(item.id as CatalogId);
-        return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;
-      }} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
-        chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
-        onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />
-      </>}
-      analysisPanelAddition={{ items: additionItems, hold: true, returnsOpened: true, onAdd: draft => {
-        // Follow reads the URL selection so later picks also apply; hold keeps the draft's inputs (#2862).
-        const [, panelId] = draft.source.split('/');
-        if (!panelId || !declarationOf(panelId)) return;
-        return addPanel(panelId, pins.isPinned(panelId), { restoreHidden: true }, draft.mode === 'hold' ? { mode: 'hold', held: draft.inputs, from: selectionHost } : { mode: 'follow' });
-      } }}
-      persistenceScope={JSON.stringify([scopeId, savedPanels.config.viewId])}
-      persistKey={HW_TIME_WORKSPACE_KEY} label={HW_TIME_WORKSPACE_MESSAGES.workspace} /></FilterNoticeScope>
+    {panels.notice && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={tx(panels.notice)} />}
+    <SelectionSummary equipment={selectedEquipment} link={motionLink} query={motionQuery} date={date ?? undefined}
+      changedTarget={rangeDropped} missingEquipment={equipmentMissing} requestedRange={!!brushRange} targetExcluded={targetExcluded}
+      onOpen={openRuns} />
+    <div className={activeComparison ? 'min-h-0 flex-1 overflow-y-auto has-[[data-workspace-mode=stack]]:max-h-[50dvh]' : 'contents'}>
+      <FilterNoticeScope filter={filter}><DeclaredWorkspace {...declaration} /></FilterNoticeScope>
+    </div>
+    {from && to && activeComparison && fresh(<EquipmentComparisonPanel subjects={comparisons} active={activeComparison} from={from} to={to}
+      onSelect={active => setPage({ [COMPARE_ACTIVE_KEY]: active })}
+      onClose={() => {
+        const index = comparisonIds.indexOf(activeComparison);
+        const remaining = comparisonIds.filter(id => id !== activeComparison);
+        writeComparison(remaining, remaining[index] ?? remaining.at(-1));
+      }} />)}
   </div>;
 }

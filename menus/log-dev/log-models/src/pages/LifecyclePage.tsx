@@ -1,14 +1,15 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import { createContext, Fragment, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailRegions, useDetailReading, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useActorLabels, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, isRecord, personFallbackLabel, type AuditEvent, type Text } from '@ap/contracts';
 import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ProtectedModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProtectedPresentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
+import { acceptsRoundReturn, isLegacyRoundView, projectRoundAddress } from '../round-address';
 import { isModelHierarchyNodeId } from '../hierarchy';
 import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
 import { IssueAttachmentOwner } from './issue/IssueAttachmentOwner';
 import { useIssueComments } from './issue/IssueComposer';
@@ -32,6 +33,11 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 }
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
+const ROUND_LEAVES = { pageKeys: ['round'] };
+/** Round forms keep their text while the Round stays; another Round drops it as another menu does. A form can name its own keys. */
+const useRoundUnsavedGuard: NonNullable<ComponentProps<typeof MenuQueryHost>['useUnsavedGuard']> = (dirty, options) => {
+  useUnsavedGuard(dirty, { ...options, leaves: options?.leaves ?? ROUND_LEAVES });
+};
 const projectKinds = { new: formText.kindNew, redevelopment: formText.kindRedevelopment };
 /** Text a person typed is shown as typed (LOG-12). UUIDs in system text are shortened. */
 const TYPED_TEXT_FIELDS = new Set(['recipient']);
@@ -218,7 +224,7 @@ const roundSourceMessages = { roundSourceReadonly: lifecycleMessages.roundSource
 
 function RoundSourceSlot({ View, parts }: { View: NonNullable<ReturnType<typeof roundSourceView>>; parts: Parameters<NonNullable<Presentation['sourceView']>>[0] }) {
   const t = useMessages(roundSourceMessages);
-  return <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="round-source-slot"><p className="shrink-0 break-keep text-xs text-text-secondary">{t('roundSourceReadonly')}</p><div className="min-h-0 flex-1"><View {...parts} /></div></div>;
+  return <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="round-source-slot"><p className="shrink-0 break-keep text-xs text-text-secondary">{t('roundSourceReadonly')}</p><View {...parts} /></div>;
 }
 /** The screen declares its head; the native host owns SDK composition and links. */
 const ReplacedScreen = createContext(false);
@@ -232,7 +238,7 @@ function LifecycleFrame({ parts }: { parts: Parameters<Presentation['page']>[0] 
   // follows the browser's :focus-visible heuristic (keyboard use), never a forced style.
   const replaced = useContext(ReplacedScreen);
   useLayoutEffect(() => {
-    if (!replaced || document.activeElement !== document.body) return;
+    if (!replaced || !isFocusUnclaimed()) return;
     const heading = frame.current?.querySelector('h1');
     if (!heading) return;
     heading.dispatchEvent(new Event('pointerdown', { bubbles: true }));
@@ -269,14 +275,15 @@ function LifecycleDrawer({ parts }: { parts: Parameters<Presentation['drawer']>[
 const IssueCommentHost = createContext<ReturnType<typeof useIssueComments> | null>(null);
 
 function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Presentation['issueDetail']>>[0] }) {
-  const { can, user } = usePlatform();
-  const comments = useContext(IssueCommentHost);
+  const { can, user, global } = usePlatform();
+  const host = useContext(IssueCommentHost);
   const epoch = useEndpointRefreshEpoch(['logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity']);
   // One state-change owner per detail, given to its control only for a holder of lifecycle:issue-triage.
   const changeState = protectedLifecycleApi.useAction('validationIssueChangeState');
-  if (!comments) throw new Error('Missing issue comment host');
+  if (!host) throw new Error('Missing issue comment host');
+  const comments = host.forScope(global.scopeId);
   return <IssueDetail {...parts} api={protectedLifecycleApi} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
-    citations={comments.citationDraft(parts.issueId)}
+    citations={comments.citationDraft(parts.issueId)} onRefused={() => comments.withdraw(parts.issueId)}
     triage={can(ISSUE_TRIAGE) ? changeState : undefined} />;
 }
 
@@ -287,6 +294,9 @@ function LifecycleVfItemDetail({ parts }: { parts: Parameters<NonNullable<Presen
 
 function IssueCommentScope({ children }: { children: React.ReactNode }) {
   const comments = useIssueComments(protectedLifecycleApi);
+  // The drafts live as long as this screen, so leaving the pathname (or the tab, or the side screen) loses them; closing or changing the
+  // drawer, or the Scope, keeps them. The question covers the drafts of every Scope. An open state change asks through its own guard, and the Kernel puts both into one question.
+  useUnsavedGuard(comments.unsent);
   return <IssueCommentHost.Provider value={comments}>{children}</IssueCommentHost.Provider>;
 }
 
@@ -294,7 +304,7 @@ const ui: Presentation = {
   useReading: useDetailReading,
   issueDetail: parts => {
     const issueId = parts.issueId.toLowerCase();
-    return <LifecycleIssueDetail key={issueId} parts={{ ...parts, issueId }} />;
+    return <LifecycleIssueDetail key={JSON.stringify([issueId, parts.linkedRequest?.key])} parts={{ ...parts, issueId }} />;
   },
   issueAttachmentOwner: ({ issueId, admitRound, children }) =>
     <IssueAttachmentOwner issueId={issueId.toLowerCase()} admitRound={admitRound}>{children}</IssueAttachmentOwner>,
@@ -326,9 +336,14 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     const url = new URL(to, 'https://host.invalid');
     const match = /^\/log\/models\/([^/]+)(?:\/rounds\/([^/]+))?$/.exec(url.pathname);
     const view = url.searchParams.get('view');
-    const roundView = view === 'history' || view === 'vf-review' || view === 'gate' ? view : null;
     const model = /^\/log\/knowledge\/models\/([^/]+)$/.exec(url.pathname);
-    if (match?.[1] && isUuid(match[1]) && (!match[2] || isUuid(match[2]))) navigate(linkTo(match[2] ? 'log-model-round' : 'log-model-project', { params: { projectId: match[1], ...(match[2] ? { roundId: match[2] } : {}) }, page: { node: match[1].toLowerCase() === params.projectId?.toLowerCase() ? pageParam('node') : null, ...(match[2] && roundView ? { view: roundView } : {}), ...Object.fromEntries(['request', 'attempt'].flatMap(key => { const value = url.searchParams.get(key); return value && isUuid(value) ? [[key, value]] : []; })) }, returnTo: true }));
+    if (match?.[1] && isUuid(match[1]) && (!match[2] || isUuid(match[2]))) {
+      const node = match[1].toLowerCase() === params.projectId?.toLowerCase() ? pageParam('node') : null;
+      const round = match[2] ? projectRoundAddress(match[2], view && isLegacyRoundView(view) ? view : undefined) : {};
+      navigate(linkTo('log-model-project', { params: { projectId: match[1] }, returnTo: true, page: {
+        ...Object.fromEntries(url.searchParams), ...round, node,
+      } }));
+    }
     else if (model?.[1] && isUuid(model[1])) navigate(linkTo('log-knowledge-model', { params: { modelId: model[1] }, returnTo: true }));
     else if (url.pathname === '/log/models') navigate(linkTo('log-models'));
     else if (url.pathname === '/log/validation-requests') navigate(linkTo('log-validation-requests', { page: Object.fromEntries(url.searchParams) }));
@@ -346,6 +361,12 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const [resetLogsFor, setResetLogsFor] = useState<string>();
   const clearLogsReset = useCallback(() => setResetLogsFor(undefined), []);
   const isWorkspace = !!projectId && !roundId;
+  const returnTo = isWorkspace && pageParam('round') ? pageParam('returnTo') : null;
+  const uncheckedReturn = returnTo !== null &&
+    !acceptsRoundReturn(platform.registry, returnTo, platform.global.scopeId, platform.returnOrigin());
+  useLayoutEffect(() => {
+    if (uncheckedReturn) setPage({ returnTo: null }, { replace: true });
+  }, [uncheckedReturn, setPage]);
   const logsResetKey = `${sessionGeneration}:${projectId}`;
   const recoveringLogsAddress = resetLogsFor === logsResetKey && pageParam('stage') === 'validate' && !pageParam('round');
   const selection = pageParam('request');
@@ -366,7 +387,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     { key: 'vfItem', label: { ko: '로그 검증 항목', en: 'Log validation item' }, valid: isVfItemId },
     { key: 'diagnosticRule', label: lifecycleMessages.diagnosticRuleLabel, valid: isUuid },
     { key: 'diagnostic', label: lifecycleMessages.diagnosticLabel, valid: isDiagnosticSelection },
-    { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => ['verify', 'diagnostics', 'source', 'discussion', 'history', 'vf-review', 'gate'].includes(v) || (isWorkspace && v === 'results') },
+    { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => isLegacyRoundView(v) || (isWorkspace && v === 'results') },
     { key: 'sourceTab', label: { ko: '원본/시퀀스', en: 'Source tab' }, valid: v => v === 'raw' || v === 'sequence' },
     { key: 'sourceFocus', label: { ko: '근거 위치', en: 'Evidence location' }, valid: v => { const m = /^([1-9]\d{0,6}):([1-9]\d*)$/.exec(v); return !!m && Number.isSafeInteger(Number(m[2])); } },
     { key: 'sourceDrawer', label: { ko: '서랍', en: 'Drawer' }, valid: v => v === 'record' },
@@ -387,7 +408,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const ownerName = personFallbackLabel({ id: user.id, displayName: user.name, unavailableText: '' });
   const ownerCandidates = ownerName ? [{ userId: user.id, displayName: ownerName, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
-  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope><VfIssueDraftScope>
+  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds} useUnsavedGuard={useRoundUnsavedGuard}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope><VfIssueDraftScope api={protectedLifecycleApi}><Fragment key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
     {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(recoveringLogsAddress ? { recoverLogsAddress: clearLogsReset } : {})} api={protectedLifecycleApi} protectedRegion={protectedUi} {...(roundId ? { roundId } : { files: {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
       materialUpload: (id, subject) => <WorkspaceMaterialUpload key={id} projectId={id} subject={subject} />,
@@ -405,5 +426,5 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       initialOptions: ownerCandidates,
       initialOptionsLabel: tx(lifecycleMessages.ownerCandidates),
     } : undefined} /> : <ProtectedModelsScreen {...props} api={protectedLifecycleApi} emptySearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.models)} />}
-  </VfIssueDraftScope></PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
+  </PeopleNamesScope></Fragment></VfIssueDraftScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

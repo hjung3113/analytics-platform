@@ -11,7 +11,8 @@ import {
 } from '@ap/feature-shared';
 
 import { HttpError, fieldsFromZodIssues, sendError } from '../../../lib/errors.js';
-import { UUID_REGEX, requireIdempotencyKey } from '../../../lib/http-headers.js';
+import { requireIdempotencyKey } from '../../../lib/http-headers.js';
+import { isUuid } from '../../../lib/input/fields.js';
 import { requireSession } from '../../../middleware/require-session.js';
 import { requireWorkspace } from '../../../middleware/require-workspace.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
@@ -32,7 +33,7 @@ export const vocConversionRoutes: FastifyPluginAsync<VocRoutesOptions> = async (
 
       const params = req.params as { id: string };
       const vocId = params.id;
-      if (!UUID_REGEX.test(vocId)) {
+      if (!isUuid(vocId)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -74,7 +75,7 @@ export const vocConversionRoutes: FastifyPluginAsync<VocRoutesOptions> = async (
 
       const params = req.params as { id: string };
       const vocId = params.id;
-      if (!UUID_REGEX.test(vocId)) {
+      if (!isUuid(vocId)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });

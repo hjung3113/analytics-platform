@@ -84,4 +84,62 @@ describe('setPage onWritten', () => {
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).not.toHaveBeenCalled();
   });
+
+  it('evaluates canWrite before history and onWritten, and writes nothing when it returns false', () => {
+    mount();
+    const order: string[] = [];
+    const push = vi.spyOn(window.history, 'pushState').mockImplementation((...args) => {
+      order.push('history');
+      return History.prototype.pushState.apply(window.history, args);
+    });
+    try {
+      act(() => platform.setPage({ q: 'allowed' }, {
+        canWrite: () => { order.push('canWrite'); return true; },
+        onWritten: () => { order.push('onWritten'); },
+      }));
+      expect(order).toEqual(['canWrite', 'history', 'onWritten']);
+      expect(here()).toBe('/mars/editor?v=1&q=allowed');
+
+      // No-op write skips both canWrite and onWritten.
+      const noopCanWrite = vi.fn(() => true);
+      const noopWritten = vi.fn();
+      act(() => platform.setPage({ q: 'allowed' }, { canWrite: noopCanWrite, onWritten: noopWritten }));
+      expect(noopCanWrite).not.toHaveBeenCalled();
+      expect(noopWritten).not.toHaveBeenCalled();
+
+      // Free write vetoed by canWrite writes nothing and suppresses onWritten.
+      order.length = 0;
+      const vetoedWritten = vi.fn(() => { order.push('onWritten'); });
+      act(() => platform.setPage({ q: 'vetoed' }, {
+        canWrite: () => { order.push('canWrite'); return false; },
+        onWritten: vetoedWritten,
+      }));
+      expect(order).toEqual(['canWrite']);
+      expect(here()).toBe('/mars/editor?v=1&q=allowed');
+      expect(vetoedWritten).not.toHaveBeenCalled();
+
+      // Replace skips the guard but still respects canWrite.
+      order.length = 0;
+      act(() => setDirty(true));
+      act(() => platform.setPage({ q: 'replace-vetoed' }, {
+        replace: true,
+        canWrite: () => { order.push('canWrite'); return false; },
+        onWritten: () => { order.push('onWritten'); },
+      }));
+      expect(order).toEqual(['canWrite']);
+      expect(here()).toBe('/mars/editor?v=1&q=allowed');
+
+      // Guarded push re-evaluates canWrite after confirm; a stale confirm writes nothing.
+      let stillValid = true;
+      const staleWritten = vi.fn();
+      act(() => platform.setPage({ q: 'stale' }, { canWrite: () => stillValid, onWritten: staleWritten }));
+      expect(request).not.toBeNull();
+      stillValid = false;
+      act(() => request!.confirm());
+      expect(here()).toBe('/mars/editor?v=1&q=allowed');
+      expect(staleWritten).not.toHaveBeenCalled();
+    } finally {
+      push.mockRestore();
+    }
+  });
 });

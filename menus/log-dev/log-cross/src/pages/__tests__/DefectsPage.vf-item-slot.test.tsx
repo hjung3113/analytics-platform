@@ -33,7 +33,7 @@ const base = (itemId: string) => ({
   itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
   reason: '두 이벤트의 순서가 명세와 다릅니다.', validationIssueId: null, issueLink: 'none',
 } as const);
-const decision = { decisionId: '14470000-0000-4000-8000-000000342651', choice: 'confirm', version: 1, actor: { id: ACTOR_1, displayName: '검토자 A' }, recordedAt: '2026-12-01T00:20:00Z' } as const;
+const decision = { decisionId: '14470000-0000-4000-8000-000000342651', choice: 'confirm', classification: 'defect', version: 1, actor: { id: ACTOR_1, displayName: '검토자 A' }, recordedAt: '2026-12-01T00:20:00Z' } as const;
 const defect = (itemId: string, overrides: Partial<VfDefectRow> = {}): VfDefectRow => ({ ...base(itemId), applyState: 'applied', confirmation: decision, ...overrides });
 const reconfirm = (itemId: string): VfReconfirmRow => ({ ...base(itemId), applyState: 'changed', previousDecision: decision, roundClosed: false });
 function page(defects: readonly VfDefectRow[], reconfirmRows: readonly VfReconfirmRow[] = []) {
@@ -49,10 +49,10 @@ const modelsMenu: MenuEntry = {
   requiresScope: false, pageType: 'management', context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
 };
 const roundMenu = (permission: Permission): MenuEntry => ({
-  id: 'log-model-round', parent: 'log-models', navHidden: true, group: groupId('logModels'),
+  id: 'log-model-project', parent: 'log-models', navHidden: true, group: groupId('logModels'),
   label: { ko: 'Round 상세', en: 'Round detail' }, description: { ko: 'Round 상세', en: 'Round detail' },
-  path: '/log/models/:projectId/rounds/:roundId', icon: Cpu, permission, requiresScope: false, pageType: 'management',
-  context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['request', 'attempt', 'vfItem', 'issue', 'returnTo'],
+  path: '/log/models/:projectId', icon: Cpu, permission, requiresScope: false, pageType: 'management',
+  context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['round', 'stage', 'view', 'request', 'attempt', 'vfItem', 'issue', 'returnTo'],
 });
 
 /** The injected view stand-in: counts its mounts and exposes the props it was last given. */
@@ -336,4 +336,26 @@ describe('DefectsPage with an injected VF item view (#3809)', () => {
     expect(container.querySelector('[role="row"][aria-current="true"]')).toBeNull();
     expect(stub.props?.selection?.itemId).toBe('VF-004');
   });
+});
+
+it('lets the view hold another row until the user discards the typed text (#4801)', async () => {
+  setVfItemView(StubView);
+  mount(() => page([defect('VF-001'), defect('VF-002')]));
+  await waitFor(() => expect(itemLink('defects', 'VF-002')).not.toBeNull());
+  let proceed: (() => void) | null = null;
+  const held: string[] = [];
+  click(itemLink('defects', 'VF-001')!);
+  stub.props!.leaveRef!.current = (next, go) => { held.push(next.itemId); proceed = go; };
+  const before = window.location.href;
+
+  click(itemLink('defects', 'VF-002')!);
+  expect(held).toEqual(['VF-002']);
+  expect(stub.props?.selection?.itemId).toBe('VF-001');
+  expect(window.location.href).toBe(before);
+
+  stub.props!.leaveRef!.current = null;
+  act(() => proceed!());
+  expect(stub.props?.selection?.itemId).toBe('VF-002');
+  expect(stub.props?.returnFocusRef.current).toBe(itemLink('defects', 'VF-002'));
+  expect(window.location.href).toBe(before);
 });

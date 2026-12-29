@@ -16,12 +16,13 @@
 //   * a result whose digest differs from the stored one for the same attempt is `conflict.stale_write`.
 // `queue.lease_lost` is a queue-local code answered by the route (409), not an entry of the shared error registry.
 
+import { cleanText } from '@ap/feature-shared';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { parseWorkerIdentity } from './domain/worker-identity.js';
 import { parseClaimFilter } from './domain/claim-filter.js';
-import { cleanText } from '../../lib/secret-text.js';
 import { type ParsedResult, parseResultBody } from './domain/result-payload.js';
 import { isWithinRunWindow } from './domain/run-window.js';
 import { computeVerdict } from './domain/verdict.js';
@@ -103,7 +104,7 @@ const invalidField = (path: (string | number)[], code: string) =>
   new HttpError('validation.failed', 'request body refused', { fields: [{ path, code }] });
 
 export function createQueueService(deps: QueueServiceDeps) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   const now = deps.now ?? (() => new Date());
   // Every write below ends with the token judgment as its last statement (#3431); see `createWorkerWrite`.
   const workerWrite = createWorkerWrite(deps);

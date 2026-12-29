@@ -15,7 +15,7 @@ import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { memoryStorage } from '../../../test-support/memory-storage.js';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 import { cleanupTestActorsByExternalIdPrefix, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { listAttachmentsByParent } from '../repo-read.js';
 import { LinkAttachmentsRejected, linkAttachments } from '../repo.js';
@@ -120,7 +120,7 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
     const storage = memoryStorage();
     const service = createAttachmentsService({
       storage,
-      auditService: createAuditService(),
+      auditService: createAuditService(CORE_AUDIT_EVENTS),
       idempotencyService: createIdempotencyService(),
       db: handle.db,
       vocReadService: {
@@ -258,7 +258,7 @@ describe.skipIf(!runIntegration)('linkAttachments parent kinds (#1451)', () => {
           async delete() {},
           async exists() { return false; },
         },
-        auditService: createAuditService(),
+        auditService: createAuditService(CORE_AUDIT_EVENTS),
         idempotencyService: createIdempotencyService(),
         db: handle.db,
         vocReadService: {

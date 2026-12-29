@@ -2,27 +2,14 @@ import { apiRequest } from '../../../lib/api/client';
 import { fetchEntityLinksByTarget } from '../../../lib/api/entity-links';
 import { apiPath, withRequestedId } from '../../../lib/api/path';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
-import {
-  type EntityLinkDto,
-  type ListEntityLinksResponse,
-  type VocDetailEnvelope,
-  type VocSummaryEnvelope,
-  vocDetailEnvelopeSchema,
-  vocSummaryEnvelopeSchema,
+import { normalizeVocId } from '../../../lib/cross-system/vocQueryKeys';
+import { type VocDetailResult, vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
+import type {
+  EntityLinkDto,
+  ListEntityLinksResponse,
+  VocDetailEnvelope,
 } from '@ap/feature-shared';
 import { useQueries, useQuery } from '@tanstack/react-query';
-
-type VocReadResult = VocDetailEnvelope | VocSummaryEnvelope;
-
-// Pick the schema by shape: a full detail that fails its schema must surface as an
-// error, not fall back to the summary parse and read as «권한 제한».
-const vocEvidenceRefSchema = {
-  parse(data: unknown): VocReadResult {
-    return typeof data === 'object' && data !== null && 'title' in data
-      ? vocDetailEnvelopeSchema.parse(data)
-      : vocSummaryEnvelopeSchema.parse(data);
-  },
-};
 
 const EVIDENCE_LINKS_STALE_TIME_MS = 30 * 1000;
 
@@ -66,7 +53,7 @@ function shouldRetryDetailRead(failureCount: number, error: unknown): boolean {
   );
 }
 
-function hasFullVocTitle(voc: VocReadResult | undefined): voc is VocDetailEnvelope {
+function hasFullVocTitle(voc: VocDetailResult | undefined): voc is VocDetailEnvelope {
   return voc !== undefined && 'title' in voc && 'display_id' in voc;
 }
 
@@ -96,12 +83,12 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
   const vocQueries = useQueries({
     queries: allowedVocIds.map((vocId) => ({
       // Own key: useVocDetail caches the raw response under ['voc', id].
-      queryKey: ['voc', vocId, 'evidence-ref'] as const,
+      queryKey: ['voc', normalizeVocId(vocId), 'evidence-ref'] as const,
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const res = await apiRequest(
           'GET',
           apiPath`/vocs/${vocId}`,
-          withRequestedId(vocEvidenceRefSchema, vocId),
+          withRequestedId(vocDetailResultSchema, vocId),
           { signal },
         );
         return res.data;

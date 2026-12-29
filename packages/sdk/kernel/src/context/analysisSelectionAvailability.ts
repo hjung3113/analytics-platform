@@ -82,6 +82,7 @@ export function createAnalysisSelectionAvailability() {
   }
   return {
     hover: createSelectionHover(),
+    viewOpened: createViewOpened(),
     read: () => snapshot,
     graph: () => graph,
     publishGraph(next: NonNullable<typeof graph>) {
@@ -109,6 +110,19 @@ export function createAnalysisSelectionAvailability() {
         update(key, [...reports.values()].at(-1));
       };
     },
+  };
+}
+
+/** The user opened a saved view on this screen. A pane's Context bar and body share the screen's store, so a pick in one reaches the other. */
+function createViewOpened() {
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    // A listener that an earlier one adds or removes during the delivery is not called.
+    publish() { for (const listener of [...listeners]) if (listeners.has(listener)) listener(); },
   };
 }
 

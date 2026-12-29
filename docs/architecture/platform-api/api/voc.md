@@ -80,7 +80,9 @@ Independent direct-Task coverage and released-Task recovery remain direct-only.
 A write that returns a VOC payload builds it through the same verdict as
 `GET /vocs/:id` (`resolveVocAccess`), decided inside the write transaction.
 `full` (VOC in the caller's `voc.read` scope, or the caller is the Reporter)
-returns today's envelope unchanged. `summary` (no full read, not the Reporter,
+returns the full detail envelope without `review_postponed_at` (which is only on
+`GET /vocs/:id`, because cached write responses may be replayed after permission
+loss); the flat `PATCH /vocs/:id` envelope is unchanged. `summary` (no full read, not the Reporter,
 but in effective scope, e.g. a Developer holding only `voc.triage` or an Admin
 with an explicit `voc.read` deny) returns the `VocSummaryEnvelope` exactly as
 `GET /vocs/:id` returns it for that actor: `id`, `display_id`,
@@ -104,8 +106,9 @@ Dismiss, Recommendation confirm/dismiss, Cluster-suggestion confirm/discard/rest
 `request-task` return no VOC payload (candidate/action, Cluster metadata, new
 attachment metadata, or their target DTO) and keep their own read requirements.
 Similarity preview returns read-filtered candidates. The shared response schema
-`public_update.voc` accepts the detail-or-summary union. Replaying a cached
-envelope after access loss is the accepted limit of #1196.
+`public_update.voc` accepts the detail-or-summary union. For the remaining
+commands outside the three conversation endpoints, replaying a cached envelope
+after access loss is the accepted limit of #1196.
 
 ## VOC
 
@@ -231,6 +234,37 @@ POST /vocs/:id/internal-comments
 - Creates private Internal Comment.
 ```
 
+Idempotent replay on the three conversation endpoints (`public-updates`,
+`reporter-replies`, `internal-comments`):
+
+- The stored idempotency record holds only the command receipt (the created
+  entry without `voc`). On a matching `Idempotency-Key` and request hash, the
+  server takes the same VOC and parent Managed System locks as a first write
+  (`lockVocForConversationCommand`), re-checks the command's current write
+  access (`voc.triage` for Public Updates and Internal Comments; Reporter
+  ownership for Reporter Replies), and rebuilds `voc` through the same
+  write-response projection (`composeDetailEnvelope` / `resolveVocAccess`) as a
+  fresh write.
+- An archived VOC is refused (`409 conflict.record_archived`) and an archived
+  parent Managed System is refused (`409 conflict.parent_archived`), matching
+  first-run behavior. Withdrawn write access is refused (`403`) with no stored
+  body. Mere state changes after the first run (such as a changed
+  `reporter_facing_status`) do not refuse replay.
+- Because `voc` is rebuilt from current state on every replay, the replayed
+  `voc` reflects the caller's present read scope (full, Reporter arm, or
+  `VocSummaryEnvelope`), including current conversation visibility, attachment
+  metadata, linked targets, and `permission_decisions`. Any legacy stored row
+  that still contains `voc` has its stored `voc` ignored on replay.
+- The entry in the receipt is the writer's own command result and stays in the
+  replay response, including for a writer who now receives a
+  `VocSummaryEnvelope` for `voc`.
+- The stored-response size bound is `128 KiB` for these three conversation
+  commands so a single large entry above the `16 KiB` default replays cleanly
+  while thread size no longer affects the stored receipt. A single entry whose
+  receipt exceeds `128 KiB` is still stored, and an unchanged repeat answers
+  `409 conflict.idempotency_key_reuse`. Other commands keep their own bounds
+  (the `16 KiB` default unless overridden).
+
 `GET /vocs/:id` (inline conversation) and `GET /vocs/:id/conversation`
 retain skipped Public Update rows and their status-before/status-after fields.
 Only readers with `canTriage` receive the stored `skip_reason`; all other
@@ -348,12 +382,12 @@ Attachment downloads gain one arm: when the existing rule denies, the attachment
 - `view=triage` (every tab) and the Triage navigation counts (`voc.triage`, `voc.tab.*` on `GET /nav/counts`) exclude VOCs whose primary Managed System is archived (#951): Triage shows only actionable items, and every triage command on such a VOC fails with 409 `conflict.parent_archived`. `view=inbox` / `view=my` still return those VOCs. The counts drop with the queue because they are computed from the same `buildVocListPredicate`. `pin_voc_id` drops such a VOC silently, like an archived VOC.
 - `pin_voc_id` (uuid, #383) is valid only with `view=triage`; any other view returns `422 validation.failed` (`invalid_for_view`). It prepends one VOC that the triage tab predicate would exclude, so the detail panel's re-triage deep link works on an already-triaged VOC. It is honoured only inside the caller's triage scope: an out-of-scope, archived, foreign-workspace, or unknown id — and, since #951, a VOC of an archived Managed System — is dropped silently with `200` (a 403/404 would be an existence probe). A VOC the tab already returns is not duplicated, and `page.cursor` / `page.has_more` come from the tab query alone.
 - `q` (string, #821) is valid for `view=inbox` and `view=my`; with `view=triage` it returns `422 validation.failed` (`invalid_for_view` at path `q`), the same shape as `pin_voc_id`. It is trimmed, an empty or blank value is treated as absent (no filter, no error), and more than 100 characters returns `422 validation.failed` at path `q` (zod `too_big`). Matching is case-insensitive: `display_id ILIKE <q>%` (prefix) OR `title ILIKE %<q>%` (contains), with `\`, `%`, and `_` escaped and `ESCAPE '\'`, so `%` and `_` match literally; only bound parameters are used — never interpolation. `q` is applied inside the list predicate after the read-scope clause, so a VOC outside the caller's read scope never appears because its title matched, and `out_of_scope_summary` ignores `q`: it stays the count it would be without `q`, so the summary cannot be used to probe titles. Counts, navigation counts, and `pin_voc_id` never take `q`. Cursor pagination keeps working with `q` (same sort keys).
-- Each `VocListItem` includes required `review_postponed_at: string | null`: an ISO timestamp mapped from `triage_state_review_postponed_at`, or `null` when not postponed. Only the authorized `view=triage` exposes the timestamp; every other view (including reporter `view=my` and `voc.read`-only inbox reads) returns `null`, preserving the required nullable response shape. No separate read surface is added. Triage `tab=unassigned` and `tab=high` retain postponed rows.
+- Each `VocListItem` includes required `review_postponed_at: string | null`: an ISO timestamp mapped from `triage_state_review_postponed_at`, or `null` when not postponed. Among list views, only the authorized `view=triage` (`voc.read` ∩ `voc.triage`) exposes the timestamp; every other list view (including reporter `view=my` and `voc.read`-only inbox reads) returns `null`, preserving the required nullable response shape. On `GET /vocs/:id`, `review_postponed_at` is an optional nullable ISO timestamp included under the same `voc.read` ∩ `voc.triage` scope (`string` when postponed, `null` when not postponed) and omitted (key absent) for reporter-arm readers, `voc.read`-only readers, triage-only readers, summaries, and public reads. Post-write full detail envelopes omit `review_postponed_at` for every reader (cached write responses can be replayed after permission loss), and the flat `PATCH /vocs/:id` answer is unchanged. Triage `tab=unassigned` and `tab=high` retain postponed rows.
 - The response is `{ items, page: { cursor?, has_more }, out_of_scope_summary? }`. `out_of_scope_summary: { count, severity_distribution }` is computed for `view=inbox` with a scoped read except on `tab=mine`, and is omitted when there is nothing outside the caller's scope (`voc/read/list.ts`).
 - `view=triage` scope is deny-aware `voc.read` ∩ `voc.triage`. An empty intersection returns 403 `permission.denied`. When the actor holds `voc.triage` on the selected Managed System — or, with no selection, holds `voc.triage` anywhere — but lacks `voc.read` there, `requestable_permission` is `{ permission: 'voc.read', managed_system_id }` for that System; with no selection the System is the triage scope's only Managed System when triage is scoped to exactly one, and `null` when the triage scope covers several Systems or is workspace-wide (`voc.read` is requestable only per Managed System — the actor must select one). Otherwise the empty intersection still requests `{ permission: 'voc.triage', managed_system_id: null }`, including a selected System where triage is not held. A non-empty intersection with a selected System outside it returns 403 `permission.scope_required` and requests `voc.read` on that System when triage is held there but read is not; a selection that lacks triage there still requests `voc.triage` on that System.
 - The preceding rules select the permission and System for a possible hint. A 403 from the shared VOC list scope resolver includes a concrete Managed System hint only if the same target check used by `GET /me/permissions/check` permits a new request or finds the actor's own `pending` or `needs_more_info` request on a supported System. In the latter case, the request button opens the existing request's progress. Explicit denies, archived Systems, unknown UUIDs, Systems in another workspace, and failed hint lookups leave the 403 code and message intact and omit `requestable_permission`. A hint with `managed_system_id: null` still lets the actor choose a System. Navigation and grouped counts skip these lookups.
 
-`PATCH /vocs/:id` (body schema `packages/feature/shared/src/vocs/patch-request.ts`, `.strict()`) accepts `severity`, `owner_user_id`, `owner_team_id` (not both non-null), `analytics_area_id`, `triage_state`, `postpone_review`, and compensation-only `restore_review_postponed_at`. `postpone_review: true` sets `triage_state_review_postponed_at` on an untriaged VOC and emits `voc_triage_postponed`; on a VOC that is not untriaged it returns `422 validation.failed` (`invalid_state`). `postpone_review: false` clears `triage_state_review_postponed_at` to null on an untriaged VOC whose timestamp is set and emits one `voc_triage_postpone_cleared` row (same detail shape as `voc_triage_postponed`: `voc_id`, `actor_id`); when the VOC is not postponed the timestamp is unchanged and no postpone audit row is written. `postpone_review` together with `triage_state` is `422 validation.failed`. Other fields in the same request keep their normal audit rows and are applied in the same transaction. `restore_review_postponed_at` accepts an ISO-8601 datetime with offset only together with `triage_state: 'untriaged'`, mutually exclusive with `postpone_review`, and only when the current VOC is not untriaged. Invalid shape or field combinations return `422 validation.failed` at `restore_review_postponed_at` (the existing `postpone_review`/`triage_state` mutex still reports `postpone_review` first). A currently untriaged VOC returns `422 validation.failed` (`invalid_state`); a timestamp later than database `NOW()` returns `422 validation.failed` (`invalid`), both at `restore_review_postponed_at`. Restoration writes the exact supplied instant with no postpone audit row (`voc_triage_postponed` or `voc_triage_postpone_cleared`); ordinary triage-state/severity/owner/Analytics Area audits remain unchanged. New postpones store `date_trunc('milliseconds', NOW())` so the authorized read timestamp round-trips exactly; older postpones restore to the client-visible millisecond.
+`PATCH /vocs/:id` (body schema `packages/feature/shared/src/vocs/patch-request.ts`, `.strict()`) accepts `severity`, `owner_user_id`, `owner_team_id` (not both non-null), `analytics_area_id`, `triage_state`, `postpone_review`, and compensation-only `restore_review_postponed_at`. `postpone_review: true` sets `triage_state_review_postponed_at` on an untriaged VOC and emits `voc_triage_postponed`; on a VOC that is not untriaged it returns `422 validation.failed` (`invalid_state`). `postpone_review: false` clears `triage_state_review_postponed_at` to null on an untriaged VOC whose timestamp is set and emits one `voc_triage_postpone_cleared` row (same detail shape as `voc_triage_postponed`: `voc_id`, `actor_id`); when the VOC is not postponed the timestamp is unchanged and no postpone audit row is written. `postpone_review` together with `triage_state` is `422 validation.failed`. Other fields in the same request keep their normal audit rows and are applied in the same transaction. `restore_review_postponed_at` accepts an ISO-8601 datetime with offset only together with `triage_state: 'untriaged'`, mutually exclusive with `postpone_review`, and only when the current VOC is not untriaged. Invalid shape or field combinations return `422 validation.failed` at `restore_review_postponed_at` (the existing `postpone_review`/`triage_state` mutex still reports `postpone_review` first). A currently untriaged VOC returns `422 validation.failed` (`invalid_state`); a timestamp later than database `NOW()` returns `422 validation.failed` (`invalid`), both at `restore_review_postponed_at`. Restoration writes the exact supplied instant with no postpone audit row (`voc_triage_postponed` or `voc_triage_postpone_cleared`); ordinary triage-state/severity/owner/Analytics Area audits remain unchanged. New postpones store `date_trunc('milliseconds', NOW())` so the authorized read timestamp round-trips exactly; older postpones restore to the client-visible millisecond. In the same transaction, a postpone answer's `updated_at` equals the stored `triage_state_review_postponed_at` to the millisecond.
 
 ## VOC Owner Candidates And Changed Ownership (#1172)
 

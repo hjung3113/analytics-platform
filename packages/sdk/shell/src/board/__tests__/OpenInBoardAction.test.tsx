@@ -46,8 +46,11 @@ const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 30)));
 async function openDialog() {
   fireEvent.click(screen.getByRole('button', { name: '더보기' }));
   fireEvent.click(await screen.findByRole('button', { name: '분석 보드에 열기…' }));
+  const dialog = await screen.findByRole('dialog', { name: '분석 보드에 열기' });
+  // The body is a lazy chunk and can arrive after the dialog frame: 열기 exists only once it has loaded.
+  await within(dialog).findByRole('button', { name: '열기' });
   await settle();
-  return screen.findByRole('dialog', { name: '분석 보드에 열기' });
+  return dialog;
 }
 
 beforeEach(() => {

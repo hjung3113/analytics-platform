@@ -8,7 +8,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { reportedByQuery } from '../../../../cli/pool.js';
 import { createDb } from '../../../../db/client.js';
+import { databaseFailureLine } from '../../../../lib/db-failure-line.js';
 import { buildCorpus } from './corpus.js';
 import { evaluate, formatTable } from './evaluate.js';
 import { guardDatabase } from './guard.js';
@@ -18,8 +20,8 @@ async function main(): Promise<number> {
   const { appUrl, migrateUrl } = guardDatabase();
   const filler = Number(process.env.SEARCH_EVAL_FILLER ?? 5000);
   const corpus = buildCorpus({ fillerItems: filler });
-  const app = createDb(appUrl);
-  const migrate = createDb(migrateUrl);
+  const app = createDb(appUrl, { onPoolError: reportedByQuery });
+  const migrate = createDb(migrateUrl, { onPoolError: reportedByQuery });
   let workspaceId: string | null = null;
   try {
     const started = Date.now();
@@ -52,7 +54,7 @@ async function main(): Promise<number> {
 main().then(
   (code) => process.exit(code),
   (error: unknown) => {
-    console.error(error);
+    console.error(databaseFailureLine('search:eval', error) ?? error);
     process.exit(2);
   },
 );

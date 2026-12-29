@@ -1,9 +1,21 @@
-import type { PermissionSelfApproval } from '@ap/feature-shared/enums';
+import {
+  type PermissionSelfApproval,
+  type ApprovePermissionRequest,
+  OPEN_PERMISSION_REQUEST_STATUSES,
+  type DecidePermissionRequestBatch,
+  type DecidePermissionRequestBatchResult,
+  type CapabilityName,
+  type DenyPermissionRequest,
+  type NeedMoreInfoPermissionRequest,
+  type PermissionDecisionResult,
+  type RejectPermissionRequest,
+  isDeclaredCapabilityId,
+} from '@ap/feature-shared/core';
 import { assertNoOverlappingDeny } from './deny-overlap.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { assertScopeNarrowing, requestScope, requestedScopeFields, grantedScopeFields, scopeFields } from './site-scope-policy.js';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
-import type { RecoveryRecorder } from '../dashboard/recorder.js';
+import type { RecoveryRecorder } from '../../db/recovery-recorder.js';
 // Permission-request decision application service. Decisions mint the actual
 // grant/deny rows consumed by check-service; they never execute the originally
 // blocked domain action.
@@ -11,28 +23,14 @@ import type { RecoveryRecorder } from '../dashboard/recorder.js';
 import { randomUUID } from 'node:crypto';
 
 import { and, eq } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
-
-import {
-  type ApprovePermissionRequest,
-  OPEN_PERMISSION_REQUEST_STATUSES,
-  type DecidePermissionRequestBatch,
-  type DecidePermissionRequestBatchResult,
-  type AuditEventType,
-  type CapabilityName,
-  type DenyPermissionRequest,
-  type NeedMoreInfoPermissionRequest,
-  type PermissionDecisionResult,
-  type RejectPermissionRequest,
-  isDeclaredCapabilityId,
-} from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
 import { permissionDenies, permissionRequests } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import { lockWorkspaceActor } from '../auth/index.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { NotificationNotifier } from '../notifications/index.js';
@@ -364,8 +362,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
               throw new HttpError('internal.unexpected', 'permission deny insert returned no row');
           }
         } catch (err) {
-          const pgErr = err as DatabaseError;
-          if (pgErr?.code === '23505') {
+          if (isUniqueViolation(err)) {
             throw new HttpError(
               action === 'deny'
                 ? 'conflict.capability_already_denied'
@@ -384,7 +381,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
           .set({ status, revision: request.revision + 1, updatedAt })
           .where(eq(permissionRequests.id, request.id));
 
-        const eventType: AuditEventType =
+        const eventType: CoreAuditEvent =
           action === 'approve'
             ? 'permission_approved'
             : action === 'reject'

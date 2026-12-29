@@ -9,7 +9,7 @@ const prNumbers = (subjects) => [...new Set([...subjects.matchAll(/\(#([1-9]\d*)
 function vitestFailures(log) {
   const plain = log.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
   return [...new Set(plain.split(/\r?\n/).flatMap((line) => {
-    const match = /^\s*(?:(\S+):test:\s*)?FAIL\s+(\S+\.(?:test|spec)\.[\w]+(?=\s|$)(?:\s+>\s+.*?)?)(?:\s+\[[^\]]+\])?\s*$/.exec(line);
+    const match = /^\s*(?:(\S+):test:\s*)?FAIL\s+(?:\|[^|]+\|\s+)?(\S+\.(?:test|spec)\.[\w]+(?=\s|$)(?:\s+>\s+.*?)?)(?:\s+\[[^\]]+\])?\s*$/.exec(line);
     if (!match) return [];
     const [, pkg, test] = match;
     // Keep the test title with the file, but discard Vitest timing/diagnostic lines.
@@ -41,8 +41,8 @@ function selfTest() {
   assert.deepEqual(vitestFailures([
     '@ap/ui:test: \u001b[31m FAIL \u001b[0m src/grid.test.ts > Grid > preserves focus',
     ' FAIL  src/setup.test.ts [ src/setup.test.ts ]', ' FAIL  src/retry.test.ts',
-    ' FAIL  src/retry.test.ts', ' FAIL  Timeout without an attributable test',
-  ].join('\n')), ['@ap/ui · src/grid.test.ts > Grid > preserves focus', 'src/setup.test.ts', 'src/retry.test.ts']);
+    ' FAIL  |clone| src/retry.test.ts', ' FAIL  |clone| src/project.test.ts > keeps rows', ' FAIL  Timeout without an attributable test',
+  ].join('\n')), ['@ap/ui · src/grid.test.ts > Grid > preserves focus', 'src/setup.test.ts', 'src/retry.test.ts', 'src/project.test.ts > keeps rows']);
   assert.deepEqual(playwrightFailures({ rows: [
     { file: 'contract-shell.spec.ts', area: 'Shell', check: 'rejects URL', outcome: 'unexpected' },
     { file: 'other.spec.ts', check: 'passed on retry', outcome: 'flaky' },

@@ -9,6 +9,7 @@
         "^build"
       ],
       "inputs": [
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/platform/improvement-items/src/endpoints.ts",
         "$TURBO_ROOT$/platform/home/src/endpoints.ts",
@@ -24,12 +25,16 @@
         "$TURBO_ROOT$/packages/host/mock-server/src/*.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/vf-review/model.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/endpoints.ts",
+        "$TURBO_ROOT$/menus/log-dev/log-cross/src/endpoints.ts",
+        "$TURBO_ROOT$/menus/log-dev/log-my-work/src/endpoints.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/*.ts",
         "$TURBO_ROOT$/menus/log-dev/log-rules/src/endpoints.ts",
         "$TURBO_ROOT$/menus/log-dev/log-rules/src/messages.ts",
         "$TURBO_ROOT$/menus/tools/topview-studio/src/endpoints.ts",
         "$TURBO_ROOT$/menus/tools/topview/src/endpoints.ts",
         "$TURBO_ROOT$/menus/tools/topview/src/limits.ts",
+        "$TURBO_ROOT$/tooling/architecture/owners.json",
+        "$TURBO_ROOT$/tooling/architecture/check-boundaries.schema-owners.json",
         "$TURBO_ROOT$/tooling/scripts/validation-worker-mock.mjs",
         "$TURBO_ROOT$/tooling/scripts/validation-worker-mock.d.mts",
         "$TURBO_ROOT$/tooling/scripts/log-rules-synthetic-reporter.mjs",
@@ -45,6 +50,7 @@
 
         "$TURBO_ROOT$/packages/eqv/assets/observations/eqsynth02/windows/**",
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/__fixtures__/address-state-vectors.json",
+        "$TURBO_ROOT$/tooling/test-support/chunk-columns.json",
         "$TURBO_ROOT$/packages/eqv/assets/templates/**"
       ],
       "outputs": [
@@ -70,6 +76,8 @@
         "$TURBO_ROOT$/menus/log-dev/log-knowledge/src/mock/__tests__/item-comment-documents.ts",
         "$TURBO_ROOT$/packages/host/mock-server/src/*.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/endpoints.ts",
+        "$TURBO_ROOT$/menus/log-dev/log-cross/src/endpoints.ts",
+        "$TURBO_ROOT$/menus/log-dev/log-my-work/src/endpoints.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/*.ts",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/vf-review/model.ts",
         "$TURBO_ROOT$/menus/log-dev/log-rules/src/endpoints.ts",
@@ -77,6 +85,8 @@
         "$TURBO_ROOT$/menus/tools/topview-studio/src/endpoints.ts",
         "$TURBO_ROOT$/menus/tools/topview/src/endpoints.ts",
         "$TURBO_ROOT$/menus/tools/topview/src/limits.ts",
+        "$TURBO_ROOT$/tooling/architecture/owners.json",
+        "$TURBO_ROOT$/tooling/architecture/check-boundaries.schema-owners.json",
         "$TURBO_ROOT$/tooling/scripts/validation-worker-mock.mjs",
         "$TURBO_ROOT$/tooling/scripts/validation-worker-mock.d.mts",
         "$TURBO_ROOT$/tooling/scripts/log-rules-synthetic-reporter.mjs",
@@ -92,6 +102,7 @@
 
         "$TURBO_ROOT$/packages/eqv/assets/observations/eqsynth02/windows/**",
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/__fixtures__/address-state-vectors.json",
+        "$TURBO_ROOT$/tooling/test-support/chunk-columns.json",
         "$TURBO_ROOT$/packages/eqv/assets/templates/**"
       ]
     }

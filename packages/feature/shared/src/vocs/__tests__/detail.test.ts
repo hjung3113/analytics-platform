@@ -164,6 +164,30 @@ describe('vocDetailEnvelopeSchema', () => {
     const { title: _, ...rest } = validDetail;
     expect(() => vocDetailEnvelopeSchema.parse(rest)).toThrow();
   });
+
+  it('preserves review_postponed_at timestamp, null, and absent key distinctly', () => {
+    const withTime = vocDetailEnvelopeSchema.parse({
+      ...validDetail,
+      review_postponed_at: '2026-01-02T03:04:05.000Z',
+    });
+    expect(withTime.review_postponed_at).toBe('2026-01-02T03:04:05.000Z');
+
+    const withNull = vocDetailEnvelopeSchema.parse({
+      ...validDetail,
+      review_postponed_at: null,
+    });
+    expect(withNull).toHaveProperty('review_postponed_at', null);
+
+    const absent = vocDetailEnvelopeSchema.parse(validDetail);
+    expect(absent).not.toHaveProperty('review_postponed_at');
+
+    expect(() =>
+      vocDetailEnvelopeSchema.parse({
+        ...validDetail,
+        review_postponed_at: 'not-a-datetime',
+      }),
+    ).toThrow();
+  });
 });
 
 const validSummary = {

@@ -5,13 +5,14 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEve
 import { useI18n, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, PlatformPage, QueryView, type OrderedTrackLoadState } from '@ap/components';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
-import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, isFocusUnclaimed } from '@ap/ui';
 import { CHART_KINDS, chartCatalogEndpoint, isCatalogKind, type CatalogData } from '../../endpoints';
 import { BreakdownNodeRejection, invalidBreakdownNode } from './BreakdownBars';
 import { CatalogChart } from './CatalogChart';
 import { kindLabels, statusLabels, supportCounts, supportFor } from './support';
 import { SequenceSample } from './SequenceSample';
 import { HistogramSample } from './HistogramSample';
+import { SankeySample } from './SankeySample';
 import { useWorkspace } from './useWorkspace';
 
 type Preference = { open: boolean; width: number };
@@ -29,7 +30,7 @@ function readPreference(): Preference {
 }
 
 function focusIsUnassigned(doc: Document) {
-  return doc.activeElement === doc.body || !doc.activeElement?.isConnected;
+  return isFocusUnclaimed(doc) || !doc.activeElement?.isConnected;
 }
 
 export default function ChartCatalog() {
@@ -41,7 +42,7 @@ export default function ChartCatalog() {
   // An invalid breakdown node is rejected before, and without, the catalogue query (06 §6.4).
   const rejectedNode = kind === 'breakdown' ? invalidBreakdownNode(pageParam('node')) : null;
   // keepPrevious OFF (#1365, ADR-0114): `kind` selects a different chart, so the previous result would be another subject under the new label.
-  const query = useMenuQuery(chartCatalogEndpoint, { kind }, { enabled: rejectedNode === null && kind !== 'histogram' });
+  const query = useMenuQuery(chartCatalogEndpoint, { kind }, { enabled: rejectedNode === null && kind !== 'histogram' && kind !== 'sankey' });
   return <PlatformPage dataTrustSummary={query.response ? <DataTrustIndicator trust={query.response.trust} assessments={kind === 'sequence' && sequenceLoad === 'error' ? [...query.response.assessments.filter(item => item.kind !== 'collection'), { kind: 'collection', state: 'confirmed', reason: 'check_failed', detail: m('chartCatalogSyntheticRangeRequestFailed') }] : query.response.assessments} /> : undefined}>
     <CatalogWorkspace query={query} rejectedNode={rejectedNode} onSequenceLoad={setSequenceLoad} />
   </PlatformPage>;
@@ -142,6 +143,7 @@ function CatalogWorkspace({ query, rejectedNode, onSequenceLoad }: { query: Quer
   }
   let content;
   if (kind === 'histogram') content = <HistogramSample height={plotHeight} />;
+  else if (kind === 'sankey') content = <SankeySample height={plotHeight} />;
   else if (rejectedNode !== null) content = <BreakdownNodeRejection node={rejectedNode} />;
   else content = <QueryView query={query} widgetName={m('chartCatalogChartData')}>
     {(data, response) => kind === 'sequence' ? <SequenceSample height={plotHeight} onLoadStateChange={onSequenceLoad} /> : <CatalogChart key={kind} kind={kind} data={data} height={plotHeight} response={response} />}

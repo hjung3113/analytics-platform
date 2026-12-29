@@ -6,7 +6,7 @@ import type { Attempt, DiagnosticItem, DiagnosticList, Project, RequestDetail, R
 import { fakeUi, RoundScreen } from './presentation';
 const project = { id: 'project', model: { code: 'ETCH-300' }, softwareLabel: '3.2.1' } as Project;
 const attempt: Attempt = { id: 'attempt-1', attemptNo: 1, outcome: 'succeeded', verdict: 'incomplete', workerActorId: 'worker-1', manifestMatches: true, counts: { ERROR: 1, NOT_CHECKED: 1, PASS: 1 }, requiredUnchecked: 2, ruleCount: 3, startedAt: '', endedAt: '', ruleSetRevision: null, inputManifestDigest: '' };
-const request = { id: 'request-1', roundId: 'round-1', state: 'succeeded', attempts: [attempt] } as RequestDetail;
+const request = { id: 'request-1', roundId: 'round-1', projectId: project.id, state: 'succeeded', attempts: [attempt] } as RequestDetail;
 const rule: RuleResult = { id: 'rule-1', ruleId: 'TIME-001', result: 'ERROR', required: true, expected: '기대', observed: '관측', evidence: [], hasExcerpt: false };
 const round: RoundDetail = { id: 'round-1', projectId: 'project', seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: '', specPin: null, sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'synthetic-team', files: [{ fileRef: 'synthetic.log', order: 1, sha256: 'a'.repeat(64) }] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '1', reasons: [], decisions: { approved: { allowed: false, reasons: ['verdict_not_pass'] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: { decisiveAttemptId: 'attempt-1', decisiveVerdict: 'incomplete', attempts: [{ attemptId: 'attempt-1', requestId: 'request-1', attemptNo: 1, verdict: 'incomplete' }] } } };
 
@@ -182,6 +182,17 @@ describe('attempt diagnostics (#1815 B2)', () => {
     expect(screen.getByText('이 규칙에 연결된 진단이 없습니다')).toBeVisible();
     await userEvent.setup().click(required(screen.getAllByRole('button', { name: '규칙 필터 해제' })[0]));
     expect(t.patches).toHaveBeenLastCalledWith({ diagnosticRule: undefined, diagnostic: undefined });
+  });
+  it('hands the focus from the filter button that leaves to the part that holds the list (#4819)', async () => {
+    setup({ state: { view: 'diagnostics', diagnosticRule: rule.id } });
+    const clear = required(screen.getAllByRole('button', { name: '규칙 필터 해제' })[0]);
+    clear.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: '규칙 필터 해제' })).toBeNull();
+    const held = document.activeElement;
+    expect(held?.getAttribute('tabindex')).toBe('-1');
+    expect(held?.contains(screen.getByTestId('diagnostic-list-frame'))).toBe(true);
+    expect(held?.contains(screen.getByRole('tab', { name: '진단' }))).toBe(false);
   });
   it('shows the not-submitted state for documents: []', () => {
     setup({ list: { ...listData, documents: [], rows: [], total: 0 } });

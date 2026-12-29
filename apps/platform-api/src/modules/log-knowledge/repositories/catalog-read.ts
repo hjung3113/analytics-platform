@@ -13,7 +13,7 @@ import {
   softwareVersions,
   vendors,
 } from '../../../db/schema/knowledge.js';
-import type { Tx } from '../../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../../db/tx.js';
 import type { FilterCondition, FilterConditions } from '../../../lib/list-params/catalog-filters.js';
 import type { ListQuery, Page, PageSort } from '../../../lib/list-params/types.js';
 import { toCodeKey } from '../domain/code-key.js';
@@ -207,12 +207,21 @@ function processFilter(
   }
 }
 
-export async function listModels(
-  tx: Tx,
+export function listModels(tx: DrizzleTx, q: ListQuery, viewer: Viewer): Promise<Page<ModelRow>> {
+  return listModelPage(tx, q, viewer, false, () => ({}));
+}
+
+export function listExploreModels(tx: DrizzleTx, q: ListQuery, viewer: Viewer) {
+  return listModelPage(tx, q, viewer, true, (modelItemCount) => ({ modelItemCount }));
+}
+
+async function listModelPage<CountFields extends object>(
+  tx: DrizzleTx,
   q: ListQuery,
   viewer: Viewer,
-  options: { withItemCount?: boolean } = {},
-): Promise<Page<ModelRow>> {
+  withItemCount: boolean,
+  countFields: (modelItemCount: number) => CountFields,
+) {
   const t = equipmentModels;
   const where = and(
     eq(t.workspaceId, q.workspaceId),
@@ -236,7 +245,7 @@ export async function listModels(
     updatedAt: t.updatedAt,
   };
   const rows = await tx
-    .select({ row: t, vendorName: vendors.name, softwareCount, latestSoftwareLabel, modelItemCount: options.withItemCount ? modelItemCount : sql<number>`0` })
+    .select({ row: t, vendorName: vendors.name, softwareCount, latestSoftwareLabel, modelItemCount: withItemCount ? modelItemCount : sql<number>`0` })
     .from(t)
     .innerJoin(vendors, and(eq(vendors.workspaceId, t.workspaceId), eq(vendors.id, t.vendorId)))
     .where(where)
@@ -273,12 +282,12 @@ export async function listModels(
       processes: mapped.filter((m) => m.modelId === row.id).map(({ id, name }) => ({ id, name })),
       softwareCount: count,
       latestSoftwareLabel: latest,
-      ...(options.withItemCount ? { modelItemCount: items } : {}),
+      ...countFields(items),
     })),
   };
 }
 
-export async function listSoftwareVersions(tx: Tx, q: ListQuery, viewer: Viewer): Promise<Page<SoftwareRow>> {
+export async function listSoftwareVersions(tx: DrizzleTx, q: ListQuery, viewer: Viewer): Promise<Page<SoftwareRow>> {
   const t = softwareVersions;
   const where = and(
     eq(t.workspaceId, q.workspaceId),

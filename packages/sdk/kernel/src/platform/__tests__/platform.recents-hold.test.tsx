@@ -61,7 +61,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 async function mountReady(strict = false, seedA: Record<string, JsonValue> = {}) {
   const f = fixture(seedA);
@@ -212,6 +212,8 @@ describe('a held recents visit (#1671)', () => {
     pages('2');
     const heldAt = host.readRecent()[0]!.at;
     expect(urls(host.readRecent())).toEqual(['main?2', 'plain']);
+    // Account B's own visit of the same address lands on a later millisecond for certain: the two are told apart without racing the clock.
+    vi.spyOn(Date, 'now').mockReturnValue(heldAt + 1);
     act(() => { f.switchTo('user-b'); });
     await dispatch();
     await advance(1100);

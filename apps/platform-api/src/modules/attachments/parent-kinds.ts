@@ -1,5 +1,9 @@
-import type { ATTACHMENT_PARENT_KINDS } from '@ap/feature-shared/enums';
-import type { ATTACHMENT_READ_VIAS, AttachmentReadWindow, RoleLevel } from '@ap/feature-shared';
+import type {
+  ATTACHMENT_PARENT_KINDS,
+  ATTACHMENT_READ_VIAS,
+  AttachmentReadWindow,
+  RoleLevel,
+} from '@ap/feature-shared/core';
 
 import type { RunTransaction } from '../../db/deadline-transaction.js';
 import type { Tx } from '../../db/tx.js';
@@ -17,12 +21,13 @@ import { appendAttachmentRead } from './read-audit.js';
 // download or preview. A kind without the hook (voc, validation_round) is read exactly as before.
 // `createAttachmentReadGate` judges visibility alone or admits a byte read by judging it and committing its audit (rq7 Q29).
 //
-// `voc` is the first parent (its reader is built by `vocAttachmentParent`, behaviour unchanged); `validation_round` is
-// the second and `validation_issue` the third; their readers are injected by the log-lifecycle module through
+// `voc` is the first parent: `createAttachmentsService` builds its reader (`vocParent`) only when the VOC entitlement
+// reader (`vocReadService`) is supplied, so a server without it denies every `voc` file. `validation_round` is the second
+// and `validation_issue` the third; their readers are injected by the log-lifecycle module through
 // `AttachmentsServiceDeps.parents`.
 
 /** The closed set of parent kinds (also the DB check `voc_attachments_parent_kind_check`). */
-export { ATTACHMENT_PARENT_KINDS } from '@ap/feature-shared/enums';
+export { ATTACHMENT_PARENT_KINDS } from '@ap/feature-shared/core';
 export type AttachmentParentKind = (typeof ATTACHMENT_PARENT_KINDS)[number];
 
 export interface AttachmentActor {
@@ -68,6 +73,24 @@ export interface AttachmentParentReader {
    * it throws the read fails: no file of this kind is returned without its audit row.
    */
   recordRead?(input: AttachmentReadInput): Promise<void>;
+}
+
+/** What the `voc` parent reader asks of VOC: the operator or reporter rule on a VOC, or on one conversation entry. */
+export interface VocAttachmentReader {
+  /**
+   * `summary` = the operator / reporter rule does not allow the VOC's files; the public-read arm
+   * (`VocPublicAttachmentReader`) may still allow one. Throws `not_found.record` when it is out of reach.
+   */
+  getVocDetail(args: { actor: AttachmentActor; vocId: string }): Promise<{ kind: 'full' | 'summary' }>;
+  canReadConversationEntry(args: { actor: AttachmentActor; kind: string; entryId: string }): Promise<boolean>;
+}
+
+/** Public-read arm of the download entitlement (ADR-0110 decision 3); separate from `VocAttachmentReader`. */
+export interface VocPublicAttachmentReader {
+  canReadPublicAttachment(args: {
+    actor: AttachmentActor;
+    parent: { vocId: string } | { commentKind: string; commentId: string };
+  }): Promise<boolean>;
 }
 
 /**

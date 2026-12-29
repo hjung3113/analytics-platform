@@ -1,8 +1,7 @@
 /** @ap/menu-wafer-runs — waferRuns group: one read-only analysis menu that drills equipment → Module (docs/wafer-run-count.md). */
-import { lazy } from 'react';
 import { BarChart3 } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { PlatformMenuEntry } from '@ap/kernel';
+import { screenModule, type PlatformMenuEntry } from '@ap/kernel';
 import { DRILL_EQUIPMENT_KEY, PERMISSION, WAFER_RUNS_CONTEXT } from './endpoints';
 
 export const manifests: PlatformMenuEntry[] = [
@@ -21,6 +20,6 @@ export const manifests: PlatformMenuEntry[] = [
     contextResetKeys: [DRILL_EQUIPMENT_KEY],
     subjectPageKeys: { equipment: DRILL_EQUIPMENT_KEY },
     drill: { levels: [{ key: DRILL_EQUIPMENT_KEY, label: { ko: '설비', en: 'Equipment' } }] },
-    component: lazy(() => import('./pages/WaferRunCount')),
+    component: screenModule(() => import('./pages/WaferRunCount')),
   },
 ];

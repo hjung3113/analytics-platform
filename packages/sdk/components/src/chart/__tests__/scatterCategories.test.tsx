@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, cleanup, screen, fireEvent, act } from '@testing-library/react';
+import { render, cleanup, screen, fireEvent, act, within } from '@testing-library/react';
 import { I18nProvider } from '@ap/kernel';
 import { AnalysisChart, type ScatterSpec } from '../AnalysisChart';
-import { scatterData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
 import type { EChartProps } from '../EChart';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import { downloadChartCsv } from '../analysisChartCsv';
@@ -44,7 +44,7 @@ describe('scatter categories (#2332)', () => {
     ];
     const p = scatterData(spec, 'en', 's'); const o = p.option([]) as Option;
     expect(error).toHaveBeenCalled();
-    expect(p.tableValues.map(row => row.slice(3))).toEqual([['', 'b', 'Unknown', '', '3', ''], ['R1', 'A', '4 s', '1', '8', '■ High']]);
+    expect(p.tableValues.map(row => row.slice(3))).toEqual([['', 'b', 'Not measured', '', '3', ''], ['R1', 'A', '4', '1', '8', '■ High']]);
     expect(p.csvValues.map(row => row.slice(-3))).toEqual([['', 3, ''], [1, 8, '■ High']]);
     expect(p.rows[1]?.label).toContain('Rack: R1 · A · Lower bound: 1 s · Upper bound: 8 s');
     const pointSeries = p.seriesKeys.findIndex(keys => keys.includes(p.rows[1]?.key));
@@ -69,7 +69,7 @@ describe('scatter categories (#2332)', () => {
     const p = scatterData(spec, 'en', 's'); const o = p.option([]) as Option;
     expect(p.rows.map(r => r.key)).toEqual(['one', 'two'].map(id => JSON.stringify(['scatter', 'row', id])));
     expect(o.series[0]?.data.map(d => d.value)).toEqual([[1, 4]]);
-    expect(p.tableValues[1]).toContain('Unknown'); expect(p.summary).toContain('1 unknown');
+    expect(p.tableValues[1]).toContain('Not measured'); expect(p.summary).toContain('1 not measured');
     expect(o.xAxis).toMatchObject({ min: -0.5, max: 1.5, interval: 0.5, name: 'Cell' });
     expect(o.xAxis.axisLabel.formatter(0)).toBe('b'); expect(o.xAxis.axisLabel.formatter(0.5)).toBe('');
     expect(error).toHaveBeenCalledWith(expect.stringContaining('category')); expect(o.brush).toBeDefined();
@@ -85,7 +85,7 @@ describe('scatter categories (#2332)', () => {
     expect(o.series[0]?.markArea!.data.map(b => b.map(end => end.coord))).toEqual([[[-0.5, -10], [1.5, 40]]]);
     expect(o.yAxis.min({ min: 4, max: 4 })).toBeLessThan(-10); expect(o.yAxis.max({ min: 4, max: 4 })).toBeGreaterThan(50);
     expect(p.legend.map(l => l.label)).toEqual(['G', 'Upper bound', 'Lower bound', 'Bound range']);
-    expect(p.csvHeaders.slice(-2)).toEqual(['Lower bound', 'Upper bound']); expect(p.csvValues[0]?.slice(-2)).toEqual([-10, 40]);
+    expect(p.csvHeaders.slice(-2)).toEqual(['Lower bound (s)', 'Upper bound (s)']); expect(p.csvValues[0]?.slice(-2)).toEqual([-10, 40]);
     expect(p.rows[0]?.label).toContain('Lower bound: -10 s'); expect(p.rows[0]?.label).toContain('Upper bound: 40 s'); expect(p.summary).not.toContain('Lower bound');
   });
   it.each([{ upper: 5 }, { lower: -2 }, {}])('only advertises the bounds present: %j', bound => {
@@ -98,7 +98,7 @@ describe('scatter categories (#2332)', () => {
     const spec = category({ groups: { header: 'Rack', byCategory: new Map([['a', { group: 'R1', label: 'A' }], ['b', { group: 'R1', label: 'B' }], ['c', { group: 'R2', label: 'C' }]]) } });
     const p = scatterData(spec, 'en', 's'); const o = p.option([]) as Option;
     expect(o.xAxis.axisLabel.formatter(0)).toBe('A'); expect(p.headers).toContain('Rack');
-    expect(p.tableValues[0]).toEqual(['one', 'one', 'G', 'R1', 'A', '4 s']);
+    expect(p.tableValues[0]).toEqual(['one', 'one', 'G', 'R1', 'A', '4']);
     expect(p.csvValues[0]).toEqual(['one', 'one', 'G', 'R1', 'A', 4]); expect(p.rows[0]?.label).toContain('Rack: R1 · A'); expect(p.summary).not.toContain('Rack: R1');
     const groups = o.series.find(s => s.type === 'custom')!; expect(groups.data.map(datum => datum.value)).toEqual([[0, 1], [2, 2]]);
     const api = { coord: ([x, y]: [number, number]) => [100 + x * 50, 200 - y], size: () => [50, 20] };
@@ -151,7 +151,51 @@ describe('scatter categories (#2332)', () => {
       brushselected({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0] }] }] }, {} as never); brushEnd({}, {} as never); });
     expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('Check');
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' })); expect(screen.getByRole('table')).toHaveTextContent('상한');
-    fireEvent.click(screen.getByRole('button', { name: '내보내기' })); fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' })); expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['상태', '하한', '상한']), expect.arrayContaining([expect.arrayContaining(['◆ Check · Inspect'])]));
+    fireEvent.click(screen.getByRole('button', { name: '내보내기' })); fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' })); expect(downloadChartCsv).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['상태', '하한 (s)', '상한 (s)']), expect.arrayContaining([expect.arrayContaining(['◆ Check · Inspect'])]));
+  });
+});
+
+describe.each(['categorical', 'numeric'] as const)('%s scatter with the same timestamp on two points', mode => {
+  const timestamp = '2026-09-20 23:15:07';
+  const ids = ['run-0', 'run-1'];
+  const categorical = mode === 'categorical';
+  const pointDetail = categorical ? `${timestamp} · PM1 · 하한: 3 s · 상한: 4 s` : timestamp;
+
+  async function showRunTable() {
+    const spec: ScatterSpec = {
+      ...plain,
+      xLabel: 'Module',
+      xUnit: 'index',
+      points: ids.map(id => ({ id, label: timestamp, category: 'PM1', x: 1, y: 3.5, group: 'g' })),
+      xCategories: categorical ? { order: ['PM1'], bounds: new Map([['PM1', { lower: 3, upper: 4 }]]) } : undefined,
+    };
+    render(<I18nProvider><AnalysisChart chartId="simultaneous-runs" title="Runs" unit="s" spec={spec} /></I18nProvider>);
+    await screen.findByRole('img');
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    return ids.map(id => within(screen.getByRole('row', { name: new RegExp(`^${id} `) })));
+  }
+
+  it('includes each ID in its checkbox name without changing the ID, Name or value cells', async () => {
+    const rows = await showRunTable();
+    for (const [i, id] of ids.entries()) {
+      const row = itemAt(rows, i);
+      expect(row.getAllByRole('cell').slice(0, -1).map(cell => cell.textContent)).toEqual([
+        id, timestamp, 'G', categorical ? 'PM1' : '1', '3.5', ...(categorical ? ['3', '4'] : []),
+      ]);
+      expect(row.getByRole('checkbox')).toHaveAccessibleName(`선택 ${id} · ${pointDetail}`);
+    }
+  });
+
+  it('identifies the selected run in each single-point summary', async () => {
+    const rows = await showRunTable();
+    const summary = screen.getByRole('region', { name: '선택 요약' });
+    for (const [i, id] of ids.entries()) {
+      const checkbox = itemAt(rows, i).getByRole('checkbox');
+      fireEvent.click(checkbox);
+      expect(checkbox).toBeChecked();
+      expect(summary).toHaveTextContent(`${id} · ${pointDetail} · 1개 선택`);
+      fireEvent.click(checkbox);
+    }
   });
 });
 

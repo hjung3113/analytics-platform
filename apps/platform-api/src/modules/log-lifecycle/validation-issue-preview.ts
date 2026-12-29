@@ -16,7 +16,7 @@ import { z } from 'zod/v4';
 
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
-import type { EndpointResult, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogLifecycleContributionDeps } from './deps.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
@@ -27,17 +27,17 @@ export const ISSUE_ATTACHMENT_PREVIEW_ENDPOINT_ID = 'logLifecycle.issueAttachmen
 const paramsSchema = attachmentPreviewRequestSchema.extend({ issueId: z.guid(), attachmentId: z.guid() });
 const PARAM_KEYS = Object.keys(paramsSchema.shape);
 
-const REFUSAL: Record<AttachmentPreviewErrorCode, EndpointResult> = {
+const REFUSAL = {
   'preview.not_found': { outcome: 'ok', data: null, message: 'preview.not_found' },
   'preview.unsupported': { outcome: 'error', data: null, message: 'preview.unsupported' },
   'preview.too_large': { outcome: 'too_large', data: null, message: 'preview.too_large' },
   'preview.timeout': { outcome: 'timeout', data: null, message: 'preview.timeout' },
-};
-const FORBIDDEN: EndpointResult = { outcome: 'forbidden', data: null };
+} as const satisfies Record<AttachmentPreviewErrorCode, EndpointResult>;
+const FORBIDDEN = { outcome: 'forbidden', data: null } as const;
 const INVALID_MESSAGE = 'invalid attachment preview params';
 
-export function issueAttachmentPreviewEndpoint(deps: Pick<LogLifecycleContributionDeps, 'checkService' | 'attachmentPreview'>): MenuEndpointDeclaration {
-  return {
+export function issueAttachmentPreviewEndpoint(deps: Pick<LogLifecycleContributionDeps, 'checkService' | 'attachmentPreview'>) {
+  return markTypedHandler({
     spec: { id: ISSUE_ATTACHMENT_PREVIEW_ENDPOINT_ID, menuId: LOG_MODELS_MENU_ID, paramKeys: PARAM_KEYS, permission: 'platform:view', requiresScope: false, context: {}, mergeTimeDomain: false },
     authorize: async (actor, tx) => currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
     validate: params => paramsSchema.safeParse(params).success ? { ok: true } : { ok: false, message: INVALID_MESSAGE },
@@ -65,5 +65,5 @@ export function issueAttachmentPreviewEndpoint(deps: Pick<LogLifecycleContributi
         throw err;
       }
     },
-  };
+  } satisfies MenuEndpointDeclaration);
 }

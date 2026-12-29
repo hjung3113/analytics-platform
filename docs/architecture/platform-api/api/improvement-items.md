@@ -100,7 +100,7 @@ Q2 requires every item to carry `origin_*` **or** at least one `item_target`. Th
 
 ## Item numbers
 
-`allocateImprovementItemNo(tx, workspaceId)` (`repositories/item-number.ts`) is one `INSERT … ON CONFLICT DO UPDATE … RETURNING` on `improvement.item_counter`, as `knowledge.item_counter`. Concurrent allocations in a workspace serialize on the counter row and get distinct consecutive numbers; a rolled-back transaction rolls the counter back, so numbers stay gap-free; workspaces count independently. The display form is `IM-<n>`.
+`allocateImprovementItemNo(tx, workspaceId)` (`repositories/item-number.ts`) is one `INSERT … ON CONFLICT DO UPDATE … RETURNING` on `improvement.item_counter`, through the helper `nextItemNo` that it shares with `knowledge.item_counter` (`log-knowledge/repositories/item-counter.ts`). Concurrent allocations in a workspace serialize on the counter row and get distinct consecutive numbers; a rolled-back transaction rolls the counter back, so numbers stay gap-free; workspaces count independently. The display form is `IM-<n>`.
 
 ## Tests
 

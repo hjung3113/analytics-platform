@@ -2,10 +2,9 @@
  * @ap/menu-equipment — equipment group manifests (docs/06 §5, §9).
  * Menus declare, the kernel's createRegistry validates and the shell consumes.
  */
-import { lazy } from 'react';
 import { Boxes, Cpu } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 import { PERMISSION } from './permission';
 
 const GROUP = groupId('equipment');
@@ -20,7 +19,7 @@ export const manifests: MenuEntry[] = [
     context: contextCapabilities({ time: 'reference', roomNames: 'apply', condition: 'apply', selection: 'apply' }),
     features: { ...NO_FEATURES, export: true, board: true }, // ADR-0105: every filter condition is the hidden repeated key `filter`.
     pageKeys: ['q', 'filter', 'focus', 'sort', 'page', 'tab'], repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter'], contextResetKeys: ['page'],
-    component: lazy(() => import('./pages/EquipmentMaster')),
+    component: screenModule(() => import('./pages/EquipmentMaster')),
   },
   {
     id: 'equipment-detail', group: GROUP, parent: 'equipment-master', navHidden: true, label: { ko: '설비 상세', en: 'Equipment detail' },
@@ -31,6 +30,6 @@ export const manifests: MenuEntry[] = [
     features: NO_FEATURES, pageKeys: ['tab', 'returnTo'],
     // The EV Top View button: an assembly without the EV module draws none (06 §22).
     linkTargets: { optional: ['eqv:topview'] },
-    component: lazy(() => import('./pages/EquipmentDetail')),
+    component: screenModule(() => import('./pages/EquipmentDetail')),
   },
 ];

@@ -7,6 +7,7 @@ import { type ReactElement, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { VocSourcePicker } from '../VocSourcePicker';
+import { jsonResponse } from '../../../../../test/json-response';
 
 const MANAGED_SYSTEM_ID = '30000000-0000-0000-0000-000000000003';
 const OTHER_MANAGED_SYSTEM_ID = '30000000-0000-0000-0000-000000000009';
@@ -44,13 +45,6 @@ function makeVoc(
 const VOC_12 = makeVoc(VOC_12_ID, 'VOC-12', '로그인 오류');
 const VOC_13 = makeVoc(VOC_13_ID, 'VOC-13', '결제 화면이 느림');
 const VOCS = [VOC_12, VOC_13];
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function resolveBody(entityType: 'voc' | 'finding', id: string, displayId: string): unknown {
   return {
@@ -314,6 +308,23 @@ describe('VocSourcePicker', () => {
         status === 404
           ? jsonResponse({ code: 'not_found.record', message: 'missing' }, 404)
           : jsonResponse({ id: vocId, display_id: 'VOC-1' }),
+    });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('combobox', { name: 'VOC 선택' }));
+    fireEvent.change(await screen.findByPlaceholderText('VOC ID 또는 제목 검색'), {
+      target: { value: 'VOC-1' },
+    });
+
+    await waitFor(() => {
+      expect(detailFetchUrls(fetchMock.mock.calls)).toHaveLength(1);
+    });
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+  });
+
+  it('adds nothing when the exact lookup detail returns another VOC id in the same 시스템', async () => {
+    const fetchMock = installFetch(() => [], false, {
+      resolve: () => jsonResponse(resolveBody('voc', EXACT_VOC_ID, 'VOC-1')),
+      vocDetail: () => jsonResponse(makeVoc(VOC_12_ID, 'VOC-12', '다른 VOC', MANAGED_SYSTEM_ID)),
     });
     renderPicker();
     fireEvent.click(await screen.findByRole('combobox', { name: 'VOC 선택' }));

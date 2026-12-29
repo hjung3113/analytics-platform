@@ -1,10 +1,10 @@
-import { Component, createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { Component, createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type Row, type Table } from '@tanstack/react-table';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { cn, RowSelectionBar, Skeleton, TransientOverlayScope } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { cn, RowSelectionBar, Skeleton, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
+import { TABLE_MESSAGES } from './messages';
 import { MATRIX_TONE_CLASS } from '../matrix/tones';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
 import { itemAt } from '../itemAt';
@@ -28,8 +28,9 @@ import type { useTableCellNavigation } from './useTableCellNavigation';
 import { AnalysisSelectionCell, isSelectionValue, type AnalysisCellHandlers } from './TableAnalysisSelection';
 
 type ColumnMeta = { align?: 'right' };
-/** Cell px-4 padding on both sides; a group label must fit the declared clip span. */
+/** Cell px-4 (dense: px-3) padding on both sides; a group label must fit the declared clip span. */
 const CELL_INLINE_PADDING = 32;
+const DENSE_CELL_INLINE_PADDING = 24;
 const DEFAULT_LOADING_BARS = 8;
 
 export const CellSelection = createContext<TableCell | null>(null);
@@ -146,7 +147,7 @@ class TableHoldGeometry extends Component<TableHoldGeometryProps> {
     if (snapshot?.focused && current && (!owner || !current.closest('[hidden]'))) {
       const active = current.ownerDocument.activeElement;
       // A child, a native click or Tab may already have moved focus to a valid destination.
-      if (active === current.ownerDocument.body || (active === snapshot.focused && active.matches(':disabled'))) {
+      if (isFocusUnclaimed(current.ownerDocument) || (active === snapshot.focused && active.matches(':disabled'))) {
         current.focus({ preventScroll: true });
       }
     }
@@ -182,8 +183,23 @@ function ComposedTableViewport({ children, owner, ...geometry }: TableHoldGeomet
   return <><TableHoldGeometry {...geometry} owner={owner} />{children}</>;
 }
 
+const ROW_CONTROL = 'a, button, input, select, textarea, label, summary, [role="button"], [role="checkbox"], [role="link"], [contenteditable="true"]';
+/** Cells with a gesture of their own: the utility columns and, in a grid, the selectable cells. */
+const ROW_OWN_GESTURE = '[data-column="_select"], [data-column="_action"], [data-table-focus-column]';
+
+const modified = (event: MouseEvent | KeyboardEvent) => event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+
+/** A plain click on the row's own content. React also bubbles clicks out of portals (menus, tooltips), which are not in the row. */
+function opensRow(event: MouseEvent<HTMLElement>) {
+  const { target, currentTarget: row } = event;
+  if (event.defaultPrevented || modified(event) || !(target instanceof Element) || !row.contains(target)) return false;
+  if (target.closest(`${ROW_CONTROL}, ${ROW_OWN_GESTURE}`)) return false;
+  const selection = row.ownerDocument.getSelection();
+  return !selection || selection.isCollapsed || !selection.getRangeAt(0).intersectsNode(row);
+}
+
 type TableBodyProps<T> = {
-  p: Pick<PlatformDataTableProps<T>, 'activeRowId' | 'isRowMuted' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
+  p: Pick<PlatformDataTableProps<T>, 'isRowMuted' | 'rowSize' | 'onRowOpen' | 'onSelectCell' | 'rowAction' | 'showRowActionOverflowCue' | 'columnGroups' | 'editableColumnGroups' | 'urlState' | 'fill' | 'height' | 'ariaLabel' | 'externalPagination' | 'columns' | 'preferenceKey'>;
   table: Table<T>;
   onColumnSizingChange: OnChangeFn<ColumnSizingState>;
   columnGroups: ColumnGroupModel;
@@ -230,6 +246,16 @@ type TableBodyProps<T> = {
   droppedNote: ReturnType<typeof useDroppedNote>;
 };
 
+export const ActiveRow = createContext<string | null>(null);
+
+const DataRowContents = memo(function DataRowContents({ active, render }: { active: boolean; render: (active: boolean) => ReactNode }) {
+  return render(active);
+});
+
+function ActiveDataRow({ rowId, render }: { rowId: string; render: (active: boolean) => ReactNode }) {
+  return <DataRowContents active={useContext(ActiveRow) === rowId} render={render} />;
+}
+
 export function TableBody<T>({
   p, table, onColumnSizingChange, columnGroups, columnLayout, tableSize, widthScale, rowHeight, viewport, viewportRef, rowsHandle, chainWheel,
   fitCap, fade, updateFade, columnPrefsId, declarations, actionCompact, selectable, grid, hasOutputs,
@@ -242,11 +268,14 @@ export function TableBody<T>({
   const placeholderRef = useRef<HTMLDivElement | null>(null);
   const skeletonRef = useRef<HTMLDivElement | null>(null);
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const { paths, hasColumnGroups, inWidthGroup } = columnGroups;
+  const rowOpenHintId = `${columnPrefsId}-row-open`;
   const { pan, tableWidth, widthOf, displayedSize, lineClass, cellStyle, groupHeadStyle: groupSpanStyle, renderCells } = columnLayout;
+  const rowKey = useCallback((index: number) => itemAt(items, index).key, [items]);
   const resize = useColumnResize(widthOf, onColumnSizingChange, { preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
-  const sized = tableSize !== 'normal';
+  const dense = p.rowSize === 'dense';
+  const sized = dense || tableSize !== 'normal';
   const headerSegments = hasColumnGroups ? [
     { side: 'left' as const, rows: table.getLeftHeaderGroups() },
     { side: false as const, rows: table.getCenterHeaderGroups() },
@@ -257,29 +286,41 @@ export function TableBody<T>({
     (segment.rows[depth]?.headers ?? []).map(header => ({ header, side: hasColumnGroups ? segment.side : header.column.getIsPinned() }))));
   const align = (column: Column<T>) => ((column.columnDef.meta as ColumnMeta | undefined)?.align === 'right' ? 'justify-end text-right tabular' : '');
   // 작게/크게 use the row-height variable. 작게 caps row buttons but keeps checkboxes at 14×14.
-  const headerBase = sized ? 'flex min-h-(--ap-table-row-h) items-center overflow-hidden whitespace-nowrap px-4 py-0 pointer-coarse:min-h-11' : 'flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11';
+  const headerBase = cn(sized ? 'flex min-h-(--ap-table-row-h) items-center overflow-hidden whitespace-nowrap px-4 py-0 pointer-coarse:min-h-11' : 'flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11', dense && 'px-3');
   const cellBase = cn(headerBase, 'overflow-visible whitespace-normal [overflow-wrap:anywhere]',
-    sized && 'py-0.5',
-    tableSize === 'small' && '[&_button:not([role=checkbox])]:h-6 [&_a.h-8]:h-6');
+    sized && !dense && 'py-0.5',
+    (tableSize === 'small' || (dense && tableSize === 'normal')) && '[&_button:not([role=checkbox])]:h-6 [&_a.h-8]:h-6');
   /** The right-pinned action column keeps a visible edge while content scrolls beneath it (a border token; table/DESIGN.md specifies no shadow). */
   const pinEdge = 'border-l border-l-border-strong';
   // Absolute offsets are measured from the padding box. Clear the action cell's 1px border.
   const fadeClass = (side: 'left' | 'right' | false | null, body: boolean, active = false) => !side || !(side === 'right' ? fade.right : fade.left) ? undefined
     : cn(FADE_BASE, 'overflow-visible', side === 'right' ? 'before:right-[calc(100%+1px)] before:bg-linear-to-r' : 'before:left-full before:bg-linear-to-l',
       body ? cn(active ? 'before:to-surface-row-selected' : 'before:to-surface-card', 'group-hover:before:to-surface-row-hover group-aria-selected:before:to-surface-row-selected') : 'before:to-surface-sunken');
-  function renderDataRow(row: Row<T>, item?: VirtualItem, measure?: (node: Element | null) => void, selectedColumn?: string, tabColumn?: string) {
-    const active = p.activeRowId === row.id;
+  function renderDataRow(row: Row<T>, active: boolean, item?: VirtualItem, measure?: (node: Element | null) => void, selectedColumn?: string, tabColumn?: string) {
     const cells = row.getVisibleCells();
     const firstDataCell = cells.findIndex(cell => cell.column.id !== '_select' && cell.column.id !== '_action');
     const muted = p.isRowMuted?.(row.original) === true;
     const highlighted = highlightedRows?.has(row.id) === true;
     const showHighlightEdge = highlighted && !active && !row.getIsSelected();
     const rowIndex = item ? item.index + Number(!!pinnedRow) : 0;
+    const locked = selectable && !row.getCanSelect();
+    const { onRowOpen } = p;
+    // The row itself is the keyboard target: its first cell can hold a control, and the user can reorder the columns.
+    const openProps = onRowOpen && {
+      tabIndex: 0, 'aria-describedby': rowOpenHintId,
+      onClick: (event: MouseEvent<HTMLDivElement>) => { if (opensRow(event)) onRowOpen(row.original); },
+      onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Enter' || event.target !== event.currentTarget || event.repeat || modified(event)) return;
+        event.preventDefault();
+        onRowOpen(row.original);
+      },
+    };
     return <div role="row" key={row.id} ref={item ? measure : undefined} data-index={item?.index}
       aria-rowindex={(groupedItems ? 0 : shownPage * pageSize) + rowIndex + headerRowCount + 1}
-      data-table-focus-row={cellNavigation.rowIndices.get(row.id)} aria-selected={selectable || !p.onSelectCell ? row.getIsSelected() : undefined} aria-current={active ? 'true' : undefined} data-row-id={row.id} data-muted={muted ? 'true' : undefined}
+      data-table-focus-row={cellNavigation.rowIndices.get(row.id)} aria-selected={!locked && (selectable || !p.onSelectCell) ? row.getIsSelected() : undefined} aria-current={active ? 'true' : undefined} data-row-id={row.id} data-muted={muted ? 'true' : undefined}
+      {...openProps}
       // eslint-disable-next-line shadcn/no-inline-styles -- row offset is the virtual item position computed at runtime
-      className={item ? 'group absolute left-0 top-0 flex w-full' : 'group flex w-full'} style={item ? { transform: `translateY(${item.start}px)` } : undefined}>
+      className={cn(item ? 'group absolute left-0 top-0 flex w-full' : 'group flex w-full', onRowOpen && 'cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring')} style={item ? { transform: `translateY(${item.start}px)` } : undefined}>
       {/* The row marker follows the pinned columns at the scrollport's left edge. */}
       {active && <div aria-hidden data-active-row-marker className="sticky left-0 z-[3] w-0">
         <span aria-hidden className="absolute left-0 inset-y-1 w-0.5 rounded-full bg-accent-primary" />
@@ -293,11 +334,12 @@ export function TableBody<T>({
         const kind = declaration && columnKind(declaration);
         const isEmpty = declaration?.isCellEmpty?.(row.original) === true;
         const value = cell.getValue();
-        let content = flexRender(column.columnDef.cell, cell.getContext());
+        let content: ReactNode;
         // Render the action directly to preserve DOM identity across compact/full widths (#296).
         if (column.id === '_action') content = p.rowAction?.(row.original, { compact: actionCompact });
         else if (kind === 'longText' && !isEmpty && typeof value === 'string' && value) content = <TruncatedTableText text={value} />;
         else if (declaration && !isEmpty && uniformBadges?.has(column.id)) content = badgeText(declaration, row.original, value);
+        else content = flexRender(column.columnDef.cell, cell.getContext());
         const firstData = cells.indexOf(cell) === firstDataCell;
         const interaction = selectableCell ? cellNavigation.props(column.id, tabColumn === column.id) : undefined;
         const renderCell = (outputSelected?: boolean, handlers?: AnalysisCellHandlers) => {
@@ -332,9 +374,9 @@ export function TableBody<T>({
   }
 
   function dataRow(row: Row<T>, tabStops: CellTabStops | undefined, item?: VirtualItem, measure?: (node: Element | null) => void) {
-    if (!tabStops) return renderDataRow(row, item, measure);
-    return <SelectableDataRow key={row.id} rowId={row.id} tabStops={tabStops}
-      render={(selectedColumn, tabColumn) => renderDataRow(row, item, measure, selectedColumn, tabColumn)} />;
+    return <ActiveDataRow key={row.id} rowId={row.id} render={active => !tabStops ? renderDataRow(row, active, item, measure)
+      : <SelectableDataRow rowId={row.id} tabStops={tabStops}
+        render={(selectedColumn, tabColumn) => renderDataRow(row, active, item, measure, selectedColumn, tabColumn)} />} />;
   }
 
   const columnHeaders = showOutcome ? null : headerRows.map((headers, depth) => <div role="row" key={depth} aria-rowindex={hasColumnGroups ? depth + 1 : undefined} className="flex">{renderCells(headers, item => item.header.column, ({ header: h, side }) => {
@@ -348,7 +390,7 @@ export function TableBody<T>({
       return <div role="columnheader" key={h.id} data-column={h.column.id} aria-label={editableGroup ? columnName(h.column) : undefined} aria-colspan={isGroup ? h.colSpan : undefined} tabIndex={panGroup && panGroup.max > 0 ? 0 : undefined} aria-description={panGroup && panGroup.max > 0 ? m('tableColumnGroupPanHint') : undefined} style={isGroup ? groupSpanStyle(h, side) : cellStyle(h.column)}
         className={cn(headerBase, 't-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary', isGroup && 'overflow-visible', lineClass(h.column.getLeafColumns()[0]?.id ?? h.column.id, false), panGroup && panGroup.max > 0 && 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', side === 'right' && pinEdge, fadeClass(h.column.getLeafColumns().some(c => inWidthGroup(c.id)) ? false : side, false))}>
         {/* eslint-disable-next-line shadcn/no-inline-styles -- keep the top-level label in its declared clip span as member columns pan underneath */}
-        {isGroup && <span className={cn('sticky left-0 min-w-0', editableGroup ? 'flex h-full w-full items-center break-keep' : 'truncate')} style={panGroup ? { transform: `translateX(var(${panGroup.variable}, 0px))`, maxWidth: panGroup.width - CELL_INLINE_PADDING } : undefined} title={columnName(h.column)}>
+        {isGroup && <span className={cn('sticky left-0 min-w-0', editableGroup ? 'flex h-full w-full items-center break-keep' : 'truncate')} style={panGroup ? { transform: `translateX(var(${panGroup.variable}, 0px))`, maxWidth: panGroup.width - (dense ? DENSE_CELL_INLINE_PADDING : CELL_INLINE_PADDING) } : undefined} title={columnName(h.column)}>
           <span className="min-w-0 truncate">{columnName(h.column)}</span>
           {editableGroup && <ColumnGroupResizer id={h.column.id} controlId={`${columnPrefsId}-${h.column.id}-resize`} name={columnName(h.column)} width={panGroup?.width ?? displayedSize(h.column.getLeafColumns())} widthScale={widthScale} resize={groupResize} onWidth={setGroupWidth} />}
         </span>}
@@ -364,6 +406,8 @@ export function TableBody<T>({
             <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>
             {sorted === 'asc' ? <ArrowUp className="size-3 shrink-0" aria-hidden /> : sorted === 'desc' ? <ArrowDown className="size-3 shrink-0" aria-hidden /> : <ArrowUpDown className="size-3 shrink-0 opacity-40" aria-hidden />}
           </button>
+        // Inside the text span the checkbox would sit on a text baseline, which moves with its mark. As a flex item it is centred like the row checkboxes.
+        : h.column.id === '_select' ? flexRender(h.column.columnDef.header, h.getContext())
         : <span className="min-w-0 truncate">{path && <span className="sr-only">{path}, </span>}{flexRender(h.column.columnDef.header, h.getContext())}</span>}
       {(() => {
         const field = filterFields.find(f => f.origin === 'column' && f.id === h.column.id);
@@ -397,13 +441,14 @@ export function TableBody<T>({
   // Keep one busy wrapper across the outcome/rows switch, matching QueryView.
   const content =
     <div aria-busy={loading} className={p.fill ? 'flex min-h-0 flex-col' : undefined}>
+    {p.onRowOpen && <span id={rowOpenHintId} hidden>{m('tableRowOpenHint')}</span>}
     {showOutcome && !grid ? outcomeContent :
       // eslint-disable-next-line shadcn/no-inline-styles -- viewport max height comes from the height prop or the measured page fit at runtime
       <div ref={viewportRef} data-table-auto-fit={p.height === undefined && !p.fill ? '' : undefined} tabIndex={0} aria-label={SCROLLPORT_LABEL[lang]} className={cn('scrollbar-panel overflow-auto border-t border-border-subtle [overflow-anchor:none]', p.fill && 'min-h-0', chainWheel ? 'overscroll-auto' : 'overscroll-contain')} onScroll={() => updateFade()} {...(grid ? cellNavigation.focusHandlers : {})} style={{ maxHeight: p.height ?? (p.fill ? undefined : fitCap ?? ROW_AREA_FALLBACK) }}>
         {showOutcome ? outcomeContent :
         // eslint-disable-next-line shadcn/no-inline-styles -- table width is the total column size computed at runtime
         <div ref={pan.ref} role={grid ? 'grid' : 'table'} aria-label={p.ariaLabel} aria-multiselectable={(grid && (hasOutputs || selectable)) || undefined} aria-rowcount={rowCount} aria-busy={loading} className={cn('min-w-full', pan.groups.size > 0 && 'group/pan-table')} style={{ width: tableWidth }}>
-          <VirtualRows count={items.length} getKey={index => itemAt(items, index).key} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle} bodyRef={hold ? bodyRef : undefined}
+          <VirtualRows count={items.length} getKey={rowKey} scrollElement={viewport} rowHeight={rowHeight} handle={rowsHandle} bodyRef={hold ? bodyRef : undefined}
             onLayout={onGridLayout}
             renderHeader={mounted => <div ref={hold ? headerRef : undefined} role="rowgroup" data-table-sticky-rows={grid ? true : undefined} className="sticky top-0 z-[5]">
               {columnHeaders}

@@ -5,9 +5,7 @@
 // count, separate from the semantic recommendation section label.
 
 import { registerNoticeHost } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
-import type * as React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
@@ -19,6 +17,8 @@ beforeAll(registerNoticeHost);
 
 import { type VocListItem, vocRecommendationsResponseSchema } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const VOC: VocListItem = {
   id: '00000000-0000-0000-0000-0000000000aa',
@@ -39,22 +39,6 @@ const VOC: VocListItem = {
   review_postponed_at: null,
   attachment_count: 0,
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 describe('TriagePanel — 유사 VOC 추천 section', () => {
   const originalFetch = globalThis.fetch;
@@ -89,7 +73,7 @@ describe('TriagePanel — 유사 VOC 추천 section', () => {
       return jsonResponse({ actors: [] });
     }) as unknown as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <TriagePanel voc={VOC} />
@@ -124,7 +108,7 @@ describe('TriagePanel — 유사 VOC 추천 section', () => {
         );
       return jsonResponse({ actors: [] });
     }) as unknown as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <TriagePanel voc={VOC} />
@@ -152,7 +136,7 @@ describe('TriagePanel — 유사 VOC 추천 section', () => {
       return jsonResponse({ actors: [] });
     }) as unknown as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <TriagePanel voc={VOC} />

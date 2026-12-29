@@ -552,7 +552,7 @@ describe('HomeTodoPanel', () => {
     );
     await settleQueries(client);
     expect(screen.getByTestId('home-todo-queue-counts-error')).toHaveTextContent(
-      '검토할 권한 요청 · 불러오지 못했습니다',
+      '검토할 권한 요청을 불러오지 못했습니다.',
     );
     expect(screen.queryByTestId('home-todo-queue-counts')).toBeNull();
   });

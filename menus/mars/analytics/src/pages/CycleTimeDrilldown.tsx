@@ -1,12 +1,12 @@
 import { useMessages, formatText } from '@ap/kernel';
 import { ANALYTICS_MESSAGES } from '../messages';
 import { formatWallClock, isAnswered } from '@ap/contracts';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowRight, ChartColumn, Gauge, ListFilter, RotateCw } from 'lucide-react';
 import { formatNumber, periodHours, type GlobalContext, type Pair } from '@ap/contracts';
-import { type PageProps, PlatformLink, useAnalysisSelectionInputs, useI18n, useMenuFetch, useMenuQuery, useQueryDraft, usePlatform, useSavedViewSupport } from '@ap/kernel';
-import { PanelWorkspace, RowAction, AnalysisChartFrame, DataTrustIndicator, getAnalysisSelectionFilterBadge, PageFilterBar, type PageFilterAppliedChip, type PlatformColumn, parsePageIndex, PageKeyWarning, PlatformDataTable, PlatformPage, QueryView, StatCard, type StatCardComparison, type TableExportRequest, StateMessage, usePageKeyRules } from '@ap/components';
+import { type PageProps, PlatformLink, useAnalysisSelectionInputs, useI18n, useMenuFetch, useMenuQuery, useQueryDraft, usePlatformSelector, useSavedViewSupport } from '@ap/kernel';
+import { PanelWorkspace, column, named, split, tabs, workspace, RowAction, AnalysisChartFrame, DataTrustIndicator, getAnalysisSelectionFilterBadge, PageFilterBar, type PageFilterAppliedChip, type PlatformColumn, parsePageIndex, PageKeyWarning, PlatformDataTable, PlatformPage, QueryView, StatCard, type StatCardComparison, type TableExportRequest, StateMessage, usePageKeyRules } from '@ap/components';
 import { Button, StatusBadge } from '@ap/ui';
 import {
   CYCLE_VERSION_NOTE, PAGE_METRIC_ID, bucketEnd, cycleDistEndpoint, cycleExportEndpoint, cycleKpiEndpoint, cycleSlowPageEndpoint,
@@ -22,6 +22,12 @@ import { CYCLE_EQUIPMENT_OUTPUT } from '../panels';
 import { CYCLE_TIME_SAVED_VIEW } from '../saved-view';
 
 const NO_PARAMS = {};
+const CYCLE_LAYOUT = named({ fit: 'balanced', stack: 'column' }, {
+  balanced: { label: ANALYTICS_MESSAGES.cycleTimeDrilldownBalanced, tree: split([68, tabs('trend')], [32, column([38, tabs('summary')], [62, tabs('distribution', 'slow')])]) },
+  focus: { label: ANALYTICS_MESSAGES.cycleTimeDrilldownFocus, tree: split([70, tabs('trend')], [30, tabs('summary', 'distribution', 'slow')]) },
+  // A natural start for the stacked height mode (#686): one row per question, the summary and the distribution side by side.
+  column: { label: ANALYTICS_MESSAGES.cycleTimeDrilldownStacked, tree: column([34, tabs('trend')], [33, split([40, tabs('summary')], [60, tabs('distribution')])], [33, tabs('slow')]) },
+});
 
 function filterVocabulary(lang: 'ko' | 'en') {
   return {
@@ -71,18 +77,14 @@ function summaryFor(global: GlobalContext, page: readonly Pair[], lang: 'ko' | '
 
 export default function CycleTimeDrilldown(_: PageProps) {
   const m = useMessages(ANALYTICS_MESSAGES);
-  const { t, lang } = useI18n();
-  const { global, page, pageParam, setPage, setGlobal, linkTo, toast, route } = usePlatform();
+  const { lang } = useI18n();
+  const global = usePlatformSelector(platform => platform.global);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const setGlobal = usePlatformSelector(platform => platform.setGlobal);
+  const linkTo = usePlatformSelector(platform => platform.linkTo);
+  const toast = usePlatformSelector(platform => platform.toast);
+  const pageParam = usePlatformSelector(platform => platform.pageParam);
   useSavedViewSupport(CYCLE_TIME_SAVED_VIEW);
-  const queryDraft = useQueryDraft();
-  const draftParam = (key: string) => queryDraft.draft.page.find(([k]) => k === key)?.[1] ?? null;
-  const draftHours = periodHours(queryDraft.draft.global);
-  const draftGrain = resolveGranularity(draftParam('granularity'), draftHours);
-  const draftTail = resolveTail(draftParam('percentile'));
-  const draftSort = parseSortParam(draftParam('sort'));
-  const draftBucket = parseBucket(draftParam('bucket'), draftGrain.ok ? draftGrain.value : 'hour');
-  const draftBin = parseBin(draftParam('bin'));
-  const draftIndex = parsePageIndex(draftParam('page'));
   const granularityRaw = pageParam('granularity');
   const percentileRaw = pageParam('percentile');
   const sortRaw = pageParam('sort');
@@ -120,7 +122,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const [reload, setReload] = useState(0);
   // A global-Context change clears page/bucket/bin in the kernel (manifest contextResetKeys); pages write no reset effect.
 
-  const bucketRange = bucket ? { from: bucket, to: bucketEnd(bucket, granularity) } : null;
+  const bucketRange = useMemo(() => (bucket ? { from: bucket, to: bucketEnd(bucket, granularity) } : null), [bucket, granularity]);
   // The server resolves the computation version from the applied metric pair; the page only gates the unconfirmed pair.
   const kpi = useMenuQuery(cycleKpiEndpoint, NO_PARAMS, enabled);
   // keepPrevious ON (#1365, ADR-0114): another grain re-buckets the same period and Scope, so the old chart stays (refreshing) until the new buckets arrive.
@@ -135,9 +137,12 @@ export default function CycleTimeDrilldown(_: PageProps) {
   const shownGrain = trend.resultParams?.granularity ?? granularity;
   const trendData = trend.response?.outcome === 'ok' ? trend.response.data : null;
   const cardTrend = (percentile: keyof CycleTrend) => trendData?.current[percentile].map(([, value]) => value) ?? [];
-  const listFilter = { tail: tailMode, granularity, bucket, bin };
-  const exportRows = exportRowsWhenConfirmed(cycleVersion, (request: TableExportRequest, signal: AbortSignal) =>
-    exports.fetch(exportParams(listFilter, request), signal));
+  const listFilter = useMemo(() => ({ tail: tailMode, granularity, bucket, bin }), [tailMode, granularity, bucket, bin]);
+  const fetchExportRows = useCallback(
+    (request: TableExportRequest, signal: AbortSignal) => exports.fetch(exportParams(listFilter, request), signal),
+    [exports, listFilter],
+  );
+  const exportRows = useMemo(() => exportRowsWhenConfirmed(cycleVersion, fetchExportRows), [cycleVersion, fetchExportRows]);
 
   const columns = useMemo<PlatformColumn<SlowRow>[]>(() => [
     { id: 'equipmentId', header: 'Equipment', analysisSelectionOutput: CYCLE_EQUIPMENT_OUTPUT, cell: row => <span className="t-mono">{row.equipmentId}</span> },
@@ -169,6 +174,181 @@ export default function CycleTimeDrilldown(_: PageProps) {
   ], [m, lang]);
 
   const filterKey = JSON.stringify({ tail: tailMode, granularity, bucket: bucketRange, bin, sort: sortRaw, reload });
+  const kpiData = kpi.response?.outcome === 'ok' ? kpi.response.data : undefined;
+  if (kpiData === null) throw new Error('Successful cycle-time KPI requires data');
+  const slowSubtitle = m('cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation', { predicate: tailMode === 'all' ? m('cycleTimePredicateAll') : `≥ ${tailMode.toUpperCase()}`, population: kpi.response === null ? m('cycleTimePopulationLoading') : kpiData !== undefined ? m('cycleTimePopulationCount', { count: formatNumber(kpiData.count, lang) }) : m('cycleTimePopulationUnavailable') });
+  const pageNumber = pageResult.ok && pageResult.page !== 1 ? pageResult.page : null;
+  const slowUrlState = useMemo<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['urlState']>>(() => ({
+    page: pageNumber,
+    sorting: [{ id: sortSpec.id, desc: sortSpec.desc }],
+    onChange: ({ page, sorting }, reason) => {
+      const first = sorting[0];
+      const nextSort = first ? encodeSort(first.id, first.desc) : null;
+      const history = { replace: reason === 'clamp' };
+      if (nextSort === null) { setPage({ sort: null, page: null }, history); return; } // header removal toggle restores the absent default
+      if (nextSort === encodeSort(sortSpec.id, sortSpec.desc)) { setPage({ page: page === null ? null : String(page) }, history); return; } // pagination keeps the sort untouched
+      setPage({ sort: nextSort === DEFAULT_SORT ? null : nextSort, page: null }, history); // header sort gesture resets the page with the sort
+    },
+  }), [pageNumber, sortSpec.id, sortSpec.desc, setPage]);
+  const slowExport = useMemo(() => exportRows ? {
+    rows: exportRows,
+    filterSummary: exportFilterSummary(listFilter, lang === 'ko'),
+    context: cycleExportEndpoint.context,
+    note: m('cycleTimeDrilldownPageFilteredListSeparateFromTheKpi'),
+  } : undefined, [exportRows, listFilter, lang, m]);
+  const slowEmptyAction = useMemo(() => (bucketRange || bin || tailMode !== 'p95')
+    ? <Button size="sm" variant="secondary" onClick={() => setPage({ bucket: null, bin: null, percentile: 'all', page: null })}>{m('cycleTimeDrilldownClearListFilters')}</Button>
+    : undefined, [bucketRange, bin, tailMode, setPage, m]);
+  const slowRowAction = useCallback<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['rowAction']>>((row, { compact }) => {
+    const href = linkTo('execution-detail', { params: { equipmentId: row.equipmentId }, page: { entityType: 'job', anchor: row.anchor }, returnTo: true });
+    const name = m('cycleTimeDrilldownDetail', { equipmentId: String(row.equipmentId), value: String(formatWallClock(row.startedAt)) });
+    return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('cycleTimeDrilldownDetail2')} textLink="primary" link={<PlatformLink href={href} />} />;
+  }, [linkTo, m]);
+  const slowBulkActions = useCallback((ids: readonly string[]) => <Button size="toolbar" onClick={() => {
+    const equipmentIds = [...new Set(ids.map(equipmentIdFromKey))];
+    setGlobal({ selection: equipmentIds });
+    toast(m('cycleTimeDrilldownAppliedEquipmentAsTheEquipmentSelectionIt', { length: String(equipmentIds.length) }));
+  }}>{m('cycleTimeDrilldownNarrowAnalysisToSelectedEquipment')}</Button>, [setGlobal, toast, m]);
+  const slowLoadPage = useCallback<NonNullable<ComponentProps<typeof PlatformDataTable<SlowRow>>['loadPage']>>(
+    (query, signal) => slowPages.fetch({ ...listFilter, ...query, sorting: [{ id: sortSpec.id, desc: sortSpec.desc }] }, signal),
+    [slowPages, listFilter, sortSpec.id, sortSpec.desc],
+  );
+  const slowTable = useMemo(() => (
+    <PlatformDataTable<SlowRow>
+      title={m('cycleTimeDrilldownSlowExecutions3')}
+      subtitle={slowSubtitle}
+      ariaLabel={m('cycleTimeDrilldownSlowExecutions4')}
+      columns={columns}
+      getRowId={executionKey}
+      preferenceKey="cycle-time-slow"
+      filterKey={filterKey}
+      pageSize={50}
+      fill
+      editableColumnGroups
+      urlState={slowUrlState}
+      export={slowExport}
+      emptyAction={slowEmptyAction}
+      rowAction={slowRowAction}
+      bulkActions={slowBulkActions}
+      loadPage={slowLoadPage}
+    />
+  ), [m, slowSubtitle, columns, filterKey, slowUrlState, slowExport, slowEmptyAction, slowRowAction, slowBulkActions, slowLoadPage]);
+
+  return <CycleTimeFrame metric={metric}
+    queryResult={{ completedAt: kpi.completedAt, status: kpi.status, failed: kpi.response != null && !isAnswered(kpi.response.outcome), message: kpi.response?.message }}
+    secondaryActions={<Button variant="secondary" size="sm" onClick={() => { kpi.refetch(); trend.refetch(); dist.refetch(); setReload(n => n + 1); if (pageRaw !== null) setPage({ page: null }, { replace: true }); }}><RotateCw className="size-3.5" aria-hidden />{m('cycleTimeDrilldownRefresh')}</Button>}
+    dataTrustSummary={kpi.response?.trust ? <DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /> : undefined}
+  >
+    {invalidPage ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
+      : kpi.status === 'idle' ? <QueryView query={kpi}>{() => null}</QueryView>
+        : <PanelWorkspace {...workspace({
+          key: 'drilldown',
+          label: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeWorkspace,
+          primary: 'trend',
+          layout: CYCLE_LAYOUT,
+          roles: {
+            summary: { icon: Gauge, height: 360, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeSummary, render: () => <div className="space-y-3 p-3">
+          <div className="relative" data-testid="cycle-kpi">
+            <QueryView widgetName={m('cycleTimeDrilldownCycleTimeSummary2')} query={kpi}>
+              {data => <div className="grid grid-cols-2 gap-3">
+                {/* Variant A (#2743): a declared comparison (lower is better) and the mini trend from the trend query this page already reads. */}
+                <StatCard label="P50" value={formatMin(data.p50, lang)} unit={m('cycleTimeDrilldownMin')} trend={cardTrend('p50')}
+                  comparison={cycleComparison(data.p50, data.prevP50, m('cycleTimeDrilldownMin'), lang)} />
+                <StatCard label="P95" value={formatMin(data.p95, lang)} unit={m('cycleTimeDrilldownMin2')} trend={cardTrend('p95')}
+                  comparison={cycleComparison(data.p95, data.prevP95, m('cycleTimeDrilldownMin2'), lang)} />
+                <StatCard label={m('cycleTimeDrilldownExecutions')} value={formatNumber(data.count, lang)} />
+                <StatCard label={m('cycleTimeDrilldownSlowExecutionsP95Threshold')} value={formatNumber(data.slowCount, lang)} caption={m('cycleTimeDrilldownAtOrAboveTheDisplayedP95')} />
+              </div>}
+            </QueryView>
+          </div>
+          <p className="text-xs text-text-muted">{m('cycleTimeDrilldownAppliedPopulationCompletedSyntheticJobs')}</p>
+          <p className="text-xs text-text-muted">{m('cycleTimeDrilldownRoundedTo01MinCompletedJobs')}</p>
+          </div> },
+            trend: { minWidth: 480, minHeight: 320, height: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeTrend, render: () =>
+            <QueryView widgetName={m('cycleTimeDrilldownCycleTimeTrend2')} query={trend} skeletonHeight={280}>
+              {(data, response) => <AnalysisChartFrame
+                chartId="cycle-time-trend"
+                size="fill"
+                title={m('cycleTimeDrilldownCycleTimeTrend3')}
+                description={m('cycleTimeDrilldownP50P95ByBucketMinutes', { grain: m(shownGrain === 'hour' ? 'cycleTimeGrainHour' : shownGrain === 'day' ? 'cycleTimeGrainDay' : 'cycleTimeGrainWeek') })}
+                metricVersion={metricLabel(metric, lang === 'ko')}
+                unit={m('cycleTimeDrilldownMin3')}
+                valueFormat={value => formatMin(value, lang)}
+                series={[
+                  { id: 'p50', name: 'P50', color: 'chart-blue', unit: m('cycleTimeDrilldownMin3'), points: data.current.p50 },
+                  { id: 'p95', name: 'P95', color: 'chart-teal', unit: m('cycleTimeDrilldownMin3'), points: data.current.p95, dashed: true },
+                ]}
+                compareSeries={[
+                  { id: 'p50-prev', name: m('cycleTimeDrilldownP50PreviousPeriod'), color: 'chart-series-3', unit: m('cycleTimeDrilldownMin3'), points: data.previous.p50 },
+                  { id: 'p95-prev', name: m('cycleTimeDrilldownP95PreviousPeriod'), color: 'cat-amber', unit: m('cycleTimeDrilldownMin3'), points: data.previous.p95, dashed: true },
+                ]}
+                referenceMarks={data.populationP95 === null ? undefined : [{ type: 'line', axis: 'y', kind: 'statistic', value: data.populationP95, label: `P95 ${formatMin(data.populationP95, lang)}` }]}
+                trust={response.trust}
+                assessments={response.assessments}
+                onPointClick={(x, seriesId) => {
+                  if (seriesId.endsWith('-prev')) {
+                    toast(m('cycleTimeDrilldownPreviousPeriodPointsAreForComparisonThe'));
+                    return;
+                  }
+                  // The kept series are in the previous grain; a bucket of that unit cannot be written under the new one (#1365).
+                  if (trend.showingPrevious) {
+                    toast(m('cycleTimeDrilldownTheGrainIsChangingClickAPoint'));
+                    return;
+                  }
+                  const start = bucketContaining(x, shownGrain);
+                  if (!start || !global.from || !global.to) return;
+                  const end = bucketEnd(start, shownGrain);
+                  if (end <= global.from || start >= global.to) return;
+                  setPage({ bucket: start, page: null });
+                }}
+              />}
+            </QueryView>
+            },
+            distribution: { icon: ChartColumn, height: 440, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeDistribution, badge: distributionBadge, render: () =>
+            <QueryView widgetName={m('cycleTimeDrilldownCycleTimeDistribution2')} query={dist} skeletonHeight={220}>
+              {(data, response) => <AnalysisChartFrame
+                chartId="cycle-time-distribution"
+                title={m('cycleTimeDrilldownCycleTimeDistribution3')}
+                description={m('cycleTimeDrilldownSplitIntoBinsOnlyShowExecutionsIn')}
+                metricVersion={metricLabel(metric, lang === 'ko')}
+                xType="category"
+                unit={m('cycleTimeDrilldownJobs')}
+                valueFormat={value => formatNumber(Math.round(value), lang)}
+                size="fill"
+                series={[{ id: 'hist', name: m('cycleTimeDrilldownExecutions2'), color: 'chart-blue', kind: 'bar', points: data.bins.map((item): [string, number] => [item.id, item.count]) }]}
+                trust={response.trust}
+                assessments={response.assessments}
+                selectionActions={selection => <Button size="toolbar" onClick={() => setPage({ bin: selection.from === selection.to ? selection.from : `${selection.from}..${selection.to}`, page: null })}>{m('cycleTimeDrilldownShowExecutionsInThisRange')}</Button>}
+              />}
+            </QueryView>
+            },
+            slow: { icon: ListFilter, height: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownSlowExecutions2, render: () => <div className="flex h-full min-h-0 flex-col gap-3 p-3">
+          {slowTable}
+          <p className="shrink-0 text-xs text-text-muted">{m('cycleTimeDrilldownUnconfirmedExecutionsWithoutVerdictEvidenceReviewFlags')}</p>
+          {kpi.response && kpi.response.outcome === 'ok' && <div className="shrink-0"><DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /></div>}
+          </div> },
+          },
+        })} />}
+  </CycleTimeFrame>;
+}
+
+function CycleTimeFrame({ metric, queryResult, secondaryActions, dataTrustSummary, children }: Pick<ComponentProps<typeof PlatformPage>,
+  'queryResult' | 'secondaryActions' | 'dataTrustSummary'> & { metric: ResolvedMetric; children: ReactNode }) {
+  const m = useMessages(ANALYTICS_MESSAGES);
+  const { t, lang } = useI18n();
+  const menuId = usePlatformSelector(platform => platform.route?.menu.id ?? '');
+  const global = usePlatformSelector(platform => platform.global);
+  const page = usePlatformSelector(platform => platform.page);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const queryDraft = useQueryDraft();
+  const draftParam = (key: string) => queryDraft.draft.page.find(([k]) => k === key)?.[1] ?? null;
+  const draftHours = periodHours(queryDraft.draft.global);
+  const draftGrain = resolveGranularity(draftParam('granularity'), draftHours);
+  const draftTail = resolveTail(draftParam('percentile'));
+  const draftSort = parseSortParam(draftParam('sort'));
+  const draftBucket = parseBucket(draftParam('bucket'), draftGrain.ok ? draftGrain.value : 'hour');
+  const draftBin = parseBin(draftParam('bin'));
+  const draftIndex = parsePageIndex(draftParam('page'));
   const granularityPending = draftParam('granularity') === null && draftHours === null;
 
   // Field labels and option labels shared by the edit controls and the collapsed summary. The summary states
@@ -214,15 +394,9 @@ export default function CycleTimeDrilldown(_: PageProps) {
   ].filter(([, , ok]) => !ok).map(([key, label]) => ({ key: String(key), label: String(label), reason: unknownRaw(draftParam(String(key))) }));
   const resetFilters = <Button type="button" variant="ghost" size="toolbar" onClick={() => queryDraft.setDraftPage({ granularity: null, percentile: null, sort: null, bucket: null, bin: null, page: null })}>{m('cycleTimeDrilldownResetPageFilters')}</Button>;
 
-  const kpiData = kpi.response?.outcome === 'ok' ? kpi.response.data : undefined;
-  if (kpiData === null) throw new Error('Successful cycle-time KPI requires data');
-
-  return <PlatformPage layout="fill"
-    queryResult={{ completedAt: kpi.completedAt, status: kpi.status, failed: kpi.response != null && !isAnswered(kpi.response.outcome), message: kpi.response?.message }}
+  return <PlatformPage layout="fill" queryResult={queryResult} secondaryActions={secondaryActions} dataTrustSummary={dataTrustSummary}
     queryBarExtension={{ pageSummary, appliedPageSummary, historyPageSummary, issues }}
     description={m('cycleTimeDrilldownCycleTimeForTheAppliedPeriodAnd')}
-    secondaryActions={<Button variant="secondary" size="sm" onClick={() => { kpi.refetch(); trend.refetch(); dist.refetch(); setReload(n => n + 1); if (pageRaw !== null) setPage({ page: null }, { replace: true }); }}><RotateCw className="size-3.5" aria-hidden />{m('cycleTimeDrilldownRefresh')}</Button>}
-    dataTrustSummary={kpi.response?.trust ? <DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /> : undefined}
     contextNotes={[
       <MetricBanner key="metric" metric={metric} />,
       <p key="grain" className="text-xs text-text-muted">
@@ -230,7 +404,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
       </p>,
     ]}
     contextExtension={<div className="space-y-2">
-      <PageFilterBar mode="draft" hasPendingChanges={queryDraft.dirty.length > 0} label={t('pageFilter')} collapsible preferenceKey={route?.menu.id ?? ''} summaryItems={pageSummary} appliedChips={appliedChips} collapsedActions={resetFilters} fields={[
+      <PageFilterBar mode="draft" hasPendingChanges={queryDraft.dirty.length > 0} label={t('pageFilter')} collapsible preferenceKey={menuId} summaryItems={pageSummary} appliedChips={appliedChips} collapsedActions={resetFilters} fields={[
         { kind: 'custom', key: 'granularity', label: grainFieldLabel, content: <div className="flex flex-wrap items-center gap-1">
           {(['hour', 'day', 'week'] as const).map(value => {
             const pressed = !granularityPending && draftGrain.ok && draftGrain.value === value;
@@ -243,157 +417,7 @@ export default function CycleTimeDrilldown(_: PageProps) {
       ]} actions={resetFilters} />
     </div>}
   >
-    {invalidPage ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
-      : kpi.status === 'idle' ? <QueryView query={kpi}>{() => null}</QueryView>
-        : <PanelWorkspace
-          persistKey="drilldown"
-          label={ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeWorkspace}
-          initialPreset="balanced"
-          stackPreset="column"
-          presets={[
-            { id: 'balanced', label: ANALYTICS_MESSAGES.cycleTimeDrilldownBalanced, layout: { type: 'branch', dir: 'row', sizes: [68, 32], children: [
-              { type: 'group', panels: ['trend'] },
-              { type: 'branch', dir: 'column', sizes: [38, 62], children: [{ type: 'group', panels: ['summary'] }, { type: 'group', panels: ['distribution', 'slow'] }] },
-            ] } },
-            { id: 'focus', label: ANALYTICS_MESSAGES.cycleTimeDrilldownFocus, layout: { type: 'branch', dir: 'row', sizes: [70, 30], children: [
-              { type: 'group', panels: ['trend'] },
-              { type: 'group', panels: ['summary', 'distribution', 'slow'] },
-            ] } },
-            // A natural start for the stacked height mode (#686): one row per question, the summary and the distribution side by side.
-            { id: 'column', label: ANALYTICS_MESSAGES.cycleTimeDrilldownStacked, layout: { type: 'branch', dir: 'column', sizes: [34, 33, 33], children: [
-              { type: 'group', panels: ['trend'] },
-              { type: 'branch', dir: 'row', sizes: [40, 60], children: [{ type: 'group', panels: ['summary'] }, { type: 'group', panels: ['distribution'] }] },
-              { type: 'group', panels: ['slow'] },
-            ] } },
-          ]}
-          panels={[
-          { id: 'summary', icon: Gauge, preferredHeight: 360, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeSummary, render: () => <div className="space-y-3 p-3">
-          <div className="relative" data-testid="cycle-kpi">
-            <QueryView widgetName={m('cycleTimeDrilldownCycleTimeSummary2')} query={kpi}>
-              {data => <div className="grid grid-cols-2 gap-3">
-                {/* Variant A (#2743): a declared comparison (lower is better) and the mini trend from the trend query this page already reads. */}
-                <StatCard label="P50" value={formatMin(data.p50, lang)} unit={m('cycleTimeDrilldownMin')} trend={cardTrend('p50')}
-                  comparison={cycleComparison(data.p50, data.prevP50, m('cycleTimeDrilldownMin'), lang)} />
-                <StatCard label="P95" value={formatMin(data.p95, lang)} unit={m('cycleTimeDrilldownMin2')} trend={cardTrend('p95')}
-                  comparison={cycleComparison(data.p95, data.prevP95, m('cycleTimeDrilldownMin2'), lang)} />
-                <StatCard label={m('cycleTimeDrilldownExecutions')} value={formatNumber(data.count, lang)} />
-                <StatCard label={m('cycleTimeDrilldownSlowExecutionsP95Threshold')} value={formatNumber(data.slowCount, lang)} caption={m('cycleTimeDrilldownAtOrAboveTheDisplayedP95')} />
-              </div>}
-            </QueryView>
-          </div>
-          <p className="text-xs text-text-muted">{m('cycleTimeDrilldownAppliedPopulationCompletedSyntheticJobs')}</p>
-          <p className="text-xs text-text-muted">{m('cycleTimeDrilldownRoundedTo01MinCompletedJobs')}</p>
-          </div> },
-            { id: 'trend', primary: true, minWidth: 480, minHeight: 320, preferredHeight: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeTrend, render: () =>
-            <QueryView widgetName={m('cycleTimeDrilldownCycleTimeTrend2')} query={trend} skeletonHeight={280}>
-              {(data, response) => <AnalysisChartFrame
-                chartId="cycle-time-trend"
-                size="fill"
-                title={m('cycleTimeDrilldownCycleTimeTrend3')}
-                description={m('cycleTimeDrilldownP50P95ByBucketMinutes', { grain: m(shownGrain === 'hour' ? 'cycleTimeGrainHour' : shownGrain === 'day' ? 'cycleTimeGrainDay' : 'cycleTimeGrainWeek') })}
-                metricVersion={metricLabel(metric, lang === 'ko')}
-                unit={m('cycleTimeDrilldownMin3')}
-                valueFormat={value => formatMin(value, lang)}
-                series={[
-                  { id: 'p50', name: 'P50', color: 'chart-blue', unit: m('cycleTimeDrilldownMin3'), points: data.current.p50 },
-                  { id: 'p95', name: 'P95', color: 'chart-teal', unit: m('cycleTimeDrilldownMin3'), points: data.current.p95, dashed: true },
-                ]}
-                compareSeries={[
-                  { id: 'p50-prev', name: m('cycleTimeDrilldownP50PreviousPeriod'), color: 'chart-series-3', unit: m('cycleTimeDrilldownMin3'), points: data.previous.p50 },
-                  { id: 'p95-prev', name: m('cycleTimeDrilldownP95PreviousPeriod'), color: 'cat-amber', unit: m('cycleTimeDrilldownMin3'), points: data.previous.p95, dashed: true },
-                ]}
-                referenceMarks={data.populationP95 === null ? undefined : [{ type: 'line', axis: 'y', kind: 'statistic', value: data.populationP95, label: `P95 ${formatMin(data.populationP95, lang)}` }]}
-                trust={response.trust}
-                assessments={response.assessments}
-                onPointClick={(x, seriesId) => {
-                  if (seriesId.endsWith('-prev')) {
-                    toast(m('cycleTimeDrilldownPreviousPeriodPointsAreForComparisonThe'));
-                    return;
-                  }
-                  // The kept series are in the previous grain; a bucket of that unit cannot be written under the new one (#1365).
-                  if (trend.showingPrevious) {
-                    toast(m('cycleTimeDrilldownTheGrainIsChangingClickAPoint'));
-                    return;
-                  }
-                  const start = bucketContaining(x, shownGrain);
-                  if (!start || !global.from || !global.to) return;
-                  const end = bucketEnd(start, shownGrain);
-                  if (end <= global.from || start >= global.to) return;
-                  setPage({ bucket: start, page: null });
-                }}
-              />}
-            </QueryView>
-            },
-            { id: 'distribution', icon: ChartColumn, preferredHeight: 440, title: ANALYTICS_MESSAGES.cycleTimeDrilldownCycleTimeDistribution, badge: distributionBadge, render: () =>
-            <QueryView widgetName={m('cycleTimeDrilldownCycleTimeDistribution2')} query={dist} skeletonHeight={220}>
-              {(data, response) => <AnalysisChartFrame
-                chartId="cycle-time-distribution"
-                title={m('cycleTimeDrilldownCycleTimeDistribution3')}
-                description={m('cycleTimeDrilldownSplitIntoBinsOnlyShowExecutionsIn')}
-                metricVersion={metricLabel(metric, lang === 'ko')}
-                xType="category"
-                unit={m('cycleTimeDrilldownJobs')}
-                valueFormat={value => formatNumber(Math.round(value), lang)}
-                size="fill"
-                series={[{ id: 'hist', name: m('cycleTimeDrilldownExecutions2'), color: 'chart-blue', kind: 'bar', points: data.bins.map((item): [string, number] => [item.id, item.count]) }]}
-                trust={response.trust}
-                assessments={response.assessments}
-                selectionActions={selection => <Button size="toolbar" onClick={() => setPage({ bin: selection.from === selection.to ? selection.from : `${selection.from}..${selection.to}`, page: null })}>{m('cycleTimeDrilldownShowExecutionsInThisRange')}</Button>}
-              />}
-            </QueryView>
-            },
-          { id: 'slow', icon: ListFilter, preferredHeight: 420, title: ANALYTICS_MESSAGES.cycleTimeDrilldownSlowExecutions2, render: () => <div className="flex h-full min-h-0 flex-col gap-3 p-3">
-          <PlatformDataTable<SlowRow>
-            title={m('cycleTimeDrilldownSlowExecutions3')}
-            subtitle={m('cycleTimeDrilldownPageFilteredListSlowExecutionPredicatePopulation', { predicate: tailMode === 'all' ? m('cycleTimePredicateAll') : `≥ ${tailMode.toUpperCase()}`, population: kpi.response === null ? m('cycleTimePopulationLoading') : kpiData !== undefined ? m('cycleTimePopulationCount', { count: formatNumber(kpiData.count, lang) }) : m('cycleTimePopulationUnavailable') })}
-            ariaLabel={m('cycleTimeDrilldownSlowExecutions4')}
-            columns={columns}
-            getRowId={executionKey}
-            preferenceKey="cycle-time-slow"
-            filterKey={filterKey}
-            pageSize={50}
-            fill
-            editableColumnGroups
-            urlState={{
-              page: pageResult.ok && pageResult.page !== 1 ? pageResult.page : null,
-              sorting: [{ id: sortSpec.id, desc: sortSpec.desc }],
-              onChange: ({ page, sorting }, reason) => {
-                const first = sorting[0];
-                const nextSort = first ? encodeSort(first.id, first.desc) : null;
-                const history = { replace: reason === 'clamp' };
-                if (nextSort === null) { setPage({ sort: null, page: null }, history); return; } // header removal toggle restores the absent default
-                if (nextSort === encodeSort(sortSpec.id, sortSpec.desc)) { setPage({ page: page === null ? null : String(page) }, history); return; } // pagination keeps the sort untouched
-                setPage({ sort: nextSort === DEFAULT_SORT ? null : nextSort, page: null }, history); // header sort gesture resets the page with the sort
-              },
-            }}
-            // Table-owned export (#173): the page only says how to read the rows; the table builds the file and toasts.
-            // No confirmed metric version → no export menu (D-9).
-            export={exportRows ? {
-              rows: exportRows,
-              filterSummary: exportFilterSummary(listFilter, lang === 'ko'),
-              context: cycleExportEndpoint.context,
-              note: m('cycleTimeDrilldownPageFilteredListSeparateFromTheKpi'),
-            } : undefined}
-            emptyAction={(bucketRange || bin || tailMode !== 'p95')
-              ? <Button size="sm" variant="secondary" onClick={() => setPage({ bucket: null, bin: null, percentile: 'all', page: null })}>{m('cycleTimeDrilldownClearListFilters')}</Button>
-              : undefined}
-            rowAction={(row, { compact }) => {
-              const href = linkTo('execution-detail', { params: { equipmentId: row.equipmentId }, page: { entityType: 'job', anchor: row.anchor }, returnTo: true });
-              const name = m('cycleTimeDrilldownDetail', { equipmentId: String(row.equipmentId), value: String(formatWallClock(row.startedAt)) });
-              return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('cycleTimeDrilldownDetail2')} textLink="primary" link={<PlatformLink href={href} />} />;
-            }}
-            bulkActions={ids => <Button size="toolbar" onClick={() => {
-              const equipmentIds = [...new Set(ids.map(equipmentIdFromKey))];
-              setGlobal({ selection: equipmentIds });
-              toast(m('cycleTimeDrilldownAppliedEquipmentAsTheEquipmentSelectionIt', { length: String(equipmentIds.length) }));
-            }}>{m('cycleTimeDrilldownNarrowAnalysisToSelectedEquipment')}</Button>}
-            loadPage={(query, signal) => slowPages.fetch({ ...listFilter, ...query, sorting: [{ id: sortSpec.id, desc: sortSpec.desc }] }, signal)}
-          />
-          <p className="shrink-0 text-xs text-text-muted">{m('cycleTimeDrilldownUnconfirmedExecutionsWithoutVerdictEvidenceReviewFlags')}</p>
-          {kpi.response && kpi.response.outcome === 'ok' && <div className="shrink-0"><DataTrustIndicator trust={kpi.response.trust} assessments={kpi.response.assessments} /></div>}
-          </div> },
-          ]}
-        />}
+    {children}
   </PlatformPage>;
 }
 

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { FindingStatus } from '@ap/feature-shared';
 
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -17,6 +17,7 @@ import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixt
 import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
 import { createAa, insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
+import { insertFindingRow } from '../../../test-support/findings-fixtures.js';
 import {
   denyCapability,
   expireCapabilityGrant,
@@ -26,6 +27,8 @@ import {
 } from '../../../test-support/permissions-fixtures.js';
 import { insertVocClusterRow } from '../../../test-support/voc-cluster-fixtures.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import * as auth from '../../auth/index.js';
+import * as findingAccess from '../service-shared.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -80,6 +83,14 @@ describe.skipIf(!runIntegration)('POST /vocs/:id/create-finding (#122)', () => {
 
   async function cleanupFixtures(): Promise<void> {
     if (!migrateHandle) return;
+    await migrateHandle.pool.query(
+      `delete from permission.permission_grants
+        where workspace_id = $1
+          and managed_system_id in (
+            select id from core.managed_systems where workspace_id = $1 and slug like $2
+          )`,
+      [WORKSPACE_ID, `${SLUG_PREFIX}%`],
+    );
     // Includes Admin denies, which the shared Developer-cohort cleanup cannot remove.
     await migrateHandle.pool.query(
       `delete from permission.permission_denies
@@ -491,6 +502,280 @@ describe.skipIf(!runIntegration)('POST /vocs/:id/create-finding (#122)', () => {
     expect(audit.rows[0]?.detail).toMatchObject({
       from: { actor_id: null, team_id: null },
       to: { actor_id: adminActorId, team_id: null },
+    });
+  });
+
+  function getOwnerCandidates(id: string, cookie = adminCookie) {
+    return app.inject({
+      method: 'GET',
+      url: `/findings/${id}/owner-candidates`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` },
+    });
+  }
+
+  async function seedOwnerFinding() {
+    const msId = await insertMsDirectly(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX), 'Owner scope');
+    const { id } = await insertFindingRow(dbHandle, {
+      workspaceId: WORKSPACE_ID,
+      primaryManagedSystemId: msId,
+      sourceId: randomUUID(),
+      createdBy: adminActorId,
+    });
+    return { id, msId };
+  }
+
+  it('offers the same Actor types and target-system grants that the Finding write accepts', async () => {
+    const { id, msId } = await seedOwnerFinding();
+    const otherMs = await insertMsDirectly(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX), 'Other scope');
+    const sameSystem = await insertDevActor(dbHandle, WORKSPACE_ID, uid('finding-owner'));
+    const wrongSystem = await insertDevActor(dbHandle, WORKSPACE_ID, uid('finding-other'));
+    const { rows: [system] } = await dbHandle.pool.query<{ id: string }>(
+      "select id from core.actors where workspace_id=$1 and actor_type='system' limit 1",
+      [WORKSPACE_ID],
+    );
+    if (!system) throw new Error('Missing seeded System Actor');
+    for (const [actorId, scope] of [
+      [sameSystem.id, msId],
+      [wrongSystem.id, otherMs],
+      [reporterActorId, msId],
+      [system.id, msId],
+    ] as const) {
+      await grantCapability(dbHandle, WORKSPACE_ID, actorId, 'finding.manage', scope, adminActorId);
+    }
+
+    const response = await getOwnerCandidates(id);
+    expect(response.statusCode).toBe(200);
+    const candidates = response.json<{ actors: Array<{ id: string; display_name: string }> }>().actors;
+    expect(candidates.map((actor) => actor.id)).toEqual(
+      expect.arrayContaining([adminActorId, sameSystem.id, reporterActorId]),
+    );
+    expect(candidates.map((actor) => actor.id)).not.toContain(wrongSystem.id);
+    expect(candidates.map((actor) => actor.id)).not.toContain(system.id);
+    expect(candidates.find((actor) => actor.id === sameSystem.id)).toEqual({
+      id: sameSystem.id,
+      display_name: expect.any(String),
+    });
+
+    for (const [cookie, allow] of [
+      [await loginAs(app, sameSystem.externalId), true],
+      [await loginAs(app, wrongSystem.externalId), false],
+      [reporterCookie, true],
+    ] as const) {
+      const check = await app.inject({
+        method: 'GET',
+        url: `/me/permissions/check?capability=finding.manage&managed_system_id=${msId}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` },
+      });
+      expect(check.statusCode).toBe(200);
+      expect(check.json()).toMatchObject({ decision: { allow } });
+    }
+
+    for (const [actorId, status] of [
+      [wrongSystem.id, 422],
+      [system.id, 422],
+      [reporterActorId, 200],
+    ] as const) {
+      const write = await app.inject({
+        method: 'PATCH',
+        url: `/findings/${id}`,
+        headers: {
+          cookie: `${SESSION_COOKIE_NAME}=${adminCookie}`,
+          'idempotency-key': randomUUID(),
+        },
+        payload: { owner_actor_id: actorId },
+      });
+      expect(write.statusCode).toBe(status);
+      if (status === 422) {
+        expect(write.json()).toMatchObject({
+          detail: { fields: [{ path: ['owner_actor_id'], code: 'ineligible_actor' }] },
+        });
+      } else {
+        expect(write.json()).toMatchObject({ owner_actor_id: actorId });
+      }
+    }
+  });
+
+  it('requires both the Finding detail read and target-system manage decisions', async () => {
+    const { id, msId } = await seedOwnerFinding();
+    const dev = await insertDevActor(dbHandle, WORKSPACE_ID, uid('finding-requester'));
+    const cookie = await loginAs(app, dev.externalId);
+    const read = () => app.inject({
+      method: 'GET',
+      url: `/findings/${id}`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` },
+    });
+    const readGrant = await grantCapability(
+      dbHandle, WORKSPACE_ID, dev.id, 'finding.read', msId, adminActorId,
+    );
+    expect((await read()).statusCode).toBe(200);
+    const manageDenied = await getOwnerCandidates(id, cookie);
+    expect(manageDenied.statusCode).toBe(403);
+    expect(manageDenied.json()).toMatchObject({
+      code: 'permission.denied', message: 'finding.manage capability required',
+    });
+
+    await grantCapability(dbHandle, WORKSPACE_ID, dev.id, 'finding.manage', msId, adminActorId);
+    expect((await getOwnerCandidates(id, cookie)).statusCode).toBe(200);
+    await revokeCapabilityGrant(dbHandle, readGrant, adminActorId);
+    const unreadable = await read();
+    const candidatesDenied = await getOwnerCandidates(id, cookie);
+    expect(unreadable.statusCode).toBe(403);
+    expect(candidatesDenied.statusCode).toBe(unreadable.statusCode);
+    expect(candidatesDenied.json()).toEqual(unreadable.json());
+  });
+
+  it('denies the candidate read when read and manage grants never overlap', async () => {
+    const { id, msId } = await seedOwnerFinding();
+    const dev = await insertDevActor(dbHandle, WORKSPACE_ID, uid('finding-snapshot'));
+    const cookie = await loginAs(app, dev.externalId);
+    const readGrant = await grantCapability(
+      dbHandle, WORKSPACE_ID, dev.id, 'finding.read', msId, adminActorId,
+    );
+    const canRead = findingAccess.canReadFinding;
+    const afterRead = vi.spyOn(findingAccess, 'canReadFinding').mockImplementationOnce(async (...args) => {
+      const readable = await canRead(...args);
+      expect(readable).toBe(true);
+      await revokeCapabilityGrant(migrateHandle, readGrant, adminActorId);
+      await grantCapability(migrateHandle, WORKSPACE_ID, dev.id, 'finding.manage', msId, adminActorId);
+      return readable;
+    });
+    try {
+      const response = await getOwnerCandidates(id, cookie);
+      expect(afterRead).toHaveBeenCalledTimes(1);
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ code: 'permission.denied', message: 'finding.manage capability required' });
+      expect(response.json()).not.toHaveProperty('actors');
+      const next = await getOwnerCandidates(id, cookie);
+      expect(next.statusCode).toBe(403);
+      expect(next.json()).toMatchObject({ code: 'permission.denied', message: 'finding.read capability required' });
+    } finally {
+      afterRead.mockRestore();
+    }
+  });
+
+  it('uses the Actor role visible inside the snapshot after session authentication', async () => {
+    const { id } = await seedOwnerFinding();
+    const externalId = uid('finding-demoted');
+    const actor = await insertActorRow(dbHandle, {
+      workspaceId: WORKSPACE_ID, externalId, roleLevel: 'admin',
+    });
+    const cookie = await loginAs(app, externalId);
+    const transact = dbHandle.db.transaction.bind(dbHandle.db);
+    const beforeSnapshot = vi.spyOn(dbHandle.db, 'transaction').mockImplementationOnce(async (work, config) => {
+      await migrateHandle.pool.query("update core.actors set role_level='user' where id=$1", [actor.id]);
+      return transact(work, config);
+    });
+    try {
+      const response = await getOwnerCandidates(id, cookie);
+      expect(beforeSnapshot).toHaveBeenCalledTimes(1);
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ code: 'permission.denied', message: 'finding.read capability required' });
+      expect(response.json()).not.toHaveProperty('actors');
+    } finally {
+      beforeSnapshot.mockRestore();
+      await migrateHandle.pool.query('delete from core.sessions where actor_id=$1', [actor.id]);
+      await migrateHandle.pool.query('delete from core.actors where id=$1', [actor.id]);
+    }
+  });
+
+  it('projects a large directory without exceeding the bind limit', async () => {
+    const { id, msId } = await seedOwnerFinding();
+    await grantCapability(dbHandle, WORKSPACE_ID, reporterActorId, 'finding.manage', msId, adminActorId);
+    // Only the directory is synthetic. The permission queries run on the issue database.
+    const members = vi.spyOn(auth, 'listWorkspaceInternalMembers').mockResolvedValueOnce([
+      ...Array.from({ length: 65_531 }, (_, index) => ({
+        id: `ffffffff-ffff-4fff-8fff-${index.toString(16).padStart(12, '0')}`,
+        display_name: 'Ineligible member',
+        role_level: 'user' as const,
+      })),
+      { id: reporterActorId, display_name: 'B Owner', role_level: 'user' },
+      { id: adminActorId, display_name: 'A Owner', role_level: 'admin' },
+    ]);
+    try {
+      const response = await getOwnerCandidates(id);
+      expect(members).toHaveBeenCalledTimes(1);
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        actors: [
+          { id: adminActorId, display_name: 'A Owner' },
+          { id: reporterActorId, display_name: 'B Owner' },
+        ],
+      });
+    } finally {
+      members.mockRestore();
+    }
+  });
+
+  it('returns the missing-Finding response for a foreign workspace Finding', async () => {
+    const workspaceId = randomUUID();
+    foreignWorkspaceIds.push(workspaceId);
+    await migrateHandle.pool.query('insert into core.workspaces (id,name) values ($1,$2)', [
+      workspaceId, 'Foreign Finding workspace',
+    ]);
+    const actor = await insertActorRow(dbHandle, {
+      workspaceId, externalId: uid('foreign-finding-owner'), roleLevel: 'admin',
+    });
+    const msId = await insertMsDirectly(dbHandle, workspaceId, uid(SLUG_PREFIX), 'Foreign scope');
+    try {
+      const { id } = await insertFindingRow(dbHandle, {
+        workspaceId, primaryManagedSystemId: msId, sourceId: randomUUID(), createdBy: actor.id,
+      });
+      const missing = await getOwnerCandidates(randomUUID());
+      const foreign = await getOwnerCandidates(id);
+      const detail = await app.inject({
+        method: 'GET',
+        url: `/findings/${id}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminCookie}` },
+      });
+      expect(foreign.statusCode).toBe(404);
+      expect(missing.statusCode).toBe(foreign.statusCode);
+      expect(foreign.json()).toEqual(detail.json());
+      expect(missing.json()).toEqual(foreign.json());
+    } finally {
+      await migrateHandle.pool.query('delete from finding.findings where workspace_id=$1', [workspaceId]);
+      await deleteRecoveryFixtureParents(migrateHandle, 'delete from core.managed_systems where id=$1', [msId]);
+    }
+  });
+
+  it('drops a revoked owner from candidates and rejects resubmitting the same pair', async () => {
+    const { id, msId } = await seedOwnerFinding();
+    const grant = await grantCapability(
+      dbHandle, WORKSPACE_ID, reporterActorId, 'finding.manage', msId, adminActorId,
+    );
+    const write = (ownerActorId: string | null) => app.inject({
+      method: 'PATCH',
+      url: `/findings/${id}`,
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${adminCookie}`,
+        'idempotency-key': randomUUID(),
+      },
+      payload: { owner_actor_id: ownerActorId, owner_team_id: null },
+    });
+    expect((await write(reporterActorId)).statusCode).toBe(200);
+    expect((await write(reporterActorId)).statusCode).toBe(200);
+    const beforeRevoke = await getOwnerCandidates(id);
+    expect(beforeRevoke.statusCode).toBe(200);
+    expect(beforeRevoke.json().actors).toContainEqual(expect.objectContaining({ id: reporterActorId }));
+
+    await revokeCapabilityGrant(dbHandle, grant, adminActorId);
+    const afterRevoke = await getOwnerCandidates(id);
+    expect(afterRevoke.statusCode).toBe(200);
+    expect(afterRevoke.json().actors).not.toContainEqual(expect.objectContaining({ id: reporterActorId }));
+    const rejected = await write(reporterActorId);
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json()).toMatchObject({
+      detail: { fields: [{ path: ['owner_actor_id'], code: 'ineligible_actor' }] },
+    });
+    const cleared = await write(null);
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json()).toMatchObject({ owner_actor_id: null, owner_team_id: null });
+    const audit = await migrateHandle.pool.query(
+      "select detail from core.audit_log where subject_id=$1 and event_type='finding_owner_assigned'",
+      [id],
+    );
+    expect(audit.rows).toHaveLength(2);
+    expect(audit.rows).toContainEqual({
+      detail: expect.objectContaining({ from: { actor_id: reporterActorId, team_id: null } }),
     });
   });
 

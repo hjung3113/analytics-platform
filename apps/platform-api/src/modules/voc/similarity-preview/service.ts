@@ -1,8 +1,10 @@
 import type { VocSimilarityPreviewOutcome } from '@ap/feature-shared/enums';
-import type {
-  SimilarityPreviewAvailabilityResponse,
-  SimilarityPreviewRequest,
-  SimilarityPreviewResponse,
+import {
+  SHARED_ALLOWLISTS,
+  type SimilarityPreviewAvailabilityResponse,
+  type SimilarityPreviewBudgetDetail,
+  type SimilarityPreviewRequest,
+  type SimilarityPreviewResponse,
 } from '@ap/feature-shared';
 import type { AppConfig } from '../../../config.js';
 import type { Db } from '../../../db/client.js';
@@ -62,7 +64,7 @@ export function createSimilarityPreviewService(deps: {
     const start = Date.now();
     const { actor, key, input } = args;
     const content = sanitizeRichContentOrThrow({
-      surface: 'voc-description',
+      allowlist: SHARED_ALLOWLISTS['voc-description'],
       doc: input.description_rich_content,
       fieldPath: ['description_rich_content'],
     });
@@ -133,7 +135,7 @@ export function createSimilarityPreviewService(deps: {
           throw new HttpError(`rate_limited.${error.scope}`, 'paid preview budget exhausted', {
             budget_period: error.period,
             retry_after_seconds: error.retryAfter,
-          });
+          } satisfies SimilarityPreviewBudgetDetail);
       }
       throw new HttpError('internal.unexpected', 'preview reservation failed');
     }

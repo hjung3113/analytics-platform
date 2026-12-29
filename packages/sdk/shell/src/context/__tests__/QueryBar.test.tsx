@@ -8,7 +8,8 @@ import { House } from 'lucide-react';
 import { AnalysisSelectionInstances, createRegistry, I18nProvider, PlatformProvider, useQueryDraft, useMenuQuery, useSavedViewSupport, useAnalysisSelectionOutput } from '@ap/kernel';
 import { useHostPlatform, PaneQueryDraftProvider, PaneScreenProvider } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '@ap/kernel/testing';
-import { GlobalContextBar, contextBarVisible } from '../GlobalContextBar';
+import { contextBarVisible } from '../contextBarVisible';
+import { GlobalContextBar } from '../GlobalContextBar';
 import { QueryBar } from '../QueryBar';
 import { BoardContextBar } from '../../board/BoardContextBar';
 
@@ -86,17 +87,17 @@ it('shows the period as one readable range and no ISO interval (#913)', async ()
   mount();
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   const group = screen.getByRole('group', { name: '기간' });
-  expect(group).toHaveTextContent('12-31 → 12-31 (1일)');
+  expect(group).toHaveTextContent('2025-12-31 → 2025-12-31 (1일)');
   expect(document.body.textContent).not.toMatch(/\[2026-|\[2025-/);
   fireEvent.click(screen.getByRole('button', { name: '최근 7일' }));
-  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('12-26 → 01-01 (7일)');
+  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('2025-12-26 → 2026-01-01 (7일)');
 });
 it('applies an inclusive picker end as the following midnight in the URL and query', async () => {
   mount('&roomNames=PHOTO');
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   fireEvent.click(screen.getByRole('button', { name: '직접 범위' }));
   fireEvent.change(screen.getByLabelText('종료일 (포함)'), { target: { value: '2026-01-02' } });
-  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('12-31 → 01-02 (3일)');
+  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('2025-12-31 → 2026-01-02 (3일)');
   fireEvent.click(screen.getByRole('button', { name: '적용' }));
   const to = '2026-01-03T00:00:00';
   await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ context: expect.objectContaining({ to }) }), expect.any(AbortSignal)));
@@ -111,7 +112,7 @@ it('does not count the seeded default period as a change, before or after Revert
   fireEvent.click(screen.getByRole('button', { name: '초안 되돌리기' }));
   expect(screen.queryByText(/미적용 변경/)).toBeNull();
   expect(screen.queryByText(/기간을 선택하세요/)).toBeNull();
-  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('12-31 → 12-31 (1일)');
+  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('2025-12-31 → 2025-12-31 (1일)');
   // `오늘` moves both ends of the period: still one change (#913 UX-2).
   fireEvent.click(screen.getByRole('button', { name: '오늘' }));
   expect(screen.getByText('미적용 변경 1개 · 공유에서 제외')).toBeTruthy();
@@ -389,12 +390,40 @@ it('announces automatic Apply only after a required Scope is chosen', async () =
   expect(visibleApplying).toBeVisible();
   expect(visibleApplying.closest(liveSelector)).toBeNull();
   expect(screen.getByRole('button', { name: '적용' })).toHaveAccessibleDescription(expect.stringContaining(applying));
-  expect(liveSources(scopeReason)).toHaveLength(1);
-  expect(screen.getByRole('status')).toHaveTextContent(scopeReason);
+  expect(liveSources(scopeReason)).toHaveLength(0);
+  expect(screen.getByRole('status')).toHaveTextContent('Scope 권한을 확인하고 있습니다.');
   expect(screen.getByRole('status')).not.toHaveTextContent(applying);
   await act(async () => validate({ status: 'valid', grantedRooms: [] }));
   await waitFor(() => expect(platform.global.from).toBe('2026-09-25T00:00:00'));
   expect(liveSources(applying)).toHaveLength(0);
+});
+it('does not ask for a Scope, or push the page down, while the chosen Scope is being checked', async () => {
+  let settle!: (scope: Awaited<ReturnType<PlatformAdapter['validateScope']>>) => void;
+  const validation = new Promise<Awaited<ReturnType<PlatformAdapter['validateScope']>>>(resolve => { settle = resolve; });
+  const session = testSession(['platform:view']);
+  window.history.replaceState(null, '', '/?scopeId=MEM&roomNames=PHOTO&from=2026-09-01T00:00:00&to=2026-09-03T00:00:00');
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: () => validation })}><Probe /><QueryBar /></PlatformProvider></I18nProvider>);
+  const box = () => document.querySelector('[id$="-reasons"]')!;
+
+  expect(platform.scope.status).toBe('validating');
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toBeVisible();
+  expect(box()).toHaveTextContent(/^Scope 권한을 확인하고 있습니다\.$/);
+  expect(box()).toHaveClass('sr-only');
+  // Nothing around the hidden notice may keep the row's padding: it would still move the page when the check ends.
+  const spaced = () => box().parentElement!.closest('[class*="pb-"]');
+  expect(spaced()).toBeNull();
+
+  // Opened, the bar explains why Apply cannot be pressed yet.
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  expect(box()).not.toHaveClass('sr-only');
+  expect(screen.getByRole('button', { name: '적용' })).toHaveAccessibleDescription('Scope 권한을 확인하고 있습니다.');
+
+  await act(async () => settle({ status: 'forbidden', grantedRooms: [] }));
+  expect(box()).toHaveTextContent('Scope를 선택하고 권한 확인을 완료하세요.');
+  expect(box()).not.toHaveClass('sr-only');
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 접기' }));
+  expect(box()).not.toHaveClass('sr-only');
+  expect(spaced()).not.toBeNull();
 });
 it('disables period inputs, the target dialog and Apply while the first-entry lookup is held', async () => {
   const { lookup } = mountFirstEntry(true);
@@ -1146,4 +1175,62 @@ it('orders the real QueryBar chips using the restored connections from the Platf
   expect(zone).not.toContainElement(screen.getByText('Workspace body'));
   expect([...zone.querySelectorAll('[data-analysis-chip-edit]')].map(chip => chip.getAttribute('data-analysis-chip-edit')))
     .toEqual(['parentSet', 'childSet']);
+});
+
+it('yields delayed close autofocus when focus moves elsewhere after the board popover closes (#4819)', () => {
+  vi.useFakeTimers();
+  try {
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({ session: () => session });
+    const screens = { p1: { menuId: 'home', params: {}, query: '?scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00' } };
+    window.history.replaceState(null, '', '/?scopeId=MEM');
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+      <button type="button">outside</button>
+      <PaneQueryDraftProvider screens={screens}>
+        <PaneScreenProvider paneId="p1" screen={screens.p1} onChange={() => {}} onLeave={() => {}}>
+          <GlobalContextBar />
+        </PaneScreenProvider>
+      </PaneQueryDraftProvider>
+    </PlatformProvider></I18nProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+    const close = screen.getByRole('button', { name: '닫기' });
+    fireEvent.click(close);
+    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull();
+    const outside = screen.getByRole('button', { name: 'outside' });
+    outside.focus();
+    expect(outside).toHaveFocus();
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(outside).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps Apply focusable via aria-disabled while applying and ignores a second press (#4819)', async () => {
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session });
+  const onChange = vi.fn();
+  const screens = { p1: { menuId: 'home', params: {}, query: '?scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00' } };
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    <PaneQueryDraftProvider screens={screens}>
+      <PaneScreenProvider paneId="p1" screen={screens.p1} onChange={onChange} onLeave={() => {}}>
+        <GlobalContextBar />
+      </PaneScreenProvider>
+    </PaneQueryDraftProvider>
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  fireEvent.click(screen.getByRole('button', { name: '최근 7일' }));
+  const applyButton = screen.getByRole('button', { name: '적용' });
+  await waitFor(() => expect(applyButton).toBeEnabled());
+  applyButton.focus();
+  fireEvent.click(applyButton);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(applyButton).not.toBeDisabled();
+  expect(applyButton).toHaveAttribute('aria-disabled', 'true');
+  expect(applyButton).toHaveClass('aria-disabled:opacity-50', 'aria-disabled:hover:bg-accent-primary');
+  // A busy button stays a pointer target: a second mouse press must not move focus off it (#4819).
+  expect(applyButton).not.toHaveClass('aria-disabled:pointer-events-none');
+  fireEvent.click(applyButton);
+  expect(onChange).toHaveBeenCalledTimes(1);
 });

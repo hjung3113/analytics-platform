@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { Profiler, useEffect, useLayoutEffect, useMemo, useState, type ProfilerOnRenderCallback, type ReactNode } from 'react';
 import { act, render } from '@testing-library/react';
+import { vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayout } from '../DockLayout';
 import type { DockLayoutProps, DockPanel } from '../dockTypes';
@@ -15,13 +16,18 @@ export function installResizeObserver(options: { deferred?: boolean } = {}) {
   const unobserved: Element[] = [];
   const observers = new Set<{ callback: ResizeObserverCallback; targets: Set<Element> }>();
   const report = (observer: { callback: ResizeObserverCallback }, target: Element) => {
-    const rect = { width: size.width, height: size.height, top: 0, left: 0, right: size.width, bottom: size.height, x: 0, y: 0 };
+    // As in a browser, what is inside the box a sash drag holds keeps that box's size.
+    const held = target.closest<HTMLElement>('[data-dock-held]');
+    const width = held ? Number.parseFloat(held.style.width) : size.width;
+    const height = held ? Number.parseFloat(held.style.height) : size.height;
+    const rect = { width, height, top: 0, left: 0, right: width, bottom: height, x: 0, y: 0 };
     observer.callback([{ target, contentRect: rect } as ResizeObserverEntry], observer as unknown as ResizeObserver);
   };
   class FakeResizeObserver {
     private entry = { callback: undefined as unknown as ResizeObserverCallback, targets: new Set<Element>() };
     constructor(callback: ResizeObserverCallback) { this.entry.callback = callback; observers.add(this.entry); }
-    observe(target: Element) { this.entry.targets.add(target); if (options.deferred) pending.push({ entry: this.entry, target }); else report(this.entry, target); }
+    // A real observer can observe again after `disconnect`.
+    observe(target: Element) { observers.add(this.entry); this.entry.targets.add(target); if (options.deferred) pending.push({ entry: this.entry, target }); else report(this.entry, target); }
     unobserve(target: Element) { this.entry.targets.delete(target); unobserved.push(target); }
     disconnect() { this.entry.targets.clear(); observers.delete(this.entry); }
   }
@@ -30,6 +36,7 @@ export function installResizeObserver(options: { deferred?: boolean } = {}) {
   return {
     /** Targets passed to `unobserve`, in call order. */
     unobserved,
+    observed(target: Element) { return [...observers].some(observer => observer.targets.has(target)); },
     /** With `deferred`, `observe()` delivers nothing until this runs (a real observer reports a frame later): delivers the first record of each target still observed. */
     deliver() {
       const batch = pending.splice(0);
@@ -73,6 +80,7 @@ export function stackFixture(tree: DockNode): Extract<Layout, { mode: 'stack' }>
 }
 
 export type Controls = {
+  setNarrow: (narrow: boolean) => void;
   setLayout: (next: DockNode) => void;
   setMaximized: (id: string | null) => void;
   /** Re-titles every panel (a new `panels` array), the way a locale change does. */
@@ -90,6 +98,7 @@ export function mountDock(options: {
   maximized?: string | null;
   /** True (default): the parent stores what the layout reports. False: a parent that ignores every change. */
   controlled?: boolean;
+  onRender?: ProfilerOnRenderCallback;
 }) {
   const ids = options.ids ?? ['a', 'b', 'c'];
   const calls: Calls = { layout: [], activate: [], maximized: [] };
@@ -98,10 +107,12 @@ export function mountDock(options: {
   const panels = build('');
   function Harness() {
     const [suffix, setSuffix] = useState('');
+    const [narrow, setNarrow] = useState(options.props?.narrow);
     const current = useMemo(() => (suffix === '' ? panels : build(suffix)), [suffix]);
     const [layout, setLayout] = useState(options.layout);
     const [maximized, setMaximized] = useState<string | null>(options.maximized ?? null);
     useLayoutEffect(() => {
+      controls.setNarrow = next => { act(() => { setNarrow(next); }); };
       controls.setLayout = next => { act(() => { setLayout(next); }); };
       controls.setMaximized = id => { act(() => { setMaximized(id); }); };
       controls.setTitleSuffix = next => { act(() => { setSuffix(next); }); };
@@ -112,9 +123,10 @@ export function mountDock(options: {
       onActivate={id => { calls.activate.push(id); }}
       onMaximizedChange={id => { calls.maximized.push(id); setMaximized(id); }}
       separatorLabel={({ dir, before, after }) => `${dir}:${before.join(',')}|${after.join(',')}`}
-      label="테스트 배치" minPanelSize={{ width: 20, height: 20 }} {...options.props} />;
+      label="테스트 배치" minPanelSize={{ width: 20, height: 20 }} {...options.props} narrow={narrow} />;
   }
-  const view = render(<I18nProvider><Harness /></I18nProvider>);
+  const app = <Harness />;
+  const view = render(<I18nProvider>{options.onRender ? <Profiler id="DockLayout" onRender={options.onRender}>{app}</Profiler> : app}</I18nProvider>);
   return { ...view, controls, calls, panels };
 }
 
@@ -124,4 +136,34 @@ export function groupsOnScreen(root: ParentNode = document): string[][] {
 }
 export function activeTabs(root: ParentNode = document): string[] {
   return Array.from(root.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]')).map(tab => tab.dataset.tabPanelId ?? '');
+}
+
+/** Drives Dockview's HTML5 group source and content target with the target box supplied by the test. */
+export async function dropDockGroup(source: HTMLElement, target: HTMLElement, options: { position: 'center' | 'bottom'; beforeDrop?: () => void }) {
+  const handle = source.querySelector('.dv-void-container');
+  const content = target.querySelector('.dv-content-container');
+  if (!handle || !content) throw new Error('Expected the native group drag handle and content target');
+  const size = 300;
+  Object.defineProperties(target, {
+    offsetWidth: { configurable: true, value: size },
+    offsetHeight: { configurable: true, value: size },
+  });
+  const rect = vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, size, size));
+  const drag = (type: string, element: Element) => element.dispatchEvent(new MouseEvent(type, {
+    bubbles: true, cancelable: true, clientX: size / 2, clientY: options.position === 'center' ? size / 2 : size - 1,
+  }));
+  try {
+    act(() => { drag('dragstart', handle); });
+    await Promise.resolve();
+    act(() => {
+      options.beforeDrop?.();
+      drag('dragover', content);
+      drag('drop', content);
+    });
+  } finally {
+    act(() => { drag('dragend', handle); });
+    rect.mockRestore();
+    Reflect.deleteProperty(target, 'offsetWidth');
+    Reflect.deleteProperty(target, 'offsetHeight');
+  }
 }

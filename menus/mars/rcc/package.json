@@ -1,8 +1,8 @@
 {
   "name": "@ap/menu-rcc",
   "private": true,
-  "version": "0.2.7",
-  "ap": { "sdk": ">=0.62.0 <0.63.0" },
+  "version": "0.2.8",
+  "ap": { "sdk": ">=0.69.0 <0.70.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -17,7 +17,7 @@
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
     "@ap/ui": "workspace:*",
-    "lucide-react": "^1.89.0"
+    "lucide-react": "^1.96.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",
@@ -27,9 +27,9 @@
     "@ap/eslint-config": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "@types/node": "^26.6.3",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3",

@@ -2,6 +2,12 @@ import { prefersReducedMotion } from './motionPreference.js';
 
 export { prefersReducedMotion } from './motionPreference.js';
 
+// Tailwind includes outline-color in transition-colors. Keep focus strokes immediate,
+// and apply the narrower property list only while the base utility is present.
+export const CONTROL_COLOR_TRANSITION =
+  // eslint-disable-next-line shadcn/no-arbitrary-values -- Limit transition properties locally while using the shared duration and easing.
+  'transition-colors [&:where(.transition-colors)]:[transition-property:color,background-color,border-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to]';
+
 /**
  * Overlay motion is enter-only. A dismissable layer must unmount the moment it closes:
  * exit Presence keeps a closed layer registered as Radix's highest layer, owning Escape.
@@ -12,6 +18,9 @@ export const SELECT_CONTENT_MOTION =
 
 // Select shares the enter-only popper motion; keep both public exports.
 export const POPPER_CONTENT_MOTION = SELECT_CONTENT_MOTION;
+
+export const TOOLTIP_CONTENT_MOTION =
+  'data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:animation-duration-base data-[state=delayed-open]:ease-enter';
 
 export const DIALOG_CONTENT_MOTION =
   'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:animation-duration-base data-[state=open]:ease-enter';

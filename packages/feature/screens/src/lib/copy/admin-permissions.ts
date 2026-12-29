@@ -46,8 +46,14 @@ export const ADMIN_PERMISSIONS_COPY = {
     inactive: '현재 활성 상태인 권한이 아닙니다.',
     success: (count: number) => `권한 ${count}개를 회수했습니다.`,
     interrupted: {
-      ko: (succeeded: number, failed: number) => `권한 회수 · ${succeeded}개 완료 · ${failed}개 실패`,
-      en: (succeeded: number, failed: number) => `Permission revocation · ${succeeded} succeeded · ${failed} failed`,
+      ko: (succeeded: number, failed: number, unknown = 0) =>
+        unknown > 0
+          ? `권한 회수 · ${succeeded}개 완료 · ${failed}개 실패 · ${unknown}개 미확정`
+          : `권한 회수 · ${succeeded}개 완료 · ${failed}개 실패`,
+      en: (succeeded: number, failed: number, unknown = 0) =>
+        unknown > 0
+          ? `Permission revocation · ${succeeded} succeeded · ${failed} failed · ${unknown} unconfirmed`
+          : `Permission revocation · ${succeeded} succeeded · ${failed} failed`,
     },
   },
   revokeConfirmTitle: '권한 취소 확인',
@@ -62,6 +68,10 @@ export const ADMIN_PERMISSIONS_COPY = {
   revokeSuccess: '권한을 취소했습니다.',
   liftSuccess: '차단을 해제했습니다.',
   selfDenyLiftForbidden: '관리자는 본인에게 걸린 차단도 직접 해제할 수 없습니다.',
+  selfDenyLiftIdentityPending: '현재 사용자 정보를 확인하는 중입니다.',
+  selfDenyLiftIdentityUnavailable: '현재 사용자 정보를 확인할 수 없어 차단을 해제할 수 없습니다.',
+  selfDenyLiftPolicyPending: '직접 승인 정책을 확인하는 중입니다.',
+  selfDenyLiftPolicyUnavailable: '직접 승인 정책을 확인할 수 없어 본인 차단을 해제할 수 없습니다.',
   selfApprovalCapture: {
     intro:
       '이 결정은 본인이 작성한 요청을 본인이 승인하는 직접 승인입니다. 감사 로그에 본인 승인으로 기록되고 다음 두 항목이 함께 저장됩니다.',
@@ -75,6 +85,8 @@ export const ADMIN_PERMISSIONS_COPY = {
     peerReviewerAbsence: '동료 검토자 부재 사유',
     required: '— (필수)',
     forbidden: '운영 정책에서 직접 승인을 금지합니다. 다른 관리자가 이 요청을 승인해야 합니다.',
+    policyPending: '직접 승인 정책을 확인하는 중입니다.',
+    policyUnavailable: '직접 승인 정책을 확인할 수 없어 본인 요청을 승인할 수 없습니다.',
     /** Why «직접 승인 확정» is disabled while the two audit fields are short (#2574). */
     incomplete: '정책 근거와 동료 검토자 부재 사유를 각각 8자 이상 입력하면 승인할 수 있습니다.',
   },
@@ -129,7 +141,7 @@ export const ADMIN_PERMISSIONS_COPY = {
       invalid: '링크의 부여 대상을 읽을 수 없어 부여 창을 열지 않았습니다. «권한 부여»에서 대상을 고르세요.',
       self_forbidden: '이 작업 공간은 자기 승인을 허용하지 않아 본인에게 직접 부여할 수 없습니다. 다른 관리자에게 요청하세요.',
       not_candidate: '이 권한은 운영 콘솔에서 본인에게 직접 부여할 수 없어 부여 창을 열지 않았습니다.',
-      unavailable: '부여할 수 있는 권한을 확인하지 못해 부여 창을 열지 않았습니다. «권한 부여»에서 다시 시도하세요.',
+      unavailable: '부여할 수 있는 권한을 확인하지 못해 부여 창을 열지 않았습니다. «다시 확인»을 눌러 다시 시도하세요.',
     },
     prefillDismiss: '닫기',
     hiddenItems: (count: number) => `이 대상에 부여할 수 없는 권한 ${count}개`,
@@ -189,6 +201,7 @@ export const ADMIN_PERMISSIONS_COPY = {
     success: '권한을 부여했습니다.',
     error: '권한을 부여하지 못했습니다. 입력한 내용을 확인하고 다시 시도해 주세요.',
     sessionLoading: '세션 정보를 확인하는 중입니다.',
+    sessionUnavailable: '현재 사용자 정보를 확인할 수 없어 권한을 부여할 수 없습니다.',
     // Why «권한 부여» is disabled, named on the button (#2574). One reason at a time, in the order the form is filled.
     blocked: {
       select: '부여할 권한과 범위를 선택하세요.',
@@ -206,6 +219,11 @@ export const BATCH_REVOKE_ACTION_COPY = {
   ko: ADMIN_PERMISSIONS_COPY.batchRevoke.action,
   en: (count: number) => count === 1 ? 'Revoke 1 grant' : `Revoke ${count} grants`,
 };
+
+export const BATCH_WRITE_UNCONFIRMED_COPY = {
+  ko: '저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.',
+  en: 'We could not confirm whether this was saved. Check the result.',
+} as const;
 
 export const PERMISSION_REVIEW_TEXT = {
   title: { ko: '권한 요청 검토', en: 'Permission request review' },
@@ -326,6 +344,8 @@ export const PERMISSION_SELF_APPROVAL_CAPTURE_TEXT = {
     peerReviewerAbsence: 'Reason a peer reviewer is unavailable',
     required: '— (Required)',
     forbidden: 'Workspace policy forbids self-approval. Another administrator must approve this request.',
+    policyPending: 'Checking the self-approval policy.',
+    policyUnavailable: 'Could not verify the self-approval policy to approve your own request.',
     incomplete: 'Enter at least 8 characters for both the policy reference and the peer reviewer absence reason to approve.',
   },
 } as const;

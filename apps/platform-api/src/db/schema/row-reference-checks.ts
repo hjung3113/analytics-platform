@@ -1,13 +1,18 @@
-import { ATTACHMENT_PREVIEW_DELIMITERS } from '@ap/contract-schemas';
+import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
+import { ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
 import { type AnyColumn, sql } from 'drizzle-orm';
 import { check } from 'drizzle-orm/pg-core';
 import { checkValue } from './check-values.js';
 
 /**
- * The SQL bounds of a comment's row citations. The reference test pins the numeric bounds to
- * the row-reference and preview contracts.
+ * The SQL bounds of a comment's row citations, from the row-reference and preview contracts. A changed contract
+ * value changes the CHECKs, so it needs a migration.
  */
-export const COMMENT_REFERENCE_SQL = { perComment: 10, rowSpan: 1000, sheetMax: 128, delimiters: `(${ATTACHMENT_PREVIEW_DELIMITERS.map(checkValue).join(',')})` } as const;
+export const COMMENT_REFERENCE_SQL = {
+  ...ROW_REFERENCE_LIMITS,
+  sheetMax: ATTACHMENT_PREVIEW_SHEET_NAME_MAX,
+  delimiters: `(${ATTACHMENT_PREVIEW_DELIMITERS.map(checkValue).join(',')})`,
+} as const;
 
 interface RowReferenceColumns {
   ordinal: AnyColumn;

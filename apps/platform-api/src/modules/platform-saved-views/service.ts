@@ -8,11 +8,11 @@ import { createHash } from 'node:crypto';
 
 import { sql } from 'drizzle-orm';
 import { savedViewDraftSchema } from '@ap/contract-schemas';
-import type { RoleLevel } from '@ap/feature-shared/enums';
+import type { RoleLevel } from '@ap/feature-shared/core';
 
 import type { Db } from '../../db/client.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
-import { createAuditService } from '../core/audit/index.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../core/audit/index.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { projectInternalPeople } from '../core/person-display.js';
 import type { CheckService } from '../permissions/check-service.js';
@@ -119,7 +119,7 @@ function projectGroupMember(
 
 export function createSavedViewService(deps: SavedViewServiceDeps) {
   const now = deps.now ?? Date.now;
-  const audit = createAuditService();
+  const audit = createAuditService(CORE_AUDIT_EVENTS);
   const idempotency = createIdempotencyService();
 
   async function actorOf(session: SavedViewSession, tx: Tx): Promise<ActorContext> {
@@ -265,22 +265,45 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
         : { id: view.id, denied: true, reason: 'no-access' };
     });
 
-  const save = (session: SavedViewSession, draft: SavedViewDraftIn) =>
-    write(session, async (tx, standings, actor) => {
-      if (!isPgSafeDeep(draft)) return fail('invalid', 'unicode');
-      const id = await repo.insertView(tx, {
-        workspaceId: actor.workspaceId,
-        ownerId: actor.id,
-        kind: draft.kind,
-        menuId: draft.kind === 'menu-view' ? draft.menuId : null,
-        myMenu: draft.kind === 'menu-view' && draft.myMenu === true,
-        name: draft.name.trim(),
-        content: bodyOf(draft),
-        now: now(),
-      });
-      const view = (await repo.viewById(tx, actor.workspaceId, id)) as ViewRecord;
-      return ok(entryOf(view, actor, standings));
-    });
+  const save = (session: SavedViewSession, cmd: CommandOf<'save'>) =>
+    write(session, (tx, standings, actor) => withReceipt<SavedViewEntryJson>(
+      tx,
+      actor,
+      cmd.idempotencyKey,
+      {
+        hashInput: {
+          op: 'savedView.save',
+          workspaceId: actor.workspaceId,
+          draft: { ...cmd.draft, name: cmd.draft.name.trim() },
+        },
+        store: (result) => ({ id: result.value.view.id }),
+        replay: async (body) => {
+          const rawId = typeof body === 'object' && body !== null && 'id' in body
+            && typeof (body as { id?: unknown }).id === 'string'
+            ? asUuid((body as { id: string }).id)
+            : null;
+          const view = rawId ? await repo.viewById(tx, actor.workspaceId, rawId) : null;
+          if (!view || !isReachable(view, actor, standings)) return fail('invalid', 'not-found');
+          return ok(entryOf(view, actor, standings));
+        },
+      },
+      async () => {
+        const { draft } = cmd;
+        if (!isPgSafeDeep(draft)) return fail('invalid', 'unicode');
+        const id = await repo.insertView(tx, {
+          workspaceId: actor.workspaceId,
+          ownerId: actor.id,
+          kind: draft.kind,
+          menuId: draft.kind === 'menu-view' ? draft.menuId : null,
+          myMenu: draft.kind === 'menu-view' && draft.myMenu === true,
+          name: draft.name.trim(),
+          content: bodyOf(draft),
+          now: now(),
+        });
+        const view = (await repo.viewById(tx, actor.workspaceId, id)) as ViewRecord;
+        return ok(entryOf(view, actor, standings));
+      },
+    ));
 
   const update = (session: SavedViewSession, cmd: CommandOf<'update'>) =>
     write(session, async (tx, standings, actor) => {
@@ -357,21 +380,27 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
     });
 
   async function withReceipt<T>(
-    tx: DrizzleTx, actor: ActorContext, cmd: CommandOf<'remove'> | CommandOf<'restore'>,
+    tx: DrizzleTx,
+    actor: ActorContext,
+    key: string | undefined,
+    spec: {
+      hashInput: unknown;
+      store?: (result: { ok: true; value: T }) => unknown;
+      replay?: (body: unknown) => Promise<ResultOf<T>> | ResultOf<T>;
+    },
     work: () => Promise<ResultOf<T>>,
   ): Promise<ResultOf<T>> {
-    if (!cmd.idempotencyKey) return work();
-    const key = cmd.idempotencyKey.toLowerCase();
-    const hash = hashOf({
-      op: `savedView.${cmd.op}`, workspaceId: actor.workspaceId,
-      id: asUuid(cmd.id) ?? cmd.id, expectedVersion: cmd.expectedVersion ?? null,
-    });
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${actor.id}), hashtext(${key}))`);
-    const hit = await idempotency.lookup(tx, actor.id, key, hash);
-    if (hit.kind === 'match') return hit.body as ResultOf<T>;
+    if (!key) return work();
+    const normalized = key.toLowerCase();
+    const hash = hashOf(spec.hashInput);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${actor.id}), hashtext(${normalized}))`);
+    const hit = await idempotency.lookup(tx, actor.id, normalized, hash);
+    if (hit.kind === 'match') return spec.replay ? await spec.replay(hit.body) : (hit.body as ResultOf<T>);
     if (hit.kind === 'mismatch') return fail('invalid', 'idempotency-key-reused');
     const result = await work();
-    if (result.ok) await idempotency.record(tx, actor.id, key, hash, 200, result);
+    if (result.ok) {
+      await idempotency.record(tx, actor.id, normalized, hash, 200, spec.store ? spec.store(result) : result);
+    }
     return result;
   }
 
@@ -383,7 +412,12 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
   }
 
   const remove = (session: SavedViewSession, cmd: CommandOf<'remove'>) =>
-    write(session, (tx, standings, actor) => withReceipt(tx, actor, cmd, async () => {
+    write(session, (tx, standings, actor) => withReceipt(tx, actor, cmd.idempotencyKey, {
+      hashInput: {
+        op: `savedView.${cmd.op}`, workspaceId: actor.workspaceId,
+        id: asUuid(cmd.id) ?? cmd.id, expectedVersion: cmd.expectedVersion ?? null,
+      },
+    }, async () => {
       const t = await target(tx, actor, standings, cmd.id, cmd.expectedVersion, v => v.ownerId === actor.id);
       if (!t.ok) {
         if (t.reason === 'conflict') return fail('conflict', 'view-changed');
@@ -409,7 +443,12 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
     }));
 
   const restore = (session: SavedViewSession, cmd: CommandOf<'restore'>) =>
-    write(session, (tx, _standings, actor) => withReceipt(tx, actor, cmd, async () => {
+    write(session, (tx, _standings, actor) => withReceipt(tx, actor, cmd.idempotencyKey, {
+      hashInput: {
+        op: `savedView.${cmd.op}`, workspaceId: actor.workspaceId,
+        id: asUuid(cmd.id) ?? cmd.id, expectedVersion: cmd.expectedVersion ?? null,
+      },
+    }, async () => {
       const id = asUuid(cmd.id);
       const deleted = id ? await repo.deletionOf(tx, actor, id) : null;
       if (!id || !deleted) return fail('invalid', 'not-found');
@@ -1024,7 +1063,7 @@ export function createSavedViewService(deps: SavedViewServiceDeps) {
       case 'get':
         return get(session, cmd.id);
       case 'save':
-        return save(session, cmd.draft);
+        return save(session, cmd);
       case 'update':
         return update(session, cmd);
       case 'remove':

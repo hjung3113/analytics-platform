@@ -4,6 +4,7 @@ import { APPROVAL_TRANSITIONS, canTransition, isTableViewStates, projectSavedVie
 import { jsonEqual } from '../json-equal';
 
 const FAKE_WRITER_ID = 'u1';
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const OFFICIAL_NO_EDIT = '공식 등록본은 직접 편집할 수 없습니다. 변경하면 재승인을 요청합니다.';
 const OTHERS_VIEW = '다른 사람의 뷰입니다. 복제해서 편집하세요.';
 const REVOKE_NOTE = '공식 등록이 회수되어 개인 비공개로 돌아왔습니다.';
@@ -32,7 +33,7 @@ export type FakeSavedViewStore = SavedViewStore & {
   forActor(actor: { userId: string; approver?: boolean }): FakeSavedViewStore;
   rows: Map<string, SavedView>; defaults: Map<string, string>; groups: ViewGroupEntry[]; caps: Map<string, ViewCapabilities>; requests: ApprovalRequestInfo[];
   calls: string[]; reads: string[];
-  failGet: boolean; failSave: boolean; failShare: boolean; denied: Set<string>;
+  failGet: boolean; failSave: boolean; loseSave: boolean; failShare: boolean; denied: Set<string>;
   getHold: Map<string, Promise<void>>; saveHold: Promise<void> | null; removeHold: Promise<void> | null; listHold: Promise<void> | null;
 };
 type RestorableView = Exclude<SavedView, { kind: 'custom-group' }>;
@@ -47,6 +48,8 @@ const proposalContent = (view: RestorableView) => {
 type FakeActor = Parameters<FakeSavedViewStore['forActor']>[0];
 type FakeState = Pick<FakeSavedViewStore, 'rows' | 'defaults' | 'groups'> & {
   proposals: WeakMap<SavedView, RestorableView>;
+  /** Keyed saves, by actor and key: what was sent and the view it made. */
+  receipts: Map<string, { draft: SavedViewDraft; id: string }>;
   lastId: number;
   lastUpdatedAt: number;
 };
@@ -61,7 +64,7 @@ export function createFakeSavedViewStore(seed: SavedView[] = [], defaults: Recor
   return actorStore({
     rows: new Map(seed.map(view => [view.id, view])),
     defaults: new Map(Object.entries(defaults)),
-    groups: [], proposals: new WeakMap(), lastId: seed.length,
+    groups: [], proposals: new WeakMap(), receipts: new Map(), lastId: seed.length,
     lastUpdatedAt: seed.reduce((latest, view) => Math.max(latest, view.updatedAt), 0),
   });
 }
@@ -144,7 +147,7 @@ function actorStore(state: FakeState, actor?: FakeActor): FakeSavedViewStore {
     get groups() { return state.groups; },
     set groups(groups) { state.groups = groups; },
     caps: new Map(), requests: [], calls: [], reads: [],
-    failGet: false, failSave: false, failShare: false, denied: new Set(), getHold: new Map(), saveHold: null, removeHold: null, listHold: null,
+    failGet: false, failSave: false, loseSave: false, failShare: false, denied: new Set(), getHold: new Map(), saveHold: null, removeHold: null, listHold: null,
     async list(key) {
       fake.reads.push('list');
       await fake.listHold;
@@ -170,7 +173,7 @@ function actorStore(state: FakeState, actor?: FakeActor): FakeSavedViewStore {
       const view = rows.get(id);
       return view ? read(view) : null;
     },
-    async save(input: SavedViewDraft): Promise<Result<SavedViewEntry>> {
+    async save(input: SavedViewDraft, opts?: { idempotencyKey?: string }): Promise<Result<SavedViewEntry>> {
       fake.calls.push('save');
       await fake.saveHold;
       if (fake.failSave) return { ok: false, reason: 'unavailable' };
@@ -179,11 +182,25 @@ function actorStore(state: FakeState, actor?: FakeActor): FakeSavedViewStore {
         const checked = validateSavedView(input);
         if (!checked.ok) return checked;
       }
+      const key = opts?.idempotencyKey;
+      const draft = { ...input, name: input.name.trim() };
+      const receipt = key === undefined ? null : `${userId}:${key.toLowerCase()}`;
+      if (key !== undefined && receipt !== null) {
+        if (!UUID_V4.test(key)) return { ok: false, reason: 'invalid', detail: 'invalid-idempotency-key' };
+        const hit = state.receipts.get(receipt);
+        if (hit) {
+          if (!jsonEqual(hit.draft, draft)) return { ok: false, reason: 'invalid', detail: 'idempotency-key-reused' };
+          const existing = rows.get(hit.id);
+          if (!existing || !reachable(existing) || blocked(existing.id)) return { ok: false, reason: 'invalid', detail: 'not-found' };
+          return fake.loseSave ? { ok: false, reason: 'unavailable' } : { ok: true, value: entry(shownTo(existing, userId)) };
+        }
+      }
       let id: string;
       do { id = `v${++state.lastId}`; } while (rows.has(id));
-      const view = { ...input, name: input.name.trim(), id, ownerId: userId, version: 1, updatedAt: ++state.lastUpdatedAt, visibility: { kind: 'private' }, approval: 'none' } as SavedView;
+      const view = { ...draft, id, ownerId: userId, version: 1, updatedAt: ++state.lastUpdatedAt, visibility: { kind: 'private' }, approval: 'none' } as SavedView;
       rows.set(view.id, view);
-      return { ok: true, value: entry(view) };
+      if (receipt !== null) state.receipts.set(receipt, { draft: structuredClone(draft), id: view.id });
+      return fake.loseSave ? { ok: false, reason: 'unavailable' } : { ok: true, value: entry(view) };
     },
     async update(id, patch, opts) {
       fake.calls.push('update');
@@ -213,11 +230,11 @@ function actorStore(state: FakeState, actor?: FakeActor): FakeSavedViewStore {
         const keepPanels = view.kind === 'menu-view' && !Object.hasOwn(patch, 'panels');
         const checked = validateSavedView(keepPanels ? { ...draft, panels: null } : draft);
         if (!checked.ok) return checked;
-        if (view.kind === 'menu-view' && !keepPanels) delete view.panelsUnreadable;
       } else if (old.kind === 'custom-group' || patch.target !== undefined) {
         const checked = validateSavedView(view);
         if (!checked.ok) return checked;
       }
+      if (view.kind === 'menu-view' && Object.hasOwn(patch, 'panels')) delete view.panelsUnreadable;
       if (patch.name !== undefined) view.name = patch.name.trim();
       if (old.kind === 'custom-group' || view.kind === 'custom-group' || !isOfficial(row)) return commit(view);
 

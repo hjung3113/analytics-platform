@@ -33,6 +33,12 @@ export function modulesForMotion(type: HwTimeModuleType | undefined, motion: str
 
 export type CheckedAxes = { modules: readonly string[]; motions: readonly string[] };
 
+/** The checkbox of a type in the hierarchy. It stands for the type's Motions; its Modules are checked one by one. */
+export function typeCheck(type: HwTimeModuleType, { motions }: Pick<CheckedAxes, 'motions'>): boolean | 'mixed' {
+  if (motions.length === type.motions.length) return true;
+  return motions.length === 0 ? false : 'mixed';
+}
+
 /** The applicable checked Motions of each checked Module, in hierarchy order. */
 export function checkedMotionsByModule(type: HwTimeModuleType, checks: CheckedAxes): ReadonlyMap<string, readonly string[]> {
   const byModule = new Map<string, string[]>(checks.modules.map(id => [id, []]));

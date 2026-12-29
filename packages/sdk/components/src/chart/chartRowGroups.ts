@@ -3,11 +3,13 @@ import { escapeHtml } from './chartText';
 type RenderItem = Exclude<CustomSeriesOption['renderItem'], undefined | string>;
 type RenderParams = Parameters<RenderItem>[0];
 type RenderApi = Parameters<RenderItem>[1];
-import { chartGroupFont, rowAxisFont } from './chartMarks';
-import { measureChartText, type ChartTextFont } from './chartTextMeasure';
+import { ACTIVE_ROW_FONT_WEIGHT, chartGroupFont, rowAxisFont } from './chartMarks';
+import { fitsLine } from './chartTextFit';
+import { measureChartText, type ChartTextFont, type TextWidthOf } from './chartTextMeasure';
 import { ROW_LABEL_ROOM, rowAxisLabelWidth, rowLabelWidths } from './analysisChartGeometry';
 import { labelDatum, labelTooltip } from './chartLabelData';
 import { helperSeriesId } from './helperSeriesId';
+import { itemAt } from '../itemAt';
 
 /** A reading aid only: the category remains the identity; no hierarchy, collapse or group values. */
 export type ChartRowGroups = {
@@ -17,8 +19,6 @@ export type ChartRowGroups = {
   byCategory: ReadonlyMap<string, { group: string; label?: string }>;
 };
 const LABEL_GAP = 12;
-// zrender 6.1 leaves 1px inside a plain truncation width. Rich text checks the token against the full width first.
-const PLAIN_TRUNCATION_INSET = 1;
 export const rowLabel = (groups: ChartRowGroups | undefined, category: string) => groups?.byCategory.get(category)?.label ?? category;
 export const rowGroup = (groups: ChartRowGroups, category: string) => groups.byCategory.get(category)?.group ?? '';
 export const groupedRowText = (groups: ChartRowGroups | undefined, category: string) => groups ? `${groups.header}: ${rowGroup(groups, category)} · ${rowLabel(groups, category)}` : category;
@@ -28,7 +28,7 @@ export const MIN_PLOT_WIDTH = 32;
 /** Least text width a label column keeps when the chart is too narrow for both. */
 export const MIN_LABEL_TEXT = 28;
 /** What the gutter holds besides its two texts: the margin before the group name, the two gaps between group, rows and plot, and the axis margin. */
-const GUTTER_ROOM = LABEL_GAP * 3 + ROW_LABEL_ROOM;
+export const GUTTER_ROOM = LABEL_GAP * 3 + ROW_LABEL_ROOM;
 /** One break opportunity after each run of `-`, `_` or space: the pieces a name draws one per line. */
 const NAME_PIECE = /(?<=[-_ ])(?![-_ ])/u;
 
@@ -57,18 +57,16 @@ export function rowGroupRuns(groups: ChartRowGroups, categories: readonly string
  * `MIN_LABEL_TEXT` while the plot can still shrink to 0; when even the floors do not fit they share what is left. A row label that is cut
  * has its whole name on hover (`rowLabelSeries`). The gutter never exceeds `chartWidth - gridRight`.
  */
-export function rowGroupLayout(groups: ChartRowGroups, categories: readonly string[], space?: RowGroupSpace, rowStyle?: RowLabelStyle) {
+export function rowGroupLayout(groups: ChartRowGroups, categories: readonly string[], space?: RowGroupSpace, rowStyle?: RowLabelStyle, widthOf: TextWidthOf = measureChartText) {
   const { label, font, active } = rowStyle ?? { label: (category: string) => rowLabel(groups, category), font: rowAxisFont(), active: null };
   const runs = rowGroupRuns(groups, categories);
   const groupFont = chartGroupFont();
   let groupText = 0;
-  for (const { group } of runs) groupText = Math.max(groupText, measureChartText(group, groupFont));
+  for (const { group } of runs) groupText = Math.max(groupText, widthOf(group, groupFont));
   let rowText = 0;
-  let drawnRowText = 0;
   for (const category of categories) {
-    const { plain, bold } = rowLabelWidths(label(category), font);
+    const { plain, bold } = rowLabelWidths(label(category), font, widthOf);
     rowText = Math.max(rowText, plain, bold);
-    drawnRowText = Math.max(drawnRowText, category === active ? bold : plain);
   }
   let groupTextWidth = groupText;
   let rowTextWidth = rowText;
@@ -90,8 +88,8 @@ export function rowGroupLayout(groups: ChartRowGroups, categories: readonly stri
   const gutter = Math.min(rowTextWidth + GUTTER_ROOM + groupTextWidth, leftCap);
   const rowWidth = Math.max(0, gutter - groupWidth - LABEL_GAP);
   const axisWidth = rowAxisLabelWidth(rowWidth);
-  const availableText = active === null ? Math.max(0, axisWidth - PLAIN_TRUNCATION_INSET) : axisWidth;
-  const rowCut = drawnRowText > availableText;
+  // The axis writes each name with the same test in the same weight, so a name has its hover exactly where it is not whole on its line.
+  const rowCut = categories.some(category => !fitsLine(label(category), axisWidth, category === active ? { ...font, fontWeight: ACTIVE_ROW_FONT_WEIGHT } : font, widthOf));
   return { gutter, groupWidth, groupTextWidth, groupFont, rowWidth, axisWidth, cut: groupTextWidth < groupText, rowCut, runs };
 }
 
@@ -106,10 +104,12 @@ export function rowLabelSeries(groups: ChartRowGroups, layout: ReturnType<typeof
     tooltip: { trigger: 'item', formatter: (p: { data?: { name: string } }) => (p.data ? escapeHtml(p.data.name) : '') },
     encode: { y: [0, 1], x: -1 }, data,
     renderItem: (params: RenderParams, api: RenderApi) => {
-      const { value } = data[params.dataIndex]!;
+      const { value } = itemAt(data, params.dataIndex);
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
-      const pitch = Math.abs((api.size!([0, 1]) as number[])[1] ?? NaN);
-      const center = api.coord([0, value[0]!])[1] ?? NaN;
+      const size = api.size?.([0, 1]);
+      if (!Array.isArray(size)) return;
+      const pitch = Math.abs(size[1] ?? NaN);
+      const center = api.coord([0, itemAt(value, 0)])[1] ?? NaN;
       const top = Math.max(grid.y, center - pitch / 2);
       const bottom = Math.min(grid.y + grid.height, center + pitch / 2);
       if (bottom <= top || layout.rowWidth <= 0) return;
@@ -132,23 +132,26 @@ export function rowGroupSeries(header: string, layout: ReturnType<typeof rowGrou
     encode: { y: [0, 1], x: -1 }, data,
     renderItem: (params: RenderParams, api: RenderApi) => {
       // ECharts hands a custom item the raw index of its datum.
-      const { value, name } = data[params.dataIndex]!;
+      const { value, name } = itemAt(data, params.dataIndex);
       const grid = params.coordSys as unknown as { x: number; y: number; width: number; height: number };
-      const pitch = Math.abs((api.size!([0, 1]) as number[])[1] ?? NaN);
-      const start = (api.coord([0, value[0]!])[1] ?? NaN) - pitch / 2;
-      const end = (api.coord([0, value[1]!])[1] ?? NaN) + pitch / 2;
+      const size = api.size?.([0, 1]);
+      if (!Array.isArray(size)) return;
+      const pitch = Math.abs(size[1] ?? NaN);
+      const first = itemAt(value, 0); const last = itemAt(value, 1);
+      const start = (api.coord([0, first])[1] ?? NaN) - pitch / 2;
+      const end = (api.coord([0, last])[1] ?? NaN) + pitch / 2;
       const top = Math.max(grid.y, start); const bottom = Math.min(grid.y + grid.height, end);
       if (bottom <= top) return;
       const x = Math.max(0, Math.min(grid.x, grid.x - layout.gutter + LABEL_GAP));
       // A one-row run has one line: the whole name, cut with `…`. A longer run draws the name's pieces one per line; a name with no
       // separator wraps by character instead of losing all but its first line.
       const pieces = name.split(NAME_PIECE);
-      const oneLine = value[0] === value[1];
+      const oneLine = first === last;
       const fit = !layout.cut ? {} : {
         width: layout.groupTextWidth, height: bottom - top, overflow: oneLine || pieces.length > 1 ? 'truncate' as const : 'break' as const, lineOverflow: 'truncate' as const, ellipsis: '…',
       };
       const showText = !layout.cut || layout.groupTextWidth > 0;
-      const showLine = value[0]! > 0 && start >= grid.y && x < grid.x + grid.width;
+      const showLine = first > 0 && start >= grid.y && x < grid.x + grid.width;
       return { type: 'group' as const, children: [
         ...(showText ? [{ type: 'text' as const, style: { x, y: (top + bottom) / 2, text: !layout.cut || oneLine ? name : pieces.join('\n'), fill: color, ...layout.groupFont, verticalAlign: 'middle' as const, ...fit } }] : []),
         ...(showLine ? [{ type: 'line' as const, silent: true, shape: { x1: x, x2: grid.x + grid.width, y1: start, y2: start }, style: { stroke: separator, lineWidth: 1 } }] : []),

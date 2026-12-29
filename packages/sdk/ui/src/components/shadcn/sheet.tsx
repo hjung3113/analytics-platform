@@ -1,4 +1,5 @@
 import { useOverlayVisible, useScopedAutofocus, withScopedOverlay } from '../TransientOverlayScope';
+import { useDialogKeepsFocus } from '../useDialogKeepsFocus';
 import * as SheetPrimitive from '@radix-ui/react-dialog';
 import { type VariantProps, cva } from 'class-variance-authority';
 import { X } from 'lucide-react';
@@ -17,7 +18,7 @@ export const SheetOverlay = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof SheetPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
   <SheetPrimitive.Overlay
-    className={cn('fixed inset-0 z-50 bg-black/80', SCRIM_MOTION, className)}
+    className={cn('fixed inset-0 z-50 bg-scrim-modal', SCRIM_MOTION, className)}
     {...props}
     ref={ref}
   />
@@ -51,12 +52,13 @@ export const SheetContent = React.forwardRef<
     ref,
   ) => {
     const visible = useOverlayVisible('modal');
+    const content = useDialogKeepsFocus(ref);
     const onCloseAutoFocus = useScopedAutofocus(props.onCloseAutoFocus, 'modal');
     return visible ? (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
-        ref={ref}
+        ref={content}
         className={cn(sheetVariants({ side }), SHEET_CONTENT_MOTION[side ?? 'right'], className)}
         {...props}
         onCloseAutoFocus={onCloseAutoFocus}

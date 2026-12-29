@@ -10,17 +10,16 @@
 
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { MODULE_EVENT_TARGET_SCHEMAS, isRecord, under } from './input-kit.js';
+import { RELATION_KINDS, RELATION_PREDICATES } from './item-vocabulary.js';
 import { fieldErrors } from './spec-input.js';
 import { TARGET_KEY_MAX, buildTargetKey } from './spec-target-key.js';
 
 export const ITEM_RELATIONS_MAX = 20;
-export const RELATION_KINDS = ['observed', 'expected'] as const;
 export type RelationKind = (typeof RELATION_KINDS)[number];
 /** Spellings of the input. */
 export const RELATION_INPUT_PREDICATES = ['before', 'after'] as const;
-/** Stored predicates (closed list; a new predicate is a new ADR). */
-export const RELATION_PREDICATES = ['before'] as const;
 export type RelationPredicate = (typeof RELATION_PREDICATES)[number];
+const [storedPredicate] = RELATION_PREDICATES;
 
 export interface ItemRelationValue {
   kind: RelationKind;
@@ -66,7 +65,7 @@ export function parseRelations(raw: unknown): { ok: true; value: ItemRelationVal
     if (entry.kind === undefined || entry.kind === null) errors.push({ path: [...at, 'kind'], code: 'required' });
     else if (typeof entry.kind === 'string' && (RELATION_KINDS as readonly string[]).includes(entry.kind)) kind = entry.kind as RelationKind;
     else errors.push({ path: [...at, 'kind'], code: 'malformed' });
-    let spelled: 'before' | 'after' = 'before';
+    let spelled: 'before' | 'after' = storedPredicate;
     if (entry.predicate !== undefined && entry.predicate !== null) {
       if (typeof entry.predicate === 'string' && (RELATION_INPUT_PREDICATES as readonly string[]).includes(entry.predicate)) spelled = entry.predicate as 'before' | 'after';
       else errors.push({ path: [...at, 'predicate'], code: 'malformed' });
@@ -79,7 +78,9 @@ export function parseRelations(raw: unknown): { ok: true; value: ItemRelationVal
       return;
     }
     // `after` is the same fact as `before` with the two events swapped: only `before` is stored.
-    const value: ItemRelationValue = spelled === 'after' ? { kind, sourceKey: target, predicate: 'before', targetKey: source } : { kind, sourceKey: source, predicate: 'before', targetKey: target };
+    const value: ItemRelationValue = spelled === 'after'
+      ? { kind, sourceKey: target, predicate: storedPredicate, targetKey: source }
+      : { kind, sourceKey: source, predicate: storedPredicate, targetKey: target };
     const identity = [value.kind, value.sourceKey, value.predicate, value.targetKey].join('\u0000');
     if (seen.has(identity)) {
       errors.push({ path: at, code: 'duplicate' });

@@ -1,24 +1,28 @@
 import { useMemo } from 'react';
 import type { CustomGroupTarget, SavedViewListItem } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, useMessages } from '@ap/kernel';
-import { useCustomGroupList, useHostPlatform } from '@ap/kernel/host';
-import { SHELL_MESSAGES } from '../messages';
+import { useCustomGroupList, useHostPlatformSelector } from '@ap/kernel/host';
+import { CONDITION_MESSAGES } from './text';
 
 export type GroupOption = { id: string; label: string; target?: CustomGroupTarget; reason?: string; reasonWord?: string };
 export type BlockedGroup = { id: string; reason: string };
 export type CustomGroupOptions = {
+  status: 'loading' | 'ready' | 'error';
+  hasLoaded: boolean;
   optionsById: ReadonlyMap<string, GroupOption>;
   /** Applied groups the query will refuse, with their short reason word; never while the list loads or when Condition is not applied. */
   blocked: readonly BlockedGroup[];
-  /** Adds or replaces a group the user just saved, without reloading the list. */
+  /** Adds or replaces a group the user just saved; updates a ready list in place, keeps it while loading or errored, and makes any in-flight list read re-read before publishing. */
   remember(entry: SavedViewListItem): void;
+  /** Re-reads the list through the shared query after an unknown save outcome. */
+  refresh(): void;
 };
 
 /** A blocked group's reason code → its short word; the code itself stays in the query's technical detail. */
 const GROUP_REASON_WORD = {
   'not-found': 'targetGroupReasonNotFound', forbidden: 'targetGroupReasonForbidden', 'scope-mismatch': 'targetGroupReasonScope',
   loading: 'targetGroupReasonLoading', unavailable: 'targetGroupReasonUnavailable', 'store-unavailable': 'targetGroupReasonNoStore',
-} as const satisfies Record<string, keyof typeof SHELL_MESSAGES>;
+} as const satisfies Record<string, keyof typeof CONDITION_MESSAGES>;
 
 /**
  * Resolves the chosen custom groups against the user's saved groups (ADR-0164). The query bar owns it, so the blocked result lives as
@@ -26,10 +30,10 @@ const GROUP_REASON_WORD = {
  * session or Scope counts as loading until the new list arrives.
  */
 export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondition }: { scopeId: string | null; selectedGroupIds: readonly string[]; canEditCondition: boolean }): CustomGroupOptions {
-  const { savedViewStore } = useHostPlatform();
-  const m = useMessages(SHELL_MESSAGES);
+  const savedViewStore = useHostPlatformSelector(platform => platform.savedViewStore);
+  const m = useMessages(CONDITION_MESSAGES);
   const current = useCustomGroupList(scopeId, canEditCondition);
-  const { remember } = current;
+  const { status, hasLoaded, remember, refresh } = current;
   const optionsById = useMemo(() => {
     const result = new Map<string, GroupOption>();
     const blocked = (id: string, reason: string): GroupOption => {
@@ -40,7 +44,7 @@ export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondit
       const id = customGroupItemId(item);
       const state = customGroupReadState(item, scopeId);
       if (!('denied' in state)) result.set(id, { id, label: state.name, target: state.target });
-      else if (selectedGroupIds.includes(id)) result.set(id, blocked(id, state.denied));
+      else if (current.status !== 'error' && selectedGroupIds.includes(id)) result.set(id, blocked(id, state.denied));
     }
     for (const id of selectedGroupIds) if (!result.has(id)) {
       const reason = current.status === 'loading' ? 'loading' : current.status === 'error' ? 'unavailable' : savedViewStore ? 'not-found' : 'store-unavailable';
@@ -54,5 +58,5 @@ export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondit
     return option?.reasonWord && option.reason !== 'loading' ? [{ id, reason: option.reasonWord }] : [];
   }) : []);
   const blocked = useMemo(() => JSON.parse(blockedKey) as BlockedGroup[], [blockedKey]);
-  return useMemo(() => ({ optionsById, blocked, remember }), [optionsById, blocked, remember]);
+  return useMemo(() => ({ status, hasLoaded, optionsById, blocked, remember, refresh }), [status, hasLoaded, optionsById, blocked, remember, refresh]);
 }

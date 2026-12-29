@@ -1,4 +1,4 @@
-import { HW_TIME_MESSAGES } from './messages';
+import { HW_TIME_LABELS as HW_TIME_MESSAGES } from './manifestLabels';
 /** Client-safe endpoint contracts shared by all four HW Time menus and their mock handlers. */
 import { EQUIPMENT_ID_PATTERN, defineEndpoint, menuPermission, type AuditEvent, type PageQuery, type PageResult, type PageSort, type Text } from '@ap/contracts';
 
@@ -195,8 +195,8 @@ export const hwTime = {
 } as const;
 
 // W-2329: overview contracts. Kept together for the parallel View integration.
-export type HwTimeMatrixParams = { moduleType: string };
-export type HwTimeMotionParams = HwTimeMatrixParams & { drillModule: string };
+export type HwTimeMatrixParams = { moduleType: string; runCounts?: true };
+export type HwTimeMotionParams = { moduleType: string; drillModule: string };
 export type HwTimeRunParams = HwTimeMotionParams & { drillMotion: string; verdict?: HtmStatus; date?: string };
 /** Input cap on the `equipmentIds` parameter of `hwTime.runs` for lent Configuration comparison charts (not a menu `limits.maxEquipment`). */
 export const HW_TIME_LENT_EQUIPMENT_LIMIT = 20;
@@ -206,7 +206,24 @@ export const HW_TIME_OVERVIEW_EQUIPMENT_LIMIT = 64;
 export type HwTimeRunQueryParams = HwTimeRunParams & ({ equipmentId?: string; equipmentIds?: never } | { equipmentId?: never; equipmentIds: string[] });
 export type HwTimePanelParams = { moduleType?: string; drillModule?: string; drillMotion?: string };
 export type HwTimeEquipmentDays = { rows: { equipmentId: string; date: string; judgement: HtmJudgement }[] };
-export type HwTimeMatrixCell = { equipmentId: string; moduleId: string; motions: Record<string, HtmJudgement>; module: HtmJudgement };
+/**
+ * Unsampled cycle counts of one Motion for one equipment × Module cell in the applied period.
+ * `total` is the ONE count of this meaning: for the same applied Context and period, one equipment, Module and Motion, and no
+ * further `verdict`, day or `runId` filter, it equals the sum of `hwTime.motionDays` `count` over all days
+ * for that equipment and Motion, and `hwTime.runRows` `total`. `sumSeconds` equals the sum of `hwTime.motionDays` `sumSeconds`
+ * over all days; total time is `sumSeconds` and a screen never computes it as average × `total`.
+ * `over` and `under` count single cycles judged by the same HTM bounds as the average. A judged Motion carries both, 0 included;
+ * an unjudgeable Motion carries neither. A missing key means "not judged" and is never read as 0.
+ */
+export type HwTimeRunCount = { total: number; sumSeconds: number } & ({ over: number; under: number } | { over?: never; under?: never });
+export type HwTimeMatrixCell = {
+  equipmentId: string;
+  moduleId: string;
+  motions: Record<string, HtmJudgement>;
+  module: HtmJudgement;
+  /** Present only when `runCounts: true` was requested and supported by the server. Absent means "not counted", never 0. */
+  runCounts?: Record<string, HwTimeRunCount>;
+};
 export type HwTimeMatrix = {
   /**
    * Exactly the equipment in the applied population with the requested Module type,
@@ -224,7 +241,7 @@ export type HwTimeMatrix = {
   cells: HwTimeMatrixCell[]; limits: { maxRows: number };
 };
 export type HwTimeMotionStats = { rows: { motion: string; judgement: HtmJudgement }[] };
-/** Run timestamps support panel period narrowing only; scatter x is categorical. Daily records use wall-clock day start. */
+/** Run timestamps are source wall-clock values used for display and period narrowing. Daily records use wall-clock day start. */
 export type HwTimeRunObservation = {
   id: string; equipmentId: string; moduleId: string; motion: string; at: string; seconds: number;
   judgement: HtmJudgement;
@@ -251,7 +268,47 @@ export type HwTimeMotionDays = {
   days: { date: string; equipment: { equipmentId: string; count: number; sumSeconds: number }[]; binCounts: number[] }[];
 };
 const distributionParams = { moduleType: true, drillModule: true, drillMotion: true, verdict: true, date: true } as const;
-export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text };
+/** One run of the «회차 원본 보기» table: the source row behind a run point, without the aligned Motion roll-ups. */
+export type HwTimeRunRow = Pick<HwTimeRunObservation, 'id' | 'equipmentId' | 'moduleId' | 'motion' | 'at' | 'seconds' | 'judgement'>;
+/**
+ * The selection line of #4390 (variant B). `motionDays` takes only `motionEquipment`; `runRows` takes all three keys. `motionEquipment` only narrows the applied Scope and Context population: a well-formed
+ * ID outside it is an empty intersection, never extra data. `fromDate`/`toDate` are an inclusive wall-clock day range (D1, same
+ * day rule as `date`) that must be given together and intersect the applied period; a range outside the synthetic coverage
+ * answers empty like any other measurement read.
+ * Shared rule: for equal run params, equipment set and range, and no `runId`, the sum of `motionDays` equipment counts over the days in the
+ * range equals `runRows.total`, because both read one unsampled run population. Over the full applied period for one equipment,
+ * Module and Motion, without `verdict`, `date` or `runId`, `hwTime.matrix` `runCounts[motion].total` equals that same count and `runRows.total`, and
+ * `runCounts[motion].sumSeconds` equals the sum of `motionDays` `sumSeconds` over all days (total time is `sumSeconds`, never
+ * average × `total`).
+ */
+export type HwTimeRunSelection = {
+  [MOTION_EQUIPMENT_KEY]?: readonly string[];
+  fromDate?: string;
+  toDate?: string;
+};
+/**
+ * Opaque run ID narrowing `hwTime.runRows` to zero or one row inside the same applied population, filters and permission.
+ * An empty or blank string is refused; any other value is compared as given.
+ * Never parse `runId` to find the equipment or any other field.
+ */
+export type HwTimeRunIdFilter = { runId?: string };
+const selectionParams = { [MOTION_EQUIPMENT_KEY]: true, fromDate: true, toDate: true } as const;
+/** A day range is whole, well-formed, ordered and intersects the half-open applied period. */
+export function validRunDayRange(fromDate: string | undefined, toDate: string | undefined, from?: string | null, to?: string | null): boolean {
+  if ((fromDate === undefined) !== (toDate === undefined)) return false;
+  if (fromDate === undefined || toDate === undefined) return true;
+  if (!dateCodec.decode(fromDate) || !dateCodec.decode(toDate) || fromDate > toDate) return false;
+  if (!from || !to) return true;
+  return toDate >= from.slice(0, 10) && `${fromDate}T00:00:00` < to;
+}
+/** HTM key of a bound event (GLOSSARY «HTM»). An omitted or null `ppid` or `recipe` is not shown. */
+export type HwTimeHtmKey = { maker: string; model: string; module: string; motion: string; ppid?: string | null; recipe?: string | null };
+/**
+ * See HW Time contract D16. Each `at` is an audit instant within the requested half-open equipment-clock period.
+ * The newest event per bound key ends on the applied bound for that Motion and population. `changes` values are
+ * seconds as strings (`null` means no bound). Each row shows its own `htm` key if supplied.
+ */
+export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text; htm?: HwTimeHtmKey };
 export const hwTimeOverview = {
   /**
    * Membership comes from equipment in the applied Scope and Context population, including the
@@ -269,7 +326,7 @@ export const hwTimeOverview = {
   }),
   /** A successful result includes the complete `modules` and `motions` axes for the requested Module type, including members without observations. */
   matrix: defineEndpoint<HwTimeMatrixParams, HwTimeMatrix>({
-    ...common, id: 'hwTime.matrix', paramKeys: { moduleType: true }, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
+    ...common, id: 'hwTime.matrix', paramKeys: { moduleType: true, runCounts: true }, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
   motionStats: defineEndpoint<HwTimeMotionParams, HwTimeMotionStats>({
     ...common, id: 'hwTime.motionStats', paramKeys: { moduleType: true, drillModule: true }, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
@@ -289,7 +346,19 @@ export const hwTimeOverview = {
   distribution: defineEndpoint<HwTimeRunParams, HwTimeDistribution>({
     ...common, id: 'hwTime.distribution', paramKeys: distributionParams, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
-  motionDays: defineEndpoint<HwTimeRunParams, HwTimeMotionDays>({
-    ...common, id: 'hwTime.motionDays', paramKeys: distributionParams, limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
+  /** Same run population as `runs`, narrowed by the optional `motionEquipment` set (`HwTimeRunSelection`). */
+  motionDays: defineEndpoint<HwTimeRunParams & Pick<HwTimeRunSelection, typeof MOTION_EQUIPMENT_KEY>, HwTimeMotionDays>({
+    ...common, id: 'hwTime.motionDays', paramKeys: { ...distributionParams, [MOTION_EQUIPMENT_KEY]: true },
+    limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
+  }),
+  /**
+   * Every run of the Module × Motion for the equipment selection and day range, page by page, with no sampling (`HwTimeRunSelection`).
+   * `total` is the exact count of the filtered population. Sorting uses the first `sorting` key (`seconds`, `at`, `equipmentId`,
+   * …), ascending or descending. Ties, and a request without a sort, read in ascending run time (`at`) then run id, so pages
+   * neither repeat nor skip a row.
+   */
+  runRows: defineEndpoint<HwTimeRunParams & HwTimeRunSelection & HwTimeRunIdFilter & PageQuery, PageResult<HwTimeRunRow>>({
+    ...common, id: 'hwTime.runRows', paramKeys: { ...distributionParams, ...selectionParams, runId: true, page: true, pageSize: true, sorting: true },
+    limits: { maxEquipment: HW_TIME_OVERVIEW_EQUIPMENT_LIMIT },
   }),
 } as const;

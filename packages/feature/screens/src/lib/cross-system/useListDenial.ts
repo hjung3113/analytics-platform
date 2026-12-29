@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from 'react';
 import { z } from 'zod';
+import { isFocusUnclaimed } from '@ap/ui';
 
 import { isRequestablePermissionState } from '../api/permission-request-progress';
 import type { PermissionCheckResponse } from '../api/permission-reads';
@@ -183,7 +184,7 @@ export function useListDenial({
     if (selectedId !== null || previous === null) return;
     pending.current = null;
     if (!denied || previous.list.keptSystemId !== keptSystemId || previous.list.query !== identity) return;
-    if (document.activeElement === document.body) focusListDenialCard(deniedRef.current);
+    if (isFocusUnclaimed()) focusListDenialCard(deniedRef.current);
   }, [denied, identity, keptSystemId, selectedId]);
 
   const { capability, managedSystemId: requestSystemId, pending: requestPending } = request ?? {};

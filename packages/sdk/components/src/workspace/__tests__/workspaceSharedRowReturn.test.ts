@@ -2,7 +2,8 @@ import { memoryStorage } from '@ap/kernel/testing';
 import { expect, it } from 'vitest';
 import { applyCommand } from '../state/commands';
 import { readWorkspace } from '../state/read';
-import { readWorkspacePreference, standaloneWorkspaceKeys, writeWorkspacePreference } from '../state/storage';
+import { standaloneWorkspaceKeys } from '../state/storage';
+import { readRawRecord, writeRawBaseRecord } from '../state/__tests__/seedStorage';
 import type { Command, Ctx } from '../state/types';
 
 const ctx: Ctx = {
@@ -58,8 +59,8 @@ it.each([
     const hidden = applyCommand(resized, { type: 'hide', panelId: 'settings' }, ctx);
     const storage = memoryStorage();
     const keys = standaloneWorkspaceKeys('shared-row-return');
-    if (reload) writeWorkspacePreference(keys, hidden, storage);
-    const beforeShow = reload ? readWorkspace(readWorkspacePreference(keys, storage), ctx.spec, ctx) : hidden;
+    if (reload) writeRawBaseRecord(storage, keys, hidden);
+    const beforeShow = reload ? readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx) : hidden;
     const reopened = applyCommand(beforeShow, { type: 'show', panelId: 'settings' }, ctx);
     expect(reopened.layout).toMatchObject(expected);
     if (reopened.layout.mode !== 'fit' || reopened.layout.root.type !== 'branch') throw new Error('Expected two fitted rows');

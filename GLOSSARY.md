@@ -55,7 +55,7 @@ _Avoid_: 사이드바 Scope 선택기 — 사이드바에는 공간의 `scopeCon
 새 Revision이 변경점의 대상을 건드려 다시 확인해야 하는 열린 변경점의 표시. **변경점에만** 쓴다. 테스트 Baseline은 `기준 낡음`, Gate는 `재검증 필요`로 따로 부른다(소유자 2026-11-07).
 _Avoid_: Baseline·Gate에 같은 이름을 쓰는 것
 
-**안정 키**:
+**안정 키** (모델 명세):
 Revision이 바뀌어도 유지되는 Module·Event 식별자.
 
 ### 표준 로그 개발 (log-dev)
@@ -218,7 +218,7 @@ _Avoid_: 추천을 결정·의견과 같은 이름으로 부르는 것 — 의�
 **일치율** (코드 `vfCheckAgreement`):
 검사 ID마다 추천과 사람 결정이 같은 비율. 추천이 있는 항목의 최신 유효 결정 가운데 결함·관행·오탐만 세고 자동 분류 행은 세지 않는다. «n건 중 m건 일치»로 보이고 백분율은 5건부터 보인다.
 
-**안정 키** (코드 `stable_key`):
+**안정 키** (VF 검토 항목, 코드 `stable_key`):
 작업자가 로그 검증 항목마다 보내는 `검사 ID|대상` 값. 차수를 가로질러 같은 항목을 잇는 유일한 수단이고 저장된 그대로 정확히 비교한다. 키가 없는 항목의 차수 상태는 «—»다.
 _Avoid_: Event 관계 기록의 안정 키(`moduleKey/eventKey`, 명세를 가리킨다)와 섞는 것, 대상 이름이 비슷하면 같은 항목으로 보는 것.
 
@@ -370,7 +370,7 @@ _Avoid_: 동작(단독) — CLAS의 `설비 동작시간` 메뉴와 섞인다.
 CLAS 합성 동작 흐름에 쓰는 Module 행 이름의 약어. LL은 Load Lock(대기압 ↔ 진공 전환실), TM은 Transfer Module(이송 로봇실), CH는 Chamber(공정실)이고 뒤 숫자는 같은 종류 Module의 순번이다(LL1·LL2, CH1–CH3). 실데이터의 Module 이름이 다르면 이 항목을 그에 맞춘다(#3764 소유자 확인).
 
 **HTM**:
-Motion 동작 1회 소요시간의 상·하한 기준. 기준은 Motion에만 두며 키는 Maker + Model + PPID + Recipe + Module + Motion이다. 판정은 서버가 정상/상한 초과/하한 미달/판정 불가로 제공한다(판정 `HtmStatus`: normal·over·under·unjudgeable). Module 롤업 우선순위는 상한 초과 > 하한 미달 > 미측정(값 없음, 판정 불가) > 정상 > 기준 없음(값 있음, 판정 불가)이며, 판정 불가 사유(`HtmUnjudgeableReason`)는 Recipe 미분리(`recipe-unsplit`) > 기준 없음(`no-criteria`) > 미측정(`not-measured`) 순이다. 일부 Motion만 측정되고 나머지가 미측정이면 `partial: true`로 «일부 미측정 — 판정 불가»를, 전부 또는 단일 Motion이 미측정이면 «미측정 — 판정 불가»를 쓴다. 화면 문구는 `HTM` 그대로 쓴다.
+Motion 동작 1회 소요시간의 상·하한 기준. 기준은 Motion에만 두며 키는 Maker + Model + PPID + Recipe + Module + Motion이다. 판정은 서버가 정상/상한 초과/하한 미달/판정 불가로 제공한다(판정 `HtmStatus`: normal·over·under·unjudgeable). Module 롤업 우선순위는 상한 초과 > 하한 미달 > 미측정(값 없음, 판정 불가) > 정상 > 기준 없음(값 있음, 판정 불가)이며, 판정 불가 사유(`HtmUnjudgeableReason`)는 Recipe 미분리(`recipe-unsplit`) > 기준 없음(`no-criteria`) > 미측정(`not-measured`) 순이다. Module 판정이 `unjudgeable`이고 선택된 사유가 `not-measured`일 때, 일부 Motion이 측정되었으면 `partial: true`로 «일부 미측정 — 판정 불가»를 표시한다. 같은 사유에서 전부 또는 단일 Motion이 미측정이면 «미측정 — 판정 불가»를 표시한다. 화면 문구는 `HTM` 그대로 쓴다.
 
 **동작시간분석** (`hwTime` 메뉴 그룹, en `Operation time analysis`):
 MARS의 메뉴 그룹이자 MARS 대표 메뉴. Module·Motion의 동작 시간 산포를 분석하고, 기본 단위는 설비 하나다(소유자 2026-11-05). Module 타입 → Motion → Module 드릴 깊이에 따라 네 단계의 패널을 보여 주는 HW Time 메뉴 하나다. 화면 배치는 [ADR-0078](docs/adr/0078-hw-time-layout-recipes.md), 단계별 패널·추가·고정은 [ADR-0165](docs/adr/0165-workspace-per-step-panels-add-and-pin.md).
@@ -487,7 +487,7 @@ _Avoid_: 플랫폼 — 플랫폼 전체와 섞인다.
 _Avoid_: 카탈로그(이 SDK 목록의 단독 명칭으로 쓸 때)
 
 **업무 시스템** (코드 이름 `Space`):
-플랫폼 위에 올라가는 독립된 업무 단위. 자기 메뉴 그룹·메뉴·업무 객체와 진입 권한을 소유하고, 다른 시스템의 객체를 흡수하지 않는다. 지금 등록된 것은 MARS·CLAS(생산성 분석), BRAVO(지표관리), 표준 로그 개발, 업무 흐름, 운영 콘솔이다. 개선 실행 공간은 2026-11-04에 접었다(ADR-0106 개정 2). VOC·설문·Task·Finding은 플랫폼 기능이고, 담당자 처리 화면은 `업무 흐름`, 플랫폼 관리는 `운영 콘솔`에 있다([ADR-0097](docs/adr/0097-platform-features-and-role-based-names.md), [ADR-0110](docs/adr/0110-platform-feature-roles-and-scope.md)).
+플랫폼 위에 올라가는 독립된 업무 단위. 자기 메뉴 그룹·메뉴·업무 객체와 진입 권한을 소유하고, 다른 시스템의 객체를 흡수하지 않는다. 지금 등록된 것은 MARS·CLAS(생산성 분석), BRAVO(지표관리), 도구(설비 Top View), 표준 로그 개발, 업무 흐름, 운영 콘솔이다. 개선 실행 공간은 2026-11-04에 접었다(ADR-0106 개정 2). VOC·설문·Task·Finding은 플랫폼 기능이고, 담당자 처리 화면은 `업무 흐름`, 플랫폼 관리는 `운영 콘솔`에 있다([ADR-0097](docs/adr/0097-platform-features-and-role-based-names.md), [ADR-0110](docs/adr/0110-platform-feature-roles-and-scope.md)).
 CLAS는 약어 그대로 쓰고 영어 풀이 이름은 쓰지 않는다(어차피 바뀔 이름, 사용자 2026-10-27). 메뉴·설명에도 `Equipment operation`·`operation time` 같은 풀이를 두지 않는다. MARS와 CLAS는 지표 정의가 달라 별도 시스템으로 둔다(이 플랫폼의 CLAS에는 견본 메뉴 하나가 있고, 기존 CLAS 화면 이전은 계획).
 _Avoid_: 워크스페이스, 공간, 앱, 모듈 — 워크스페이스는 코어 서버의 workspace(테넌트)·작업 영역과, 모듈은 호스트 모듈·설비 Module과 섞인다. 화면 문구는 `업무 시스템`(짧게 `시스템`)이고, `Space`는 코드 이름으로만 쓴다. 화면의 `시스템`은 Managed System도 함께 뜻한다(셀프 등록으로 업무 시스템마다 같은 이름의 Managed System이 생긴다, [ADR-0110](docs/adr/0110-platform-feature-roles-and-scope.md) 결정 6).
 
@@ -716,7 +716,7 @@ _Avoid_: Task, Finding, 개발 건 — 각각 Managed System 내부 실행 작�
 _Avoid_: 네 번째 업무 시스템으로 부르지 않는다 — 1단계에서는 세 시스템이 그대로 있고 i-MAP은 그들이 올라가는 자리다.
 
 **EES**:
-MARS가 지금 탑재된 설치형 프로그램. 지원이 2027년 말 끝나며, MARS를 먼저 플랫폼에 연결하는 이유다(소유자 발표 자료 v0.26.1, 2026-11-04). CLAS·BRAVO는 독립 웹이다.
+MARS가 지금 탑재된 설치형 프로그램. 지원 종료가 예정돼 있어 MARS를 먼저 플랫폼에 연결하는 이유다(소유자 발표 자료 v0.26.1, 2026-11-04). CLAS·BRAVO는 독립 웹이다.
 _Avoid_: 업무 시스템이라 부르지 않는다 — MARS가 업무 시스템이고 EES는 지금 그것을 싣고 있는 프로그램이다.
 
 **VOC 등록** / **신고자**:
@@ -739,6 +739,12 @@ _Avoid_: 분석 조건(단독) — 메뉴 화면의 페이지 조건과 섞인�
 **공유 스냅샷** (`ShareSnapshot`):
 짧은 공유 링크가 가리키는 발급 시점의 적용 조건. 메뉴 ID와 v1 경로·쿼리를 보관하며, 열면 받은 사람의 권한으로 다시 조회한다. 이름·레이아웃 등을 저장하는 뷰와 메뉴 요건을 서버에 전달하는 메뉴 선언 스냅샷은 별개다([ADR-0179](docs/adr/0179-share-snapshot-port.md)).
 
+**조건 세트**:
+메뉴 사이에서 재사용할 수 있도록 조회 조건을 담는 저장된 뷰. [Kernel §21.1](docs/contract/kernel/21-01-save-unit.md)
+
+**메뉴 뷰**:
+한 메뉴에서 다시 열 수 있도록 적용 조건과 지원하는 화면 상태를 담는 저장된 뷰. [Kernel §21.1](docs/contract/kernel/21-01-save-unit.md)
+
 **공유 그룹** (저장된 뷰 공유 대상):
 저장된 뷰를 공유받는 사람 묶음. 사용자가 만들고 멤버를 관리하며, 멤버십은 뷰 객체 접근만 주고 메뉴·Scope 권한은 주지 않는다([06 §21.2](docs/contract/kernel/21-02-ownership-sharing.md#212-소유공유-decided), [ADR-0099](docs/adr/0099-server-saved-view-persistence.md)). 조직 팀(인사/SSO 원천)과 같은 계약이다. 코드의 종류 값은 `ViewGroup.kind: 'custom'`이며 커스텀 조회 그룹의 `customGroup`·`custom-group`과 다르다.
 _Avoid_: 커스텀 그룹 — 이 묶음의 옛 이름이다. 커스텀 조회 그룹 — 조회 조건에서 고른 대상 묶음이다(«공정 범위와 설비 그룹»). 공유 그룹은 사람을 묶고, 커스텀 조회 그룹은 조회 대상을 묶는다.
@@ -758,6 +764,9 @@ _Avoid_: Selection — 설비 선택(`selectedEquipmentIds`)이다. 전역 기�
 
 **실제 이동 기록**:
 연속된 주 화면 방문에서 Kernel이 확인한 출발 화면의 기록으로, 복귀 표시의 근거다. 전달된 선택의 출처가 확인되면 도착 칩에도 쓴다([메뉴 간 링크 계약](docs/contract/cross-menu-links.md)).
+
+**화면 방문** (`ScreenVisit`):
+한 화면에 한 번 도착해 머무는 기간을 가리키는 불투명 식별자. 주소 소유자가 도착 시마다 새로 발급하고 참조 동등성(`===`)으로만 비교한다. 같은 방문 안의 페이지 편집이나 정규화는 방문을 잇고, 뒤로·앞으로 이동(같은 URL 포함)·메뉴·경로 파라미터·Scope·세대 변경은 새 방문을 연다. `<Activity>`로 숨겨진 동안 `isCurrent()`는 `false`를 반환하며 다시 표시하면 같은 식별자로 돌아온다([§5 화면 상태 구독](docs/contract/kernel/05-05-screen-subscriptions.md)).
 
 **다음 분석** (`nextAnalysis`):
 현재 분석 선택에서 이어 갈 동작을 고르는 줄. 차트가 출력을 연결하면 그 패널 아래 줄과 분석 선택 칩의 ⋯에서 조건에 맞는 나누기·새 패널·다른 분석·조건으로를 제공한다([Chart §16](docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175)).
@@ -807,7 +816,7 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 차트 패널의 종류를 고르고 칸(**지표**·**기준**)에 필드를 놓는 구역. X축은 종류가 정한다. 칸 줄과 필드 선반에서 누르기·키보드·끌기가 같은 결과를 낸다(소유자 2026-11-26 A안, #2762·#2917).
 
 **연결** (패널 설정 구역, en `Connections`):
-패널 입력이 어느 패널 출력을 받는지와 그 **받는 방식**, **따라가기**/**붙잡기**를 고치는 구역. 화면 표기 목록의 «연결»(두 객체 사이에 관계를 맺은 작업)과 다른 구역 이름이다.
+패널 입력이 어느 패널 출력을 받는지와 그 **받는 방식**, **따라가기**/**선택 유지**를 고치는 구역. 화면 표기 목록의 «연결»(두 객체 사이에 관계를 맺은 작업)과 다른 구역 이름이다.
 
 **받는 방식** (`use`: 거르기 · 강조만 · 무시, en `Receiving mode`):
 패널 입력이 다른 패널의 분석 선택을 쓰는 방법. «거르기»(`filter`)는 결과를 좁히고, «강조만»(`highlight`)은 행을 그대로 두고 표시만 하며, «무시»는 그 입력을 빼고 저장한다. 사용자가 새로 맺는 연결의 처음 값은 «거르기»이고, 거르기 연결만으로 닫히는 순환은 저장 전에 거절한다(소유자 2026-11-25 «ㅇㅋ 추천대로», #2762, [Kernel §21.1](docs/contract/kernel/21-01-save-unit.md#211-저장-단위-decided)).
@@ -824,15 +833,21 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 **기준선** / **기준 띠** (`referenceMarks`):
 직교 축 위에 목표·한계 같은 값을 선이나 구간으로 그린 표시. 차트 **기준**(갈라 보는 차원)이나 드릴의 **나누기 기준**과 다르다([Chart §16](docs/contract/chart.md), #2741).
 
+**차트 조작 목록** (조작 목록, en `Chart action list`):
+차트의 휠·끌기·키 조작과 기본 키 묶음(`Ctrl 묶음`·`글자 묶음`), 입력 거부·충돌·핀치 규칙을 한곳에 선언한 내부 목록. `Timeline`은 개인 설정 키 `chartKeys`에서 묶음과 개별 변경을 읽는다. 개인 설정 창의 «차트 조작» 항목이 이 목록을 보이고 바꾸며, 아직 꺼 두었다([Chart §16 (16)](docs/contract/chart/16-16-chart-actions-and-keys.md#차트-조작-목록과-단축키-decided), [ADR-0098](docs/adr/0098-adapter-preferences-people-notices-ports.md)).
+
+**보기 되돌리기** (en `Undo view`):
+시간선에서 사람이 확대하거나 옮기기 전의 시간, 행 높이, 맨 위 행을 한 걸음 되살리는 조작. 단축키와 분석 선택 되돌리기에 키가 전달되는 조건은 [시간선의 고정 조작](docs/contract/chart/16-16-chart-actions-and-keys.md#시간선의-고정-조작과-누른-글자)을 따른다.
+
 **패널 좁히기**:
 한 패널이 메뉴 Context 안에서 적용하는 추가 범위 제한. 같은 메뉴의 다른 패널은 각자의 범위를 유지한다([Kernel §21.1](docs/contract/kernel/21-01-save-unit.md#211-저장-단위-decided)).
 
 **따라가기** (`mode: 'follow'`):
 패널 인스턴스의 입력이 연결된 출력(`<인스턴스>.<출력 키>`)의 현재 분석 선택을 그대로 읽는 방식. 앞 패널에서 선택을 바꾸면 이 패널도 바뀐다([ADR-0176](docs/adr/0176-user-analysis-menu-one-definition-two-homes.md)).
 
-**붙잡기** (`mode: 'hold'`):
-패널 인스턴스의 입력이 붙잡은 순간의 분석 선택을 값으로 저장해 두고, 앞 패널의 선택이 바뀌어도 그 값을 계속 읽는 방식. 범위는 그 순간의 절대 시각 `from`/`to`로 저장하며 «최근 N시간» 같은 상대 기간으로 바꾸지 않는다(소유자 2026-11-25 «ㅇㅋ 둘다 추천대로», #2760).
-_Avoid_: 고정 — 단계별 패널 고정(ADR-0165)과 섞인다.
+**선택 유지** (`mode: 'hold'`):
+패널 인스턴스의 입력이 선택 유지를 고른 순간의 분석 선택을 값으로 저장해 두고, 앞 패널의 선택이 바뀌어도 그 값을 계속 읽는 방식. 범위는 그 순간의 절대 시각 `from`/`to`로 저장하며 «최근 N시간» 같은 상대 기간으로 바꾸지 않는다(소유자 2026-11-25 «ㅇㅋ 둘다 추천대로», #2760).
+_Avoid_: 붙잡기(옛 이름), 고정 — 단계별 패널 고정(ADR-0165)과 섞인다.
 
 **공식** (메뉴 단계):
 내 메뉴나 공유된 정의가 공식 승인을 거쳐 오른 단계. 단계 이름으로만 쓴다(소유자 2026-11-25 «1 ok», #2760 O1).
@@ -865,11 +880,25 @@ _Avoid_: 탐색 사본 — Hex의 말이며 «탐색 값», 로그 탐색과 섞
 **최근 조건** (`QueryHistory`, 화면 `최근 조건`):
 이 화면에서 적용했던 조회 조건 행 목록. 복원은 초안만 바꾸고 적용해야 조회한다([06 §11](docs/contract/kernel/11-00-global-context-bar.md#11-global-context-bar)).
 
+**최근 본 화면** (`useRecentScreens`):
+한 드릴 메뉴에서 단계 이동이나 다른 보기로 떠난 화면의 목록. 탭과 옆 화면마다 따로 메모리에만 두며, 고르면 단계와 선택이 함께 돌아온다([06 §6.4](docs/contract/kernel/06-05-recent-screens.md)). 메뉴 단위로 남는 최근 방문, 조회 조건만 되살리는 **최근 조건**과 다르다.
+
 **최소화 / 복원 (분석 보드)**:
 열린 분석 보드가 일반 화면을 보여 주는 동안 숨은 채 남는 상태와 그 되돌림. 최소화 중에는 왼쪽 아래 칩과 레일 버튼이 상태를 알리고 한 번 눌러 복원한다. 닫기(열린 보드를 끝냄)와 다르며, 닫아도 저장된 시트는 남는다.
 
 **본 화면**:
 메뉴를 눌러 여는 보통의 메뉴 화면. URL 하나가 화면 하나이고, 분석 Context가 하나뿐인 칸으로 본다.
+
+**옆 화면** (`side`):
+본 화면 옆에 함께 보이는 메뉴 화면 하나. 자기 조건을 가지며 주소는 본 화면을 가리킨다. 브라우저 기록에 남아 뒤로 가기로 열고 닫힌다([ADR-0190](docs/adr/0190-tabs-reuse-board-model-with-two-lifetimes.md)).
+_Avoid_: 칸 — 저장되는 시트의 자리다. 분할 화면 — 두 화면이 놓인 모양이지 화면의 이름이 아니다.
+
+**옆에 열기**:
+차트에서 고른 구간으로 다른 메뉴를 옆 화면에 여는 동작. 구간은 열린 화면의 기간에만 적용된다.
+_Avoid_: 분석 보드에 열기 — 저장되는 시트에 칸을 넣는 다른 동작이다.
+
+**가져온 구간** (`carried`, 화면 «선택»):
+«옆에 열기»로 받은 옆 화면의 기간. 어느 메뉴에서 골랐는지와 지울 때 돌아갈 기간을 함께 가지며, 기간을 바꾸면 보통 기간이 된다.
 
 **분석 보드**:
 사용자가 여러 분석 화면을 나란히 놓고 비교하는 셸 제공 화면. 페이지 유형이 아니고 업무 시스템에 속하지 않으며, 시트 여러 장을 가진다.
@@ -926,7 +955,7 @@ _Avoid_: 칸, 패인 — 칸은 분석 보드 시트의 자리다. 상세 패널
 _Avoid_: 최소화(단독) — 분석 보드 최소화와 섞인다.
 
 **패널 접기 / 펼쳐 보기 / 띄우기**:
-접기는 패널 내용을 언마운트하고 왼쪽 아이콘 레일이나 위쪽 칩 줄에 남기는 것. 펼쳐 보기(peek)는 가장자리에서 잠깐 열어 보는 비모달 창이며 저장하지 않는다. 띄우기는 작업 영역 안의 위치·크기를 기억하는 창이며 X로 원래 가장자리에 접는다. 기본 패널은 접거나 띄울 수 없다.
+접기는 패널 내용을 언마운트하고 왼쪽·오른쪽 아이콘 레일이나 위쪽·아래쪽 칩 줄에 남기는 것. 작업 영역이 `edges`로 켠 가장자리로만 접으며 기본은 왼쪽과 위쪽이다. 펼쳐 보기(peek)는 가장자리에서 잠깐 열어 보는 비모달 창이며 저장하지 않는다. 띄우기는 작업 영역 안의 위치·크기를 기억하는 창이다. X를 누르면 기억한 가장자리가 켜져 있으면 그곳으로, 아니면 켜진 위쪽으로 접고, 둘 다 없으면 숨긴 패널 목록으로 보낸다. 기본 패널은 접거나 띄울 수 없다.
 
 **기본 패널**:
 메뉴가 지정한 작업 영역의 주인공 패널. 숨길 수 없고, 다른 패널을 다시 보여도 가려지지 않는다. 사이클타임 상세에서는 추세다.
@@ -938,6 +967,10 @@ _Avoid_: 패널 레지스트리 — 별도 Registry로 읽힌다. 패널 카탈�
 **패널 빌려주기** (`MenuMeta.lentPanels`, `PanelBinding`):
 받는 메뉴가 자신의 입력을 연결해 원본 메뉴에 선언된 패널을 재사용하는 방식. 원본의 데이터 접근 권한과 받는 메뉴에 적용된 조회 조건을 함께 따른다([ADR-0171](docs/adr/0171-registered-panel-lending.md)).
 
+**행 구성** (`TimelineRows`, `collapsedGroups`):
+분석용 시간선에서 어떤 행을 어떤 순서로 두고, 무엇으로 묶고, 어느 묶음을 접었는지를 함께 이르는 말. 보이는 시간과 행 높이 같은 보기(`TimelineView`)는 들어가지 않는다. 묶음은 이어진 행에 이름을 붙인 것이다. 접으면 묶음의 막대를 머리 줄에 모아 그린다([Chart §16.8](docs/contract/chart/16-08-timeline-row-groups.md)). 데이터를 거르지 않는다. 행의 기준은 메뉴가 정한다(예: [MCC 시간선 분석 설계](docs/design/mcc-timeline-analysis.md)).
+_Avoid_: 행 그룹 — 서버가 표의 행을 묶고 소계를 주는 기능이다(ADR-0104). 묶음(단독) — 작업 영역의 묶음과 섞이면 «행 묶음»이라 쓴다.
+
 **묶음**:
 작업 영역에서 패널 여러 개가 한 자리를 탭으로 나누어 쓰는 단위. 한 번에 패널 하나만 보이고 묶음 위 띠의 탭으로 바꾼다. 화면 문구는 `<제목> 묶음으로 옮기기`다(예: `요약 묶음으로 옮기기`, 보드는 `칸 3 묶음으로 옮기기`).
 _Avoid_: 그룹 — 메뉴 그룹(Registry `GroupId`)·설비 그룹과 섞인다. 코드(dockview)의 group은 이 묶음이다. 사이드바의 한 묶음은 묶음이 아니라 메뉴 그룹이다.
@@ -945,11 +978,18 @@ _Avoid_: 그룹 — 메뉴 그룹(Registry `GroupId`)·설비 그룹과 섞인�
 **탭** (작업 영역):
 묶음 위 띠에 붙은 패널 이름표. 누르면 그 패널이 보이고, 끌면 패널을 다른 자리로 옮긴다. 띠 오른쪽에 최대화와 `⋯` 동작 메뉴가 있다.
 
+**탭** (앱):
+브라우저 창 하나 안에서 연 메뉴 화면 하나. 옆 화면이 있으면 둘을 함께 갖는다. 콘텐츠 영역 위의 **탭 줄**에 나오고, 창을 닫으면 사라진다. 저장해 두고 다시 여는 것은 탭이 아니라 **탭 배치**다([ADR-0190](docs/adr/0190-tabs-reuse-board-model-with-two-lifetimes.md)).
+
+**탭 배치**:
+탭 하나의 화면과 적용한 조회 조건, 화면 너비 비율에 이름을 붙여 이 브라우저에 저장한 것. 코드에서는 저장한 보드의 시트 한 장이고, 열린 탭은 자기를 연 배치와 이어져 있어 달라지면 «수정됨»으로 표시된다. 화면이 셋 이상인 배치는 분석 보드에서 연다. 화면 문구에서 뜻이 분명한 곳은 «배치»로 줄인다.
+_Avoid_: 패널 배치 — 작업 영역 안에서 패널을 놓은 모양이고 메뉴 뷰가 저장한다. 페이지 유형(Page Archetype)도, 시트 전체를 담은 분석 보드도 탭 배치가 아니다.
+
 **분할선**:
 작업 영역에서 이웃한 묶음 사이의 선. 끌거나 키보드로 옮겨 양쪽 크기를 바꾼다. 패널마다 선언한 최소 크기 밑으로는 줄지 않는다.
 
 **높이 방식**:
-작업 영역이 세로 공간을 쓰는 방법을 고르는 선택. 도구줄 끝 `⋯` 메뉴와 칸 `⋯` 메뉴의 라디오 묶음이고 작업 영역마다 저장한다. `아래로 쌓기`(기본)와 `화면 맞춤` 두 가지(06 §12.8, [ADR-0077](docs/adr/0077-workspace-stack-mode-rows-keep-own-height.md), [ADR-0130](docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md)).
+작업 영역이 세로 공간을 쓰는 방법을 고르는 선택. 도구줄 끝 `⋯` 메뉴와 칸 `⋯` 메뉴의 라디오 묶음이고 작업 영역마다 저장한다. `아래로 쌓기`(기본)와 `화면 맞춤` 두 가지. 배치 구조를 바꾸지 않고 방식을 오가면 사용자가 바꾼 크기는 방식마다 유지된다(06 §12.8, [ADR-0077](docs/adr/0077-workspace-stack-mode-rows-keep-own-height.md), [ADR-0130](docs/adr/0130-workspace-stack-default-and-declared-stack-layout.md)).
 
 **화면 맞춤**:
 높이 방식의 하나(기본은 아니다 — `아래로 쌓기`가 기본). 패널이 보이는 화면 높이를 나눠 쓰고 한 경계를 옮기면 이웃이 함께 변한다.
@@ -960,6 +1000,14 @@ _Avoid_: 그룹 — 메뉴 그룹(Registry `GroupId`)·설비 그룹과 섞인�
 **줄**:
 `아래로 쌓기`에서 작업 영역 맨 위 단계의 가로 한 층. 한 줄에 패널이 나란히 여럿 있을 수 있고 줄이 높이의 단위다. `아래 새 줄로 옮기기`가 새 줄을 만든다: 패널이 `preferredHeight`를 선언했으면 그 높이로, 아니면 360px로 시작한다.
 _Avoid_: 행 — 표 행·보드 격자의 행과 섞인다.
+
+**위에 붙는 띠**:
+`아래로 쌓기`에서 기본 패널의 묶음이 띠 높이만큼만 남았을 때부터 페이지 머리 바로 아래에 붙어 있는 한 줄. 내용은 메뉴가 그리고 자리·나타나는 때·이름은 플랫폼이 맡는다(`primaryStrip`). 줄 높이와 스크롤 위치를 바꾸지 않고 작업 영역과 함께 사라진다([06 §13](docs/contract/components/13-27-panelworkspace-primary-strip.md)).
+_Avoid_: 새 줄 띠 — «여기에 놓으면 아래에 새 줄»은 끄는 동안만 나오는 놓을 자리다. 칩 줄 — 가장자리로 접은 패널을 모은 줄이다.
+
+**쉬는 패널** (`useRestingValue`):
+작업 영역에서 보이는 영역 밖으로 그 높이의 4분의 1보다 멀리 벗어났거나 뒤 탭이라, 메뉴가 `useRestingValue`로 받은 값을 마지막으로 깨어 있을 때의 것으로 두는 패널. 마운트된 채라 스크롤·입력·선택·조회는 그대로이고, 다시 가까워지면 놓친 값마다가 아니라 최신 값을 한 번에 받는다. 미뤄지는 것은 그 값이 바뀌어 시작되는 계산이다([06 §13](docs/contract/components/13-28-panelworkspace-resting-panels.md)).
+_Avoid_: 최소화 — 분석 보드 화면 전체를 숨긴 상태다. 가려진 화면 — 다른 화면이 덮은 상태다. 숨긴 패널 — 사람이 배치에서 뺀 패널이다.
 
 **프리셋**:
 메뉴가 미리 선언한 작업 영역 배치. 도구줄에서 고르고, `기본 배치`는 지금 프리셋의 처음 모양으로 되돌린다. 배치를 되돌리는 말은 `기본 배치`, 조건을 비우는 말은 `초기화`다. 사이클타임 상세는 `기본`(balanced)·`집중`(focus)·`세로`(column) 세 가지다.
@@ -1002,7 +1050,7 @@ _Avoid_: event(점 이벤트를 뜻할 때만 사용), interval
 _Avoid_: 단독 Template(AP 문서에서), archetype(구조 분류 이름으로만)
 
 **EV Coverage**:
-샘플 기간 Occurrence의 alias 참조 중 매핑으로 해석된 비율(건수 가중). Ignored Alias는 분모에서 뺀다. Onboarding의 매핑 완성도이며 **Data Trust**의 Coverage나 기능 연동 Coverage와 다르다.
+샘플 기간 Occurrence의 alias 참조 중 매핑으로 해석된 비율(건수 가중). Ignored Alias는 분모에서 뺀다. Onboarding의 매핑 완성도이며 **Data Trust**의 Coverage나 **Integration Coverage**와 다르다.
 _Avoid_: 단독 Coverage(AP 문서에서)
 
 ### 기능 도메인
@@ -1113,15 +1161,15 @@ An append-only internal comment on one **Finding** or one **Task**. A person wri
 _Avoid_: VOC Internal Comment, Public Update, Reporter Reply
 
 **My Work**:
-An actor-centered queue that gathers assigned VOC triage work, Task Requests, Tasks, Surveys, and review actions. Not an MVP surface (FO ADR-0038, FO ADR-0040): Home's assigned-work panel and `/tasks?view=my` cover the need.
+An actor-centered queue that gathers assigned VOC triage work, Task Requests, Tasks, Surveys, and review actions. Not an MVP surface (FO ADR-0038, FO ADR-0040): Home's assigned-work panel, `내 Task` (`/my-tasks`, legacy phrasing `/tasks?view=my`), and the `업무 흐름` dashboard (`/flow/dashboard`) cover the need.
 _Avoid_: Domain owner, task board
 
 **Inbox**:
-An ambiguous label for three distinct surfaces: **VOC Inbox** (`/vocs?view=inbox`), the Tasks list (`/tasks?view=inbox`), and the Home notification Inbox (`/home?tab=inbox`). Name the surface when referring to one.
+An ambiguous label for three distinct surfaces: `VOC 처리함` (`/flow/inbox`, legacy phrasing `/vocs?view=inbox`), Task views (`Task 보드` `/flow/tasks`, legacy phrasing `/tasks?view=board`; `Task 목록` `/flow/task-list`, legacy phrasing `/tasks?view=inbox` — list alias only), and `알림` (`/notifications`, legacy phrasing `/home?tab=inbox`). Name the surface when referring to one.
 _Avoid_: Unqualified inbox
 
 **Notification**:
-A per-**Actor** in-app row (`core.notifications`) about an event directed at that Actor, such as an assignment, a Reporter Reply, or a Task Request or Permission Request decision, with an optional email copy per event type. It is read and archived per Actor and shown in the Home notification Inbox; it is not an audit record (FO ADR-0014).
+A per-**Actor** in-app row (`core.notifications`) about an event directed at that Actor, such as an assignment, a Reporter Reply, or a Task Request or Permission Request decision, with an optional email copy per event type. It is read and archived per Actor and shown in `알림` (`/notifications`); it is not an audit record (FO ADR-0014).
 _Avoid_: Audit event, Dashboard action queue
 
 **Survey**:
@@ -1142,15 +1190,15 @@ A concrete example of a **Managed System**, such as Tableau, Power BI, or Looker
 _Avoid_: Customer, project, analytics area
 
 **Analytics Area**:
-A managed analytical menu, report group, or business analysis area inside one **Managed System**.
+A flat classification catalog entry (`core.analytics_areas`) inside exactly one **Managed System** (two tiers only: Managed System → Analytics Area; no parent Area). Records carry optional nullable Area references (**VOC**, **Finding**, **Evidence Highlight**, **Task**, **Milestone**, and **Survey**; **Task Request** has no stored Area). The current table and DTO have no Menu/Group foreign key or external menu identifier field, and owner teams are routing/defaulting hints only.
 _Avoid_: Managed system, app route, code module, permission boundary
 
 **Work Initiative**:
-A larger improvement effort that may group tasks or milestones after triage.
+Unimplemented future concept for a larger improvement effort that may group tasks or milestones after triage. No live table, route, or SDK implementation exists; use **Milestone** for implemented **Task** grouping.
 _Avoid_: Managed system, analytics area, project
 
 **Milestone**:
-A lightweight Task-system grouping for work larger than one **Task**, with a Why, an owner **Actor**, start and target dates, and exactly one **Primary Managed System** (immutable after create). Its status is one of `planning`, `in_progress`, `blocked`, or `released` (FO ADR-0050) and does not depend on child **Task** status.
+The implemented **Task**-system grouping (`task.milestones`, `/flow/milestones`) for work larger than one **Task**, with a Why, an owner **Actor**, start and target dates, and exactly one **Primary Managed System** (immutable after create). Its status is one of `planning`, `in_progress`, `blocked`, or `released` (FO ADR-0050) and does not depend on child **Task** status.
 _Avoid_: Work Initiative, project, sprint
 
 **Managed System Permission Scope**:
@@ -1282,11 +1330,9 @@ _Avoid_: Chart page, BI report, analytics view, KPI tile board
 A current operational snapshot of readable **VOC**, **Finding**, **Task**, and **Survey** work grouped by each object's own current **Analytics Area** within its **Managed System**, used by **Admin** and same-scope **Developer** to open the work needing attention. Unclassified work remains valid; linked objects do not inherit attribution, **Task Request** has no Area total, and Survey follow-up counts Surveys rather than responses (FO ADR-0069).
 _Avoid_: Funnel, improvement score, historical Area snapshot
 
-**Coverage**:
-The ratio of records that have an expected follow-up to all records of that kind (for example **VOC** records linked to a **Task**, active **Findings** with execution work, released **Tasks** with a **Public Update**), shown as value, total, percent, and a good/warn/bad status on the **Dashboard** and `/integration/coverage` (FO ADR-0067 adds configurable per-metric bands and neutral `집계 대상 없음` for an empty denominator; unavailable data remains distinct), so partial integration is not mistaken for total system truth.
-
-The ratio of records with the defined connection to eligible records of that kind (for example **VOC** records linked to a **Task**, active **Findings** with execution work, released **Tasks** with a **Public Update**), shown as value, total, percent, and a good/warn/bad status on the **Dashboard** and `/integration/coverage`, so partial integration is not mistaken for total system truth.
-_Avoid_: Test coverage, BI metric
+**Integration Coverage** (qualified alias: `Coverage` in Dashboard/integration context only):
+The ratio of eligible records meeting a metric's required condition, classification, or follow-up to eligible records of that kind (for example open **VOC** records linked to a **Task**, open **VOC** records with an **Analytics Area** assigned, active **Findings** with execution work, and released **Tasks** linked from a non-archived **VOC** that have a **Public Update**), shown as value, total, percent, and a `good`/`warn`/`bad` status on the **Dashboard** (`/flow/dashboard`) and `/flow/coverage` (legacy screen-host path `/integration/coverage`). Configurable per-metric bands apply, an empty eligible denominator (`total === 0`) renders as neutral `no_data` (`집계 대상 없음`), and unavailable/omitted metrics remain distinct from a measured zero (FO ADR-0067), so partial integration is not mistaken for total system truth. Distinct from **Data Trust** Coverage and **EV Coverage**.
+_Avoid_: Unqualified Coverage, test coverage, BI metric
 
 **VOC Cluster**:
 A manually curated grouping of related **VOC** records used by **Developer** and **Admin** for internal triage and bulk operations. **VOC** records remain independent and are not merged. Not visible to **Reporters** in MVP.
@@ -1329,10 +1375,10 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - A **Managed System** may have many **Analytics Areas**.
 - An **Analytics Area** belongs to exactly one **Managed System**.
 - A **VOC** must reference one **Primary Managed System** and may reference one **Analytics Area** within that system.
-- The core server **Analytics Area** catalog is the MVP source of truth; external analytics menu identifiers are optional metadata only.
+- The core server **Analytics Area** catalog (`core.analytics_areas`) is the MVP source of truth and is flat under one **Managed System**; external analytics menu identifiers are optional future metadata only and are not stored on the current row or DTO.
 - Automatic BI menu import or synchronization is not an MVP feature.
 - **Analytics Area** owner teams are routing/defaulting hints only and do not grant authorization.
-- **Analytics Area** is an optional classification aid on VOC, Finding, Task, and Survey records; absence of Analytics Area is valid in MVP.
+- **Analytics Area** is an optional classification reference on **VOC**, **Finding**, **Evidence Highlight**, **Task**, **Milestone**, and **Survey** records (**Task Request** has no stored Area); absence of Analytics Area is valid in MVP.
 - A **Finding** must reference exactly one **Primary Managed System**.
 - A **Task Request** must reference exactly one **Primary Managed System**.
 - A **Task** must reference exactly one **Primary Managed System**.
@@ -1345,7 +1391,7 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - **Analytics Area** does not define MVP permission boundaries.
 - A **Developer** role may be granted for one **Managed System** without granting access to sibling **Managed Systems**.
 - **Admin** is workspace-level in MVP.
-- A **Work Initiative** may group execution work, but it is not the MVP scope owner for VOC.
+- A **Work Initiative** (unimplemented) may group execution work in a future release, but it is not the MVP scope owner for VOC; **Milestone** is the implemented **Task** grouping.
 - **VOC Source Context** describes why the VOC was submitted; it does not replace **Reporter**.
 - **VOC Source Context** is optional in MVP and defaults to **Direct Use**.
 - MVP **VOC Source Context** values are **Direct Use**, **Proxy Report**, **Operational Discovery**, and **Stakeholder Request**.
@@ -1381,8 +1427,8 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - A **Task** converted from an approved **Task Request** starts in Backlog by default.
 - Approval means the work is accepted into the execution backlog; it does not mean immediate execution has started.
 - A Backlog **Task** may have an assignee, but execution has not started until it moves to Todo or Doing.
-- Assigned Backlog **Tasks** may appear in My Tasks (`/tasks?view=my`) as planned work.
-- Assigned-work views (Home's assigned-work panel, `/tasks?view=my`) aggregate work assigned to an **Actor**; they do not own the lifecycle of VOC, Task Request, Task, Survey, or Finding.
+- Assigned Backlog **Tasks** may appear in `내 Task` (`/my-tasks`, legacy phrasing `/tasks?view=my`) as planned work.
+- Assigned-work views (Home's assigned-work panel, `내 Task` `/my-tasks`) aggregate work assigned to an **Actor**; they do not own the lifecycle of VOC, Task Request, Task, Survey, or Finding.
 - A **Reporter** may see reporter-facing VOC status, public updates, and **Reporter Summary** for linked work on their own **VOC**.
 - **Reporter Summary** must not expose **Finding** detail, **Task** internal comments, backlog priority, or Developer discussion.
 - **Reporter Summary** may include public title, reporter-facing status, owning team public name, expected resolution date, last public update time, and a public update excerpt.
@@ -1530,5 +1576,5 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - "Reporter" was used like a role and also like a customer person. Resolved: in MVP, **Reporter** is the **Actor** who submitted a specific **VOC**, not a standalone role or external **Contact**.
 - "Customer" was used for the people who provide VOC. Resolved: this product is internal-only, so use **User** for the lowest internal role level; avoid external-customer language in MVP domain docs.
 - "Project" can be confused with **Managed System** when users say things like "Tableau project" or "Power BI project." Resolved for MVP discussion: Tableau, Power BI, and Looker-like independent analytics programs are **Managed Systems**, and every **VOC** must select one.
-- "Project Registry" was carrying Managed System responsibilities such as scope, defaults, and filters. Resolved: MVP uses **Managed System Registry** for those responsibilities; broader execution grouping should use **Work Initiative** only if it becomes necessary.
+- "Project Registry" was carrying Managed System responsibilities such as scope, defaults, and filters. Resolved: MVP uses **Managed System Registry** for those responsibilities; **Milestone** is the implemented Task grouping, and broader execution grouping would use **Work Initiative** (unimplemented) only if it becomes necessary.
 - "Occurrence", "Template" and "Coverage" were used by the equipment-visualization (EV) repository with other meanings than AP. Resolved: AP keeps its definitions; the EV meanings are **EV Occurrence**, **EV Template**, **EV Coverage** (section 설비 시각화(EV)). **Carrier** agrees in both (a physical wafer container; EV adds that its wafers sit in the LoadPort Holding Site).

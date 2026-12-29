@@ -22,6 +22,7 @@ import { HOME_INBOX_COPY } from '../../../lib/copy/home';
 import { type HostSeam, HostSeamProvider } from '../../../lib/host/host-seam';
 import { tanstackHost } from '../../../test/host-adapters/lib/host/tanstack-host';
 import { InboxPanel, notificationTarget } from '../InboxPanel';
+import { jsonResponse } from '../../../test/json-response';
 
 const VOC_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const NOTIFICATION_ID = '11111111-1111-4111-8111-111111111111';
@@ -131,13 +132,6 @@ const TARGET_CASES: Array<{
     target: '/permission-requests',
   },
 ];
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function installNotificationFetch(
   initialItems: NotificationDto[],

@@ -34,8 +34,8 @@
     "sdk:test": "node --test tooling/sdk/*.test.mjs"
   },
   "devDependencies": {
-    "jscpd": "5.4.3",
-    "turbo": "^2.11.14",
+    "jscpd": "5.4.4",
+    "turbo": "^2.11.17",
     "typescript": "^5.9.3",
     "yaml": "2.9.1"
   }

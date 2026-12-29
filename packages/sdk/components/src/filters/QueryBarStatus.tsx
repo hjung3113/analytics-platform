@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { useHostPlatform, useHostPlatformOptional } from '@ap/kernel/host';
+import { useHostPlatformSelector, useHostPlatformOptional } from '@ap/kernel/host';
 import { paneRouteKey } from './paneRouteKey';
 
 /**
@@ -61,7 +61,7 @@ function createStatuses() {
 const PaneStatuses = createContext<ReturnType<typeof createStatuses> | null>(null);
 /** A board sheet's bar and pane bodies are separate trees, so the status travels through one store per sheet and session. */
 export function QueryBarStatusProvider({ children }: { children: ReactNode }) {
-  const { session } = useHostPlatform();
+  const session = useHostPlatformSelector(platform => platform.session);
   const store = useMemo(createStatuses, [session]);
   return <PaneStatuses.Provider value={store}>{children}</PaneStatuses.Provider>;
 }
@@ -70,7 +70,7 @@ export function QueryBarStatusProvider({ children }: { children: ReactNode }) {
 export function useReportQueryBarStatus(status: QueryBarStatus): void {
   const local = useContext(QueryBarStatusContext);
   const store = useContext(PaneStatuses);
-  const { paneId, route } = useHostPlatform();
+  const { paneId, route } = useHostPlatformSelector(({ paneId, route }) => ({ paneId, route }), 'shallow');
   const key = paneRouteKey(paneId, route);
   const serialized = JSON.stringify(status);
   const report = local?.report;

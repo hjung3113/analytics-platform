@@ -373,7 +373,6 @@ describe('log-lifecycle people labels (#4085 rows 27 & 28)', () => {
           onItem={vi.fn()}
           onOpenRule={vi.fn()}
           onOpenIssue={vi.fn()}
-          onIssueChanged={vi.fn()}
           onAnswer={vi.fn()}
           onWithdraw={vi.fn()}
         />,

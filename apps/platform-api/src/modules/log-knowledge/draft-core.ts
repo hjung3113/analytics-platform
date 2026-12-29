@@ -4,12 +4,15 @@
 // code path. Behaviour-preserving extraction: every error code, path and audit row is what the handlers produced before.
 // The caller owns the transaction. `handoff` (#1474) is the optional audit key of a log-explorer evidence handoff.
 
+import type { DraftAuthorAuth, DraftProposalType, DraftStatus } from '@ap/feature-shared/enums';
+
+import { LOG_KNOWLEDGE_AUDIT_EVENTS } from './audit-events.js';
 import { draftAccessVisible } from './repositories/draft-read.js';
 import { type Viewer, viewerOf } from './repositories/access-visibility.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { createAuditService } from '../core/audit/audit-service.js';
-import { type ActionHandlerResult, type FieldError, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type FieldError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { type PlatformActor, holdsMenuPermission } from '../platform-port/permissions.js';
 import {
@@ -45,25 +48,25 @@ export interface DraftHandoff {
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
 /** How the caller authenticated, from the server's request context only (never from input): stored on every revision. */
-export const authorAuthNow = (): 'session' | 'token' => (currentAuthContext().kind === 'token' ? 'token' : 'session');
+export const authorAuthNow = (): DraftAuthorAuth => (currentAuthContext().kind === 'token' ? 'token' : 'session');
 
-export const draftAnswer = (draft: DraftRow, payloadDigest: string): ActionHandlerResult => ({
+export const draftAnswer = (draft: DraftRow, payloadDigest: string) => ({
   data: { id: draft.id, status: draft.status, latestDraftRev: draft.latestDraftRev, payloadDigest },
   version: String(draft.rowVersion),
 });
 
 export interface CreateCoreInput {
-  proposalType: 'create' | 'revise';
+  proposalType: DraftProposalType;
   targetItemId: string | null | undefined;
   proposal: NormalizedProposal;
-  authKind: 'session' | 'token';
+  authKind: DraftAuthorAuth;
   actorType: string;
   validatorRef: ValidatorRef | undefined;
   handoff?: DraftHandoff | undefined;
 }
 
 export function draftCores(deps: { checkService: CheckService }) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_KNOWLEDGE_AUDIT_EVENTS);
 
   const record = (
     tx: Tx,
@@ -71,7 +74,7 @@ export function draftCores(deps: { checkService: CheckService }) {
     type: DraftAuditType,
     draft: DraftRow,
     payloadDigest: string,
-    statusBefore: string | null,
+    statusBefore: DraftStatus | null,
     handoff?: DraftHandoff,
   ) =>
     audit.record(tx, {
@@ -132,14 +135,14 @@ export function draftCores(deps: { checkService: CheckService }) {
    * A resend of a validator ref answers its draft only to that draft's author (review C3): another actor's draft is
    * private, so another caller learns only that the ref is taken — never its id, status, digest or version.
    */
-  async function replayOwn(tx: Tx, ws: string, actorId: string, existing: DraftRow): Promise<ActionHandlerResult> {
+  async function replayOwn(tx: Tx, ws: string, actorId: string, existing: DraftRow) {
     if (!(await draftAccessVisible(tx, { workspaceId: ws, actorId }, existing.id))) throw invalid({ path: ['validatorRef'], code: 'not_found' });
     if (existing.submitterActorId !== actorId) throw invalid({ path: ['validatorRef'], code: 'taken' });
     return draftAnswer(existing, await latestDigest(tx, ws, existing));
   }
 
   /** Create core: owner / target / subject checks on an already parsed proposal, then the draft row, revision 1 and the audit row. */
-  async function createDraft(tx: Tx, actor: PlatformActor, input: CreateCoreInput): Promise<ActionHandlerResult> {
+  async function createDraft(tx: Tx, actor: PlatformActor, input: CreateCoreInput) {
     const ws = actor.workspace_id;
     const { proposal, validatorRef: ref } = input;
     let owner: { ownerModelId: string | null; ownerSoftwareId: string | null };
@@ -189,7 +192,7 @@ export function draftCores(deps: { checkService: CheckService }) {
     before: DraftRow,
     proposal: NormalizedProposal,
     handoff?: DraftHandoff,
-  ): Promise<ActionHandlerResult> {
+  ) {
     const ws = actor.workspace_id;
     if (before.proposalType === 'create') {
       const immutable = ownerImmutableErrors(before, proposal);

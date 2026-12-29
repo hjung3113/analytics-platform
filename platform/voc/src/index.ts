@@ -3,10 +3,9 @@
  * The feature operator VOC screens through the bridge; the page keys equal the route tables in `@ap/feature-bridge` (`inboxRoute`, `triageRoute`, `clustersRoute`; pinned by the page tests),
  * and the app-declared carry set carries `managedSystem` (#1099b, replacing ADR-0081 decision 4). `focus` is the selected VOC (06 §13).
  */
-import { lazy } from 'react';
 import { Inbox, Layers, ListChecks } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, carrySetId, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 
 /** The app's `features` carry set (`managedSystem` list scope + `returnTo`); declared in the app's registry call, joined here per menu. */
 const FEATURES_CARRY_SET = carrySetId('features');
@@ -21,7 +20,7 @@ export const manifests: MenuEntry[] = [
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'q', 'tab', 'sort', 'severity', 'reporterStatus', 'owner', 'area', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
     navViews: [{ id: 'no-link', label: { ko: '연결 없음', en: 'No link' }, page: { tab: 'no-link' } }],
-    component: lazy(() => import('./pages/FeatureInbox')),
+    component: screenModule(() => import('./pages/FeatureInbox')),
   },
   {
     id: 'triage', group: GROUP, label: { ko: '분류', en: 'Triage' },
@@ -33,7 +32,7 @@ export const manifests: MenuEntry[] = [
       { id: 'high', label: { ko: '높음', en: 'High' }, page: { tab: 'high' } },
       { id: 'unassigned', label: { ko: '미배정', en: 'Unassigned' }, page: { tab: 'unassigned' } },
     ],
-    component: lazy(() => import('./pages/FeatureTriage')),
+    component: screenModule(() => import('./pages/FeatureTriage')),
   },
   {
     id: 'clusters', group: GROUP, label: { ko: '반복 VOC', en: 'Recurring VOC' },
@@ -41,6 +40,6 @@ export const manifests: MenuEntry[] = [
     path: '/flow/clusters', icon: Layers, permission: 'features:access', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureClusters')),
+    component: screenModule(() => import('./pages/FeatureClusters')),
   },
 ];

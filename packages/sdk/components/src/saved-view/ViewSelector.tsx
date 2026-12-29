@@ -1,15 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { Check, ChevronDown, MoreHorizontal, Star } from 'lucide-react';
-import type { Result, SavedView, SavedViewListItem } from '@ap/contracts';
+import type { Result, SavedView, SavedViewEntry, SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
   Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger,
+  isFocusUnclaimed,
 } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { approvalText, failureText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { itemAt } from '../itemAt';
 
 /** A blocked save stays focusable (`aria-disabled`, not `disabled`), so the label takes the menu's `data-disabled` look (`opacity-50`) itself. */
@@ -24,11 +26,21 @@ export type ViewFilter = 'all' | 'mine' | 'official' | `group:${string}`;
 export type ViewSelectorProps = {
   views: readonly SavedViewListItem[];
   currentId: string | null;
+  /** Selected view entry when it is known outside `views` (e.g. opened by ID before the list holds it); `views` stays the source for browsing. */
+  current?: SavedViewEntry | null;
   /** The user's personal default for this list; a mark apart from the current check. */
   defaultId: string | null;
   state: ViewSelectorState;
   /** Switching would lose changes. Defaults to `state !== 'clean'`; pass it when the shown state hides a draft or an edit. */
   discardsChanges?: boolean;
+  /** The changes include panels that only a menu view stores, so with a condition set open the question offers a new view instead of saving into the set. */
+  discardsPanels?: boolean;
+  /**
+   * Whether the screen has yet to take the current view again, as after a session renewal, asked at the pick (#4733). While it is true the row of the current view
+   * is a pick like any other, and no question offers to save into that view. When `id` is passed, true only if that ID is the open view awaiting reopening (#4745).
+   * Left out: picking the current view does nothing.
+   */
+  awaitsReopening?: (id?: string) => boolean;
   /** Temporarily disable choosing a view and restoring the saved copy. */
   selectionDisabled?: boolean;
   loading?: boolean;
@@ -53,6 +65,11 @@ export type ViewSelectorProps = {
   onSave?: () => void | boolean | Promise<void | boolean>;
   /** Save the current conditions as a new view (a personal copy when the view cannot be edited). Resolve `false` when it was cancelled or failed, so a pending switch does not happen. */
   onSaveAs?: () => void | boolean | Promise<void | boolean>;
+  /**
+   * Called when the question before a switch opens, to start its save on the screen of that moment: the question then offers and calls the returned handlers.
+   * Without it, the answer calls the `onSave` or `onSaveAs` of the latest render.
+   */
+  onAskSwitch?: () => Pick<ViewSelectorProps, 'onSave' | 'onSaveAs'>;
   /** Keep save actions focusable while refusing activation and describing the reason. */
   saveBlock?: SaveBlock;
   /** Ref to the `저장` menu button, e.g. as the focus return target of the save surface. */
@@ -65,7 +82,7 @@ export type ViewSelectorProps = {
    * request was made. `focusOriginAfterDialog`, when given, replaces it only when the discard dialog this request opened has just closed
    * (focus has fallen to the page body there, and reclaiming it is the request's own business); without it `focusOrigin` runs there too.
    */
-  selectionRequest?: { take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
+  selectionRequest?: { viewId?: string; take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
   onToggleMyMenu?: (id: string) => void;
   onMakeDefault?: (id: string | null) => void;
   onDelete?: (id: string) => void;
@@ -75,6 +92,7 @@ export type ViewSelectorProps = {
 };
 
 type Entry = Extract<SavedViewListItem, { denied?: false }>;
+type SwitchSave = Pick<ViewSelectorProps, 'onSave' | 'onSaveAs'> & { mode: 'current' | 'copy' | 'new' | null };
 const FILTER_KEYS = ['all', 'mine', 'official'] as const;
 
 const matches = (item: SavedViewListItem, query: string, filter: ViewFilter, userId: string): boolean => {
@@ -101,13 +119,16 @@ export function ViewSelector(props: ViewSelectorProps) {
   // The rename works on the entry as it was opened, so a list reread or a lost row keeps the draft; `attempt` remounts the dialog per opening.
   const [renaming, setRenaming] = useState<{ entry: Entry; index: number; attempt: number } | null>(null);
   const renameAttempt = useRef(0);
-  const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest'] } | null>(null);
+  const [pending, setPending] = useState<{ id: string; request?: ViewSelectorProps['selectionRequest']; save?: SwitchSave | undefined; reopens: boolean } | null>(null);
   const pendingFocus = useRef<(() => void) | undefined>(undefined);
   const pendingDialogFocus = useRef<(() => void) | undefined>(undefined);
   const localTrigger = useRef<HTMLButtonElement>(null);
   const trigger = props.picker?.anchorRef ?? localTrigger;
   const interactedOutside = useRef(false);
   const search = useRef<HTMLInputElement>(null);
+  const watchRetry = useDetachFocusFallback(() => {
+    if (search.current?.isConnected) search.current.focus({ preventScroll: true });
+  });
   const list = useRef<HTMLUListElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const focusAfter = useRef<{ kind: 'more'; id: string } | { kind: 'back' } | null>(null);
@@ -115,7 +136,8 @@ export function ViewSelector(props: ViewSelectorProps) {
   const lastRow = useRef<{ id: string; index: number } | null>(null);
   const groupNames = Object.fromEntries(groups.map(g => [g.id, g.name]));
 
-  const current = views.find((v): v is Extract<SavedViewListItem, { denied?: false }> => !v.denied && v.view.id === currentId);
+  const listed = views.find((v): v is Extract<SavedViewListItem, { denied?: false }> => !v.denied && v.view.id === currentId);
+  const current = !error && props.current && props.current.view.id === currentId ? props.current : listed;
   const shown = views.filter(v => matches(v, query, filter, userId));
 
   useLayoutEffect(() => {
@@ -149,26 +171,31 @@ export function ViewSelector(props: ViewSelectorProps) {
   const choose = (id: string, request?: ViewSelectorProps['selectionRequest']) => {
     const focus = request?.focusOrigin ?? focusTrigger;
     close();
-    if (id === currentId) { focus(); return; }
+    const reopens = props.awaitsReopening?.() ?? false;
+    if (id === currentId && !reopens) { focus(); return; }
     if (discards) {
       pendingFocus.current = request?.focusOrigin;
       pendingDialogFocus.current = request?.focusOriginAfterDialog ?? request?.focusOrigin;
-      setPending({ id, request });
+      setPending({ id, request, reopens, save: props.onAskSwitch && { ...props.onAskSwitch(), mode: offeredSave(reopens) } });
     } else { (request?.onSelect ?? props.onSelect)(id); focus(); }
   };
   useLayoutEffect(() => {
-    if (selectionDisabled || loading || error) return;
+    if (selectionDisabled || loading) return;
+    // While the list failed only a request that names the open view goes on: reopening it reads by ID (#4745).
+    const requested = props.selectionRequest?.viewId;
+    if (error && !(requested !== undefined && props.awaitsReopening?.(requested))) return;
     const id = props.selectionRequest?.take();
     if (id != null) choose(id, props.selectionRequest);
   });
   const settlePending = async (save: boolean) => {
     if (save && saveBlock) return;
     if (!pending) return;
-    const { id, request } = pending;
+    const { id, request, save: started } = pending;
     const focus = request?.focusOrigin ?? focusTrigger;
     setPending(null);
     if (save) {
-      const result = await (pendingSave === 'current' ? props.onSave?.() : props.onSaveAs?.());
+      const { onSave, onSaveAs } = started ?? props;
+      const result = await (pendingSave === 'current' ? onSave?.() : onSaveAs?.());
       if (result === false) { focus(); return; }
     }
     (request?.onSelect ?? props.onSelect)(id);
@@ -188,14 +215,18 @@ export function ViewSelector(props: ViewSelectorProps) {
   };
 
   const { t, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const triggerLabel = current ? current.view.name : state === 'unsaved' || state === 'unapplied' ? m('svUnsavedCondition') : m('svNoView');
   const badge = state === 'modified' ? m('svModified') : state === 'unapplied' ? m('svUnapplied') : null;
 
   const canEdit = current?.capabilities.canEdit ?? false;
   const canCopy = current?.capabilities.canCopy ?? false;
   const showNew = !current || canCopy;
-  const pendingSave: 'current' | 'copy' | 'new' | null = current && canEdit && props.onSave ? 'current' : (!current || canCopy) && props.onSaveAs ? (current ? 'copy' : 'new') : null;
+  const asNew = showNew && props.onSaveAs ? 'new' : null;
+  // A condition set stores no panels, and a view not taken again refuses the save, so only a new view keeps them.
+  const offeredSave = (reopens: boolean): SwitchSave['mode'] => reopens || (props.discardsPanels && current?.view.kind === 'condition-set') ? asNew
+    : current && canEdit && props.onSave ? 'current' : asNew && current ? 'copy' : asNew;
+  const pendingSave = pending?.save ? pending.save.mode : offeredSave(pending?.reopens ?? false);
   const newLabel = current && !canEdit && canCopy ? m('svSaveCopy') : m('svSaveNew');
   const deleting = views.find((item): item is Entry => !item.denied && item.view.id === deleteId);
   const detail = detailId === null ? null : views.find((v): v is Entry => !v.denied && v.view.id === detailId) ?? null;
@@ -242,7 +273,7 @@ export function ViewSelector(props: ViewSelectorProps) {
           onCloseAutoFocus={event => {
             event.preventDefault();
             const active = document.activeElement;
-            if (interactedOutside.current && active?.isConnected && active !== document.body) return;
+            if (interactedOutside.current && active?.isConnected && !isFocusUnclaimed()) return;
             trigger.current?.focus();
           }}>
           {detail ? (
@@ -266,7 +297,7 @@ export function ViewSelector(props: ViewSelectorProps) {
               {!loading && error && (
                 <div role="alert" className="flex items-center gap-2 text-xs text-text-secondary">
                   <span>{m('svError')}</span>
-                  {props.onRetry && <Button type="button" size="toolbar" variant="ghost" onClick={props.onRetry}>{t('retry')}</Button>}
+                  {props.onRetry && <Button ref={watchRetry} type="button" size="toolbar" variant="ghost" onClick={props.onRetry}>{t('retry')}</Button>}
                 </div>
               )}
               {!loading && !error && shown.length === 0 && <p role="status" className="text-xs text-text-secondary">{views.length === 0 ? m('svEmpty') : m('svNoResult')}</p>}
@@ -368,7 +399,7 @@ function RenameDialogBody({ entry, live, listError, onRetryList, onRename, onDon
   onRename: (id: string, name: string) => Promise<Result<unknown>>; onDone: () => void; onCloseFocus: () => void;
 }) {
   const { t, tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const fieldId = useId();
   const [name, setName] = useState(entry.view.name);
   const [touched, setTouched] = useState(false);
@@ -438,7 +469,7 @@ function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, on
   item: Extract<SavedViewListItem, { denied?: false }>; isDefault: boolean;
   onDetails: () => void; onToggleMyMenu?: (id: string) => void; onMakeDefault?: (id: string | null) => void; onDelete?: () => void; onRename?: () => void;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const canDelete = onDelete && item.capabilities.canEdit;
   return (
     <DropdownMenu>
@@ -459,7 +490,7 @@ function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, on
 function DetailRows({ entry, lang, groupNames, ownerLabel, panels }: {
   entry: Extract<SavedViewListItem, { denied?: false }>; lang: 'ko' | 'en'; groupNames: Record<string, string>; ownerLabel?: (id: string) => string; panels: number;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const { view } = entry;
   // Custom groups are never listed here; the guard only narrows the union (ADR-0164).
   const content = summarizeContext('context' in view ? view.context : {}, lang);

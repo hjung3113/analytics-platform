@@ -8,7 +8,7 @@ import fs from 'node:fs';
  * label text; the base token stays for the dot/tint. This test computes the
  * actual contrast ratio from tokens.css itself (not a hand-copied number),
  * so a future edit to any of these values gets caught here if it regresses
- * below AA — parsed with postcss, same technique as token-fidelity.test.ts.
+ * below AA — parsed with postcss, same technique as token-fidelity.node.test.ts.
  */
 import path from 'node:path';
 import { render } from '@testing-library/react';
@@ -24,7 +24,7 @@ function parseCustomProps(cssPath: string, selector = ':root'): Map<string, stri
   const root = postcss.parse(source);
   const props = new Map<string, string>();
   root.walkRules((rule) => {
-    if (rule.selector.trim() === selector) {
+    if (rule.selectors.includes(selector)) {
       rule.walkDecls(/^--/, (decl) => {
         props.set(decl.prop, decl.value.trim());
       });
@@ -86,12 +86,17 @@ describe('#3764 muted StatusBadgeFrame contrast (WCAG AA)', () => {
     ...defaults,
     ...parseCustomProps(path.resolve(__dirname, '../themes.css'), ':root[data-theme="violet"]'),
   ]);
+  const green = new Map([
+    ...defaults,
+    ...parseCustomProps(path.resolve(__dirname, '../themes.css'), ':root[data-theme="green"]'),
+  ]);
   const surfaces = [
     { name: 'canvas', token: '--surface-canvas', props: defaults },
     { name: 'card', token: '--surface-card', props: defaults },
     { name: 'hover', token: '--surface-row-hover', props: defaults },
     { name: 'default selected', token: '--surface-row-selected', props: defaults },
     { name: 'violet selected', token: '--surface-row-selected', props: violet },
+    { name: 'green selected', token: '--surface-row-selected', props: green },
   ];
 
   it.each([
@@ -304,15 +309,15 @@ describe('#750 semantic text label contrast (WCAG AA)', () => {
 });
 
 
-it.each(['blue', 'violet'])('keeps the %s table highlight edge distinct and its card text readable', theme => {
+it.each(['blue', 'violet', 'green'])('keeps the %s table highlight edge distinct and its card text readable', theme => {
   const defaults = parseCustomProps(TOKENS_CSS_PATH);
   const platform = parseCustomProps(path.resolve(__dirname, '../platform-tokens.css'));
-  const overrides = theme === 'violet' ? parseCustomProps(path.resolve(__dirname, '../themes.css'), ':root[data-theme="violet"]') : [];
+  const overrides = parseCustomProps(path.resolve(__dirname, '../themes.css'), `:root[data-theme="${theme}"]`);
   const props = new Map([...defaults, ...platform, ...overrides]);
   const accent = resolveRgb(props, '--accent-primary');
   const card = resolveRgb(props, '--surface-card');
 
-  expect(accent).toEqual(resolveRgb(props, '--chart-selection-outline'));
+  // #4639: the chart selection line no longer follows the accent (theme-roles.node.test.ts pins its blue).
   for (const surface of ['--surface-card', '--surface-row-hover', '--surface-row-selected']) {
     expect(contrastRatio(accent, resolveRgb(props, surface)), surface).toBeGreaterThanOrEqual(3);
   }

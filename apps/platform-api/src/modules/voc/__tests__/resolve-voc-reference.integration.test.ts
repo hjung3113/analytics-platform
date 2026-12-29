@@ -21,12 +21,14 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { referenceEntityLinkProviders } from '../../../composition/reference.js';
 import { buildEntityLinkProviders } from '../../../entity-link-providers.js';
 import { insertDevActor } from '../../../test-support/actor-fixtures.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
 import { grantCapability } from '../../../test-support/permissions-fixtures.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createEntityLinksService } from '../../entity-links/index.js';
 import { createCheckService } from '../../permissions/check-service.js';
@@ -35,6 +37,7 @@ import {
   type VocReadService,
   createVocReadService,
 } from '../read-service.js';
+import { vocFollowUpReader } from '../follow-up-reader.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
@@ -57,8 +60,9 @@ describe.skipIf(!runIntegration)('resolveVocReference mapping (#378)', () => {
     const entityLinksService = createEntityLinksService({
       db: dbHandle.db,
       checkService,
-      auditService: createAuditService(),
-      providers: buildEntityLinkProviders(),
+      auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
+      providers: buildEntityLinkProviders({ providers: referenceEntityLinkProviders }),
+      vocFollowUp: vocFollowUpReader,
     });
     vocReadService = createVocReadService({
       db: dbHandle.db,

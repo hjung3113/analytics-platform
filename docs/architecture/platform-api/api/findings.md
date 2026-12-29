@@ -7,6 +7,7 @@ Index and global rules: [03-api-contracts.md](../03-api-contracts.md). This file
 ```text
 GET /findings
 GET /findings/:id
+GET /findings/:id/owner-candidates
 GET /findings/:id/evidence-highlights
 GET /findings/:id/comments
 POST /findings/:id/comments
@@ -46,10 +47,27 @@ requests are `200` no-ops returning the same read-filtered response. At least a 
 is required. Owner-only edits preserve status and use current destination `finding.manage`
 (Admin always bypasses even explicit deny), internal Actor/same-workspace active-team and
 XOR validation. Omitted PATCH owner keys preserve their current value; both null clears.
-A changed pair emits `finding_owner_assigned` with from/to Actor/team and Managed System.
+Submitting an existing owner pair still validates eligibility. A valid unchanged
+pair emits no owner audit. A changed pair emits `finding_owner_assigned` with from/to Actor/team and Managed System.
 Owner/status changes, audits and replay are atomic; invalid combined status rolls back all.
 All Finding list/detail/create DTOs include required nullable `owner_actor_id` / `owner_team_id`;
 `created_by` remains provenance.
+
+### GET /findings/:id/owner-candidates
+
+Resolves the UUID in the session workspace and applies the Finding detail read
+decision, followed by the PATCH `finding.manage` decision for the Finding's
+Primary Managed System. The session Actor's current role, the Finding scope,
+workspace members, and permission rows come from one read-only snapshot.
+Missing or foreign Findings return `404 not_found.record`.
+A caller who fails either capability decision receives `403 permission.denied`.
+An invalid UUID returns `422 validation.failed`.
+
+The advisory response is `{ actors: [{ id: uuid, display_name: string }] }`, ordered
+by display name then ID and served with `Cache-Control: no-store`. It includes only
+workspace internal members who could be assigned by PATCH on that system. A User with
+an effective explicit grant can qualify. An ineligible existing owner is omitted.
+The read acquires no Actor row lock. PATCH rechecks eligibility at write time.
 
 `POST /findings/:id/link-task` accepts strict body `{ task_id: uuid }`, requires
 `Idempotency-Key`, and returns the updated `FindingDto`. Authz is Admin or
@@ -57,15 +75,19 @@ Developer with `finding.manage` on the Finding Primary Managed System. The
 target Task must exist in the same workspace and Primary Managed System. The
 command decides from active canonical `(finding, task, requested_task)` links,
 not the convenience `linked_task_id`: an active link to a different Task returns
-`422 validation.failed` field code `already_linked`; an active link to the same
-Task is a `200` no-op. With no active Task link, a fresh Idempotency-Key creates
-the link and repairs even a stale non-null `linked_task_id`. Generic detach
+`422 validation.failed` field code `already_linked`; when the only active link is to
+the same Task the answer is `200`, no link is written, and a non-null
+`linked_task_id` whose Task has no active link is corrected. With no active Task link, a
+fresh Idempotency-Key creates the link and repairs even a stale non-null `linked_task_id`. A replay returns the stored
+answer and a `422` changes nothing, so neither corrects the field. Generic detach
 reconciles the convenience column through the Findings-owned seam in the same
-transaction, clearing it when no active requested_task link to a Task remains.
+transaction: a stored value without an active `requested_task` link moves to the Task with the
+oldest active link, or to null when none remains.
 An active Task Request link still counts as execution; draft Findings stay out
-of `execution=none`. Side effects are atomic: set `findings.linked_task_id`, create
-the existing `(finding, task, requested_task)` entity link, audit
-`entity_link.created` when inserted, and audit `finding_task_linked`.
+of `execution=none`. With no active Task link the side effects are atomic: set
+`findings.linked_task_id`, create the existing `(finding, task, requested_task)` entity
+link, audit `entity_link.created` when inserted, and audit `finding_task_linked`. The
+answer for the only linked Task writes neither audit event, also when it corrects the field.
 
 ## POST /findings/:id/evidence-highlights
 

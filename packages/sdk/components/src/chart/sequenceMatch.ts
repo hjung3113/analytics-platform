@@ -154,11 +154,10 @@ export function findRepeatedSequences<T>(lanes: readonly SequenceLane<T>[], opti
   }
   found.sort((a, b) => b.length - a.length || b.starts.length - a.starts.length || itemAt(a.starts, 0) - itemAt(b.starts, 0));
   // Kept sequences by each occurrence start, and each kept sequence's start set, to test cover by one sequence.
-  const byStart = new Map<number, Found[]>();
-  const startSets = new Map<Found, Set<number>>();
-  const holds = (outer: Found, q: number, length: number) => {
-    const set = startSets.get(outer)!;
-    for (let s = Math.max(0, q + length - outer.length); s <= q; s++) if (set.has(s)) return true;
+  type IndexedSequence = Found & { startSet: ReadonlySet<number> };
+  const byStart = new Map<number, IndexedSequence[]>();
+  const holds = (outer: IndexedSequence, q: number, length: number) => {
+    for (let s = Math.max(0, q + length - outer.length); s <= q; s++) if (outer.startSet.has(s)) return true;
     return false;
   };
   const kept: Found[] = [];
@@ -173,8 +172,8 @@ export function findRepeatedSequences<T>(lanes: readonly SequenceLane<T>[], opti
     }
     if (covered) continue;
     kept.push(g);
-    startSets.set(g, new Set(g.starts));
-    for (const s of g.starts) { const list = byStart.get(s); if (list) list.push(g); else byStart.set(s, [g]); }
+    const indexed: IndexedSequence = { ...g, startSet: new Set(g.starts) };
+    for (const s of g.starts) { const list = byStart.get(s); if (list) list.push(indexed); else byStart.set(s, [indexed]); }
   }
   return kept.map(g => {
     const first = itemAt(at, itemAt(g.starts, 0)); const l0 = itemAt(first, 0); const k0 = itemAt(first, 1);

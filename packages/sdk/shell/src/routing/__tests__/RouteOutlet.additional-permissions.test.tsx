@@ -110,11 +110,12 @@ describe('module menus keep the primary-only ModuleScopedId predicate (ADR-0053)
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={moduleRegistry}><Probe /><main id="platform-main" tabIndex={-1}><RouteOutlet /></main></PlatformProvider></I18nProvider>);
   }
 
-  it('the primary grant opens the menu, resolves the link, renders the screen and lets it query', () => {
+  it('the primary grant opens the menu, resolves the link, renders the screen and lets it query', async () => {
     mount(['platform:view', 'fixture:view']);
     expect(seen.canOpen('fixture:list')).toBe(true);
     expect(seen.resolveLink('fixture:list').allowed).toBe(true);
-    expect(screen.getByRole('heading', { name: 'Fixture list' })).toBeTruthy();
+    // The page frame is a lazy chunk (#4380): await it.
+    expect(await screen.findByRole('heading', { name: 'Fixture list' })).toBeTruthy();
     expect(lists.length).toBeGreaterThan(0);
   });
 

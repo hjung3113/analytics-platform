@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { insertFindingRow } from '../../../test-support/findings-fixtures.js';
+import { SHIPPED_AUDIT_EVENTS } from '../../../test-support/shipped-audit-events.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { createCheckService } from '../../permissions/check-service.js';
@@ -34,7 +35,7 @@ describe.skipIf(!runIntegration)('task request display_id assignment (#142)', ()
     migrateHandle = createDb(MIGRATE_URL);
     taskRequestsService = createTaskRequestsService({
       db: dbHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(SHIPPED_AUDIT_EVENTS),
       checkService: createCheckService({ db: dbHandle.db }),
       idempotencyService: createIdempotencyService(),
       notify: async () => {},

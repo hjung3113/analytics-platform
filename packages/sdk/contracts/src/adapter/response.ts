@@ -40,6 +40,13 @@ export type QueryRecovery = {
   deniedScope?: Exclude<PermissionRequestTarget, { kind: 'permission' }>;
 };
 
+export type ResponseCapacityReason = 'busy' | 'rate_limit';
+export type ResponseCapacity<R extends ResponseCapacityReason = ResponseCapacityReason> = {
+  reason: R;
+  /** Server delay in whole seconds, when supplied. */
+  retryAfterSeconds?: number;
+};
+
 export type ApiResponse<T> = {
   outcome: Outcome;
   data: T | null;
@@ -48,4 +55,31 @@ export type ApiResponse<T> = {
   correlationId: string;
   message?: string;
   recovery?: QueryRecovery;
+};
+
+/** The menu-query result may carry the adapter's rate-limit capacity signal alongside the ordinary read envelope. */
+export type MenuQueryResponse<T> = ApiResponse<T> & {
+  /** Adapter-derived capacity signal (HTTP 429 rate limit); never populated from a 200 envelope body. */
+  capacity?: ResponseCapacity<'rate_limit'>;
+};
+
+/**
+ * What the read answered is no longer the person's to see: access was refused, the answer is over the limit, or the server says asking
+ * again will not help (`retryable: false` on an `error` or `timeout`). A client that holds values of an earlier answer of the same read
+ * withdraws them, and shows none again until the read answers (`isAnswered`). A failure without that explicit `false` may still pass, so
+ * it is not lost, and neither is a read without an answer (`null`) (#4702).
+ * The Kernel's `QueryState.previousResult` is not such a copied value: within the current open read identity, only refused access, a closed
+ * gate or a request that was not sent clears it. The panel greys it and shows its time, and the renderer uses `{ stale }` to block actions on it.
+ */
+export const isLostRead = (response: Pick<ApiResponse<unknown>, 'outcome' | 'recovery'> | null): boolean => {
+  switch (response?.outcome) {
+    case 'forbidden':
+    case 'too_large': return true;
+    case 'error':
+    case 'timeout': return response.recovery?.retryable === false;
+    case 'ok':
+    case 'empty':
+    case undefined:
+    default: return false;
+  }
 };

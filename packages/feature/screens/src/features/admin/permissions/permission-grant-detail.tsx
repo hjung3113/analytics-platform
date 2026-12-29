@@ -1,5 +1,5 @@
 import { OutlineBadge } from '../../../ui/index';
-import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle, personFallbackLabel, personLoginId } from '@ap/ui';
+import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle, personFallbackLabel, personLoginId, requestFormExit } from '@ap/ui';
 import * as React from 'react';
 import type { ReactNode } from 'react';
 
@@ -83,6 +83,8 @@ export function PermissionGrantDetail({
   const { lang = 'ko' } = useHostSeam();
   const copy = PERMISSION_GRANTS_COPY[lang];
   const { kind, item } = permission;
+  const exitRef = React.useRef<((proceed: () => void) => void) | null>(null);
+  const requestClose = () => requestFormExit(exitRef, onClose);
   // Passive cache observer: the parent console owns the workspace-actors fetch, so opening or reopening detail adds no request.
   const workspaceActors = useWorkspaceActors({ enabled: false });
   const directoryState = classifyActorDirectory(workspaceActors);
@@ -192,6 +194,7 @@ export function PermissionGrantDetail({
         impactText={revokeImpact}
         onGrantRevoked={onGrantRevoked}
         onSuccess={onSuccess}
+        exitRef={exitRef}
       />
     </div>
   );
@@ -200,7 +203,7 @@ export function PermissionGrantDetail({
   const title = `${actorName} · ${permissionName}`;
 
   if (renderDetail) {
-    return renderDetail({ title, subtitle: heading, body, requestClose: onClose });
+    return renderDetail({ title, subtitle: heading, body, requestClose });
   }
 
   return (
@@ -221,7 +224,7 @@ export function PermissionGrantDetail({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label={copy.closePanel}
           >
             {copy.close}

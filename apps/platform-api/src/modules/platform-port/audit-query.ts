@@ -2,7 +2,7 @@
 // the reference semantics of packages/host/mock-server/src/audit.ts: unknown keys, wrong types, bad
 // ranges and unparsable instants are all one malformed-query answer, never a coercion.
 
-import { PLATFORM_AUDIT_ACTIONS, type PlatformAuditAction } from './audit-actions.js';
+import { PLATFORM_AUDIT_ACTIONS, type PlatformAuditAction } from '../core/audit/index.js';
 
 /**
  * An opaque, case-sensitive subject-type token (ADR-0101): no trimming or normalization. Accepting a filter never
@@ -10,9 +10,6 @@ import { PLATFORM_AUDIT_ACTIONS, type PlatformAuditAction } from './audit-action
  * this server copy with @ap/contracts/vocab.json.
  */
 export const AUDIT_TYPE_TOKEN = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;
-
-/** Entity types `getEntity` and `entityAudit` answer (platform ADR-0069 decision 9): the shared read gate's types. */
-export const ENTITY_READABLE_TYPES = ['voc', 'finding', 'task'] as const;
 
 export const AUDIT_SOURCES = ['user', 'system'] as const;
 export type PlatformAuditSource = (typeof AUDIT_SOURCES)[number];
@@ -46,9 +43,6 @@ export interface ParsedAuditQuery {
   pageSize: number;
   sort: { field: AuditSortField; desc: boolean };
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const isUuid = (value: string): boolean => UUID.test(value);
 
 // Full ISO-8601 datetime with a REQUIRED zone (Z/z/±HH:MM/±HHMM), calendar-validated:
 // same grammar as `instantEpochMs` in the platform contracts.

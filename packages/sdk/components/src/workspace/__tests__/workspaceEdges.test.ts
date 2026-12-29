@@ -1,9 +1,12 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../state/commands';
 import { readWorkspace } from '../state/read';
 import { storedPercent } from '../../../../../../tooling/test-support/storedPercent'; // O-1 owner decision
 import { clampFloatingPanel } from '../../dock/schema';
-import { readEngineStructure, toEngineLayout } from '../../dock/engineModel';
+import { drawDock } from '../../dock/layoutGeometry';
+import { drawnBounds } from '../../dock/__tests__/drawnBounds';
+import { floatingGestureMinimum } from '../../dock/useDockFloat';
 import { decodeV1Tree } from '../../dock/percent';
 import { workspacePreferenceRecord } from './workspacePreferenceSeed';
 
@@ -48,17 +51,23 @@ describe('workspace edge preference (#2435)', () => {
     expect(observe(state).collapsed).toEqual({ side: 'left' });
     expect(clampFloatingPanel(box, { width: 800, height: 600 })).toEqual({ ...box, x: 240, y: 0 });
   });
-  it('floating round-trips the engine model without joining the grid', () => {
-    const state = observe(applyCommand(readWorkspace(null, spec, ctx), { type: 'float', panelId: box.panelId, box }, ctx));
-    const engine = toEngineLayout({ mode: 'fit', root: decodeV1Tree(state.layout)! }, spec.panelIds.map(id => ({ id, title: id })), { width: 100, height: 80 }, { width: 800, height: 600 }, state.floating);
-    expect(readEngineStructure(engine.grid, decodeV1Tree(state.layout)!)).toEqual(state.layout);
-    const floating = engine.floatingGroups?.map(({ data, position }) => ({
-      panelId: data.views[0], x: position.left, y: position.top, width: position.width, height: position.height,
-    }));
-    expect(floating).toEqual([{ ...box, x: 240, y: 0 }]);
+  it('round-trips the stored dock tree and positions a float outside it', () => {
+    const moved = applyCommand(readWorkspace(null, spec, ctx), { type: 'float', panelId: box.panelId, box }, ctx);
+    const state = observe(moved);
+    const restored = readWorkspace(JSON.parse(JSON.stringify(moved)), spec, ctx);
+    expect(observe(restored).layout).toEqual(state.layout);
+    const drawing = drawDock({ mode: 'fit', root: decodeV1Tree(state.layout)! }, new Map(), { width: 100, height: 80 }, null, state.floating ?? []);
+    expect(drawing.groups.filter(group => !group.float).flatMap(({ group }) => group.panels)).toEqual(['main', 'other']);
+    const floats = drawing.groups.filter(group => group.float);
+    expect(floats).toHaveLength(1);
+    const floating = floats[0]!;
+    const frame = document.createElement('div');
+    for (const [key, value] of Object.entries(floating.box)) frame.style.setProperty(`--dock-group-${key}`, String(value));
+    expect({ panelId: floating.group.active, ...drawnBounds(frame, 800, 600) }).toEqual({ ...box, x: 240, y: 0 });
   });
   it('caps a floated panel minimum to its clamped box, keeping oversized content scrollable', () => {
-    const engine = toEngineLayout({ mode: 'fit', root: { type: 'group', panels: ['main'], active: 'main' } }, [{ id: 'main', title: 'Main' }, { id: 'side', title: 'Side', minWidth: 900, minHeight: 800 }], { width: 100, height: 80 }, { width: 800, height: 600 }, [box]);
-    expect(engine.panels.side).toMatchObject({ minimumWidth: 560, minimumHeight: 440 });
+    const displayed = clampFloatingPanel(box, { width: 800, height: 600 });
+    expect(floatingGestureMinimum(displayed, { minWidth: 900, minHeight: 800 }, { width: 100, height: 80 }))
+      .toEqual({ width: 560, height: 440 });
   });
 });

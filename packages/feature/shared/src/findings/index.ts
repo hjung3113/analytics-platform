@@ -7,7 +7,7 @@ import {
   EVIDENCE_HIGHLIGHT_IMPORTANCES,
 } from '../enums/findings.js';
 
-import { listLimitSchema, listPageSchema } from '../list-page.js';
+import { listLimitSchema, listPageSchema } from '../core/list-page.js';
 import { surveyTypeSchema } from '../surveys/dto.js';
 
 import { findingStatusSchema } from './status.js';
@@ -23,6 +23,12 @@ export type {
 
 export { findingStatusSchema } from './status.js';
 export type { FindingStatus } from './status.js';
+
+export const findingOwnerCandidatesSchema = z.strictObject({
+  actors: z.array(z.strictObject({ id: z.string().uuid(), display_name: z.string() })),
+});
+
+export type FindingOwnerCandidates = z.infer<typeof findingOwnerCandidatesSchema>;
 
 export const findingSeveritySchema = z.enum(FINDING_SEVERITIES);
 

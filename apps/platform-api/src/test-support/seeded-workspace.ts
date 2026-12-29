@@ -23,6 +23,11 @@ const SEEDED_WORKSPACE_TABLES = [
   'knowledge.equipment_model',
   'knowledge.vendor',
   'knowledge.process_category',
+  // Findings, Tasks and their links reference Managed Systems and actors.
+  'core.entity_links',
+  'finding.findings',
+  'task.tasks',
+  'task_request.task_requests',
   // Slice 3 VOC fixtures (ON DELETE CASCADE removes conversation and seed-decision children).
   'voc.vocs',
   // Permission rows before actors.
@@ -34,6 +39,7 @@ const SEEDED_WORKSPACE_TABLES = [
   'core.notifications',
   'core.sessions',
   // Workspace-owned core rows before core.workspaces.
+  'core.responsibility_default_failures',
   'core.workspace_settings',
   'core.analytics_areas',
   'core.managed_systems',

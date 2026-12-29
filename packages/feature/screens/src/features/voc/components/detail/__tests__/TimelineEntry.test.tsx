@@ -49,6 +49,23 @@ describe('<TimelineEntry>', () => {
     expect(unavailable).not.toHaveAttribute('title');
   });
 
+  it('draws the focus ring beside the content, not over the kind badge, and inside the entry vertically', () => {
+    const { container } = render(<TimelineEntry entry={{ ...BASE, kind: 'reporter_reply', visibility: 'reporter' }} />);
+    const root = container.firstElementChild;
+    expect(root).toHaveClass(
+      'relative',
+      'focus-visible:after:absolute',
+      'focus-visible:after:inset-y-0',
+      'focus-visible:after:-inset-x-1.5',
+      'focus-visible:after:pointer-events-none',
+      'focus-visible:after:ring-2',
+      'focus-visible:after:ring-inset',
+      'focus-visible:after:ring-focus-ring',
+    );
+    // The entry itself keeps no ring and no side padding, so its text, badge and divider stay where they are.
+    expect(root?.className).not.toMatch(/(^|\s)(focus-visible:ring-|-?[mp]x-)/);
+  });
+
   it('renders "담당자 답변" kind chip', () => {
     const entry: ConversationEntry = { ...BASE, kind: 'public_update', visibility: 'public' };
     render(<TimelineEntry entry={entry} />);

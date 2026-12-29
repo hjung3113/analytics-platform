@@ -5,9 +5,12 @@ import { useColumnPreferences } from '../useColumnPreferences';
 
 let controller: PreferenceController | null = null;
 const loading = { status: 'loading', failure: null, version: 0 } as const;
+vi.mock('@ap/kernel/host', async original => ({
+  ...await original<typeof import('@ap/kernel/host')>(),
+  useHostPlatformSelectorOptional: <T,>(selector: (platform: { session: { user: { id: string } } }) => T) => selector({ session: { user: { id: 'alice' } } }),
+}));
 vi.mock('@ap/kernel', async original => ({
   ...await original<typeof import('@ap/kernel')>(),
-  usePlatformOptional: () => ({ session: { user: { id: 'alice' } } }),
   usePreferenceController: () => controller,
   usePreferenceState: () => loading,
 }));

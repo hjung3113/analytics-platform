@@ -12,12 +12,11 @@ describe('read-only horizontal row group labels (#2326)', () => {
   it.each([26, undefined])('draws one label per consecutive run with rowPitch=%s without changing category identity', rowPitch => {
     const option = buildChartOption(baselineInput({ rowGroups, rowPitch })) as {
       grid: { left: number; top: number; bottom: number; containLabel: boolean };
-      yAxis: { data: string[]; axisLabel: { formatter: (value: string) => string } };
+      yAxis: { data: string[]; axisLabel: { fitNames: object } };
       series: { id?: string; type?: string; clip?: boolean; data: unknown[] }[];
     };
     expect(option.yAxis.data).toEqual(['R1', 'R2', 'R3', 'R4']);
-    expect(option.yAxis.axisLabel.formatter('R1')).toBe('PM1');
-    expect(option.yAxis.axisLabel.formatter('R2')).toBe('{active|PM2}');
+    expect(option.yAxis.axisLabel.fitNames).toMatchObject({ names: ['PM1', 'PM2', 'PM1', 'PM3'], bold: { row: 'R2' } });
     // #2356: the gutter is the group column plus the row-label column, both sized to their text; short row labels leave no gap.
     expect(option.grid.left).toBeLessThan(ROW_LABEL_GUTTER);
     expect(option.grid).toMatchObject({ top: 16, bottom: 44, containLabel: false });
@@ -31,11 +30,11 @@ describe('read-only horizontal row group labels (#2326)', () => {
 
 it.each([26, undefined])('keeps row groups and category coordinates in startAlign, rowPitch=%s', rowPitch => {
   const option = buildChartOption(baselineInput({ startAlign: true, rowGroups, rowPitch })) as {
-    yAxis: { data: string[]; axisLabel: { formatter: (x: string) => string } };
+    yAxis: { data: string[]; axisLabel: { fitNames: object } };
     series: { id?: string; type?: string; clip?: boolean; data: unknown[] }[];
   };
   expect(option.yAxis.data).toEqual(['R1', 'R2', 'R3', 'R4']);
-  expect(option.yAxis.axisLabel.formatter('R2')).toBe('{active|PM2}');
+  expect(option.yAxis.axisLabel.fitNames).toMatchObject({ names: ['PM1', 'PM2', 'PM1', 'PM3'], bold: { row: 'R2' } });
   // Each datum keeps its category coordinates first and carries what it says: its name under the header (#3470).
   const labels = option.series.find(s => s.type === 'custom' && s.clip === false)!.data as { value: number[]; name: string; header: string }[];
   expect(labels.map(label => [label.value, label.name, label.header])).toEqual([[[0, 1], 'EQ001', '설비'], [[2, 2], 'EQ002', '설비'], [[3, 3], 'EQ001', '설비']]);

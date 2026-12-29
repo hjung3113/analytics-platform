@@ -22,6 +22,7 @@ export function createPageNavigation(initialUrl: string, isBlocked: () => boolea
   let seenFocus = focusKeyOf(initialUrl);
   let claimsDetail = seenFocus === null;
   const listeners = new Map<() => void, unknown>();
+  const notify = () => { listeners.forEach((_owner, listener) => listener()); };
   const keeperGone = () => {
     const currentKeepers = keepers;
     return currentKeepers !== null && ![...listeners.values()].some(owner => currentKeepers.has(owner));
@@ -50,6 +51,15 @@ export function createPageNavigation(initialUrl: string, isBlocked: () => boolea
       // A kernel rewrite is not the user opening the panel. Keep the claim, but see the new key.
       seenFocus = focusKeyOf(next);
     },
+    /** Another live tab was brought forward (ADR-0190): a new screen, so no request carries over, and nobody claims focus for it. */
+    activate(next: string) {
+      generation += 1;
+      url = next;
+      pending = null;
+      keepers = null;
+      seenFocus = focusKeyOf(next);
+      claimsDetail = false;
+    },
     /** The alias entry was replaced by its canonical address (ADR-0093): same arrival, new path. Keeps a pending request. */
     redirect(next: string) {
       url = next;
@@ -63,12 +73,18 @@ export function createPageNavigation(initialUrl: string, isBlocked: () => boolea
       keepers = null;
       if (pending) claimsDetail = focusKeyOf(target) === null;
     },
+    /** The title of the shown page takes focus although nobody arrives: a control of the host that had it is gone, such as a closed tab's. */
+    requestPage() {
+      pending = { generation, path: pathOf(url), focus: 'page' };
+      keepers = null;
+      notify();
+    },
     // A mounted blocked main screen subscribes for its title's arrival. Without a consumer, even page focus must expire.
     cancel(preservePage = false) {
       if (preservePage && pending?.focus === 'page' && listeners.size > 0 && !keeperGone()) keepers ??= new Set(listeners.values());
       else { pending = null; keepers = null; }
     },
-    notify() { listeners.forEach((_owner, listener) => listener()); },
+    notify,
     /** `owner` names the screen instance across its own re-subscriptions; without one, each listener is its own owner. */
     subscribe(listener: () => void, owner: unknown = listener) {
       listeners.set(listener, owner);
@@ -84,4 +100,4 @@ export function createPageNavigation(initialUrl: string, isBlocked: () => boolea
     claimsDetailFocus() { return claimsDetail; },
   };
 }
-export type PageNavigation = Pick<ReturnType<typeof createPageNavigation>, 'requestReturn' | 'consume' | 'subscribe' | 'claimsDetailFocus'>;
+export type PageNavigation = Pick<ReturnType<typeof createPageNavigation>, 'requestReturn' | 'requestPage' | 'consume' | 'subscribe' | 'claimsDetailFocus'>;

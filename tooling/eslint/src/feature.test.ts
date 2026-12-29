@@ -105,6 +105,18 @@ describe('feature full-source presets: correctness policy carried over from the 
   });
 });
 
+describe('feature full-source presets: generated output', () => {
+  // The core boot test writes `apps/platform-api/build/core-boot-*/`, and a killed run leaves it there (#4466).
+  it('skips a build folder and keeps linting a source file named build', async () => {
+    for (const dir of [SERVER, SHARED, UI]) {
+      const cwd = path.join(REPO_ROOT, dir);
+      const eslint = new ESLint({ cwd, overrideConfigFile: true, overrideConfig: PACKAGES[dir].preset });
+      expect(await eslint.isPathIgnored(path.join(cwd, 'build/core-boot-x/out/index.js')), dir).toBe(true);
+      expect(await eslint.isPathIgnored(path.join(cwd, 'src/build.ts')), dir).toBe(false);
+    }
+  });
+});
+
 describe('server preset: type-aware no-floating-promises (#1972)', () => {
   // The project service opens only files on disk, so the probe text is linted under an existing source path.
   const code = 'export async function f(p: Promise<void>) {\n  p;\n  await p;\n}\n';
@@ -293,6 +305,12 @@ describe('feature screens preset: the UI rules plus the restyled-component check
     expect(await lint(SCREENS, 'src/probe.ts', 'export const k = () => window.crypto.randomUUID();\n')).toContain('ap/no-browser-random-uuid');
     expect(await lint(SCREENS, 'src/__tests__/probe.test.ts', 'export const k = () => crypto.randomUUID();\n')).toContain('ap/no-browser-random-uuid');
     expect(await lint(SCREENS, 'src/ui/probe.ts', 'export const k = () => crypto.randomUUID();\n')).toContain('ap/no-browser-random-uuid');
+  }, 60_000);
+
+  it('asks the ui package whether nobody holds the focus, except in tests (#4971)', async () => {
+    const direct = 'export const a = () => document.activeElement === document.body;\n';
+    expect(await lint(SCREENS, 'src/probe.ts', direct)).toContain('ap/no-raw-focus-body');
+    expect(await lint(SCREENS, 'src/__tests__/probe.test.ts', direct)).not.toContain('ap/no-raw-focus-body');
   }, 60_000);
 
   it('formats instants and numbers through the formatters, except the screens\' own formatter source and tests (#2181)', async () => {

@@ -11,7 +11,7 @@ QueryBarProps | type | type QueryBarProps = { historySlot?: ReactNode; label?: {
 ReviewAction | type | type ReviewAction = 'approve' | 'reject' | 'withdraw'
 RouteOutlet | function | function RouteOutlet(): import("react").JSX.Element
 ScopeSelector | function | function ScopeSelector({ layout }: { layout?: 'bar' | 'chip'; }): import("react").JSX.Element
-ScreenOutlet | function | function ScreenOutlet(): import("react").JSX.Element | null
+ScreenOutlet | function | function ScreenOutlet(): React.JSX.Element | null
 # reachable types
 RailSidebar | type | type RailSidebar = { collapsed: boolean; platform: boolean; setCollapsed: (collapsed: boolean) => void; }
 reviewLabels | const | const reviewLabels: { readonly comparison: "savedViewReviewCopies"; readonly edit: "savedViewReviewEditRequest"; readonly publication: "savedViewReviewPublication"; }

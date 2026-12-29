@@ -218,14 +218,14 @@ describe('alternative drill bases', () => {
   const endpoint = defineEndpoint<{ room: string | null; basis?: string }, null>({ id: 'fixture.bases', menuId: 'bases', permission: 'platform:view', requiresScope: false, context: {}, paramKeys: { room: true, basis: true }, kinds: [], mergeTimeDomain: false });
   const from = `${path}?v=1&drillRoom=PHOTO&roomBasis=alt&drillStgroup=A&groupBasis=alt&row=r1`;
   function mountBases(href: string, { queryProbe, savedViews, removedBases, legacySelector }: { queryProbe?: boolean; savedViews?: ReturnType<typeof createFakeSavedViewStore>; removedBases?: boolean; legacySelector?: boolean } = {}) {
-    const bases = [{ id: 'alt', label: 'Alternative' }, { id: 'other', label: 'Other' }, { id: 'denied', label: 'Denied' }];
+    const bases = [{ id: 'alt', label: 'Alternative' }, { id: 'other', label: 'Other' }, { id: 'denied', label: 'Denied' }, { id: 'withRow', label: 'With row' }];
     const menu = entry({
       id: 'bases', path: '/bases', pageKeys: [...keys, 'row'], contextResetKeys: keys,
       ...(savedViews ? { context: { ...noContext, time: 'apply' }, features: { ...features, savedView: true }, savedViewSupport: { ...support, contextKeys: ['time'] }, query: { mode: 'apply', ...(legacySelector ? {} : { autoApplyDefault: true }) } } : {}),
       drill: { levels: [
         { ...level('drillRoom', '공정', 'Process'), basisKey: 'roomBasis', bases: removedBases ? [] : bases },
         { ...level('drillStgroup', 'StGroup', 'StGroup'), basisKey: 'groupBasis', bases },
-      ], resetKeys: ['row'], isBasisAvailable: (_key, id) => id !== 'denied' },
+      ], resetKeys: ['row'], isBasisAvailable: (_key, id, _context, _can, page) => id !== 'denied' && (id !== 'withRow' || page.some(([key]) => key === 'row')) },
     });
     const withBases = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [...registry.menus, menu] });
     window.history.replaceState(null, '', href);
@@ -319,6 +319,39 @@ describe('alternative drill bases', () => {
     expect(dispatchUrls).toEqual([`${path}?v=1&drillRoom=PHOTO&roomBasis=alt`]);
     act(() => { drill!.enter('drillStgroup', 'B'); });
     expect(drill!.rejectedBasis).toBeNull();
+  });
+
+  it('refuses an unavailable basis without writing the address and reports it until the next move', () => {
+    mountBases(from);
+    const push = vi.spyOn(window.history, 'pushState');
+    vi.mocked(window.history.replaceState).mockClear();
+    const onWritten = vi.fn();
+    act(() => { drill!.enter('drillStgroup', 'B', { basis: 'denied', page: { row: 'r2' }, onWritten }); });
+    expect(url()).toBe(from);
+    expect(push).not.toHaveBeenCalled();
+    expect(window.history.replaceState).not.toHaveBeenCalled();
+    expect(onWritten).not.toHaveBeenCalled();
+    expect(drill!.rejectedBasis).toEqual({ levelKey: 'drillStgroup', addressKept: true });
+    act(() => { drill!.enter('drillStgroup', 'B', { basis: 'other' }); });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(drill!.rejectedBasis).toBeNull();
+  });
+
+  it.each(['enter', 'setPage'] as const)('refuses the picked basis through %s even when the same write also invalidates an inherited one', how => {
+    const start = `${path}?v=1&drillRoom=PHOTO&roomBasis=withRow&row=r1`;
+    mountBases(start);
+    const push = vi.spyOn(window.history, 'pushState');
+    vi.mocked(window.history.replaceState).mockClear();
+    const onWritten = vi.fn();
+    act(() => {
+      if (how === 'enter') drill!.enter('drillStgroup', 'B', { basis: 'withRow', onWritten });
+      else host!.setPage({ drillStgroup: 'B', groupBasis: 'withRow' }, { onWritten });
+    });
+    expect(url()).toBe(start);
+    expect(push).not.toHaveBeenCalled();
+    expect(window.history.replaceState).not.toHaveBeenCalled();
+    expect(onWritten).not.toHaveBeenCalled();
+    expect(drill!.rejectedBasis).toEqual({ levelKey: 'drillStgroup', addressKept: true });
   });
 
   it('recovers the first rejected basis before reporting a later orphan basis', () => {
@@ -418,12 +451,34 @@ describe('drill.resetKeys (06 §6.4)', () => {
     expect(drill!.trail.map(step => step.value)).toEqual(['PHOTO']);
   });
 
+  it('writes extra page keys together with enter and goTo while keeping drill keys under kernel control', () => {
+    mount('/mars/rows?v=1&drillRoom=PHOTO&row=r1');
+    const push = vi.spyOn(window.history, 'pushState');
+    act(() => { drill!.enter('drillRoom', 'ETCH', { page: { row: 'r2' } }); });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(new URLSearchParams(location.search).get('row')).toBe('r2');
+    act(() => { drill!.goTo(0, { page: { row: 'r3' } }); });
+    expect(push).toHaveBeenCalledTimes(2);
+    expect(new URLSearchParams(location.search).get('row')).toBe('r3');
+    expect(drill!.trail).toEqual([]);
+    expect(() => drill!.enter('drillRoom', 'ETCH', { page: { drillRoom: 'PHOTO' } })).toThrow();
+    expect(() => drill!.goTo(0, { page: { drillRoom: 'PHOTO' } })).toThrow();
+    expect(push).toHaveBeenCalledTimes(2);
+  });
+
   it('a direct setPage that changes a level value drops the reset key; an unchanged level keeps it', () => {
     mount('/mars/rows?v=1&drillRoom=PHOTO&row=r1');
     act(() => { host!.setPage({ drillRoom: 'PHOTO', sort: 'name' }); });
     expect(url()).toBe('/mars/rows?v=1&row=r1&drillRoom=PHOTO&sort=name');
     act(() => { host!.setPage({ drillRoom: 'ETCH' }); });
     expect(url()).toBe('/mars/rows?v=1&sort=name&drillRoom=ETCH');
+  });
+
+  it('reads only the enumerable keys of a patch', () => {
+    const start = '/mars/rows?v=1&drillRoom=PHOTO&row=r1';
+    mount(start);
+    act(() => { host!.setPage(Object.defineProperty({ sort: 'name' }, 'drillRoom', { value: 'ETCH' })); });
+    expect(url()).toBe(`${start}&sort=name`);
   });
 
   it('a menu without resetKeys keeps unrelated keys on a drill step', () => {

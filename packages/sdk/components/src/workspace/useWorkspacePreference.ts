@@ -1,61 +1,50 @@
-import { useLayoutEffect, useRef } from 'react';
-import { owedPreference, type LocalEdit, type ScopeSession } from './state/scope';
-import { holdWorkspacePreference, resolveWorkspaceStorage, scopedWorkspaceStorage, writeWorkspacePreference, WORKSPACE_WRITE_DELAY_MS, type WorkspaceStorageTarget, type workspaceStorageKeys } from './state/storage';
-import type { WorkspaceState } from './state/types';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { PanelWorkspaceStorage, WorkspaceKeys } from './state/storage';
+import {
+  createMemoryHandle,
+  createPaneOwner,
+  holdWorkspace,
+  type PaneEnv,
+  type PaneView,
+  type WorkspaceHandle,
+} from './state/store';
 
 export function useWorkspacePreference({
-  keys, storageTarget, session, stored, edit, declaredIds, readOnly,
+  keys,
+  storage,
+  view,
+  env,
+  onView,
 }: {
-  keys: ReturnType<typeof workspaceStorageKeys> | null;
-  storageTarget: WorkspaceStorageTarget;
-  session: ScopeSession;
-  stored: WorkspaceState;
-  edit: LocalEdit | null;
-  declaredIds: readonly string[];
-  readOnly: boolean;
+  keys: WorkspaceKeys | null;
+  storage: PanelWorkspaceStorage | undefined;
+  view: PaneView;
+  env: PaneEnv;
+  onView: (view: PaneView, reopened: boolean) => void;
 }) {
-  const { scope, departure } = session;
-  const pending = useRef<(() => void) | null>(null);
-  const keyId = keys?.current;
-  const { storage } = resolveWorkspaceStorage(storageTarget);
+  const keyId = keys?.current ?? null;
+  const [owner] = useState(createPaneOwner);
+  const handleRef = useRef<WorkspaceHandle | null>(null);
 
+  // 1. H: hold the entry while mounted.
   useLayoutEffect(() => {
-    if (keyId === undefined) return;
-    const flush = () => pending.current?.();
-    window.addEventListener('pagehide', flush);
+    const handle = keys ? holdWorkspace(keys, storage, onView, owner) : createMemoryHandle(onView, owner);
+    handleRef.current = handle;
     return () => {
-      window.removeEventListener('pagehide', flush);
-      flush();
+      handle.release();
     };
-  }, [keyId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `keyId` keeps the entry identity across new `keys` object or `storage` adapter identities for the same key.
+  }, [keyId, onView, owner]);
 
+  // 2. T: update the entry's write target without touching pending edits or opening identity.
   useLayoutEffect(() => {
-    if (keyId !== undefined) return holdWorkspacePreference({ current: keyId }, storage);
-  }, [keyId, storage]);
+    handleRef.current?.retarget(storage);
+  }, [storage]);
 
+  // 3. P: present the committed view and env so the handle adopts render-derived views by lineage and owes tokens.
   useLayoutEffect(() => {
-    if (!departure || departure.edit.consumed || keyId === undefined) return;
-    departure.edit.consumed = true;
-    const target = departure.scope === undefined ? storage : scopedWorkspaceStorage(departure.scope, storage);
-    writeWorkspacePreference({ current: keyId }, departure.state, target);
-  }, [departure, keyId, storage]);
+    handleRef.current?.present(view, env);
+  });
 
-  useLayoutEffect(() => {
-    const state = owedPreference({ session, state: stored, edit, declaredIds, writable: keyId !== undefined && !readOnly });
-    if (!state || !edit || keyId === undefined) return;
-    const target = scope === undefined ? storage : scopedWorkspaceStorage(scope, storage);
-    const flush = () => {
-      pending.current = null;
-      clearTimeout(timer);
-      if (edit.consumed) return;
-      edit.consumed = true;
-      writeWorkspacePreference({ current: keyId }, state, target);
-    };
-    const timer = setTimeout(flush, WORKSPACE_WRITE_DELAY_MS);
-    pending.current = flush;
-    return () => {
-      clearTimeout(timer);
-      pending.current = null;
-    };
-  }, [session, stored, edit, declaredIds, keyId, scope, storage, readOnly]);
+  return handleRef;
 }

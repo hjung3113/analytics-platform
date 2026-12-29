@@ -5,14 +5,23 @@
 // `code: 'auth.session_invalid'` (HTTP 401) — the public contract treats
 // "no cookie", "revoked", and "expired" identically so the boundary doesn't
 // leak whether a session ever existed.
+//
+// A request may name the Actor its screen belongs to (`SESSION_ACTOR_HEADER`, #4342). When that is not the Actor of the
+// cookie session, the answer is the same 401. Only the server can compare the two: the browser attaches the cookie it
+// holds when the request leaves. The comparison follows `loadAndTouch`, which finds the Actor and touches the session in
+// one statement: asking first would add a query to every request, and the touch only records that this cookie was used,
+// as it does for the other refusals after it.
 
 import type { FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
+import { SESSION_ACTOR_HEADER } from '@ap/feature-shared/core';
 import { sendError } from '../lib/errors.js';
 import { tokenSessionOf } from '../modules/api-tokens/request-state.js';
 import type { SessionService } from '../modules/auth/session-service.js';
 import { markAuthGuard } from './route-auth.js';
 
 export const SESSION_COOKIE_NAME = 'platform_session';
+
+const ACTOR_HEADER = SESSION_ACTOR_HEADER.toLowerCase();
 
 export function requireSession(sessionService: SessionService): preHandlerHookHandler {
   // An async preHandler that sends a reply must return it: otherwise Fastify still runs the route
@@ -31,6 +40,10 @@ export function requireSession(sessionService: SessionService): preHandlerHookHa
     const loaded = await sessionService.loadAndTouch(cookie);
     if (!loaded) {
       return sendError(reply, 'auth.session_invalid', 'session not active');
+    }
+    const requestedActor = req.headers[ACTOR_HEADER];
+    if (requestedActor !== undefined && requestedActor !== loaded.session.actorId) {
+      return sendError(reply, 'auth.session_invalid', 'session belongs to another actor');
     }
     req.session = {
       session_id: loaded.session.id,

@@ -206,6 +206,9 @@ export const pgSearchPort: SearchPort = {
         SELECT 'title' AS kind, it.title AS text, 0 AS ord FROM items it WHERE lower(it.title) LIKE ${like}
         UNION SELECT 'eventKey', k.k, 1 FROM keys k WHERE lower(k.k) LIKE ${like} OR ${eventPartSql('lower(k.k)')} LIKE ${like}
       ) s ORDER BY ord, text LIMIT ${limit}`);
-    return rowsOf<{ kind: 'title' | 'eventKey'; text: string }>(res).map((r) => ({ kind: r.kind, text: r.text }));
+    return rowsOf<{ kind: 'title' | 'eventKey'; text: string }>(res).map((r) => ({
+      kind: r.kind,
+      text: r.text,
+    } satisfies Suggestion));
   },
 };

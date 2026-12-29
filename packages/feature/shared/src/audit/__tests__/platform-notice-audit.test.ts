@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS, auditEventTypeSchema } from '../../enums/audit-events.js';
+import { PLATFORM_NOTICE_AUDIT_EVENT_DETAIL_SCHEMAS, PLATFORM_NOTICE_AUDIT_EVENT_TYPES } from '../../core/audit/platform-notice.js';
 
 describe('platform_notice_* audit detail', () => {
   it.each(['platform_notice_created', 'platform_notice_updated', 'platform_notice_deleted', 'platform_notice_restored'])(
     '%s is a registered event type',
     (type) => {
-      expect(auditEventTypeSchema.parse(type)).toBe(type);
+      expect(PLATFORM_NOTICE_AUDIT_EVENT_TYPES).toContain(type);
     },
   );
 
   it('accepts the revision shape of each event', () => {
-    const d = AUDIT_EVENT_DETAIL_SCHEMAS;
+    const d = PLATFORM_NOTICE_AUDIT_EVENT_DETAIL_SCHEMAS;
     expect(d.platform_notice_created.safeParse({ revision_after: 1, correlation_id: 'c' }).success).toBe(true);
     expect(
       d.platform_notice_updated.safeParse({ revision_before: 1, revision_after: 2, correlation_id: 'c' })
@@ -33,6 +33,6 @@ describe('platform_notice_* audit detail', () => {
     ['restored with prose (content)', 'platform_notice_restored', { revision_before: 2, revision_after: 3, correlation_id: 'c', content: { ko: 'x', en: 'x' } }],
     ['restored without revision_after', 'platform_notice_restored', { revision_before: 2, correlation_id: 'c' }],
   ] as const)('rejects %s', (_label, type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
+    expect(PLATFORM_NOTICE_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
   });
 });

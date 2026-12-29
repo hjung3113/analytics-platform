@@ -520,6 +520,60 @@ describe('Permission request exit and draft lifecycle', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it('asks on Back when a real guard blocks leaving the page with an unsaved personal group, and discards it on Leave', async () => {
+    const user = userEvent.setup();
+    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+    const fixed = testSession(['platform:view'], { user: { id: 'developer' } });
+    stubFetch(async (url) => {
+      const { pathname } = new URL(url, window.location.origin);
+      switch (pathname) {
+        case '/api/features/me':
+          return json({ actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'developer' }, workspace_id: 'workspace' });
+        case '/api/features/managed-systems':
+          return json({ items: [], total: 0 });
+        case '/api/features/me/permissions/declared-capabilities':
+          return json({ items: [] });
+        case '/api/features/permission-groups':
+          return json({ items: [group] });
+        case '/api/features/actors':
+          return json({ actors: [] });
+        case '/api/features/permission-requests/mine':
+          return json({ requests: [] });
+        default:
+          return json({});
+      }
+    });
+    function GoRequests() {
+      const { navigate } = usePlatform();
+      return <button type="button" onClick={() => navigate('/permission-requests')}>Go requests</button>;
+    }
+    window.history.replaceState(null, '', '/notifications');
+    render(<StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => fixed })} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+      <KernelFormSurfaceHost><TestRoutes /><GoRequests /><LeaveQuestion /></KernelFormSurfaceHost>
+    </PlatformProvider></I18nProvider></StrictMode>);
+
+    await user.click(screen.getByRole('button', { name: 'Go requests' }));
+    await user.click(await screen.findByRole('button', { name: createGroup }));
+    const dialog = await screen.findByRole('dialog', { name: createGroup });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Unsaved guarded group' } });
+
+    await act(async () => { window.history.back(); });
+    const leaveQuestion = await screen.findByRole('alertdialog', { name: 'Discard draft?' });
+    fireEvent.click(within(leaveQuestion).getByRole('button', { name: 'Stay' }));
+    expect(screen.queryByRole('alertdialog', { name: 'Discard draft?' })).toBeNull();
+    expect(within(screen.getByRole('dialog', { name: createGroup })).getByRole<HTMLInputElement>('textbox', { name: '이름' }).value).toBe('Unsaved guarded group');
+
+    await act(async () => { window.history.back(); });
+    const leaveQuestion2 = await screen.findByRole('alertdialog', { name: 'Discard draft?' });
+    fireEvent.click(within(leaveQuestion2).getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/notifications'));
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+
+    await act(async () => { window.history.forward(); });
+    await screen.findByRole('tabpanel', { name: '새 권한 요청' });
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+  });
+
   it.each([
     { status: 409, code: 'conflict.permission_group_name_taken', alert: '이미 사용 중인 권한 그룹 이름입니다.' },
     { status: 500, code: 'internal.unexpected', alert: '일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.' },
@@ -731,4 +785,93 @@ it('keeps the milestone purpose while changing the System and Analytics Area', a
   fireEvent.click(await screen.findByRole('option', { name: 'Beta reports' }));
   expect(area.textContent).toContain('Beta reports');
   expect(purpose().value).toBe(explanation);
+});
+
+it('C10: keeps Finding A and its typed progress note when row B is cancelled and a search is committed', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  function DetailSlot() {
+    const { ref } = useDetailPanelSlotHost();
+    return <aside ref={ref} />;
+  }
+  const FINDING_A = {
+    id: ID_A,
+    workspace_id: ID_A,
+    display_id: 'FND-101',
+    primary_managed_system_id: ID_A,
+    title: 'Finding Alpha',
+    summary: 'Summary A',
+    source_type: 'voc_cluster',
+    source_id: ID_A,
+    owner_actor_id: null,
+    owner_team_id: null,
+    evidence_count: 1,
+    severity: 'high',
+    confidence: 'medium',
+    status: 'active',
+    analytics_area_id: null,
+    linked_task_id: null,
+    linked_milestone_id: null,
+    created_by: ID_A,
+    created_at: '2026-11-17T00:00:00Z',
+    updated_at: '2026-11-17T00:00:00Z',
+    source: null,
+  };
+  const FINDING_B = {
+    ...FINDING_A,
+    id: ID_B,
+    display_id: 'FND-102',
+    title: 'Finding Beta',
+    summary: 'Summary B',
+  };
+  setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+  const { adapter } = switchableAdapter('developer', { featureAccess: true });
+  stubFetch(async url => {
+    const { pathname } = new URL(url, window.location.origin);
+    if (pathname === '/api/features/me') {
+      return json({ actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'admin' }, workspace_id: ID_A });
+    }
+    if (pathname === '/api/features/me/permissions/check') {
+      return json({ state: 'approved', decision: { allow: true } });
+    }
+    if (pathname === '/api/features/managed-systems') return json({ items: systems, total: systems.length });
+    if (pathname === '/api/features/analytics-areas') return json({ items: [], total: 0 });
+    if (pathname === '/api/features/actors') return json({ actors: [] });
+    if (pathname === '/api/features/findings') return json({ items: [FINDING_A, FINDING_B], page: { total: 2, has_more: false } });
+    if (pathname === `/api/features/findings/${ID_A}`) return json(FINDING_A);
+    if (pathname === `/api/features/findings/${ID_B}`) return json(FINDING_B);
+    if (pathname.endsWith('/comments')) return json({ items: [], page: { has_more: false } });
+    if (pathname.endsWith('/evidence')) return json({ items: [] });
+    return json({ items: [], total: 0 });
+  });
+  window.history.replaceState(null, '', `/flow/findings?managedSystem=${ID_A}&focus=${ID_A}`);
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+    <KernelFormSurfaceHost><DetailPanelSlotProvider><TestRoutes /><DetailSlot /><LeaveQuestion /></DetailPanelSlotProvider></KernelFormSurfaceHost>
+  </PlatformProvider></I18nProvider>);
+
+  await screen.findByText('Finding Beta');
+  const composer = await screen.findByTestId('progress-notes-composer');
+  await waitFor(() => expect(composer.querySelector('.ProseMirror')).not.toBeNull());
+  const proseMirror = composer.querySelector('.ProseMirror') as HTMLElement & {
+    editor: { commands: { setContent: (v: string) => void }; getText: () => string };
+  };
+  act(() => { proseMirror.editor.commands.setContent('Alpha unsaved note'); });
+
+  // Click Finding B -> Kernel guard asks -> choose Stay (계속 작성).
+  fireEvent.click(screen.getByText('Finding Beta'));
+  const leaveQuestion = await screen.findByRole('alertdialog', { name: 'Discard draft?' });
+  fireEvent.click(within(leaveQuestion).getByRole('button', { name: 'Stay' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Discard draft?' })).toBeNull());
+  expect(new URLSearchParams(window.location.search).get('focus')).toBe(ID_A);
+
+  // Commit a search term in Findings -> focus MUST stay Finding A and its note text MUST stay intact.
+  const searchInput = screen.getByPlaceholderText('제목 또는 ID');
+  fireEvent.change(searchInput, { target: { value: 'Alpha' } });
+  fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('Alpha'));
+  expect(new URLSearchParams(window.location.search).get('focus')).toBe(ID_A);
+  const currentProseMirror = screen.getByTestId('progress-notes-composer').querySelector('.ProseMirror') as HTMLElement & {
+    editor: { getText: () => string };
+  };
+  expect(currentProseMirror.editor.getText()).toBe('Alpha unsaved note');
 });

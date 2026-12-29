@@ -1,39 +1,47 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import type { MenuQueryState } from '@ap/kernel';
-import type { HwTimeRunQueryParams, HwTimeRuns } from '../../endpoints';
+import type { PanelInstanceInput } from '@ap/contracts';
+import { useAnalysisSelectionOutput, useAnalysisSelectionReader, type DrillNavigationOptions, type MenuQueryState } from '@ap/kernel';
+import type { HwTimeModuleType, HwTimeRunQueryParams, HwTimeRuns } from '../../endpoints';
+import { TREND_RANGE_OUTPUT } from '../../panels';
+import { resolveTrendTarget } from '../../shared/hierarchy';
 import type { MotionDateRange } from './motionRangeData';
 import { trendDateKeys } from './runTrendData';
 
 export type TrendQuery = MenuQueryState<HwTimeRunQueryParams, HwTimeRuns>;
-type TrendDates = { kind: 'pending' | 'failed' | 'none' }
+type TrendDates = { kind: 'pending' | 'none' }
+  | { kind: 'failed'; response: TrendQuery['response']; refetch: TrendQuery['refetch'] }
   | { kind: 'ready'; source: HwTimeRuns['daily']; labels: ReadonlyMap<string, string> };
 
 export function useTrendRangeDates(query: TrendQuery): TrendDates {
+  const { status, refetch } = query;
   const response = query.showingPrevious ? null : query.response;
   const source = response?.outcome === 'ok' ? response.data?.daily : undefined;
   return useMemo(() => {
-    if (!response && (query.status === 'loading' || query.status === 'refreshing')) return { kind: 'pending' };
-    if (response && response.outcome !== 'ok' && response.outcome !== 'empty') return { kind: 'failed' };
+    const failed = response ? response.outcome !== 'ok' && response.outcome !== 'empty' : status === 'done';
+    if ((!response && status !== 'done') || (failed && status === 'refreshing')) return { kind: 'pending' };
+    if (failed) return { kind: 'failed', response, refetch };
     if (!source?.length) return { kind: 'none' };
     const { dates, dayKey } = trendDateKeys(source);
     return { kind: 'ready', source, labels: new Map(dates.map(date => [dayKey(date), date])) };
-  }, [query.status, response, source]);
+  }, [status, response, source, refetch]);
 }
 
 type RangeSnapshot = {
-  local: MotionDateRange | null;
-  dragUpdate?: MotionDateRange;
+  /** The range a gesture on the trend shows before it is settled. The address holds every settled one. */
+  preview: MotionDateRange | null;
   projected: Extract<TrendDates, { kind: 'ready' }> | null;
-  trendUsesOwnConditions: boolean;
 };
-const initial: RangeSnapshot = { local: null, projected: null, trendUsesOwnConditions: false };
+const initial: RangeSnapshot = { preview: null, projected: null };
 
 export function createMotionRangeSelection() {
   let snapshot = initial;
   const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
   const update = (next: RangeSnapshot) => {
     snapshot = next;
-    for (const listener of listeners) listener();
+    notify();
   };
   return {
     subscribe(listener: () => void) {
@@ -41,37 +49,77 @@ export function createMotionRangeSelection() {
       return () => { listeners.delete(listener); };
     },
     read: () => snapshot,
-    setLocal(local: MotionDateRange | null, source?: 'drag') {
-      if (local?.from === snapshot.local?.from && local?.to === snapshot.local?.to) return;
-      update({ ...snapshot, local, dragUpdate: source === 'drag' ? local ?? undefined : undefined });
+    setPreview(preview: MotionDateRange | null) {
+      if (preview?.from !== snapshot.preview?.from || preview?.to !== snapshot.preview?.to) update({ ...snapshot, preview });
     },
     setProjectedDates(projected: RangeSnapshot['projected']) {
       if (snapshot.projected !== projected) update({ ...snapshot, projected });
     },
-    setTrendUsesOwnConditions(trendUsesOwnConditions: boolean) {
-      if (trendUsesOwnConditions === snapshot.trendUsesOwnConditions) return;
-      update({ ...snapshot, trendUsesOwnConditions });
-    },
+  };
+}
+
+export type MotionDrillPath = { type: string | null; motion: string | null; module: string | null };
+
+export function motionRangeDrillPatch(types: readonly HwTimeModuleType[], next: MotionDrillPath,
+  current: MotionDrillPath & {
+    target: string | null;
+    brush: string | null;
+  },
+): { page?: DrillNavigationOptions['page']; dropped: boolean } {
+  const { type, motion, module } = next;
+  if (type === current.type && motion === current.motion && module === current.module) return { dropped: false };
+  const { target, brush } = current;
+  const resolved = target ? resolveTrendTarget(types, target, current.type) : undefined;
+  const carriesTarget = target && resolved && (!type || resolved.type.id === type) && (!motion || resolved.motionId === motion)
+    && (!module || resolved.moduleId === module) && resolveTrendTarget(types, target, type)?.type.id === resolved.type.id;
+  const range = carriesTarget ? brush : null;
+  return {
+    page: { trend: range && !module ? target : null, [TREND_RANGE_OUTPUT.key]: range },
+    dropped: !!brush && !range,
   };
 }
 
 export type MotionRangeLink = {
   store: ReturnType<typeof createMotionRangeSelection>;
   brush: MotionDateRange | null;
-  clearBrush: () => void;
+  /** `source`: the control that asks. It goes away with the range, so the focus it had goes to the trend. */
+  clearBrush: (source: HTMLElement) => void;
+  distributionLinked: boolean;
+  toggleDistributionLink: () => void;
   trendDates: TrendDates;
-  target: { module: string; motion: string };
 };
 
+/** The range the trend holds in the address. */
+export function useTrendBrush(): MotionDateRange | null {
+  const { selection } = useAnalysisSelectionOutput(TREND_RANGE_OUTPUT.panelId, TREND_RANGE_OUTPUT.key, { subscribeHighlight: false });
+  return selection?.shape === 'range' ? selection : null;
+}
+
+/** An empty input list: the panel ignores the range and the selected equipment. */
+export const NO_INPUTS: readonly PanelInstanceInput[] = [];
+
+/**
+ * The link as one panel reads it through its declared inputs. Whether the range fits the trend's dates is not asked of the kernel: its availability
+ * follows the dates the trend draws, which «이 패널만» narrows, and has no state for a trend query that waits or failed (`useTrendRangeDates`).
+ */
+export function usePanelMotionLink(panelId: string, link?: MotionRangeLink, inputs?: readonly PanelInstanceInput[]): MotionRangeLink | undefined {
+  const { requestedFilters } = useAnalysisSelectionReader(panelId)(inputs);
+  if (!link || inputs?.length === 0) return undefined;
+  return !link.brush || requestedFilters.includes(TREND_RANGE_OUTPUT.key) ? link : { ...link, brush: null };
+}
+
 export function useMotionRangeSelection(link?: MotionRangeLink) {
-  const { local, dragUpdate, projected, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
-  if (!link?.brush) return { range: local, dragUpdate, waiting: false, trendUsesOwnConditions };
+  const { preview, projected } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
+  const dragUpdate = preview ?? undefined;
+  if (!link?.brush) return { range: preview, dragUpdate, waiting: false, failure: null };
   const { brush, trendDates: dates } = link;
-  if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending', trendUsesOwnConditions };
+  if (dates.kind === 'failed') return { range: null, dragUpdate: undefined, waiting: false, failure: dates };
+  if (preview) return { range: preview, dragUpdate, waiting: false, failure: null };
+  if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending', failure: null };
   const projectedLabels = projected?.source === dates.source ? projected.labels : undefined;
   const from = projectedLabels?.get(brush.from) ?? dates.labels.get(brush.from);
   const to = projectedLabels?.get(brush.to) ?? dates.labels.get(brush.to);
-  return { range: from && to && from <= to ? { from, to } : null, dragUpdate: undefined, waiting: false, trendUsesOwnConditions };
+  return { range: from && to && from <= to ? { from, to } : null, dragUpdate: undefined, waiting: false, failure: null };
 }
 
 const fallbackSubscribe = () => () => {};

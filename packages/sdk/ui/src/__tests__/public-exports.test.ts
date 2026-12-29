@@ -34,7 +34,7 @@ const PUBLIC_EXPORTS = [
   'cn',
   'copyText',
   'isDevelopment', 'isMacPlatform', 'isProductionEnv',
-  'applyMotionPreference', 'parseMotionPreference', 'prefersReducedMotion', 'readBrowserMotionPreference',
+  'applyMotionPreference', 'motionScroll', 'parseMotionPreference', 'prefersReducedMotion', 'readBrowserMotionPreference',
   'setBrowserMotionPreference', 'subscribeMotion', 'useMotionPreference',
   'readLocalStorage', 'writeLocalStorage',
   'shortcutLabel',
@@ -49,7 +49,7 @@ const PUBLIC_EXPORTS = [
   // Domain-neutral parts retained from FeedbackOps in #443 (ADR-0046); ADR-0050 returned the coupled parts.
   // Rich content restored by ADR-0052.
   'RichEditor', 'AttachButton', 'RichContentRenderer', 'AttachmentRef', 'Mention', 'richContentPlainText', 'COMMENT_BODY_MAX',
-  'SeverityIndicator', 'ProgressMeter', 'UserAvatar', 'UserChip', 'disambiguateLabels', 'disambiguatePersonLabels', 'personFallbackLabel', 'personLabel', 'personLoginId', 'samePersonLoginId', 'ObjectRow', 'RowSelectionBar', 'PermissionBlockedPanel',
+  'SeverityIndicator', 'ProgressMeter', 'UserAvatar', 'UserChip', 'disambiguateLabels', 'disambiguatePersonLabels', 'personFallbackLabel', 'personLabel', 'personLoginId', 'samePersonLoginId', 'shortestUniqueIdSuffix', 'ObjectRow', 'RowSelectionBar', 'PermissionBlockedPanel',
   // Opened for the feature screens' `@ap/feature-ui` thin re-export (its consumer; ADR-0046). `TabsListBase`/`TabsTriggerBase` are the unwrapped shadcn tabs.
   'AlertDialog', 'AlertDialogAction', 'AlertDialogCancel', 'AlertDialogContent', 'AlertDialogDescription', 'AlertDialogFooter', 'AlertDialogHeader', 'AlertDialogOverlay', 'AlertDialogPortal', 'AlertDialogTitle', 'AlertDialogTrigger',
   'Avatar', 'AvatarFallback', 'AvatarImage',
@@ -60,8 +60,8 @@ const PUBLIC_EXPORTS = [
   'Sheet', 'SheetClose', 'SheetContent', 'SheetDescription', 'SheetFooter', 'SheetHeader', 'SheetOverlay', 'SheetPortal', 'SheetTitle', 'SheetTrigger',
   'Textarea', 'ToggleGroup', 'ToggleGroupItem', 'DialogContentBare', 'TabsListBase', 'TabsTriggerBase',
   'KeyboardShortcut', 'SkeletonBlocks', 'SkeletonRows',
-  'FORM_SURFACE_MESSAGES', 'FormSurfaceHost', 'FormSurfaceSubmit', 'useFormSurface',
-  'DIALOG_CONTENT_MOTION', 'POPPER_CONTENT_MOTION', 'SCRIM_MOTION', 'SELECT_CONTENT_MOTION', 'SHEET_CONTENT_MOTION', 'readMotionTiming', 'useListMotion', 'useIsTruncated', 'isToastTarget', 'useMovableHost',
+  'FORM_SURFACE_MESSAGES', 'FormSurfaceHost', 'FormSurfaceSubmit', 'requestFormExit', 'useFormSurface',
+  'DIALOG_CONTENT_MOTION', 'POPPER_CONTENT_MOTION', 'SCRIM_MOTION', 'SELECT_CONTENT_MOTION', 'SHEET_CONTENT_MOTION', 'readMotionTiming', 'useListMotion', 'useIsTruncated', 'isToastTarget', 'useMovableHost', 'isFocusUnclaimed', 'useFocusHome',
 ];
 
 it('pins the @ap/ui public export names', () => {

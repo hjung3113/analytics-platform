@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as contracts from '@ap/contracts';
-import { shortId, shortUuidsIn, disambiguateLabels, disambiguatePersonLabels, personFallbackLabel, personLabel, personLoginId, samePersonLoginId, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, type GroupMember, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
+import { shortId, shortUuidsIn, disambiguateLabels, disambiguatePersonLabels, shortestUniqueIdSuffix, personFallbackLabel, personLabel, personLoginId, samePersonLoginId, NO_FEATURES, formatWallClock, betweenOrdered, filterRows, groupPage, validateFilters, type ColumnFilter, type ColumnFilterSpec, type GroupMember, RETURN_TO_KEY, carriesReturnTo, compareAuditEvents, contextCapabilities, isRecord, withoutReturnTo, type AuditEvent, type Capability, type ContextKey } from '@ap/contracts';
 
 const UUID = 'ABCDEF12-3456-7890-ABCD-EF1234567890';
 
@@ -27,6 +27,88 @@ describe('shortUuidsIn', () => {
     [`${UUID} / layout/${UUID.toLowerCase()}, legacy-id`, 'ABCDEF12… / layout/abcdef12…, legacy-id'],
   ])('displays %j as %j', (value, expected) => {
     expect(shortUuidsIn(value)).toBe(expected);
+  });
+});
+
+describe('shared VF item label qualification', () => {
+  const ITEM_A = '12345678-0000-4000-8000-000000000001';
+  const ITEM_B = '12345678-1000-4000-8000-000000000001';
+
+  it('uses the shortest unique UUID prefix and leaves non-UUID IDs complete', () => {
+    expect(shortestUniqueIdSuffix(ITEM_A, [ITEM_A, ITEM_B])).toBe('12345678-0…');
+    expect(shortestUniqueIdSuffix(ITEM_B, [ITEM_A, ITEM_B])).toBe('12345678-1…');
+    expect(shortestUniqueIdSuffix('signal-a', ['signal-a', 'signal-b'])).toBe('signal-a');
+  });
+
+  it('uses a configured suffix only for collisions and keeps the default full-ID behavior', () => {
+    expect(disambiguateLabels([
+      { id: ITEM_A, text: 'Valve timing' },
+      { id: ITEM_B, text: 'Valve timing' },
+      { id: 'legacy', text: 'Other item' },
+    ], { suffix: shortestUniqueIdSuffix })).toEqual([
+      'Valve timing · 12345678-0…',
+      'Valve timing · 12345678-1…',
+      'Other item',
+    ]);
+    expect(disambiguateLabels([
+      { id: 'first', text: 'Shared name' },
+      { id: 'second', text: 'Shared name' },
+    ])).toEqual(['Shared name · first', 'Shared name · second']);
+  });
+
+  it('reserves an authored alias even when it belongs to the same item on another request', () => {
+    const entries = [
+      { id: 'signal-a', text: 'Seal' },
+      { id: 'signal-a', text: 'Seal · signal-a' },
+      { id: 'signal-b', text: 'Seal' },
+    ];
+    const options = { suffix: shortestUniqueIdSuffix };
+    const names = ['Seal · signal-a · 2', 'Seal · signal-a', 'Seal · signal-b'];
+    expect(disambiguateLabels(entries, options)).toEqual(names);
+    expect(disambiguateLabels([...entries].reverse(), options).reverse()).toEqual(names);
+  });
+
+  it('prevents a numbered alias from taking another alias of the same item', () => {
+    const entries = [
+      { id: '3', text: 'Seal' },
+      { id: '3', text: 'Seal · 3' },
+      { id: 'signal-b', text: 'Seal' },
+      { id: 'signal-c', text: 'Seal · 3' },
+      { id: '3', text: 'Seal · 3 · 2' },
+    ];
+    const options = { suffix: shortestUniqueIdSuffix };
+    const names = [
+      'Seal · 3 · 4', 'Seal · 3 · 3', 'Seal · signal-b', 'Seal · 3 · signal-c', 'Seal · 3 · 2',
+    ];
+    expect(disambiguateLabels(entries, options)).toEqual(names);
+    expect(disambiguateLabels([...entries].reverse(), options).reverse()).toEqual(names);
+  });
+
+  it('reserves legacy names while allocating candidate and counter collisions in stable identity order', () => {
+    const firstCandidate = 'Valve timing · 12345678-0…';
+    const entries = [
+      { id: ITEM_A, text: 'Valve timing' },
+      { id: ITEM_B, text: 'Valve timing' },
+      { id: 'legacy', text: firstCandidate, qualify: false },
+      { id: 'legacy-counter', text: `${firstCandidate} · 2`, qualify: false },
+    ];
+    const suffix = (id: string, groupIds: readonly string[]) => shortestUniqueIdSuffix(id, groupIds);
+    const shouldSuffix = (id: string, text: string) =>
+      entries.some(entry => entry.id === id && entry.text === text && entry.qualify !== false);
+    const labels = disambiguateLabels(entries, {
+      suffix,
+      shouldSuffix: entry => shouldSuffix(entry.id, entry.text),
+    });
+    expect(labels).toEqual([
+      `${firstCandidate} · 3`,
+      'Valve timing · 12345678-1…',
+      firstCandidate,
+      `${firstCandidate} · 2`,
+    ]);
+    expect(disambiguateLabels([...entries].reverse(), {
+      suffix,
+      shouldSuffix: entry => shouldSuffix(entry.id, entry.text),
+    }).reverse()).toEqual(labels);
   });
 });
 

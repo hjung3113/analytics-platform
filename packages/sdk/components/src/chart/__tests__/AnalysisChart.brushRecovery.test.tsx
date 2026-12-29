@@ -7,7 +7,8 @@ import { SVGRenderer } from 'echarts/renderers';
 import { House } from 'lucide-react';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
-import { AnalysisChart, type ChartSpec, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 import { CHART_MARKS } from '../chartMarks';
 
 // Keep ECharts and its BrushController real. jsdom needs a renderer without a canvas context.
@@ -72,7 +73,7 @@ it('keeps the Back-restored mark on the recovery press and clears it on a fresh 
   const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
     const [zrX, zrY] = chart.convertToPixel({ gridIndex: 0 }, [x, y]) as [number, number];
     // React captures pointerdown before zrender receives the matching mousedown.
-    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0 });
+    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: zrX, clientY: zrY });
     act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY })));
   };
   fireEvent.click(screen.getByRole('button', { name: 'Sort' }));
@@ -132,7 +133,7 @@ it('keeps transparent dashed brushStyle, inBrush.liftZ: 0 and visible cell label
   const button = screen.getByRole('button', { name: '구간 선택' });
   const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
     const [zrX, zrY] = chart.convertToPixel({ gridIndex: 0 }, [x, y]) as [number, number];
-    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0 });
+    if (type === 'mousedown') fireEvent.pointerDown(image, { button: 0, clientX: zrX, clientY: zrY });
     act(() => chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY })));
   };
 
@@ -162,7 +163,7 @@ it('keeps transparent dashed brushStyle, inBrush.liftZ: 0 and visible cell label
   pointer('mousedown', -0.2, -0.2);
   pointer('mousemove', 0.2, 0.2);
   const labels = [...image.querySelectorAll('svg text')].map(node => node.textContent);
-  expect(labels).toContain('10 s');
-  expect(labels).toContain('20 s');
+  expect(labels).toContain('10');
+  expect(labels).toContain('20');
   pointer('mouseup', 0.2, 0.2);
 });

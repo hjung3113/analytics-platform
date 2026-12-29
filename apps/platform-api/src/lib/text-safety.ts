@@ -1,1 +1,1 @@
-export { unsafeText } from '@ap/feature-shared';
+export { unsafeText } from '@ap/feature-shared/core';

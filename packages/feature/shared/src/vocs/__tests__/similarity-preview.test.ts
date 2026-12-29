@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { similarityPreviewBudgetDetailSchema } from '../../errors/codes.js';
 import { similarityPreviewAvailabilityResponseSchema } from '../../index.js';
 import {
+  similarityPreviewBudgetDetailSchema,
   similarityPreviewRequestSchema,
   similarityPreviewResponseSchema,
 } from '../similarity-preview.js';

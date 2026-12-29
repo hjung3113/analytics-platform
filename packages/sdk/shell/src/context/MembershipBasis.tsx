@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { RadioGroup, RadioGroupItem } from '@ap/ui';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 
 export function MembershipBasis({ value, onChange, disabled, history, customGroup }: {
   value: 'asOf' | null;
@@ -11,7 +11,7 @@ export function MembershipBasis({ value, onChange, disabled, history, customGrou
   customGroup: boolean;
 }) {
   const { t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   return <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
     <span id={id}>{m('queryMembershipBasis')}</span>

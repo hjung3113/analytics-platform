@@ -720,6 +720,35 @@ describe.skipIf(!runIntegration)('log knowledge search read (#1507 S-d)', () => 
     expect(sug.data.suggestions).toEqual([]);
   });
 
+  it('serves populated result, opposite and suggestion arrays matching the strict HTTP schemas', async () => {
+    const q = `${TAG} wire`;
+    const auth = { cookie: admin.cookie };
+    const ownerFilter = { modelId: seededModel };
+    const relatedItems: string[] = [];
+    await sql(`update knowledge.equipment_model set access_mode = 'internal' where id = $1`, [seededModel]);
+    try {
+      const forward = await item(WORKSPACE_ID, { model: seededModel }, `${q} forward`, { relations: [['expected', STEP, START]] });
+      relatedItems.push(forward);
+      const reverse = await item(WORKSPACE_ID, { model: seededModel }, `${q} reverse`, { relations: [['observed', START, STEP]] });
+      relatedItems.push(reverse);
+      await index(WORKSPACE_ID, forward, reverse);
+      const reply = await call('logKnowledge.search', { ownerFilter, relation: { source: STEP, predicate: 'before', target: START }, includeOpposite: true }, auth);
+      expect(reply.outcome).toBe('ok');
+      const data = knowledgeSearchResponseSchema.parse(reply.data);
+      expect(data.items).toMatchObject([{ itemId: forward, expectedOnly: true, owner: { modelId: seededModel, softwareId: null, softwareLabel: null } }]);
+      expect(data.opposite).toMatchObject([{ itemId: reverse, reasons: [] }]);
+
+      const suggest = await call('logKnowledge.searchSuggest', { q, ownerFilter }, auth);
+      expect(suggest.outcome).toBe('ok');
+      expect(knowledgeSearchSuggestResponseSchema.parse(suggest.data).suggestions).toEqual([
+        { kind: 'title', text: `${q} forward` }, { kind: 'title', text: `${q} reverse` },
+      ]);
+    } finally {
+      await sql(`update knowledge.equipment_model set access_mode = 'restricted' where id = $1`, [seededModel]);
+      await sql('delete from knowledge.item_event_relation_record where workspace_id = $1 and item_id = any($2)', [WORKSPACE_ID, relatedItems]);
+    }
+  });
+
   it('a Draft (human create/revise, Validator candidate) is never indexed and never returned, before or after a workspace backfill and drain', async () => {
     const word = `${TAG.toLowerCase()}draftonly`;
     const published = await item(ws, { model: models.MA }, `${TAG} published base`);

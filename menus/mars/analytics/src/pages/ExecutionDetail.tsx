@@ -70,8 +70,8 @@ export default function ExecutionDetail({ params }: PageProps) {
           </div>
           <FieldList layout="inline">
             <FieldRow label="EquipmentID" mono>{equipmentId}</FieldRow>
-            <FieldRow label="entityType" mono>{entityType ?? '—'}</FieldRow>
-            <FieldRow label="anchor" mono>{anchor ?? '—'}</FieldRow>
+            <FieldRow label={m('executionDetailExecutionKind')} mono>{entityType ?? '—'}</FieldRow>
+            <FieldRow label={m('executionDetailExecutionKey')} mono>{anchor ?? '—'}</FieldRow>
             <FieldRow label={m('executionDetailStartTime')} mono>{startedAt ? formatWallClock(startedAt) : '—'}</FieldRow>
           </FieldList>
         </div>
@@ -167,7 +167,7 @@ function OccurrenceBody({ execution, segments, lang }: { execution: { room: stri
     </Panel>
 
     <Panel title={m('executionDetailLineage')} subtitle={m('executionDetailAnExampleLogicalPathTheSourcePath')}>
-      <p className="t-mono text-xs text-text-secondary">occurrence_directory → mart.productivity_hourly → execution-detail</p>
+      <p className="text-xs text-text-secondary">{m('executionDetailLineagePath')}</p>
       <p className="mt-2 text-xs text-text-muted">{m('executionDetailTheKeyAnchorIsOpaqueAndIs', { anchor: String(execution.anchor) })}</p>
     </Panel>
   </div>;

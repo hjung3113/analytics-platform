@@ -19,13 +19,14 @@ import { createAuditService } from '../core/audit/audit-service.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
+  markTypedHandler,
   type MenuActionDeclaration,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { GATE_INPUT_KEYS, parseGateInput, validateGateInput } from './domain/gate-input.js';
 import { buildBasis, decisiveAttempt, isSelfApproved, judgeDecision, judgeTarget, movesStage } from './domain/gate-rules.js';
 import { isOpenStage } from './domain/stage-transitions.js';
@@ -60,8 +61,8 @@ export interface GateActionDeps {
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
-export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+export function gateActions(deps: GateActionDeps) {
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx): Promise<boolean> => {
     // The capability check goes first: for a token it refuses as `session_required` AND notes the denied high-risk
@@ -74,14 +75,14 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
     return actorIsHuman(tx, actor.workspace_id, actor.actor_id);
   };
 
-  const gateDecide: MenuActionDeclaration = {
+  const gateDecide = markTypedHandler({
     receiptPaths: {
       fixed: ['stage', 'version'],
       metadata: { gateDecisionId: 'Append-only Gate decision visible through its checked Round.' },
     },
     replayTargets: (input) => replayTargetsOf(['lifecycle.round', input.roundId]),
     spec: {
-      id: 'logLifecycle.gateDecide',
+      id: 'logLifecycle.gateDecide' as const,
       menuId: LOG_MODELS_MENU_ID,
       inputKeys: GATE_INPUT_KEYS,
       permission: LIFECYCLE_GATE_MENU_PERMISSION,
@@ -99,7 +100,7 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
       const project = await lockRoundProject(tx, ws, projectId, input.roundId as string, viewerOf(actor));
       return project ? String(project.rowVersion) : null;
     },
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const parsed = parseGateInput(input);
       if (!parsed.ok) throw new Error('action gateDecide: validate passed but parse failed');
@@ -200,7 +201,7 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
       });
       return { data: { gateDecisionId, stage: to, selfApproved, version: String(version) }, version: String(version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [gateDecide];
 }

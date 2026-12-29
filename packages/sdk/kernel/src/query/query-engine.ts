@@ -2,17 +2,18 @@ import { QueryCache, QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { ApiResponse, EntityAuditPage } from '@ap/contracts';
 import type { CursorMore, CursorMoreError } from '../audit/cursor-pages';
 import { jsonHash } from '../json-hash';
+import type { RefusalTarget } from '../platform/hierarchy-refresh';
 
-export type ReadResult<T> = { response: ApiResponse<T>; notSent?: true; requestRoute?: string | null };
-export type QueryAnswer<T> = ReadResult<T> & { request: number };
+export type ReadResult<T, R extends ApiResponse<T> = ApiResponse<T>> = { response: R; notSent?: true };
+export type QueryAnswer<T> = ReadResult<T> & { request: number; refusalTarget?: RefusalTarget };
 
 type AuditRead =
   | { status: 'denied'; after: number; more: CursorMore }
   | { status: 'reopened'; after: number };
 
 /**
- * The Kernel's internal query client (ADR-0086). One per `PlatformProvider`, never recreated: a mounted observer stays
- * bound to its first client. It is passed to `useQuery(options, client)` explicitly, so it is not the client a menu or
+ * The Kernel's internal query client (ADR-0086). One per `PlatformProvider` or isolated preview, stable for its lifetime:
+ * a mounted observer stays bound to its first client. It is passed to `useQuery(options, client)` explicitly, so it is not the client a menu or
  * feature-screen `QueryClientProvider` sees, and no TanStack type leaves `@ap/kernel`.
  */
 export type QueryEngine = {
@@ -63,20 +64,29 @@ function createAuditReads(client: QueryClient) {
   };
 }
 
-export function createQueryClient(): QueryClient {
+export function createQueryClient(gcTime = 5 * 60 * 1000, acceptRefusal?: (response: ApiResponse<unknown>, target: RefusalTarget) => void): QueryClient {
   const client = new QueryClient({
     queryCache: new QueryCache({
       // Fetch success keeps reaching the committed store while Suspense hides the Provider.
       onSuccess(data, query) {
-        if (query.queryKey[0] !== 'audit') return;
-        const engine = committedEngines.get(client);
-        if (engine && query.queryKey[1] === engine.gen) engine.auditReads.accept(query.queryHash, data as QueryAnswer<EntityAuditPage>);
+        if (query.queryKey[0] === 'audit') {
+          const engine = committedEngines.get(client);
+          if (engine && query.queryKey[1] === engine.gen) {
+            engine.auditReads.accept(query.queryHash, data as QueryAnswer<EntityAuditPage>);
+          }
+        } else if (acceptRefusal) {
+          // Only envelope reads attach a dispatch target. Other cache entries can hold null or unwrapped data.
+          const answer = data as QueryAnswer<unknown> | null;
+          if (answer?.refusalTarget && answer.response) {
+            acceptRefusal(answer.response, answer.refusalTarget);
+          }
+        }
       },
     }),
     defaultOptions: {
       queries: {
         staleTime: 0,
-        gcTime: 5 * 60 * 1000,
+        gcTime,
         retry: false,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,

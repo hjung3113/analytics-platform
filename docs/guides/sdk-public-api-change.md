@@ -6,7 +6,8 @@
 
 - [packages/AGENTS.md](../../packages/AGENTS.md)와 [packages/sdk/AGENTS.md](../../packages/sdk/AGENTS.md)를 먼저 읽습니다. 뒤의 글이 공개 API 변경의 원본입니다.
 - 바꿀 패키지의 `README.md`와 `AGENTS.md`를 읽습니다(`packages/sdk/<패키지>/`).
-- 이슈 하나에서 시작합니다. 변경 조각 파일 이름이 이슈 번호입니다.
+- 새 워크트리에서는 저장소 루트에서 `pnpm install`을 먼저 실행합니다.
+- 이슈 하나에서 시작합니다. 변경 조각 파일 이름은 이슈 번호로 시작합니다.
 - SDK 다섯은 `contracts`·`kernel`·`ui`·`components`·`shell`입니다([`tooling/sdk/sdk-exports.mjs`](../../tooling/sdk/sdk-exports.mjs) `SDK_PACKAGES`).
 
 ## 1. 내보내기 추가
@@ -19,10 +20,10 @@
 저장소 루트에서 실행합니다.
 
 ```sh
-pnpm --filter @ap/<패키지> build
+pnpm build --filter=@ap/app-host
 ```
 
-`sdk:api`는 빌드된 `dist/`의 선언을 읽습니다([`tooling/sdk/sdk-api-snapshot.mjs`](../../tooling/sdk/sdk-api-snapshot.mjs)).
+`sdk:api`는 SDK 다섯과 `@ap/app-host`의 빌드된 `dist/` 선언을 모두 읽습니다. `@ap/app-host`가 SDK 다섯에 기대므로 이 명령 하나가 여섯을 순서대로 빌드합니다. 바꾼 패키지만 빌드하면 새 워크트리에서 3단계가 멈춥니다([`tooling/sdk/sdk-api-snapshot.mjs`](../../tooling/sdk/sdk-api-snapshot.mjs)).
 
 ## 3. 스냅샷 차이 보기
 
@@ -37,10 +38,10 @@ pnpm sdk:api --report
 
 ## 4. 변경 조각 쓰기
 
-`packages/sdk/changes/<이슈 번호>.md`를 만듭니다. 형식은 [packages/sdk/changes/README.md](../../packages/sdk/changes/README.md)가 잇고 규칙은 [packages/sdk/AGENTS.md](../../packages/sdk/AGENTS.md)와 [`tooling/changes/fragments.mjs`](../../tooling/changes/fragments.mjs)에 있습니다.
+`packages/sdk/changes/<이슈 번호>.md`를 만듭니다. 같은 이슈의 둘째 PR은 `packages/sdk/changes/<이슈 번호>-<이름>.md`를 따로 만듭니다. 두 PR이 한 파일을 같이 고치면 충돌하기 때문입니다. 형식은 [packages/sdk/changes/README.md](../../packages/sdk/changes/README.md)가 잇고 규칙은 [packages/sdk/AGENTS.md](../../packages/sdk/AGENTS.md)와 [`tooling/changes/fragments.mjs`](../../tooling/changes/fragments.mjs)에 있습니다.
 
-- 파일 이름은 양수 이슈 번호 하나(`3366.md`). 빈 파일은 안 됩니다.
-- 내용은 [CHANGELOG](../../packages/sdk/CHANGELOG.md)와 같은 네 칸 표 줄입니다. 첫 칸은 `다음 릴리스 (#<이슈 번호>)`로 파일 이름과 맞춥니다. 둘째 칸에 공개 API가 움직인 패키지를 모두 적습니다(`@ap/kernel`). 셋째 칸에 바뀐 것, 넷째 칸에 소비자가 할 일을 적습니다. 칸 안의 `|`는 `\|`로 씁니다.
+- 파일 이름은 양수 이슈 번호(`3366.md`)나 `<이슈 번호>-<이름>.md`(`4934-strip.md`, 소문자 영문·숫자·단일 하이픈)입니다. 빈 파일은 안 됩니다.
+- 내용은 [CHANGELOG](../../packages/sdk/CHANGELOG.md)와 같은 네 칸 표 줄입니다. 첫 칸은 `다음 릴리스 (#<이슈 번호>)`로 앞의 이슈 번호와 맞춥니다. 둘째 칸에 공개 API가 움직인 패키지를 모두 적습니다(`@ap/kernel`). 셋째 칸에 바뀐 것, 넷째 칸에 소비자가 할 일을 적습니다. 칸 안의 `|`는 `\|`로 씁니다.
 
 ```sh
 pnpm sdk:changelog --check

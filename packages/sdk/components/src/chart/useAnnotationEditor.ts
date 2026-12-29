@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
-import { useMessages, usePlatform, usePlatformQuery, type QueryState } from '@ap/kernel';
+import { useMessages, usePlatform, type QueryState } from '@ap/kernel';
+import { useChartAnnotationList } from '@ap/kernel/host';
 import type { AnnotationQuery, PlatformAdapter } from '@ap/contracts';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { Selection } from './useChartRange';
 import { useContextState } from './useContextState';
 
@@ -9,88 +10,99 @@ type AnnotationList = Awaited<ReturnType<PlatformAdapter['listAnnotations']>>['d
 /** What the editor reads and writes: the platform's annotation port, or nothing outside a platform (#1953 C). */
 type AnnotationIo = {
   query: Pick<QueryState<AnnotationList>, 'response' | 'refetch'>;
+  refreshAfterWrite: () => void;
   adapter: Pick<PlatformAdapter, 'saveAnnotation' | 'deleteAnnotation'> | null;
   toast: (text: string) => void;
 };
 type EditorArgs = { contextKey: string; chartId: string; scopeId: string | null; canAnnotate: boolean; axisKind?: AnnotationQuery['axisKind']; from?: string | null; to?: string | null };
 type AnnotationTarget = { chartId: string; scopeId: string };
-type Draft = { note: string | null; savingGeneration: number | null };
 type Deletion = {
-  pending: string | null;
-  deleting: boolean;
+  deletingId: string | null;
   settled: { id: string; nextId: string | null } | null;
   restoreFocus: string | null;
 };
-const EMPTY_DRAFT: Draft = { note: null, savingGeneration: null };
-const EMPTY_DELETION: Deletion = { pending: null, deleting: false, settled: null, restoreFocus: null };
+const EMPTY_DELETION: Deletion = { deletingId: null, settled: null, restoreFocus: null };
 
 /**
  * The annotation editor: the persisted notes (server-owned, keyed by chartId + Scope), the draft text, save, and the
- * inline delete confirm. The editor's local state belongs to the Context while editing is available.
+ * inline delete confirm. The draft and pre-submit confirmation belong to the Context while editing is available.
+ * Submitted writes also belong to the chart and Scope that received them.
  */
 export function useAnnotationEditor({ contextKey, chartId, scopeId, canAnnotate, axisKind, from, to }: EditorArgs) {
   const { adapter, toast } = usePlatform();
   const target = canAnnotate && scopeId !== null ? { chartId, scopeId } : null;
-  // A row belongs to one site: the Scope is part of the query identity, so a site switch hides the previous site's notes.
-  const query = usePlatformQuery(signal => adapter.listAnnotations({ chartId, scopeId, axisKind, from, to }, signal), { pageInputs: [chartId, scopeId, axisKind, from, to], enabled: target !== null, identity: 'session' });
-  return useEditorState(JSON.stringify([contextKey, target !== null]), target, { query, adapter, toast });
+  const { query, refreshAfterWrite } = useChartAnnotationList({ chartId, scopeId, axisKind, from, to }, target !== null);
+  return useEditorState(JSON.stringify([contextKey, target !== null]), target, { query, refreshAfterWrite, adapter, toast });
 }
 
-const NO_ANNOTATIONS: AnnotationIo = { query: { response: null, refetch: () => {} }, adapter: null, toast: () => {} };
+const NO_ANNOTATIONS: AnnotationIo = { query: { response: null, refetch: () => {} }, refreshAfterWrite: () => {}, adapter: null, toast: () => {} };
 /** Outside a platform there is no annotation store: the same editor shape with no notes, and save or delete do nothing (Annotate is not drawn). */
 export function useNoAnnotationEditor() {
   return useEditorState('', null, NO_ANNOTATIONS);
 }
 
-function useEditorState(owner: string, target: AnnotationTarget | null, { query, adapter, toast }: AnnotationIo) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+function useEditorState(owner: string, target: AnnotationTarget | null, { query, refreshAfterWrite, adapter, toast }: AnnotationIo) {
+  const m = useMessages(CHART_MESSAGES);
   const enabled = target !== null;
   const annotations = useMemo(() => (enabled ? query.response?.data?.items ?? [] : []), [enabled, query.response]);
   const refetch = query.refetch;
-  const [{ note, savingGeneration }, setDraft] = useContextState(owner, EMPTY_DRAFT);
-  const [{ pending: pendingDelete, deleting, settled, restoreFocus }, setDeletion] = useContextState(owner, EMPTY_DELETION);
+  const writeOwner = JSON.stringify([owner, target]);
+  const [note, setDraft] = useContextState<string | null>(owner, null);
+  const [pending, setPending] = useContextState<string | null>(owner, null);
+  const [savingGeneration, setSavingGeneration] = useContextState<number | null>(writeOwner, null);
+  const [{ deletingId, settled, restoreFocus }, setDeletion] = useContextState(writeOwner, EMPTY_DELETION);
   const saving = savingGeneration !== null;
-  // A completion from a cancelled or replaced operation must not change the active editor.
+  const deleting = deletingId !== null;
+  const pendingDelete = pending ?? deletingId;
+  // A completion stays stale even if the editor returns to the same write target.
   const draftGen = useRef(0);
+  const savingRef = useRef(false);
   const deleteGen = useRef(0);
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusOnConfirm = useRef(false);
-  const committedOwner = useRef(owner);
+  const committedOwner = useRef(writeOwner);
   useLayoutEffect(() => {
     // Suspense can disconnect layout effects while keeping the same editor and its pending operations.
-    if (committedOwner.current === owner) return;
-    committedOwner.current = owner;
-    draftGen.current++;
-    deleteGen.current++;
-    focusOnConfirm.current = false;
-  }, [owner]);
+    if (committedOwner.current !== writeOwner) {
+      draftGen.current++;
+      savingRef.current = false;
+      deleteGen.current++;
+      focusOnConfirm.current = false;
+    }
+    committedOwner.current = writeOwner;
+  }, [writeOwner]);
 
   const openEditor = useCallback(() => {
     if (!enabled) return;
     draftGen.current++;
-    setDraft({ note: '', savingGeneration: null });
-  }, [enabled, setDraft]);
+    savingRef.current = false;
+    setDraft('');
+    setSavingGeneration(null);
+  }, [enabled, setDraft, setSavingGeneration]);
   const closeEditor = useCallback(() => {
     draftGen.current++;
-    setDraft(EMPTY_DRAFT);
-  }, [setDraft]);
-  const setNote = (note: string) => setDraft(previous => ({ ...previous, note }));
+    savingRef.current = false;
+    setDraft(null);
+    setSavingGeneration(null);
+  }, [setDraft, setSavingGeneration]);
 
   async function saveNote(range: Selection) {
     const text = (note ?? '').trim();
-    if (!target || !text || saving || !adapter) return;
+    if (!target || !text || saving || savingRef.current || !adapter) return;
     const gen = draftGen.current;
     const failed = () => { if (gen === draftGen.current) toast(m('chartAnnotationSaveError')); };
-    setDraft(previous => ({ ...previous, savingGeneration: gen }));
+    savingRef.current = true;
+    setSavingGeneration(gen);
     try {
       const res = await adapter.saveAnnotation({ ...target, from: range.from, to: range.to, text });
       if (res.outcome !== 'ok') failed();
       else {
-        refetch();
+        refreshAfterWrite();
         if (gen === draftGen.current) { closeEditor(); toast(m('chartAnnotationSaved')); }
       }
     } catch { failed(); } finally {
-      setDraft(previous => previous.savingGeneration === gen ? { ...previous, savingGeneration: null } : previous);
+      if (gen === draftGen.current) savingRef.current = false;
+      setSavingGeneration(previous => previous === gen ? null : previous);
     }
   }
 
@@ -104,28 +116,28 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
       if (stale()) return;
       toast(m('chartAnnotationDeleteError'));
       const restore = focusOnConfirm.current;
-      setDeletion(previous => ({ ...previous, pending: null, deleting: false, restoreFocus: restore ? id : previous.restoreFocus }));
+      setPending(null);
+      setDeletion(previous => ({ ...previous, deletingId: null, restoreFocus: restore ? id : previous.restoreFocus }));
       focusOnConfirm.current = false;
     };
-    setDeletion(previous => ({ ...previous, deleting: true }));
+    setPending(null);
+    setDeletion(previous => ({ ...previous, deletingId: id }));
     try {
       const res = await adapter.deleteAnnotation({ ...target, id });
-      if (stale()) {
-        // The server removed the note; the session list is keyed by chart and Scope only, so it must still reload.
-        if (res.outcome === 'ok') refetch();
-        return;
-      }
       if (res.outcome !== 'ok') { failed(); return; }
-      toast(m('chartAnnotationDeleted'));
-      setDeletion(previous => ({ ...previous, settled: { id, nextId } }));
-      refetch();
+      if (!stale()) {
+        toast(m('chartAnnotationDeleted'));
+        setDeletion(previous => ({ ...previous, settled: { id, nextId } }));
+      }
+      refreshAfterWrite();
     } catch { failed(); }
   }
 
   /** The delete the server accepted is gone from the list: drop the settled marker and the confirm. */
   const endSettled = useCallback(() => {
+    setPending(null);
     setDeletion(previous => ({ ...EMPTY_DELETION, restoreFocus: previous.restoreFocus }));
-  }, [setDeletion]);
+  }, [setPending, setDeletion]);
   const setRestoreFocus = useCallback((restoreFocus: string | null) => {
     setDeletion(previous => ({ ...previous, restoreFocus }));
   }, [setDeletion]);
@@ -133,14 +145,15 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   /** The confirm row's Cancel: keep the note and hand focus back to the button that opened the confirm. */
   function cancelConfirm(id: string) {
     if (deleting) return;
-    setDeletion(previous => ({ ...previous, pending: null, restoreFocus: id }));
+    setPending(null);
+    setRestoreFocus(id);
   }
 
   return {
     query, annotations, refetch,
-    note, setNote, saving, openEditor, closeEditor, saveNote,
+    note, setNote: (text: string) => setDraft(text), saving, openEditor, closeEditor, saveNote,
     pendingDelete, startDelete: (pending: string) => {
-      if (enabled) setDeletion(previous => ({ ...previous, pending }));
+      if (enabled) setPending(pending);
     }, deleting, deleteNote, cancelConfirm,
     deleteButtons, focusOnConfirm,
     settled, endSettled, restoreFocus, setRestoreFocus,
@@ -152,10 +165,10 @@ export type AnnotationEditor = ReturnType<typeof useEditorState>;
 /**
  * Focus handoff after a delete (06 §26). The Frame supplies its own return targets.
  */
-export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { annotateButton: RefObject<HTMLButtonElement | null>; brushToggle: RefObject<HTMLButtonElement | null>; returnToAnnotate?: () => void }) {
+export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { annotateButton: RefObject<HTMLButtonElement | null>; brushToggle: RefObject<HTMLButtonElement | null>; notesButton?: RefObject<HTMLButtonElement | null>; returnToAnnotate?: () => void }) {
   const { annotations, settled, endSettled, restoreFocus, setRestoreFocus, deleteButtons, focusOnConfirm } = editor;
-  const { annotateButton, brushToggle, returnToAnnotate } = anchors;
-  // 06 §26: the confirm row unmounts, so focus moves only if it is still on that row — the next note's delete button, else Annotate.
+  const { annotateButton, brushToggle, notesButton, returnToAnnotate } = anchors;
+  // 06 §26: the confirm row unmounts, so focus moves only if it is still on that row — the next note's delete button, else notes button / Annotate / Brush.
   useEffect(() => {
     if (!settled || annotations.some(a => a.id === settled.id)) return;
     const onConfirm = focusOnConfirm.current;
@@ -164,9 +177,11 @@ export function useAnnotationDeleteFocus(editor: AnnotationEditor, anchors: { an
     if (!onConfirm) return;
     const next = settled.nextId ? deleteButtons.current.get(settled.nextId) : undefined;
     if (!next && returnToAnnotate) { returnToAnnotate(); return; }
-    const fallback = annotateButton.current && !annotateButton.current.disabled ? annotateButton.current : brushToggle.current;
+    const notes = notesButton?.current;
+    const fallback = (notes?.isConnected && !notes.disabled ? notes : null)
+      ?? (annotateButton.current && !annotateButton.current.disabled ? annotateButton.current : brushToggle.current);
     (next ?? fallback)?.focus({ preventScroll: true });
-  }, [annotations, settled, endSettled, focusOnConfirm, deleteButtons, annotateButton, brushToggle, returnToAnnotate]);
+  }, [annotations, settled, endSettled, focusOnConfirm, deleteButtons, annotateButton, brushToggle, notesButton, returnToAnnotate]);
   // Cancel and failure keep the note: focus goes back to the button that opened the confirm.
   useEffect(() => {
     if (restoreFocus === null) return;

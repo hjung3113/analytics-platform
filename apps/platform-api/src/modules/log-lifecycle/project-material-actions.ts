@@ -10,8 +10,9 @@ import { deleteParentFile, LinkAttachmentsRejected, linkAttachments } from '../a
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
 import { lockProject } from './repositories/lifecycle-write.js';
@@ -20,23 +21,23 @@ import { fieldErrors } from './validation-issue-actions.js';
 
 const attach = z.object({ projectId: uuid, attachmentIds: attachmentIdList(uuid, PROJECT_MATERIALS_PER_ATTACH, REQUIRED) });
 const remove = z.object({ projectId: uuid, attachmentId: uuid, reason: projectMaterialDeleteReason });
-const audit = createAuditService();
+const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
-export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
-  function action<T extends { projectId: string }>(
-    name: string,
+export function projectMaterialActions(deps: LogLifecycleDeps) {
+  function action<Name extends string, T extends { projectId: string }, Data extends Record<string, unknown>>(
+    name: Name,
     permission: string,
     receiptPaths: MenuActionDeclaration['receiptPaths'],
     schema: z.ZodObject<z.ZodRawShape, 'strip', z.ZodTypeAny, T>,
     allowed: MenuActionDeclaration['authorize'],
-    write: (tx: Tx, actor: PlatformActor, input: T) => Promise<Record<string, unknown>>,
+    write: (tx: Tx, actor: PlatformActor, input: T) => Promise<Data>,
     replayTargets: MenuActionDeclaration['replayTargets'] = input => replayTargetsOf(['lifecycle.project', input.projectId]),
-  ): MenuActionDeclaration {
+  ) {
     return {
       receiptPaths,
       replayTargets,
       spec: {
-        id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: Object.keys(schema.shape),
+        id: `logLifecycle.${name}` as const, menuId: LOG_MODELS_MENU_ID, inputKeys: Object.keys(schema.shape),
         permission, requiresScope: false, concurrency: 'none', invalidates: ['logLifecycle.projectMaterials', 'logLifecycle.roundWorkspace', 'logLifecycle.models'],
       },
       authorize: allowed,
@@ -50,11 +51,11 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
         if (!project) throw new MenuActionNotFoundError();
         return { data: await write(tx, actor, { ...parsed, projectId: project.id }), version: null };
       },
-    };
+    } satisfies MenuActionDeclaration;
   }
 
   return [
-    action('projectMaterialAttach', LIFECYCLE_ROUND_MENU_PERMISSION, { targets: ['attachmentIds[]'] }, attach,
+    markTypedHandler(action('projectMaterialAttach', LIFECYCLE_ROUND_MENU_PERMISSION, { targets: ['attachmentIds[]'] }, attach,
       (actor, tx) => holdsMenuPermission(deps.checkService, actor, LIFECYCLE_ROUND_PERMISSION, { tx }),
       async (tx, actor, input) => {
         const linked = await linkAttachments(tx, {
@@ -82,8 +83,8 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
           ['lifecycle.project', input.projectId],
           ['lifecycle.projectMaterials', ids.size && JSON.stringify([input.projectId, ...ids])],
         );
-      }),
-    action('projectMaterialDelete', 'console:access', {
+      })),
+    markTypedHandler(action('projectMaterialDelete', 'console:access', {
       metadata: {
         attachmentId: 'Tombstone of the file removed from the checked project.',
         eventId: 'Deletion event of the checked project.',
@@ -95,7 +96,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
         const deleted = await deleteParentFile(tx, {
           attachmentId: input.attachmentId, parentKind: 'development_project', parentId: input.projectId,
           actorId: actor.actor_id, workspaceId: actor.workspace_id, reason: input.reason,
-        }, async (attachmentId) => {
+        }, { service: audit, event: 'lifecycle.project.material_deleted', summary: 'development project material deleted' }, async (attachmentId) => {
           const [event] = await tx.insert(projectMaterialDeletions).values({
             workspaceId: actor.workspace_id, projectId: input.projectId,
             attachmentId, actorId: actor.actor_id, reason: input.reason,
@@ -105,6 +106,6 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
         }).catch(fieldErrors);
         if (!deleted) throw new MenuActionNotFoundError();
         return deleted;
-      }),
+      })),
   ];
 }

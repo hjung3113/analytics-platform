@@ -1,8 +1,10 @@
+import { usePanelPreview } from '../workspace/panelPreview';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { readQueryRecovery, type ApiResponse } from '@ap/contracts';
 import { errorGuidance, useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { useOutcomeRecovery } from '../state/OutcomeActions';
+import { SCREEN_PLACE_SELECTOR } from '../state/pageFocus';
 import { type classifyOutcome, outcomeIsBlocked, outcomePresentation, outcomeTone } from '../state/outcomePresentation';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { itemAt } from '../itemAt';
@@ -105,7 +107,8 @@ export function OutcomeScope({ children }: { children: ReactNode }) {
 }
 
 function useOutcomeSnapshot(response: Widget['response'], retry: () => void, name: string | undefined, status: Widget['status'], focus?: () => void) {
-  const store = useContext(OutcomeContext);
+  const scope = useContext(OutcomeContext);
+  const store = usePanelPreview() ? null : scope;
   const id = useId();
   const key = groupingKey(response);
   useLayoutEffect(() => { store?.set({ id, response, retry, name, status, focus }); }, [store, id, response, retry, name, status, focus]);
@@ -148,6 +151,24 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
   const unmounting = useRef(false);
   const detailsId = useId();
   const titleId = `${detailsId}-title`;
+  // The one-line panels strip is 40px high, which has no room for the padding its wrapped lines need (#4522).
+  // CSS cannot select a wrapped flex row: compare the first and last item after layout.
+  const [wrapped, setWrapped] = useState(false);
+  useLayoutEffect(() => {
+    const element = banner.current;
+    if (!compact || !element) return;
+    const measure = () => {
+      // Rects, not offsetTop: the first item is an SVG icon, which has none.
+      const first = element.firstElementChild?.getBoundingClientRect();
+      const last = element.lastElementChild?.getBoundingClientRect();
+      setWrapped(Boolean(first && last && last.top > first.bottom));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
   useLayoutEffect(() => {
     const element = banner.current;
     unmounting.current = false; // StrictMode re-runs the effect after a simulated cleanup
@@ -157,10 +178,10 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
       // Matched by id, not ref: the portaled node's ref may already be detached when this cleanup runs.
       const active = document.activeElement;
       if (element && (element.contains(active) || active?.closest<HTMLElement>('[data-outcome-details]')?.dataset.outcomeDetails === detailsId)) {
-        // Detail panel (dialog) first, then the main landmark; the page content element is the fallback outside a shell.
+        // Detail panel (dialog) first, then the place of the screen; the page content element is the fallback outside a shell.
         // No extra landmark is added around page content (06 §19, §26).
         const target = element.closest<HTMLElement>('[data-outcome-focus-target], [role="dialog"]')
-          ?? element.closest<HTMLElement>('main[tabindex]') ?? element.closest<HTMLElement>('[data-platform-page-content]');
+          ?? element.closest<HTMLElement>(SCREEN_PLACE_SELECTOR) ?? element.closest<HTMLElement>('[data-platform-page-content]');
         if (target?.isConnected) target.focus({ preventScroll: true });
       }
     };
@@ -180,20 +201,20 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
   if (!notice) return null;
   const { title, body, label, Icon } = notice;
   const names = memberNames(group.widgets);
-  const panelNames = panels && <span className="flex min-w-0 items-center gap-1 overflow-x-auto">
+  const panelNames = panels && <span className="flex min-w-0 flex-wrap items-center gap-1">
     {group.widgets.map(widget => widget.name && (widget.focus
-      ? <Button key={widget.id} type="button" variant="ghost" size="toolbar" onClick={widget.focus}>{widget.name}</Button>
-      : <span key={widget.id} className="shrink-0">{widget.name}</span>))}
+      ? <Button key={widget.id} type="button" variant="ghost" size="toolbar" className="h-auto min-h-8 max-w-full whitespace-normal wrap-anywhere" onClick={widget.focus}>{widget.name}</Button>
+      : <span key={widget.id} className="max-w-full whitespace-normal wrap-anywhere">{widget.name}</span>))}
   </span>;
   if (compact) {
     const inlineText = notice.fixedEquipmentReason ?? recovery.equipmentSummary ?? recovery.evidence
       ?? ((outcome === 'error' && errorGuidance(response.message).code === null) || outcome === 'timeout' ? summary : body);
     const border = danger ? 'border-text-danger/28 bg-accent-danger-soft' : warning ? 'border-border-control bg-accent-warn-soft text-text-warning-label' : 'border-border-strong bg-surface-card';
     return <section id={group.bannerId} ref={banner} data-outcome-banner data-outcome-compact role="group" aria-label={region}
-      className={cn('mb-3 flex items-center gap-2 rounded-md border px-3 text-xs text-text-secondary', panels ? ['h-10 whitespace-nowrap', border] : ['flex-wrap py-1.5', danger ? 'border-text-danger-label bg-accent-danger-soft' : warning ? 'border-border-control bg-accent-warn-soft text-text-warning-label' : 'border-border-control bg-surface-sunken'])}>
+      className={cn('mb-3 flex items-center gap-2 rounded-md border px-3 text-xs text-text-secondary', panels ? ['min-h-10 flex-wrap gap-y-1 whitespace-nowrap', wrapped ? 'py-1.5' : 'py-0.5', border] : ['flex-wrap py-1.5', danger ? 'border-text-danger-label bg-accent-danger-soft' : warning ? 'border-border-control bg-accent-warn-soft text-text-warning-label' : 'border-border-control bg-surface-sunken'])}>
       <Icon aria-hidden className={cn('size-4 shrink-0', danger ? 'text-text-danger-label' : warning ? 'text-text-warning-label' : 'text-text-secondary')} />
       <span className={cn('shrink-0 whitespace-nowrap font-semibold', danger ? 'text-text-danger-label' : warning ? 'text-text-warning-label' : 'text-text-secondary')}>{label} ·</span>
-      <p className="min-w-0 flex-1 truncate break-keep" title={inlineText}>{inlineText}</p>
+      <p className={cn('min-w-0 flex-1 truncate break-keep', panels && 'basis-32')} title={inlineText}>{inlineText}</p>
       {panelNames}
       {!panels && names.length > 0 && <span className="sr-only">{names.join(' · ')}</span>}
       <Popover>

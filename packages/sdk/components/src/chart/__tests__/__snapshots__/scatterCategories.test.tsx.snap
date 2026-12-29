@@ -2,6 +2,25 @@
 
 exports[`preserves the complete legacy projection without opt-in fields 1`] = `
 {
+  "columns": [
+    {
+      "name": "ID",
+    },
+    {
+      "name": "Name",
+    },
+    {
+      "name": "Group",
+    },
+    {
+      "name": "Cell",
+      "unit": "ignored",
+    },
+    {
+      "name": "Duration",
+      "unit": "s",
+    },
+  ],
   "csvHeaders": [
     "ID",
     "Name",
@@ -21,8 +40,8 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
       "two",
       "two",
       "G",
-      "Unknown",
-      "Unknown",
+      "Not measured",
+      "Not measured",
     ],
   ],
   "empty": false,
@@ -86,6 +105,7 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
               "yAxis": 10,
             },
           ],
+          "fitText": "reference",
           "label": {
             "color": "rgb(55,65,81)",
             "fontSize": 12,
@@ -96,6 +116,7 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
             "color": "rgb(55,65,81)",
             "type": "dashed",
           },
+          "precision": -1,
           "silent": true,
           "symbol": "none",
         },
@@ -127,6 +148,10 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
           "color": "rgb(102,112,131)",
         },
       },
+      "fitTitle": {
+        "name": "Cell",
+        "unit": "ignored",
+      },
       "name": "Cell (ignored)",
       "nameGap": 32,
       "nameLocation": "middle",
@@ -150,7 +175,11 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
           "color": "rgb(102,112,131)",
         },
       },
-      "name": "Duration (s)",
+      "fitTitle": {
+        "name": "Duration",
+        "unit": "",
+      },
+      "name": "Duration",
       "scale": true,
       "splitLine": {
         "lineStyle": {
@@ -177,21 +206,21 @@ exports[`preserves the complete legacy projection without opt-in fields 1`] = `
       "["scatter","row","one"]",
     ],
   ],
-  "summary": "2 points · 1 unknown · G · Cell (ignored) · Duration (s)",
+  "summary": "2 points · 1 not measured · G · Cell (ignored) · Duration (s)",
   "tableValues": [
     [
       "one",
       "one",
       "G",
-      "9 ignored",
-      "4 s",
+      "9",
+      "4",
     ],
     [
       "two",
       "two",
       "G",
-      "Unknown",
-      "Unknown",
+      "Not measured",
+      "Not measured",
     ],
   ],
   "total": 0,

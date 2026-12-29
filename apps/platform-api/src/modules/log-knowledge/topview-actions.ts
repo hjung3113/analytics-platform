@@ -3,8 +3,9 @@
 // so a token of an unlinked row never matches a row created later at the same key), audited in the same transaction. The
 // Revision is read through the eqv read service (hash re-checked there); the Hub stores the pointer only.
 import type { Tx } from '../../db/tx.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type EqvReadService, eqvReadService, replayRevisionKey } from '../eqv/read-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
@@ -15,11 +16,9 @@ import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import { canSeeModel, viewerOf } from './repositories/access-visibility.js';
 import { deleteLink, insertLink, linkVersionToken, lockedLink, softwareOfModel, updateLink } from './repositories/topview-link.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Shape of a Revision hash; the eqv read service re-checks the stored hash, this only refuses a malformed input early.
 const REVISION_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const LAYOUT_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 const startSoftwareValid = (v: unknown) => v === null || isUuid(v);
 
 export interface TopViewActionDeps {
@@ -27,7 +26,7 @@ export interface TopViewActionDeps {
   eqvRead?: EqvReadService;
 }
 
-export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[] {
+export function topViewActions(deps: TopViewActionDeps) {
   const eqv = deps.eqvRead ?? eqvReadService;
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(
@@ -46,7 +45,7 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
     return { visible: true as const, row: await lockedLink(tx, viewer, modelOf(input), startOf(input)) };
   }
 
-  const link: MenuActionDeclaration = {
+  const link = markTypedHandler({
     receiptPaths: {
       targets: ['linkId'],
       metadata: { version: 'Concurrency token that includes the separately checked Top View link ID.' },
@@ -58,7 +57,7 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
       ['knowledge.topViewLink', replayField(receipt, 'linkId')],
     ),
     spec: {
-      id: 'logKnowledge.linkTopView',
+      id: 'logKnowledge.linkTopView' as const,
       menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
       inputKeys: ['modelId', 'fromSoftwareId', 'layoutId', 'revision'],
       permission: CATALOG_MENU_PERMISSION,
@@ -100,13 +99,13 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
       await recordTopViewAudit(tx, actor, 'linked', { linkId: row.id, modelId, fromSoftwareId, layoutId, revision });
       return { data: { linkId: row.id, version: linkVersionToken(row) }, version: linkVersionToken(row) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const unlink: MenuActionDeclaration = {
+  const unlink = markTypedHandler({
     receiptPaths: { metadata: { linkId: 'Tombstone of the removed pointer under the checked Model and start Software.' } },
     replayTargets: (input) => replayTargetsOf(['knowledge.model', input.modelId], ['knowledge.software', input.fromSoftwareId]),
     spec: {
-      id: 'logKnowledge.unlinkTopView',
+      id: 'logKnowledge.unlinkTopView' as const,
       menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
       inputKeys: ['modelId', 'fromSoftwareId'],
       permission: CATALOG_MENU_PERMISSION,
@@ -141,7 +140,7 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
       // A versioned write answers a version string: the token the row had when it was removed.
       return { data: { linkId: row.id }, version: linkVersionToken(row) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [link, unlink];
 }

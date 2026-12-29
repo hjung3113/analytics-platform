@@ -302,6 +302,7 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       });
       const revs = await draftRevs(id);
       expect(revs).toHaveLength(1);
+      expect(a.data).toEqual({ id, status: 'draft', latestDraftRev: 1, payloadDigest: revs[0]?.payload_digest });
       expect(revs[0]).toMatchObject({ draft_rev_no: 1, payload_digest: a.data.payloadDigest, author_actor_id: author.id, author_auth: 'session', schema_version: 1 });
       expect(revs[0]?.proposal_json).toMatchObject({ title: title('create-1'), ownerModelId: ids.model, evidence: [{ sourceRef: 'run-1' }] });
       expect(proposalDigest(revs[0]?.proposal_json as never)).toBe(a.data.payloadDigest);
@@ -369,6 +370,7 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       expect(a).toMatchObject({ outcome: 'ok', version: '2', data: { status: 'draft', latestDraftRev: 2 } });
       expect(a.data.payloadDigest).not.toBe(d.digest);
       const revs = await draftRevs(d.id);
+      expect(a.data).toEqual({ id: d.id, status: 'draft', latestDraftRev: 2, payloadDigest: revs[1]?.payload_digest });
       expect(revs.map((r) => r.draft_rev_no)).toEqual([1, 2]);
       expect(revs[0]).toMatchObject({ payload_digest: d.digest });
       expect(revs[1]).toMatchObject({ payload_digest: a.data.payloadDigest, author_actor_id: author.id });
@@ -467,6 +469,7 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       const d = await newDraft('submit');
       const a = await act('draftSubmit', { id: d.id }, { expectedVersion: d.version });
       expect(a).toMatchObject({ outcome: 'ok', version: '2', data: { status: 'submitted', latestDraftRev: 1, payloadDigest: d.digest } });
+      expect(a.data).toEqual({ id: d.id, status: 'submitted', latestDraftRev: 1, payloadDigest: d.digest });
       expect(await draftRow(d.id)).toMatchObject({ status: 'submitted', row_version: 2 });
       expect((await draftRow(d.id))?.submitted_at).toBeInstanceOf(Date);
       const log = await audit(d.id);
@@ -501,6 +504,8 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       const d = await newDraft('withdraw');
       const a = await act('draftWithdraw', { id: d.id, reason: `${TAG} secret reason` }, { expectedVersion: d.version });
       expect(a).toMatchObject({ outcome: 'ok', data: { status: 'withdrawn' } });
+      expect(a.version).toBe('2');
+      expect(a.data).toEqual({ id: d.id, status: 'withdrawn', latestDraftRev: 1, payloadDigest: d.digest });
       expect(await draftRow(d.id)).toMatchObject({ status: 'withdrawn', close_reason: `${TAG} secret reason`, closed_by: author.id });
       expect((await draftRow(d.id))?.closed_at).toBeInstanceOf(Date);
       const log = await audit(d.id);
@@ -710,6 +715,64 @@ describe.skipIf(!runIntegration)('log knowledge draft actions and reads (#1198 a
       const got = await detail(author, d.id);
       expect(got.revisions.map((r: { revNo: number }) => r.revNo)).toEqual([2, 1]);
       expect(got.proposal.observation).toBe('two');
+    });
+
+    it('serializes the populated latest proposal and its historical revision metadata', async () => {
+      const d = await newDraft('wire-original');
+      const evidence = {
+        sourceKind: 'log_file', sourceOwner: 'ops', sourceRef: 'wire-log',
+        locator: 'line:12', contentHash: 'a'.repeat(64), note: 'wire evidence',
+      };
+      const updated = await act('draftUpdate', {
+        id: d.id,
+        proposal: createProposal('wire-current', { evidence: [evidence] }),
+      }, { expectedVersion: d.version });
+      expect(updated.outcome).toBe('ok');
+
+      const response = await read('logKnowledge.draftDetail', { draftId: d.id }, author);
+      expect(response.outcome).toBe('ok');
+      expect(response.data.proposal).toStrictEqual({
+        ownerModelId: ids.model,
+        typeCode: 'anomaly',
+        title: title('wire-current'),
+        observation: 'observed wire-current',
+        expected: null,
+        analysisOpinion: null,
+        improvement: null,
+        evidence: [{ ...evidence, sourceVersion: null }],
+      });
+      expect(response.data.revisions).toEqual([
+        { revNo: 2, payloadDigest: updated.data.payloadDigest, authorActorId: author.id, createdAt: expect.any(String) },
+        { revNo: 1, payloadDigest: d.digest, authorActorId: author.id, createdAt: expect.any(String) },
+      ]);
+      expect(response.data).toMatchObject({
+        draft: {
+          id: d.id, latestDraftRev: 2, version: '2',
+          closeReason: null, closedAt: null, closedBy: null, submittedAt: null, postedItemId: null,
+          ownerSoftwareId: null, targetItemId: null, baseRevisionNo: null,
+        },
+        reviews: [], targetItemVersion: null, targetLatestRevisionNo: null,
+      });
+      const page = await read('logKnowledge.drafts', { q: 'wire-current', page: 0, pageSize: 1 }, author);
+      expect(page.data).toMatchObject({ total: 1, rows: [{ id: d.id, title: title('wire-current'), latestDraftRev: 2 }] });
+    });
+
+    it('the registered reads hide a newly restricted owner from both author and publisher', async () => {
+      const d = await newDraft('wire-restricted');
+      const submitted = await act('draftSubmit', { id: d.id }, { expectedVersion: d.version });
+      expect(submitted.outcome).toBe('ok');
+      const params = { q: 'wire-restricted', page: 0, pageSize: 1 };
+      expect(await read('logKnowledge.draftDetail', { draftId: d.id }, reviewer))
+        .toMatchObject({ outcome: 'ok', data: { draft: { id: d.id } } });
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [ids.model]);
+      try {
+        for (const who of [author, reviewer]) {
+          expect(await read('logKnowledge.drafts', params, who)).toMatchObject({ outcome: 'ok', data: { total: 0, rows: [] } });
+          expect(await read('logKnowledge.draftDetail', { draftId: d.id }, who)).toMatchObject({ outcome: 'ok', data: null });
+        }
+      } finally {
+        await sql("update knowledge.equipment_model set access_mode = 'internal' where id = $1", [ids.model]);
+      }
     });
 
     it('list rows carry the title from the latest revision and never the proposal', async () => {

@@ -7,6 +7,7 @@ vi.mock('../../../lib/api/client', () => ({ apiRequest }));
 
 import type { Capability } from '@ap/feature-shared';
 import { ManagedSystemScopeControl } from '../ManagedSystemScopeControl';
+import { parseWith } from '../../../test/parse-with';
 import { managedSystemsCatalogBridgeQuery } from '../../../lib/cross-system/managedSystemCatalog';
 
 const ME = (roleLevel: string) => ({
@@ -41,10 +42,10 @@ function respond(roleLevel: string, scope: unknown) {
     async (
       _method: string,
       url: string,
-      parser: ((data: unknown) => unknown) | { parse(data: unknown): unknown },
+      parser: Parameters<typeof parseWith>[0],
     ) => {
       const body = url === '/me' ? ME(roleLevel) : url === '/managed-systems' ? SYSTEMS : { scope };
-      return { data: typeof parser === 'function' ? parser(body) : parser.parse(body) };
+      return { data: await parseWith(parser, body) };
     },
   );
 }
@@ -96,13 +97,13 @@ describe('ManagedSystemScopeControl', () => {
       async (
         _method: string,
         url: string,
-        parser: ((data: unknown) => unknown) | { parse(data: unknown): unknown },
+        parser: Parameters<typeof parseWith>[0],
       ) => {
         const scope = url.endsWith('capability=finding.read')
           ? { kind: 'scoped', managed_system_ids: [MS_B] }
           : { kind: 'scoped', managed_system_ids: [MS_A] };
         const body = url === '/me' ? ME('developer') : url === '/managed-systems' ? SYSTEMS : { scope };
-        return { data: typeof parser === 'function' ? parser(body) : parser.parse(body) };
+        return { data: await parseWith(parser, body) };
       },
     );
     const client = renderControl('finding.read');
@@ -122,14 +123,14 @@ describe('ManagedSystemScopeControl', () => {
       async (
         _method: string,
         url: string,
-        parser: ((data: unknown) => unknown) | { parse(data: unknown): unknown },
+        parser: Parameters<typeof parseWith>[0],
       ) => {
         if (url.endsWith('capability=finding.read')) await new Promise<void>((resolve) => { releaseFinding = resolve; });
         const scope = url.endsWith('capability=finding.read')
           ? { kind: 'scoped', managed_system_ids: [MS_B] }
           : { kind: 'scoped', managed_system_ids: [MS_A] };
         const body = url === '/me' ? ME('developer') : url === '/managed-systems' ? SYSTEMS : { scope };
-        return { data: typeof parser === 'function' ? parser(body) : parser.parse(body) };
+        return { data: await parseWith(parser, body) };
       },
     );
     const client = new QueryClient();
@@ -161,10 +162,10 @@ describe('ManagedSystemScopeControl', () => {
       async (
         _method: string,
         url: string,
-        parser: ((data: unknown) => unknown) | { parse(data: unknown): unknown },
+        parser: Parameters<typeof parseWith>[0],
       ) => {
         const body = url === '/me' ? ME('admin') : url === '/managed-systems' ? shared : { scope: { kind: 'all' } };
-        return { data: typeof parser === 'function' ? parser(body) : parser.parse(body) };
+        return { data: await parseWith(parser, body) };
       },
     );
     const client = new QueryClient();
@@ -250,7 +251,7 @@ describe('ManagedSystemScopeControl', () => {
     respond('admin', { kind: 'all' });
     const partial = { id: '33333333-3333-4333-8333-333333333333', name: 'Gamma' };
     apiRequest.mockImplementationOnce(async (_method, _url, parser) => ({
-      data: parser.parse({ items: [partial], total: 1 }),
+      data: await parseWith(parser, { items: [partial], total: 1 }),
     }));
     const client = new QueryClient();
     await client.fetchQuery(managedSystemsCatalogBridgeQuery());

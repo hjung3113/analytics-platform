@@ -44,8 +44,8 @@ function DistributionQuery({ type, moduleId, motionId, link, filter }: NonNullab
     <QueryView fill query={query}>{data => {
       const { lower, upper } = data.bounds;
       const referenceLines: NonNullable<HistogramSpec['referenceLines']> = [];
-      if (upper !== null) referenceLines.push({ id: 'htm-upper', value: upper, label: m('distributionUpper', { value: String(upper) }), tone: 'danger' });
-      if (lower !== null) referenceLines.push({ id: 'htm-lower', value: lower, label: m('distributionLower', { value: String(lower) }), tone: 'warning' });
+      if (upper !== null) referenceLines.push({ id: 'htm-upper', value: upper, label: m('distributionUpper', { value: String(upper), unit: HW_TIME_UNIT[lang] }), tone: 'danger' });
+      if (lower !== null) referenceLines.push({ id: 'htm-lower', value: lower, label: m('distributionLower', { value: String(lower), unit: HW_TIME_UNIT[lang] }), tone: 'warning' });
       const spec: HistogramSpec = {
         kind: 'histogram', bins: data.bins, xUnit: HW_TIME_UNIT[lang], xLabel: m('distributionX'), referenceLines,
         binStatus: bin => {

@@ -1,10 +1,27 @@
 import { readFileSync } from 'node:fs';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
+import { defined } from '../../../test-support/defined.js';
+import { hasTypedHandler, type WireDrift } from '../../menu-dispatch/types.js';
 import {
-  isVfDefectDecision, judgeVfDecision, parseVfDecisionInput, vfDecisionDigest, vfDecisionReasonFor, readVfDecisionClass, type VfDecisionInput,
+  isVfDefectDecision, judgeVfDecision, parseVfDecisionInput, vfDecisionDigest, vfDecisionReasonFor, readVfDecisionClass,
+  type VfDecisionInput, type VfDecisionReceipt,
 } from '../domain/vf-item-decision.js';
+import { logLifecycleContribution } from '../index.js';
+import type { vfItemDecisionAction } from '../vf-item-decision-action.js';
+
+it('infers the complete VF decision receipt from the action factory', () => {
+  type Result = Awaited<ReturnType<ReturnType<typeof vfItemDecisionAction>['handle']>>;
+  expectTypeOf<WireDrift<{ data: VfDecisionReceipt; version: null }, Result>>().toBeNever();
+});
+
+it('registers the typed VF item decision handler', () => {
+  // Contribution construction only wires dependencies. It does not query the database.
+  const { actions } = logLifecycleContribution({ db: {}, checkService: {} } as never);
+  const decision = defined(actions?.find(({ spec }) => spec.id === 'logLifecycle.itemDecide'));
+  expect(hasTypedHandler(decision)).toBe(true);
+});
 
 // VF examples/synthetic-review/review-decision.json and review-receipt-recorded.json.
 // The VF example uses synthetic IDs. AP feeds canonical UUIDs for its request, actor and decision.

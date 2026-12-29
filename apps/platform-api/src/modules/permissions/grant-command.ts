@@ -3,7 +3,7 @@ import {
   type CapabilityName,
   type PermissionGrantAdminItem,
   permissionGrantAdminItemSchema,
-} from '@ap/feature-shared';
+} from '@ap/feature-shared/core';
 // Caller owns the transaction and recipient → request → policy locks.
 // Reissue preserves the predecessor and its provenance.
 import { and, eq, isNull } from 'drizzle-orm';

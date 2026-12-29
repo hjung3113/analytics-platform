@@ -1,4 +1,4 @@
-// Permissions module barrel. External consumers (server.ts wiring, future
+// Permissions module barrel. External consumers (composition/core-server.ts wiring, future
 // modules that need to assert capability gates) import from here.
 
 export {
@@ -49,7 +49,11 @@ export {
   type GrantAdminServiceOptions,
 } from './grant-admin-service.js';
 
-export { createSelectedReadService, type SelectedReadService } from './selected-read-service.js';
+export {
+  createPermissionAdminTargetLabelReader,
+  createSelectedReadService,
+  type SelectedReadService,
+} from './selected-read-service.js';
 export { permissionRecoveryProjection, countRecoveryPermissionRequests } from './recovery-read.js';
 
 export { parseScopeCatalog, type ScopeCatalog } from './scope-catalog.js';

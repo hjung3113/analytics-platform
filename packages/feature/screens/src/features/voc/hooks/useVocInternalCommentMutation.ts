@@ -10,11 +10,13 @@ import { apiPath } from '../../../lib/api/path';
 //
 // On 201: caller should invalidate ['voc', vocId], clear draft, toast.
 
-import { apiClient } from '../../../lib/api/client';
+import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { parseConversationReceipt } from './parseConversationReceipt';
+import { useVocConversationMutation } from './useVocConversationMutation';
 import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
-import { type UseMutationResult, useMutation } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -33,6 +35,8 @@ export interface InternalCommentVars {
   vocId: string;
   /** voc.updated_at for If-Match concurrency guard */
   ifMatch: string;
+  /** Draft-content idempotency key supplied by the composer (#4858). */
+  idempotencyKey?: string;
   body: InternalCommentBody;
 }
 
@@ -66,15 +70,16 @@ export function useVocInternalCommentMutation(
 ): VocInternalCommentMutationResult {
   const { onSuccess, onError } = args;
 
-  return useMutation<InternalCommentSuccess, ApiError, InternalCommentVars>({
-    mutationFn: async ({ vocId, ifMatch, body }) => {
-      const res = await apiClient<InternalCommentSuccess>(
+  return useVocConversationMutation<InternalCommentSuccess, InternalCommentVars>({
+    mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
+      const res = await apiRequest(
         'POST',
         apiPath`/vocs/${vocId}/internal-comments`,
+        parseConversationReceipt('internal_comment', vocId),
         {
           body,
           ifMatch,
-          // Idempotency-Key is auto-minted by apiClient for POST/PATCH/DELETE
+          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         },
       );
       return res.data;

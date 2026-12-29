@@ -64,7 +64,7 @@ let port: number;
 
 beforeAll(async () => {
   app = Fastify();
-  // The registration of `server.ts`.
+  // The registration of `composition/core-transport.ts`.
   await app.register(multipart, { limits: { fileSize: MULTIPART_CEILING_BYTES, files: 1 } });
   app.post('/upload', async (req): Promise<Answer> => {
     const read = await readUploadPart(req, { maxBytes: PLATFORM_FILE_MAX_BYTES });

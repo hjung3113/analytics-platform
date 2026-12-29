@@ -20,8 +20,12 @@ packages:
 allowBuilds:
   "@biomejs/biome": true
   esbuild: true
+# @tanstack/query-core: a cancelled retry pauses the query after its delay when the tab is hidden or offline, and the newer read's
+# query then never reads again on focus or reconnect. The patch adds the missing check (#4845). Remove it on an upgrade to
+# 5.105.3 or later, which has the check.
 patchedDependencies:
   "@formkit/auto-animate@0.10.0": patches/@formkit__auto-animate@0.10.0.patch
+  "@tanstack/query-core@5.62.7": patches/@tanstack__query-core@5.62.7.patch
   "echarts@6.1.0": patches/echarts@6.1.0.patch
 # @hookform/resolvers 3.9.1 uses zod types but declares no zod dependency; without this the hoisted zod (3.x or 4.x) decides the type check (#2374).
 packageExtensions:
@@ -31,9 +35,6 @@ packageExtensions:
 # The feature packages resolve every @tiptap package to 3.23.5 (its lockfile at a8d768b8). The ^3.23.5 ranges of starter-kit's
 # extensions otherwise float to 3.32.0, whose extension-list needs a newer @tiptap/core (#443).
 overrides:
-  # the feature backend declares tsx 4.19.2; vite 8 lists tsx as an optional peer, so without this removal pnpm adds tsx to the
-  # peer suffix of every platform vite/vitest instance and rewrites all platform importers (#642). Platform never uses that peer.
-  "vite>tsx": "-"
   "@tiptap/extension-blockquote": 3.23.5
   "@tiptap/extension-bold": 3.23.5
   "@tiptap/extension-bubble-menu": 3.23.5

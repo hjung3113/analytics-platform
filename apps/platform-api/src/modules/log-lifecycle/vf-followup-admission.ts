@@ -1,6 +1,7 @@
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import type { VfFollowupReceipt } from './domain/vf-followup.js';
 import { LeaseLostError } from './queue-service.js';
 import { vfRequestsVisible, vfRequestVisible } from './repositories/access-visibility.js';
@@ -9,7 +10,7 @@ import { lockVfFollowup, type VfFollowupRow } from './repositories/vf-followups.
 import { currentVfReviewSnapshot } from './repositories/vf-review-snapshots.js';
 import { requireActiveWorkerToken, type TokenWorkerCaller, type WorkerTokenCheck } from './worker-token.js';
 
-const audit = createAuditService();
+const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 export const vfWorkerTargetNotFound = () => new HttpError('not_found.record', 'VF review target not found');
 export const staleVfRemergeBase = () => new HttpError('conflict.stale_write', 'VF remerge base revision changed');
 

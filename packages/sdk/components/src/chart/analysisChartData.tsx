@@ -1,20 +1,27 @@
 import { formatText, type Lang } from '@ap/kernel';
-import type { Reaggregation } from '@ap/contracts';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { topNData } from './topNBar';
 import { histogramData } from './histogram';
-import { seriesColors, unknownLabel } from './analysisChartShared';
-import { scatterData, boxPlotData, paretoData, type KindProjection } from './analysisChartKinds';
+import { seriesColors, type KindProjection } from './analysisChartShared';
+import { absentLabel } from './chartApplicability';
+import { scatterData } from './scatterOption';
+import { boxPlotData } from './boxPlotOption';
+import { paretoData } from './paretoOption';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { statusLabel, type ChartStatus } from './chartStatus';
-import type { ChartSpec, HeatmapCell, HeatmapSpec } from './AnalysisChart';
-import { categoryOtherBlocked, otherGroupLabel, otherLabel, rankCategories, REMAINDER_COLOR, splitCategories, sumCategoryValues, validCategoryTopN, type CategoryTopN } from './categoryTopN';
+import { chartDiagnostic, type ChartRow } from './chartRows';
+import { statusLabel } from './chartStatus';
+import type { CategoryChartSpec } from './AnalysisChart';
+import type { HeatmapCell, HeatmapSpec } from './heatmapOption';
+import { otherGroupLabel, otherLabel, rankCategories, readCategoryTopN, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
 
-export type ChartRow = { groupLabel?: string; status?: ChartStatus; reading?: HeatmapCell['reading']; categoryLabel?: string; key: string; label: string; value: number | null; x?: string; y?: string; share?: number; color?: ThemeColorToken; drill?: () => void; markSelectable?: boolean };
+export type { ChartRow };
 export const cellKey = (x: string, y: string) => JSON.stringify([x, y]);
-export function chartDiagnostic(message: string) { if (process.env.NODE_ENV !== 'production') console.error(`AnalysisChart: ${message}`); }
 
-export const heatmapNullLabel = (spec: HeatmapSpec, lang: Lang) => spec.nullLabel ?? formatText(COMPONENTS_MESSAGES.chartHeatmapNotMeasured, lang);
+export const heatmapNullLabel = (spec: HeatmapSpec, lang: Lang) => spec.nullLabel ?? absentLabel('null', lang);
+/** A value for each cell, and one missing slot when the declared columns and rows make more cells than were given. */
+export const heatmapSlots = (spec: HeatmapSpec, cells: readonly HeatmapCell[]) => [
+  ...cells.map(cell => cell.value), ...(cells.length < spec.xLabels.length * spec.yLabels.length ?[undefined] : []),
+];
 
 /** The reading adds facts beyond the category and the visible status, which keep their existing wording and glyph. */
 export function heatmapReadingDetail({ reading, status, categoryLabel }: ChartRow, { categoryShown = true } = {}): string | undefined {
@@ -43,19 +50,10 @@ export const chartColors = {
   series1: 'chart-series-1', series2: 'chart-series-2', series3: 'chart-series-3', series4: 'chart-series-4', remainder: REMAINDER_COLOR,
 } as const satisfies Record<string, ThemeColorToken>;
 
-export function readCategoryTopN(options: CategoryTopN | undefined, reaggregation: Reaggregation | undefined) {
-  if (!options) return undefined;
-  if (!validCategoryTopN(options)) {
-    chartDiagnostic('categoryTopN.count must be a positive safe integer; ignored');
-    return undefined;
-  }
-  return categoryOtherBlocked(options, reaggregation) ? { ...options, other: false } : options;
-}
-
 const donutSeriesColors = [...seriesColors, 'chart-series-5'] as const;
 
 /** One projection for plot, table, selection and CSV. Synthetic aggregate rows never invent drill IDs. */
-export function chartData(spec: ChartSpec, lang: Lang, unit = ''): { cells: HeatmapCell[]; rows: ChartRow[]; total: number; extended?: KindProjection } {
+export function chartData(spec: CategoryChartSpec, lang: Lang, unit = ''): { cells: HeatmapCell[]; rows: ChartRow[]; total: number; extended?: KindProjection } {
   if (spec.kind === 'histogram') { const extended = histogramData(spec, lang); return { cells: [], rows: extended.rows, total: extended.total, extended }; }
   if (spec.kind === 'topNBar') { const extended = topNData(spec, lang, unit); return { cells: [], rows: extended.rows, total: extended.total, extended }; }
   if (spec.kind === 'scatter') { const extended = scatterData(spec, lang, unit); return { cells: [], rows: extended.rows, total: extended.total, extended }; }
@@ -70,12 +68,13 @@ export function chartData(spec: ChartSpec, lang: Lang, unit = ''): { cells: Heat
       }
       seen.add(key); return true;
     });
-    const categories = spec.categories === undefined ? undefined : new Map(spec.categories.map(category => [category.id, formatText(category.label, lang)]));
+    const categories = spec.categories === undefined ? undefined : new Map(spec.categories.map(category => [category.id, category]));
     const nullLabel = heatmapNullLabel(spec, lang);
     return { cells, total: 0, rows: cells.map(c => {
-      const categoryLabel = categories && ((c.category === undefined ? undefined : categories.get(c.category)) ?? unknownLabel(lang));
+      const category = c.category === undefined ? undefined : categories?.get(c.category);
+      const categoryLabel = categories && formatText(category ? category.label : CHART_MESSAGES.chartUnknown, lang);
       const label = [c.y, c.x, categoryLabel, c.value === null ? nullLabel : undefined].filter(part => part !== undefined).join(' · ');
-      return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status && { status: c.status }), ...(c.reading && { reading: c.reading }), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined, ...(c.markSelectable === false && { markSelectable: false }) };
+      return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status && { status: c.status, ...(category?.statusEdge && { statusEdge: category.statusEdge }) }), ...(c.reading && { reading: c.reading }), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined, ...(c.markSelectable === false && { markSelectable: false }) };
     }) };
   }
   const seen = new Set<string>();
@@ -87,7 +86,8 @@ export function chartData(spec: ChartSpec, lang: Lang, unit = ''): { cells: Heat
   if (spec.total !== undefined && (!Number.isFinite(spec.total) || spec.total < sum)) chartDiagnostic('total is below sum or non-finite; using sum');
   const total = spec.total !== undefined && Number.isFinite(spec.total) ? Math.max(sum, spec.total) : sum;
   const options = readCategoryTopN(spec.categoryTopN, spec.reaggregation);
-  const max = Math.max(2, Math.min(5, Number.isFinite(spec.maxSlices) ? Math.floor(spec.maxSlices!) : 5));
+  const { maxSlices } = spec;
+  const max = Math.max(2, Math.min(5, maxSlices !== undefined && Number.isFinite(maxSlices) ? Math.floor(maxSlices) : 5));
   // Legacy donut sorts only when grouping is needed.
   const { kept, remainder } = options ? rankCategories(slices, options, slice => slice.value)
     : slices.length > max ? splitCategories([...slices].sort((a, b) => b.value - a.value), max - 1, { other: true })
@@ -106,7 +106,7 @@ export function chartData(spec: ChartSpec, lang: Lang, unit = ''): { cells: Heat
     color: chartColors.remainder, ...(options ? { groupLabel: otherGroupLabel(lang, remainder.length) } : {}),
   };
   if (other && !options) rows.push(other);
-  if (unclassified > 0) rows.push({ key: 'unclassified', label: formatText(COMPONENTS_MESSAGES.chartUnclassified, lang), value: unclassified, share: unclassified / total * 100, color: chartColors.unknown });
+  if (unclassified > 0) rows.push({ key: 'unclassified', label: formatText(CHART_MESSAGES.chartUnclassified, lang), value: unclassified, share: unclassified / total * 100, color: chartColors.unknown });
   if (other && options) rows.push(other);
   return { cells: [], rows, total };
 }

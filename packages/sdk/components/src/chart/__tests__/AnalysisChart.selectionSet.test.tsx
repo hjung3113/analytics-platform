@@ -38,6 +38,7 @@ type AxisOption = { name?: string; splitLine?: { lineStyle: { color: string } } 
 async function selectFixed(kind: string) {
   mount(SPECS[kind]!);
   await screen.findByRole('img');
+  const before = (setOption.mock.calls.at(-1)![0] as Option).series[0]!.data!;
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   const boxes = screen.getAllByRole('checkbox');
   for (const index of [3, 0, 4, 1]) fireEvent.click(boxes[index]!);
@@ -45,7 +46,7 @@ async function selectFixed(kind: string) {
   const option = setOption.mock.calls.at(-1)![0] as Option;
   const summary = screen.getByRole('region', { name: /선택/ }).textContent;
   const checked = screen.getAllByRole('checkbox').map(box => (box.getAttribute('data-state') === 'checked' ? 'x' : '.')).join('');
-  return { option, summary, checked, marks: option.series[0]!.data! };
+  return { option, summary, checked, before, marks: option.series[0]!.data! };
 }
 
 const outline = readColorToken('chart-selection-outline');
@@ -76,7 +77,9 @@ it('heatmap: the selection layer targets only the chosen cells; cells keep their
   expect(run.option.series.find(series => series.id === '__selectionOutline')?.data).toEqual([
     [0, 0, 0], [0, 1, 1], [1, 1, 2], [2, 0, 3],
   ]);
-  expect(run.marks[2]!.itemStyle.color).toBe(run.marks[3]!.itemStyle.color);
+  const fills = (marks: Mark[]) => marks.map(mark => mark.itemStyle.color);
+  expect(new Set(fills(run.before)).size).toBeGreaterThan(1);
+  expect(fills(run.marks)).toEqual(fills(run.before));
 });
 
 it('scatter: the rectangle brush band is the selection outline over a 10% fill of it', async () => {

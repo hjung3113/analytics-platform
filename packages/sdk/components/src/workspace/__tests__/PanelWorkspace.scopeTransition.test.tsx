@@ -23,8 +23,8 @@ const presets: PanelWorkspaceProps['presets'] = [
 it('flushes a pending scope edit before retrieving the layout of the scope it evicts', async () => {
   const observer = installResizeObserver();
   const storage = localStorage;
-  const currentKey = 'platform:workspace:v2:u1:home:scope-transition';
-  const currentIndex = 'platform:workspace:v2:u1:home:scope-transition:scopes';
+  const currentKey = 'platform:workspace:preference:v2:["u1","home","scope-transition"]';
+  const currentIndex = `${currentKey}:scopes`;
   const spec = { panelIds: ['a', 'b'], primaryId: 'a', presets, initialPreset: 'base' };
   const destination = { key: 'scope-transition', platform: { user: 'u1', menu: 'home' }, storage };
   seedWorkspacePreference(spec, { mode: 'fit' }, destination);

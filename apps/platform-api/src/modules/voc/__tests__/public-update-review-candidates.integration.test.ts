@@ -24,6 +24,7 @@ import { paragraphDoc } from '../../../test-support/rich-content-fixtures.js';
 import { insertTaskRow } from '../../../test-support/task-fixtures.js';
 import { insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 import { createAuditService } from '../../core/audit/index.js';
+import { VOC_AUDIT_EVENTS } from '../audit-events.js';
 import { createPublicUpdateReviewCandidatesService } from '../public-update-review-candidates/service.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -178,7 +179,7 @@ describe.skipIf(!runIntegration)('released Task review-candidate routes (#180)',
     );
     const service = createPublicUpdateReviewCandidatesService({
       db: dbHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(VOC_AUDIT_EVENTS),
       notify: async () => {},
     });
     const linkId = link.rows[0]?.id;
@@ -445,6 +446,33 @@ describe.skipIf(!runIntegration)('released Task review-candidate routes (#180)',
       [seeded.candidateId],
     );
     expect(state.rows[0]).toEqual({ status: 'pending', reporter_facing_status: 'received' });
+  });
+
+  it('rolls back the public update when an apply references a missing candidate', async () => {
+    const seeded = await seedReleasedCandidate();
+    const applied = await resolve(adminCookie, seeded.vocId, {
+      action: 'apply',
+      candidate_id: randomUUID(),
+      public_update: {
+        skip_public_update: false,
+        body_rich_content: paragraphDoc('This update has no matching review candidate.'),
+        next_reporter_facing_status: 'reviewing',
+      },
+    });
+    expect(applied.statusCode).toBe(409);
+    expect(applied.json<{ code: string }>().code).toBe('conflict.stale_write');
+
+    const updates = await dbHandle.pool.query(
+      'select id from voc.voc_public_updates where voc_id = $1',
+      [seeded.vocId],
+    );
+    expect(updates.rows).toEqual([]);
+    const audit = await migrateHandle.pool.query(
+      `select event_type from core.audit_log
+        where subject_id = $1 and event_type in ('public_update_created', 'reporter_facing_status_changed')`,
+      [seeded.vocId],
+    );
+    expect(audit.rows).toEqual([]);
   });
 
   it('terminal candidates reject apply replays, the terminal trigger blocks direct mutation, and concurrent apply fails cleanly', async () => {

@@ -1,4 +1,5 @@
 import type { DbHandle } from '../db/client.js';
+import { LOCKS_IN_THIS_DATABASE } from './lock-scope.js';
 
 /** Inspect advisory waiters through pg_locks; migrate cannot inspect app activity. */
 export async function waitForRecoveryCommandWaiters(
@@ -13,7 +14,7 @@ export async function waitForRecoveryCommandWaiters(
   });
   while (Date.now() < deadline) {
     const query = {
-      text: `SELECT count(*)::text AS count FROM pg_locks
+      text: `SELECT count(*)::text AS count FROM ${LOCKS_IN_THIS_DATABASE} l
         WHERE locktype='advisory' AND NOT granted AND objsubid=1
           AND classid=((hashtextextended('recovery-command:' || $1,0)>>32)&4294967295)::oid
           AND objid=(hashtextextended('recovery-command:' || $1,0)&4294967295)::oid`,

@@ -76,7 +76,7 @@ test('development workspace records the recipient and refreshes the sent result'
 
   await stages.getByRole('button', { name: '로그', exact: true }).click();
   await page.getByRole('button', { name: '차수 상세' }).click();
-  await expect(page).toHaveURL(/\/log-model-round\//);
+  await expect(page).toHaveURL(url => url.pathname.includes('/log-model-project/') && url.searchParams.get('view') === 'verify');
   await page.goBack();
   await expect(page.getByRole('heading', { name: '1차 로그' })).toBeVisible();
   await expect(rounds).toHaveText('1차 종료');
@@ -106,10 +106,11 @@ test('development work opens a review item from the old board address and return
   await expect(item).toBeVisible();
   const requestId = '14470000-0000-4000-8000-000000000301';
   const attemptId = '14470000-0000-4000-8000-000000000401';
-  const roundPath = /\/log-model-round\/14470000-0000-4000-8000-000000000101\/14470000-0000-4000-8000-000000000201$/;
+  const projectPath = '/log-dev/log-model-project/14470000-0000-4000-8000-000000000101';
+  const roundId = '14470000-0000-4000-8000-000000000201';
   const href = new URL((await item.getAttribute('href'))!, page.url());
-  expect(href.pathname).toMatch(roundPath);
-  expect(Object.fromEntries(href.searchParams)).toMatchObject({ request: requestId, attempt: attemptId, vfItem: 'VF-002' });
+  expect(href.pathname).toBe(projectPath);
+  expect(Object.fromEntries(href.searchParams)).toMatchObject({ round: roundId, stage: 'review', view: 'vf-review', request: requestId, attempt: attemptId, vfItem: 'VF-002' });
   const boardUrl = page.url();
   await evidence(page, testInfo, 'development-work-lists');
 
@@ -122,7 +123,8 @@ test('development work opens a review item from the old board address and return
 
   await selected.getByRole('link', { name: 'VF-002', exact: true }).click();
   await expect(page).toHaveURL(url =>
-    roundPath.test(url.pathname)
+    url.pathname === projectPath
+    && url.searchParams.get('round') === roundId
     && url.searchParams.get('request') === requestId
     && url.searchParams.get('attempt') === attemptId
     && url.searchParams.get('vfItem') === 'VF-002');

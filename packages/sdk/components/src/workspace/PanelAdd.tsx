@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { Plus } from 'lucide-react';
-import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
-import { useI18n, useMessages, usePlatform, usePlatformOptional, type Text } from '@ap/kernel';
+import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverTrigger, isFocusUnclaimed } from '@ap/ui';
+import { useI18n, useMessages, usePageParams, usePlatformSelector, usePlatformOptional, type Text } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PageKeyRule } from '../table/tableUrlWarning';
 import type { AnalysisSelection, MenuChartFields, PanelInstance } from '@ap/contracts';
@@ -28,7 +28,7 @@ export type AnalysisPanelAddition = {
    * that tab instead of the item id's. Without it, any value `onAdd` returns is ignored.
    */
   returnsOpened?: boolean;
-  /** Offers «붙잡기» beside each panel of «새 패널». The menu keeps the held inputs and wraps that panel in `HeldAnalysisSelections` (#2862). */
+  /** Offers «선택 유지» beside each panel of «새 패널». The menu keeps the held inputs and wraps that panel in `HeldAnalysisSelections` (#2862). */
   hold?: boolean;
   /**
    * Shows «새 패널» in the workspace toolbar using inputs the caller already resolved. The caller checks availability and permission
@@ -59,8 +59,8 @@ export function usePinnedPanels(pageKey: string, known: readonly string[]): {
   toggle: (id: string) => void;
   rules: PageKeyRule[];
 } {
-  const { pageParams, setPage } = usePlatform();
-  const raw = pageParams(pageKey);
+  const setPage = usePlatformSelector(platform => platform.setPage);
+  const raw = usePageParams(pageKey);
   const knownKey = JSON.stringify(known);
   const rawKey = JSON.stringify(raw);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `rawKey`/`knownKey` are the value identities of `raw`/`known`
@@ -90,7 +90,7 @@ export function usePinnedPanels(pageKey: string, known: readonly string[]): {
  */
 export type PanelAddItem = {
   id: string; title: Text; description?: Text; disabledReason?: Text;
-  /** Localized short form for `reasonDisplay="row"`. The full disabled reason remains accessible and appears in the preview. */
+  /** Localized short form for consumers that summarize the disabled reason. */
   shortDisabledReason?: Text;
   /** Flat group in the picker, in first declaration order. */
   category?: { id: string; title: Text };
@@ -108,6 +108,8 @@ export type PanelAddItem = {
    * placed when one of them is in view; when none is in view but one is collapsed or floating, it is not offered. Default `[id]`.
    */
   slots?: readonly string[];
+  /** «새 패널» only: the page keys whose value this panel can hold. For another key the row offers no «선택 유지». Default: every key. */
+  holds?: readonly string[];
 };
 
 export function hasCategorizedPanels(items: readonly PanelAddItem[]): boolean {
@@ -116,54 +118,62 @@ export function hasCategorizedPanels(items: readonly PanelAddItem[]): boolean {
 
 export type PanelAddMenuProps = {
   items: readonly PanelAddItem[];
-  /** Ids already in the workspace: drawn checked and disabled («이미 있음»). */
+  /** Ids already in the workspace: marked «이미 있음» and not added again. Choosing one does nothing unless `showAction` answers for it. */
   shown?: readonly string[];
+  /** What choosing a `shown` item does, such as bringing its open panel forward. Its row can then be chosen; the menu closes. */
+  showAction?: (id: string) => (() => void) | undefined;
   /** Adds and pins when requested. With `panelAddDrag`, return the added workspace id if it differs. Only chart creation supplies `instance`. */
   onAdd: (id: string, pin: boolean, instance?: PanelInstance) => void;
   /** Pass the menu's `MenuMeta.chartFields` to offer charts made from settings. Permissions come from the active Platform session. */
   chartFields?: MenuChartFields;
   /** Existing instance ids outside `shown`, including hidden or collapsed panels. Reserved for new chart ids. */
   existingIds?: readonly string[];
+  /** Why no more charts can be made now: every kind is disabled with it. */
+  chartDisabledReason?: Text;
+  /** Offers «추가하면 고정». Default true. Without it `onAdd` always gets `false`. */
+  pinnable?: boolean;
   /** Initial state of «추가하면 고정». Default true. The choice is kept while the menu stays mounted, not stored. */
   pinByDefault?: boolean;
-  /** Shows the actual disabled reason in categorized rows. Omit to show the generic status. */
+  /** @deprecated Categorized rows always show the full disabled reason. */
   reasonDisplay?: 'row';
-  /** Optional action in a disabled item’s categorized preview. Already shown items do not offer an action. */
+  /** Optional action in a disabled item in a popover picker. Already shown items do not offer an action. */
   reasonAction?: (item: PanelAddItem) => { label: Text; onSelect: () => void } | undefined;
+  /** Renders an available panel with the current conditions in a read-only popover. Reads are allowed. The renderer must avoid writes. */
+  preview?: (item: PanelAddItem) => ReactNode;
   className?: string;
 };
 
 /**
  * «+ 패널 추가» (#2398, #2761): declared panels and, when opted in, a chart picker with the same pin choice.
  */
-export function PanelAddMenu({ items, shown = [], onAdd, chartFields, existingIds = [], pinByDefault = true, reasonDisplay, reasonAction, className }: PanelAddMenuProps) {
+export function PanelAddMenu({ items, shown = [], showAction, onAdd, chartFields, existingIds = [], chartDisabledReason, pinnable = true, pinByDefault = true, reasonAction, preview, className }: PanelAddMenuProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { lang } = useI18n();
-  const [pinOnAdd, setPinOnAdd] = useState(pinByDefault);
+  const [pinChoice, setPinOnAdd] = useState(pinByDefault);
+  const pinOnAdd = pinnable && pinChoice;
   const categorized = hasCategorizedPanels(items);
+  const popover = categorized || !!chartFields || (!!preview && items.length > 0);
   const rows = items.map(item => {
-    const { id, title, description, disabledReason, shortDisabledReason, category, kind } = item;
+    const { id, title, description, disabledReason, category, kind } = item;
     const isShown = shown.includes(id);
     const reason = isShown ? m('panelAddShown') : disabledReason?.[lang];
-    const canExplain = categorized && !isShown && reason !== undefined;
-    const wrapReason = canExplain && reasonDisplay === 'row';
-    const defaultStatus = categorized && reason !== undefined ? m(isShown ? 'panelAddShown' : 'panelAddUnavailable') : undefined;
-    const status = wrapReason ? shortDisabledReason?.[lang] : defaultStatus;
+    const canExplain = popover && !isShown && reason !== undefined;
     const action = canExplain ? reasonAction?.(item) : undefined;
-    return { id, label: title[lang], reason, status, wrapReason, category, kind,
+    return { id, label: title[lang], reason, onShow: isShown ? showAction?.(id) : undefined, category, kind,
+      renderPreview: preview && reason === undefined ? () => preview(item) : undefined,
       previewAction: action && { label: action.label[lang], onSelect: action.onSelect }, description: categorized ? description?.[lang] : undefined,
       note: !categorized && reason === undefined ? description?.[lang] : undefined, onSelect: () => onAdd(id, pinOnAdd) };
   });
   const trigger = <Button type="button" variant="ghost" size="toolbar" className={className} data-panel-add><Plus className="size-3.5" aria-hidden />{m('panelAdd')}</Button>;
-  if (categorized || chartFields) return <PanelAddPopover rows={rows} trigger={trigger} chartFields={chartFields} categorized={categorized}
-    pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} existingIds={[...existingIds, ...shown, ...items.map(item => item.id)]}
+  if (popover) return <PanelAddPopover rows={rows} trigger={trigger} chartFields={chartFields} chartDisabledReason={chartDisabledReason} categorized={categorized}
+    pinnable={pinnable} pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} existingIds={[...existingIds, ...shown, ...items.map(item => item.id)]}
     onAdd={instance => onAdd(instance.id, pinOnAdd, instance)} />;
-  return items.length > 0 ? <PanelAddDropdown rows={rows} trigger={trigger} pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} /> : null;
+  return items.length > 0 ? <PanelAddDropdown rows={rows} trigger={trigger} pinnable={pinnable} pinOnAdd={pinOnAdd} setPinOnAdd={setPinOnAdd} /> : null;
 }
 
 type PickerProps = {
   trigger: React.ReactElement; rows: readonly PanelPickerRow[];
-  pinOnAdd: boolean; setPinOnAdd: (pin: boolean) => void;
+  pinnable: boolean; pinOnAdd: boolean; setPinOnAdd: (pin: boolean) => void;
 };
 
 function guardDragSelection(event: SyntheticEvent<HTMLElement>) {
@@ -194,46 +204,54 @@ function usePanelAddSurface(rows: PickerProps['rows']) {
   } };
 }
 
-function PanelAddDropdown({ trigger, rows, pinOnAdd, setPinOnAdd }: PickerProps) {
+/** After a choice that brings a panel forward, the closing list leaves the focus with that panel. */
+function usePanelFocus() {
+  const opener = useRef<HTMLButtonElement>(null);
+  const chosePanel = useRef(false);
+  return { opener, chose: () => { chosePanel.current = true; }, onCloseAutoFocus: (event: Event) => {
+    if (!chosePanel.current) return;
+    chosePanel.current = false;
+    const trigger = opener.current;
+    if (event.defaultPrevented || !trigger) return;
+    event.preventDefault();
+    const { activeElement } = trigger.ownerDocument;
+    // Preserve focus already handed to a panel. If it is still mounting, let the reveal watch finish after this fallback.
+    if (!isFocusUnclaimed(trigger.ownerDocument) && !(event.target instanceof Node && event.target.contains(activeElement))) return;
+    programmaticFocus(() => { trigger.focus({ preventScroll: true }); }, 'recovery');
+  } };
+}
+
+function PanelAddDropdown({ trigger, rows, pinnable, pinOnAdd, setPinOnAdd }: PickerProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { open, setOpen, rows: offered, contentProps } = usePanelAddSurface(rows);
+  const { opener, chose, onCloseAutoFocus } = usePanelFocus();
   return <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
-    <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-    <DropdownMenuContent align="end" {...contentProps}>
-      <PanelListRows rows={offered} />
-      <DropdownMenuSeparator />
+    <DropdownMenuTrigger asChild ref={opener}>{trigger}</DropdownMenuTrigger>
+    <DropdownMenuContent align="end" onCloseAutoFocus={onCloseAutoFocus} {...contentProps}>
+      <PanelListRows rows={offered.map(row => ({ ...row, onShow: row.onShow && (() => { chose(); row.onShow?.(); }) }))} />
+      {pinnable && <><DropdownMenuSeparator />
       <DropdownMenuCheckboxItem checked={pinOnAdd} onSelect={event => { event.preventDefault(); }} onCheckedChange={checked => { setPinOnAdd(checked === true); }}>
         {m('panelAddPins')}
-      </DropdownMenuCheckboxItem>
+      </DropdownMenuCheckboxItem></>}
     </DropdownMenuContent>
   </DropdownMenu>;
 }
 
-function PanelAddPopover({ trigger, chartFields, rows, categorized, pinOnAdd, setPinOnAdd, existingIds, onAdd }: PickerProps & {
-  chartFields?: MenuChartFields; categorized: boolean; existingIds: readonly string[]; onAdd: (instance: PanelInstance) => void;
+function PanelAddPopover({ trigger, chartFields, chartDisabledReason, rows, categorized, pinnable, pinOnAdd, setPinOnAdd, existingIds, onAdd }: PickerProps & {
+  chartFields?: MenuChartFields; chartDisabledReason?: Text; categorized: boolean; existingIds: readonly string[]; onAdd: (instance: PanelInstance) => void;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const platform = usePlatformOptional();
-  const opener = useRef<HTMLButtonElement>(null);
-  const chosePanel = useRef(false);
   const { open, setOpen, rows: offered, contentProps } = usePanelAddSurface(rows);
+  const { opener, chose, onCloseAutoFocus } = usePanelFocus();
   return <Popover open={open} onOpenChange={setOpen}>
     {/* ArrowDown opens it as it opens the plain dropdown this replaces. */}
     <PopoverTrigger asChild ref={opener} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}>{trigger}</PopoverTrigger>
-    <PanelPickerContent rows={offered.map(row => ({ ...row, onSelect: () => { chosePanel.current = true; row.onSelect(); } }))}
-      categorized={categorized} label={m('panelAdd')} onCloseAutoFocus={event => {
-        if (!chosePanel.current) return;
-        chosePanel.current = false;
-        const trigger = opener.current;
-        if (event.defaultPrevented || !trigger) return;
-        event.preventDefault();
-        const { activeElement, body } = trigger.ownerDocument;
-        // Preserve focus already handed to a panel. If it is still mounting, let the reveal watch finish after this fallback.
-        if (activeElement && activeElement !== body && !(event.target instanceof Node && event.target.contains(activeElement))) return;
-        programmaticFocus(() => { trigger.focus({ preventScroll: true }); });
-      }}
-      pinning={{ checked: pinOnAdd, onChange: setPinOnAdd }} close={() => setOpen(false)} contentProps={contentProps}>
-      {chartFields && <ChartPanelPicker fields={chartFields} granted={permission => platform?.can(permission) === true} existingIds={existingIds}
+    <PanelPickerContent rows={offered.map(row => ({ ...row, onSelect: () => { chose(); row.onSelect(); },
+      onShow: row.onShow && (() => { chose(); row.onShow?.(); }) }))}
+      categorized={categorized} label={m('panelAdd')} onCloseAutoFocus={onCloseAutoFocus}
+      pinning={pinnable ? { checked: pinOnAdd, onChange: setPinOnAdd } : undefined} close={() => setOpen(false)} contentProps={contentProps}>
+      {chartFields && <ChartPanelPicker heading={false} disabledReason={chartDisabledReason} fields={chartFields} granted={permission => platform?.can(permission) === true} existingIds={existingIds}
         onAdd={instance => { onAdd(instance); setOpen(false); }} />}
     </PanelPickerContent>
   </Popover>;

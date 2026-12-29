@@ -3,7 +3,7 @@
  * `global-screens/core`) and every form reach it without a new package edge.
  *
  * - A mounted form registers `{ key, read }`; `read` returns only plain user-entered text/choices (never a secret or one-time value) or `null`.
- * - Nothing is written while the session is healthy. Only `snapshotSessionDrafts(userId)`, which the bridge calls on a feature 401 BEFORE it
+ * - Nothing is written while the session is healthy. Only `snapshotSessionDrafts(userId)`, which the bridge calls when the session is lost BEFORE it
  *   retires the subtree, writes the registered drafts to `sessionStorage` as `draft:<userId>:<key>`.
  * - `beginSessionDraftOwner(userId)` runs when a session generation becomes ready: it deletes, unread, every draft of another user and every
  *   draft older than `SESSION_DRAFT_TTL_MS`, and binds `takeSessionDraft` to that user.

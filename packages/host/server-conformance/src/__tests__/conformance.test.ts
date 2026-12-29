@@ -95,6 +95,7 @@ type RefState = { permissions: Set<Permission>; console: boolean; /** The action
 function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set()): PlatformAdapter {
   const listeners = new Set<() => void>();
   const envelope = { correlationId: 'ref', data: null, assessments: [] as Assessment[], trust: null };
+  const seenTraces = new Set<string>();
   const consoleGate = <T>(method: string, okData: T): ApiResponse<T> =>
     (state.console
       ? { ...envelope, outcome: breaks.has(`console-${method}-ok`) ? 'forbidden' : 'ok', data: okData }
@@ -117,7 +118,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
   };
   const prefsAnswer = (store: { values: Record<string, JsonValue>; importedAt: string | null }): ApiResponse<PreferencesSnapshot> =>
     ({ ...envelope, outcome: 'ok', data: { values: { ...store.values }, importedAt: store.importedAt } });
-  const PREF_KEY = /^(?:favorites|recents|lastScope|lang|motion|columns:[A-Za-z0-9_.-]{1,100})$/;
+  const PREF_KEY = /^(?:favorites|recents|lastScope|lang|motion|theme|chartKeys|columns:[A-Za-z0-9_.-]{1,100})$/;
   type StoredNotice = Notice & { n: number; deleted?: boolean };
   const noticeRows: StoredNotice[] = [];
   let noticeSeq = 0;
@@ -456,9 +457,16 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
         || !token(report.menuId, 80)
         || typeof report.path !== 'string' || !token(report.path, 200) || !appRelative(report.path)
         || (breaks.has('client-error-rejects-null') && report.spaceId === null)
+        // A server that looks the menu up in its own list and refuses the board, which is no menu.
+        || (breaks.has('client-error-rejects-board') && report.menuId === 'board')
         || !(report.spaceId === null || (typeof report.spaceId === 'string' && (token(report.spaceId, 80) || breaks.has('client-error-accepts-malformed-space'))))
         || typeof name !== 'string' || (!breaks.has('client-error-allows-any-name') && !/^[A-Za-z_$][\w$]{0,79}$/.test(name));
-      return invalidReport ? { accepted: false } : { accepted: true };
+      if (invalidReport) return { accepted: false };
+      if (!breaks.has('client-error-replays-then-rejects-board')) return { accepted: true };
+      // A server that keeps one row per trace: a trace it already took is answered as before, whatever else the report says. A new board report is refused.
+      const accepted = seenTraces.has(report.correlationId) || report.menuId !== 'board';
+      if (accepted) seenTraces.add(report.correlationId);
+      return { accepted };
     },
     listAnnotations: async (ref) => {
       if (!state.permissions.has(menuPermission('analytics:view'))) {
@@ -599,7 +607,15 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
       const overlap = remove.some(k => k in set);
       if ((identity && !breaks.has('prefs-identity')) || (overlap && !breaks.has('prefs-overlap')) || keys.some(k => !PREF_KEY.test(k))) return err('invalid patch');
       if (keys.includes('motion') && breaks.has('prefs-motion-rejected')) return err('invalid patch');
+      if (keys.includes('theme') && breaks.has('prefs-theme-rejected')) return err('invalid patch');
+      if (keys.includes('chartKeys') && breaks.has('prefs-chart-keys-rejected')) return err('invalid patch');
       if (breaks.has('prefs-motion-dropped')) delete set.motion;
+      if (set.theme) {
+        const { version, from, chart } = set.theme as { version: number; from: string; chart: Record<string, string> };
+        if (breaks.has('prefs-key-order')) set.theme = { from, chart: Object.fromEntries(Object.entries(chart).reverse()), version };
+        if (breaks.has('prefs-theme-chart-dropped')) set.theme = { version, from };
+        if (breaks.has('prefs-theme-chart-changed')) set.theme = { version, from, chart: { ...chart, set: 'other' } };
+      }
       const store = prefsOf();
       if (breaks.has('prefs-overwrite')) store.values = {};
       for (const k of remove) delete store.values[k];
@@ -1243,6 +1259,7 @@ describe('server conformance kit (#145)', () => {
       'port · usageSummary counts by receive time, not the client at',
       'port · reportClientError accepts the sample',
       'port · reportClientError accepts a global menu (spaceId null)',
+      'port · reportClientError accepts a failure of the analysis board (menuId board)',
       'port · reportClientError: a malformed spaceId is rejected',
       'port · reportClientError: an unknown key (free-text message) is rejected',
       'port · reportClientError: an absolute URL path is rejected',
@@ -1307,9 +1324,17 @@ describe('server conformance kit (#145)', () => {
     expect(await failing([broken])).toEqual(checks);
   });
 
+  it('accepts a server whose storage reorders the keys of a JSON object, as PostgreSQL jsonb does (#4639)', async () => {
+    expect(await failing(['prefs-key-order'])).toEqual([]);
+  });
+
   // ADR-0098: one break per preferences/people/notices rule; each must fail its own check(s).
   it.each([
     ['prefs-motion-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-theme-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-chart-keys-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-theme-chart-dropped', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-theme-chart-changed', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-motion-dropped', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-overwrite', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-overlap', ['port · patchPreferences rejects overlapping set/remove, bad keys and a forged identity, and writes nothing']],
@@ -1455,6 +1480,8 @@ describe('server conformance kit (#145)', () => {
     ['usage-accepts-orphan-stay', 'port · recordUsage: a stayId without board source is rejected'],
     ['usage-aggregates-by-client-at', 'port · usageSummary counts by receive time, not the client at'],
     // client-error-rejects-all fails every positive report, including the global-menu sample — asserted below.
+    ['client-error-rejects-board', 'port · reportClientError accepts a failure of the analysis board (menuId board)'],
+    ['client-error-replays-then-rejects-board', 'port · reportClientError accepts a failure of the analysis board (menuId board)'],
     ['client-error-ignores-unknown', 'port · reportClientError: an unknown key (free-text message) is rejected'],
     ['client-error-allows-absolute-path', 'port · reportClientError: an absolute URL path is rejected'],
     ['client-error-allows-query', 'port · reportClientError: a path with a query is rejected'],
@@ -1502,11 +1529,12 @@ describe('server conformance kit (#145)', () => {
     expect(result.failure).toMatch(/not the author: expected forbidden, got ok/);
   });
 
-  // Rejecting every report fails both positive controls: the harness sample and the cloned global menu.
-  it('fails both positive reportClientError checks when the server rejects every report', async () => {
+  // Rejecting every report fails each positive control: the harness sample, the cloned global menu and the board.
+  it('fails every positive reportClientError checks when the server rejects every report', async () => {
     expect(await failing(['client-error-rejects-all'])).toEqual([
       'port · reportClientError accepts the sample',
       'port · reportClientError accepts a global menu (spaceId null)',
+      'port · reportClientError accepts a failure of the analysis board (menuId board)',
     ]);
   });
 
@@ -1885,9 +1913,9 @@ describe('global utility spaceId (06 §9.1)', () => {
 
   it.each([
     ['usage-rejects-null', 'port · recordUsage accepts a global menu (spaceId null)'],
-    ['client-error-rejects-null', 'port · reportClientError accepts a global menu (spaceId null)'],
-  ])('the public plan fails %s when the adapter rejects spaceId null', async (broken, id) => {
-    expect(await failing([broken])).toEqual([id]);
+    ['client-error-rejects-null', ['port · reportClientError accepts a global menu (spaceId null)', 'port · reportClientError accepts a failure of the analysis board (menuId board)']],
+  ])('the public plan fails %s when the adapter rejects spaceId null', async (broken, ids) => {
+    expect(await failing([broken])).toEqual([ids].flat());
   });
 
   it.each([
@@ -2864,6 +2892,83 @@ describe('savedViews denied-entry shape (ADR-0099 §1)', () => {
   });
   it('passes a store answering exactly { id, denied, reason }', async () => {
     await expect(runInvisibility(false)).resolves.toBeNull();
+  });
+  const makeIdempotentSample = ({
+    reusedDetail = 'idempotency-key-reused',
+    deletedDetail = 'not-found',
+    serialize = true,
+  } = {}) => {
+    const sample = sampleOf(false);
+    const receipts = new Map<string, { draft: string; id: string }>();
+    const rawSave = sample.user.save;
+    let tail = Promise.resolve();
+    const withLock = async <T,>(work: () => Promise<T>): Promise<T> => {
+      if (!serialize) return work();
+      const next = tail.then(work);
+      tail = next.then(() => undefined, () => undefined);
+      return next;
+    };
+    sample.user.save = (input, opts) => withLock(async () => {
+      if (opts?.idempotencyKey) {
+        const key = opts.idempotencyKey.toLowerCase();
+        const sig = JSON.stringify({ ...input, name: input.name.trim() });
+        const hit = receipts.get(key);
+        if (hit) {
+          if (hit.draft !== sig) return { ok: false, reason: 'invalid', detail: reusedDetail };
+          const current = sample.views.get(hit.id);
+          return current ? { ok: true, value: { view: current, capabilities: CAPS } } : { ok: false, reason: 'invalid', detail: deletedDetail };
+        }
+        const created = await rawSave(input);
+        if (created.ok) receipts.set(key, { draft: sig, id: created.value.view.id });
+        return created;
+      }
+      return rawSave(input);
+    });
+    sample.user.update = async (id, patch, opts) => {
+      const current = sample.views.get(id);
+      if (!current || current.version !== opts.expectedVersion) return { ok: false, reason: 'conflict' };
+      const next = { ...current, ...(patch.name ? { name: patch.name.trim() } : {}), version: current.version + 1 } as SavedView;
+      sample.views.set(id, next);
+      return { ok: true, value: { view: next, capabilities: CAPS } };
+    };
+    sample.user.remove = async id => {
+      sample.views.delete(id);
+      return { ok: true, value: null };
+    };
+    return sample;
+  };
+
+  it('checks save idempotencyKey in its own check entry and fails a legacy store that creates a duplicate', async () => {
+    const legacy = sampleOf(false);
+    const check = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: legacy } })
+      .find(c => c.id.includes('save with an idempotencyKey'));
+    expect(check).toBeDefined();
+    expect(await check!.run()).toMatch(/same view|second view/);
+
+    const conforming = makeIdempotentSample();
+    const passCheck = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: conforming } })
+      .find(c => c.id.includes('save with an idempotencyKey'))!;
+    expect(await passCheck.run()).toBeNull();
+  });
+
+  it('fails a store that swaps idempotency-key-reused and not-found details on save replay', async () => {
+    const swapped = planServerConformance({
+      ...harness(),
+      ports: { ...PORTS, savedViews: makeIdempotentSample({ reusedDetail: 'not-found', deletedDetail: 'idempotency-key-reused' }) },
+    }).find(c => c.id.includes('save with an idempotencyKey'))!;
+    expect(await swapped.run()).toContain('idempotency-key-reused');
+
+    const wrongAfterDelete = planServerConformance({
+      ...harness(),
+      ports: { ...PORTS, savedViews: makeIdempotentSample({ deletedDetail: 'idempotency-key-reused' }) },
+    }).find(c => c.id.includes('save with an idempotencyKey'))!;
+    expect(await wrongAfterDelete.run()).toContain('not-found');
+  });
+
+  it('fails a store that only deduplicates non-overlapping saves with one idempotencyKey', async () => {
+    const check = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: makeIdempotentSample({ serialize: false }) } })
+      .find(c => c.id.includes('save with an idempotencyKey'))!;
+    expect(await check.run()).toMatch(/same view|second view/);
   });
 });
 

@@ -2,6 +2,7 @@
 import { Suspense, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { defineAction, defineEndpoint, type RoundWorkspace } from '@ap/contracts';
+import { KernelFormSurfaceHost } from '@ap/components';
 import { createBasePathLocation, I18nProvider, PlatformProvider, useMenuAction, usePlatform } from '@ap/kernel';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -81,7 +82,7 @@ function mount(url: string, adapter = mockAdapter(), basePath?: string, controls
   window.history.replaceState(null, '', basePath ? basePath.slice(0, -1) + url : url);
   const location = basePath ? createBasePathLocation(basePath) : undefined;
   const tree = (current: typeof adapter) => <I18nProvider><PlatformProvider adapter={current} registry={registry} equipmentAxes={EQUIPMENT_AXES} location={location}>
-    <DetailPanelSlotProvider>{controls}<RouteHost /><DetailHost /></DetailPanelSlotProvider>
+    <DetailPanelSlotProvider><KernelFormSurfaceHost>{controls}<RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
   </PlatformProvider></I18nProvider>;
   const view = render(tree(adapter));
   return { ...view, replaceAdapter: (current: typeof adapter) => view.rerender(tree(current)) };
@@ -101,6 +102,28 @@ function close(drawer: HTMLElement) {
 function writeDraft(drawer: HTMLElement) {
   fireEvent.click(within(drawer).getByRole('radio', { name: 'Confirm' }));
   fireEvent.change(within(drawer).getByLabelText(/Reason \(one line\)/), { target: { value: reason } });
+}
+
+const question = () => screen.queryByRole('alertdialog', { name: 'Discard what you were writing?' });
+
+/** Unsent or still being sent text is asked about before it is dropped (#4801). */
+function discardAsked() {
+  const asked = question();
+  expect(asked).toBeVisible();
+  fireEvent.click(within(asked!).getByRole('button', { name: 'Discard' }));
+  expect(question()).toBeNull();
+}
+
+/** Presses another item's row while the open item holds unsent text: the row waits for the answer. */
+function pressHeldRow(item: string) {
+  fireEvent.click(screen.getByRole('link', { name: new RegExp(item) }));
+  expect(screen.queryByRole('dialog', { name: item })).toBeNull();
+}
+
+async function openDiscarding(item: string) {
+  pressHeldRow(item);
+  discardAsked();
+  return screen.findByRole('dialog', { name: item });
 }
 
 function save(drawer: HTMLElement) {
@@ -278,7 +301,7 @@ it('ends the draft generation when another item of the same attempt opens', asyn
   const { drawer } = await open();
   writeDraft(drawer);
   close(drawer);
-  close((await open('VF-005')).drawer);
+  close(await openDiscarding('VF-005'));
   expect(within((await open()).drawer).getByLabelText(/Reason \(one line\)/)).toHaveValue('');
 }, 30_000);
 
@@ -355,12 +378,12 @@ it('copies the Round item link and opens a rule in the Round by its rule key', a
     fireEvent.click(within(drawer).getByRole('button', { name: 'Copy link' }));
     await waitFor(() => expect(clipboard).toHaveBeenCalledOnce());
     const copied = new URL(String(clipboard.mock.calls[0]?.[0]));
-    expect(registry.matchRoute(copied.pathname)?.menu.id).toBe('log-model-round');
-    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
+    expect(registry.matchRoute(copied.pathname)?.menu.id).toBe('log-model-project');
+    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ round: ROUND, stage: 'review', view: 'vf-review', request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
 
     fireEvent.click(within(drawer).getByRole('button', { name: 'Open rule result' }));
-    await waitFor(() => expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-round'));
-    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({ request: REQUEST, attempt: ATTEMPT, rule: RULE });
+    await waitFor(() => expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-project'));
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({ round: ROUND, stage: 'validate', view: 'verify', request: REQUEST, attempt: ATTEMPT, rule: RULE });
     expect(new URLSearchParams(window.location.search).has('vfItem')).toBe(false);
   } finally {
     Reflect.deleteProperty(navigator, 'clipboard');
@@ -408,7 +431,7 @@ it.each([
     }
     expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: `logLifecycle.${actionName}` }));
     close(drawer);
-    const next = (await open(second)).drawer;
+    const next = actionName === 'itemDecide' ? await openDiscarding(second) : (await open(second)).drawer;
     const listReads = () => query.mock.calls.filter(([request]) => request.endpoint === list).length;
     const before = listReads();
 
@@ -424,6 +447,41 @@ it.each([
     }
   }, 30_000,
 );
+
+it.each([
+  { url: '/log/start-board?v=1', list: QUEUE, first: 'VF-002', originTable: 'vf-my-queue', second: 'VF-005' },
+  { url: QUEUE_URL, list: QUEUE, first: 'VF-002', originTable: 'vf-my-queue', second: 'VF-005' },
+  { url: '/log/defects?v=1', list: DEFECTS, first: 'VF-004', originTable: 'vf-defects-reconfirm', second: 'VF-007' },
+])('opens the chosen row and refreshes $list when the decision is saved while the question is unanswered ($url)', async ({ url, list, first, originTable, second }) => {
+  const adapter = mockAdapter();
+  const query = vi.spyOn(adapter, 'menuQuery');
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const action = vi.spyOn(adapter, 'menuAction').mockImplementation(async () => {
+    await pending;
+    return { outcome: 'ok', data: {}, version: null, fieldErrors: [], replayed: false, correlationId: 'test' };
+  });
+  mount(url, adapter);
+  await screen.findAllByRole('link', { name: new RegExp(first) });
+  const origin = screen.queryByTestId(originTable);
+  fireEvent.click((origin ? within(origin) : screen).getByRole('link', { name: new RegExp(first) }));
+  const drawer = await screen.findByRole('dialog', { name: first });
+  const change = within(drawer).queryByRole('button', { name: 'Change decision' });
+  if (change) fireEvent.click(change);
+  writeDraft(drawer);
+  save(drawer);
+  expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.itemDecide' }));
+  pressHeldRow(second);
+  expect(question()).toBeVisible();
+  const listReads = () => query.mock.calls.filter(([request]) => request.endpoint === list).length;
+  const before = listReads();
+
+  await act(async () => release());
+  expect(await screen.findByRole('dialog', { name: second })).toBeVisible();
+  expect(question()).toBeNull();
+  expect(screen.queryByRole('dialog', { name: first })).toBeNull();
+  await waitFor(() => expect(listReads()).toBe(before + 1));
+}, 30_000);
 
 it.each([
   { url: QUEUE_URL, list: QUEUE, first: 'VF-002', originTable: 'vf-my-queue', second: 'VF-005', table: 'vf-my-queue', denial: /You do not have permission to decide log validation items/ },
@@ -453,7 +511,7 @@ it.each([
   writeDraft(drawer);
   save(drawer);
   expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.itemDecide' }));
-  await open(second);
+  await openDiscarding(second);
   expect(screen.getByTestId(table)).toBeVisible();
 
   await act(async () => { refused = true; release(); });
@@ -669,6 +727,7 @@ it('sends the draft read version after a concurrent project update so the other 
 
   await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'Close' })).toBeEnabled());
   fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }));
+  discardAsked();
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Update project' })).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: 'Manage project' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Update project' }));
@@ -754,7 +813,7 @@ it('copies the Round item link with the deployment base path', async () => {
     const copied = new URL(String(clipboard.mock.calls[0]?.[0]));
     expect(copied.pathname).toBe(new URL(href).pathname);
     expect(copied.pathname).toMatch(/^\/preview\//);
-    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
+    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ round: ROUND, stage: 'review', view: 'vf-review', request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
   } finally {
     Reflect.deleteProperty(navigator, 'clipboard');
   }
@@ -783,19 +842,40 @@ it('opens the linked human-reported item in the Round with the queue as its retu
     const data = answer.data as { selected: object };
     return { ...answer, data: { ...data, selected: { ...data.selected, issueLink: 'visible', validationIssueId: ISSUE } } };
   });
-  mount(QUEUE_URL, adapter);
+  const queue = mount(QUEUE_URL, adapter);
   const { drawer } = await open();
   fireEvent.click(within(drawer).getByRole('button', { name: 'Open linked item' }));
 
   const issueDrawer = await screen.findByRole('dialog', { name: /종료 이벤트 순서 확인 필요/ });
   expect(issueDrawer).toBeVisible();
-  expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-round');
+  expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-project');
   const params = new URLSearchParams(window.location.search);
-  expect(Object.fromEntries(params)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, issue: ISSUE });
+  expect(Object.fromEntries(params)).toMatchObject({ round: ROUND, stage: 'validate', view: 'verify', request: REQUEST, attempt: ATTEMPT, issue: ISSUE });
   expect(params.has('vfItem')).toBe(false);
   const back = screen.getByRole<HTMLAnchorElement>('link', { name: /Back to Review queue/i });
   expect(back.href).toBe(new URL(params.get('returnTo')!, window.location.origin).href);
   expect(registry.matchRoute(new URL(back.href).pathname)?.menu.id).toBe('log-my-queue');
+
+  const clipboard = vi.fn(async (_text: string) => undefined);
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
+  try {
+    fireEvent.click(within(issueDrawer).getByRole('button', { name: 'Copy link' }));
+    await waitFor(() => expect(clipboard).toHaveBeenCalledOnce());
+    const copied = new URL(clipboard.mock.calls[0]![0]);
+    expect(copied.pathname).toBe(window.location.pathname);
+    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ round: ROUND, stage: 'validate', view: 'verify', request: REQUEST, attempt: ATTEMPT, issue: ISSUE });
+    expect(copied.searchParams.has('returnTo')).toBe(false);
+
+    fireEvent.click(back);
+    await waitFor(() => expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-my-queue'));
+    queue.unmount();
+    mount(copied.href);
+    expect(await screen.findByRole('dialog', { name: /종료 이벤트 순서 확인 필요/ })).toBeVisible();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  }
 }, 30_000);
 
 it.each([

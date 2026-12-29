@@ -549,10 +549,11 @@ describe.skipIf(!runIntegration)('catalog import pre-commit authority judgment (
         const lockerPid = Number((await locker.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid);
         hooks = {
           afterCodeKeyCheck: async (_rowNo, tx) => {
-            // Queue a FOR UPDATE lock while applyRowTx still holds the row lock so PostgreSQL hands it to `locker`
-            // on rollback, before the separate failure-record transaction reaches `lockApplyRow`.
+            // Queue a table lock that conflicts with the ROW SHARE lock of applyRowTx's `lockApplyRow`. PostgreSQL grants a
+            // queued table lock as part of the holder's release, so the failure-record transaction always meets it in its
+            // own `lockApplyRow`. A queued row lock has no such order: a newcomer can take the row before the waiter wakes.
             lockerLocked = locker
-              .query('select 1 from knowledge.catalog_import_row where workspace_id = $1 and job_id = $2 and row_no = 1 for update', [WORKSPACE_ID, lostJobId])
+              .query('lock table knowledge.catalog_import_row in exclusive mode')
               .then(() => undefined);
             await vi.waitFor(
               async () => {

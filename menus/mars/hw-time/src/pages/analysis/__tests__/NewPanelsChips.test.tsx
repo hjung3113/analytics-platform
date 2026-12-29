@@ -37,14 +37,15 @@ describe('verdict and date clear chips (v0.40 review-quality Q5)', () => {
   it.each([
     ['donut', '&verdict=over', '판정 상한 초과 필터 해제'],
     ['equipmentDays', '&date=2026-09-25', '날짜 09-25 필터 해제'],
-  ])('%s chip has a plain accessible name and keeps focus off the body after clearing', async (id, search, name) => {
-    mount(`${search}&pins=${id}`);
+  ])('%s chip has a plain accessible name and clears distribution detachment and keeps focus off the body', async (id, search, name) => {
+    mount(`${search}&pins=${id}&distributionLink=detached`);
     const panel = await screen.findByRole('region', { name: `panel ${id}` });
     const chip = await within(panel).findByRole('button', { name });
     expect(chip.textContent).not.toContain('×');
     chip.focus();
     fireEvent.click(chip);
     expect(within(panel).queryByRole('button', { name })).toBeNull();
+    expect(new URLSearchParams(location.search).has('distributionLink')).toBe(false);
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement?.isConnected).toBe(true);
   });

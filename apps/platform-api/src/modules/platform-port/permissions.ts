@@ -15,7 +15,7 @@ import { actors } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
-import type { CapabilityName, RoleLevel } from '@ap/feature-shared';
+import type { CapabilityName, RoleLevel } from '@ap/feature-shared/core';
 import {
   type ActorContext,
   type CapabilityScope,

@@ -1,9 +1,9 @@
 import { useRef } from 'react';
 import { calendarPeriod, periodDates, periodFromDates } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import { Button, Input } from '@ap/ui';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 
 export type PeriodDates = ReturnType<typeof periodDates>;
 
@@ -20,8 +20,8 @@ export function PeriodFields({ dates, onChange, disabled, invalid, reasonId }: {
   invalid?: boolean;
   reasonId: string;
 }) {
-  const { defaultRangeTo } = useHostPlatform();
-  const m = useMessages(SHELL_MESSAGES);
+  const defaultRangeTo = useHostPlatformSelector(platform => platform.defaultRangeTo);
+  const m = useMessages(CONDITION_MESSAGES);
   const startInput = useRef<HTMLInputElement>(null);
   const reference = { start: dates.start, end: dates.start };
   return <div className="flex min-w-0 flex-wrap items-center gap-1">

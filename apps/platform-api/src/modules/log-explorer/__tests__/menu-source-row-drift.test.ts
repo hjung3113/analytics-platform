@@ -4,12 +4,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   EVIDENCE_REFS_MAX as MENU_EVIDENCE_REFS_MAX,
+  type EvidenceRef as MenuEvidenceRef,
+  type HandoffRef as MenuHandoffRef,
   type SampleSet as MenuSampleSet,
   type SourceQuery as MenuSourceQuery,
   type SourceRow as MenuSourceRow,
 } from '../../../../../../menus/log-dev/log-analysis/src/endpoints.js';
 import { EVIDENCE_MAX as DB_EVIDENCE_MAX } from '../../../db/schema/log-explorer.js';
-import { EVIDENCE_REFS_MAX } from '../domain/evidence-ref.js';
+import { EVIDENCE_REFS_MAX, type EvidenceRef } from '../domain/evidence-ref.js';
+import { parseEvidenceRef } from '../domain/evidence.js';
+import type { RequestedRef } from '../domain/handoff.js';
 
 // The menu keeps hand copies of the SourceReadPort shapes (menus/log-dev/log-analysis/src/endpoints.ts). Menu types are erased at
 // runtime, so each copy is held two ways: a compile-time identity with the server schema (typechecked by
@@ -23,6 +27,8 @@ const assertIdentical = <A, B>(_ok: Identical<A, B>) => undefined;
 assertIdentical<MenuSourceRow, z.infer<typeof sourceRowSchema>>(true);
 assertIdentical<MenuSampleSet, z.infer<typeof sourceSampleSetSchema>>(true);
 assertIdentical<MenuSourceQuery, z.infer<typeof sourceRecordQuerySchema>>(true);
+assertIdentical<MenuEvidenceRef, EvidenceRef>(true);
+assertIdentical<MenuHandoffRef, RequestedRef>(true);
 
 const row: MenuSourceRow = {
   fileRef: 'file-a',
@@ -49,6 +55,11 @@ describe('menu hand copies match the server SourceReadPort schemas', () => {
 
   it('a field the server does not know is refused (the copy cannot grow one silently)', () => {
     expect(sourceRowSchema.safeParse({ ...row, extra: 1 }).success).toBe(false);
+  });
+
+  it('the server parser accepts every field of the menu evidence location and keeps it', () => {
+    const ref: Required<MenuEvidenceRef> = { fileRef: 'file-a', line: 1, fileSha256: 'a'.repeat(64), note: 'n' };
+    expect(parseEvidenceRef(ref)).toEqual({ ok: true, value: ref });
   });
 
   it('pins the DB schema CHECK limit and menu copy to the domain evidence capacity (C5)', () => {

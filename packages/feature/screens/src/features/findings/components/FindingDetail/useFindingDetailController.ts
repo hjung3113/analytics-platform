@@ -1,5 +1,4 @@
 import { readableActorLabel } from '../../../../lib/cross-system/actor-labels';
-import { personFallbackLabel } from '@ap/ui';
 // useFindingDetailController — state machine behind FullFindingDetail.
 // Owns modal open/close state, the detail queries (managed systems, analytics
 // areas, linked task, linked VOC, actors, permission check), derived lookups,
@@ -7,6 +6,7 @@ import { personFallbackLabel } from '@ap/ui';
 // useFindingExecutionSection; rendering lives in FullFindingDetail.
 
 import { useVocClusterDetail } from '../../../voc-cluster/hooks/useVocClusterDetail';
+import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { FINDING_DECISION_RULES_COPY } from '../../../../lib/copy/finding-decisions';
 import { useMeBridge } from '../../../../lib/api/me';
@@ -17,9 +17,9 @@ import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyti
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
-import { filterEligibleResponsibilityActors } from '../../../../lib/cross-system/eligibleResponsibilityActors';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../../lib/host/host-seam';
+import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { createDecisionUndoToastAction } from '@ap/ui';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
@@ -38,8 +38,6 @@ export interface FindingDetailController {
   actorsById: Map<string, string>;
   actorsError: unknown;
   actorsPending: boolean;
-  /** Owner-picker candidates: Admin/Developer actors only, never User-level or the System audit actor. */
-  eligibleOwners: Array<{ id: string; name: string }>;
   managedSystemsById: Map<string, string>;
   analyticsAreasById: Map<string, string>;
   linkedVocTitle: string | null;
@@ -77,14 +75,6 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     () => new Map((actors ?? []).map((actor) => [actor.id, readableActorLabel(actor)])),
     [actors],
   );
-  const eligibleOwners = React.useMemo(
-    () =>
-      filterEligibleResponsibilityActors(actors).map((actor) => ({
-        id: actor.id,
-        name: readableActorLabel(actor) || personFallbackLabel({}),
-      })),
-    [actors],
-  );
   const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
   const managedSystemsById = React.useMemo(
     () => new Map((managedSystemsQuery.data?.items ?? []).map((ms) => [ms.id, ms.name])),
@@ -103,6 +93,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     queryFn: ({ signal }) => getTask(finding.linked_task_id as string, signal),
     enabled: finding.linked_task_id !== null,
     staleTime: 30 * 1000,
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
   const linkedVocTitle =
     linkedVocQuery.data && 'title' in linkedVocQuery.data ? linkedVocQuery.data.title : null;
@@ -135,6 +126,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
   // finding.manage gates both CTAs (display hint only — backend is authoritative).
   const canManage =
     me?.actor.role_level === 'admin' || managePermissionQuery.data?.state === 'approved';
+  const isSessionCurrent = captureApiSession();
   const statusMutation = useFindingStatusMutation({
     findingId: finding.id,
     idempotencyKey: statusIdempotencyKey,
@@ -149,6 +141,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
       { status: 'not_actionable' },
       {
         onSuccess: () => {
+          if (!isSessionCurrent()) return;
           markStatusKeyConsumed();
           setNotActionableHistory(FINDING_DECISION_RULES_COPY.markedHistory);
           if (!notify) {
@@ -172,6 +165,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
                   { status: previousStatus },
                   {
                     onSuccess: () => {
+                      if (!isSessionCurrent()) return;
                       markStatusKeyConsumed();
                       setNotActionableHistory(FINDING_DECISION_RULES_COPY.restoredHistory);
                       notifySuccess(FINDING_DECISION_RULES_COPY.restoredSuccess);
@@ -205,7 +199,6 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     actorsById,
     actorsError,
     actorsPending,
-    eligibleOwners,
     managedSystemsById,
     analyticsAreasById,
     linkedVocTitle,

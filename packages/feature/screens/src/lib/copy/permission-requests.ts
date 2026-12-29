@@ -39,6 +39,7 @@ export const PERMISSION_REQUESTS_PAGE_COPY = {
   moreInfoHint: '철회한 뒤 답을 사유에 적어 다시 요청할 수 있습니다.',
   staleWrite: '요청이 바뀌었습니다. 목록을 새로 고쳤습니다.',
   confirmWithdraw: '철회',
+  rowActions: '동작',
   duplicateInReview: '이미 같은 대상의 요청이 검토 중입니다.',
   duplicateStatusLink: '요청 상태 보기',
 } as const;
@@ -82,6 +83,7 @@ export const PERMISSION_REQUESTS_PAGE_TEXT = {
     moreInfoHint: 'You can withdraw the request and submit a new one with your answer in the reason.',
     staleWrite: 'The request has changed. The list has been refreshed.',
     confirmWithdraw: 'Withdraw',
+    rowActions: 'Actions',
     duplicateInReview: 'A request for the same target is already under review.',
     duplicateStatusLink: 'View request status',
   },

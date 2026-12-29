@@ -49,6 +49,13 @@ export interface ComposerAttachmentDropzoneProps {
    * in flight) and a row that failed both stay, so nothing is silently lost.
    */
   resetToken?: number;
+  /** When paired with `resetToken`, drops only the uploaded rows whose serverId is in this list. */
+  resetServerIds?: readonly string[];
+  /**
+   * #4801: bump this when the user discards a draft so running uploads are aborted,
+   * all rows are dropped, and late responses are ignored.
+   */
+  discardToken?: number;
 }
 
 // formatFileSize moved to lib/format-file-size.ts (PLAN-22 §Bug-1, 2026-05-22).
@@ -58,11 +65,15 @@ export function ComposerAttachmentDropzone({
   onChange,
   onUploadingChange,
   resetToken,
+  resetServerIds,
+  discardToken,
 }: ComposerAttachmentDropzoneProps): React.ReactElement {
   const queue = useAttachmentUploadQueue({
     ...(onChange ? { onChange } : {}),
     ...(onUploadingChange ? { onUploadingChange } : {}),
     ...(resetToken === undefined ? {} : { resetToken }),
+    ...(resetServerIds === undefined ? {} : { resetServerIds }),
+    ...(discardToken === undefined ? {} : { discardToken }),
   });
   const {
     rows,

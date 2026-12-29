@@ -1,10 +1,22 @@
-import { OPEN_PERMISSION_REQUEST_STATUSES } from '@ap/feature-shared';
-import { PERMISSION_REQUEST_STATUSES, type PermissionRequestStatus } from '@ap/feature-shared/enums';
+import {
+  OPEN_PERMISSION_REQUEST_STATUSES,
+  PERMISSION_REQUEST_STATUSES,
+  type PermissionRequestStatus,
+  type CancelPermissionRequest,
+  type CancelPermissionRequestResult,
+  type CapabilityName,
+  type CreatePermissionRequestBatch,
+  type SubmitMoreInfoPermissionRequestBatch,
+  PERMISSION_REQUESTS_MINE_ALL_LIMIT,
+  type SubmitMoreInfoPermissionRequest,
+  type SubmitMoreInfoPermissionRequestResult,
+  isDeclaredCapabilityId,
+} from '@ap/feature-shared/core';
 import { assertNoOverlappingDeny } from './deny-overlap.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { findCoveringSiteGrant, requestScope, requestedScopeFields, scopeFields, scopeCatalogCandidates } from './site-scope-policy.js';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
-import type { RecoveryRecorder } from '../dashboard/recorder.js';
+import type { RecoveryRecorder } from '../../db/recovery-recorder.js';
 import { RECOVERY_PERMISSION_ACTIVE_STATUSES } from './recovery-read.js';
 // Permission-request application service. Owns permission request commands and
 // permission_requests read models per
@@ -33,27 +45,14 @@ import { RECOVERY_PERMISSION_ACTIVE_STATUSES } from './recovery-read.js';
 import { randomUUID } from 'node:crypto';
 
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
-
-import {
-  type AuditEventType,
-  type CancelPermissionRequest,
-  type CancelPermissionRequestResult,
-  type CapabilityName,
-  type CreatePermissionRequestBatch,
-  type SubmitMoreInfoPermissionRequestBatch,
-  PERMISSION_REQUESTS_MINE_ALL_LIMIT,
-  type SubmitMoreInfoPermissionRequest,
-  type SubmitMoreInfoPermissionRequestResult,
-  isDeclaredCapabilityId,
-} from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import { permissionRequests } from '../../db/schema/permission.js';
 import { HttpError, batchItemDetail } from '../../lib/errors.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import { listWorkspaceAdminActorIds, lockWorkspaceActor } from '../auth/index.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { NotificationNotifier } from '../notifications/index.js';
@@ -112,8 +111,8 @@ export interface RequestServiceDeps {
 
 export type RequestService = ReturnType<typeof createRequestService>;
 
-const PERMISSION_REQUESTED: AuditEventType = 'permission_requested';
-const PERMISSION_MORE_INFO_SUBMITTED: AuditEventType = 'permission_more_info_submitted';
+const PERMISSION_REQUESTED: CoreAuditEvent = 'permission_requested';
+const PERMISSION_MORE_INFO_SUBMITTED: CoreAuditEvent = 'permission_more_info_submitted';
 
 const ACTIVE_STATUSES = RECOVERY_PERMISSION_ACTIVE_STATUSES;
 export type PermissionRequestReviewStatus = PermissionRequestStatus | 'all';
@@ -212,8 +211,7 @@ export function createRequestService(deps: RequestServiceDeps) {
       // Postgres unique_violation = 23505. The partial unique index
       // `permission_requests_active_uq` fires for an existing
       // pending|needs_more_info row with the same scope/source tuple.
-      const pgErr = err as DatabaseError;
-      if (pgErr?.code === '23505') {
+      if (isUniqueViolation(err)) {
         throw new HttpError(
           'conflict.permission_request_duplicate',
           'an open permission request already exists for this capability and scope',
@@ -526,8 +524,7 @@ export function createRequestService(deps: RequestServiceDeps) {
           }
           updatedAt = updated.updatedAt;
         } catch (err) {
-          const pgErr = err as DatabaseError;
-          if (pgErr?.code === '23505') {
+          if (isUniqueViolation(err)) {
             throw new HttpError(
               'conflict.permission_request_duplicate',
               'an open permission request already exists for this capability and scope',

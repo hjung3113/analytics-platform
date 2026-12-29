@@ -7,10 +7,10 @@
 // import lines) → `check` renders the second menu → `build`. The first failing step is named.
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { checkInstalled, parseSums, SBOM_FILE, verifyBundle } from './sdk-bundle-check.mjs';
 import { assertNoPlatformSource, KIT_PREFIX, listFiles, sha256File } from './sdk-kit.mjs';
 
@@ -92,17 +92,6 @@ export function addSecondMenu(kit, { folder = 'second', id = 'kit-second', path 
   replaceOnce(assembly, /(const MOCK_ENDPOINTS = \[)([^\]]*)\]/, `$1$2, ${folder}]`);
 }
 
-function freePort() {
-  return new Promise((resolvePromise, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolvePromise(port));
-    });
-  });
-}
-
 /**
  * Starts a command in its own process group. `pnpm run dev` forks vite (and esbuild); on Linux a SIGTERM to pnpm alone
  * leaves them serving and keeps this process alive, so the whole group is stopped with `stopProcessGroup`.
@@ -134,21 +123,26 @@ export async function stopProcessGroup(child, graceMs = 5000) {
   await exited;
 }
 
-/** `pnpm dev` on a free port: the index page and the transformed entry module answer, then the server's group stops. */
+/**
+ * `pnpm dev` on the port vite takes and prints: the index page and the transformed entry module answer, then the server's group
+ * stops. Without `--port`, vite goes on to the next port when another socket has one. A port picked before it listens can be lost,
+ * and `--port 0` picks one that way too (#4788).
+ */
 async function assertDevServes(kit) {
-  const port = await freePort();
-  const child = spawnGroup('pnpm', ['run', 'dev', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: kit, env: { ...process.env, CI: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawnGroup('pnpm', ['run', 'dev', '--host', '127.0.0.1'], { cwd: kit, env: { ...process.env, CI: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
-  child.stdout.on('data', (chunk) => { output += chunk; });
+  let stdout = '';
+  let base;
+  child.stdout.on('data', (chunk) => { output += chunk; stdout += chunk; });
   child.stderr.on('data', (chunk) => { output += chunk; });
   try {
-    const base = `http://127.0.0.1:${port}`;
     const deadline = Date.now() + 60_000;
     let index;
     while (Date.now() < deadline) {
       if (child.exitCode !== null) fail(`pnpm dev exited ${child.exitCode}:\n${output.slice(-2000)}`);
+      base = /Local:\s+(http:\/\/127\.0\.0\.1:\d+)\//.exec(stripVTControlCharacters(stdout))?.[1];
       try {
-        const response = await fetch(`${base}/`);
+        const response = base ? await fetch(`${base}/`) : { ok: false };
         if (response.ok) {
           index = await response.text();
           break;
@@ -166,8 +160,8 @@ async function assertDevServes(kit) {
     await stopProcessGroup(child);
   }
   try {
-    await fetch(`http://127.0.0.1:${port}/`);
-    fail(`the dev server still answers on port ${port} after its process group was stopped`);
+    await fetch(`${base}/`);
+    fail(`the dev server still answers on ${base} after its process group was stopped`);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('the dev server still answers')) throw error;
   }

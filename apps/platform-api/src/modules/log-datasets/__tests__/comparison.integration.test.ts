@@ -15,7 +15,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { hashToken } from '../../api-tokens/token-format.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 import type { DatasetSourceRead, DescribeFileResponse } from '../source-check.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -694,10 +694,10 @@ describe.skipIf(!runIntegration)('comparison, coverage, review labels, rerun dif
       );
       const projected = await appSql(
         `select event_type, subject_type, subject_id from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0) where subject_id = any($3)`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), [control, s.runId]],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), [control, s.runId]],
       );
       expect(projected.rows.map((r) => r.subject_id)).toEqual([control]);
-      const forRun = await appSql(`select audit_id, total from core.platform_audit_events($1, null, $2, null, null, null, null, null, $3::jsonb, 'at', true, 200, 0)`, [WORKSPACE_ID, s.runId, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE)]);
+      const forRun = await appSql(`select audit_id, total from core.platform_audit_events($1, null, $2, null, null, null, null, null, $3::jsonb, 'at', true, 200, 0)`, [WORKSPACE_ID, s.runId, JSON.stringify(SHIPPED_AUDIT_ACTIONS)]);
       expect(forRun.rows.filter((r) => r.audit_id !== null)).toEqual([]);
       expect(Number(forRun.rows[0]?.total ?? 0)).toBe(0);
     });

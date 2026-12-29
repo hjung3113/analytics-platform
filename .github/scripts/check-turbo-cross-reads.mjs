@@ -1,11 +1,11 @@
-// #2029: a cached `test` task that reads files outside its package must hash them, or a PR that changes only those
-// files reuses a stale pass (rule: docs/agents/operations.md «A task reading files outside its package declares
-// `$TURBO_ROOT$` inputs»). This scans every workspace package's sources for paths that leave the package and asserts
-// each one is hashed by that package's `test` task, using the file list Turbo itself reports (`turbo run test --dry=json`).
+// #2029, #4306: cached test and typecheck tasks must hash external files they consume. Coverage comes from
+// Turbo's dry plans for the two tasks, including each task's transitive dependency inputs.
 //
-// Only test files are scanned (`*.test.*`, `*.spec.*`, `__tests__/`, `test/`, `tests/`, `test-support`, `test-setup`,
-// `vitest.config`). Helpers with other names that a test imports are NOT scanned, nor are scripts the package runs
-// outside its `test` task.
+// Static relative imports and re-exports are followed from the projects named in the typecheck command and
+// from test files. Typecheck uses the project's TypeScript resolution, including erased type imports and checked
+// declarations. Tests can also load concrete runtime files. Bare imports are covered by the workspace task graph.
+// Filesystem literals are scanned only in test files (`*.test.*`, `*.spec.*`, `__tests__/`, `test/`, `tests/`,
+// `test-support`, `test-setup`, `vitest.config`) and keep their literal filenames.
 // A referenced FILE is covered when the task, or a task it depends on (transitively; Turbo folds those hashes in),
 // hashes it. A referenced DIRECTORY is covered when one of those tasks hashes at least one file under it outside the
 // package itself: this catches a missing input, not a glob that is too narrow (one hashed `package.json` passes a
@@ -19,13 +19,14 @@
 // (`'menus'`) inside an array made only of such folder paths.
 // Comments are ignored. A test file whose repo paths are names, not reads (an ESLint `lintText` target, say), says so
 // once with `// turbo-cross-reads: names-only — <reason>`; the reason is required.
-// What it CANNOT see: paths built at run time from variables, paths in config files, files a spawned script reads.
-// Workspace package imports (`@ap/*`) are out of scope: the dependency graph hashes them.
+// Module resolution covers static import and export declarations. Literal scanning can still see paths named in
+// dynamic imports and require calls. Neither scan follows paths built from variables or reads by spawned scripts.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const TOP = ['apps', 'packages', 'menus', 'platform', 'tooling', 'ops', 'docs', 'site', '.github', '.planning'];
@@ -63,6 +64,10 @@ export function stripComments(text) {
 
 const norm = (p) => p.split(path.sep).join('/').replace(/\/$/, '');
 const inside = (p, dir) => p === dir || p.startsWith(`${dir}/`);
+const repoFile = (full) => norm(path.relative(repoRoot, full));
+const isDir = (file) => statSync(path.join(repoRoot, file)).isDirectory();
+const relativeImport = /^(?:\.\.?\/)/;
+const declaration = /\.d\.[cm]?ts$/;
 
 function sources(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -114,53 +119,208 @@ export function referencedPaths(source, file) {
   return [...found];
 }
 
-/** Errors for one package's test task. `hashed` holds the repo-relative files the task and its dependency tasks hash. */
-export function coverageErrors({ pkgDir, refs, hashed, isDir }) {
+/** `hashed` holds the repo-relative files the task and its dependency tasks hash. */
+export function coverageErrors({ pkgDir, refs, hashed, isDir, task = 'test' }) {
   const errors = [];
   for (const { file, target } of refs) {
-    if (inside(target, pkgDir) || target.includes('node_modules')) continue;
-    const ok = isDir(target)
+    if (inside(target, pkgDir) || target.startsWith('../') || target.includes('node_modules')) continue;
+    const directory = isDir(target);
+    const ok = directory
       ? [...hashed].some((h) => inside(h, target) && !inside(h, pkgDir))
       : hashed.has(target);
-    if (!ok) errors.push(`${file}: reads ${target}${isDir(target) ? '/' : ''} but the test task does not hash it — add a $TURBO_ROOT$ input`);
+    if (!ok) errors.push(`${file}: reads ${target}${directory ? '/' : ''} but the ${task} task for ${pkgDir} does not hash it — add a $TURBO_ROOT$ input`);
   }
   return errors;
 }
 
-function main() {
-  const out = execFileSync('pnpm', ['exec', 'turbo', 'run', 'test', '--dry=json'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-  const plan = JSON.parse(out.slice(out.indexOf('{')));
+function inputClosure(task, byId) {
+  const hashed = new Set();
+  const seen = new Set();
+  const collect = (entry) => {
+    if (!entry || seen.has(entry.taskId)) return;
+    seen.add(entry.taskId);
+    for (const file of Object.keys(entry.inputs ?? {})) {
+      hashed.add(path.posix.normalize(path.posix.join(norm(entry.directory), file)));
+    }
+    for (const id of entry.dependencies ?? []) collect(byId.get(id));
+  };
+  collect(task);
+  return hashed;
+}
+
+function readSource(full) {
+  const text = readFileSync(full, 'utf8');
+  const source = text.includes('./') ? ts.createSourceFile(full, text, ts.ScriptTarget.Latest, true) : undefined;
+  const imports = [];
+  for (const node of source?.statements ?? []) {
+    if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node)) continue;
+    const specifier = node.moduleSpecifier;
+    if (!specifier || !ts.isStringLiteral(specifier) || !relativeImport.test(specifier.text)) continue;
+    const typeOnly = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly;
+    imports.push({ specifier, typeOnly });
+  }
+  return { text, source, imports };
+}
+
+function typecheckProjects({ command, directory }) {
+  // Current workspace scripts call tsc/ap-tsc, with either the default project or explicit -p arguments.
+  return command.split(/\s*&&\s*/).map((script) => {
+    const [compiler, ...flags] = script.split(/\s+/);
+    assert.match(compiler, /^(?:ap-)?tsc$/, `Unsupported typecheck command in ${directory}: ${script}`);
+    const { options: { project = 'tsconfig.json', ...overrides }, fileNames, errors } = ts.parseCommandLine(flags);
+    assert.ok(!errors.length && !fileNames.length, `Unsupported typecheck arguments in ${directory}: ${script}`);
+    const config = path.resolve(repoRoot, directory, project);
+    const parsed = ts.getParsedCommandLineOfConfigFile(config, overrides, {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: (diagnostic) => { throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')); },
+    });
+    assert.equal(parsed.errors.length, 0, ts.formatDiagnosticsWithColorAndContext(parsed.errors, {
+      getCurrentDirectory: () => repoRoot,
+      getCanonicalFileName: (file) => file,
+      getNewLine: () => '\n',
+    }));
+    return parsed;
+  });
+}
+
+function sourceRefs({ pkgDir, roots, options, runtime = false }) {
+  const refs = [];
+  const seen = new Set();
+  const testFiles = new Set(runtime ? roots : []);
+  const cache = ts.createModuleResolutionCache(repoRoot, (file) => file, options);
+  const visit = (full) => {
+    const file = repoFile(full);
+    if (seen.has(full) || file.startsWith('../') || file.split('/').includes('node_modules') || !SOURCE.test(file)) return;
+    seen.add(full);
+    const { text, source, imports } = readSource(full);
+    if (testFiles.has(full)) refs.push(...filesystemRefs(file, text, imports));
+    if (!imports.length) return;
+    source.impliedNodeFormat = ts.getImpliedNodeFormatForFile(full, cache, ts.sys, options);
+    for (const { specifier, typeOnly } of imports) {
+      const runtimeFile = runtime && !typeOnly;
+      const exact = path.resolve(path.dirname(full), specifier.text);
+      // Vite tries an exact file before TS substitutions. The compiler can choose a declaration instead.
+      const target = runtimeFile && ts.sys.fileExists(exact) ? exact : ts.resolveModuleName(
+        specifier.text, full, options, ts.sys, cache, undefined, ts.getModeForUsageLocation(source, specifier, options),
+      ).resolvedModule?.resolvedFileName;
+      if (!target || (runtimeFile && declaration.test(target))) continue;
+      const relative = repoFile(target);
+      if (!inside(relative, pkgDir)) refs.push({ file, target: relative });
+      if (!runtime || !typeOnly) visit(target);
+    }
+  };
+  for (const full of roots) {
+    if (!inside(repoFile(full), pkgDir)) refs.push({ file: pkgDir, target: repoFile(full) });
+    visit(full);
+  }
+  return refs;
+}
+
+function filesystemRefs(file, text, imports) {
+  let literals = text;
+  // Only mask import specifiers. The same spelling in a filesystem call still names the exact file.
+  for (const { specifier } of [...imports].reverse()) {
+    literals = literals.slice(0, specifier.getStart()) + literals.slice(specifier.end);
+  }
+  return referencedPaths(literals, file)
+    .filter((target) => existsSync(path.join(repoRoot, target)))
+    .map((target) => ({ file, target }));
+}
+
+function planErrors(plan, taskName) {
   const byId = new Map(plan.tasks.map((t) => [t.taskId, t]));
   const errors = [];
   let checked = 0;
-  for (const task of plan.tasks.filter((t) => t.task === 'test' && t.command && t.command !== '<NONEXISTENT>')) {
+  for (const task of plan.tasks.filter((t) => t.task === taskName && t.command && t.command !== '<NONEXISTENT>')) {
     const pkgDir = norm(task.directory);
-    const hashed = new Set();
-    const seen = new Set();
-    const collect = (t) => {
-      if (!t || seen.has(t.taskId)) return;
-      seen.add(t.taskId);
-      const dir = norm(t.directory);
-      for (const f of Object.keys(t.inputs ?? {})) hashed.add(path.posix.normalize(path.posix.join(dir, f)));
-      for (const id of t.dependencies ?? []) collect(byId.get(id));
-    };
-    collect(task);
-    const refs = [];
-    for (const full of sources(path.join(repoRoot, pkgDir))) {
-      const file = norm(path.relative(repoRoot, full));
-      if (!TEST_FILE.test(file.slice(pkgDir.length + 1))) continue;
-      for (const target of referencedPaths(readFileSync(full, 'utf8'), file)) {
-        if (existsSync(path.join(repoRoot, target))) refs.push({ file, target });
-      }
-    }
-    const isDir = (p) => statSync(path.join(repoRoot, p)).isDirectory();
-    errors.push(...coverageErrors({ pkgDir, refs, hashed, isDir }));
+    const refs = taskName === 'typecheck'
+      ? typecheckProjects(task).flatMap(({ fileNames, options }) => sourceRefs({ pkgDir, roots: fileNames, options }))
+      : testRefs(pkgDir);
+    errors.push(...coverageErrors({ pkgDir, refs, hashed: inputClosure(task, byId), isDir, task: taskName }));
     checked++;
   }
+  return { errors, checked };
+}
+
+function testRefs(pkgDir) {
+  const roots = sources(path.join(repoRoot, pkgDir)).filter((full) => TEST_FILE.test(repoFile(full).slice(pkgDir.length + 1)));
+  const options = { moduleResolution: ts.ModuleResolutionKind.Bundler, resolveJsonModule: true };
+  return sourceRefs({ pkgDir, roots, options, runtime: true });
+}
+
+function main() {
+  const results = ['test', 'typecheck'].map((task) => {
+    const out = execFileSync('pnpm', ['exec', 'turbo', 'run', task, '--dry=json'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    return planErrors(JSON.parse(out.slice(out.indexOf('{'))), task);
+  });
+  const errors = [...new Set(results.flatMap((result) => result.errors))];
   if (errors.length) {
     console.error(errors.join('\n'));
     process.exitCode = 1;
-  } else console.log(`turbo cross-reads: ${checked} test tasks hash every outside path their test files name (static check)`);
+  } else {
+    const [test, typecheck] = results;
+    console.log(`turbo cross-reads: ${test.checked} test and ${typecheck.checked} typecheck tasks hash their static cross-package reads`);
+  }
+}
+
+function graphSelfTest() {
+  const fixture = mkdtempSync(path.join(repoRoot, '.turbo-cross-reads-'));
+  try {
+    const pkgDir = repoFile(path.join(fixture, 'consumer'));
+    const targetDir = repoFile(path.join(fixture, 'external'));
+    const files = {
+      'consumer/tsconfig.json': JSON.stringify({ include: ['entry.ts'] }),
+      'consumer/tsconfig.tests.json': JSON.stringify({
+        compilerOptions: { module: 'NodeNext' }, include: ['compiled.test.ts', 'resource.test.ts'],
+      }),
+      'consumer/entry.ts': "export { value } from '../external/source.js';",
+      'consumer/compiled.test.ts': "import type { Shape } from '../external/types.js';",
+      'consumer/resource.test.ts': `
+        import { value } from './entry.js';
+        import { runtime } from '../external/runtime.js';
+        readFileSync('../external/data.json');
+        readFileSync('../external/absent.js');
+      `,
+      'consumer/runtime-only.test.ts': "import { value } from '../external/runtime-only.js';",
+      'external/source.ts': 'export const value = 1;',
+      'external/types.ts': 'export interface Shape { value: number }',
+      'external/runtime.js': 'export const runtime = 1;',
+      'external/runtime.d.ts': 'export declare const runtime: number;',
+      'external/runtime-only.ts': 'export const value = 2;',
+      'external/absent.ts': 'export const ignored = true;',
+      'external/data.json': '{}',
+    };
+    for (const [name, content] of Object.entries(files)) {
+      const full = path.join(fixture, name);
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    }
+    const verify = (task, inputs, expected) => {
+      const { errors, checked } = planErrors({ tasks: [
+        {
+          task, taskId: `consumer#${task}`, directory: pkgDir, dependencies: ['consumer#transit'],
+          command: task === 'test' ? 'vitest run' : 'ap-tsc --noEmit && ap-tsc -p tsconfig.tests.json',
+        },
+        { taskId: 'consumer#transit', directory: pkgDir, dependencies: ['external#transit'] },
+        { taskId: 'external#transit', directory: targetDir, inputs: Object.fromEntries(inputs.map((file) => [file, 'hash'])) },
+      ] }, task);
+      assert.equal(checked, 1);
+      assert.deepEqual(errors.map((error) => error.split(' reads ')[1].split(' but ')[0]).sort(),
+        expected.map((file) => `${targetDir}/${file}`).sort(), errors.join('\n'));
+    };
+    const runtime = ['source.ts', 'types.ts', 'runtime.js', 'runtime-only.ts', 'data.json'];
+    const compiled = ['source.ts', 'types.ts', 'runtime.d.ts'];
+    verify('test', runtime, []);
+    verify('typecheck', compiled, []);
+    verify('test', runtime.filter((file) => file !== 'source.ts'), ['source.ts']);
+    verify('typecheck', compiled.filter((file) => file !== 'types.ts'), ['types.ts']);
+    verify('test', runtime.filter((file) => file !== 'data.json'), ['data.json']);
+    verify('test', runtime.filter((file) => file !== 'runtime.js'), ['runtime.js']);
+    verify('typecheck', compiled.filter((file) => file !== 'runtime.d.ts'), ['runtime.d.ts']);
+    return 7;
+  } finally {
+    rmSync(fixture, { recursive: true });
+  }
 }
 
 function selfTest() {
@@ -196,6 +356,7 @@ function selfTest() {
   assert.equal(err(ref('menus/a/b/c.ts'), []).length, 1); count++;
   assert.equal(err(ref('menus/a/b/c.ts'), ['menus/a/b/c.ts']).length, 0); count++;
   assert.equal(err(ref('packages/feature/shared/src/b.ts'), []).length, 0); count++;
+  count += graphSelfTest();
   console.log(`turbo cross-reads self-test: ${count} cases passed`);
 }
 

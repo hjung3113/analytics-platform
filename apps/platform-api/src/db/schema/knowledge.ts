@@ -1,3 +1,25 @@
+import { ATTACHMENT_PREVIEW_DELIMITERS } from '@ap/contract-schemas';
+import {
+  ACCESS_EFFECTS,
+  ACCESS_MODES,
+  ACCESS_TARGET_KINDS,
+  CATALOG_TARGET_KINDS,
+  DRAFT_AUTHOR_AUTHS,
+  DRAFT_ORIGINS,
+  DRAFT_PROPOSAL_TYPES,
+  DRAFT_REVIEW_DECISIONS,
+  DRAFT_STATUSES,
+  EXTERNAL_IDENTITY_MAPPING_STATES,
+  IMPORT_APPLY_STATUSES,
+  IMPORT_FILE_TYPES,
+  IMPORT_JOB_STATUSES,
+  IMPORT_PLAN_STATES,
+  ITEM_TYPE_CODES,
+  PROCESSING_STATES,
+  PUBLICATION_STATES,
+  STORED_IMPORT_RESOLUTIONS,
+  VERIFICATION_STATES,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -17,7 +39,18 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { CONCEPT_KINDS, CONCEPT_ORIGINS, CONCEPT_RELATIONS, CONCEPT_REVIEW_STATES } from '../../modules/log-knowledge/domain/concept-vocabulary.js';
+import {
+  EVIDENCE_SOURCE_KINDS,
+  LINK_KINDS,
+  MODULE_EVENT_KINDS,
+  RELATION_KINDS,
+  RELATION_PREDICATES,
+  SUBJECT_RELATIONS,
+} from '../../modules/log-knowledge/domain/item-vocabulary.js';
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
+import { SPEC_CHANGE_KINDS, SPEC_STATES, SPEC_TARGET_KINDS, type SourceDocRef, type SpecChangeDocument } from './knowledge-spec-values.js';
 import { rowReferenceChecks } from './row-reference-checks.js';
 import { vocAttachments } from './voc.js';
 
@@ -113,7 +146,7 @@ export const equipmentModels = knowledgeSchema.table(
     codeKey: text('code_key').notNull(),
     name: text('name').notNull(),
     // Object access (#1504 S-a, ADR-0124): `internal` = every logged-in workspace member; `restricted` = only actors an active allow rule names.
-    accessMode: text('access_mode').notNull().default('internal'),
+    accessMode: text('access_mode', { enum: ACCESS_MODES }).notNull().default('internal'),
     active: boolean('active').notNull().default(true),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -147,7 +180,7 @@ export const equipmentModels = knowledgeSchema.table(
       sql`char_length(${t.name}) between 1 and ${sql.raw(String(NAME_MAX))}`,
     ),
     versionCheck: check('equipment_model_row_version_check', sql`${t.rowVersion} >= 1`),
-    accessModeCheck: check('equipment_model_access_mode_check', sql`${t.accessMode} in ('internal','restricted')`),
+    accessModeCheck: check('equipment_model_access_mode_check', sql`${t.accessMode} in ${checkValues(ACCESS_MODES)}`),
   }),
 );
 
@@ -199,7 +232,7 @@ export const softwareVersions = knowledgeSchema.table(
     // max + 1 of the model, so every insert path (create action, import, fixtures) gets the registration order.
     releaseOrder: integer('release_order').notNull().default(0),
     // Object access (#1504 S-a, ADR-0124): `internal` = every logged-in workspace member; `restricted` = only actors an active allow rule names.
-    accessMode: text('access_mode').notNull().default('internal'),
+    accessMode: text('access_mode', { enum: ACCESS_MODES }).notNull().default('internal'),
     active: boolean('active').notNull().default(true),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -235,7 +268,7 @@ export const softwareVersions = knowledgeSchema.table(
       sql`char_length(${t.name}) between 0 and ${sql.raw(String(NAME_MAX))}`,
     ),
     versionCheck: check('software_version_row_version_check', sql`${t.rowVersion} >= 1`),
-    accessModeCheck: check('software_version_access_mode_check', sql`${t.accessMode} in ('internal','restricted')`),
+    accessModeCheck: check('software_version_access_mode_check', sql`${t.accessMode} in ${checkValues(ACCESS_MODES)}`),
     releaseOrderCheck: check('software_version_release_order_check', sql`${t.releaseOrder} >= 1`),
   }),
 );
@@ -250,10 +283,10 @@ export const externalIdentityMaps = knowledgeSchema.table(
     sourceSystem: text('source_system').notNull(),
     sourceType: text('source_type').notNull(),
     externalKey: text('external_key').notNull(),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: CATALOG_TARGET_KINDS }).notNull(),
     // Target existence is judged by the write service (design v0.6 §5.2 row 6): no FK across four tables.
     targetId: uuid('target_id').notNull(),
-    mappingState: text('mapping_state').notNull().default('proposed'),
+    mappingState: text('mapping_state', { enum: EXTERNAL_IDENTITY_MAPPING_STATES }).notNull().default('proposed'),
     acceptedBy: uuid('accepted_by').references(() => actors.id),
     acceptedAt: timestamp('accepted_at', { withTimezone: true }),
     rowVersion: integer('row_version').notNull().default(1),
@@ -277,11 +310,11 @@ export const externalIdentityMaps = knowledgeSchema.table(
     targetIdx: index('external_identity_map_target_idx').on(t.workspaceId, t.targetKind, t.targetId),
     targetKindCheck: check(
       'external_identity_map_target_kind_check',
-      sql`${t.targetKind} in ('vendor','process','model','software')`,
+      sql`${t.targetKind} in ${checkValues(CATALOG_TARGET_KINDS)}`,
     ),
     stateCheck: check(
       'external_identity_map_mapping_state_check',
-      sql`${t.mappingState} in ('proposed','accepted','rejected')`,
+      sql`${t.mappingState} in ${checkValues(EXTERNAL_IDENTITY_MAPPING_STATES)}`,
     ),
     versionCheck: check('external_identity_map_row_version_check', sql`${t.rowVersion} >= 1`),
   }),
@@ -291,8 +324,6 @@ export const externalIdentityMaps = knowledgeSchema.table(
 // one software version and never changes owner; revisions, evidence, assessment events and links are
 // append-only (the runtime role holds SELECT and INSERT only, see migration 0082).
 const ITEM_TEXT_MAX = 20000;
-const VERIFICATION_STATES = "('not_checked','observed','verified','disputed')";
-const PROCESSING_STATES = "('open','under_investigation','resolved')";
 
 /** Per-workspace allocator of `knowledge_item.item_no`: one atomic `INSERT … ON CONFLICT DO UPDATE … RETURNING`. */
 export const itemCounters = knowledgeSchema.table('item_counter', {
@@ -313,11 +344,11 @@ export const knowledgeItems = knowledgeSchema.table(
     ownerModelId: uuid('owner_model_id'),
     ownerSoftwareId: uuid('owner_software_id'),
     latestRevisionNo: integer('latest_revision_no').notNull(),
-    publicationState: text('publication_state').notNull(),
-    verificationState: text('verification_state').notNull().default('not_checked'),
-    processingState: text('processing_state').notNull().default('open'),
+    publicationState: text('publication_state', { enum: PUBLICATION_STATES }).notNull(),
+    verificationState: text('verification_state', { enum: VERIFICATION_STATES }).notNull().default('not_checked'),
+    processingState: text('processing_state', { enum: PROCESSING_STATES }).notNull().default('open'),
     // Object access (#1504 S-a, ADR-0124): `internal` = every logged-in workspace member; `restricted` = only actors an active allow rule names.
-    accessMode: text('access_mode').notNull().default('internal'),
+    accessMode: text('access_mode', { enum: ACCESS_MODES }).notNull().default('internal'),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -348,18 +379,18 @@ export const knowledgeItems = knowledgeSchema.table(
     latestCheck: check('knowledge_item_latest_revision_no_check', sql`${t.latestRevisionNo} >= 1`),
     publicationCheck: check(
       'knowledge_item_publication_state_check',
-      sql`${t.publicationState} in ('published','archived')`,
+      sql`${t.publicationState} in ${checkValues(PUBLICATION_STATES)}`,
     ),
     verificationCheck: check(
       'knowledge_item_verification_state_check',
-      sql`${t.verificationState} in ${sql.raw(VERIFICATION_STATES)}`,
+      sql`${t.verificationState} in ${checkValues(VERIFICATION_STATES)}`,
     ),
     processingCheck: check(
       'knowledge_item_processing_state_check',
-      sql`${t.processingState} in ${sql.raw(PROCESSING_STATES)}`,
+      sql`${t.processingState} in ${checkValues(PROCESSING_STATES)}`,
     ),
     versionCheck: check('knowledge_item_row_version_check', sql`${t.rowVersion} >= 1`),
-    accessModeCheck: check('knowledge_item_access_mode_check', sql`${t.accessMode} in ('internal','restricted')`),
+    accessModeCheck: check('knowledge_item_access_mode_check', sql`${t.accessMode} in ${checkValues(ACCESS_MODES)}`),
   }),
 );
 
@@ -372,7 +403,7 @@ export const knowledgeItemRevisions = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
     title: text('title').notNull(),
-    typeCode: text('type_code').notNull(),
+    typeCode: text('type_code', { enum: ITEM_TYPE_CODES }).notNull(),
     observation: text('observation'),
     expected: text('expected'),
     analysisOpinion: text('analysis_opinion'),
@@ -397,7 +428,7 @@ export const knowledgeItemRevisions = knowledgeSchema.table(
     ),
     typeCheck: check(
       'knowledge_item_revision_type_code_check',
-      sql`${t.typeCode} in ('anomaly','needs_check','behavior_note','guideline')`,
+      sql`${t.typeCode} in ${checkValues(ITEM_TYPE_CODES)}`,
     ),
     textCheck: check(
       'knowledge_item_revision_text_check',
@@ -419,7 +450,7 @@ export const itemRevisionEvidence = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
     ordinal: integer('ordinal').notNull(),
-    sourceKind: text('source_kind').notNull(),
+    sourceKind: text('source_kind', { enum: EVIDENCE_SOURCE_KINDS }).notNull(),
     sourceOwner: text('source_owner').notNull(),
     sourceRef: text('source_ref').notNull(),
     sourceVersion: text('source_version'),
@@ -444,7 +475,7 @@ export const itemRevisionEvidence = knowledgeSchema.table(
     ordinalCheck: check('item_revision_evidence_ordinal_check', sql`${t.ordinal} >= 1`),
     kindCheck: check(
       'item_revision_evidence_source_kind_check',
-      sql`${t.sourceKind} in ('log_file','spec','image','validation_run','other','attachment')`,
+      sql`${t.sourceKind} in ${checkValues(EVIDENCE_SOURCE_KINDS)}`,
     ),
     sourceCheck: check(
       'item_revision_evidence_source_check',
@@ -453,6 +484,8 @@ export const itemRevisionEvidence = knowledgeSchema.table(
     noteCheck: check('item_revision_evidence_note_check', sql`coalesce(char_length(${t.note}), 0) <= 500`),
   }),
 );
+
+const ASSESSMENT_STATES = [...VERIFICATION_STATES, ...PROCESSING_STATES] as const;
 
 export const itemAssessmentEvents = knowledgeSchema.table(
   'item_assessment_event',
@@ -464,8 +497,8 @@ export const itemAssessmentEvents = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     basedOnRevisionNo: integer('based_on_revision_no').notNull(),
     dimension: text('dimension').notNull(),
-    priorState: text('prior_state').notNull(),
-    newState: text('new_state').notNull(),
+    priorState: text('prior_state', { enum: ASSESSMENT_STATES }).notNull(),
+    newState: text('new_state', { enum: ASSESSMENT_STATES }).notNull(),
     rationale: text('rationale').notNull(),
     actorId: uuid('actor_id')
       .notNull()
@@ -491,7 +524,7 @@ export const itemAssessmentEvents = knowledgeSchema.table(
     }).onDelete('restrict'),
     dimensionCheck: check(
       'item_assessment_event_states_check',
-      sql`(${t.dimension} = 'verification' and ${t.priorState} in ${sql.raw(VERIFICATION_STATES)} and ${t.newState} in ${sql.raw(VERIFICATION_STATES)}) or (${t.dimension} = 'processing' and ${t.priorState} in ${sql.raw(PROCESSING_STATES)} and ${t.newState} in ${sql.raw(PROCESSING_STATES)})`,
+      sql`(${t.dimension} = 'verification' and ${t.priorState} in ${checkValues(VERIFICATION_STATES)} and ${t.newState} in ${checkValues(VERIFICATION_STATES)}) or (${t.dimension} = 'processing' and ${t.priorState} in ${checkValues(PROCESSING_STATES)} and ${t.newState} in ${checkValues(PROCESSING_STATES)})`,
     ),
     rationaleCheck: check(
       'item_assessment_event_rationale_check',
@@ -556,7 +589,7 @@ export const itemCommentReferences = knowledgeSchema.table(
     sheet: text('sheet'),
     rowFrom: integer('row_from').notNull(),
     rowTo: integer('row_to').notNull(),
-    delimiter: text('delimiter'),
+    delimiter: text('delimiter', { enum: ATTACHMENT_PREVIEW_DELIMITERS }),
   },
   (t) => ({
     pk: primaryKey({ name: 'item_comment_reference_pk', columns: [t.commentId, t.ordinal] }),
@@ -611,7 +644,7 @@ export const itemLinks = knowledgeSchema.table(
       .references(() => workspaces.id),
     sourceItemId: uuid('source_item_id').notNull(),
     targetItemId: uuid('target_item_id').notNull(),
-    linkKind: text('link_kind').notNull(),
+    linkKind: text('link_kind', { enum: LINK_KINDS }).notNull(),
     // `derived_from`: the revision of the target (the original) the new item was derived from.
     sourceRevisionNo: integer('source_revision_no'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -642,7 +675,7 @@ export const itemLinks = knowledgeSchema.table(
         knowledgeItemRevisions.revisionNo,
       ],
     }).onDelete('restrict'),
-    kindCheck: check('item_link_kind_check', sql`${t.linkKind} in ('derived_from','related')`),
+    kindCheck: check('item_link_kind_check', sql`${t.linkKind} in ${checkValues(LINK_KINDS)}`),
     selfCheck: check('item_link_not_self_check', sql`${t.sourceItemId} <> ${t.targetItemId}`),
     revisionCheck: check(
       'item_link_revision_check',
@@ -654,14 +687,6 @@ export const itemLinks = knowledgeSchema.table(
 // Catalog import staging (#1195 a, design v0.6 §6.2 steps ①–③): an uploaded file is parsed into rows, mapped and
 // validated here; nothing in these tables touches the catalog. The file bytes are not stored (name, size, type and
 // sha256 only). The runtime role has SELECT/INSERT/UPDATE, no DELETE (migration of #1195 a).
-const IMPORT_ENTITY_TYPES = "('vendor','process','model','software')";
-const IMPORT_JOB_STATUSES =
-  "('uploaded','mapped','validated','review_required','applying','completed','partial_failure','failed','cancelled')";
-const IMPORT_PLAN_STATES = "('pending','new','unchanged','update','conflict','error')";
-const IMPORT_APPLY_STATUSES =
-  "('applied','unchanged','skipped','excluded','unresolved','conflict','failed')";
-const IMPORT_RESOLUTIONS = "('skip','map','create','abort')";
-
 export const catalogImportJobs = knowledgeSchema.table(
   'catalog_import_job',
   {
@@ -669,14 +694,14 @@ export const catalogImportJobs = knowledgeSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    entityType: text('entity_type').notNull(),
+    entityType: text('entity_type', { enum: CATALOG_TARGET_KINDS }).notNull(),
     fileName: text('file_name').notNull(),
     fileSize: integer('file_size').notNull(),
-    fileType: text('file_type').notNull(),
+    fileType: text('file_type', { enum: IMPORT_FILE_TYPES }).notNull(),
     fileSha256: text('file_sha256').notNull(),
     headers: jsonb('headers').notNull(),
     mappingJson: jsonb('mapping_json'),
-    status: text('status').notNull().default('uploaded'),
+    status: text('status', { enum: IMPORT_JOB_STATUSES }).notNull().default('uploaded'),
     planVersion: integer('plan_version').notNull().default(1),
     sealedPlanHash: text('sealed_plan_hash'),
     appliedAt: timestamp('applied_at', { withTimezone: true }),
@@ -698,12 +723,12 @@ export const catalogImportJobs = knowledgeSchema.table(
     workspaceIdUq: unique('catalog_import_job_workspace_id_id_uq').on(t.workspaceId, t.id),
     entityCheck: check(
       'catalog_import_job_entity_type_check',
-      sql`${t.entityType} in ${sql.raw(IMPORT_ENTITY_TYPES)}`,
+      sql`${t.entityType} in ${checkValues(CATALOG_TARGET_KINDS)}`,
     ),
-    fileTypeCheck: check('catalog_import_job_file_type_check', sql`${t.fileType} in ('csv','xlsx')`),
+    fileTypeCheck: check('catalog_import_job_file_type_check', sql`${t.fileType} in ${checkValues(IMPORT_FILE_TYPES)}`),
     statusCheck: check(
       'catalog_import_job_status_check',
-      sql`${t.status} in ${sql.raw(IMPORT_JOB_STATUSES)}`,
+      sql`${t.status} in ${checkValues(IMPORT_JOB_STATUSES)}`,
     ),
     planVersionCheck: check('catalog_import_job_plan_version_check', sql`${t.planVersion} >= 1`),
     versionCheck: check('catalog_import_job_row_version_check', sql`${t.rowVersion} >= 1`),
@@ -723,11 +748,11 @@ export const catalogImportRows = knowledgeSchema.table(
     parseErrors: jsonb('parse_errors').notNull().default(sql`'[]'::jsonb`),
     normalizedJson: jsonb('normalized_json'),
     validationErrors: jsonb('validation_errors').notNull().default(sql`'[]'::jsonb`),
-    planState: text('plan_state').notNull().default('pending'),
+    planState: text('plan_state', { enum: IMPORT_PLAN_STATES }).notNull().default('pending'),
     targetId: uuid('target_id'),
     targetVersion: integer('target_version'),
     planHash: text('plan_hash'),
-    applyStatus: text('apply_status'),
+    applyStatus: text('apply_status', { enum: IMPORT_APPLY_STATUSES }),
     applyError: text('apply_error'),
     // The pass of the job (`apply_pass`) in which the row was last attempted.
     applyPass: integer('apply_pass'),
@@ -744,12 +769,12 @@ export const catalogImportRows = knowledgeSchema.table(
     planStateIdx: index('catalog_import_row_plan_state_idx').on(t.workspaceId, t.jobId, t.planState),
     planStateCheck: check(
       'catalog_import_row_plan_state_check',
-      sql`${t.planState} in ${sql.raw(IMPORT_PLAN_STATES)}`,
+      sql`${t.planState} in ${checkValues(IMPORT_PLAN_STATES)}`,
     ),
     rowNoCheck: check('catalog_import_row_row_no_check', sql`${t.rowNo} >= 1`),
     applyStatusCheck: check(
       'catalog_import_row_apply_status_check',
-      sql`${t.applyStatus} is null or ${t.applyStatus} in ${sql.raw(IMPORT_APPLY_STATUSES)}`,
+      sql`${t.applyStatus} is null or ${t.applyStatus} in ${checkValues(IMPORT_APPLY_STATUSES)}`,
     ),
   }),
 );
@@ -762,7 +787,7 @@ export const catalogImportResolutions = knowledgeSchema.table(
       .references(() => workspaces.id),
     jobId: uuid('job_id').notNull(),
     rowNo: integer('row_no').notNull(),
-    resolution: text('resolution').notNull(),
+    resolution: text('resolution', { enum: STORED_IMPORT_RESOLUTIONS }).notNull(),
     mapTargetId: uuid('map_target_id'),
     expectedTargetVersion: integer('expected_target_version'),
     // The job's validation generation when written; stale once the job is mapped or validated again.
@@ -781,14 +806,13 @@ export const catalogImportResolutions = knowledgeSchema.table(
     }).onDelete('restrict'),
     resolutionCheck: check(
       'catalog_import_resolution_resolution_check',
-      sql`${t.resolution} in ${sql.raw(IMPORT_RESOLUTIONS)}`,
+      sql`${t.resolution} in ${checkValues(STORED_IMPORT_RESOLUTIONS)}`,
     ),
   }),
 );
 
 // Model spec (design v0.6 §15, #1196 a): the model's spec revision is the source of truth. A published revision and
 // its modules/events/relations never change (the runtime role holds SELECT and INSERT only, see migration 0091).
-const SPEC_STATES = "('draft','published','rejected')";
 
 export const modelSpecRevisions = knowledgeSchema.table(
   'model_spec_revision',
@@ -799,9 +823,9 @@ export const modelSpecRevisions = knowledgeSchema.table(
       .references(() => workspaces.id),
     modelId: uuid('model_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
-    state: text('state').notNull(),
+    state: text('state', { enum: SPEC_STATES }).notNull(),
     // `{ docLabel, docVersion, link? }` (§15.5): where the content was read from, never a file.
-    sourceDocRef: jsonb('source_doc_ref').notNull(),
+    sourceDocRef: jsonb('source_doc_ref').$type<SourceDocRef>().notNull(),
     // SHA-256 of the normalised submitted content; null until published.
     contentSha256: text('content_sha256'),
     schemaVersion: integer('schema_version').notNull(),
@@ -838,7 +862,7 @@ export const modelSpecRevisions = knowledgeSchema.table(
     ),
     stateIdx: index('model_spec_revision_model_state_idx').on(t.workspaceId, t.modelId, t.state, t.revisionNo),
     revisionNoCheck: check('model_spec_revision_no_check', sql`${t.revisionNo} >= 1`),
-    stateCheck: check('model_spec_revision_state_check', sql`${t.state} in ${sql.raw(SPEC_STATES)}`),
+    stateCheck: check('model_spec_revision_state_check', sql`${t.state} in ${checkValues(SPEC_STATES)}`),
     schemaVersionCheck: check('model_spec_revision_schema_version_check', sql`${t.schemaVersion} >= 1`),
     sourceDocCheck: check(
       'model_spec_revision_source_doc_ref_check',
@@ -984,8 +1008,6 @@ export const specEventRelations = knowledgeSchema.table(
 // SW change rows (design v0.6 §15.2, #1196 c): what differs for a software version from the published model spec.
 // Append-only for the runtime role: INSERT, and UPDATE of the flag / retire / version columns only (migration 0096
 // grant + `spec_sw_change_guard`); no DELETE. `release_order` is mutable, so the range is judged when read.
-const SPEC_CHANGE_TARGET_KINDS = "('module','event','field','relation')";
-const SPEC_CHANGE_KINDS = "('added','removed','changed','behavior')";
 
 export const specSwChanges = knowledgeSchema.table(
   'spec_sw_change',
@@ -998,12 +1020,12 @@ export const specSwChanges = knowledgeSchema.table(
     // The change applies FROM this software version (by release_order) up to, not including, `endsBeforeSoftwareId`.
     softwareId: uuid('software_id').notNull(),
     endsBeforeSoftwareId: uuid('ends_before_software_id'),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: SPEC_TARGET_KINDS }).notNull(),
     // Escaped stable key, grammar in `domain/spec-target-key.ts` (design §15.2).
     targetKey: text('target_key').notNull(),
-    changeKind: text('change_kind').notNull(),
+    changeKind: text('change_kind', { enum: SPEC_CHANGE_KINDS }).notNull(),
     // closed v1: added {after}, removed {before}, changed {before, after}, behavior {}.
-    changeJson: jsonb('change_json').notNull(),
+    changeJson: jsonb('change_json').$type<SpecChangeDocument>().notNull(),
     note: text('note'),
     // The published revision number the change was written against (server-set).
     basedOnRevNo: integer('based_on_rev_no').notNull(),
@@ -1048,8 +1070,8 @@ export const specSwChanges = knowledgeSchema.table(
       .on(t.workspaceId, t.modelId, t.targetKey)
       .where(sql`${t.retiredAt} is null`),
     listIdx: index('spec_sw_change_model_created_idx').on(t.workspaceId, t.modelId, t.createdAt, t.id),
-    targetKindCheck: check('spec_sw_change_target_kind_check', sql`${t.targetKind} in ${sql.raw(SPEC_CHANGE_TARGET_KINDS)}`),
-    changeKindCheck: check('spec_sw_change_change_kind_check', sql`${t.changeKind} in ${sql.raw(SPEC_CHANGE_KINDS)}`),
+    targetKindCheck: check('spec_sw_change_target_kind_check', sql`${t.targetKind} in ${checkValues(SPEC_TARGET_KINDS)}`),
+    changeKindCheck: check('spec_sw_change_change_kind_check', sql`${t.changeKind} in ${checkValues(SPEC_CHANGE_KINDS)}`),
     targetKeyCheck: check('spec_sw_change_target_key_check', sql`char_length(${t.targetKey}) between 1 and 1200`),
     // 17408 = the app's 16 KiB compact cap (SPEC_CHANGE_JSON_MAX_BYTES) plus headroom for jsonb ::text separator
     // spaces (≤ ~420 bytes over the closed v1 shapes); see migration 0096 for the bound.
@@ -1076,10 +1098,6 @@ export const specSwChanges = knowledgeSchema.table(
 // A concept row alone asserts nothing; equivalence exists only as a HUMAN-CONFIRMED `equivalent` mapping row. Targets are
 // pointed to by stable key (`domain/spec-target-key.ts`), never by a spec row id, so a mapping survives new revisions.
 
-const CONCEPT_KINDS = "('module','event')";
-const CONCEPT_RELATIONS = "('equivalent','related')";
-const CONCEPT_REVIEW_STATES = "('proposed','confirmed','rejected')";
-
 export const commonConcepts = knowledgeSchema.table(
   'common_concept',
   {
@@ -1087,7 +1105,7 @@ export const commonConcepts = knowledgeSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: CONCEPT_KINDS }).notNull(),
     canonicalLabel: text('canonical_label').notNull(),
     // `toCodeKey(canonicalLabel)`: the concept's identity inside (workspace, kind).
     labelKey: text('label_key').notNull(),
@@ -1103,7 +1121,7 @@ export const commonConcepts = knowledgeSchema.table(
     // Target of the mapping's composite FK: a mapping's target kind must be its concept's kind.
     workspaceKindUq: unique('common_concept_workspace_id_kind_uq').on(t.workspaceId, t.id, t.kind),
     labelUq: unique('common_concept_workspace_kind_label_key_uq').on(t.workspaceId, t.kind, t.labelKey),
-    kindCheck: check('common_concept_kind_check', sql`${t.kind} in ${sql.raw(CONCEPT_KINDS)}`),
+    kindCheck: check('common_concept_kind_check', sql`${t.kind} in ${checkValues(CONCEPT_KINDS)}`),
     labelCheck: check(
       'common_concept_label_check',
       sql`char_length(${t.canonicalLabel}) between 1 and 200 and char_length(${t.labelKey}) between 1 and 200`,
@@ -1122,12 +1140,12 @@ export const specConceptMappings = knowledgeSchema.table(
       .references(() => workspaces.id),
     conceptId: uuid('concept_id').notNull(),
     modelId: uuid('model_id').notNull(),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: CONCEPT_KINDS }).notNull(),
     // Escaped stable key (`module_key` or `module_key/event_key`), grammar in `domain/spec-target-key.ts`.
     targetKey: text('target_key').notNull(),
-    relationKind: text('relation_kind').notNull(),
-    reviewState: text('review_state').notNull().default('proposed'),
-    origin: text('origin').notNull(),
+    relationKind: text('relation_kind', { enum: CONCEPT_RELATIONS }).notNull(),
+    reviewState: text('review_state', { enum: CONCEPT_REVIEW_STATES }).notNull().default('proposed'),
+    origin: text('origin', { enum: CONCEPT_ORIGINS }).notNull(),
     // Only a `similarity` origin carries a score / basis (a proposal's evidence, never a verdict).
     similarityScore: doublePrecision('similarity_score'),
     // closed v1: { name_trgm?: number, field_overlap?: number }.
@@ -1166,11 +1184,11 @@ export const specConceptMappings = knowledgeSchema.table(
       .where(sql`${t.reviewState} = 'confirmed' and ${t.relationKind} = 'equivalent'`),
     modelIdx: index('spec_concept_mapping_model_idx').on(t.workspaceId, t.modelId, t.targetKey),
     conceptIdx: index('spec_concept_mapping_concept_idx').on(t.workspaceId, t.conceptId, t.reviewState),
-    targetKindCheck: check('spec_concept_mapping_target_kind_check', sql`${t.targetKind} in ${sql.raw(CONCEPT_KINDS)}`),
+    targetKindCheck: check('spec_concept_mapping_target_kind_check', sql`${t.targetKind} in ${checkValues(CONCEPT_KINDS)}`),
     targetKeyCheck: check('spec_concept_mapping_target_key_check', sql`char_length(${t.targetKey}) between 1 and 1200`),
-    relationCheck: check('spec_concept_mapping_relation_kind_check', sql`${t.relationKind} in ${sql.raw(CONCEPT_RELATIONS)}`),
-    stateCheck: check('spec_concept_mapping_review_state_check', sql`${t.reviewState} in ${sql.raw(CONCEPT_REVIEW_STATES)}`),
-    originCheck: check('spec_concept_mapping_origin_check', sql`${t.origin} in ('human','similarity')`),
+    relationCheck: check('spec_concept_mapping_relation_kind_check', sql`${t.relationKind} in ${checkValues(CONCEPT_RELATIONS)}`),
+    stateCheck: check('spec_concept_mapping_review_state_check', sql`${t.reviewState} in ${checkValues(CONCEPT_REVIEW_STATES)}`),
+    originCheck: check('spec_concept_mapping_origin_check', sql`${t.origin} in ${checkValues(CONCEPT_ORIGINS)}`),
     similarityCheck: check(
       'spec_concept_mapping_similarity_check',
       sql`((${t.origin} = 'similarity' and ${t.similarityScore} is not null and ${t.similarityBasis} is not null) or (${t.origin} = 'human' and ${t.similarityScore} is null and ${t.similarityBasis} is null)) and (${t.similarityScore} is null or ${t.similarityScore} between 0 and 1) and (${t.similarityBasis} is null or jsonb_typeof(${t.similarityBasis}) = 'object')`,
@@ -1194,9 +1212,9 @@ export const itemRevisionSubjects = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
     modelId: uuid('model_id').notNull(),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: MODULE_EVENT_KINDS }).notNull(),
     targetKey: text('target_key').notNull(),
-    subjectRelation: text('subject_relation').notNull(),
+    subjectRelation: text('subject_relation', { enum: SUBJECT_RELATIONS }).notNull(),
     // The published spec revision the key was checked against at link time; null when the model had none yet.
     specRevNoAtLink: integer('spec_rev_no_at_link'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1217,9 +1235,9 @@ export const itemRevisionSubjects = knowledgeSchema.table(
       foreignColumns: [equipmentModels.workspaceId, equipmentModels.id],
     }).onDelete('restrict'),
     keyIdx: index('item_revision_subject_key_idx').on(t.workspaceId, t.modelId, t.targetKey),
-    targetKindCheck: check('item_revision_subject_target_kind_check', sql`${t.targetKind} in ('module','event')`),
+    targetKindCheck: check('item_revision_subject_target_kind_check', sql`${t.targetKind} in ${checkValues(MODULE_EVENT_KINDS)}`),
     targetKeyCheck: check('item_revision_subject_target_key_check', sql`char_length(${t.targetKey}) between 1 and 1200`),
-    relationCheck: check('item_revision_subject_relation_check', sql`${t.subjectRelation} in ('about','context')`),
+    relationCheck: check('item_revision_subject_relation_check', sql`${t.subjectRelation} in ${checkValues(SUBJECT_RELATIONS)}`),
     specRevCheck: check('item_revision_subject_spec_rev_check', sql`${t.specRevNoAtLink} is null or ${t.specRevNoAtLink} >= 1`),
   }),
 );
@@ -1237,9 +1255,9 @@ export const itemEventRelationRecords = knowledgeSchema.table(
     itemId: uuid('item_id').notNull(),
     revisionNo: integer('revision_no').notNull(),
     ordinal: integer('ordinal').notNull(),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: RELATION_KINDS }).notNull(),
     sourceKey: text('source_key').notNull(),
-    predicate: text('predicate').notNull(),
+    predicate: text('predicate', { enum: RELATION_PREDICATES }).notNull(),
     targetKey: text('target_key').notNull(),
     resolved: boolean('resolved').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1261,8 +1279,8 @@ export const itemEventRelationRecords = knowledgeSchema.table(
       t.workspaceId, sql`md5(${t.sourceKey})`, t.predicate, sql`md5(${t.targetKey})`, t.kind,
     ),
     ordinalCheck: check('item_event_relation_record_ordinal_check', sql`${t.ordinal} between 1 and 20`),
-    kindCheck: check('item_event_relation_record_kind_check', sql`${t.kind} in ('observed','expected')`),
-    predicateCheck: check('item_event_relation_record_predicate_check', sql`${t.predicate} = 'before'`),
+    kindCheck: check('item_event_relation_record_kind_check', sql`${t.kind} in ${checkValues(RELATION_KINDS)}`),
+    predicateCheck: check('item_event_relation_record_predicate_check', sql`${t.predicate} = ${stateLiteral(RELATION_PREDICATES[0])}`),
     keyCheck: check(
       'item_event_relation_record_key_check',
       sql`char_length(${t.sourceKey}) between 1 and 1200 and char_length(${t.targetKey}) between 1 and 1200`,
@@ -1274,8 +1292,6 @@ export const itemEventRelationRecords = knowledgeSchema.table(
 // Log knowledge drafts (#1198 a, design v0.6 §5 rows 33–35 without `draft_review`): a proposal for a new or revised
 // item, kept as immutable revisions with a payload digest until a reviewer decides (node b). A draft never writes the
 // `knowledge_item*` tables in node a. `origin` and `author_auth` are set by the server from the authenticated actor.
-const DRAFT_STATUSES = "('draft','submitted','changes_requested','approved','rejected','withdrawn')";
-
 export const knowledgeDrafts = knowledgeSchema.table(
   'draft',
   {
@@ -1283,16 +1299,16 @@ export const knowledgeDrafts = knowledgeSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    origin: text('origin').notNull(),
+    origin: text('origin', { enum: DRAFT_ORIGINS }).notNull(),
     validatorSourceSystem: text('validator_source_system'),
     validatorRunId: text('validator_run_id'),
     validatorFindingId: text('validator_finding_id'),
-    proposalType: text('proposal_type').notNull(),
+    proposalType: text('proposal_type', { enum: DRAFT_PROPOSAL_TYPES }).notNull(),
     targetItemId: uuid('target_item_id'),
     baseRevisionNo: integer('base_revision_no'),
     ownerModelId: uuid('owner_model_id'),
     ownerSoftwareId: uuid('owner_software_id'),
-    status: text('status').notNull().default('draft'),
+    status: text('status', { enum: DRAFT_STATUSES }).notNull().default('draft'),
     latestDraftRev: integer('latest_draft_rev').notNull().default(1),
     submitterActorId: uuid('submitter_actor_id')
       .notNull()
@@ -1331,7 +1347,7 @@ export const knowledgeDrafts = knowledgeSchema.table(
     submitterIdx: index('draft_submitter_idx').on(t.workspaceId, t.submitterActorId, t.updatedAt),
     statusIdx: index('draft_status_idx').on(t.workspaceId, t.status, t.updatedAt),
     targetIdx: index('draft_target_item_idx').on(t.workspaceId, t.targetItemId),
-    originCheck: check('draft_origin_check', sql`${t.origin} in ('human','ai','validator')`),
+    originCheck: check('draft_origin_check', sql`${t.origin} in ${checkValues(DRAFT_ORIGINS)}`),
     validatorRefCheck: check(
       'draft_validator_ref_check',
       sql`num_nonnulls(${t.validatorSourceSystem}, ${t.validatorRunId}, ${t.validatorFindingId}) in (0, 3)`,
@@ -1339,13 +1355,13 @@ export const knowledgeDrafts = knowledgeSchema.table(
     validatorRefUq: uniqueIndex('draft_validator_ref_uq')
       .on(t.workspaceId, t.validatorSourceSystem, t.validatorRunId, t.validatorFindingId)
       .where(sql`${t.validatorSourceSystem} is not null`),
-    proposalTypeCheck: check('draft_proposal_type_check', sql`${t.proposalType} in ('create','revise')`),
+    proposalTypeCheck: check('draft_proposal_type_check', sql`${t.proposalType} in ${checkValues(DRAFT_PROPOSAL_TYPES)}`),
     pairingCheck: check(
       'draft_proposal_pairing_check',
       sql`(${t.proposalType} = 'create' and ${t.targetItemId} is null and ${t.baseRevisionNo} is null) or (${t.proposalType} = 'revise' and ${t.targetItemId} is not null and ${t.baseRevisionNo} is not null and ${t.baseRevisionNo} >= 1)`,
     ),
     ownerXor: check('draft_owner_xor', sql`num_nonnulls(${t.ownerModelId}, ${t.ownerSoftwareId}) = 1`),
-    statusCheck: check('draft_status_check', sql`${t.status} in ${sql.raw(DRAFT_STATUSES)}`),
+    statusCheck: check('draft_status_check', sql`${t.status} in ${checkValues(DRAFT_STATUSES)}`),
     latestRevCheck: check('draft_latest_draft_rev_check', sql`${t.latestDraftRev} >= 1`),
     versionCheck: check('draft_row_version_check', sql`${t.rowVersion} >= 1`),
     closeReasonCheck: check('draft_close_reason_check', sql`coalesce(char_length(${t.closeReason}), 0) <= 500`),
@@ -1370,7 +1386,7 @@ export const knowledgeDraftRevisions = knowledgeSchema.table(
     authorActorId: uuid('author_actor_id')
       .notNull()
       .references(() => actors.id),
-    authorAuth: text('author_auth').notNull(),
+    authorAuth: text('author_auth', { enum: DRAFT_AUTHOR_AUTHS }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
@@ -1384,7 +1400,7 @@ export const knowledgeDraftRevisions = knowledgeSchema.table(
     proposalCheck: check('draft_revision_proposal_check', sql`jsonb_typeof(${t.proposalJson}) = 'object'`),
     digestCheck: check('draft_revision_digest_check', sql`${t.payloadDigest} ~ '^[0-9a-f]{64}$'`),
     schemaVersionCheck: check('draft_revision_schema_version_check', sql`${t.schemaVersion} >= 1`),
-    authorAuthCheck: check('draft_revision_author_auth_check', sql`${t.authorAuth} in ('session','token')`),
+    authorAuthCheck: check('draft_revision_author_auth_check', sql`${t.authorAuth} in ${checkValues(DRAFT_AUTHOR_AUTHS)}`),
   }),
 );
 
@@ -1402,7 +1418,7 @@ export const knowledgeDraftReviews = knowledgeSchema.table(
     draftId: uuid('draft_id').notNull(),
     reviewedDraftRevNo: integer('reviewed_draft_rev_no').notNull(),
     approvedDigest: text('approved_digest'),
-    decision: text('decision').notNull(),
+    decision: text('decision', { enum: DRAFT_REVIEW_DECISIONS }).notNull(),
     selfApproval: boolean('self_approval').notNull().default(false),
     rationale: text('rationale'),
     postedItemId: uuid('posted_item_id'),
@@ -1436,7 +1452,7 @@ export const knowledgeDraftReviews = knowledgeSchema.table(
     finalUq: uniqueIndex('draft_review_final_uq')
       .on(t.workspaceId, t.draftId)
       .where(sql`${t.decision} in ('approved','rejected')`),
-    decisionCheck: check('draft_review_decision_check', sql`${t.decision} in ('approved','rejected','changes_requested')`),
+    decisionCheck: check('draft_review_decision_check', sql`${t.decision} in ${checkValues(DRAFT_REVIEW_DECISIONS)}`),
     revNoCheck: check('draft_review_rev_no_check', sql`${t.reviewedDraftRevNo} >= 1`),
     digestCheck: check(
       'draft_review_digest_check',
@@ -1465,13 +1481,13 @@ export const objectAccessRules = knowledgeSchema.table(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id),
-    targetKind: text('target_kind').notNull(),
+    targetKind: text('target_kind', { enum: ACCESS_TARGET_KINDS }).notNull(),
     targetId: uuid('target_id').notNull(),
     granteeKind: text('grantee_kind').notNull().default('actor'),
     granteeId: uuid('grantee_id')
       .notNull()
       .references(() => actors.id),
-    effect: text('effect').notNull(),
+    effect: text('effect', { enum: ACCESS_EFFECTS }).notNull(),
     validUntil: timestamp('valid_until', { withTimezone: true }),
     createdBy: uuid('created_by')
       .notNull()
@@ -1487,9 +1503,9 @@ export const objectAccessRules = knowledgeSchema.table(
       .on(t.workspaceId, t.granteeId, t.targetKind, t.targetId)
       .where(sql`${t.revokedAt} is null`),
     targetIdx: index('object_access_rule_target_idx').on(t.workspaceId, t.targetKind, t.targetId, t.createdAt),
-    targetKindCheck: check('object_access_rule_target_kind_check', sql`${t.targetKind} in ('model','software','item')`),
+    targetKindCheck: check('object_access_rule_target_kind_check', sql`${t.targetKind} in ${checkValues(ACCESS_TARGET_KINDS)}`),
     granteeKindCheck: check('object_access_rule_grantee_kind_check', sql`${t.granteeKind} = 'actor'`),
-    effectCheck: check('object_access_rule_effect_check', sql`${t.effect} in ('allow','deny')`),
+    effectCheck: check('object_access_rule_effect_check', sql`${t.effect} in ${checkValues(ACCESS_EFFECTS)}`),
     revokedCheck: check('object_access_rule_revoked_check', sql`(${t.revokedAt} is null) = (${t.revokedBy} is null)`),
   }),
 );
@@ -1532,6 +1548,10 @@ export const searchDocuments = knowledgeSchema.table(
   }),
 );
 
+const SEARCH_OUTBOX_REASONS = ['published', 'archived', 'access_changed', 'concept_changed', 'alias_changed', 'subject_changed', 'catalog_changed', 'reindex'] as const;
+const SEARCH_OUTBOX_STATES = ['pending', 'running', 'done', 'failed', 'dead'] as const;
+const SEARCH_BACKFILL_STATES = ['running', 'done'] as const;
+
 /** «Item X must be rebuilt»: no payload. One `pending` row per Item (partial unique); the consumer reads the source's current values. */
 export const searchOutbox = knowledgeSchema.table(
   'search_outbox',
@@ -1539,9 +1559,9 @@ export const searchOutbox = knowledgeSchema.table(
     outboxId: bigint('outbox_id', { mode: 'number' }).generatedAlwaysAsIdentity().primaryKey(),
     workspaceId: uuid('workspace_id').notNull(),
     itemId: uuid('item_id').notNull(),
-    reason: text('reason').notNull(),
+    reason: text('reason', { enum: SEARCH_OUTBOX_REASONS }).notNull(),
     backfillGeneration: integer('backfill_generation'),
-    state: text('state').notNull().default('pending'),
+    state: text('state', { enum: SEARCH_OUTBOX_STATES }).notNull().default('pending'),
     attemptCount: integer('attempt_count').notNull().default(0),
     availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
     // A short code (never a message or content).
@@ -1559,9 +1579,9 @@ export const searchOutbox = knowledgeSchema.table(
     claimIdx: index('search_outbox_claim_idx').on(t.state, t.availableAt, t.outboxId).where(sql`${t.state} in ('pending','failed')`),
     reasonCheck: check(
       'search_outbox_reason_check',
-      sql`${t.reason} in ('published','archived','access_changed','concept_changed','alias_changed','subject_changed','catalog_changed','reindex')`,
+      sql`${t.reason} in ${checkValues(SEARCH_OUTBOX_REASONS)}`,
     ),
-    stateCheck: check('search_outbox_state_check', sql`${t.state} in ('pending','running','done','failed','dead')`),
+    stateCheck: check('search_outbox_state_check', sql`${t.state} in ${checkValues(SEARCH_OUTBOX_STATES)}`),
     attemptCheck: check('search_outbox_attempt_count_check', sql`${t.attemptCount} >= 0`),
   }),
 );
@@ -1598,7 +1618,7 @@ export const searchBackfillProgress = knowledgeSchema.table(
       .primaryKey()
       .references(() => workspaces.id),
     generation: integer('generation').notNull(),
-    state: text('state').notNull().default('running'),
+    state: text('state', { enum: SEARCH_BACKFILL_STATES }).notNull().default('running'),
     lastItemId: uuid('last_item_id'),
     totalCount: integer('total_count').notNull().default(0),
     doneCount: integer('done_count').notNull().default(0),
@@ -1607,7 +1627,7 @@ export const searchBackfillProgress = knowledgeSchema.table(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
-    stateCheck: check('search_backfill_progress_state_check', sql`${t.state} in ('running','done')`),
+    stateCheck: check('search_backfill_progress_state_check', sql`${t.state} in ${checkValues(SEARCH_BACKFILL_STATES)}`),
     countCheck: check('search_backfill_progress_count_check', sql`${t.totalCount} >= 0 and ${t.doneCount} >= 0`),
     generationCheck: check('search_backfill_progress_generation_check', sql`${t.generation} >= 1`),
   }),

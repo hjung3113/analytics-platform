@@ -311,6 +311,15 @@ describe.skipIf(!runIntegration)('knowledge items schema and reads (#1197 a)', (
       ).rejects.toThrow('abort');
       expect(await allocateItemNo(dbHandle.db, fresh)).toBe(1);
     });
+
+    it('counts each workspace on its own', async () => {
+      const a = await one('insert into core.workspaces (name) values ($1) returning id', [`${TAG}-alloc3`]);
+      const b = await one('insert into core.workspaces (name) values ($1) returning id', [`${TAG}-alloc4`]);
+      workspaceIds.push(a, b);
+      expect(await allocateItemNo(dbHandle.db, a)).toBe(1);
+      expect(await allocateItemNo(dbHandle.db, a)).toBe(2);
+      expect(await allocateItemNo(dbHandle.db, b)).toBe(1);
+    });
   });
 
   describe('logKnowledge.items', () => {
@@ -389,6 +398,33 @@ describe.skipIf(!runIntegration)('knowledge items schema and reads (#1197 a)', (
   });
 
   describe('logKnowledge.itemDetail', () => {
+    it('keeps the current item and exact nullable revision fields when requesting history', async () => {
+      const current = await read('logKnowledge.itemDetail', { itemId: ids.i1 });
+      const history = await read('logKnowledge.itemDetail', { itemId: ids.i1, revisionNo: 1 });
+      expect(current.data.item).toMatchObject({
+        title: `${TAG} model item one`,
+        owner: { kind: 'model', modelId: ids.m1, modelName: `${TAG}-m1` },
+        typeCode: 'guideline',
+        latestRevisionNo: 2,
+        version: '1',
+      });
+      expect(history.data.item).toEqual(current.data.item);
+      expect(history.data.revision).toEqual({
+        revisionNo: 1,
+        title: `${TAG} model item one (old)`,
+        typeCode: 'guideline',
+        observation: 'observation 1',
+        expected: null,
+        analysisOpinion: null,
+        improvement: null,
+        changeNote: null,
+        publishedBy: actorId,
+        publishedAt: expect.any(String),
+        evidence: [],
+      });
+      expect(history.data.assessments).toEqual(current.data.assessments);
+    });
+
     it('answers the latest revision with evidence, revisions, assessments and links', async () => {
       const res = await read('logKnowledge.itemDetail', { itemId: ids.i1 });
       expect(res.outcome).toBe('ok');
@@ -455,6 +491,22 @@ describe.skipIf(!runIntegration)('knowledge items schema and reads (#1197 a)', (
   });
 
   describe('logKnowledge.exploreModels and modelProfile', () => {
+    it('keeps the Explore total across pages and includes explicit null on a populated row', async () => {
+      const params = { q: TAG, pageSize: 1, sorting: [{ id: 'code', desc: false }] };
+      expect(await read('logKnowledge.exploreModels', { ...params, page: 0 })).toMatchObject({
+        outcome: 'ok',
+        data: { total: 3, rows: [{ id: ids.m1, modelItemCount: 2, softwareCount: 2 }] },
+      });
+      expect(await read('logKnowledge.exploreModels', { ...params, page: 1 })).toMatchObject({
+        outcome: 'ok',
+        data: { total: 3, rows: [{ id: ids.m2, modelItemCount: 1, softwareCount: 0, latestSoftwareLabel: null }] },
+      });
+      expect(await read('logKnowledge.exploreModels', { ...params, page: 3 })).toMatchObject({
+        outcome: 'ok',
+        data: { total: 3, rows: [] },
+      });
+    });
+
     it('adds modelItemCount (published, model-owned) to the models rows only on explore', async () => {
       const explore = await read('logKnowledge.exploreModels', { q: TAG });
       const m1 = explore.data.rows.find((r: { id: string }) => r.id === ids.m1);

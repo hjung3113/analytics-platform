@@ -117,6 +117,8 @@ describe('TriageRoute capability gate (REV-2 #9 + NEW-3)', () => {
       refetch: vi.fn(),
     });
     vi.mocked(useMe).mockReturnValue(DEVELOPER_ME as unknown as ReturnType<typeof useMe>);
+    // Without a selected Managed System the scope decides; only an answered scope is a denial.
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ scope: { kind: 'scoped', managed_system_ids: [] } })));
   });
 
   it('Developer WITHOUT voc.triage capability sees PermissionBlockedPanel', async () => {

@@ -3,8 +3,9 @@ import { VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionConflictCode } from 
 
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import { MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import type { CheckService } from '../permissions/check-service.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import {
   judgeVfDecision, parseVfDecisionInput, vfDecisionDigest, vfDecisionReasonFor, VF_DECISION_INPUT_KEYS,
 } from './domain/vf-item-decision.js';
@@ -22,14 +23,14 @@ export const VF_ITEM_DECIDE_PERMISSION = {
 
 const invalid = (field: string, code: string) => new MenuActionInvalidError([{ path: [field], code }]);
 
-export function vfItemDecisionAction({ checkService }: { checkService: CheckService }): MenuActionDeclaration {
-  const audit = createAuditService();
+export function vfItemDecisionAction({ checkService }: { checkService: CheckService }) {
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
 
   const { authorize, canAct, requireAccess } = vfHumanAccess(checkService, VF_ITEM_DECIDE_PERMISSION.capability, {
     idKey: 'requestId', visible: vfRequestVisible,
   });
 
-  return {
+  return markTypedHandler({
     receiptPaths: {
       targets: ['requestId'],
       fixed: ['decisionDigest', 'recordedAt'],
@@ -122,5 +123,5 @@ export function vfItemDecisionAction({ checkService }: { checkService: CheckServ
       });
       return { data: receipt, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 }

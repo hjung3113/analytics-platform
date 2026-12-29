@@ -234,6 +234,17 @@ describe.skipIf(!runIntegration)('model Top View pointer (#1656)', () => {
     expect((await read('modelTopView', { modelId: randomUUID() })).data as unknown).toBeNull();
   });
 
+  it('keeps restricted models out of the profile and the Explore page and total', async () => {
+    const missing = randomUUID();
+    for (const modelId of [ids.hidden, missing]) {
+      expect(await read('modelProfile', { modelId })).toMatchObject({ outcome: 'ok', data: null });
+    }
+    expect(await read('exploreModels', { q: TAG, page: 0, pageSize: 1 })).toMatchObject({
+      outcome: 'ok',
+      data: { rows: [{ id: ids.model }], total: 1 },
+    });
+  });
+
   it('unlinks with the version, audits it, and a missing row is not_found', async () => {
     const gone = await kw('unlinkTopView', { modelId: ids.model, fromSoftwareId: ids.sw2 }, { who: manager, expectedVersion: await tokenOf(ids.model, ids.sw2) });
     expect(gone.outcome).toBe('ok');

@@ -20,8 +20,6 @@ const ROW: SystemPermissionRow = {
   kind: 'space',
   platform: false,
   archived: false,
-  business: '생산',
-  link: '연결됨',
 };
 
 function makeState({

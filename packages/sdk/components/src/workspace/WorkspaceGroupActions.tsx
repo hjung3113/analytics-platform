@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom';
 import { Maximize2, Minimize2, MoreHorizontal, Pin, X } from 'lucide-react';
 import type { Text } from '@ap/contracts';
 import { useAnalysisSelectionChips, useI18n, useMessages } from '@ap/kernel';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, cn } from '@ap/ui';
 import { DockChartLayoutActionsSlot, DockChartMaximizeTarget, type DockChartCloseFocus } from '../dock/DockChartHead';
 import type { DockLayoutMenu } from '../dock/layoutMenu';
+import { PANEL_EDGES, type PanelEdge } from '../dock/schema';
 import { DockMenuItem, DockMenuSeparator, FocusOnUnmount, MergedLayoutActions } from '../dock/DockMenuItem';
 import { analysisSelectionChipLabel } from '../filters/analysisSelectionChipLabel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -13,6 +14,10 @@ import type { PanelWorkspaceSelectionDrop } from './PanelWorkspace';
 import { useWorkspaceQueryHead, useWorkspaceQuerySlot } from './WorkspaceQueryHeads';
 
 const ICON = 'size-7';
+
+const COLLAPSE_LABEL = {
+  left: 'workspaceCollapseLeft', top: 'workspaceCollapseTop', right: 'workspaceCollapseRight', bottom: 'workspaceCollapseBottom',
+} as const satisfies Record<PanelEdge, string>;
 
 /**
  * Header-right content of a panel group (chrome C of the board's strip, ADR-0067 decision 16): the maximize toggle and one `⋯` menu for the
@@ -41,8 +46,17 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
   /** The hide/delete action stays disabled and shows the reason while `PanelWorkspacePanel.keep` is set. */
   hideBlocked?: { reason: string };
   edgeActions?: {
-    left?: () => void; top?: () => void; float?: () => void;
-    overlay?: { pin: () => void; close: () => void; position?: (place: 'top-left' | 'center') => void; size?: (size: 'small' | 'large') => void };
+    /** Absent = the panel cannot be collapsed to that edge. */
+    collapse: Partial<Record<PanelEdge, () => void>>;
+    float?: () => void;
+    overlay?: {
+      pin: () => void;
+      close: () => void;
+      closeLabel: 'workspaceCollapse' | 'workspaceHide';
+      closeBlocked?: { reason: string };
+      position?: (place: 'top-left' | 'center') => void;
+      size?: (size: 'small' | 'large') => void;
+    };
   };
   /** The active panel opted into `pin` (#2398): a pressed-state pin button before the workspace actions. */
   pin?: { pinned: boolean; onToggle: () => void };
@@ -56,6 +70,9 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
   const pinLabel = m('panelPin', { title });
   const hideReasonId = useId();
   const hideDescription = hideBlocked?.reason ? hideReasonId : undefined;
+  const overlay = edgeActions?.overlay;
+  const closeLabel = overlay && m(overlay.closeLabel);
+  const closeBlocked = overlay?.closeBlocked;
   const maximizeTarget = useContext(DockChartMaximizeTarget);
   const maximizeButton = !edgeActions?.overlay && <Button type="button" variant="ghost" size={maximizeTarget ? 'icon-xs' : 'icon-sm'} className={maximizeTarget ? undefined : ICON} data-workspace-maximize aria-label={toggle} title={toggle} onClick={() => { onMaximize(!maximized); }}>
     {maximized ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}
@@ -66,8 +83,7 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
   const items = <>
     <WorkspaceQueryMenuItems panelId={panelId} closeFocus={closeFocus} />
     {edgeActions && <>
-      {edgeActions.left && <DockMenuItem onSelect={edgeActions.left}>{m('workspaceCollapseLeft')}</DockMenuItem>}
-      {edgeActions.top && <DockMenuItem onSelect={edgeActions.top}>{m('workspaceCollapseTop')}</DockMenuItem>}
+      {PANEL_EDGES.map(edge => { const collapse = edgeActions.collapse[edge]; return collapse && <DockMenuItem key={edge} onSelect={collapse}>{m(COLLAPSE_LABEL[edge])}</DockMenuItem>; })}
       {edgeActions.float && <DockMenuItem onSelect={edgeActions.float}>{m('workspaceFloat')}</DockMenuItem>}
       {edgeActions.overlay?.position && <>
         {separator}
@@ -133,9 +149,12 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
     {pin && !maximized && <Button type="button" variant={pin.pinned ? 'secondary' : 'ghost'} size="icon-sm" className={ICON} data-workspace-pin aria-label={pinLabel} title={pin.pinned ? m('panelPinned', { title }) : pinLabel} aria-pressed={pin.pinned} onClick={pin.onToggle}>
       <Pin className={pin.pinned ? 'size-3.5 fill-current' : 'size-3.5'} aria-hidden />
     </Button>}
-    {edgeActions?.overlay && <>
-      <Button type="button" variant="ghost" size="toolbar" onClick={edgeActions.overlay.pin}>{m('workspacePinOpen')}</Button>
-      <Button type="button" variant="ghost" size="icon-sm" className={ICON} aria-label={m('workspaceCollapse')} title={m('workspaceCollapse')} onClick={edgeActions.overlay.close}><X className="size-3.5" aria-hidden /></Button>
+    {overlay && <>
+      <Button type="button" variant="ghost" size="toolbar" onClick={overlay.pin}>{m('workspacePinOpen')}</Button>
+      <Button type="button" variant="ghost" size="icon-sm" className={cn(ICON, 'aria-disabled:opacity-50')}
+        aria-label={closeLabel} aria-disabled={closeBlocked ? true : undefined} aria-describedby={closeBlocked?.reason ? hideReasonId : undefined}
+        title={closeBlocked?.reason || closeLabel} onClick={closeBlocked ? undefined : overlay.close}><X className="size-3.5" aria-hidden /></Button>
+      {closeBlocked?.reason && <span id={hideReasonId} className="sr-only">{closeBlocked.reason}</span>}
     </>}
     {maximizeTarget ? createPortal(maximizeButton, maximizeTarget) : maximizeButton}
     {layoutActionsSlot && <MergedLayoutActions register={layoutActionsSlot} takeCloseFocus={takeCloseFocus} claimFocus={claimFocus}>

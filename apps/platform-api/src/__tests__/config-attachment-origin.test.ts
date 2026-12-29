@@ -1,6 +1,6 @@
 // PUBLIC_ATTACHMENT_ORIGIN validation (#402).
 //
-// The value flows verbatim into the CSP (server.ts img-src/connect-src), so
+// The value flows verbatim into the CSP (composition/core-transport.ts img-src/connect-src), so
 // only the quoted literal 'self', a strict https://host[:port] origin, or —
 // outside production — http://localhost[:port] / http://127.0.0.1[:port] may
 // pass. Every rejection must surface as a zod issue on exactly the

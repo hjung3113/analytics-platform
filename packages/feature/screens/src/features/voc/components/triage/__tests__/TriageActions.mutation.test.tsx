@@ -17,7 +17,6 @@
 // The compensating PATCH test triggers undo via the captured onAction callback.
 
 import { noticeHost, registerNoticeHost, undoNoticeRenderer } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +41,8 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -64,22 +65,6 @@ const MOCK_VOC: VocListItem = {
   review_postponed_at: null,
   attachment_count: 0,
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 // Helper: make panel dirty by clicking a severity chip
 function clickSeverity() {
@@ -128,7 +113,7 @@ describe('TriageActions mutation wire-up', () => {
     ) as typeof globalThis.fetch;
 
     const onOptimisticRemove = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -174,7 +159,7 @@ describe('TriageActions mutation wire-up', () => {
     }) as typeof globalThis.fetch;
 
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { baseElement } = render(
       <Wrapper>
         <TriagePanel
@@ -239,7 +224,7 @@ describe('TriageActions mutation wire-up', () => {
 
     const onOptimisticRestore = vi.fn();
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -279,7 +264,7 @@ describe('TriageActions mutation wire-up', () => {
       ),
     ) as typeof globalThis.fetch;
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
 
     render(
       <Wrapper>
@@ -335,7 +320,7 @@ describe('TriageActions mutation wire-up', () => {
         }),
       ) as typeof globalThis.fetch;
 
-      const Wrapper = makeWrapper();
+      const Wrapper = makeQueryWrapper();
       render(
         <Wrapper>
           <TriagePanel voc={MOCK_VOC} onAct={vi.fn()} onOptimisticRemove={vi.fn()} />
@@ -365,7 +350,7 @@ describe('TriageActions mutation wire-up', () => {
         409,
       ),
     ) as typeof globalThis.fetch;
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <TriagePanel voc={MOCK_VOC} onAct={vi.fn()} onOptimisticRemove={vi.fn()} />
@@ -399,7 +384,7 @@ describe('TriageActions mutation wire-up', () => {
         }),
     ) as typeof globalThis.fetch;
     const onOptimisticRestore = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <TriagePanel

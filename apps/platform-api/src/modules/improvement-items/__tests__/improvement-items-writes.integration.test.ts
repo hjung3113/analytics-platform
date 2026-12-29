@@ -14,7 +14,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
+import { SHIPPED_AUDIT_ACTIONS } from '../../../test-support/shipped-audit-events.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -824,7 +824,7 @@ describe.skipIf(!runIntegration)('improvement item writes (#1328 b)', () => {
       const probes = [await probe('voc.read_public'), await probe('knowledge.spec.publish'), await probe('improvement.manage')];
       const { rows } = await dbHandle.pool.query(
         `select event_type, subject_type, subject_id from core.platform_audit_events($1, null, null, null, null, null, null, null, $2::jsonb, 'at', true, 200, 0) where subject_id = any($3)`,
-        [WORKSPACE_ID, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE), [item.id, ...probes]],
+        [WORKSPACE_ID, JSON.stringify(SHIPPED_AUDIT_ACTIONS), [item.id, ...probes]],
       );
       const mine = rows.filter((r) => r.subject_id === item.id);
       expect(new Set(mine.map((r) => r.subject_type))).toEqual(new Set(['improvement_item']));

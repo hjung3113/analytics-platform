@@ -58,6 +58,7 @@ import {
   RespondSurveyPage,
   SurveyParticipationPage,
 } from '../../../../test/host-adapters/features/surveys/routes/SurveyParticipationPage';
+import { jsonResponse } from '../../../../test/json-response';
 
 const answerableSurveysFixture = answerableSurveysResponseSchema.parse({
   items: [
@@ -317,13 +318,6 @@ function installFetch(
   });
   vi.stubGlobal('fetch', fetchMock);
   return { requests, fetchMock };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
 }
 
 function renderWithQuery(
@@ -774,16 +768,98 @@ describe('respondent form', () => {
   it.each([
     ['conflict.survey_not_open', '이 설문은 현재 응답을 받을 수 없습니다.'],
     ['conflict.survey_response_already_submitted', '이 설문에는 이미 응답을 제출했습니다.'],
-  ])('shows the page-level %s response state', async (code, message) => {
+  ])('keeps answers visible and blocks submit on %s', async (code, message) => {
     installFetch({ postStatuses: [{ status: 409, code }] });
     renderWithQuery(<RespondSurveyPage surveyId={surveyId} />);
     await screen.findByText('사용하기 쉬웠나요?');
     await userEvent.setup().click(screen.getByRole('radio', { name: '아니오' }));
     await userEvent.setup().click(screen.getByRole('button', { name: '제출' }));
 
-    expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '제출' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '설문 참여로 돌아가기' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('radio', { name: '아니오' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '제출' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '제출' })).not.toBeDisabled();
+    expect(screen.getByRole('link', { name: '설문 참여로 돌아가기' })).toHaveAttribute(
+      'href',
+      '/surveys/participate',
+    );
+  });
+
+  it('keeps focus on submit after a 409, and a second press sends nothing (#4819)', async () => {
+    let postCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'http://localhost');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.pathname === `/surveys/${surveyId}/form` && method === 'GET') {
+          return jsonResponse(formDto);
+        }
+        if (url.pathname === `/surveys/${surveyId}/responses` && method === 'POST') {
+          postCount += 1;
+          return jsonResponse({ code: 'conflict.survey_not_open', message: 'survey is not open' }, 409);
+        }
+        return jsonResponse({ items: [], page: { has_more: false } });
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    renderWithQuery(<RespondSurveyPage surveyId={surveyId} />, client);
+    await screen.findByText('사용하기 쉬웠나요?');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: '아니오' }));
+    const submitButton = screen.getByRole('button', { name: '제출' });
+    submitButton.focus();
+    await user.keyboard('{Enter}');
+
+    await screen.findByRole('alert');
+    expect(submitButton).toHaveAttribute('aria-disabled', 'true');
+    expect(submitButton).not.toBeDisabled();
+    expect(document.activeElement).toBe(submitButton);
+    await user.click(submitButton);
+    expect(postCount).toBe(1);
+  });
+
+  it.each([
+    ['conflict.survey_not_open', '이 설문은 현재 응답을 받을 수 없습니다.'],
+    ['conflict.survey_response_already_submitted', '이 설문에는 이미 응답을 제출했습니다.'],
+  ])('keeps the focus of the form around the notice that replaces it, one Tab before its link, on %s (#4819)', async (code, message) => {
+    let closed = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname !== `/surveys/${surveyId}/form`) return jsonResponse({ items: [], page: { has_more: false } });
+      return closed ? jsonResponse({ code, message: 'closed' }, 409) : jsonResponse(formDto);
+    }));
+    const { client } = renderWithQuery(<RespondSurveyPage surveyId={surveyId} />);
+    await screen.findByText('사용하기 쉬웠나요?');
+    screen.getByRole('button', { name: '제출' }).focus();
+    closed = true;
+    await act(async () => { await client.refetchQueries(); });
+
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent(message);
+    expect(screen.queryByRole('button', { name: '제출' })).toBeNull();
+    await waitFor(() => expect(document.activeElement === notice.parentElement).toBe(true));
+    await userEvent.tab();
+    expect(within(notice).getByRole('link')).toHaveFocus();
+  });
+
+  it('leaves the focus outside the survey alone when the notice replaces the form (#4819)', async () => {
+    let closed = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname !== `/surveys/${surveyId}/form`) return jsonResponse({ items: [], page: { has_more: false } });
+      return closed ? jsonResponse({ code: 'conflict.survey_not_open', message: 'closed' }, 409) : jsonResponse(formDto);
+    }));
+    const { client } = renderWithQuery(<><button type="button">바깥</button><RespondSurveyPage surveyId={surveyId} /></>);
+    await screen.findByText('사용하기 쉬웠나요?');
+    screen.getByRole('button', { name: '바깥' }).focus();
+    closed = true;
+    await act(async () => { await client.refetchQueries(); });
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', { name: '바깥' })).toHaveFocus();
   });
 
   it('reuses the idempotency key when retrying an unchanged payload', async () => {

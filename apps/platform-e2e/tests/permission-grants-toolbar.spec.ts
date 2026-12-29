@@ -70,6 +70,11 @@ async function attachPlaceholderMetrics(testInfo: TestInfo, width: number, metri
   await testInfo.attach(`placeholder-${width}px`, { body: JSON.stringify(metrics, null, 2), contentType: 'application/json' });
 }
 
+// The suite's one build serves every server, so this spec opts its pages into the WP8 grant reads through the seam.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { Object.assign(window, { __apE2E: { featureApiPath: '/operations/permission-grants' } }); });
+});
+
 test.describe('Grant selection toolbar geometry (#4037)', () => {
   // Runs in the `grants` project: the default mock only shows 실서버 필요 on this screen,
   // so that server enables the WP8 fixture, which supplies four rows.

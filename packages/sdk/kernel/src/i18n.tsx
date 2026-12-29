@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useSt
 import { usePreferenceController, usePreferenceState } from './platform/preferenceContext';
 
 export type Lang = 'ko' | 'en';
-import type { Text } from '@ap/contracts';
+import type { QueryRecovery, Text } from '@ap/contracts';
 
 export type { Text };
 
@@ -155,7 +155,7 @@ const dict = {
   queryMissing: { ko: '{label}{particle} 선택하세요', en: 'Select {label}' },
   lentPanelPermission: { ko: '{menu}의 {panel} 패널을 볼 권한이 없습니다.', en: 'You don’t have permission to view the {panel} panel of {menu}.' },
   lentPanelMissingInput: { ko: '패널에 필요한 입력을 확인하세요.', en: 'Check the panel’s required input.' },
-  lentPanelRejectedHeldTime: { ko: '붙잡은 기간을 적용할 수 없습니다.', en: 'The held period could not be applied.' },
+  lentPanelRejectedHeldTime: { ko: '유지하던 기간을 적용할 수 없습니다.', en: 'The held period could not be applied.' },
   lentPanelMissingNamedInput: { ko: '패널에 필요한 입력을 확인하세요 ({label}).', en: 'Check the panel’s required input ({label}).' },
   lentPanelMissingSelection: { ko: '패널에 필요한 설비 선택이 없습니다.', en: 'No equipment is selected for this panel.' },
   lentPanelMissingScope: { ko: '패널의 Scope를 확인하세요.', en: 'Check the scope for this panel.' },
@@ -199,8 +199,11 @@ const dict = {
   stateQueryBlocked: { ko: '조회 조건 때문에 조회하지 않았습니다', en: 'Not queried because of the query conditions' },
   stateErrorCause: { ko: '서버가 데이터를 보내지 못했습니다.', en: 'The server could not return the data.' },
   stateErrorAction: { ko: '다시 시도하세요. 문제가 계속되면 관리자에게 아래 추적 번호를 전달하세요.', en: 'Retry. If the problem persists, share the Trace ID below with your system administrator.' },
+  stateErrorFinalAction: { ko: '다시 시도해도 결과가 같습니다. 관리자에게 아래 추적 번호를 전달하세요.', en: 'Retrying will not help. Share the Trace ID below with your system administrator.' },
   contractViolationCause: { ko: '받은 데이터의 형식을 확인할 수 없습니다.', en: 'The format of the received data could not be verified.' },
   contractViolationAction: { ko: '조회 조건이 있으면 확인하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요.', en: 'If this query has conditions, check them. If the problem persists, share the Trace ID with your system administrator.' },
+  declarationsStaleCause: { ko: '화면과 서버의 버전이 다릅니다.', en: 'This page and the server are different versions.' },
+  declarationsStaleAction: { ko: '새로고침하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요.', en: 'Reload the page. If the problem persists, share the Trace ID with your system administrator.' },
   timeDomainUnverifiedCause: { ko: '시간 기준이 확인되지 않아 함께 집계할 수 없습니다.', en: 'The time reference is unconfirmed, so these cannot be aggregated together.' },
   timeDomainUnverifiedAction: { ko: '설비를 좁히거나 기간을 줄이세요.', en: 'Narrow the equipment or shorten the period.' },
   timeDomainMismatchCause: { ko: '시간 기준이 서로 달라 함께 집계할 수 없습니다.', en: 'The time references differ, so these cannot be aggregated together.' },
@@ -293,7 +296,9 @@ const dict = {
   defaultViewTimeoutWithoutPeriod: { ko: '개인 기본 뷰를 불러오지 못했습니다. 조회 조건을 입력할 수 있습니다.', en: 'Your personal default view could not be loaded. You can enter conditions now.' },
   scopeChangedSiteKept: { ko: ' 이번 변경에 함께 준 값은 유지했습니다.', en: ' Values passed in this change were kept.' },
   preferencesPartialImport: { ko: '일부 설정은 옮기지 못했습니다. 원본은 이 브라우저에 남아 있습니다.', en: 'Some settings could not be migrated. The originals remain in this browser.' },
-  preferencesUnsaved: { ko: '설정을 서버에 저장하지 못했습니다. 이 브라우저에는 남아 있으며 다시 시도합니다.', en: 'Your settings could not be saved to the server. They stay in this browser and will be retried.' },
+  preferenceReverted: { ko: '설정을 저장하지 못해 이전 값으로 되돌렸습니다.', en: 'Your change could not be saved, so the previous setting is back.' },
+  preferencesUnsaved: { ko: '설정을 저장하거나 불러오지 못했습니다. 다시 연결되거나 설정을 또 바꾸면 다시 시도합니다. 그 전에 새로고침하면 저장하지 않은 변경은 사라집니다.', en: 'Settings could not be saved or loaded. Reconnecting or changing a setting tries again. Reloading before that loses unsaved changes.' },
+  preferencesOther: { ko: '다른 설정', en: 'Other settings' },
 } satisfies Record<string, Text>;
 
 export type Key = keyof typeof dict;
@@ -377,8 +382,8 @@ export function useI18n(): I18n {
 }
 
 /**
- * A package's own message table (its `messages.ts`, values typed `Text`) read in the current language (#2174): words several
- * SDK screens share stay in the Kernel dictionary (`t`); copy only one package uses lives in that package's table.
+ * Any message table whose values are `Text`, read in the current language (#2174): words several SDK screens share stay in the
+ * Kernel dictionary (`t`); copy only one package uses lives in that package's own tables.
  */
 export function useMessages<K extends string>(messages: Readonly<Record<K, Text>>): (key: K, params?: TextParams) => string {
   const { lang } = useI18n();
@@ -408,6 +413,8 @@ const GENERAL_ERROR_CAUSES = {
   contract_violation: UNVERIFIED_REPLY,
   invalid_response: UNVERIFIED_REPLY,
   invalid_envelope: UNVERIFIED_REPLY,
+  // The server holds another version of the menu declarations than this page was built with (`http-adapter-contract.md` §8).
+  declarations_stale: { cause: 'declarationsStaleCause', action: 'declarationsStaleAction' },
 } as const satisfies Record<string, { cause: Key; action: Key }>;
 
 function guidanceByCode(code: string) {
@@ -420,15 +427,19 @@ function guidanceByCode(code: string) {
  */
 export type ErrorGuidance = { code: string | null; cause: Key; action: Key; label: Key; blocked: boolean };
 
-/** Classify a server `message` by its leading code, before a colon or a middle-dot segment. */
-export function errorGuidance(message: string | undefined): ErrorGuidance {
+/**
+ * Classify a server `message` by its leading code, before a colon or a middle-dot segment. With the reply's `recovery`, a general error
+ * the server marks `retryable: false` does not ask for a retry (#4702); every other sentence follows the message alone.
+ */
+export function errorGuidance(message: string | undefined, recovery?: QueryRecovery): ErrorGuidance {
   const code = message?.split(' · ', 1)[0]?.split(':', 1)[0]?.trim() ?? '';
   const guide = guidanceByCode(code);
   if (guide) {
     return { code, cause: guide.cause, action: guide.action, label: guide.label, blocked: guide.blocked };
   }
   const general = Object.hasOwn(GENERAL_ERROR_CAUSES, code) ? GENERAL_ERROR_CAUSES[code as keyof typeof GENERAL_ERROR_CAUSES] : undefined;
-  return { code: null, cause: general?.cause ?? 'stateErrorCause', action: general?.action ?? 'stateErrorAction', label: 'sharedOutcomeError', blocked: false };
+  const generalAction = recovery?.retryable === false ? 'stateErrorFinalAction' : 'stateErrorAction';
+  return { code: null, cause: general?.cause ?? 'stateErrorCause', action: general?.action ?? generalAction, label: 'sharedOutcomeError', blocked: false };
 }
 
 /** Read the fixed-equipment overage from a standalone code or a time-domain refusal. */

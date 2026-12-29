@@ -1,14 +1,15 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { OutcomeView, PlatformDataTable, useInPlaceDetail, type InPlaceDetail, type PlatformColumn } from '@ap/components';
 import { formatNumber, isUuid, shortId, type ApiResponse } from '@ap/contracts';
 import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, evaluateSubject, proveRead, sharedText, STAGE_TEXT, STATE_TEXT, useSubject, vfText, type Model, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, useMenuFetch, usePlatform, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
 import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
 import { GATE_DECIDE, ITEM_DECIDE, PROJECT_ACTIVITY_INVALIDATED_BY, ROUND_MANAGE, isVfItemId } from '../endpoints';
+import { projectRoundAddress } from '../round-address';
 import { startBoardText as text } from '../messages';
-import { startBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
+import { startBoardReviewSource, type StartBoardReviewItemLabel, type StartBoardReviewItemNames, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
 import { protectedLifecycleApi } from './lifecycleApi';
-import type { VfItemSelection, VfItemViewProps } from './vf-item/VfItemView';
+import type { VfItemSelection, VfItemViewProps } from '../vf-item-view';
 
 type ModelPage = { rows: Model[]; total: number };
 type ModelParams = Record<string, unknown>;
@@ -22,7 +23,6 @@ export const MODEL_PICKER_PAGE_SIZE = 10;
 const PREVIEW_LIMIT = 4;
 const MODEL_MENU = 'log-models';
 const PROJECT_MENU = 'log-model-project';
-const ROUND_MENU = 'log-model-round';
 const REVIEW_MENU = 'log-my-queue';
 const LINK_CLASS = 'text-accent-primary hover:underline';
 const DASH = '—';
@@ -32,7 +32,7 @@ const projectRowId = (row: ProjectModel) => row.id;
 const reviewRowId = ({ requestId, itemId }: VfItemSelection) => JSON.stringify([requestId, itemId]);
 const reviewTargetId = ({ projectId, roundId, requestId, attemptId, itemId }: VfItemSelection) =>
   JSON.stringify([projectId, roundId, requestId, attemptId, itemId]);
-type ReviewItemLabelMap = ReadonlyMap<StartBoardReviewRow, { itemText: string; requestSuffix: string }>;
+type ReviewItemLabelMap = ReadonlyMap<StartBoardReviewRow, StartBoardReviewItemLabel>;
 const ReviewItemLabelsContext = createContext<ReviewItemLabelMap | undefined>(undefined);
 
 export function visibleRoundValidation(model: Model) {
@@ -104,7 +104,7 @@ function useProjectColumns(canUpload: boolean): PlatformColumn<ProjectModel>[] {
       ? resolveLink(PROJECT_MENU, { params: { projectId }, page: stage ? { stage } : undefined, returnTo: true }) : undefined;
     const roundLink = ({ projectId, latestRound }: ProjectModel['project'], view?: 'gate') =>
       latestRound && isUuid(projectId) && isUuid(latestRound.id)
-        ? resolveLink(ROUND_MENU, { params: { projectId, roundId: latestRound.id }, page: view ? { view } : undefined, returnTo: true })
+        ? resolveLink(PROJECT_MENU, { params: { projectId }, page: projectRoundAddress(latestRound.id, view), returnTo: true })
         : undefined;
     const stageLabel = (stage: string) => Object.hasOwn(STAGE_TEXT, stage) ? tx(STAGE_TEXT[stage]) : DASH;
     const labelForRound = (project: ProjectModel['project']) => {
@@ -167,25 +167,23 @@ function useProjectColumns(canUpload: boolean): PlatformColumn<ProjectModel>[] {
   }, [canGate, canUpload, lang, resolveLink, tx]);
 }
 
-function ReviewItemCell({ row, control, itemContext }: {
+function ReviewItemCell({ row, control, projectNames }: {
   row: StartBoardReviewRow;
   control: InPlaceDetail<VfItemSelection>['control'];
-  itemContext: (row: StartBoardReviewRow) => { label: string; accessible: string };
+  projectNames: StartBoardReviewItemNames;
 }) {
   const { resolveLink } = usePlatform();
   const itemLabels = useContext(ReviewItemLabelsContext);
   const plainItem = shortId(row.itemId);
-  const { itemText, requestSuffix } = itemLabels?.get(row) ?? { itemText: plainItem, requestSuffix: '' };
-  const context = itemContext(row);
-  const label = itemText + context.label + requestSuffix;
-  const accessible = itemText + context.accessible + requestSuffix;
-  const title = row.itemId + context.accessible + requestSuffix;
-  const wrapClass = itemText !== plainItem || requestSuffix ? 'whitespace-normal wrap-anywhere' : undefined;
+  const parts = itemLabels?.get(row) ?? { itemText: row.title ?? plainItem, requestSuffix: '' };
+  const { label, accessible } = projectNames(row, parts);
+  const { accessible: title } = projectNames(row, { itemText: row.itemId, requestSuffix: parts.requestSuffix });
+  const wrapClass = parts.itemText !== plainItem || parts.requestSuffix || parts.collisionSuffix ? 'whitespace-normal wrap-anywhere' : undefined;
   const { projectId, roundId, requestId, attemptId, itemId } = row;
   const validTarget = [projectId, roundId, requestId, attemptId].every(isUuid) && isVfItemId(itemId);
-  const link = validTarget && resolveLink(ROUND_MENU, {
-    params: { projectId, roundId },
-    page: { request: requestId, attempt: attemptId, vfItem: itemId },
+  const link = validTarget && resolveLink(PROJECT_MENU, {
+    params: { projectId },
+    page: { ...projectRoundAddress(roundId, 'vf-review'), request: requestId, attempt: attemptId, vfItem: itemId },
     returnTo: true,
   });
   return link && link.allowed
@@ -194,26 +192,31 @@ function ReviewItemCell({ row, control, itemContext }: {
     : <span className={wrapClass} title={title} aria-label={accessible}>{label}</span>;
 }
 
-function useReviewColumns(
-  source: StartBoardReviewSource,
-  control: InPlaceDetail<VfItemSelection>['control'],
-): PlatformColumn<StartBoardReviewRow>[] {
+function useReviewItemNames(source: StartBoardReviewSource): StartBoardReviewItemNames {
   const { tx, lang } = useI18n();
-  const time = useTimeNotation();
-  const itemContext = useCallback((row: StartBoardReviewRow) => {
+  return useCallback((row, { itemText, requestSuffix, collisionSuffix = '' }) => {
     const kind = source.reviewKindText(row.reviewKind);
     const base = kind ? ` · ${tx(kind)}` : '';
     const checkIds = row.checkIds ?? []; // Older cached answers can predate the additive field.
     const first = checkIds[0];
-    const suffix = checkIds.length > 1 ? tx(text.moreChecks(formatNumber(checkIds.length - 1, lang))) : '';
-    return {
-      label: first ? `${base} · ${tx(text.check(first))}${suffix}` : base,
-      accessible: first ? `${base} · ${tx(text.check(checkIds.join(', ')))}` : base,
-    };
+    const more = checkIds.length > 1 ? tx(text.moreChecks(formatNumber(checkIds.length - 1, lang))) : '';
+    const visible = first ? `${base} · ${tx(text.check(first))}${more}` : base;
+    const accessible = first ? `${base} · ${tx(text.check(checkIds.join(', ')))}` : base;
+    const tail = requestSuffix + collisionSuffix;
+    return { label: itemText + visible + tail, accessible: itemText + accessible + tail };
   }, [lang, source, tx]);
+}
+
+function useReviewColumns(
+  source: StartBoardReviewSource,
+  control: InPlaceDetail<VfItemSelection>['control'],
+  projectNames: StartBoardReviewItemNames,
+): PlatformColumn<StartBoardReviewRow>[] {
+  const { tx, lang } = useI18n();
+  const time = useTimeNotation();
   return useMemo(() => [
     { id: 'item', header: tx(text.reviewItem), size: 330, sortable: false,
-      cell: row => <ReviewItemCell row={row} control={control} itemContext={itemContext} /> },
+      cell: row => <ReviewItemCell row={row} control={control} projectNames={projectNames} /> },
     { id: 'model', header: tx(text.modelSoftware), size: 150, sortable: false,
       cell: row => [row.modelCode, row.softwareLabel].filter(Boolean).join(' · ') },
     { id: 'round', header: tx(text.roundColumn), size: 78, sortable: false,
@@ -224,7 +227,7 @@ function useReviewColumns(
     } },
     { id: 'since', header: tx(text.waitingSince), size: 145, sortable: false,
       cell: row => <time dateTime={row.waitingSince} className="whitespace-nowrap tabular-nums">{time.list(row.waitingSince)}</time> },
-  ], [control, itemContext, lang, source, time, tx]);
+  ], [control, lang, projectNames, source, time, tx]);
 }
 
 function ReviewRead({ source, children }: {
@@ -247,9 +250,10 @@ function ReviewRead({ source, children }: {
   const data = staleSubject ? null : answer?.data;
   const shown = useMemo(() => data?.rows.slice(0, PREVIEW_LIMIT), [data]);
   const loading = list.status === 'loading' || list.status === 'idle';
+  const projectNames = useReviewItemNames(source);
   const itemLabels = useMemo(
-    () => shown && source.itemLabels?.(shown, { lang }),
-    [lang, source, shown],
+    () => shown && source.itemLabels?.(shown, { lang, projectNames }),
+    [lang, projectNames, source, shown],
   );
   const rows = useMemo(() => loading ? null : { [REVIEW_STACK]: shown?.map(reviewRowId) ?? [] }, [loading, shown]);
   let read: BoardRead<StartBoardReviewRow>;
@@ -267,7 +271,8 @@ function ReviewRead({ source, children }: {
   } else {
     read = { status: 'unavailable', notice: <ReadNotice response={list.response} retry={list.retry} /> };
   }
-  const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry });
+  const leaveRef: NonNullable<VfItemViewProps['leaveRef']> = useRef(null);
+  const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry, leave: leaveRef });
   const { control: detailControl } = detail;
   const { send } = useSubject(evaluateSubject(REVIEW_STACK, ready && shown
     ? { kind: 'held', value: shown, gateClosed: false }
@@ -296,11 +301,11 @@ function ReviewRead({ source, children }: {
   useLayoutEffect(() => {
     if (replaced) close();
   }, [replaced, close]);
-  const columns = useReviewColumns(source, guardedControl);
+  const columns = useReviewColumns(source, guardedControl, projectNames);
   return <ReviewItemLabelsContext.Provider value={itemLabels}>
     {children(read, columns, detail.activeRowId(REVIEW_STACK))}
     {ItemView && !replaced && <ItemView selection={selected} onClose={close}
-      returnFocusRef={detail.returnFocusRef} onPreviewWithdraw={onPreviewWithdraw} />}
+      returnFocusRef={detail.returnFocusRef} leaveRef={leaveRef} onPreviewWithdraw={onPreviewWithdraw} />}
   </ReviewItemLabelsContext.Provider>;
 }
 

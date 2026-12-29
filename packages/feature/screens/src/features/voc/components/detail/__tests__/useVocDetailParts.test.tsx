@@ -124,6 +124,29 @@ describe('useVocDetailParts', () => {
     act(() => result.current.requestClose());
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it('still asks about the comment when the confirmed close was held by another form (#4801)', () => {
+    vi.mocked(useVocDetail).mockReturnValue(makeDetailQuery());
+    // The owner that was asked again and stayed: the detail does not close.
+    const onClose = vi.fn();
+    const { result } = renderHook(
+      () => useVocDetailParts({ vocId: DETAIL_ENVELOPE.id, onClose }),
+      { wrapper },
+    );
+    const guard = () =>
+      (result.current.body as React.ReactElement<{ closeGuard: DetailCloseGuard }>).props
+        .closeGuard;
+
+    act(() => guard().setComposerDirty(true));
+    act(() => result.current.requestClose());
+    act(() => guard().confirmClose());
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(guard().dirtyConfirmOpen).toBe(false);
+
+    act(() => result.current.requestClose());
+    expect(guard().dirtyConfirmOpen).toBe(true);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
 
 

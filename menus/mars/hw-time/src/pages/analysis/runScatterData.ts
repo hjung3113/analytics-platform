@@ -14,7 +14,8 @@ export type RunValueSettings = Pick<RunScatterSettings, 'color' | 'value'>;
 export type RunBound = { lower?: number; upper?: number };
 const CATEGORY_JITTER = 0.6;
 const STATUS_COLORS: Record<HtmJudgement['status'], ThemeColorToken> = {
-  over: 'chart-status-critical', under: 'chart-status-warn', normal: 'chart-status-good', unjudgeable: 'chart-series-4',
+  // eslint-disable-next-line shadcn/no-raw-colors -- theme token name for the chart spec, not a class
+  over: 'chart-status-critical', under: 'chart-status-warn', normal: 'chart-status-good', unjudgeable: 'accent-neutral',
 };
 
 /** Sums checked Motions and rolls up only their server judgements via the shared rule. */
@@ -59,7 +60,7 @@ export function shapeRunScatter(data: Pick<HwTimeRuns, 'points' | 'bounds'>, req
     const group = groups.get(groupColorKey) ?? { id: groupColorKey, color: runColor(groupColorKey, groups.size, settings.color), judgements: [] };
     group.judgements.push(judgement);
     groups.set(groupColorKey, group);
-    return { id: point.id, category: categoryOf(point, settings.axis), groupColorKey, value, status: htmStatusView(judgement, lang),
+    return { id: point.id, label: point.at.replace('T', ' '), category: categoryOf(point, settings.axis), groupColorKey, value, status: htmStatusView(judgement, lang),
       motion, x: null, y: value, group: groupColorKey };
   });
   const legendGroups = [...groups.values()].map(({ id, color, judgements }) => ({

@@ -64,8 +64,10 @@ const protectedRegion: Pick<ProtectedPresentation, 'region'> = {
 export function protectedFixtures(props: ScreenProps) {
   const api: ProtectedLifecycleApi = {
     ...props.api,
-    useRead<T>(name: string, params: Params, enabled = true, readKey?: string) {
-      const read = readKey === undefined
+    useRead<T>(name: string, params: Params, enabled = true, readKey?: string, refreshIds?: readonly string[]) {
+      const read = refreshIds
+        ? props.api.useRead<T>(name, params, enabled, readKey, refreshIds)
+        : readKey === undefined
         ? props.api.useRead<T>(name, params, enabled)
         : props.api.useRead<T>(name, params, enabled, readKey);
       return fixtureRead(read, JSON.stringify([name, params, readKey]), enabled);

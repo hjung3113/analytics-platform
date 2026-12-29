@@ -20,20 +20,11 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { hashToken } from '../../api-tokens/token-format.js';
 import { createSessionService } from '../session-service.js';
 import { buildServer } from '../../../server.js';
+import { extractSessionCookie } from '../../../test-support/auth.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
-
-function extractSessionCookie(setCookie: string | string[] | undefined): string | null {
-  if (!setCookie) return null;
-  const arr = Array.isArray(setCookie) ? setCookie : [setCookie];
-  for (const c of arr) {
-    const m = c.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
-    if (m?.[1]) return m[1];
-  }
-  return null;
-}
 
 describe.skipIf(!runIntegration)('Slice 1 #3 auth integration', () => {
   let dbHandle: DbHandle;

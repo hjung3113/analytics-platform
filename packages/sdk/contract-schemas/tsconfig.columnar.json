@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.runtime.json",
+  "compilerOptions": {
+    "rootDir": "../contracts/src",
+    "outDir": "dist/columnar"
+  },
+  "include": ["../contracts/src/menu/columnar.ts"]
+}

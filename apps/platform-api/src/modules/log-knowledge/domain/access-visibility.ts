@@ -7,14 +7,10 @@
 // restricted parent hides all descendants, a child's allow never lifts a parent's restriction, and a deny beats an allow.
 // A rule counts only while it is not revoked and not past `validUntil`. There is no admin or service-actor shortcut.
 
-export const ACCESS_MODES = ['internal', 'restricted'] as const;
-export type AccessMode = (typeof ACCESS_MODES)[number];
+import type { AccessEffect, AccessMode } from '@ap/feature-shared/enums';
 
-export const ACCESS_TARGET_KINDS = ['model', 'software', 'item'] as const;
-export type AccessTargetKind = (typeof ACCESS_TARGET_KINDS)[number];
-
-export const ACCESS_EFFECTS = ['allow', 'deny'] as const;
-export type AccessEffect = (typeof ACCESS_EFFECTS)[number];
+export { ACCESS_EFFECTS, ACCESS_MODES, ACCESS_TARGET_KINDS } from '@ap/feature-shared/enums';
+export type { AccessEffect, AccessMode, AccessTargetKind } from '@ap/feature-shared/enums';
 
 /** One rule that names the viewing actor on one level. */
 export interface AccessRuleFact {

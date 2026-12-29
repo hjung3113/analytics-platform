@@ -1,6 +1,7 @@
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import { LOG_LIFECYCLE_AUDIT_EVENTS } from './audit-events.js';
 import { VF_REASON_REENTRY_CANCEL_REASON, type VfFollowupReceipt, type VfFollowupResultReceipt } from './domain/vf-followup.js';
 import { parseVfFollowupClaim, parseVfFollowupHeartbeat, parseVfFollowupResult, vfFollowupResultDigest, type VfFollowupClaim } from './domain/vf-followup-worker-input.js';
 import { LeaseLostError } from './queue-service.js';
@@ -22,7 +23,7 @@ const invalidOutcome = (code: string) =>
   new HttpError('validation.failed', 'VF result refused', { fields: [{ path: ['outcome'], code }] });
 
 export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_LIFECYCLE_AUDIT_EVENTS);
   // Each transaction ends with the token judgment as its last statement (#3431); see `createWorkerWrite`.
   const workerWrite = createWorkerWrite(deps);
 

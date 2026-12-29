@@ -1,4 +1,4 @@
-import { ROLE_LEVEL_VALUES, type CapabilityName, type RoleLevel, type createDepartmentRuleSchema } from '@ap/feature-shared';
+import { ROLE_LEVEL_VALUES, type CapabilityName, type RoleLevel, type createDepartmentRuleSchema } from '@ap/feature-shared/core';
 import { and, asc, eq, isNull, ne } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Db } from '../../db/client.js';

@@ -6,6 +6,7 @@ import type { Lang } from '@ap/kernel';
 import type { CatalogKind } from './pages/catalogModel';
 import type { SearchReason } from './endpoints';
 import type { Axis } from './pages/items/itemModel';
+import { ITEM_LABELS, SEARCH_LABELS, SPEC_LABELS } from './manifestLabels';
 
 type Count = (count: number) => Text;
 
@@ -58,7 +59,7 @@ export const searchMessages = {
   recentItems: { ko: '최근 본 기술 Item', en: 'Recently viewed technical Items' },
   frequentModels: { ko: '자주 보는 모델', en: 'Frequently viewed models' },
   resultsTitle: (hasMore: boolean): Text => ({ ko: `검색 결과${hasMore ? ' · 더 있음' : ''}`, en: `Search results${hasMore ? ' · more available' : ''}` }),
-  description: { ko: '발행된 기술 Item을 모델·SW에 걸쳐 찾고, 일치한 이유와 Event 순서를 확인합니다.', en: 'Search released technical Items across models and software, with match reasons and Event order.' },
+  ...SEARCH_LABELS,
   indexing: (percent: number): Text => ({ ko: `색인 중 ${percent}%`, en: `Indexing ${percent}%` }),
   indexNote: { ko: '검색 결과를 계속 보여 드립니다. 아직 반영되지 않은 Item이 있을 수 있습니다.', en: 'Results remain available. Some Items may not be indexed yet.' },
   queryLabel: { ko: '통합 검색어', en: 'Knowledge search query' },
@@ -357,7 +358,6 @@ export const specMessages = {
   noteTooLong: { ko: '메모는 1000자 이하여야 합니다.', en: 'Limit the note to 1000 characters.' },
   evidenceReferenceTooLong: { ko: '근거는 500자 이하여야 합니다.', en: 'Limit the evidence reference to 500 characters.' },
   changeContentTooLarge: { ko: '변경 내용은 16 KiB 이하여야 합니다.', en: 'Change content must be at most 16 KiB.' },
-  couldNotCheckTheLatestSpecification: { ko: '최신 명세를 확인하지 못했습니다.', en: 'Could not check the latest specification.' },
   couldNotCheckTheLatestChange: { ko: '최신 변경점을 확인하지 못했습니다. 다시 시도해 주세요.', en: 'Could not check the latest change. Try again.' },
   retiredDuringEdit: { ko: '이미 닫힌 변경점입니다. 입력을 복사해 새 변경점으로 작성해 주세요.', en: 'This change is retired. Copy your input to a new change.' },
   changeRecovered: { ko: '최신 상태를 확인했습니다. 유지된 입력을 검토한 뒤 다시 확인해 주세요.', en: 'Latest state checked. Review the preserved input before confirming again.' },
@@ -451,8 +451,6 @@ export const specMessages = {
   sourceDocumentRequired: { ko: '원본 문서를 입력해 주세요.', en: 'Enter the source document.' },
   documentVersionRequired: { ko: '문서 버전을 입력해 주세요.', en: 'Enter the document version.' },
   draftTooLarge: { ko: '한 번에 512 KiB 이하로 제출해 주세요.', en: 'Submit at most 512 KiB per save.' },
-  couldNotCheckTheLatestState: { ko: '최신 상태를 확인하지 못했습니다. 입력은 유지됩니다.', en: 'Could not check the latest state. Your input is preserved.' },
-  couldNotReadTheOpenDraft: { ko: '열린 초안을 읽지 못했습니다. 입력은 유지됩니다.', en: 'Could not read the open draft. Your input is preserved.' },
   recoveryReleaseMissing: { ko: '발행된 명세를 찾지 못했습니다. 입력은 유지됩니다.', en: 'No released specification found. Your input is preserved.' },
   actionDidNotComplete: { ko: '처리하지 못했습니다', en: 'Action did not complete' },
   checking: { ko: '확인하는 중…', en: 'Checking…' },
@@ -558,7 +556,7 @@ export const specMessages = {
   revalidationOnly: { ko: '재검토 필요만', en: 'Needs revalidation only' },
   editDraft: { ko: '초안 편집', en: 'Edit draft' },
   notSealed: { ko: '봉인 전', en: 'Not sealed' },
-  title: { ko: '모델 명세', en: 'Model specification' },
+  ...SPEC_LABELS,
   specReadOnly: { ko: '읽기 전용: 작성·발행·개념 검토는 명세 관리 권한을 관리자에게 요청하세요.', en: 'Read only. Ask an administrator for permission to edit, release or review concepts.' },
   modelBasis: { ko: '모델 기준', en: 'Model basis' },
   releasedAt: { ko: '발행 시각', en: 'Released at' },
@@ -619,7 +617,6 @@ export const specMessages = {
   targetAlreadyMapped: { ko: '이 개념에 이미 연결된 대상입니다.', en: 'This target is already on the concept.' },
   rejectedPairExcludedFromProposals: { ko: '이미 기각된 짝 · 재제안 제외', en: 'Rejected pair · excluded from proposals' },
   equivalentMappingConfirmed: { ko: '이미 확인된 같은 개념이 있습니다.', en: 'A same-concept mapping is already confirmed.' },
-  description: { ko: '모델 Revision과 SW 실효 명세·변경점·Revision 이력을 확인합니다', en: 'Read model revisions, effective software specifications and changes' },
 };
 export const itemMessages = {
   archived: { ko: '보관했습니다', en: 'Archived' },
@@ -733,10 +730,7 @@ export const itemMessages = {
   createRelated: { ko: '관련 Item 작성', en: 'Create related Item' },
   register: { ko: '등록', en: 'Register' },
   item: { ko: 'Item', en: 'Item' },
-  allTechnicalItems: { ko: '전체 기술 Item', en: 'Technical items' },
-  detailManifestLabel: { ko: '기술 Item 상세', en: 'Item detail' },
-  listManifestDescription: { ko: '모든 모델·SW 버전의 기술 Item을 유형·검증·처리·발행 상태로 찾습니다', en: 'Find technical items of every model and software version by type, verification, processing and publication state' },
-  detailManifestDescription: { ko: 'Item 한 건의 본문·근거·연결·리비전·판단 변경 이력을 읽습니다', en: 'Read one item: body, evidence, links, revisions and assessment history' },
+  ...ITEM_LABELS,
   filterVerification: { ko: '검증 상태', en: 'Verification state' },
   filterProcessing: { ko: '처리 상태', en: 'Processing state' },
   filterPublication: { ko: '발행 상태', en: 'Publication state' },
@@ -862,7 +856,8 @@ export const importMessages = {
   applyResults: { ko: '적용 결과', en: 'Apply results' },
   steps: { ko: '가져오기 단계', en: 'Import steps' },
   notApplicable: { ko: '(해당 없음)', en: '(Not applicable)' },
-  jobReadFailed: { ko: '가져오기 작업을 읽지 못했습니다. 잠시 후 다시 시도하세요.', en: 'Could not load the import job. Try again shortly.' },
+  rowsMayBeApplied: { ko: '일부 행은 이미 카탈로그에 반영됐을 수 있습니다.', en: 'Some rows may already be applied to the catalog.' },
+  checkBeforeNext: { ko: '아직 검사하지 않은 목록입니다. 「다시 검사」를 누르면 다음 단계로 갈 수 있습니다.', en: 'This list has not been checked. Select Recheck to continue.' },
   jobChanged: { ko: '다른 곳에서 먼저 이 작업이 바뀌었습니다. 다시 눌러 주세요.', en: 'This job changed elsewhere. Try again.' },
   checking: { ko: '검사하는 중…', en: 'Checking…' },
   cancelBeforeCheckFailed: { ko: '이전 검사 작업을 취소하지 못해 새로 검사하지 않았습니다. 잠시 후 다시 시도하세요.', en: 'Could not cancel the previous check. Try again shortly.' },
@@ -984,6 +979,11 @@ export const importMessages = {
     ko: `현재 상태를 확인하지 못했습니다. 아래는 마지막으로 확인한 값(${status.ko})이며, 직전 요청에서 행이 더 반영됐을 수 있습니다.`,
     en: `Could not confirm current progress. Showing the last confirmed snapshot (${status.en}); the last request may have applied more rows.`,
   }),
+  resultLastConfirmed: (status: Text): Text => ({
+    ko: `현재 상태를 확인하지 못했습니다. 아래는 마지막으로 확인한 값(${status.ko})입니다.`,
+    en: `Could not confirm the current state. Showing the last confirmed result (${status.en}).`,
+  }),
+  moreRowsMayBeApplied: { ko: '직전 요청에서 행이 더 반영됐을 수 있습니다.', en: 'The last request may have applied more rows.' },
   countsUnconfirmed: { ko: '현재 반영 수와 작업 상태를 확인하지 못했습니다.', en: 'Could not confirm the current counts or job status.' },
   noServerAnswer: { ko: '서버에서 답을 받지 못했습니다. 잠시 후 다시 시도하세요.', en: 'The server did not answer. Try again shortly.' },
   missingHeaders: { ko: '필요한 머리글이 없습니다.', en: 'Required headers are missing.' },

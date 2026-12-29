@@ -1,3 +1,4 @@
+import { useTriageOwnWrites } from '../useTriageOwnWrites';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { noticeMessages, registerNoticeHost } from '../../../../test/notice-host';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -14,6 +15,7 @@ import {
 import { COMPENSATE_FAILURE_TOAST } from '../../lib/triage-error-policy';
 import type { TriageInput } from '../../lib/triage-types';
 import { useTriageCommand } from '../useTriageCommand';
+import { jsonResponse } from '../../../../test/json-response';
 
 beforeAll(registerNoticeHost);
 
@@ -86,13 +88,6 @@ function SummaryCacheObserver() {
   return null;
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
 describe('useTriageCommand with a summary response (#1187)', () => {
   const originalFetch = globalThis.fetch;
 
@@ -141,7 +136,10 @@ describe('useTriageCommand with a summary response (#1187)', () => {
         {children}
       </QueryClientProvider>
     );
-    const { result } = renderHook(() => useTriageCommand({ voc: VOC_LIST_ITEM }), { wrapper });
+    const { result } = renderHook(
+      () => useTriageCommand({ ownWrites: useTriageOwnWrites(), voc: VOC_LIST_ITEM }),
+      { wrapper },
+    );
 
     let callToken: ReturnType<typeof result.current.commit>;
     act(() => {
@@ -204,7 +202,10 @@ describe('useTriageCommand with a summary response (#1187)', () => {
         {children}
       </QueryClientProvider>
     );
-    const { result } = renderHook(() => useTriageCommand({ voc: VOC_LIST_ITEM }), { wrapper });
+    const { result } = renderHook(
+      () => useTriageCommand({ ownWrites: useTriageOwnWrites(), voc: VOC_LIST_ITEM }),
+      { wrapper },
+    );
 
     await act(async () => {
       result.current.commit(INPUT);

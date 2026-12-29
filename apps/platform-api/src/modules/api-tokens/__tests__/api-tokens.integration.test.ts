@@ -17,7 +17,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { uid } from '../../../test-support/ids.js';
 import { grantCapability, revokeCapabilityGrant } from '../../../test-support/permissions-fixtures.js';
-import { createAuditService } from '../../core/audit/index.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import type { MenuActionDeclaration, MenuDispatchContribution, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
 import { type ActorContext, type CheckService, applyAdminModuleBypass, createCheckService } from '../../permissions/check-service.js';
 import { recordStatements } from '../../../test-support/statement-recorder.js';
@@ -73,7 +73,7 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
     validate: () => [],
     handle: async (tx, actor) => {
       if (write) {
-        await createAuditService().record(tx, {
+        await createAuditService(CORE_AUDIT_EVENTS).record(tx, {
           workspace_id: actor.workspace_id,
           actor_id: actor.actor_id,
           event_type: 'saved_view_visibility_changed',
@@ -439,7 +439,7 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
       const recorder = recordStatements(dbHandle);
       let clock = new Date('2026-10-13T00:00:00Z');
       const service = createApiTokenService({
-        db: recorder.handle.db, auditService: createAuditService(), workspaceId: WORKSPACE_ID,
+        db: recorder.handle.db, auditService: createAuditService(CORE_AUDIT_EVENTS), workspaceId: WORKSPACE_ID,
         unusedWarningDays: 30, now: () => clock,
       });
       const stamp = async () => (await migrate.pool.query<{ last_used_at: Date }>(

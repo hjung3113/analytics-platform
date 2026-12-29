@@ -10,6 +10,7 @@ const CASES = [
   'PM01',
   'pm01Ab',
   'A',
+  '1',
   'ABCDEFGHIJ',
   'ABCDEFGHIJK',
   '',
@@ -18,6 +19,9 @@ const CASES = [
   'EQ_1',
   ' PM01',
   '설비1',
+  1,
+  null,
+  undefined,
 ] as const;
 
 // @eqv/core imports no @ap/* (ADR-0132); this test pins its copy of the equipment ID rule to @ap/contracts.

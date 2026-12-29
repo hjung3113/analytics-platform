@@ -6,9 +6,10 @@ import { createHash } from 'node:crypto';
 import type { Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { EQV_AUDIT_EVENTS } from './audit-events.js';
 import type { DictionaryScopeRef, MappingScopeRef } from './domain/mapping-checks.js';
 
-const audit = createAuditService();
+const audit = createAuditService(EQV_AUDIT_EVENTS);
 
 type Base = { tx: Tx; actor: PlatformActor; subjectId: string; summary: string };
 

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@ap/ui';
+import { itemAt, lastAt } from '../itemAt';
 import { token } from './EChart';
 import { useChartFontGeneration } from './chartTextMeasure';
 import type { HeatmapRampScale } from './heatmapScale';
@@ -34,12 +35,12 @@ function placeThreshold(cut: number, width: number, bandWidth: number, occupied:
 
 function deduplicateCutTicks(ticks: readonly RampTick[]): RampTick[] {
   if (ticks.length <= 2) return [...ticks];
-  const first = ticks[0]!;
-  const last = ticks[ticks.length - 1]!;
+  const first = itemAt(ticks, 0);
+  const last = lastAt(ticks);
   const seen = new Set([first.text, last.text]);
   const kept: RampTick[] = [first];
   for (let index = 1; index < ticks.length - 1; index++) {
-    const tick = ticks[index]!;
+    const tick = itemAt(ticks, index);
     if (seen.has(tick.text)) continue;
     seen.add(tick.text);
     kept.push(tick);
@@ -48,9 +49,8 @@ function deduplicateCutTicks(ticks: readonly RampTick[]): RampTick[] {
   return kept;
 }
 
-export function HeatmapRamp({ scale, unit, format = String, pivot, inline }: {
+export function HeatmapRamp({ scale, format = String, pivot, inline }: {
   scale: HeatmapRampScale;
-  unit: string;
   format?: (value: number) => string;
   pivot?: string;
   inline?: boolean;
@@ -61,8 +61,8 @@ export function HeatmapRamp({ scale, unit, format = String, pivot, inline }: {
   const { steps, ticks: cuts } = scale;
   const pivotStep = pivot === undefined ? undefined : steps.find(({ from, to }) => from < 0.5 && to > 0.5);
   const displayedCuts = useMemo(
-    () => deduplicateCutTicks(cuts.map(({ value, fraction }) => ({ text: `${format(value)} ${unit}`, fraction }))),
-    [cuts, format, unit],
+    () => deduplicateCutTicks(cuts.map(({ value, fraction }) => ({ text: format(value), fraction }))),
+    [cuts, format],
   );
   const ticks = [...displayedCuts];
   if (pivot !== undefined) ticks.push({ text: pivot, fraction: 0.5 });
@@ -111,7 +111,7 @@ export function HeatmapRamp({ scale, unit, format = String, pivot, inline }: {
   }, [displayedCuts, pivot, pivotStep, fontGeneration]);
 
   return <div ref={band} role="group" aria-label={accessibleName} title={accessibleName}
-    className={cn('relative min-w-0 pb-4', inline ? 'w-96 max-w-full' : 'w-full')}>
+    className={cn('relative min-w-0 pb-4', inline ? 'flex-1' : 'w-full')}>
     <div aria-hidden className="flex h-2 overflow-hidden rounded">
       {steps.map(({ color, from, to }) =>
         // eslint-disable-next-line shadcn/no-inline-styles -- the ramp uses the exact resolved fill and numeric interval of each step

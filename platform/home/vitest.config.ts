@@ -1,2 +1,3 @@
 import { defineConfig } from 'vitest/config';
-export default defineConfig({ test: { environment: 'jsdom' } });
+import { testLimits } from '../../tooling/test-support/test-limits.mjs';
+export default defineConfig({ test: { ...testLimits, environment: 'jsdom', setupFiles: ['../../tooling/test-support/late-timers-setup.mjs'] } });

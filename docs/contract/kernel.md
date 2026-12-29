@@ -14,6 +14,10 @@
 | §5 (1) | 패널 선언 (Candidate) | [05-01-panel-declaration.md](kernel/05-01-panel-declaration.md) |
 | §5 (2) | 페이지 조건 레이어 (Candidate; 필드명 Candidate) | [05-02-page-condition-layer.md](kernel/05-02-page-condition-layer.md) |
 | §5 (3) | 금지 | [05-03-prohibited.md](kernel/05-03-prohibited.md) |
+| §5 (4) | 동적 사이드바 계층 (Decided) | [05-04-dynamic-sidebar-hierarchy.md](kernel/05-04-dynamic-sidebar-hierarchy.md) |
+| §5 (5) | 화면 상태 구독 | [05-05-screen-subscriptions.md](kernel/05-05-screen-subscriptions.md) |
+| §5 (6) | 조각·열 묶음 조회 | [05-06-chunked-and-columnar-queries.md](kernel/05-06-chunked-and-columnar-queries.md) |
+| §5 (7) | 사이드바 하위 항목 (Candidate) | [05-07-sidebar-nav-views.md](kernel/05-07-sidebar-nav-views.md) |
 | §6 | 6. Context Capability Contract | [06-00-context-capability-contract.md](kernel/06-00-context-capability-contract.md) |
 | §6 (1) | 규칙 | [06-01-rules.md](kernel/06-01-rules.md) |
 | §6.1 | 6.1 식별자와 URL 소유 상태 (Decided) | [06-02-identifier-and-url-ownership.md](kernel/06-02-identifier-and-url-ownership.md) |
@@ -23,6 +27,9 @@
 |  | 6.4 URL 계약 — 대상 편집 | [06-05-target-editing.md](kernel/06-05-target-editing.md) |
 |  | 6.4 URL 계약 — 분석으로 돌아가기 | [06-05-return-to-analysis.md](kernel/06-05-return-to-analysis.md) |
 |  | 6.4 URL 계약 — 뒤로가기 복원 범위와 셸 내비게이션 | [06-05-navigation-and-restore.md](kernel/06-05-navigation-and-restore.md) |
+|  | 6.4 URL 계약 — 탭에 남는 작업 | [06-05-tab-work.md](kernel/06-05-tab-work.md) |
+|  | 6.4 URL 계약 — 최근 본 화면 | [06-05-recent-screens.md](kernel/06-05-recent-screens.md) |
+|  | 6.4 URL 계약 — 플랫폼 표현 키 | [06-05-presentation-keys.md](kernel/06-05-presentation-keys.md) |
 | §6.5 | 6.5 분석 Context의 범위 — 칸 (Decided, ADR-0049) | [06-06-analysis-context-cell.md](kernel/06-06-analysis-context-cell.md) |
 | §9 | 9. Information Architecture | [09-information-architecture.md](kernel/09-information-architecture.md) |
 | §10 | 10. Command Palette as Platform Navigation | [10-command-palette.md](kernel/10-command-palette.md) |

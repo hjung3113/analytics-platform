@@ -44,5 +44,5 @@ describe('app home launcher assembly (#1109)', () => {
     const toolsHomeName = HOME_LAUNCHER_SPACE_NAMES.tools[lang];
     expect(within(section).getByRole('link', { name: new RegExp(`^${toolsHomeName} `) })).toBeTruthy();
     expect(SPACES.find(space => space.id === 'tools')?.label[lang]).toBe(lang === 'ko' ? '도구' : 'Tools');
-  }, 15_000);
+  });
 });

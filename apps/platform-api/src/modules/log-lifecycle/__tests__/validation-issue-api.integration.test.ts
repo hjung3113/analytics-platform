@@ -18,7 +18,7 @@ const WORKSPACE = process.env.WORKSPACE_ID ?? '';
 const tag = `N2${randomUUID().slice(0, 8)}`;
 const id = () => randomUUID();
 const reads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'];
-const actions = ['validationIssueRegister', 'validationIssueComment', 'validationIssueCorrect', 'validationIssueLinkOccurrence', 'validationIssueLinkEvidence', 'roundDiscussionComment'];
+const actions = ['validationIssueRegister', 'validationIssueComment', 'validationIssueCorrect', 'validationIssueLinkOccurrence', 'validationIssueLinkEvidence', 'roundDiscussionComment'] as const;
 interface Person { id: string; cookie: string; csrf: string }
 interface Answer {
   outcome: string;
@@ -68,8 +68,8 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
   }
-  async function act(name: string, value = input(name), who: Person | string = writer, key = id()) {
-    const res = await app.inject({ method: 'POST', url: '/api/v1/menu-action', headers: headers(who, true), payload: { action: `logLifecycle.${name}`, context: {}, input: value, idempotencyKey: key } });
+  async function act(name: string, value = input(name), who: Person | string = writer, key = id(), correlation?: string) {
+    const res = await app.inject({ method: 'POST', url: '/api/v1/menu-action', headers: { ...headers(who, true), ...(correlation ? { 'x-correlation-id': correlation } : {}) }, payload: { action: `logLifecycle.${name}`, context: {}, input: value, idempotencyKey: key } });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
   }
@@ -188,7 +188,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
     const key = id();
     const first = await act(name, value, who, key);
     expect(first.outcome).toBe('ok');
-    expect(await act(name, value, who, key)).toMatchObject({ outcome: 'ok', data: first.data, replayed: true });
+    const generatedId: unknown = expect.stringMatching(/^[a-f0-9-]{36}$/);
+    const expected = {
+      validationIssueRegister: { id: generatedId },
+      validationIssueComment: { id: generatedId, issueId: target.id },
+      validationIssueCorrect: { id: generatedId, issueId: target.id },
+      validationIssueLinkOccurrence: { id: generatedId, issueId: target.id, added: true },
+      validationIssueLinkEvidence: { id: value.occurrenceId, issueId: target.id, count: 1 },
+      roundDiscussionComment: { id: generatedId },
+    }[name];
+    expect(first).toEqual({ outcome: 'ok', data: expected, version: null, fieldErrors: [], replayed: false, correlationId: expect.any(String) });
+    const replay = await act(name, value, who, key, 'issue-receipt-replay');
+    expect(replay).toMatchObject({ outcome: 'ok', data: first.data, replayed: true });
+    expect(replay).toEqual({ ...first, replayed: true, correlationId: 'issue-receipt-replay' });
     expect(await count()).toBe(before + 1);
     const audits = (await query('select summary,detail from core.audit_log where actor_id=$1', [who.id])).rows;
     expect(JSON.stringify(audits)).not.toMatch(/Synthetic|synthetic\.log|fileRef|"title":|"body":/);
@@ -220,10 +232,12 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
   it('keeps Round discussion and issue comments/counts separate and accepts closed-Round comments', async () => {
     const who = await person();
     await grant(who, 'lifecycle.issue.contribute');
-    const comment = await act('validationIssueComment', { issueId, body: 'Issue only' }, who);
+    const comment = await act('validationIssueComment', { issueId, body: 'Issue only' }, who, id(), 'issue-comment');
     expect(comment.outcome).toBe('ok');
-    const discussion = await act('roundDiscussionComment', { roundId, body: 'Round only' }, who);
+    const discussion = await act('roundDiscussionComment', { roundId, body: 'Round only' }, who, id(), 'round-discussion');
     expect(discussion.outcome).toBe('ok');
+    expect(comment).toMatchObject({ correlationId: 'issue-comment' });
+    expect(discussion).toMatchObject({ correlationId: 'round-discussion' });
     const issueComments = pageOf(await read('validationIssueActivity', { issueId, categories: ['comment'] })).rows.map(r => r.body);
     expect(issueComments).toContain('Issue only');
     expect(issueComments).not.toContain('Round only');

@@ -42,6 +42,14 @@ describe('panelRecipe', () => {
     expect(state(recipe, 'permission')?.note?.ko).toBe('platform:view');
     expect(recipe.code).toBeUndefined();
   });
+  it('names a page key by its page label even when a Context input has the same name', () => {
+    const page = [{ key: 'time', required: true }];
+    const registered = { ...panel('chart'), queryInputs: { context: ['time'] as const, page }, displayInputs: { page }, outputs: [{ key: 'time', action: 'pick' }] };
+    const recipe = panelRecipe({ panel: registered, menu, context: {}, host, labels: { keys: { time: { ko: '승인 상태', en: 'Approval status' } } } });
+    expect(recipe.data.inputs.map(input => input.label.ko)).toEqual(['기간', '승인 상태']);
+    expect([...recipe.follows.inputs, ...recipe.follows.outputs].map(entry => entry.label.ko)).toEqual(['승인 상태', '승인 상태']);
+    expect(recipe.condition).toEqual({ declared: { ko: '승인 상태 필요', en: 'Needs Approval status' }, now: { ko: '승인 상태', en: 'Approval status' } });
+  });
   it('counts CSV beyond a chart only when the host says the panel offers one', () => {
     expect(state(panelRecipe({ panel: panel('list'), menu, context: {}, host }), 'csv')?.state).toBe('off');
     expect(state(panelRecipe({ panel: panel('list'), menu, context: {}, host: { ...host, csv: true } }), 'csv')?.state).toBe('on');

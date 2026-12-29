@@ -34,7 +34,7 @@ The normative query and response contract is [Workspace actors](../../../../../d
 
 ## Schema
 
-- Zod: `packages/feature/shared/src/auth/list-actors.ts` → `listActorsResponseSchema`.
+- Zod: `packages/feature/shared/src/core/auth/list-actors.ts` → `listActorsResponseSchema`.
 - BE: `apps/platform-api/src/modules/auth/list-actors-routes.ts`.
 - FE consumer: `packages/feature/screens/src/lib/cross-system/useWorkspaceActors.ts`.
 

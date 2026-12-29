@@ -1,2 +1,2 @@
 export { stubCompactTableGeometry } from '@ap/components/testing';
-export { mockEchartsCanvas } from '@ap/components/testing/engines';
+export { mockEchartsCanvas, shareWorkspaceMock } from '@ap/components/testing/engines';

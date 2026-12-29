@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUDIT_EVENT_DETAIL_SCHEMAS } from '../../enums/audit-events.js';
+import { LOG_KNOWLEDGE_SPEC_AUDIT_EVENT_DETAIL_SCHEMAS } from '../log-knowledge-spec.js';
 
 const ID = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
 const HASH = 'a'.repeat(64);
@@ -29,7 +29,7 @@ describe('log knowledge spec audit detail schemas (ADR-0111)', () => {
     ['knowledge.spec.concept_confirmed', { modelId: ID, mappingId: ID, conceptId: ID, relationKind: 'equivalent' }],
     ['knowledge.spec.concept_rejected', { modelId: ID, mappingId: ID, conceptId: ID, priorState: 'confirmed' }],
   ] as const)('%s accepts its detail', (type, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
+    expect(LOG_KNOWLEDGE_SPEC_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(true);
   });
 
   it.each([
@@ -49,6 +49,6 @@ describe('log knowledge spec audit detail schemas (ADR-0111)', () => {
     ['knowledge.spec.published', 'a negative flag count', { modelId: ID, revisionNo: 1, outcome: 'published', contentSha256: HASH, counts, flagged: -1 }],
     ['knowledge.spec.draft_saved', 'an unknown provenance', { modelId: ID, revisionNo: 1, mode: 'append', input: 'file', added: counts }],
   ] as const)('%s rejects %s', (type, _label, detail) => {
-    expect(AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
+    expect(LOG_KNOWLEDGE_SPEC_AUDIT_EVENT_DETAIL_SCHEMAS[type].safeParse(detail).success).toBe(false);
   });
 });

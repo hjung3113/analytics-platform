@@ -23,6 +23,50 @@ describe('SaveViewDialog', () => {
     expect(save).not.toHaveClass('aria-disabled:opacity-50');
   });
 
+  it('applies newMenuViewBlock only while creating a new menu view, while saveBlock wins on every unit', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue({ ok: true, value: null });
+    const menuBlock = { summary: '메뉴 뷰 저장 불가', reasons: '메뉴 뷰 저장 불가' };
+    view({
+      units: ['menu-view', 'condition-set'],
+      updatable: { name: 'Alpha', unit: 'menu-view' },
+      initialMode: 'new',
+      initialName: 'My view',
+      newMenuViewBlock: menuBlock,
+      onSubmit,
+    });
+    const save = () => screen.getByRole('button', { name: '저장' });
+    expect(screen.getByText('메뉴 뷰 저장 불가')).toBeVisible();
+    expect(save()).toHaveAttribute('aria-disabled', 'true');
+    expect(save()).toHaveAccessibleDescription('메뉴 뷰 저장 불가');
+    await user.click(save());
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('radio', { name: /조건 세트/ }));
+    expect(screen.queryByText('메뉴 뷰 저장 불가')).toBeNull();
+    expect(save()).not.toHaveAttribute('aria-disabled');
+    expect(save()).not.toHaveAttribute('aria-describedby');
+    await user.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ mode: 'new', unit: 'condition-set', name: 'My view', visibility: '' }));
+
+    await user.click(screen.getByRole('radio', { name: /현재 뷰 갱신/ }));
+    expect(screen.queryByText('메뉴 뷰 저장 불가')).toBeNull();
+    expect(save()).not.toHaveAttribute('aria-disabled');
+    await user.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ mode: 'update', unit: 'condition-set', name: 'Alpha', visibility: '' }));
+
+    cleanup();
+    const allBlock = { summary: '전체 저장 불가', reasons: '전체 저장 불가' };
+    view({ units: ['menu-view', 'condition-set'], initialMode: 'new', initialName: 'My view', saveBlock: allBlock, newMenuViewBlock: menuBlock, onSubmit });
+    expect(screen.getByText('전체 저장 불가')).toBeVisible();
+    expect(screen.queryByText('메뉴 뷰 저장 불가')).toBeNull();
+    expect(save()).toHaveAttribute('aria-disabled', 'true');
+    expect(save()).toHaveAccessibleDescription('전체 저장 불가');
+    await user.click(screen.getByRole('radio', { name: /조건 세트/ }));
+    expect(screen.getByText('전체 저장 불가')).toBeVisible();
+    expect(save()).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('shows the apply-then-save notice only when a draft exists', () => {
     view({ hasDraft: true });
     expect(screen.getByRole('note')).toHaveTextContent('적용 뒤 저장');
@@ -33,7 +77,7 @@ describe('SaveViewDialog', () => {
 
   it('summarizes applied conditions with fixed-period and 공정 wording, panels and exclusions read-only', () => {
     view({ panels: { count: 2, excluded: ['설비 A'] }, units: ['menu-view'] });
-    expect(screen.getByText(/고정 기간 09-25 → 09-27 \(2일\)/)).toBeVisible();
+    expect(screen.getByText(/고정 기간 2026-09-25 → 2026-09-27 \(2일\)/)).toBeVisible();
     expect(screen.getByText('공정 1')).toBeVisible();
     expect(screen.getByText(/패널 조건 2/)).toBeVisible();
     expect(screen.getByText(/제외값: 설비 A/)).toBeVisible();
@@ -61,6 +105,17 @@ describe('SaveViewDialog', () => {
     expect(screen.getByRole('textbox', { name: '뷰 이름' })).toHaveValue('내 뷰');
     expect(screen.getByRole('radio', { name: /메뉴 뷰/ })).toBeChecked();
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['save-unknown', { ok: false as const, reason: 'unavailable' as const, code: 'save-unknown', detail: '저장됐는지 확인하지 못했습니다. 입력은 그대로이니 다시 시도하세요.' }],
+    ['gone', { ok: false as const, reason: 'invalid' as const, code: 'gone', detail: '"내 뷰" 뷰가 더 이상 없습니다. 다른 곳에서 삭제했을 수 있습니다.' }],
+  ])('shows %s detail directly without prepending failureText', async (_name, outcome) => {
+    const user = userEvent.setup();
+    view({ initialName: '내 뷰', onSubmit: vi.fn().mockResolvedValue(outcome) });
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(outcome.detail));
+    expect(screen.getByRole('alert').textContent).toBe(outcome.detail);
   });
 
   it.each(['click', 'shortcut'])('closes on success and sends the chosen audience only on the final save by %s', async method => {

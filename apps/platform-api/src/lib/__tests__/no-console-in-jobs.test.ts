@@ -15,7 +15,8 @@ const SRC_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const GUARDED_FILES = [
   'modules/core/jobs/idempotency-purge.ts',
   'modules/core/jobs/rate-limits-purge.ts',
-  'modules/core/jobs/purge-unlinked-attachments.ts',
+  'modules/attachments/purge-unlinked-attachments.ts',
+  'modules/auth/sessions-purge.ts',
   'modules/core/jobs/index.ts',
   'modules/voc/jobs/embed-voc.ts',
   'modules/voc/jobs/embedding-backfill.ts',

@@ -3,10 +3,9 @@
  * The feature operator 연동 screens through the bridge; the page keys equal the route tables in `@ap/feature-bridge` (`integrationDashboardRoute`, `entityLinksRoute`, `coverageRoute`; pinned by the page tests),
  * and the app-declared carry set carries `managedSystem` (#1099b, replacing ADR-0081 decision 4). `focus` is the selected recovery item (06 §13); the screens draw their own detail drawer. the feature screens' Findings row in 연동 is dropped (ADR-0081 decision 3).
  */
-import { lazy } from 'react';
 import { Activity, Link2, Layers } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, carrySetId, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 
 /** The app's `features` carry set (`managedSystem` list scope + `returnTo`); declared in the app's registry call, joined here per menu. */
 const FEATURES_CARRY_SET = carrySetId('features');
@@ -20,7 +19,7 @@ export const manifests: MenuEntry[] = [
     path: '/flow/integration', icon: Activity, permission: 'features:access', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'category', 'presentation', 'history', 'cursor', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureIntegration')),
+    component: screenModule(() => import('./pages/FeatureIntegration')),
   },
   {
     id: 'entity-links', group: GROUP, label: { ko: '연결 관계', en: 'Entity links' },
@@ -28,7 +27,7 @@ export const manifests: MenuEntry[] = [
     path: '/flow/entity-links', icon: Link2, permission: 'features:access', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['status', 'type', 'q', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureEntityLinks')),
+    component: screenModule(() => import('./pages/FeatureEntityLinks')),
   },
   {
     id: 'coverage', group: GROUP, label: { ko: '커버리지', en: 'Coverage' },
@@ -36,6 +35,6 @@ export const manifests: MenuEntry[] = [
     path: '/flow/coverage', icon: Layers, permission: 'features:access', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['view', 'area', 'cursor', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureCoverage')),
+    component: screenModule(() => import('./pages/FeatureCoverage')),
   },
 ];

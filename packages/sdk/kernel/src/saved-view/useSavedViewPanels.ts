@@ -1,15 +1,20 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import { followHeldSets, type MenuViewPanels } from '@ap/contracts';
 import type { Text } from '../i18n';
-import { AppContext, LentPanelPlatformContext } from '../platform/contexts';
-import { useHostPlatformOptional } from '../platform/hooks';
+import { AppContext, LentPanelPlatformContext, SideScreenContext } from '../platform/contexts';
+import { useHostPlatformOptional, useLeaveGuard } from '../platform/hooks';
+import { useTabPlace } from '../platform/tabPlace';
 import type { HostPlatform } from '../platform/types';
-import { saveBlockKey } from './table-slots';
+import { useMainTabIdentity } from '../platform/useMainTab';
+import type { PanelAnswer } from './panel-receipt';
+import { saveBlockKey, slotScreenKey } from './table-slots';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 
 export const PANELS_SLOT = 'panels';
 
 export type SavedViewPanelsOutcome = MenuViewPanels | null | 'unreadable';
+/** What the user made in the panels and no view holds: `costly` is hard to make again, `easy` is not. The screen decides which. */
+export type UnsavedPanels = 'costly' | 'easy';
 
 export function useMainScreenPanelSlots(host: HostPlatform | null) {
   const registry = useContext(AppContext)?.internal.savedViewSlots;
@@ -17,15 +22,17 @@ export function useMainScreenPanelSlots(host: HostPlatform | null) {
   const participates = !lent && host?.paneId === null;
   const menuId = host?.route?.menu?.id;
   const scopeId = host?.global.scopeId;
+  const tab = useMainTabIdentity(host?.paneId ?? null).key;
   // Table selection and cleanup can replace a pending restore. Give panels a separate slot state owned by the main screen.
   return useMemo(
-    () => participates ? registry?.screen(JSON.stringify([menuId, scopeId, PANELS_SLOT])) : undefined,
-    [participates, registry, menuId, scopeId],
+    () => participates ? registry?.screen(slotScreenKey(menuId, scopeId, tab, PANELS_SLOT)) : undefined,
+    [participates, registry, menuId, scopeId, tab],
   );
 }
 
 /**
- * Register the current panel configuration once per main screen.
+ * Register the current panel configuration once per main screen. In a side screen (`SideScreenProvider`) nothing is registered: no view opens or saves its
+ * panels, and only `unsaved: 'costly'` is asked about, as the main screen does.
  * On open, null selects the menu's declared panels. 'unreadable' reports that the saved panels could not be opened.
  * The second argument is the restored view ID. Immediate Scope-change release of held sets supplies no ID.
  */
@@ -33,11 +40,31 @@ export function useSavedViewPanels(options: {
   value: MenuViewPanels | null;
   /** Keep the same token for edits and replace it when the mounted configuration is reset or restored. */
   lifetime?: object;
+  /** Set while panels the user made would be lost: opening another view asks first, and for `costly` so does leaving the screen. Needs `lifetime`. */
+  unsaved?: UnsavedPanels | null;
+  /**
+   * What holds the panels at the call, also before the change that caused it has rendered (#4638): the menu view they were opened from or saved to, which stays
+   * when only the selection goes, and what `unsaved` says then. With it, a view that is gone or saved again while another one is selected is still told to them.
+   * `unheld`: what `unsaved` would say if no view held them. With it, a reload asks while their live tab is hidden and that view was deleted (#4854).
+   */
+  current?(): { viewId?: string | null; heldBy: string | null; unsaved: UnsavedPanels | null; unheld?: UnsavedPanels | null };
+  /** The panels come back with their live tab (`useTabWork`): going to another tab does not ask about `unsaved`. */
+  staysInTab?: boolean;
   onOpen(outcome: SavedViewPanelsOutcome, viewId?: string): void;
   /** While set, saving the current conditions as a new view or over the selected view is blocked. */
   saveBlocked?: string | Text | undefined;
-  /** A committed save binds the mounted panels to the saved menu view. Clearing or selecting a condition set releases the binding. */
-  onViewIdChange?(viewId: string | null): void;
+  /** A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view. Returning literal `false` declines the save answer. */
+  onViewIdChange?(
+    viewId: string | null,
+    /**
+     * The panels a save wrote to the view that holds them, as they were when it started: whatever differs now is in no view (#4638). `null`: nothing holds
+     * the panels, because the save wrote none or their view can no longer be read. Left out: what held the panels still does. It is the very object `value` was
+     * at the start, so a panel closed since is told apart from another one that took its id (#4733).
+     */
+    stored?: MenuViewPanels | null,
+    /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save. */
+    created?: boolean,
+  ): unknown;
 }): void {
   const app = useContext(AppContext);
   const host = useHostPlatformOptional();
@@ -46,8 +73,29 @@ export function useSavedViewPanels(options: {
   const mainScreenSlots = useMainScreenPanelSlots(host);
   const slots = menu?.features.savedView === true ? mainScreenSlots : undefined;
   const supports = app?.internal.savedViewSupports;
+  // The main screen's controller asks for what the slot reports. A side screen has no slot, so its panels ask here (#4638).
+  const beside = useContext(SideScreenContext) !== null && menu?.features.savedView === true;
+  useLeaveGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly', { staysInTab: options.staysInTab });
+  const tabWork = app?.internal.tabWork ?? null;
+  const at = useTabPlace()?.at;
   const committed = useRef(options);
-  useLayoutEffect(() => { committed.current = options; });
+  const binding = useRef({ lifetime: options.lifetime, change: options.onViewIdChange });
+  useLayoutEffect(() => {
+    committed.current = options;
+    binding.current = { lifetime: options.lifetime, change: options.onViewIdChange };
+  });
+  const takeSave = useCallback((answer: PanelAnswer): boolean => {
+    const current = binding.current;
+    if (answer.lifetime !== undefined && current.lifetime !== answer.lifetime) return false;
+    const call = current.change;
+    if (!call) return false;
+    return call(answer.viewId, answer.stored, answer.opens) !== false;
+  }, []);
+  // Attach the save receiver to the tab's kept work so a late save while hidden, closed, or returned updates the same PanelState (#4523).
+  useLayoutEffect(() => {
+    if (!tabWork || !at || (!slots && at.place === 'main')) return;
+    tabWork.attach(at, raw => takeSave(at.place === 'main' ? raw as PanelAnswer : { ...raw as PanelAnswer, opens: false }));
+  });
   // Held sets belong to the Scope they were held in (#2862): on a Scope switch the screen's panels follow at once, before any view list or
   // selection answers, so nothing saved in the new Scope carries the previous Scope's members (R2862C-2 C1).
   const heldScope = useRef(scopeId);
@@ -61,20 +109,34 @@ export function useSavedViewPanels(options: {
   }, [scopeId, slots]);
   const valueKey = useMemo(() => JSON.stringify(options.value), [options.value]);
   const blockKey = options.saveBlocked === undefined ? undefined : saveBlockKey(options.saveBlocked);
-  useLayoutEffect(() => { slots?.changed(); }, [slots, valueKey, blockKey]);
+  useLayoutEffect(() => { slots?.changed(); }, [slots, valueKey, blockKey, options.unsaved, options.lifetime]);
 
   useLayoutEffect(() => {
     if (!menu || !slots || !supports) return;
     // A screen can declare support after this layout effect runs.
     let release: (() => void) | undefined;
+    const unsavedNow = () => {
+      const { current, unsaved } = committed.current;
+      const now = current?.();
+      if (!now) return unsaved;
+      // A view this window deleted holds nothing, also before the list says so. Asked, not told to the panels: an undone delete leaves them as they were (#4854).
+      return now.unsaved ?? (now.heldBy !== null && tabWork?.asksFor(now.heldBy) ? now.unheld ?? null : null);
+    };
     const sync = () => {
       const supported = resolveSavedViewSupport(menu, supports) !== undefined;
       if (supported && !release) release = slots.register<SavedViewPanelsOutcome>(PANELS_SLOT, PANELS_SLOT, {
         get value() { return committed.current.value; },
         get lifetime() { return committed.current.lifetime; },
+        get heldBy() { return committed.current.current?.().heldBy ?? null; },
+        get staysInTab() { return committed.current.staysInTab; },
+        get unsaved() { return unsavedNow(); },
+        get edit() { return unsavedNow() ? committed.current.lifetime : undefined; },
         get blocked() { return committed.current.saveBlocked; },
-        apply: (outcome, viewId) => committed.current.onOpen(outcome, viewId),
-        onViewIdChange: viewId => committed.current.onViewIdChange?.(viewId),
+        apply: (outcome, viewId) => { committed.current.onOpen(outcome, viewId); },
+        onViewIdChange: (viewId, stored, created) => committed.current.onViewIdChange?.(viewId, stored as MenuViewPanels | null | undefined, created),
+        takeSave,
+        // Panels that cannot be read, and a list of none, open as the declared ones, so those are what an untouched screen is compared with (#4493).
+        project: outcome => outcome === 'unreadable' || outcome?.instances?.length === 0 ? null : outcome,
         single: true,
       });
       else if (!supported && release) { release(); release = undefined; }
@@ -82,7 +144,7 @@ export function useSavedViewPanels(options: {
     sync();
     const unsubscribe = supports.subscribe(sync);
     return () => { unsubscribe(); release?.(); };
-  }, [menu, slots, supports]);
+  }, [menu, slots, supports, takeSave, tabWork]);
 }
 
 /**

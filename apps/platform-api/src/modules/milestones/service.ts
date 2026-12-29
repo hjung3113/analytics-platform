@@ -17,6 +17,7 @@ import {
 } from '../analytics-areas/index.js';
 import { findWorkspaceActor } from '../auth/index.js';
 import type { AuditService } from '../core/audit/audit-service.js';
+import type { MilestoneAuditEvent } from './audit-events.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import { checkFindingManage, findingRoleRequired, hasElevatedFindingRole } from '../findings/authorization.js';
 import { findSourceFindingForMilestone } from '../findings/index.js';
@@ -40,7 +41,7 @@ export interface MilestonesActor {
 
 export interface MilestonesServiceDeps {
   db: Db;
-  auditService: AuditService;
+  auditService: AuditService<MilestoneAuditEvent>;
   checkService: CheckService;
   idempotencyService: IdempotencyService;
 }

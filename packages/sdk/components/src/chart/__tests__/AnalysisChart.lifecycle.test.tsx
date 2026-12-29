@@ -8,7 +8,7 @@ let props: EChartProps;
 let armed = false;
 let rect = { width: 600, height: 240 };
 let currentOption: EChartProps['option'] | undefined;
-let resize: () => void;
+let resize: ResizeObserverCallback;
 const handlers = new Map<string, (params: unknown) => void>();
 const emit = (name: string, params: unknown) => handlers.get(name)?.(params);
 const selected = (indices: number[]) => emit('brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: indices }] }] });
@@ -17,6 +17,7 @@ const instance = {
   dispose: () => handlers.clear(),
   resize: vi.fn(),
   getWidth: () => 400,
+  getHeight: () => 240,
   on: (name: string, handler: (params: unknown) => void) => handlers.set(name, handler),
   off: (name: string) => handlers.delete(name),
   getModel: () => ({ getComponent: () => ({ coordinateSystem: { getRect: () => rect } }) }),
@@ -47,7 +48,7 @@ vi.mock('../EChartImpl', () => ({
 }));
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: () => void) { resize = callback; }
+    constructor(callback: ResizeObserverCallback) { resize = callback; }
     observe() {}
     disconnect() {}
   });
@@ -90,8 +91,11 @@ it('keeps rectangle mode across empty activation events, option replacement and 
 });
 it('sizes cells from the laid-out grid and recomputes after resize', async () => {
   mount(); await waitForHeatmap();
-  act(() => { rect = { width: 300, height: 120 }; resize(); });
-  expect(cellSize()).toEqual([142, 52]);
+  act(() => {
+    rect = { width: 300, height: 120 };
+    resize([{ contentRect: new DOMRect(0, 0, 320, 160) } as ResizeObserverEntry], {} as ResizeObserver);
+  });
+  await waitFor(() => expect(cellSize()).toEqual([142, 52]));
 });
 
 it('keeps the option unchanged during a drag and commits only the final selection on brushEnd', async () => {

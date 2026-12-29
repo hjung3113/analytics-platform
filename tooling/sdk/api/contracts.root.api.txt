@@ -30,16 +30,18 @@ ApprovalRequestInfo | type | type ApprovalRequestInfo = { approvedCopy?: Extract
 Assessment | type | type Assessment = { detail?: string; explainsEmpty?: boolean; kind: @ap/contracts#AssessmentKind; observedAt?: string; reason?: 'check_failed' | 'source_unavailable'; state: 'clear' | 'confirmed' | 'unknown'; statusSource?: string; }
 AssessmentKind | type | type AssessmentKind = 'collection' | 'coverage' | 'processing_delay' | 'respondent_history' | 'time_domain'
 AuditAction | type | type AuditAction = (typeof @ap/contracts#AUDIT_ACTIONS)[number]
-AuditEvent | type | type AuditEvent = { action: @ap/contracts#AuditAction; actor: string; actorLabel?: string; at: string; changes?: Record<string, [ null | string, null | string ]>; id: string; reason?: string; source: @ap/contracts#AuditSource; target: @ap/contracts#AuditTarget; }
+AuditEvent | type | type AuditEvent = { action: @ap/contracts#AuditAction; actor: string; actorDisambiguation?: string; actorIsTarget?: true; actorLabel?: string; actorLabelIsLogin?: true; at: string; changes?: Record<string, [ null | string, null | string ]>; id: string; reason?: string; source: @ap/contracts#AuditSource; target: @ap/contracts#AuditTarget; }
 AuditSortField | type | type AuditSortField = 'action' | 'actor' | 'at' | 'source' | 'targetType'
 AuditSource | type | type AuditSource = 'system' | 'user'
-AuditTarget | type | type AuditTarget = { id: string; label?: string; scopeId: null | string; type: string; }
+AuditTarget | type | type AuditTarget = { disambiguation?: string; id: string; label?: string; scopeId: null | string; type: string; }
 AuditTrailPage | type | type AuditTrailPage = { items: readonly @ap/contracts#AuditEvent[]; total: number; }
 AuditTrailQuery | type | type AuditTrailQuery = { action?: @ap/contracts#AuditAction; actor?: string; fromAt?: string; includeLabels?: true; page?: number; pageSize?: number; sort?: { desc: boolean; field: @ap/contracts#AuditSortField; }; source?: @ap/contracts#AuditSource; targetId?: string; toAt?: string; type?: string; }
 AxisOption | type | type AxisOption = { id: string; label: string; }
 AxisOptionsInput | type | type AxisOptionsInput = { axisId: string; cursor?: null | string; limit: number; membershipBasis?: 'asOf' | null; parents?: Readonly<Record<string, readonly string[]>>; period?: @ap/contracts#MembershipPeriod | null; query?: string; scopeId: string; }
 AxisOptionsPage | type | type AxisOptionsPage = { items: @ap/contracts#AxisOption[]; nextCursor: null | string; }
+BUILT_IN_THEMES | const | const BUILT_IN_THEMES: { readonly blue: { readonly accent: "blue"; readonly base: "light"; }; readonly green: { readonly accent: "green"; readonly base: "light"; }; readonly violet: { readonly accent: "violet"; readonly base: "light"; }; }
 BeforeAfterPeriods | interface | interface BeforeAfterPeriods { after: null | { from: string; to: string; }; before: { from: string; to: string; }; }
+BuiltInTheme | type | type BuiltInTheme = keyof typeof @ap/contracts#BUILT_IN_THEMES
 CHART_CONFIG_COLORS | const | const CHART_CONFIG_COLORS: readonly [ "chart-series-1", "chart-series-2", "chart-series-3", "chart-series-4" ]
 CHART_CONFIG_DECIMALS_MAX | const | const CHART_CONFIG_DECIMALS_MAX: 6
 CHART_CONFIG_FIELD_MAX | const | const CHART_CONFIG_FIELD_MAX: 200
@@ -51,6 +53,7 @@ COMMENT_BODY_MAX | const | const COMMENT_BODY_MAX: 4000
 CONTEXT_FIELDS | const | const CONTEXT_FIELDS: Readonly<Record<@ap/contracts#ContextKey, readonly (keyof @ap/contracts#GlobalContext)[]>>
 CUSTOM_GROUP_AXIS | const | const CUSTOM_GROUP_AXIS: "customGroup"
 CUSTOM_GROUP_FIXED_MAX | const | const CUSTOM_GROUP_FIXED_MAX: 5000
+CalendarPeriodPreset | type | type CalendarPeriodPreset = 'last7Days' | 'lastMonth' | 'lastWeek' | 'today' | 'yesterday'
 Capability | type | type Capability = 'apply' | 'reference' | 'unsupported'
 CarrySetDef | type | type CarrySetDef = { id: @ap/contracts#CarrySetId; pageKeys: readonly string[]; }
 CarrySetId | type | type CarrySetId = Brand<'CarrySetId'>
@@ -89,7 +92,9 @@ DATA_FILE_MIME_TYPES | const | const DATA_FILE_MIME_TYPES: { readonly '.csv': "t
 DATA_FILE_SNIFF_BYTES | const | const DATA_FILE_SNIFF_BYTES: 65536
 DATA_FILE_UPLOAD_TIMEOUT_MS | const | const DATA_FILE_UPLOAD_TIMEOUT_MS: 240000
 DATE_OPS | const | const DATE_OPS: readonly [ "between", "before", "after", "isEmpty", "isNotEmpty" ]
+DATE_SELECTION_DIMENSION | const | const DATE_SELECTION_DIMENSION: "date"
 DEFAULT_PLATFORM_DESTINATIONS | const | const DEFAULT_PLATFORM_DESTINATIONS: readonly @ap/contracts#PlatformDestination[]
+DEFAULT_THEME | const | const DEFAULT_THEME: "blue"
 DateOp | type | type DateOp = (typeof @ap/contracts#DATE_OPS)[number]
 DeleteNoticeInput | type | type DeleteNoticeInput = { expectedVersion: string; id: string; idempotencyKey: string; }
 DeniedSavedView | type | type DeniedSavedView = { denied: true; id: string; reason: string; }
@@ -102,7 +107,7 @@ EQUIPMENT_ID_MAX | const | const EQUIPMENT_ID_MAX: 10
 EQUIPMENT_ID_PATTERN | const | const EQUIPMENT_ID_PATTERN: RegExp
 EQUIPMENT_SELECTION_DIMENSION | const | const EQUIPMENT_SELECTION_DIMENSION: "equipmentId"
 EndpointId | type | type EndpointId = string
-EndpointSpec | type | type EndpointSpec<P, T> = { readonly _types?: { data: T; params: P; }; context: Partial<Record<@ap/contracts#ContextKey, Exclude<@ap/contracts#Capability, 'unsupported'>>>; id: string; kinds: readonly @ap/contracts#AssessmentKind[]; limits?: { maxHours?: number; maxRows?: number; }; menuId: string; mergeTimeDomain: boolean; paramKeys: Readonly<Record<keyof P & string, true>>; permission: @ap/contracts#Permission; requiredAnyContext?: readonly @ap/contracts#ContextKey[]; requiredContext?: readonly @ap/contracts#ContextKey[]; requiresScope: boolean; }
+EndpointSpec | type | type EndpointSpec<P, T> = { readonly _types?: { data: T; params: P; }; context: Partial<Record<@ap/contracts#ContextKey, Exclude<@ap/contracts#Capability, 'unsupported'>>>; id: string; kinds: readonly @ap/contracts#AssessmentKind[]; limits?: { maxEquipment?: number; maxHours?: number; maxRows?: number; }; menuId: string; mergeTimeDomain: boolean; paramKeys: Readonly<Record<keyof P & string, true>>; permission: @ap/contracts#Permission; requiredAnyContext?: readonly @ap/contracts#ContextKey[]; requiredContext?: readonly @ap/contracts#ContextKey[]; requiresScope: boolean; }
 EntityAuditPage | type | type EntityAuditPage = { events: readonly @ap/contracts#AuditEvent[]; nextCursor?: null | string; }
 EntityAuditRequest | type | type EntityAuditRequest = @ap/contracts#EntityRef & { cursor?: string; }
 EntityRef | type | type EntityRef = { id: string; scopeId: null | string; type: string; }
@@ -132,7 +137,7 @@ GlobalContext | type | type GlobalContext = { condition: @ap/contracts#Condition
 Grain | type | type Grain = 'day' | 'hour' | 'week'
 GroupCapabilities | type | type GroupCapabilities = { canDelete: boolean; canEditMembers: boolean; canRename: boolean; canView: boolean; }
 GroupId | type | type GroupId = Brand<'GroupId'>
-GroupMember | type | type GroupMember = { affiliation: string; displayName: string; userId: string; }
+GroupMember | type | type GroupMember = { affiliation: string; disambiguation?: string; displayName: string; personDisplayName?: string; userId: string; }
 GroupedPageResult | type | type GroupedPageResult<T> = @ap/contracts#PageResult<T> & { groups?: @ap/contracts#PageGroup[]; }
 HOST_CONTRACTS | const | const HOST_CONTRACTS: readonly [ 1 ]
 HierarchyFailure | class | class HierarchyFailure extends Error { readonly kind: 'deleted' | 'error' | 'forbidden'; readonly response?: @ap/contracts#ApiResponse<unknown>; constructor(kind: 'deleted' | 'error' | 'forbidden', message?: string, response?: @ap/contracts#ApiResponse<unknown>); }
@@ -149,6 +154,7 @@ InstantOp | type | type InstantOp = (typeof @ap/contracts#INSTANT_OPS)[number]
 JsonValue | type | type JsonValue = @ap/contracts#JsonValue[] | boolean | null | number | string | { [key: string]: @ap/contracts#JsonValue; }
 KERNEL_PERMISSIONS | const | const KERNEL_PERMISSIONS: readonly [ "platform:view", "notice:view", "voc:view", "console:access", "features:access" ]
 KernelPermission | type | type KernelPermission = (typeof @ap/contracts#KERNEL_PERMISSIONS)[number]
+LOGIN_ATTEMPT_KEY | const | const LOGIN_ATTEMPT_KEY: "loginAttempt"
 LOG_ARCHIVE_ENTRY_MAX_BYTES | const | const LOG_ARCHIVE_ENTRY_MAX_BYTES: number
 LOG_ARCHIVE_ENTRY_NAME_MAX | const | const LOG_ARCHIVE_ENTRY_NAME_MAX: number
 LOG_ARCHIVE_MAX_ENTRIES | const | const LOG_ARCHIVE_MAX_ENTRIES: 100
@@ -167,6 +173,7 @@ MAX_TABLE_KEY_LENGTH | const | const MAX_TABLE_KEY_LENGTH: 200
 MAX_VIEW_TABLES | const | const MAX_VIEW_TABLES: 20
 MENU_ID_PATTERN | const | const MENU_ID_PATTERN: RegExp
 MIN_GROUP_WIDTH | const | const MIN_GROUP_WIDTH: 60
+MOTION_PREFERENCE_STORAGE_KEY | const | const MOTION_PREFERENCE_STORAGE_KEY: "platform:motion"
 MainUsageVia | type | type MainUsageVia = Exclude<@ap/contracts#UsageVia, (typeof @ap/contracts#PANE_USAGE_VIAS)[number]>
 MappingChip | type | type MappingChip = { id: string; kind: @ap/contracts#MappingSlot; }
 MappingSlot | type | type MappingSlot = 'breakdown' | 'measure'
@@ -180,7 +187,7 @@ MeasureMeta | type | type MeasureMeta = { metricVersion?: string; reaggregation:
 MembershipPeriod | type | type MembershipPeriod = { from: string; to: string; }
 MenuAction | type | type MenuAction<I = unknown> = { action: string; context: { scopeId?: null | string; }; expectedVersion?: string; idempotencyKey: string; input: I; }
 MenuChartFields | type | type MenuChartFields = { readonly breakdowns: readonly @ap/contracts#ChartBreakdownDeclaration[]; readonly measures: readonly @ap/contracts#ChartMeasureDeclaration[]; readonly time?: { readonly field: string; readonly label: @ap/contracts#Text; }; }
-MenuMeta | type | type MenuMeta = { additionalPermissions?: readonly @ap/contracts#Permission[]; aliases?: readonly string[]; analysisSelectionInbound?: readonly { dimension: string; key: string; label?: @ap/contracts#Text; shape: @ap/contracts#AnalysisSelectionShape; }[]; carrySet?: @ap/contracts#CarrySetId; chartFields?: @ap/contracts#MenuChartFields; conditionPreset?: { default: string; key: string; }; conditionPresets?: readonly @ap/contracts#ConditionPreset[]; context: Record<@ap/contracts#ContextKey, @ap/contracts#Capability>; contextResetKeys?: readonly string[]; defaultPeriodHours?: number; description: @ap/contracts#Text; drill?: { isBasisAvailable?: (levelKey: string, basisId: string, context: @ap/contracts#GlobalContext, can: (permission: @ap/contracts#ModuleScopedId | @ap/contracts#Permission) => boolean, page: readonly @ap/contracts#Pair[]) => boolean; levels: readonly @ap/contracts#DrillLevel[]; resetKeys?: readonly string[]; }; features: { annotate: boolean; board?: boolean; compare: boolean; export: boolean; savedView?: boolean; }; group: @ap/contracts#GroupId; hiddenPageKeys?: readonly string[]; id: string; initializesMetric?: boolean; keywords?: { en?: readonly string[]; ko?: readonly string[]; }; label: @ap/contracts#Text; lentPanels?: readonly @ap/contracts#PanelBinding[]; linkTargets?: { optional?: readonly string[]; required?: readonly string[]; }; navHidden?: boolean; navViews?: readonly @ap/contracts#NavView[]; opensObject?: Readonly<Record<string, { pageKey: string; param?: never; } | { pageKey?: never; param: string; }>>; pageConditions?: @ap/contracts#PageConditions; pageKeys: readonly string[]; pageType: @ap/contracts#PageType; paletteDescription?: @ap/contracts#Text; panels?: readonly @ap/contracts#PanelDeclaration[]; parent?: string; path: string; permission: @ap/contracts#Permission; primary?: boolean; query?: { applyPeriodOnLegacyEntry?: boolean; autoApplyDefault?: boolean; mode: 'apply'; required?: { anyContext?: readonly @ap/contracts#ContextKey[]; context?: readonly @ap/contracts#ContextKey[]; page?: readonly { key: string; label: @ap/contracts#Text; }[]; }; } | { mode: 'live'; }; repeatedPageKeys?: readonly string[]; requiredCapability?: { readonly id: string; readonly requestOnMenuDenial?: { readonly label: @ap/contracts#Text; readonly roleRequired: @ap/contracts#Text; }; readonly scopePicker?: 'page'; }; requiresScope: boolean; savedViews?: 'screen'; searchAliases?: readonly string[]; sidebarHidden?: boolean; subjectLinks?: Readonly<Record<string, true | { param: string; }>>; subjectPageKeys?: Readonly<Record<string, string>>; }
+MenuMeta | type | type MenuMeta = { additionalPermissions?: readonly @ap/contracts#Permission[]; aliases?: readonly string[]; analysisSelectionInbound?: readonly { dimension: string; key: string; label?: @ap/contracts#Text; shape: @ap/contracts#AnalysisSelectionShape; }[]; carrySet?: @ap/contracts#CarrySetId; chartFields?: @ap/contracts#MenuChartFields; conditionPreset?: { default: string; key: string; }; conditionPresets?: readonly @ap/contracts#ConditionPreset[]; context: Record<@ap/contracts#ContextKey, @ap/contracts#Capability>; contextResetKeys?: readonly string[]; defaultPeriodHours?: number; description: @ap/contracts#Text; drill?: { isBasisAvailable?: (levelKey: string, basisId: string, context: @ap/contracts#GlobalContext, can: (permission: @ap/contracts#ModuleScopedId | @ap/contracts#Permission) => boolean, page: readonly @ap/contracts#Pair[]) => boolean; levels: readonly @ap/contracts#DrillLevel[]; resetKeys?: readonly string[]; viewKeys?: readonly string[]; }; features: { annotate: boolean; board?: boolean; compare: boolean; export: boolean; savedView?: boolean; }; group: @ap/contracts#GroupId; hiddenPageKeys?: readonly string[]; id: string; initializesMetric?: boolean; keywords?: { en?: readonly string[]; ko?: readonly string[]; }; label: @ap/contracts#Text; lentPanels?: readonly @ap/contracts#PanelBinding[]; linkTargets?: { optional?: readonly string[]; required?: readonly string[]; }; navHidden?: boolean; navViews?: readonly @ap/contracts#NavView[]; opensObject?: Readonly<Record<string, { pageKey: string; param?: never; } | { pageKey?: never; param: string; }>>; pageConditions?: @ap/contracts#PageConditions; pageKeys: readonly string[]; pageType: @ap/contracts#PageType; paletteDescription?: @ap/contracts#Text; panels?: readonly @ap/contracts#PanelDeclaration[]; parent?: string; path: string; permission: @ap/contracts#Permission; primary?: boolean; query?: { applyPeriodOnLegacyEntry?: boolean; autoApplyDefault?: boolean; mode: 'apply'; required?: { anyContext?: readonly @ap/contracts#ContextKey[]; context?: readonly @ap/contracts#ContextKey[]; page?: readonly { key: string; label: @ap/contracts#Text; }[]; }; } | { mode: 'live'; }; repeatedPageKeys?: readonly string[]; requiredCapability?: { readonly id: string; readonly requestOnMenuDenial?: { readonly label: @ap/contracts#Text; readonly roleRequired: @ap/contracts#Text; }; readonly scopePicker?: 'page'; }; requiresScope: boolean; savedViews?: 'screen'; searchAliases?: readonly string[]; sidebarHidden?: boolean; subjectLinks?: Readonly<Record<string, true | { param: string; }>>; subjectPageKeys?: Readonly<Record<string, string>>; }
 MenuPermission | type | type MenuPermission = Brand<'MenuPermission'>
 MenuQuery | type | type MenuQuery<P = unknown> = { context: @ap/contracts#MenuQueryContext; endpoint: string; params: P; }
 MenuQueryContext | type | type MenuQueryContext = Partial<@ap/contracts#GlobalContext>
@@ -195,6 +202,7 @@ ModuleScreenMeta | type | type ModuleScreenMeta = Omit<@ap/contracts#MenuMeta, '
 ModuleScreenProps | type | type ModuleScreenProps = { host: @ap/contracts#ModuleHost; params: Readonly<Record<string, string>>; }
 ModuleStatus | type | type ModuleStatus = 'auth_required' | 'identity_mismatch' | 'ready' | 'unavailable'
 ModuleTarget | type | type ModuleTarget = { menuId: string; page?: Record<string, string>; params?: Record<string, string>; returnTo?: boolean; } | { page?: Record<string, string>; params?: Record<string, string>; returnTo?: boolean; screen: string; }
+MotionPreference | type | type MotionPreference = (typeof MOTION_PREFERENCES)[number]
 NO_FEATURES | const | const NO_FEATURES: Readonly<{ annotate: false; compare: false; export: false; }>
 NUMBER_OPS | const | const NUMBER_OPS: readonly [ "eq", "neq", "gt", "gte", "lt", "lte", "between", "isEmpty", "isNotEmpty" ]
 NavView | type | type NavView = { id: string; label: @ap/contracts#Text; page: Readonly<Record<string, string>>; }
@@ -205,6 +213,7 @@ NumberOp | type | type NumberOp = (typeof @ap/contracts#NUMBER_OPS)[number]
 OUTCOMES | const | const OUTCOMES: readonly [ "ok", "empty", "error", "forbidden", "too_large", "timeout" ]
 OfficialViewSummarySource | type | type OfficialViewSummarySource = { chartOptions?: unknown; context?: unknown; kind: @ap/contracts#SavedViewKind; layout?: unknown; menuSchemaVersion?: number; name: string; page?: unknown; panels?: unknown; tables?: unknown; }
 Outcome | type | type Outcome = (typeof @ap/contracts#OUTCOMES)[number]
+OwnTheme | type | type OwnTheme = { accent?: @ap/contracts#ThemeAccent; chart?: { [key: string]: @ap/contracts#JsonValue; }; from: @ap/contracts#BuiltInTheme; name?: string; version: 1; }
 PANEL_INSTANCES_MAX | const | const PANEL_INSTANCES_MAX: 24
 PANEL_INSTANCE_INPUTS_MAX | const | const PANEL_INSTANCE_INPUTS_MAX: 16
 PANEL_INSTANCE_TOKEN_MAX | const | const PANEL_INSTANCE_TOKEN_MAX: 200
@@ -247,6 +256,7 @@ PeopleSearch | type | type PeopleSearch = @ap/contracts#SavedViewStore['searchPe
 PeriodLength | type | type PeriodLength = { days: number; hours?: never; } | { days?: never; hours: number; }
 Permission | type | type Permission = @ap/contracts#KernelPermission | @ap/contracts#MenuPermission
 PermissionRequestTarget | type | type PermissionRequestTarget = { kind: 'permission'; permission: @ap/contracts#Permission; } | { kind: 'site'; site: string; } | { kind: 'site_room'; room: string; site: string; }
+PersonLabelOption | type | type PersonLabelOption = { readonly displayName?: never; readonly email?: never; readonly id: string; readonly text: string; readonly unavailableText?: never; } | { readonly displayName?: null | string | undefined; readonly email?: null | string | undefined; readonly id: string; readonly text?: never; readonly unavailableText?: string | undefined; }
 PlatformAdapter | type | type PlatformAdapter = { accessDirectory(query: @ap/contracts#AccessDirectoryQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#AccessDirectoryPage>>; auditTrail(query: @ap/contracts#AuditTrailQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#AuditTrailPage>>; contextOptions(scopeId: string, signal?: AbortSignal): Promise<@ap/contracts#ConditionOptions>; defaultRangeTo(): null | string; deleteAnnotation(ref: @ap/contracts#AnnotationRef & { id: string; }, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<{ id: string; }>>; deleteNotice(input: @ap/contracts#DeleteNoticeInput, signal?: AbortSignal): Promise<@ap/contracts#ActionResponse<{ id: string; }>>; entityAudit(req: @ap/contracts#EntityAuditRequest, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#EntityAuditPage>>; evaluateSelection(input: @ap/contracts#SelectionInput, signal?: AbortSignal): Promise<@ap/contracts#SelectionEvaluation>; fileDownloadHref?(fileId: string): null | string; getEntity(ref: @ap/contracts#EntityRef, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<unknown>>; importPreferences(input: @ap/contracts#PreferencesImport, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#PreferencesSnapshot>>; listAnnotations(ref: @ap/contracts#AnnotationQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<{ items: readonly @ap/contracts#ChartAnnotation[]; }>>; listAxisOptions(input: @ap/contracts#AxisOptionsInput, signal?: AbortSignal): Promise<@ap/contracts#AxisOptionsPage>; listEquipmentFacts?(input: { scopeId: string; }, signal?: AbortSignal): Promise<@ap/contracts#EquipmentFacts>; listNotices(signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#NoticeListPage>>; lookupPeople(ids: readonly string[], signal?: AbortSignal): Promise<readonly @ap/contracts#GroupMember[]>; menuAction(req: @ap/contracts#MenuAction, signal?: AbortSignal): Promise<@ap/contracts#ActionResponse<unknown>>; menuQuery(req: @ap/contracts#MenuQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<unknown>>; patchPreferences(patch: @ap/contracts#PreferencesPatch, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#PreferencesSnapshot>>; publishedMetrics(): readonly @ap/contracts#PublishedMetric[]; readPreferences(signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#PreferencesSnapshot>>; recordUsage(events: readonly @ap/contracts#UsageEvent[]): Promise<{ accepted: number; }>; reportClientError(report: @ap/contracts#ClientErrorReport): Promise<{ accepted: boolean; }>; resolveSelection(input: @ap/contracts#SelectionResolveInput, signal?: AbortSignal): Promise<@ap/contracts#SelectionResolveResult>; restoreNotice?(input: @ap/contracts#RestoreNoticeInput, signal?: AbortSignal): Promise<@ap/contracts#ActionResponse<{ id: string; }>>; saveAnnotation(input: @ap/contracts#AnnotationInput, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#ChartAnnotation>>; saveNotice(input: @ap/contracts#SaveNoticeInput, signal?: AbortSignal): Promise<@ap/contracts#ActionResponse<@ap/contracts#Notice>>; searchEquipment(input: @ap/contracts#EquipmentSearchInput, signal?: AbortSignal): Promise<@ap/contracts#EquipmentSearchPage>; session(): @ap/contracts#Session; subscribe(onChange: () => void): () => void; uploadFile?(input: @ap/contracts#UploadFileInput, signal?: AbortSignal): Promise<@ap/contracts#UploadFileResponse>; usageNextScreens(query: @ap/contracts#UsageNextQuery, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#UsageNextScreens>>; usageSummary(range: @ap/contracts#UsageRange, signal?: AbortSignal): Promise<@ap/contracts#ApiResponse<@ap/contracts#UsageSummary>>; validateScope(scopeId: string, signal?: AbortSignal): Promise<@ap/contracts#ScopeCheck>; }
 PlatformDestination | interface | interface PlatformDestination { acceptsReturnTo?: boolean; idField?: string; menuId: string; path: string; }
 PlatformHop | type | type PlatformHop = { equipmentId: string; menuId: 'equipment-detail'; } | { menuId: 'cycle-time'; } | { menuId: 'equipment-master'; }
@@ -293,7 +303,7 @@ RoundLogUpload | type | type RoundLogUpload = { archiveSha256: string; attachmen
 RoundResultSendInput | interface | interface RoundResultSendInput { recipient: string; roundId: string; }
 RoundResultSendReceipt | interface | interface RoundResultSendReceipt { eventId: string; roundId: string; }
 RoundResultSent | interface | interface RoundResultSent { actorId: string; at: string; recipient: string; }
-RoundWorkspace | interface | interface RoundWorkspace { materials: { rows: { id: string; linkedAt: string; mimeType: string; name: string; sizeBytes: number; uploadedByActorId: string; }[]; }; project: { gateAvailability?: null | { allowed: boolean; reasons: string[]; }; id: string; kind: string; model: null | { code: string; name: string; vendorName: string; }; modelId: string; nextRoundSeq?: null | number; openRound: null | { id: string; seq: number; }; owner: { displayName: string; id: string; }; softwareId: null | string; softwareLabel: null | string; stage: string; targetDate: null | string; version: string; }; rounds: { failureCount: number; gateDecision: null | string; id: string; latestAttempt: null | { endedAt: null | string; executorVersion: null | string; id: string; outcome: string; startedAt: string; verdict: null | string; workerKind: null | string; workerName: null | string; }; latestCompletedVerdict?: null | string; latestOpinions: { at: string; count: number; grade: { key: string; label: null | string; }; hasNote: boolean; itemKey: string; mark: null | { key: string; label: null | string; }; }[]; latestRequestCreatedAt: null | string; resultSent?: @ap/contracts#RoundResultSent | null; roundLogFiles: @ap/contracts#RoundLogFilesSummary; ruleChanges: null | { failDelta: number; ruleId: string; }[]; sampleCount: number; seq: number; stage: string; status: string; validation: null | string; vfSnapshot: null | { attemptId: string; itemCount: number; pendingCount: number; recordedAt: string; requestId: string; verdictRevision: string; }; }[]; }
+RoundWorkspace | interface | interface RoundWorkspace { materials: { rows: { id: string; linkedAt: string; mimeType: string; name: string; sizeBytes: number; uploadedByActorId: string; }[]; }; project: { gateAvailability?: null | { allowed: boolean; reasons: string[]; }; id: string; kind: string; model: null | { code: string; name: string; vendorName: string; }; modelId: string; nextRoundSeq?: null | number; openRound: null | { id: string; seq: number; }; owner: { displayName: string; id: string; }; softwareId: null | string; softwareLabel: null | string; stage: string; targetDate: null | string; version: string; }; rounds: { failureCount: number; gateDecision: null | string; id: string; latestAttempt: null | { endedAt: null | string; executorVersion: null | string; id: string; outcome: string; startedAt: string; verdict: null | string; workerKind: null | string; workerName: null | string; }; latestCompletedRequiredUnchecked?: null | number; latestCompletedRequiredUncheckedSubject?: null | { attemptId: string; requestId: string; }; latestCompletedVerdict?: null | string; latestOpinions: { at: string; count: number; grade: { key: string; label: null | string; }; hasNote: boolean; itemKey: string; mark: null | { key: string; label: null | string; }; }[]; latestRequestCreatedAt: null | string; resultSent?: @ap/contracts#RoundResultSent | null; roundLogFiles: @ap/contracts#RoundLogFilesSummary; ruleChanges: null | { failDelta: number; ruleId: string; }[]; sampleCount: number; seq: number; stage: string; status: string; validation: null | string; vfSnapshot: null | { attemptId: string; itemCount: number; pendingCount: number; recordedAt: string; requestId: string; verdictRevision: string; }; }[]; }
 RoundWorkspaceRequest | interface | interface RoundWorkspaceRequest { projectId: string; }
 RowReference | interface | interface RowReference { attachmentId: string; delimiter: null | string; rowFrom: number; rowTo: number; sha256: string; sheet: null | string; }
 RowReferenceRead | interface | interface RowReferenceRead extends @ap/contracts#RowReference { deleted: boolean; fileName: null | string; }
@@ -315,7 +325,7 @@ SavedViewKind | type | type SavedViewKind = 'condition-set' | 'custom-group' | '
 SavedViewListItem | type | type SavedViewListItem = @ap/contracts#DeniedSavedView | @ap/contracts#SavedViewEntry
 SavedViewPatch | type | type SavedViewPatch = { chartOptions?: @ap/contracts#MenuView['chartOptions']; context?: @ap/contracts#SavedViewContext; layout?: @ap/contracts#JsonValue; menuSchemaVersion?: number; myMenu?: boolean; name?: string; page?: @ap/contracts#MenuView['page']; panels?: @ap/contracts#MenuView['panels']; savedScopeId?: null | string; tables?: @ap/contracts#MenuView['tables']; target?: @ap/contracts#CustomGroupTarget; }
 SavedViewRestoreReceipt | type | type SavedViewRestoreReceipt = @ap/contracts#SavedViewDeletionReceipt & { notRestored: number; }
-SavedViewStore | type | type SavedViewStore = { createGroup(input: { memberIds: string[]; name: string; }): Promise<@ap/contracts#Result<@ap/contracts#ViewGroupEntry>>; decide(id: string, decision: 'approve' | 'reject', note: string | undefined, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; get(id: string): Promise<@ap/contracts#SavedViewListItem | null>; getDefaultId(key: @ap/contracts#SavedViewKey): Promise<null | string>; list(key: @ap/contracts#SavedViewKey): Promise<readonly @ap/contracts#SavedViewListItem[]>; listApprovalRequests(key: @ap/contracts#SavedViewKey): Promise<readonly @ap/contracts#ApprovalRequestInfo[]>; listGroups(): Promise<readonly @ap/contracts#ViewGroupEntry[]>; listMyMenus?(userId: string): Promise<readonly @ap/contracts#SavedViewEntry[]>; remove(id: string, opts?: { expectedVersion?: number; idempotencyKey?: string; }): Promise<@ap/contracts#Result<@ap/contracts#SavedViewDeletionReceipt | null>>; requestOfficial(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; restore?(id: string, opts: @ap/contracts#ExpectedVersion & { idempotencyKey: string; }): Promise<@ap/contracts#Result<@ap/contracts#SavedViewRestoreReceipt>>; revoke(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; save(input: @ap/contracts#SavedViewDraft): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; searchPeople(query: string, signal: AbortSignal): Promise<readonly @ap/contracts#GroupMember[]>; setDefault(key: @ap/contracts#SavedViewKey, id: null | string): Promise<@ap/contracts#Result<null>>; setVisibility(id: string, visibility: @ap/contracts#ViewVisibility, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; update(id: string, patch: @ap/contracts#SavedViewPatch, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; updateGroup(id: string, patch: { addMembers?: string[]; name?: string; removeMembers?: string[]; }): Promise<@ap/contracts#Result<@ap/contracts#ViewGroupEntry>>; withdraw?(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; }
+SavedViewStore | type | type SavedViewStore = { createGroup(input: { memberIds: string[]; name: string; }, options?: PersonPresentationOptions): Promise<@ap/contracts#Result<@ap/contracts#ViewGroupEntry>>; decide(id: string, decision: 'approve' | 'reject', note: string | undefined, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; get(id: string): Promise<@ap/contracts#SavedViewListItem | null>; getDefaultId(key: @ap/contracts#SavedViewKey): Promise<null | string>; list(key: @ap/contracts#SavedViewKey): Promise<readonly @ap/contracts#SavedViewListItem[]>; listApprovalRequests(key: @ap/contracts#SavedViewKey): Promise<readonly @ap/contracts#ApprovalRequestInfo[]>; listGroups(options?: PersonPresentationOptions): Promise<readonly @ap/contracts#ViewGroupEntry[]>; listMyMenus?(userId: string): Promise<readonly @ap/contracts#SavedViewEntry[]>; remove(id: string, opts?: { expectedVersion?: number; idempotencyKey?: string; }): Promise<@ap/contracts#Result<@ap/contracts#SavedViewDeletionReceipt | null>>; requestOfficial(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; restore?(id: string, opts: @ap/contracts#ExpectedVersion & { idempotencyKey: string; }): Promise<@ap/contracts#Result<@ap/contracts#SavedViewRestoreReceipt>>; revoke(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; save(input: @ap/contracts#SavedViewDraft): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; searchPeople(query: string, signal: AbortSignal, options?: PersonPresentationOptions): Promise<readonly @ap/contracts#GroupMember[]>; setDefault(key: @ap/contracts#SavedViewKey, id: null | string): Promise<@ap/contracts#Result<null>>; setVisibility(id: string, visibility: @ap/contracts#ViewVisibility, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; update(id: string, patch: @ap/contracts#SavedViewPatch, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; updateGroup(id: string, patch: { addMembers?: string[]; name?: string; removeMembers?: string[]; }, options?: PersonPresentationOptions): Promise<@ap/contracts#Result<@ap/contracts#ViewGroupEntry>>; withdraw?(id: string, opts: @ap/contracts#ExpectedVersion): Promise<@ap/contracts#Result<@ap/contracts#SavedViewEntry>>; }
 SavedViewSupport | type | type SavedViewSupport = { contextKeys: readonly string[]; menuId: string; menuSchemaVersion: number; migrate?(from: number, view: @ap/contracts#MenuViewDraft): @ap/contracts#MigrateResult; pageKeys: readonly string[]; serialize?(page: Record<string, unknown>): Record<string, @ap/contracts#JsonValue>; }
 ScopeCheck | type | type ScopeCheck = { grantedRooms: string[]; status: 'forbidden' | 'unknown_scope' | 'valid'; }
 ScopeOption | type | type ScopeOption = { grantedRooms: number; id: string; label: string; totalRooms: number; }
@@ -339,10 +349,17 @@ StoredColumnGroupItem | type | type StoredColumnGroupItem = { id: string; label?
 StoredColumnGroups | type | type StoredColumnGroups = { basis: string; items: @ap/contracts#StoredColumnGroupItem[]; }
 TEXT_OPS | const | const TEXT_OPS: readonly [ "contains", "notContains", "startsWith", "endsWith", "equals", "notEquals", "isEmpty", "isNotEmpty" ]
 TEXT_PREVIEW_DELIMITER_BY_EXTENSION | const | const TEXT_PREVIEW_DELIMITER_BY_EXTENSION: { readonly '.csv': "comma"; readonly '.log': undefined; readonly '.tsv': "tab"; readonly '.txt': undefined; }
+THEME_ACCENT_KEYS | const | const THEME_ACCENT_KEYS: readonly [ "base", "hover", "soft", "row" ]
+THEME_CHART_MAX_BYTES | const | const THEME_CHART_MAX_BYTES: 16384
+THEME_NAME_MAX | const | const THEME_NAME_MAX: 40
+THEME_PREFERENCE_STORAGE_KEY | const | const THEME_PREFERENCE_STORAGE_KEY: "platform:theme"
 TableQuery | type | type TableQuery = @ap/contracts#PageQuery & { filters?: @ap/contracts#ColumnFilter[]; groupBy?: string; }
 TableViewState | type | type TableViewState = { groups?: @ap/contracts#StoredColumnGroups; }
 Text | type | type Text = { en: string; ko: string; }
 TextOp | type | type TextOp = (typeof @ap/contracts#TEXT_OPS)[number]
+ThemeAccent | type | type ThemeAccent = { base: string; hover: string; row: string; soft: string; }
+ThemePreference | type | type ThemePreference = @ap/contracts#BuiltInTheme | @ap/contracts#OwnTheme
+ThemeValueProblem | type | type ThemeValueProblem = 'chart' | 'color' | 'from' | 'name' | 'not_a_theme' | 'unknown_key' | 'version'
 Trust | type | type Trust = { coverage: null | number; dataThrough: null | string; metricVersion?: string; provisional: boolean; source: string; sourceLogicVersions?: string[]; updatedAt: string; }
 UPLOAD_FILE_MAX_BYTES | const | const UPLOAD_FILE_MAX_BYTES: 33554432
 UPLOAD_FILE_MAX_BYTES_BY_PROFILE | const | const UPLOAD_FILE_MAX_BYTES_BY_PROFILE: { readonly 'data-file': 67108864; readonly 'log-archive': number; readonly default: 33554432; }
@@ -381,7 +398,8 @@ betweenOrdered | function | function betweenOrdered(kind: 'date' | 'instant' | '
 bucketStart | function | function bucketStart(instant: string, grain: @ap/contracts#Grain): string
 buildPlatformInboundLink | function | function buildPlatformInboundLink(input: { context: @ap/contracts#GlobalContext; hop: @ap/contracts#PlatformHop; origin: string; returnTo?: string; }): string ; function buildPlatformInboundLink(input: { context: @ap/contracts#GlobalContext; destinations: readonly @ap/contracts#PlatformDestination[]; hop: @ap/contracts#PlatformInboundHop; origin: string; returnTo?: string; }): string
 buildQuery | function | function buildQuery(g: @ap/contracts#GlobalContext, page?: @ap/contracts#Pair[], extras?: @ap/contracts#Pair[]): string
-calendarPeriod | function | function calendarPeriod(anchor: null | string, preset: 'last7Days' | 'today' | 'yesterday'): null | { from: string; to: string; }
+builtInOf | function | function builtInOf(theme: @ap/contracts#ThemePreference): @ap/contracts#BuiltInTheme
+calendarPeriod | function | function calendarPeriod(anchor: null | string, preset: @ap/contracts#CalendarPeriodPreset): null | { from: string; to: string; }
 canClientSum | function | function canClientSum(measure: Pick<@ap/contracts#MeasureMeta, 'reaggregation'>): boolean
 canTransition | function | function canTransition(approval: @ap/contracts#ViewApproval, action: @ap/contracts#ApprovalAction): boolean
 carriesReturnTo | function | function carriesReturnTo(carrySet: Pick<@ap/contracts#CarrySetDef, 'pageKeys'> | null | undefined): boolean
@@ -389,6 +407,7 @@ carrySetId | const | const carrySetId: <const S extends string>(id: S) => S & @a
 chartFieldMeta | function | function chartFieldMeta(fields: @ap/contracts#MenuChartFields, lang: 'en' | 'ko'): Record<string, { label: string; metricVersion?: string; reaggregation?: @ap/contracts#Reaggregation; unit?: string; }>
 chartPanelProblem | function | function chartPanelProblem(fields: @ap/contracts#MenuChartFields, draft: @ap/contracts#ChartPanelDraft, granted: @ap/contracts#ChartPermissionCheck): @ap/contracts#ChartPanelProblem | null
 chartPanelTitle | function | function chartPanelTitle(measure: @ap/contracts#ChartMeasureDeclaration, breakdown: @ap/contracts#ChartBreakdownDeclaration): @ap/contracts#Text
+chooseBuiltInTheme | function | function chooseBuiltInTheme(stored: unknown, choice: @ap/contracts#BuiltInTheme): @ap/contracts#ThemePreference
 clientCorrelationId | function | function clientCorrelationId(): string
 compareAuditEvents | function | function compareAuditEvents(a: @ap/contracts#AuditEvent, b: @ap/contracts#AuditEvent): number
 compareHistoryText | function | function compareHistoryText(a: string, b: string): number
@@ -400,9 +419,12 @@ createChartPanel | function | function createChartPanel(fields: @ap/contracts#Me
 createSha256 | function | function createSha256(): { digest(): string; update(bytes: Uint8Array): void; }
 dataFileContentMismatch | function | function dataFileContentMismatch(extension: (typeof @ap/contracts#DATA_FILE_EXTENSIONS)[number], head: Uint8Array): boolean
 dataFileExtension | function | function dataFileExtension(name: string): (typeof @ap/contracts#DATA_FILE_EXTENSIONS)[number] | undefined
+decodeThemePreference | function | function decodeThemePreference(text: null | string): @ap/contracts#ThemePreference | undefined
 defineAction | const | const defineAction: <I, T>(spec: Omit<@ap/contracts#ActionSpec<I, T>, "_types">) => @ap/contracts#ActionSpec<I, T>
 defineEndpoint | const | const defineEndpoint: <P, T>(spec: Omit<@ap/contracts#EndpointSpec<P, T>, "_types">) => @ap/contracts#EndpointSpec<P, T>
 detectTextPreviewDelimiter | function | function detectTextPreviewDelimiter(head: string, { complete }: { complete: boolean; }): 'none' | 'tab'
+disambiguateLabels | function | function disambiguateLabels(entries: readonly { readonly id: string; readonly text: string; }[], options?: undefined | { readonly shouldSuffix?: ((entry: { readonly id: string; readonly text: string; }) => boolean) | undefined; readonly suffix?: ((id: string, groupIds: readonly string[]) => string) | undefined; }): string[]
+disambiguatePersonLabels | function | function disambiguatePersonLabels(entries: readonly @ap/contracts#PersonLabelOption[]): string[]
 emptyGlobal | const | const emptyGlobal: @ap/contracts#GlobalContext
 encodeFilterParam | function | function encodeFilterParam(filter: @ap/contracts#ColumnFilter): string
 encodeFilterParams | const | const encodeFilterParams: (filters: readonly @ap/contracts#ColumnFilter[]) => string[]
@@ -410,10 +432,11 @@ filterParamLimit | function | function filterParamLimit(values: readonly string[
 filterRows | function | function filterRows<T>(rows: readonly T[], filters: readonly @ap/contracts#ColumnFilter[] | undefined, accessor?: (row: T, id: string) => unknown, options?: @ap/contracts#FilterRowsOptions): T[]
 followHeldSets | function | function followHeldSets(panels: @ap/contracts#MenuViewPanels): { keys: string[]; panels: @ap/contracts#MenuViewPanels; }
 formatDateTime | function | function formatDateTime(date: Date): string
+formatExactPeriod | function | function formatExactPeriod(from: string, to: string, lang: 'en' | 'ko', { short, precision }?: { precision?: 'minute' | 'second'; short?: boolean; }): string
 formatInstant | function | function formatInstant(instant: number | string, lang: keyof @ap/contracts#Text, timeZone?: string, form?: @ap/contracts#InstantForm): string
 formatMetricVersion | function | function formatMetricVersion(version: string): string
 formatNumber | function | function formatNumber(value: number, lang: 'en' | 'ko', options?: @ap/contracts#FormatNumberOptions): string
-formatPeriod | function | function formatPeriod(from: null | string, to: null | string, lang: 'en' | 'ko'): string
+formatPeriod | function | function formatPeriod(from: null | string, to: null | string, lang: 'en' | 'ko', { short }?: { short?: boolean; }): string
 formatWallClock | function | function formatWallClock(value: null | string, precision?: 'minute' | 'second'): string
 groupId | const | const groupId: <const S extends string>(id: S) => S & @ap/contracts#GroupId
 groupPage | function | function groupPage<T>(rows: readonly T[], options: GroupPageOptions<T>): { groups: @ap/contracts#PageGroup[]; rows: T[]; total: number; }
@@ -428,21 +451,25 @@ invalidMenuViewPanels | function | function invalidMenuViewPanels(raw: unknown):
 isAddressStateHref | function | function isAddressStateHref(href: unknown): href is string
 isAnswered | const | const isAnswered: (outcome: @ap/contracts#Outcome) => outcome is "empty" | "ok"
 isAppRelativePath | function | function isAppRelativePath(value: string): boolean
+isBuiltInTheme | function | function isBuiltInTheme(value: unknown): value is @ap/contracts#BuiltInTheme
 isEquipmentId | function | function isEquipmentId(value: unknown): value is string
 isForbiddenSavedViewKey | const | const isForbiddenSavedViewKey: (key: string) => boolean
 isHierarchyFailure | function | function isHierarchyFailure(value: unknown): value is @ap/contracts#HierarchyFailure
 isIsoInstant | function | function isIsoInstant(value: unknown): value is string
 isLogArchiveEntries | function | function isLogArchiveEntries(value: unknown): value is @ap/contracts#LogArchiveEntry[]
+isLostRead | const | const isLostRead: (response: Pick<@ap/contracts#ApiResponse<unknown>, "outcome" | "recovery"> | null) => boolean
 isPortError | function | function isPortError(e: unknown): e is @ap/contracts#PortError
 isRecord | const | const isRecord: (value: unknown) => value is Record<string, unknown>
 isRepeatedPageCondition | function | function isRepeatedPageCondition(category: @ap/contracts#PageConditionCategory): boolean
 isShareSnapshotHref | function | function isShareSnapshotHref(href: unknown): href is string
 isShareSnapshotInput | function | function isShareSnapshotInput(value: unknown): value is @ap/contracts#ShareSnapshotInput
+isStorableTheme | function | function isStorableTheme(theme: @ap/contracts#ThemePreference): boolean
 isStoredColumnGroupItem | function | function isStoredColumnGroupItem(value: unknown): value is @ap/contracts#StoredColumnGroupItem
 isStoredColumnGroups | function | function isStoredColumnGroups(value: unknown): value is @ap/contracts#StoredColumnGroups
 isTableViewStates | function | function isTableViewStates(value: unknown): value is Record<string, @ap/contracts#TableViewState>
 isUuid | function | function isUuid(value: string): boolean
 isWellFormedText | function | function isWellFormedText(value: string): boolean
+labelComparisonKey | function | function labelComparisonKey(text: string): string
 logArchiveExtension | function | function logArchiveExtension(name: string): keyof typeof @ap/contracts#LOG_ARCHIVE_MIME_TYPES | undefined
 malformedTextPath | function | function malformedTextPath(value: unknown, path?: string): null | string
 mappingSlotProblem | function | function mappingSlotProblem(fields: @ap/contracts#MenuChartFields, draft: @ap/contracts#ChartPanelDraft, slot: @ap/contracts#MappingSlot, chip: @ap/contracts#MappingChip, granted: @ap/contracts#ChartPermissionCheck): @ap/contracts#Text | undefined
@@ -459,14 +486,24 @@ pageConditionKeys | function | function pageConditionKeys(category: @ap/contract
 panelOutputRef | function | function panelOutputRef(instanceId: string, key: string): string
 parseDateTime | function | function parseDateTime(value: string, field: string, urlKey?: string): Date
 parseFilterParams | function | function parseFilterParams(values: readonly string[], specs: Readonly<Record<string, @ap/contracts#ColumnFilterSpec>>, key?: string): @ap/contracts#FilterParamsResult
+parseMotionPreference | function | function parseMotionPreference(value: unknown): @ap/contracts#MotionPreference | undefined
 parsePlatformInboundLink | function | function parsePlatformInboundLink(url: string, expectedOrigin: string): { context: @ap/contracts#GlobalContext; extras: @ap/contracts#Pair[]; hop: @ap/contracts#PlatformHop; returnTo: null | string; } ; function parsePlatformInboundLink(url: string, expectedOrigin: string, destinations: readonly @ap/contracts#PlatformDestination[]): { context: @ap/contracts#GlobalContext; extras: @ap/contracts#Pair[]; hop: @ap/contracts#PlatformInboundHop; returnTo: null | string; }
 parseQuery | function | function parseQuery(search: string, pageKeys?: readonly string[], options?: { repeated?: readonly string[]; }): @ap/contracts#ParsedQuery
 parseRoundLogFileRef | function | function parseRoundLogFileRef(fileRef: string): null | { attachmentId: string; entryName: string; }
+parseThemePreference | function | function parseThemePreference(value: unknown): @ap/contracts#ThemePreference | undefined
 periodDates | function | function periodDates({ from, to }: { from: null | string; to: null | string; }): { end: string; start: string; }
 periodFromDates | function | function periodFromDates({ start, end }: { end: string; start: string; }): null | { from: string; to: string; }
+periodFromDayRange | function | function periodFromDayRange(days: { from: string; to: string; }, applied: { from: null | string; to: null | string; }): null | { from: string; to: string; }
+periodFromTimeRange | function | function periodFromTimeRange(range: { from: string; to: string; }, applied: { from: null | string; to: null | string; }): null | { from: string; to: string; }
 periodHours | function | function periodHours(g: { from: null | string; to: null | string; }): null | number
 periodShort | const | const periodShort: (instant: string) => string
 periodSpan | function | function periodSpan(hours: number, lang: 'en' | 'ko'): string
+personChoice | function | function personChoice(member: @ap/contracts#GroupMember): { alternate: string | undefined; id: string; text: string; }
+personFallbackLabel | function | function personFallbackLabel({ id, displayName, email, pending, unavailableText, }: { displayName?: null | string | undefined; email?: null | string | undefined; id?: null | string | undefined; pending?: boolean | undefined; unavailableText?: string | undefined; }): string
+personLabel | function | function personLabel(member: @ap/contracts#GroupMember, among?: readonly @ap/contracts#GroupMember[]): string
+personLabelAlternate | function | function personLabelAlternate(name: string, rest: string, value: string | undefined): undefined | { name: string; text: string; }
+personLoginId | function | function personLoginId(email: null | string | undefined): string | undefined
+preferDistinctLabels | function | function preferDistinctLabels(entries: readonly { alternate?: string | undefined; id: string; text: string; }[]): string[]
 projectContext | function | function projectContext<P, T>(spec: @ap/contracts#EndpointSpec<P, T>, g: @ap/contracts#GlobalContext): @ap/contracts#MenuQueryContext
 projectSavedViewVisibility | function | function projectSavedViewVisibility(visibility: @ap/contracts#ViewVisibility, { ownerId, viewerId, workspaceAdmin, groupStandings, }: { groupStandings: ReadonlyMap<string, { manager: boolean; }>; ownerId: string; viewerId: string; workspaceAdmin: boolean; }): @ap/contracts#ViewVisibility
 queryHistoryId | function | function queryHistoryId(query: string): string
@@ -487,16 +524,20 @@ roundLogSampleSet | function | function roundLogSampleSet(files: ReturnType<type
 roundLogUpload | function | function roundLogUpload(attachmentId: string, fileName: string, archiveSha256: string, totals: @ap/contracts#RoundLogUpload['totals'], entries: @ap/contracts#LogArchiveEntry[]): @ap/contracts#RoundLogUpload
 sameChartConfig | function | function sameChartConfig(left: @ap/contracts#ChartConfig | undefined, right: @ap/contracts#ChartConfig | undefined): boolean
 sameGlobal | function | function sameGlobal(a: @ap/contracts#GlobalContext, b: @ap/contracts#GlobalContext): boolean
+samePersonLoginId | function | function samePersonLoginId(a: null | string | undefined, b: null | string | undefined): boolean
+selectedThemeCard | function | function selectedThemeCard(theme: @ap/contracts#ThemePreference): 'own' | @ap/contracts#BuiltInTheme
 serializeGlobal | function | function serializeGlobal(g: @ap/contracts#GlobalContext): @ap/contracts#Pair[]
 sha256Hex | function | function sha256Hex(message: Uint8Array): string
 shift | function | function shift(value: string, hours: number): string
 shortId | function | function shortId(id: string, options?: { style: 'prefix'; }): string
 shortUuidsIn | function | function shortUuidsIn(text: string): string
+shortestUniqueIdSuffix | function | function shortestUniqueIdSuffix(id: string, groupIds: readonly string[]): string
 sortAndPage | function | function sortAndPage<T>(rows: readonly T[], q: @ap/contracts#PageQuery, accessor?: (row: T, id: string) => unknown): @ap/contracts#PageResult<T>
 sortRows | function | function sortRows<T>(rows: readonly T[], sorting: @ap/contracts#PageSort[], accessor?: (row: T, id: string) => unknown): T[]
 spaceId | const | const spaceId: <const S extends string>(id: S) => S & @ap/contracts#SpaceId
 summarizeOfficialViewEdit | function | function summarizeOfficialViewEdit(approved: Exclude<ApprovalDraft, @ap/contracts#CustomGroupDraft>, proposed: ApprovalDraft): string[]
 summarizeOfficialViewRequest | function | function summarizeOfficialViewRequest(approved: ApprovalSummarySource | null, proposed: @ap/contracts#OfficialViewSummarySource | ApprovalDraft): string[]
+themeValueProblems | function | function themeValueProblems(value: unknown): @ap/contracts#ThemeValueProblem[]
 validRoundLogPreviewParams | function | function validRoundLogPreviewParams(params: Record<string, unknown>): boolean
 validateFilters | function | function validateFilters(filters: readonly @ap/contracts#ColumnFilter[], specs: Readonly<Record<string, @ap/contracts#ColumnFilterSpec>>): @ap/contracts#FilterValidation
 validateSavedView | function | function validateSavedView(input: unknown): @ap/contracts#Result<@ap/contracts#SavedViewDraft> ; function validateSavedView(input: unknown, options: { allowMalformedText?: boolean; }): @ap/contracts#Result<@ap/contracts#SavedViewDraft>
@@ -512,6 +553,8 @@ Encoding | type | type Encoding = (typeof @ap/contracts#PREVIEW_ENCODINGS)[numbe
 GroupPageOptions | type | type GroupPageOptions<T> = { accessor?: (row: T, id: string) => unknown; groupBy: string; page?: number; pageSize?: number; sorting: @ap/contracts#PageSort[]; subtotalColumns?: readonly string[]; }
 InspectionIO | type | type InspectionIO = { checkAbort(): void; decodeName(bytes: Uint8Array): string; hash(): Digest; inflate(bytes: Uint8Array, format: 'deflate-raw'): AsyncIterable<Uint8Array>; }
 LogArchiveInspectionLimits | type | type LogArchiveInspectionLimits = { entryBytes: number; totalBytes: number; }
+MOTION_PREFERENCES | const | const MOTION_PREFERENCES: readonly [ "follow", "on", "reduce" ]
+PersonPresentationOptions | type | type PersonPresentationOptions = { personPresentation: true; }
 PreviewRows | type | type PreviewRows = { attachmentId: string; encodingReplaced: boolean; nextFrom: null | number; rows: { cells: string[]; row: number; }[]; sha256: string; truncated: { cells: boolean; columns: boolean; }; }
 ReadWindow | type | type ReadWindow = ({ ok: true; } & WindowRows) | { code: 'preview.too_large'; ok: false; }
 RichContentError | interface | interface RichContentError { code: RichContentErrorCode; fields_code?: RichContentFieldsCode; path?: string; reason: string; }

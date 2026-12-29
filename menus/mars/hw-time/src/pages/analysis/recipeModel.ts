@@ -18,7 +18,7 @@ import type { HwTimePanelDeclaration } from '../../panels';
 const PAGE_LABELS: Readonly<Record<string, Text>> = {
   verdict: N.verdict, date: N.date,
   moduleType: { ko: 'Module 타입', en: 'Module type' }, drillModule: { ko: '고른 Module', en: 'Chosen Module' }, drillMotion: { ko: '고른 Motion', en: 'Chosen Motion' },
-  trend: { ko: '추세 대상', en: 'Trend target' }, module: { ko: '체크한 Module', en: 'Checked Modules' }, motion: { ko: '체크한 Motion', en: 'Checked Motions' },
+  trend: { ko: '추세 대상', en: 'Trend target' }, trendRange: { ko: '추세 구간', en: 'Trend range' }, module: { ko: '체크한 Module', en: 'Checked Modules' }, motion: { ko: '체크한 Motion', en: 'Checked Motions' },
   row: { ko: '강조한 행', en: 'Highlighted row' }, focus: { ko: '초점 행', en: 'Focused row' }, page: { ko: '표 페이지', en: 'Table page' }, sort: { ko: '표 정렬', en: 'Table sort' },
   barsSort: { ko: '막대 정렬', en: 'Bar order' }, barsGroup: { ko: '막대 묶음', en: 'Bar grouping' }, barsMinMax: { ko: '최소·최대 표시', en: 'Min/max' }, align: { ko: '시작 맞춤', en: 'Align starts' },
   step4: { ko: '4단계 화면', en: 'Step 4' }, scopeId: { ko: 'Scope', en: 'Scope' },

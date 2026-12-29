@@ -10,7 +10,8 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { createSourceFile, forEachChild, isStringLiteralLike, ScriptTarget, type Node } from 'typescript';
-import { AnalysisChart, type ChartSpec, type DonutSpec, type HeatmapSpec, type HistogramSpec, type ScatterSpec, type TopNBarSpec } from '../AnalysisChart';
+import { AnalysisChart, type ChartSpec, type DonutSpec, type HistogramSpec, type ScatterSpec, type TopNBarSpec } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { buildChartOption, resolveChartPalette } from '../buildChartOption';
@@ -183,7 +184,7 @@ describe('a chart kind declares its tooltip line and the SDK renders it as the s
   it.each([
     { kind: 'histogram', spec: histogramWith(LONG_STATUS) as ChartSpec, item: { seriesIndex: 0, dataIndex: 0 }, line: `3–4 s · 개수: 100 · 90.9% · ■ ${LONG_STATUS}` },
     { kind: 'scatter', spec: { kind: 'scatter', xLabel: 'X', xUnit: 's', yLabel: 'Y', points: [{ id: 'a', label: 'Point A', x: 1, y: 2, group: 'A' }] } as ChartSpec, item: { seriesIndex: 0, dataIndex: 0 }, line: 'Point A · A: X 1 s · Y 2 s' },
-    { kind: 'category scatter', spec: categoryScatter as ChartSpec, item: { seriesIndex: 0, dataIndex: 0 }, line: 'ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0103 · 모듈: PM1 · 소요 시간 (s): 4 s' },
+    { kind: 'category scatter', spec: categoryScatter as ChartSpec, item: { seriesIndex: 0, dataIndex: 0 }, line: 'ID: p1 · 이름: p1 · 그룹: G · 설비: EQ-0103 · 모듈: PM1 · 소요 시간: 4 s' },
     { kind: 'box plot', spec: { kind: 'boxPlot', whisker: 'tukey', groups: [{ id: 'a', label: 'Group A', stats: { min: 1, q1: 2, median: 3, q3: 4, max: 5, outliers: [9], n: 12 } }] } as ChartSpec, item: { seriesIndex: 0, dataIndex: 0 }, line: '그룹: Group A · Min: 1 s · Q1: 2 s · 중앙값: 3 s · Q3: 4 s · Max: 5 s · n: 12 · 이상치: 9 s' },
     { kind: 'pareto', spec: { kind: 'pareto', items: [{ id: 'a', label: 'A', value: 3 }, { id: 'b', label: 'B', value: 1 }] } as ChartSpec, item: { seriesIndex: 0, dataIndex: 0 }, line: 'A · 3 s · 75%' },
     { kind: 'heatmap', spec: heatmap as ChartSpec, item: { seriesIndex: 0, dataIndex: 0 }, line: 'A · Row: 15 s · Cat · ◆ Warn · why' },
@@ -259,7 +260,7 @@ describe('a box plot group label without a value adds no `Group:` segment (#3498
     { item: { seriesIndex: 2, dataIndex: 0 }, where: 'empty label, median', line: statistics },
     { item: { seriesIndex: 0, dataIndex: 1 }, where: 'whitespace label', line: statistics },
     { item: { seriesIndex: 0, dataIndex: 2 }, where: 'named label', line: `그룹: Group C · ${statistics}` },
-    { item: { seriesIndex: 0, dataIndex: 3 }, where: 'label with Unknown statistics', line: '그룹: Group D · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
+    { item: { seriesIndex: 0, dataIndex: 3 }, where: 'label with Unknown statistics', line: '그룹: Group D · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
     { item: { seriesIndex: 0, dataIndex: 4 }, where: 'label with None outliers', line: '그룹: Group E · Min: 1 s · Q1: 2 s · 중앙값: 3 s · Q3: 4 s · Max: 5 s · n: 12 · 이상치: 없음' },
   ])('$where: $line', async ({ item, line }) => {
     const { tooltip } = await mount(spec);

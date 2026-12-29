@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef } from 'react';
 import { LayoutGrid } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatformSelector } from '@ap/kernel/host';
 import { Button } from '@ap/ui';
 import { takeChipFocus, useBoardPresentation } from './boardPresentation';
-import { boardText } from './text';
+import { boardStartText } from './start-text';
 
 /**
  * Where a minimized board comes back from (docs/16 §4): one row under the main screen, left-aligned, so the screen above it shrinks by the row's height
@@ -13,9 +13,9 @@ import { boardText } from './text';
  * is looking at (or has just left) when the board hides.
  */
 export function BoardRestoreChip() {
-  const { user } = useHostPlatform();
+  const user = useHostPlatformSelector(platform => platform.user);
   const { lang } = useI18n();
-  const text = boardText(lang);
+  const text = boardStartText(lang);
   const board = useBoardPresentation();
   const button = useRef<HTMLButtonElement>(null);
   const hint = useId();

@@ -4,12 +4,13 @@
 // written here (apply is node b). A job of another workspace answers `not_found` (the engine's version read). The
 // answers carry counts and ids, never rows (replay cap 128 KiB).
 
+import { isUuid } from '../../lib/input/fields.js';
 import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
+  markTypedHandler,
   MenuActionInvalidError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
@@ -33,6 +34,7 @@ import { readPlanRows, upsertResolutions, type ResolutionWrite } from './reposit
 import {
   countByPlanState,
   getVisibleJob,
+  type ImportJobStatus,
   loadCatalogSnapshot,
   readRowsForValidation,
   saveMapping,
@@ -42,14 +44,13 @@ import {
 } from './repositories/import-repo.js';
 
 export const IMPORT_CAPABILITY = 'knowledge.catalog.import';
-export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Read endpoints (same menu) that show a job; the engine invalidates only within the action's menu. */
 const INVALIDATES = ['logKnowledge.importDetail'] as const;
-const EDITABLE = new Set(['uploaded', 'mapped', 'validated', 'review_required']);
-const VALIDATABLE = new Set(['mapped', 'validated', 'review_required']);
-const RESOLVABLE = new Set(['validated', 'review_required']);
-const CANCELLABLE = new Set(['uploaded', 'mapped', 'validated', 'review_required']);
+const EDITABLE = new Set<ImportJobStatus>(['uploaded', 'mapped', 'validated', 'review_required']);
+const VALIDATABLE = new Set<ImportJobStatus>(['mapped', 'validated', 'review_required']);
+const RESOLVABLE = new Set<ImportJobStatus>(['validated', 'review_required']);
+const CANCELLABLE = new Set<ImportJobStatus>(['uploaded', 'mapped', 'validated', 'review_required']);
 export const RESOLVE_MAX = 500;
 
 interface ResolveItem {
@@ -73,7 +74,7 @@ function resolveShapeErrors(value: unknown): FieldError[] {
     if (!(RESOLUTIONS as readonly unknown[]).includes(item.resolution)) {
       errors.push({ path: ['resolutions', String(i), 'resolution'], code: 'invalid' });
     } else if (item.resolution === 'map') {
-      if (typeof item.mapTargetId !== 'string' || !UUID_PATTERN.test(item.mapTargetId)) {
+      if (!isUuid(item.mapTargetId)) {
         errors.push({ path: ['resolutions', String(i), 'mapTargetId'], code: 'required' });
       }
     } else if (item.mapTargetId !== undefined && item.mapTargetId !== null) {
@@ -98,9 +99,9 @@ export function importAuthorizer(checkService: CheckService) {
 }
 
 const jobIdErrors = (input: Record<string, unknown>): FieldError[] =>
-  typeof input.jobId === 'string' && UUID_PATTERN.test(input.jobId) ? [] : [{ path: ['jobId'], code: 'required' }];
+  isUuid(input.jobId) ? [] : [{ path: ['jobId'], code: 'required' }];
 
-export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
+export function importActions(deps: ImportActionDeps) {
   const authorize = importAuthorizer(deps.checkService);
 
   const currentVersion = async (tx: Tx, actor: PlatformActor, input: Record<string, unknown>) => {
@@ -108,14 +109,14 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
     return job ? String(job.rowVersion) : null;
   };
 
-  const importMap: MenuActionDeclaration = {
+  const importMap = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
       ['knowledge.importJob', replayField(receipt, 'jobId')],
     ),
     spec: {
-      id: 'logKnowledge.importMap',
+      id: 'logKnowledge.importMap' as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       inputKeys: ['jobId', 'mapping'],
       permission: CATALOG_MENU_PERMISSION,
@@ -126,7 +127,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => [...jobIdErrors(input), ...mappingShapeErrors(input.mapping)],
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const job = await getVisibleJob(tx, viewerOf(actor), input.jobId as string, true);
       if (!job) throw new Error('action importMap: currentVersion judged not_found first');
@@ -140,16 +141,16 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
         version: String(saved.rowVersion),
       };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const importValidate: MenuActionDeclaration = {
+  const importValidate = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
       ['knowledge.importJob', replayField(receipt, 'jobId')],
     ),
     spec: {
-      id: 'logKnowledge.importValidate',
+      id: 'logKnowledge.importValidate' as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       inputKeys: ['jobId'],
       permission: CATALOG_MENU_PERMISSION,
@@ -160,7 +161,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => jobIdErrors(input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const job = await getVisibleJob(tx, viewerOf(actor), input.jobId as string, true);
       if (!job) throw new Error('action importValidate: currentVersion judged not_found first');
@@ -197,9 +198,9 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
         version: String(saved.rowVersion),
       };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const importResolve: MenuActionDeclaration = {
+  const importResolve = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importResolution', JSON.stringify([input.jobId, replayList(input.resolutions)
@@ -207,7 +208,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
       ['knowledge.importJob', replayField(receipt, 'jobId') === input.jobId ? undefined : replayField(receipt, 'jobId')],
     ),
     spec: {
-      id: 'logKnowledge.importResolve',
+      id: 'logKnowledge.importResolve' as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       inputKeys: ['jobId', 'resolutions'],
       permission: CATALOG_MENU_PERMISSION,
@@ -218,7 +219,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => [...jobIdErrors(input), ...resolveShapeErrors(input.resolutions)],
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const job = await getVisibleJob(tx, viewerOf(actor), input.jobId as string, true);
       if (!job) throw new Error('action importResolve: currentVersion judged not_found first');
@@ -275,16 +276,16 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
         version: String(saved.rowVersion),
       };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const importCancel: MenuActionDeclaration = {
+  const importCancel = markTypedHandler({
     receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
       ['knowledge.importJob', replayField(receipt, 'jobId')],
     ),
     spec: {
-      id: 'logKnowledge.importCancel',
+      id: 'logKnowledge.importCancel' as const,
       menuId: LOG_KNOWLEDGE_MENU_ID,
       inputKeys: ['jobId'],
       permission: CATALOG_MENU_PERMISSION,
@@ -295,7 +296,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
     authorize,
     validate: (input) => jobIdErrors(input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input) {
       const ws = actor.workspace_id;
       const job = await getVisibleJob(tx, viewerOf(actor), input.jobId as string, true);
       if (!job) throw new Error('action importCancel: currentVersion judged not_found first');
@@ -306,7 +307,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
         version: String(saved.rowVersion),
       };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
   return [importMap, importValidate, importResolve, importCancel];
 }

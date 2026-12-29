@@ -3,8 +3,7 @@
 // conversion/link-existing decisions that turn a request into a Task —
 // the policy verb list groups `task_created_from_request` /
 // `task_linked_to_request` with the request verbs, so they stay here
-// rather than in task.ts. Imported by audit-events.ts to register into
-// AUDIT_EVENT_DETAIL_SCHEMAS.
+// rather than in task.ts.
 
 import { z } from 'zod';
 import { taskRequestStatusSchema } from '../task-requests/index.js';

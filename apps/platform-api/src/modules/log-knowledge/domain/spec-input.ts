@@ -9,6 +9,7 @@
 
 import { z } from 'zod';
 
+import type { SourceDocRef } from '../../../db/schema/knowledge-spec-values.js';
 import { REQUIRED, bounded, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { unsafeText } from '../../../lib/text-safety.js';
@@ -99,12 +100,6 @@ export const sourceDocRefSchema = z
   })
   .strict({ message: 'malformed' })
   .transform((v): SourceDocRef => (v.link === undefined ? { docLabel: v.docLabel, docVersion: v.docVersion } : { docLabel: v.docLabel, docVersion: v.docVersion, link: v.link }));
-export interface SourceDocRef {
-  docLabel: string;
-  docVersion: string;
-  link?: string;
-}
-
 const rows = <T extends z.ZodTypeAny>(row: T) => z.array(row, REQUIRED).max(SPEC_ROWS_MAX, { message: 'too_large' }).nullish().transform((v) => v ?? []);
 
 export const SPEC_INPUT_SCHEMAS = {

@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { downloadChartCsv } from '../analysisChartCsv';
 // Loaded with the file, not awaited inside a test: the first load of the chart kinds took 0.75–2.5 s on this host under load, inside the 5 s test timeout (#3597).
-import { scatterData, boxPlotData, paretoData } from '../analysisChartKinds';
+import { scatterData } from '../scatterOption';
+import { boxPlotData } from '../boxPlotOption';
+import { paretoData } from '../paretoOption';
 import { topNData } from '../topNBar';
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it('uses a safe filename and keeps its blob URL alive until the download settles (#2028 SHE-19)', () => {

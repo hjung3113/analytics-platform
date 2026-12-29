@@ -223,14 +223,14 @@ services:
       context: ../..
       dockerfile: apps/platform-api/Dockerfile
     restart: unless-stopped
-    # server.ts bounds shutdown at 40 s (#1269); leave headroom before SIGKILL.
+    # lib/shutdown.ts bounds shutdown at 40 s (#1269); leave headroom before SIGKILL.
     stop_grace_period: 45s
     environment:
       NODE_ENV: production
       # ADR-0150: an in-house install refuses to start with an external AI or embedding provider.
       PLATFORM_IN_HOUSE: "true"
       HOST: 0.0.0.0
-      PORT: 3001
+      PORT: "3001"
       AUTH_PROVIDER: oidc
       DATABASE_URL: postgresql://platform_app:${PLATFORM_APP_DB_PASSWORD:?set PLATFORM_APP_DB_PASSWORD in .env.production}@postgres:5432/platform
       WORKSPACE_ID: ${WORKSPACE_ID:?set WORKSPACE_ID in .env.production}

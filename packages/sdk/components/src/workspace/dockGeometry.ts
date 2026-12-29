@@ -1,6 +1,6 @@
 import { watchBox, type GeometryWatch } from './usePointerDrag';
 
-/** Dockview structure the workspace drags measure and hit-test. */
+/** Dock elements the workspace drags measure and hit-test. */
 export const DOCK = '[data-dock-layout]';
 export const GROUP = '.dv-groupview';
 export const PANEL = '[data-dock-panel]';
@@ -20,17 +20,14 @@ export function dockGroups(dock: HTMLElement): HTMLElement[] {
 
 function dockChanged(dock: HTMLElement, { target, attributeName }: MutationRecord) {
   if (!(target instanceof Element) || target.closest(DOCK) !== dock) return false;
-  // Dockview rewrites the scrollbar thumb on its own resize frame. That is not a group box,
-  // and a refresh queued for it absorbs the next scroll (#3081).
-  if (target.closest('.dv-scrollbar')) return false;
   // Panel content can update independently of the dock geometry.
   const body = target.closest(PANEL);
   return !body || (target === body && attributeName !== null);
 }
 
 /** `watchBox` for a dock: its own groups' boxes, active and visible panels, but not panel content. */
-export function watchDock(dock: HTMLElement, changed: () => void): GeometryWatch {
-  const box = watchBox(dock, changed, { changed: record => dockChanged(dock, record), attributes: ['data-dock-active', 'data-dock-visible'] });
+export function watchDock(dock: HTMLElement, changed: () => void, options: { scroll?: boolean } = {}): GeometryWatch {
+  const box = watchBox(dock, changed, { ...options, changed: record => dockChanged(dock, record), attributes: ['data-dock-active', 'data-dock-visible'] });
   const { resize } = box;
   const groups = new Set<HTMLElement>();
   const sync = () => {

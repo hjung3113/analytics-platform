@@ -7,15 +7,24 @@ export const SEMANTIC_VOC_RECOMMENDATIONS_NOTICE =
   '자동 클러스터링은 추천만 합니다. 확정이 필요합니다.';
 export const VOC_TRIAGE_SUMMARY_SECTION_LABEL = '요약 · 변경 사항';
 export const VOC_DETAIL_BODY_LABEL = '본문';
+export const VOC_DETAIL_BODY_EMPTY_LABEL = '본문 없음';
 
 // #821: one string for every "server search returned nothing" surface
 // (inbox list empty state and the Evidence VOC picker listbox).
 export const VOC_SEARCH_EMPTY_LABEL = '검색 결과가 없습니다.';
 
-export const VOC_INBOX_IDENTITY_LABELS = {
-  owner: GLOSSARY.owner,
-  reporter: '신고자',
+export const VOC_INBOX_COPY = {
+  list: 'VOC 목록',
+  loading: 'VOC 목록 로딩 중',
+  columns: { title: '제목', severity: '심각도', status: '상태', facts: '등록 정보', owner: GLOSSARY.owner },
+  reporter: (name: string) => `신고 ${name}`,
+  attachments: (count: number) => `첨부 ${count}개`,
 } as const;
+
+/** A system's name as text; an archived one says so in words. */
+export function managedSystemText({ name, archived }: { name: string; archived: boolean }): string {
+  return archived ? `${name} (보관됨)` : name;
+}
 
 export const VOC_CREATE_COPY = {
   titleField: '제목',
@@ -35,7 +44,7 @@ export const VOC_CREATE_COPY = {
 } as const;
 
 export const VOC_REPLY_COPY = {
-  reporterPlaceholder: '담당자에게 보낼 답장 내용을 입력하세요...',
+  reporterPlaceholder: '담당자에게 보낼 답글 내용을 입력하세요...',
 } as const;
 
 export const VOC_TRIAGE_PUBLIC_UPDATE_COPY = {

@@ -8,7 +8,7 @@ import {
   PenTool, Map as MapIcon,
 } from 'lucide-react';
 import type { CreateRegistryInput } from '@ap/app-host';
-import { carrySetId, groupId, menuPermission, spaceId, type CarrySetDef, type SpaceDef } from '@ap/contracts';
+import { NO_FEATURES, carrySetId, contextCapabilities, groupId, menuPermission, spaceId, type CarrySetDef, type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef, type MenuEntry, type RetiredMenu } from '@ap/kernel';
 import { createHomeComponent, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '@ap/menu-home/launcher';
 import type { CreateAssembly } from '#platform-assembly';
@@ -185,8 +185,10 @@ export function placeGlobalGroups(menus: readonly MenuEntry[]): MenuEntry[] {
 function fail(message: string): never { throw new Error(message); }
 
 /** Page keys that follow the user between member menus (ADR-0081 decision 4 as replaced by #1099b). `features`: the feature list scope `managedSystem` and the way back `returnTo`; each operator and feature-admin menu joins with `carrySet`. */
+const LOG_ROUND_ENTRY = carrySetId('log-round-entry');
 const CARRY_SETS: readonly CarrySetDef[] = [
   { id: carrySetId('features'), pageKeys: ['managedSystem', 'returnTo'] },
+  { id: LOG_ROUND_ENTRY, pageKeys: ['returnTo'] },
 ];
 
 /** Roots the app's own screens and feature serve outside the Registry; no space may take one (ADR-0093). The Kernel reserves only its own `board`, `api` and `auth`. */
@@ -203,6 +205,9 @@ function placeLogDevelopmentMenus(menus: readonly MenuEntry[]): MenuEntry[] {
   const placed = menus.map(menu => {
     if (menu.module !== undefined) return menu;
     switch (menu.id) {
+      case 'log-model-project':
+      case 'log-model-round':
+        return { ...menu, carrySet: LOG_ROUND_ENTRY };
       case 'log-my-queue':
         return { ...menu, group: groupId('logCross'), primary: false, sidebarHidden: false, permission: menuPermission('lifecycle:item-decide'), additionalPermissions: [menu.permission] };
       case 'log-recent-models':
@@ -230,14 +235,26 @@ export const declarations: CreateRegistryInput = { spaces: SPACES, groups: regis
 
 const MOCK_ONLY_GROUPS = new Set<GroupDef['id']>(waferRuns.map(menu => menu.group));
 
-/** Menus only the mock assembly serves: the real server has no data for them. */
-export const mockOnlyMenuIds: ReadonlySet<string> = new Set(declarations.menus.filter(menu => MOCK_ONLY_GROUPS.has(menu.group)).map(menu => menu.id));
+const plannedMenus = new Map<string, MenuEntry>([
+  // Remove this entry when the real server serves MCC. This enables the screen and its endpoint declarations together.
+  ['mcc', {
+    id: 'mcc', primary: true, group: groupId('mcc'), label: { ko: 'MCC', en: 'MCC' },
+    description: { ko: '설비 사이클 분석 (예정)', en: 'Equipment cycle (planned)' },
+    path: '/mcc', icon: CircleGauge, permission: menuPermission('analytics:view'), requiresScope: false, pageType: 'analysis',
+    context: contextCapabilities(), query: { mode: 'live' }, features: NO_FEATURES, pageKeys: [],
+  }],
+]);
+
+/** Menu IDs whose screen and reads only the mock assembly serves. */
+export const mockOnlyMenuIds: ReadonlySet<string> = new Set(declarations.menus
+  .filter(menu => MOCK_ONLY_GROUPS.has(menu.group) || plannedMenus.has(menu.id))
+  .map(menu => menu.id));
 
 /** Default Host declarations and the input to the real-server declaration snapshot. */
 export const realDeclarations: CreateRegistryInput = {
   ...declarations,
   groups: registryGroups.filter(group => !MOCK_ONLY_GROUPS.has(group.id)),
-  menus: declarations.menus.filter(menu => !mockOnlyMenuIds.has(menu.id)),
+  menus: declarations.menus.filter(menu => !MOCK_ONLY_GROUPS.has(menu.group)).map(menu => plannedMenus.get(menu.id) ?? menu),
 };
 
 export function startupDeclarations(assembly: Pick<CreateAssembly, 'configureDeclarations' | 'includesMockOnlyMenus'>): CreateRegistryInput {

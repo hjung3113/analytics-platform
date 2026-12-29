@@ -9,9 +9,7 @@
 
 import { noticeHost, noticeMessages, registerNoticeHost } from '../../../../../test/notice-host';
 import type { VocListItem } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type * as React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
@@ -26,6 +24,7 @@ noticeHost.notify.mockImplementation(() => 'toast-id');
 beforeAll(registerNoticeHost);
 
 import { TriagePanel } from '../TriagePanel';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const VOC: VocListItem = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -46,15 +45,6 @@ const VOC: VocListItem = {
   review_postponed_at: null,
   attachment_count: 0,
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
 
 describe('TriagePanel — Finding wiring (#527)', () => {
   const originalFetch = globalThis.fetch;
@@ -77,7 +67,7 @@ describe('TriagePanel — Finding wiring (#527)', () => {
     ) as typeof globalThis.fetch;
 
     const onAct = vi.fn();
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     render(
       <Wrapper>
         <TriagePanel

@@ -3,7 +3,7 @@ import { assertBodyAttachmentsLinked } from './attachment-content.js';
 import { randomUUID } from 'node:crypto';
 import { lockRecoveryCommand } from '../../../db/recovery-command-lock.js';
 
-import type { CreateVocRequest } from '@ap/feature-shared';
+import { type CreateVocRequest, SHARED_ALLOWLISTS } from '@ap/feature-shared';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import { sanitizeRichContentOrThrow } from '../../../lib/rich-content/sanitize-or-throw.js';
@@ -117,7 +117,7 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
 
     // 3. Sanitize rich content.
     const sanitized = sanitizeRichContentOrThrow({
-      surface: 'voc-description',
+      allowlist: SHARED_ALLOWLISTS['voc-description'],
       doc: input.description_rich_content,
       fieldPath: ['description_rich_content'],
     });

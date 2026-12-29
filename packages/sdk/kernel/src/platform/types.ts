@@ -1,11 +1,13 @@
 import type { WriteAttemptStore } from './write-attempts';
+import type { ScreenVisit } from './visit';
 import type { CarryProof } from './return-origin';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 import type { PageFocus, PageNavigation } from '../context/pageNavigation';
 import type { PlatformLocation } from '../context/location';
 import type { MetricInit } from '../registry/metric-init';
-import { CONTEXT_LABELS, type MenuEntry, type Registry, type RouteMatch } from '../registry/registry';
+import { CONTEXT_LABELS } from '../context/contextLabels';
+import type { MenuEntry, Registry, RouteMatch } from '../registry/registry';
 import type { QueryHistory } from '../query/query-history';
 import type { QueryDraft, QueryMissing } from '../query/query-draft';
 import type { RefreshEpochs } from '../query/refresh-epochs';
@@ -216,6 +218,9 @@ export type SelectionLinkResolution =
   | { kind: 'tooLong'; href: null; allowed: false; droppedPageKeys: []; droppedSelections: readonly DroppedSelection[] };
 export type ObjectSelectionLink = Exclude<SelectionLinkResolution, { kind: 'none' }> & Pick<ObjectLink, 'menuId' | 'label'>;
 
+/** What failed when it is not the screen of the address: the analysis board, which has no menu (#4641). */
+export type FailurePlace = 'board';
+
 /**
  * The full platform value the shell, the platform components and the app read through `useHostPlatform()` (`@ap/kernel/host`, ADR-0076).
  * Menus see the narrow `MenuPlatform` of the same runtime value, so a change to a shell-only field never breaks a menu.
@@ -253,6 +258,13 @@ export type HostPlatform = {
   detailExpanded: boolean;
   /** Same-entry replace, never held by the unsaved guard. No-op on platform screens and panes. */
   setDetailExpanded: (on: boolean) => void;
+  /** Host-only: the settings window is open over the main screen, which stays as it is (ADR-0191). Always false in a pane and on an unresolved share link. */
+  settingsOpen: boolean;
+  /**
+   * Opens the window as one Back step at the same address, or closes it: by Back where opening made that step, also after a reload, else in place.
+   * The screen under it does not arrive again and its unsaved input is not asked about. No-op in a pane and on an unresolved share link.
+   */
+  setSettingsOpen: (on: boolean) => void;
   pathname: string;
   route: RouteMatch | null;
   /**
@@ -272,17 +284,24 @@ export type HostPlatform = {
   pageParams: (key: string) => string[];
   pageNavigation: PageNavigation;
   /**
+   * `keepFragment` preserves the main address's fragment on an opted-in `replace`.
    * `guard` (host only, #2061): this `replace` is held by the unsaved-edit guard like a push (ADR-0115) — for a replace that leaves the menu screen,
    * such as opening the analysis board (ADR-0087). Without it a `replace` is never held.
-   * `run` (host only): a step that must happen only if the move does, such as saving the board before opening it. It runs once, after a confirmed leave and just before the write; returning `false` cancels the move.
+   * `run` (host only): a step that must happen only if the move does, such as saving the board before opening it. It runs once, after a confirmed leave and just before the write; returning `false` cancels the move, and so does a history move it makes itself, which stays with its focus request (reported as `NavMovedUnderWrite`).
+   * `onShown` (host only, main screen): runs once this address is the one shown: after the accepted write, also when a question came first, or at once where it is shown already. Not for a move that is refused, given up at the question or dropped by the browser; a `PlatformLocation` without `readState` cannot tell a dropped one.
    */
-  navigate: (url: string, options?: { replace?: boolean; focus?: PageFocus; via?: MainUsageVia; carryProof?: CarryProof; guard?: boolean; run?: () => boolean }) => boolean;
+  navigate: (url: string, options?: { replace?: boolean; keepFragment?: boolean; focus?: PageFocus; via?: MainUsageVia; carryProof?: CarryProof; guard?: boolean; run?: () => boolean; onShown?: () => void }) => boolean;
   setGlobal: (patch: Partial<GlobalContext>, options?: { replace?: boolean; silent?: boolean }) => void;
   /** A value may be a list for a `repeatedPageKeys` key (one pair per item; more than one value on another key throws `RangeError`); `[]` and null remove the key. A hidden key is written to a new history entry (or `replace`) whose address is unchanged. */
   setPage: (patch: Record<string, string | readonly string[] | null>, options?: {
     replace?: boolean; focus?: PageFocus;
     /** Keep selection undo through a display-only page replacement. */
     preserveSelectionUndo?: boolean;
+    /**
+     * Pure pre-write admission check evaluated after any unsaved-edit guard confirm and just before the history write.
+     * Returning `false` writes nothing and suppresses `onWritten`. So does a history move made meanwhile, which is reported.
+     */
+    canWrite?: () => boolean;
     /**
      * Runs once when this write reaches the address: at once for a free write, after the confirm for one the unsaved-edit
      * guard holds. Never for a write the person keeps out («머무르기»), one dropped while another is held, a refused write, or
@@ -307,8 +326,8 @@ export type HostPlatform = {
    * identity fields go out — no URL, Context value or stack.
    */
   reportError: (error: unknown) => string;
-  /** Host-only: `reportError` for a shell region failing beside a healthy screen. Same report, but the pending arrival focus of the screen stays. */
-  reportShellError: (error: unknown) => string;
+  /** Host-only: `reportError` for a shell region failing beside a healthy screen. Same report, but the pending arrival focus of the screen stays. `place`: from `useFailurePlace()`. */
+  reportShellError: (error: unknown, place?: FailurePlace) => string;
   returnTarget: () => string;
   /** Accepted `returnTo`: that menu's label and its leading drill values. Otherwise an openable parent (or home), an empty trail and no reverted Context. Accepted origins report changed global Context keys. `href` equals `returnTarget()` (06 §22, ADR-0025). */
   returnOrigin: () => ReturnOrigin;
@@ -316,6 +335,8 @@ export type HostPlatform = {
   user: SessionUser;
   /** Bumps whenever the adapter announces a change; part of every query identity. */
   revision: number;
+  /** Host-only: the current visit of this screen. Compare with ===; call `isCurrent()` in async continuations. */
+  visit: ScreenVisit;
   /** Host-only write guard for the rendered adapter, session and revision. Reads the live generation when called. */
   isCurrentGeneration: () => boolean;
   /** App-wide refresh counters per endpoint: a write bumps what it invalidates and mounted queries refetch (ADR-0054). */
@@ -341,8 +362,8 @@ export type HostPlatform = {
   spaceResume: (spaceId: SpaceId) => { menuId: string; href: string } | null;
   /** Rebuilds a recent visit's link with the current global Context and only that menu's own stored page state (06 §6.4, #3504). Null when invalid or not openable. */
   recentHref: (visit: Pick<Recent, 'menuId' | 'url'>) => string | null;
-  /** Last screen, then openable home, then first openable sidebar menu (06 §9.1). */
-  spaceEntry: (spaceId: SpaceId) => { menuId: string; href: string; resumed: boolean } | null;
+  /** Last screen, then openable home, then first openable sidebar menu (06 §9.1). `recorded`: the last screen's address as it was left; `href` carries the present conditions. */
+  spaceEntry: (spaceId: SpaceId) => { menuId: string; href: string; resumed: boolean; recorded?: string } | null;
   /** No-op when spaceId is the current space or has no entry; else push spaceEntry. */
   switchSpace: (spaceId: SpaceId) => void;
   scope: ScopeState;
@@ -382,8 +403,8 @@ export type HostPlatform = {
  * A field a menu needs that is missing here moves up from `HostPlatform`; a menu never imports `@ap/kernel/host`.
  */
 export type MenuPlatform = Pick<HostPlatform, 'route' | 'url' | 'pathname' | 'absoluteUrl' | 'location' | 'global' | 'page' | 'pageParam' | 'pageParams' | 'setGlobal' | 'setPage' | 'resetContext' | 'linkTo' | 'resolveLink' | 'returnOrigin' | 'objectLinks' | 'resolveSelectionLink' | 'objectSelectionLinks' | 'session' | 'user' | 'revision' | 'can' | 'canOpen' | 'scope' | 'toast' | 'dismissToast' | 'registry' | 'adapter' | 'favorites' | 'toggleFavorite' | 'accessibleSpaces' | 'spaceEntry' | 'homeTodo' | 'searchPeople'> & {
-  /** The host's `navigate` without its host-only `guard` option (#2061). */
-  navigate: (url: string, options?: { replace?: boolean; focus?: PageFocus; via?: MainUsageVia; carryProof?: CarryProof }) => boolean;
+  /** Main-screen replacements can opt into retaining the address fragment. */
+  navigate: (url: string, options?: Omit<NonNullable<Parameters<HostPlatform['navigate']>[1]>, 'guard' | 'run' | 'onShown'>) => boolean;
 };
 
 /** Context items named by return notifications, separate from menu capabilities. */

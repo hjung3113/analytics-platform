@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformAdapter } from '@ap/contracts';
 import { setFeatureApi } from '../../feature-api';
 
-const platform = { adapter: {} as PlatformAdapter, revision: 1, user: { id: 'u1' } as { id: string } | null };
-vi.mock('@ap/kernel', () => ({ usePlatform: () => platform }));
+const platform = { adapter: {} as PlatformAdapter, revision: 1, user: { id: 'u1' } as { id: string } | null, isCurrentGeneration: () => true };
+vi.mock('@ap/kernel/host', () => ({ useHostPlatform: () => platform }));
 
 const { featureQueryClient, retireFeatureSession, unauthorizedReporter, useFeatureSession, resetFeatureSessionForTests } = await import('../session');
-const { registerSessionDraft, takeSessionDraft } = await import('@ap/feature-screens/global-screens/core');
+const core = await import('@ap/feature-screens/global-screens/core');
+const { registerSessionDraft, takeSessionDraft } = core;
 
 const identity = () => [platform.adapter, platform.revision, platform.user?.id ?? null] as const;
 
@@ -15,6 +16,32 @@ beforeEach(() => { platform.adapter = {} as PlatformAdapter; platform.revision =
 afterEach(() => { cleanup(); setFeatureApi(null); featureQueryClient.clear(); });
 
 const withApi = () => { const onSessionLost = vi.fn(); setFeatureApi({ basePath: '/api/features', onSessionLost }); return onSessionLost; };
+
+it.each(['account change', 'retirement'])('keeps the transport session current through remount until %s', boundary => {
+  const configure = vi.spyOn(core, 'configureApiClient');
+  try {
+    withApi();
+    const first = renderHook(() => useFeatureSession());
+    const isCurrent = configure.mock.lastCall?.[0].isSessionCurrent ?? (() => true);
+    first.unmount();
+    const remount = renderHook(() => useFeatureSession());
+    expect(isCurrent()).toBe(true);
+
+    if (boundary === 'retirement') {
+      act(() => retireFeatureSession(platform.adapter));
+      expect(remount.result.current.status).toBe('retired');
+    } else {
+      platform.user = { id: 'u2' };
+      remount.rerender();
+      expect(remount.result.current.status).toBe('ready');
+      expect(configure.mock.lastCall?.[0].isSessionCurrent?.()).toBe(true);
+    }
+    expect(isCurrent()).toBe(false);
+  } finally {
+    platform.user = { id: 'u1' };
+    configure.mockRestore();
+  }
+});
 
 describe('unauthorizedReporter', () => {
   it('with no feature session mounted at all, a 401 falls back to the host callback', () => {

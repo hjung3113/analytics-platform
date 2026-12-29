@@ -5,10 +5,11 @@
 //   { submissionId, opinions: [{ itemKey, grade, mark?, note?, evidence?: [{ fileRef, line, fileSha256 }], inputRevision?, producer? }] }
 // The per-attempt totals (rows, note bytes) need the database and are judged by `judgeAttemptTotals`.
 
+import { cleanText, oneLine, type OpinionEvidence, type OpinionScale } from '@ap/feature-shared';
 import { z } from 'zod';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
-import { cleanText, oneLine } from '../../../lib/secret-text.js';
+import { evidenceRefSchema } from './evidence-ref-schema.js';
 
 export const OPINION_NOTE_MAX = 1000;
 export const OPINION_TEXT_MAX = 200;
@@ -20,21 +21,10 @@ export const SCALE_KEY_PATTERN = /^[a-z0-9_-]{1,32}$/;
 export const SCALE_LABEL_MAX = 40;
 export const SCALE_ENTRIES_MAX = 12;
 
-export interface ScaleEntry {
-  key: string;
-  label: string;
-}
-export interface OpinionScale {
-  grades: ScaleEntry[];
-  marks: ScaleEntry[];
-}
-export const EMPTY_OPINION_SCALE: OpinionScale = { grades: [], marks: [] };
+export type { OpinionEvidence, OpinionScale } from '@ap/feature-shared';
+export type ScaleEntry = OpinionScale['grades'][number];
+export const EMPTY_OPINION_SCALE = { grades: [], marks: [] } satisfies OpinionScale;
 
-export interface OpinionEvidence {
-  fileRef: string;
-  line: number;
-  fileSha256: string;
-}
 export interface ParsedOpinion {
   itemKey: string;
   grade: string;
@@ -53,7 +43,6 @@ export interface ParsedOpinionBody {
 const CONTROL_KEEP_WS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 const multiLine = (s: string): string => s.replace(CONTROL_KEEP_WS, '').trim();
 const chars = (s: string): number => [...s].length;
-const SHA256 = /^[0-9a-f]{64}$/;
 
 const text = z.string({ required_error: 'required', invalid_type_error: 'malformed' });
 const bodySchema = z
@@ -71,13 +60,6 @@ const itemSchema = z
     evidence: z.array(z.unknown(), { invalid_type_error: 'malformed' }).nullish(),
     inputRevision: text.nullish(),
     producer: text.nullish(),
-  })
-  .strict();
-const evidenceSchema = z
-  .object({
-    fileRef: text,
-    line: z.number({ required_error: 'required', invalid_type_error: 'malformed' }).int('malformed').min(1, 'malformed'),
-    fileSha256: text.regex(SHA256, 'malformed'),
   })
   .strict();
 
@@ -170,7 +152,7 @@ export function parseOpinionBody(raw: unknown, sampleRefs: ReadonlySet<string>, 
     if (rawEvidence.length > OPINION_EVIDENCE_MAX) add(['opinions', i, 'evidence'], 'too_many');
     else {
       rawEvidence.forEach((rawEv, j) => {
-        const e = evidenceSchema.safeParse(rawEv);
+        const e = evidenceRefSchema.safeParse(rawEv);
         if (!e.success) {
           errors.push(...zodErrors(e.error, ['opinions', i, 'evidence', j]));
           return;
@@ -255,7 +237,7 @@ export function parseOpinionScale(raw: unknown): ScaleParse {
 }
 
 /** The stored declaration, tolerant: anything unreadable resolves to the empty scale (the DB CHECK keeps the stored shape). */
-export function readOpinionScale(stored: unknown): OpinionScale {
+export function readOpinionScale(stored: unknown) {
   const parsed = parseOpinionScale(stored);
   return parsed.ok ? parsed.value : EMPTY_OPINION_SCALE;
 }

@@ -22,13 +22,13 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { formatCount } from '../../../lib/format/count';
 import { HostLink, useHostNavigate, useHostSeam, useHostSearch } from '../../../lib/host/host-seam';
 import { searchHref } from '../../../lib/host/search';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
-import { type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
+import { type TaskDetailDto, type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
   ListFilterButton,
-  PermissionBlockedPanel,
   SearchInput,
   WorkbenchShell,
   prefersReducedMotion,
@@ -233,6 +233,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     },
     [navigate, boardHref, q],
   );
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
   const { draft, setDraft, commit } = useCommittedSearchDraft({
     committed: q ?? '',
     write: writeSearch,
@@ -328,6 +329,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     queryFn: ({ signal }) => getTask(selectedId as string, signal),
     enabled: selectedId !== null,
     staleTime: 30_000,
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
     retry: false,
   });
   React.useEffect(() => {
@@ -484,6 +486,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     !linkMissing && selectedId
       ? (items.find((item) => item.id === selectedId) ?? detailQuery.data ?? null)
       : null;
+  const openDetailId = !linkMissing ? selectedId : null;
   function moveToNextStatus(taskId: string) {
     const task =
       items.find((item) => item.id === taskId) ??
@@ -637,6 +640,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
               ) : null}
             </span>
             <SearchInput
+              inputRef={searchInputRef}
               placeholder={LIST_SEARCH_PLACEHOLDER}
               value={draft}
               onValueChange={setDraft}
@@ -654,22 +658,15 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
       detailPanel={
         linkMissing ? (
           <LinkTargetMissingNotice message={TASK_LINK_MISSING_MESSAGE} />
-        ) : isPermissionDenied(detailQuery.error) ? (
-          <PermissionBlockedPanel
-            state="denied"
-            category="Task detail"
-            reason={PERMISSION_BLOCKED_REASONS.taskDetail}
-            className="m-4"
-          />
         ) : undefined
       }
     >
-      {selected
-        ? renderDetail(selected.id, {
+      {openDetailId
+        ? renderDetail(openDetailId, {
             actorNamesById: actorNames,
             actorsPending,
             managedSystemNamesById: systemNames,
-            hasActionFooter: selected.status !== 'released',
+            hasActionFooter: selected !== null && selected.status !== 'released',
             onMoveToNextStatus: moveToNextStatus,
             onClose: closePanel,
           })
@@ -743,7 +740,11 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
               <ListStateMessage
                 variant="filtered"
                 title={LIST_SEARCH_EMPTY_LABEL}
-                action={{ label: '검색 초기화', onClick: () => writeSearch('') }}
+                action={{
+                  label: '검색 초기화',
+                  focusTarget: () => searchInputRef.current,
+                  onClick: () => writeSearch(''),
+                }}
               />
             ) : boardEmpty ? (
               <output className="flex flex-1 items-center justify-center p-6">

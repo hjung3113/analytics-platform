@@ -5,11 +5,11 @@ import { HW_TIME_UNIT } from '../../endpoints';
 import { HW_TIME_OVERVIEW_MESSAGES } from '../../messages';
 import { formatSeconds } from '../../shared/format';
 import { htmEmphasisStatus } from '../../shared/htm';
-import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
+import type { MotionRangeLink } from './motionRangeSelection';
 import type { shapeRunTrend } from './runTrendData';
 
-/** Lowest plot height before the panel body scrolls (px). */
-const RUN_FILL_MIN = 200;
+/** Lowest plot height before the panel body scrolls (px). At 1440×900 the default panel leaves 161px beside the toolbar and the last line. */
+const RUN_FILL_MIN = 160;
 
 export function RunTrendChart({ chartId, trend, description, toolbarStart, analysisSelectionOutput, nextAnalysis = analysisSelectionOutput !== undefined, nextAnalysisTarget, motionLink, markSelection }: {
   chartId: string;
@@ -26,17 +26,14 @@ export function RunTrendChart({ chartId, trend, description, toolbarStart, analy
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const { lang } = useI18n();
   const pointStatus = useCallback((point: ChartPoint) => htmEmphasisStatus(trend.pointStatusOf(point)), [trend]);
-  const { range } = useMotionRangeSelection(motionLink);
-  const from = range ? trend.categories[trend.dates.indexOf(range.from)] : undefined;
-  const to = range ? trend.categories[trend.dates.indexOf(range.to)] : undefined;
+  const store = motionLink?.store;
   const valueFormat = useCallback((value: number) => formatSeconds(value, lang), [lang]);
-  const directRange: AnalysisChartFrameProps['directRange'] = motionLink ? {
-    value: from && to ? { from, to } : null,
+  // The chart writes a settled range to the address. The other panels follow a preview through the menu's store until then.
+  const directRange: AnalysisChartFrameProps['directRange'] = store && analysisSelectionOutput ? {
     onChange: (next, source) => {
-      if (!next) { motionLink.store.setLocal(null); return; }
-      const first = trend.dates[trend.categories.indexOf(next.from)];
-      const last = trend.dates[trend.categories.indexOf(next.to)];
-      if (first && last) motionLink.store.setLocal({ from: first, to: last }, source);
+      const from = next && trend.dates[trend.categories.indexOf(next.from)];
+      const to = next && trend.dates[trend.categories.indexOf(next.to)];
+      store.setPreview(source === 'drag' && from && to ? { from, to } : null);
     },
   } : undefined;
   return <AnalysisChartFrame summary="quiet" legendPlacement="side" toolsReveal="hover" description={description} chartId={chartId}

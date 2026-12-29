@@ -7,6 +7,7 @@ import { I18nProvider, PlatformProvider, createRegistry, usePlatform, type MenuE
 import { memoryStorage, testAdapter, testSession, useToastsForTest } from '@ap/kernel/testing';
 import { featureApi, setFeatureApi } from '../feature-api';
 import { featureQueryClient } from '../feature/session';
+import { inboxRoute, triageRoute } from '../feature/voc-routes';
 import { savedViewsSlot } from '../saved-views';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -188,7 +189,7 @@ describe('save', () => {
     await mount('/flow/inbox?q=abc&severity=high&managedSystem=ms1&area=x&focus=9');
     await settle();
     await type('내 보기');
-    expect(posted).toEqual([{ surface: 'voc', name: '내 보기', filter: { view: 'inbox', q: 'abc', 'filter.severity': 'high', managed_system_id: 'ms1' } }]);
+    expect(posted).toEqual([{ surface: 'voc', name: '내 보기', filter: { view: 'inbox', q: 'abc', 'filter.severity': 'high', managed_system_id: 'ms1', 'filter.analytics_area': 'x' } }]);
     expect(applyButton('내 보기')).toBeTruthy();
   });
 
@@ -293,6 +294,24 @@ describe('apply', () => {
     await click('수신함 보기');
     expect(window.location.pathname).toBe('/flow/inbox');
     expect(new URLSearchParams(window.location.search).get('tab')).toBe(tab);
+  });
+});
+
+// #4599: a page key of a menu that can save a view comes back from the saved view, or is listed here with its reason.
+const NOT_SAVED = ['focus']; // the selected row: a view is a list filter, not one opened VOC
+
+describe.each([['inbox', inboxRoute], ['triage', triageRoute]] as const)('a view saved on %s with every page key set', (menuId, route) => {
+  it('opens with every key except the listed ones', async () => {
+    const page = Object.fromEntries(route.pageKeys.map(key => [key, `value-${key}`]));
+    await mount(`/flow/${menuId}?${new URLSearchParams(page)}`);
+    await settle();
+    await type('모든 조건');
+    await act(async () => { go('/flow/dashboard'); });
+    await act(async () => { applyButton('모든 조건').click(); });
+    await settle();
+    expect(window.location.pathname).toBe(`/flow/${menuId}`);
+    const opened = new URLSearchParams(window.location.search);
+    expect(route.pageKeys.filter(key => opened.get(key) !== page[key])).toEqual(NOT_SAVED);
   });
 });
 

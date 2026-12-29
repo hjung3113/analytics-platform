@@ -3,7 +3,7 @@ import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { STAT_CARD_MESSAGES } from './statCardMessages';
 import { useInQueryPanel, useInWorkspacePanel } from '../workspace/panelContext';
 import { WorkspaceQueryBarContext } from '../archetypes/WorkspaceQueryBar';
 import { useCompactPageDensity } from '../pageDensity';
@@ -71,7 +71,7 @@ function fitStatValue(piece: HTMLElement, minFontPx: number) {
 }
 
 function ComparisonRows({ comparison, children }: { comparison: StatCardComparison; children: ReactNode }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(STAT_CARD_MESSAGES);
   const { lang } = useI18n();
   const { current, previous, kind, good, noChangeBand = 0, formatValue, formatChange } = comparison;
   const band = Number.isFinite(noChangeBand) && noChangeBand > 0 ? noChangeBand : 0;
@@ -259,7 +259,7 @@ export function StatCard({ icon: Icon, label, value, unit, delta, comparison, tr
         : <span className={compactValueRow}>{numbers}{deltaLabel}</span>}
       {caption != null && <span title={captionTitle ?? plainCaption} className={cn('t-caption col-start-1 min-w-0 truncate text-text-muted [&_*]:inline! [&_*]:whitespace-nowrap! [&_br]:hidden!', comparison ? 'row-start-4' : 'row-start-3')}>{caption}</span>}
       {trend && <StatCardTrend series={trend} />}
-      {footnote && <span className={cn('t-caption col-span-full truncate text-text-muted', comparison && 'row-start-5')} title={typeof footnote === 'string' ? footnote : undefined}>{footnote}</span>}
+      {footnote && <span className={cn('t-caption col-span-full min-w-0 wrap-anywhere text-text-muted', comparison && 'row-start-5')} title={typeof footnote === 'string' ? footnote : undefined}>{footnote}</span>}
     </span> :
     <span ref={valueBody} className="min-w-0 flex-1">
       <span ref={widthLabel} className="block text-sm font-medium text-text-secondary">{label}</span>

@@ -13,7 +13,6 @@
 // PLAN-21 §3.7.b: inline Callout copy sourced from backend detail.reason (not errorMapper)
 
 import { ApiError } from '../../../../../lib/api';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -85,6 +84,7 @@ import { toast } from 'sonner';
 import { InternalCommentComposer } from '../InternalCommentComposer';
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -126,14 +126,6 @@ const ME_ADMIN: MeResponse = {
   },
   workspace_id: 'ws-1111',
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
 
 function makeInvalidTransitionError(): ApiError {
   return new ApiError(422, {
@@ -187,7 +179,7 @@ describe('Composer error matrix (C5.5)', () => {
     } as unknown as ReturnType<typeof useVocPublicUpdateMutation>);
 
     render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     // Red inline Callout should be present with reason text from detail.reason
@@ -212,7 +204,7 @@ describe('Composer error matrix (C5.5)', () => {
     } as unknown as ReturnType<typeof useVocReporterReplyMutation>);
 
     render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
     const callout = await screen.findByTestId('composer-error-callout');
@@ -239,7 +231,7 @@ describe('Composer error matrix (C5.5)', () => {
         }) as unknown as ReturnType<typeof useVocPublicUpdateMutation>,
     );
 
-    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     fireEvent.click(screen.getByRole('textbox'));
     fireEvent.click(screen.getByRole('button', { name: /답변 공개/ }));
 
@@ -267,9 +259,9 @@ describe('Composer error matrix (C5.5)', () => {
         }) as unknown as ReturnType<typeof useVocReporterReplyMutation>,
     );
 
-    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<ReporterReplyComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     fireEvent.click(screen.getByRole('textbox'));
-    fireEvent.click(screen.getByRole('button', { name: /답변 보내기/ }));
+    fireEvent.click(screen.getByRole('button', { name: /답글 보내기/ }));
 
     await waitFor(() => {
       expect(replyMutate).toHaveBeenCalledTimes(1);
@@ -295,7 +287,7 @@ describe('Composer error matrix (C5.5)', () => {
         }) as unknown as ReturnType<typeof useVocInternalCommentMutation>,
     );
 
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeWrapper() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     fireEvent.click(screen.getByRole('textbox'));
     fireEvent.click(screen.getByRole('button', { name: /내부 코멘트 추가/ }));
 
@@ -306,29 +298,35 @@ describe('Composer error matrix (C5.5)', () => {
     });
   });
 
-  it('3. idempotency_key_reuse: disables both Submit and Preview buttons after mutation error', async () => {
+  it('3. idempotency_key_reuse: disables Submit and Preview for unchanged content after conflict error', async () => {
     const { useVocPublicUpdateMutation } = await import(
       '../../../hooks/useVocPublicUpdateMutation'
     );
-
-    vi.mocked(useVocPublicUpdateMutation).mockReturnValue({
-      mutate: publicMutate,
-      isPending: false,
-      isError: true,
-      error: makeIdempotencyReuseError(),
-    } as unknown as ReturnType<typeof useVocPublicUpdateMutation>);
+    const error = makeIdempotencyReuseError();
+    vi.mocked(useVocPublicUpdateMutation).mockImplementation(
+      (args = {}) =>
+        ({
+          mutate: publicMutate.mockImplementation((vars) => {
+            queueMicrotask(() => args.onError?.(error, vars));
+          }),
+          isPending: false,
+          isError: false,
+          error: null,
+        }) as unknown as ReturnType<typeof useVocPublicUpdateMutation>,
+    );
 
     render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
-      wrapper: makeWrapper(),
+      wrapper: makeQueryWrapper(),
     });
 
-    // First click the editor to make it non-empty (so submit isn't blocked by isEmpty)
+    // Click editor to enter content, then submit to trigger conflict.idempotency_key_reuse
     fireEvent.click(screen.getByRole('textbox'));
+    fireEvent.click(screen.getByRole('button', { name: /답변 공개/ }));
 
     await waitFor(() => {
       const previewBtn = screen.getByRole('button', { name: /미리보기/ });
       const submitBtn = screen.getByRole('button', { name: /답변 공개/ });
-      // Both must be disabled when idempotency_key_reuse error is active
+      // Both must be disabled while the conflicted content is unchanged
       expect(previewBtn).toBeDisabled();
       expect(submitBtn).toBeDisabled();
     });

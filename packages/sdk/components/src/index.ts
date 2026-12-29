@@ -10,7 +10,9 @@ export type { ChartBounds, ChartBoundLabels } from './chart/chartBounds';
 export type { ChartStatus, ChartRowGroups } from './chart';
 export { orderRows, type OrderableRow, type RowOrderOptions, type RowOrderResult, type RowOrderSort } from './chart/rowOrder';
 export type { CategoryTopN } from './chart/categoryTopN';
-export { AnalysisChart, type AnalysisChartProps, type ChartSpec, type HeatmapSpec, type HeatmapCell, type HeatmapCategory, type DonutSpec, type DonutSlice, type ScatterPoint, type ScatterSpec, type BoxStats, type BoxPlotSpec, type ParetoSpec, type TopNBarSpec, type TopNBarItem, type HistogramSpec, type HistogramBin } from './chart/AnalysisChart';
+export { AnalysisChart, type AnalysisChartProps, type ChartSpec, type DonutSpec, type DonutSlice, type ScatterPoint, type ScatterSpec, type TimeScatterSpec, type BoxStats, type BoxPlotSpec, type ParetoSpec, type TopNBarSpec, type TopNBarItem, type HistogramSpec, type HistogramBin } from './chart/AnalysisChart';
+export type { HeatmapSpec, HeatmapCell, HeatmapCategory } from './chart/heatmapOption';
+export type { SankeyItem, SankeyPath, SankeyPlace, SankeySelection, SankeySpec, SankeySteppedTotal, SankeyTotal, SankeyVisit } from './chart/sankeySpec';
 export { resolveChartConfig, type ChartConfigProblem, type ChartConfigRow, type ChartFieldMeta, type ResolveChartConfigResult, type ResolvedChartFrame } from './chart/resolveChartConfig';
 export { AnalysisChartFrame, type AnalysisChartFrameProps, type AnalysisChartVerticalOptions, type AnalysisChartHorizontalOptions, type ChartSeries, type ChartPoint, type ChartPointAction, type ChartSelectionAction } from './chart/AnalysisChartFrame';
 export { SmallMultiplesGrid, type SmallMultiplesGridProps, type SmallMultiplesSortOption, type SmallMultiplesTableColumn, type SmallMultiplesTableOptions, type SmallMultiplesTableRow } from './chart/SmallMultiplesGrid';
@@ -70,12 +72,16 @@ export { RecoverButton } from './state/RecoverButton';
 export { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot, useScopeAccessRequest, type AccessRequestEntryRead } from './state/AccessRequestEntry';
 export { useAccessRequestRead, useAccessRequestState } from './state/useAccessRequestState';
 export { focusPageFallback } from './state/pageFocus';
+export { focusChartPlot } from './chart/useFrameFocus';
 export { useCursorWalk, type CursorWalk, type CursorWalkOptions, type CursorWalkPage, type CursorWalkRead } from './state/useCursorWalk';
 export { useInPlaceDetail, type InPlaceDetail, type InPlaceDetailControl, type InPlaceDetailOptions, type InPlaceDetailRows } from './state/useInPlaceDetail';
 export { checkWorkbook, toWorkbookXlsx, WorkbookError, WORKBOOK_LIMITS, type WorkbookCell, type WorkbookErrorCode, type WorkbookSheet } from './table/workbook';
 export { toXlsx, type ExportHeaders } from './table/tableExport';
+export { downloadBlob } from './table/download';
 export { useWorkbookExport, WorkbookRefusal, type WorkbookExport, type WorkbookExportOptions, type WorkbookExportResult } from './table/useWorkbookExport';
 export * from './archetypes/PlatformPage';
+export { HeaderOverflowItem } from './archetypes/HeaderOverflowItem';
+export { PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, useHeaderOverflowDialog, type HeaderOverflowDialogControl } from './archetypes/pageHost';
 export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { DeferredStatusChangeControl, StatusChangeControl, type DeferredStatusChangeControlProps, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
@@ -90,13 +96,22 @@ export { ManagementLayout, type ManagementLayoutProps } from './archetypes/Manag
 
 export { badgeCountText } from './workspace/PanelBadge';
 export { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspacePanel, type PanelWorkspacePersistence, type PanelWorkspacePreset, type PanelWorkspaceProps, type PanelWorkspaceSelectionDrop, type PanelWorkspaceStorage, type WorkspacePanelSplit } from './workspace/PanelWorkspace';
+export { workspace } from './workspace/declaration/compile';
+export { DeclaredWorkspace, declaredWorkspace, type DeclaredWorkspaceProps } from './workspace/panels/DeclaredWorkspace';
+export { column, conditional, named, preset, split, tabs, type WorkspaceAddedRole, type WorkspaceConditionalRole, type WorkspaceMenuItem, type WorkspacePlacement, type WorkspaceRole, type WorkspaceTree } from './workspace/declaration/schema';
+export { MadeChartFrame, type MadeChartPanel } from './workspace/panels/MadeChartFrame';
+export { panelSlots, type PanelRefusal } from './workspace/panels/model';
+export type { OpenPanel } from './workspace/panels/projection';
+export { useWorkspacePanels, type WorkspacePanels } from './workspace/panels/useWorkspacePanels';
 export { PANEL_RECIPE_ITEM, panelRecipe, type PanelRecipe, type PanelRecipeCode, type PanelRecipeFeature, type PanelRecipeFeatureState, type PanelRecipeHost, type PanelRecipeInput, type PanelRecipeKey } from './panel-recipe/panelRecipe';
 export { PanelRecipeBack, PanelRecipeFrame } from './panel-recipe/PanelRecipeBack';
 export { changedPanelOptions, PANEL_OPTIONS_COLLAPSE_BELOW, PanelOptionChips, PanelOptions, usePanelOptions, type PanelOption, type PanelOptionChipsProps, type PanelOptionChoice, type PanelOptionsProps, type PanelOptionValues } from './workspace/PanelOptions';
 export { PanelAddMenu, usePinnedPanels, type AnalysisPanelAddition, type AnalysisPanelDraft, type PanelAddItem, type PanelAddMenuProps } from './workspace/PanelAdd';
+export { usePanelPreview } from './workspace/panelPreview';
+export { useRestingValue } from './workspace/useRestingValue';
 export { EmbeddedPane, useWorkspacePanelRemove, type WorkspacePanelRemove } from './workspace/panelContext';
 export { AnalysisLayout, type AnalysisLayoutProps, type AnalysisSection } from './archetypes/AnalysisLayout';
-export { DrillLayout, DrillPath, ReturnLink, type DrillLayoutProps, type DrillPathProps, type DrillSibling, type DrillSiblings } from './archetypes/DrillLayout';
+export { DrillLayout, DrillPath, ReturnLink, type DrillLayoutProps, type DrillPathProps, type DrillRecentScreen, type DrillSibling, type DrillSiblings } from './archetypes/DrillLayout';
 export { LegendTree, type LegendTreeNode, type LegendTreeSort, type LegendTreeProps } from './chart/LegendTree';
 
 export { formatQuerySummary, presetOutsideAxes, querySummaryItems, summaryPreset, type QuerySummaryOptions, type QuerySummaryItem, type SummaryPreset } from './filters/querySummary';
@@ -107,7 +122,13 @@ export { QueryBarExtensionContext, QueryBarExtensionsProvider, useQueryBarExtens
 export { OrderedIntervalTrack } from './chart/OrderedIntervalTrack';
 export { ORDERED_TRACK_RESPONSE_LIMIT, type OrderedIntervalTrackProps, type OrderedTrackLane, type OrderedTrackState, type OrderedTrackItem, type OrderedTrackMarker, type OrderedTrackStatus, type OrderedTrackLoadState } from './chart/orderedIntervalTypes';
 export type { ChartExportActionsPolicy } from './chart/ChartImageCopyButton';
+export { Timeline, type TimelineProps } from './chart/Timeline';
+export type { ScreenGestureOf, TimelineGesture, TimelinePart } from './chart/timeline/timelineGestures';
+export { useTimelineView, type TimelineMove, type TimelineView, type TimelineViewState } from './chart/timeline/timelineView';
 export { LaneTimeline, type LaneTimelineProps, type LaneTimelineHandle, type TimelineLane, type TimelineSegment, type TimelineOverlay } from './chart/LaneTimeline';
+export { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePlacement, type TimelineRows, type TimelinePaint } from './chart/timelineTypes';
+export { placeTimelineBars, paintTimelineBars, sumTimelineRange, type TimelineColumns, type TimelineRowBasis, type TimelineRangeSums } from './chart/timelineCalc';
+export { decodeTimelineChunk, type TimelineChunkDecodeSpec, type TimelineChunkGap, type DecodedTimelineChunk } from './chart/decodeTimelineChunk';
 export { useRangeBrush, RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange, type RangeBrush, type RangeBrushOptions, type RangeBrushKey } from './chart/useRangeBrush';
 export { findSequenceMatches, findRepeatedSequences, sequenceSteps, itemsInRange, SEQUENCE_MAX_LENGTH, type SequenceLane, type SequenceMatch, type SequenceMatchOptions, type RepeatedSequence, type RepeatedSequenceOptions } from './chart/sequenceMatch';
 export { Inspector, type InspectorProps, type InspectorSection } from './inspector/Inspector';
@@ -118,7 +139,7 @@ export { ViewSelector, type ViewFilter, type ViewSelectorProps, type ViewSelecto
 export { SaveViewDialog, type SaveViewDialogProps, type SaveViewSubmit } from './saved-view/SaveViewDialog';
 export { VisibilityOptionsPicker, type VisibilityOption, type VisibilityOptionsPickerProps } from './saved-view/VisibilityOptionsPicker';
 export { summarizeContext as summarizeSavedViewContext } from './saved-view/text';
-export { failureText } from './saved-view/text';
+export { failureText } from './saved-view/failureText';
 export { ShareTargetPicker, type ShareGroupsState, type ShareMode, type ShareTargetDraft, type ShareTargetPickerProps } from './saved-view/ShareTargetPicker';
 export { GroupEditor, type GroupEditorProps } from './saved-view/GroupEditor';
 export { ActorName, type ActorNameProps } from './people/ActorName';
@@ -136,6 +157,7 @@ export { type HierarchyNavState } from './hierarchy/hierarchyState';
 export { ObjectLinks, type ObjectLinksProps } from './archetypes/ObjectLinks';
 
 export { browserPreferenceKey } from './preferences/browserPreference';
+export { followScrollOffset, type FollowEnd, type FollowLimit, type ScrollFollowOptions } from './visibleArea';
 export { useCollapsePreference, type CollapsePreference, type CollapsePreferenceOptions } from './filters/useCollapsePreference';
 
 export { PageConditionLayer, type PageConditionLayerProps } from './filters/PageConditionLayer';
@@ -148,6 +170,8 @@ export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view
 export { OUTCOME_OPEN_CONDITIONS } from './messages';
 
 export { KernelFormSurfaceHost } from './forms/FormSurface';
-export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';
+export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome, type BatchUndoResult } from './table/BatchActionBar';
 export { useTableSelection } from './table/useTableSelection';
 export { useRowOrderMotion } from './table/useRowOrderMotion';
+export { preloadWorkspaceEngines } from './preloadWorkspaceEngines';
+export { isProgrammaticFocus, programmaticFocus } from './dock/programmaticFocus';

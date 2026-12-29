@@ -1,4 +1,4 @@
-import type { ResponsibilityDefaultFailureCategory, ResponsibilityDefaultRole } from '@ap/feature-shared/enums';
+import type { ResponsibilityDefaultFailureCategory, ResponsibilityDefaultRole } from '@ap/feature-shared/core';
 import { and, eq } from 'drizzle-orm';
 import { actors, teams } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';

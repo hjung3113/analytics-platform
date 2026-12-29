@@ -11,6 +11,7 @@ import { uid } from '../../../../test-support/ids.js';
 import { insertTaskRow } from '../../../../test-support/task-fixtures.js';
 import { insertPublicUpdate, insertVocDirectly } from '../../../../test-support/voc-fixtures.js';
 import { createAuditService } from '../../../core/audit/index.js';
+import { VOC_AUDIT_EVENTS } from '../../audit-events.js';
 import { createNotificationNotifier } from '../../../notifications/dispatcher.js';
 import {
   NOTIFICATION_DISPATCH_QUEUE,
@@ -263,7 +264,7 @@ describe.skipIf(!runIntegration)('released Task review-candidate worker (#165)',
     const handler = releasedReviewCandidatesHandler({
       publicUpdateReviewCandidatesService: createPublicUpdateReviewCandidatesService({
         db: appHandle.db,
-        auditService: createAuditService(),
+        auditService: createAuditService(VOC_AUDIT_EVENTS),
         notify: createNotificationNotifier(notifications),
       }),
     });
@@ -404,7 +405,7 @@ describe.skipIf(!runIntegration)('released Task review-candidate worker (#165)',
     const handler = releasedReviewCandidatesHandler({
       publicUpdateReviewCandidatesService: createPublicUpdateReviewCandidatesService({
         db: appHandle.db,
-        auditService: createAuditService(),
+        auditService: createAuditService(VOC_AUDIT_EVENTS),
         notify: createNotificationNotifier(notifications),
       }),
     });
@@ -422,7 +423,7 @@ describe.skipIf(!runIntegration)('released Task review-candidate worker (#165)',
     const handler = releasedReviewCandidatesHandler({
       publicUpdateReviewCandidatesService: createPublicUpdateReviewCandidatesService({
         db: appHandle.db,
-        auditService: createAuditService(),
+        auditService: createAuditService(VOC_AUDIT_EVENTS),
         notify: createNotificationNotifier(notifications),
       }),
     });
@@ -439,7 +440,7 @@ describe.skipIf(!runIntegration)('released Task review-candidate worker (#165)',
     const graph = await seedReleaseGraph({ ownerUserId: ownerActorId });
     const service = createPublicUpdateReviewCandidatesService({
       db: appHandle.db,
-      auditService: createAuditService(),
+      auditService: createAuditService(VOC_AUDIT_EVENTS),
       notify: createNotificationNotifier(failAfterEnqueue.dispatcher),
     });
 

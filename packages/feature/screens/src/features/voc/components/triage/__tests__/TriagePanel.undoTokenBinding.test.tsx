@@ -10,7 +10,6 @@
 // call.
 
 import { noticeHost, registerNoticeHost, undoNoticeRenderer } from '../../../../../test/notice-host';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -36,6 +35,8 @@ beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
 import { TriagePanel } from '../TriagePanel';
+import { jsonResponse } from '../../../../../test/json-response';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const MOCK_VOC: VocListItem = {
   id: '00000000-0000-4000-8000-000000000022',
@@ -56,22 +57,6 @@ const MOCK_VOC: VocListItem = {
   review_postponed_at: null,
   attachment_count: 0,
 };
-
-function makeWrapper() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-  );
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function clickSeverity(idx = 0) {
   const chips = screen.getAllByRole('button', { name: /낮음|중간|높음|심각/ });
@@ -129,7 +114,7 @@ describe('TriagePanel — UndoToast token binding (REV-3 반복 VOC X)', () => {
 
     const onOptimisticRestore = vi.fn();
 
-    const Wrapper = makeWrapper();
+    const Wrapper = makeQueryWrapper();
     const { baseElement, rerender } = render(
       <Wrapper>
         <TriagePanel

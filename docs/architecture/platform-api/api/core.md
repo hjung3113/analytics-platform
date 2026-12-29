@@ -84,13 +84,13 @@ lists yield empty arrays. Response:
 The BE contract includes `coverage_thresholds` in the full resolved settings response and
 strict nonempty partial PATCH (#1087). The Settings editor and rendered consumer compatibility
 ship with #1088 in the same PR as #1087 so `no_data` is never exposed unhandled. Its exact metric IDs and pairs are in
-`docs/product/features/15-data-contracts.md`; unknown/reserved IDs, incomplete pairs, nonintegers,
-and cutoffs outside `0 <= warn < good <= 100` reject `validation.failed` without writes.
+`docs/product/features/15-data-contracts.md`; unknown/reserved IDs, empty metric objects, nonintegers,
+and cutoffs (including a single-cutoff update merged with the stored pair under the lock) outside `0 <= warn < good <= 100` reject `validation.failed` without writes.
 Missing rows/keys resolve every pair to 75/40. Labels follow the shipped metric names;
 `집계 대상 없음` is the neutral denominator-zero label, not an unavailable-permission label.
 
 Both routes remain `workspace.admin`-gated, including explicitly denied Admins. PATCH
-merges supplied complete pairs under the existing singleton lock, preserves unrelated
+merges supplied complete pairs or single-cutoff updates with the stored pair under the existing singleton lock, preserves unrelated
 settings, and returns every effective pair. `workspace_settings_updated.detail.changes`
 adds per-metric effective `{ from, to }` pairs, once for changes and none for no-op.
 Bands only change presentation; ratios, queues, links, severity and anonymity are untouched.
@@ -117,6 +117,22 @@ default and every existing row `open`). `PATCH /managed-systems/:id` accepts it 
 `validation.failed` (`fields[0] = { path: ['voc_create_mode'], code: 'platform_always_open' }`).
 `POST /managed-systems` does not take the field (a new system is `open`). The rule it drives is in
 `api/voc.md` §VOC create permission per Managed System.
+
+`PATCH /managed-systems/:id` accepts an optional `expected_updated_at` (UTC ISO 8601 date-time ending
+in `Z`, as the server returns it; included in the idempotency request hash like the rest of the body). Inside the transaction, after the
+`workspace.admin` check and `FOR UPDATE` row lock (and the archived-row refusal), before any other
+change validation, the server compares `expected_updated_at` against the stored `updated_at` at
+millisecond precision (`getTime()`). A mismatch rejects with `409 conflict.stale_write` and
+`detail: { current_updated_at }`, writing nothing and emitting no audit event. Omitting
+`expected_updated_at` preserves prior behavior. Every effective row write (PATCH update, archive,
+and startup sync rename) advances `updated_at` by at least 1 ms over the stored value at
+millisecond precision even within the same clock tick; an effective no-op keeps `updated_at`
+unchanged and writes no audit event, so a client can tell from the returned `updated_at` whether
+its own call changed the row. Replaying a stored idempotent response for `POST /managed-systems`,
+`PATCH /managed-systems/:id`, or `POST /managed-systems/:id/archive` re-checks current
+`workspace.admin` authorization before returning the stored answer (`403 permission.denied` if
+revoked or denied), and a same-key replay after a successful PATCH returns the stored `200` answer
+rather than `conflict.stale_write`.
 
 `GET /managed-systems/space-links` (#1289 node j) is session-only too and workspace-scoped:
 `{ items: [{ space_id, managed_system_id, declared }], platform_managed_system_id: uuid | null }`,
@@ -234,7 +250,7 @@ Decision: [ADR-0110](../../../adr/0110-platform-feature-roles-and-scope.md) deci
 
 **`core.space_links`.** `(workspace_id, space_id)` primary key, `managed_system_id`, `declared`, `updated_at`; `platform_app` has `SELECT, INSERT, UPDATE`. It is navigation and default-selection metadata only: no permission check reads it, and the link never grants access (ADR-0068 decision 1). Owned by `managed-systems/` (schema `db/schema/space-links.ts`).
 
-**Startup sync** (`managed-systems/platform-systems-sync.ts`, `createPlatformSystemsSync(...).run()`). `index.ts` calls it after the runtime role guards and before pg-boss and HTTP; `buildServer` never calls it. One transaction under `pg_advisory_xact_lock(hashtext('platform-systems-sync'), hashtext(workspace_id))` (`lockPlatformSystemsSync`; `POST /managed-systems/:id/archive` takes the same lock before its eligibility read, so a re-declared link and an archive of that system cannot interleave):
+**Startup sync** (`managed-systems/platform-systems-sync.ts`, `createPlatformSystemsSync(...).run()`). `entrypoints/run-core-server.ts` calls it after the runtime role guards and before pg-boss and HTTP; `buildServer` never calls it. One transaction under `pg_advisory_xact_lock(hashtext('platform-systems-sync'), hashtext(workspace_id))` (`lockPlatformSystemsSync`; `POST /managed-systems/:id/archive` takes the same lock before its eligibility read, so a re-declared link and an archive of that system cannot interleave):
 
 1. A missing workspace or `system` actor logs a warning and skips (no crash). Production starts the backend before the `bootstrap` job creates that actor, so the first start skips; restart the backend after `bootstrap` (see [oidc-and-images](../../../../ops/platform-api/docs/release/oidc-and-images.md) «Production stack»).
 2. Ensure 「플랫폼」: the active row with key `platform`, else insert slug `platform`, name `플랫폼`. An active row with slug `platform` but no registry key is logged as a conflict and skipped, never adopted.

@@ -6,7 +6,6 @@
 // nothing answers `ok` with the current version and writes no audit row. Every status-dependent refusal is a `MenuActionInvalidError`.
 // Not here: baselines, suites, runs, comparison, review labels (nodes b-d). A candidate holds data references only: no field takes code.
 
-import type { AuditEventType } from '@ap/feature-shared';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
@@ -18,6 +17,7 @@ import {
 } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_DATASETS_AUDIT_EVENTS, type LogDatasetsAuditEvent } from './audit-events.js';
 import type { LogDatasetsDeps } from './deps.js';
 import { summarizeAvailability } from './domain/availability.js';
 import {
@@ -55,7 +55,7 @@ const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_DATASETS_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(
@@ -67,7 +67,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
   const record = (
     tx: Tx,
     actor: PlatformActor,
-    eventType: AuditEventType,
+    eventType: LogDatasetsAuditEvent,
     subjectType: 'dataset' | 'dataset_revision' | 'dataset_candidate',
     subjectId: string,
     detail: Record<string, unknown>,

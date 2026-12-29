@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatFeedTime, I18nProvider, type AuditMore } from '@ap/kernel';
 import type { AuditEvent } from '@ap/contracts';
@@ -76,6 +76,22 @@ describe('AuditTimeline older pages (ADR-0085)', () => {
   const again = (view: ReturnType<typeof mount>, events: readonly AuditEvent[], m: AuditMore) => view.rerender(<I18nProvider><AuditTimeline events={events} more={m} /></I18nProvider>);
   const BUTTON = '이전 변경 이력 더 보기';
   const ids = () => screen.getAllByRole('listitem').map(li => li.textContent?.match(/actor-([a-z]\d)/)?.[1]);
+
+  it('renders metadata from the original events and describes the row reached by keyboard paging', () => {
+    const page = [{ ...MORE[0]!, metadata: 'Synthetic category' }, MORE[1]!];
+    const renderRowMetadata = vi.fn((event: AuditEvent & { metadata?: string }) => event.metadata ? <span>{event.metadata}</span> : null);
+    const view = render(<I18nProvider><AuditTimeline events={FIRST} more={more()} renderRowMetadata={renderRowMetadata} /></I18nProvider>);
+    screen.getByRole('button', { name: BUTTON }).focus();
+    view.rerender(<I18nProvider><AuditTimeline events={[page[1]!, ...FIRST, page[0]!]} more={more({ last: { seq: 1, added: 2, firstId: 'e3' } })} renderRowMetadata={renderRowMetadata} /></I18nProvider>);
+    const rows = screen.getAllByRole('listitem');
+    const metadataRow = rows.find(row => within(row).queryByText('actor-e3'))!;
+    const plainRow = rows.find(row => within(row).queryByText('actor-e2'))!;
+    expect(renderRowMetadata.mock.calls.some(([event]) => event === page[0])).toBe(true);
+    expect(metadataRow).toHaveFocus();
+    expect(within(metadataRow).getByText('Synthetic category')).toBeVisible();
+    expect(metadataRow).toHaveAccessibleDescription('Synthetic category');
+    expect(plainRow).not.toHaveAttribute('aria-describedby');
+  });
 
   it('renders exactly the plain list without `more`: no control, no status region, no focus targets', () => {
     const { container } = mount(FIRST);

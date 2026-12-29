@@ -2,7 +2,7 @@ import {
   ALIAS_RULE_LEVELS, SAMPLE_WINDOW_STATES, TYPE_DICTIONARY_LEVELS,
   type AliasRuleLevel, type TypeDictionaryLevel,
 } from '@ap/feature-shared/enums';
-import type { EquipmentLayoutDocument, TemplateDocument } from '@eqv/core';
+import { EQUIPMENT_ID_PATTERN, type EquipmentLayoutDocument, type TemplateDocument } from '@eqv/core';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -29,8 +29,8 @@ export const eqvSchema = pgSchema('eqv');
 
 const REVISION_PATTERN = "'^sha256:[0-9a-f]{64}$'";
 const ID_PATTERN = "'^[a-z][a-z0-9]*(-[a-z0-9]+)*$'";
-// Copy of the @ap/contracts equipment ID pattern, pinned by equipment-id-drift.test.ts.
-const EQUIPMENT_ID_PATTERN = "'^[A-Za-z0-9]{1,10}$'";
+// The platform equipment ID rule through `@eqv/core`; equipment-id-drift.test.ts pins the CHECK to @ap/contracts. A changed rule needs a migration.
+const EQUIPMENT_ID_SQL = `'${EQUIPMENT_ID_PATTERN.source}'`;
 
 export const layoutDrafts = eqvSchema.table(
   'layout_draft',
@@ -116,7 +116,7 @@ export const equipment = eqvSchema.table(
   (t) => ({
     pk: primaryKey({ name: 'equipment_pk', columns: [t.workspaceId, t.equipmentId] }),
     modelIdx: index('equipment_workspace_model_idx').on(t.workspaceId, t.modelId),
-    idCheck: check('equipment_equipment_id_check', sql`${t.equipmentId} ~ ${sql.raw(EQUIPMENT_ID_PATTERN)}`),
+    idCheck: check('equipment_equipment_id_check', sql`${t.equipmentId} ~ ${sql.raw(EQUIPMENT_ID_SQL)}`),
     labelCheck: check('equipment_label_check', sql`char_length(btrim(${t.label})) between 1 and 200`),
   }),
 );

@@ -2,13 +2,16 @@ import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FocusEvent, ReactNode, Ref } from 'react';
 import { Download, MoreHorizontal, Table2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated, isFocusUnclaimed } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { DockChartCloseMore, DockChartToolbarWidth, type DockChartLayoutActions } from '../dock/DockChartHead';
+import { programmaticFocus } from '../dock/programmaticFocus';
 import { useElementSize } from '../state/useElementSize';
 import { revealHorizontally } from '../visibleArea';
 import { useInQueryPanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { chartToolVariant } from './chartChrome';
+import { fillPart } from './usePanelFit';
 
 type Props = {
   heading: ReactNode;
@@ -37,11 +40,12 @@ type Props = {
 };
 
 export function ChartInteractionToolbar(p: Props) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
+  const shared = useMessages(COMPONENTS_MESSAGES);
   const moreLabelId = useId();
   const moreLabel = chartMoreLabel(m('chartMoreFor'), p.chartTitleId, `${moreLabelId}-trigger`);
   const dialogLabel = chartMoreLabel(m('chartMoreDialogFor'), p.chartTitleId, `${moreLabelId}-dialog`);
-  const more = m('chartMore');
+  const more = shared('chartMore');
   const handedOffFocus = useRef(false);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const docked = p.dockMaximize !== undefined;
@@ -49,15 +53,15 @@ export function ChartInteractionToolbar(p: Props) {
   const dockToolsOverflow = useIsTruncated(dockToolsRow);
   const inQueryPanel = useInQueryPanel();
   const layoutActions = p.dockLayoutActions;
+  const showMore = Boolean(p.secondary || layoutActions);
   // The pane trigger this ⋯ replaced held focus: take it over unless the user already moved it elsewhere (#3095).
   useLayoutEffect(() => {
     if (!layoutActions?.claimFocus?.()) return;
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
-    moreTrigger.current?.focus();
+    if (!isFocusUnclaimed()) return;
+    programmaticFocus(() => { moreTrigger.current?.focus(); }, 'recovery');
   }, [layoutActions]);
   const exportMenu = p.exportCsv && <ChartExportMenu compact={p.compact} exportCsv={p.exportCsv} tools={p.exportTools} disabled={p.exportDisabled} />;
-  return <header data-tools-reveal={p.toolsReveal} className={cn(
+  return <header {...fillPart('toolbar')} data-tools-reveal={p.toolsReveal} className={cn(
     'flex shrink-0 items-center gap-1 break-keep',
     p.compact ? 'min-w-0 px-2 pt-1' : 'flex-wrap px-4 pt-3',
     docked && 'grid h-full min-w-0 grid-cols-[minmax(min-content,1fr)] grid-rows-1 gap-3 py-0 ps-2 pe-1',
@@ -85,13 +89,13 @@ export function ChartInteractionToolbar(p: Props) {
           docked && 'pointer-events-none min-w-0 p-1 opacity-0 focus-within:opacity-100 [&>*]:shrink-0')}>
         {p.zoom}{p.brush}{p.reset}{p.compare}{p.annotate}{docked && exportMenu}
       </div>
-      {(p.table || p.exportCsv || p.secondary) && <div data-chart-toolbar-tail className={cn(!docked && 'ml-auto', 'flex shrink-0 items-center gap-1')}>
+      {(p.table || p.exportCsv || showMore) && <div data-chart-toolbar-tail className={cn(!docked && 'ml-auto', 'flex shrink-0 items-center gap-1')}>
         {p.table && (docked
           ? <DockedChartTableToggle {...p.table} />
           : <ChartTableToggle {...p.table} compact={p.compact} />)}
         {!docked && exportMenu}
         {p.dockMaximize}
-        {p.secondary && <ChartMoreScope detached={inQueryPanel && p.dockLayoutActions !== undefined}><Popover open={p.secondaryOpen} onOpenChange={open => {
+        {showMore && <ChartMoreScope detached={inQueryPanel && p.dockLayoutActions !== undefined}><Popover open={p.secondaryOpen} onOpenChange={open => {
           if (open) handedOffFocus.current = false;
           p.onSecondaryOpenChange?.(open);
         }}>
@@ -165,7 +169,7 @@ function DockedChartTableToggle(table: NonNullable<Props['table']>) {
 
 /** `표로 보기`: the chart tool row's table toggle, shared by the Frame, category and canvas charts (#2792). */
 export function ChartTableToggle({ shown, toggle, compact = false, disabled, buttonRef }: { shown: boolean; toggle: () => void; compact?: boolean; disabled?: boolean; buttonRef?: Ref<HTMLButtonElement> }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   return <Button ref={buttonRef} type="button" variant={chartToolVariant(compact, shown)} size={compact ? 'icon-xs' : 'toolbar'} aria-label={m('chartShowAsTable')} title={m('chartShowAsTable')} aria-pressed={shown} disabled={disabled} onClick={toggle}>
     <Table2 className="size-3.5" aria-hidden />{!compact && <span className="t-chart-tool">{m('chartShowAsTable')}</span>}
   </Button>;
@@ -194,7 +198,7 @@ type GestureOptions = {
 };
 
 export function useChartGestureHint({ point, additive = true, drill, range = false, brushing = false }: GestureOptions) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const gestures: string[] = [];
   if (point && !brushing) gestures.push(m('chartHintSelect'));
   if (point && additive && !brushing) gestures.push(m('chartHintAdd'));
@@ -203,7 +207,7 @@ export function useChartGestureHint({ point, additive = true, drill, range = fal
   return gestures.join(' · ');
 }
 
-export function ChartGestureHint({ compact, ...options }: GestureOptions & { compact: boolean }) {
-  const hint = useChartGestureHint(options);
-  return !!hint && <p className={cn('shrink-0 py-0.5 text-xs text-text-secondary break-keep', compact ? 'px-2' : 'px-4')}>{hint}</p>;
+/** `hidden`: a low panel keeps the hint in the info tip of the heading. */
+export function ChartGestureHint({ compact, hint, hidden }: { compact: boolean; hint: string; hidden: boolean }) {
+  return !!hint && <p {...fillPart('hint')} hidden={hidden} className={cn('shrink-0 py-0.5 text-xs text-text-secondary break-keep', compact ? 'px-2' : 'px-4')}>{hint}</p>;
 }

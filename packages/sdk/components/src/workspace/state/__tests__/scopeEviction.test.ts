@@ -1,7 +1,9 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import { readWorkspace } from '../read';
-import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, writeWorkspacePreference } from '../storage';
+import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
+import { holdWorkspace, readWorkspaceRecord } from '../store';
 import type { Ctx, WorkspaceState } from '../types';
+import { testEnv, testView, writeThroughStore } from './storeTestHelper';
 
 const keys = standaloneWorkspaceKeys('scope-eviction');
 const primary = { type: 'group' as const, panels: ['a'], active: 'a' };
@@ -12,22 +14,26 @@ const root = {
 const base: WorkspaceState = { version: 2, preset: 'main', layout: { mode: 'fit', root: primary } };
 const updated: WorkspaceState = { version: 2, preset: 'main', layout: { mode: 'fit', root } };
 const saved: WorkspaceState = { ...updated, layout: { mode: 'fit', root: { ...root, sizes: [300_000, 700_000] } } };
+const retained: WorkspaceState = { ...updated, layout: { mode: 'fit', root: { ...root, sizes: [600_000, 400_000] } } };
 
-function setup() {
+function setup(storage?: PanelWorkspaceStorage) {
   const values = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value); },
+  const target: PanelWorkspaceStorage = storage ?? {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value); },
   };
-
-  writeWorkspacePreference(keys, base, storage);
-  const target = (id: string) => scopedWorkspaceStorage(id, storage);
-  const read = (id: string) => readWorkspacePreference(keys, target(id));
-  const write = (id: string, record = updated) => writeWorkspacePreference(keys, record, target(id));
+  writeThroughStore(keys, base, null, target);
+  const read = (id: string) => readWorkspaceRecord(keys, target, id).input;
+  const write = (id: string, record = updated) => writeThroughStore(keys, record, id, target);
   write('old', saved);
-  write('retained', { ...updated, layout: { mode: 'fit', root: { ...root, sizes: [600_000, 400_000] } } });
-  return { read, write };
+  write('retained', retained);
+  return { read, write, target };
 }
+
+afterEach(() => {
+  localStorage.removeItem(keys.current);
+  localStorage.removeItem(`${keys.current}:scopes`);
+});
 
 it('falls back to the unscoped layout after evicting a scope updated in v2', () => {
   const { read, write } = setup();
@@ -54,11 +60,23 @@ it('preserves a retained v2 scope until enough newer scopes evict it', () => {
   expect(read('retained')).toEqual(base);
 });
 
+it('reopens an evicted scope that was mounted as the base record', () => {
+  const { read, write, target } = setup();
+  const holder = holdWorkspace(keys, target, () => {});
+  try {
+    holder.present(testView(saved, 'old', null, ['a', 'b']), testEnv(keys, ['a', 'b']));
+    expect(read('old')).toEqual(saved);
+    for (let i = 0; i < 8; i++) write(`new-${i}`);
+    expect(read('old')).toEqual(base);
+  } finally {
+    holder.release();
+  }
+});
+
 it('starts a scoped v2 index in browser storage without any v1 data', () => {
-  writeWorkspacePreference(keys, base);
-  const scoped = scopedWorkspaceStorage('new');
-  expect(readWorkspacePreference(keys, scoped)).toEqual(base);
-  writeWorkspacePreference(keys, updated, scoped);
-  expect(readWorkspacePreference(keys, scoped)).toEqual(updated);
-  expect(readWorkspacePreference(keys, scopedWorkspaceStorage('other'))).toEqual(base);
+  writeThroughStore(keys, base, null, localStorage);
+  expect(readWorkspaceRecord(keys, localStorage, 'new').input).toEqual(base);
+  writeThroughStore(keys, updated, 'new', localStorage);
+  expect(readWorkspaceRecord(keys, localStorage, 'new').input).toEqual(updated);
+  expect(readWorkspaceRecord(keys, localStorage, 'other').input).toEqual(base);
 });

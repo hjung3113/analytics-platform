@@ -1,6 +1,8 @@
 // Params of the reverse lookup of an evidence location (#1470): `(fileRef, line, fileSha256)` plus a 0-based page. Pure and DB-free.
 // A refused value is described by its field name, never echoed (a file reference is a customer path).
 
+import type { EvidenceRef } from '@ap/feature-shared';
+
 import { unsafeText } from '../../../lib/text-safety.js';
 import { FILE_REF_MAX } from './sample-set.js';
 
@@ -8,10 +10,7 @@ export const EVIDENCE_LINK_PARAM_KEYS = ['fileRef', 'line', 'fileSha256', 'page'
 export const EVIDENCE_LINK_PAGE_SIZE_DEFAULT = 50;
 export const EVIDENCE_LINK_PAGE_SIZE_MAX = 100;
 
-export interface EvidenceLinkQuery {
-  fileRef: string;
-  line: number;
-  fileSha256: string;
+export interface EvidenceLinkQuery extends EvidenceRef {
   page: number;
   pageSize: number;
 }

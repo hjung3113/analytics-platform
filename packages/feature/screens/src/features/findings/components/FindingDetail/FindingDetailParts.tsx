@@ -20,7 +20,7 @@ export type FindingDetailView =
   | { kind: 'error' }
   | { kind: 'full'; finding: FindingDto };
 
-/** Nothing in the Finding detail asks before closing, so there is no `requestClose` (not `ClosableDetailParts`). */
+/** The forms inside ask through the host's guard when a close changes the address, so there is no `requestClose` (not `ClosableDetailParts`). */
 export type FindingDetailParts = DetailParts & { view: FindingDetailView };
 
 export interface UseFindingDetailPartsArgs extends DetailPartsOptions {

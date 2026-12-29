@@ -319,6 +319,37 @@ describe.skipIf(!runIntegration)('attempt diagnostics (#1815 B1)', { timeout: 30
       expect((await grant(false)).outcome).toBe('ok');
     }
   });
+  it('returns the exact populated diagnostic document, list row and item table shapes', async () => {
+    const s = await succeeded();
+    const [{ id: ruleResultId }] = (await sql("select id from log_lifecycle.rule_result where attempt_id = $1 and rule_id = 'R1'", [s.attemptId])).rows;
+    expect((await write(s.requestId)).statusCode).toBe(200);
+    expect((await grant(true)).outcome).toBe('ok');
+    try {
+      const identity = { producer: 'synthetic', itemKey: itemQuery(s.attemptId).itemKey, origin: 'rule', ruleResultId, bodyState: 'live' };
+      const list = await read('diagnostics', { attemptId: s.attemptId }, user);
+      expect(list.data).toEqual({
+        access: 'granted',
+        documents: [{ producer: 'synthetic', producerVersion: '1.0', schemaVersion: 1, itemCount: 1, createdAt: expect.any(String) }],
+        rows: [{ ...identity, title: TEXT, evidenceCount: 1, tableCount: 1, rowCounts: [200] }],
+        total: 1,
+      });
+      const detail = await read('diagnosticItem', itemQuery(s.attemptId), user);
+      expect(detail.data).toEqual({
+        item: {
+          ...identity,
+          title: TEXT,
+          explanation: TEXT,
+          evidenceRefs: [{ fileRef: FILES()[0]?.fileRef, line: 1, fileSha256: H('a') }],
+          tables: [{
+            tableKey: 'data', title: TEXT, columns: [{ key: 'value', label: TEXT, type: 'string' }],
+            totalRows: 200, rowOffset: 0, rows: Array.from({ length: 100 }, () => ({ value: TEXT })),
+          }],
+        },
+      });
+    } finally {
+      expect((await grant(false)).outcome).toBe('ok');
+    }
+  });
   it('returns null for hidden/unknown/suite attempts and refuses token reads', async () => {
     const s = await succeeded();
     expect((await write(s.requestId)).statusCode).toBe(200);

@@ -11,7 +11,7 @@
 
 - Compare가 사용 가능하고 켜졌을 때 범례를 현재 기간과 이전 기간 그룹으로 나눈다. 두 이름은 기존 i18n 사전을 사용한다. Compare가 꺼져 있거나 사용할 수 없으면 일반 범례를 표시한다.
 - 현재 기간 선은 Consumer가 선언한 `dashed` 값을 유지한다. 실선은 `'solid'`, 대시는 `[8, 4]`다. 이전 기간은 대응하는 선언을 따라 실선에 점선 `[2, 2]`, 대시에 대시-점선 `[8, 3, 2, 3]`을 적용한다. ECharts 선과 SVG 범례는 같은 배열을 사용한다.
-- 막대 범례는 12px 채움 사각형과 2px 외곽선을 사용한다. `chart-remainder`의 외곽선에는 `border-control`을 사용한다.
+- 채움 견본은 [Chart §16.02](../contract/chart/16-02-mark-axis-grid-defaults.md)를 따른다. `chart-remainder`의 외곽선에는 `border-control`을 사용한다.
 - 얇은 이전 기간 amber 선과 외곽선에는 `cat-amber-stroke`(`#b45309`, RGB `180 83 9`)를 사용한다. 이 토큰은 마크용이며 작은 글자에는 쓰지 않는다. card/canvas/sunken 대비는 4.93:1 / 4.67:1 / 4.50:1이다.
 - P95 기준 `markLine`과 라벨은 언제나 `text-secondary`로 표시한다.
 - cycle-time 상세의 이전 시리즈를 현재 대응 항목에 맞춘다. P50은 non-dashed, P95는 dashed로 선언하고 이전 P95는 `cat-amber`를 사용한다. Productivity Overview의 cycle-time P95도 dashed로 두되 Compare manifest는 끈 상태로 둔다.

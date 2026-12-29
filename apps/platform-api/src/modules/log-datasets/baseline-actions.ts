@@ -10,7 +10,6 @@
 
 import { isDeepStrictEqual } from 'node:util';
 
-import type { AuditEventType } from '@ap/feature-shared';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
@@ -22,6 +21,7 @@ import {
 } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_DATASETS_AUDIT_EVENTS, type LogDatasetsAuditEvent } from './audit-events.js';
 import { DATASET_MANAGE_MENU_PERMISSION, DATASET_MANAGE_PERMISSION } from './dataset-actions.js';
 import type { LogDatasetsDeps } from './deps.js';
 import { BASELINE_INPUT_KEYS, type BaselineInput, type BaselineOp, parseBaselineInput, validateBaselineInput } from './domain/baseline-input.js';
@@ -53,7 +53,7 @@ const INVALIDATES = ['logDataset.datasetDetail', 'logDataset.baselines', 'logDat
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
 export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_DATASETS_AUDIT_EVENTS);
 
   const allowed = async (actor: PlatformActor, tx: Tx, capability: typeof DATASET_MANAGE_PERMISSION | typeof BASELINE_APPROVE_PERMISSION) =>
     // A User never holds this capability, even with a live grant: the check service drops it for the CURRENT role (#1531, `NOT_FOR_USER_ROLE`).
@@ -63,7 +63,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
       await deps.checkService.checkCapability(actor, capability, { workspace_id: actor.workspace_id }, { tx }),
     ).allow;
 
-  const record = (tx: Tx, actor: PlatformActor, eventType: AuditEventType, subjectId: string, detail: Record<string, unknown>) =>
+  const record = (tx: Tx, actor: PlatformActor, eventType: LogDatasetsAuditEvent, subjectId: string, detail: Record<string, unknown>) =>
     audit.record(tx, {
       workspace_id: actor.workspace_id,
       actor_id: actor.actor_id,

@@ -1,7 +1,6 @@
 // Log rules audit detail schemas (#1491, design docs/design/features/log-rules/README.md §5.1, ADR-0122). Non-sensitive
 // and body-free: the source system, counts, the report digest and the outcome — never a rule key, title, summary or
 // target. The token id is added by the audit service from the request's auth context.
-// Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
 

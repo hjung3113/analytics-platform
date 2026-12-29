@@ -1,7 +1,7 @@
-import type { ResponsibilityDefaultFailure } from '@ap/feature-shared';
+import type { FindingOwnerCandidates, ResponsibilityDefaultFailure } from '@ap/feature-shared';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
-import { lockWorkspaceActor } from '../auth/index.js';
+import { listWorkspaceInternalMembers, lockWorkspaceActor, type WorkspaceActor } from '../auth/index.js';
 import { findResponsibilityTeam } from '../core/responsibility-read-projections.js';
 import {
   type LockedManagedSystem,
@@ -35,23 +35,64 @@ export async function validateOwner(
   if (!actorId) return null;
   const candidate = await lockWorkspaceActor(tx, { workspaceId, actorId });
   if (!candidate) return 'foreign_workspace';
-  if (!isFindingOwnerActorType(candidate.actor_type)) return 'ineligible_actor';
-  const candidateActor = {
-    actor_id: candidate.id,
-    workspace_id: workspaceId,
-    role_level: candidate.role_level,
-  };
-  return (
-    await checkFindingManage(
-      deps.checkService,
-      candidateActor,
-      ms.id,
-      { requireElevatedRole: false },
-      { tx },
-    )
-  ).allow
+  return (await canHoldFindingOwnership(deps.checkService, workspaceId, ms.id, candidate, { tx }))
     ? null
     : 'ineligible_actor';
+}
+
+async function canHoldFindingOwnership(
+  checkService: Pick<CheckService, 'checkCapability'>,
+  workspaceId: string,
+  managedSystemId: string,
+  candidate: WorkspaceActor,
+  options?: Parameters<CheckService['checkCapability']>[3],
+): Promise<boolean> {
+  if (!isFindingOwnerActorType(candidate.actor_type)) return false;
+  const decision = await checkFindingManage(
+    checkService,
+    {
+      actor_id: candidate.id,
+      workspace_id: workspaceId,
+      role_level: candidate.role_level,
+    },
+    managedSystemId,
+    { requireElevatedRole: false },
+    options,
+  );
+  return decision.allow;
+}
+
+export async function listEligibleFindingOwnerActors(
+  tx: Tx,
+  checkService: CheckService,
+  workspaceId: string,
+  managedSystemId: string,
+): Promise<FindingOwnerCandidates['actors']> {
+  const members = await listWorkspaceInternalMembers(tx, workspaceId);
+  const snapshot = await checkService.loadCapabilitySnapshot(
+    members.map((member) => ({
+      actor_id: member.id,
+      workspace_id: workspaceId,
+      role_level: member.role_level,
+    })),
+    ['finding.manage'],
+    { tx },
+  );
+  const batchedCheck: Pick<CheckService, 'checkCapability'> = {
+    async checkCapability(actor, capability) {
+      return snapshot.decision(actor, capability, { managedSystemId });
+    },
+  };
+  const decisions = await Promise.all(
+    members.map((member) => canHoldFindingOwnership(batchedCheck, workspaceId, managedSystemId, {
+      ...member,
+      actor_type: 'internal_member',
+    })),
+  );
+  return members
+    .filter((_, index) => decisions[index])
+    .sort((a, b) => a.display_name.localeCompare(b.display_name) || a.id.localeCompare(b.id))
+    .map(({ id, display_name }) => ({ id, display_name }));
 }
 
 export async function resolveOwner(

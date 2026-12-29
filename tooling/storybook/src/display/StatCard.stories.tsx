@@ -55,3 +55,16 @@ export const ComparisonAndTrend: Story = {
     />)}
   </div>,
 };
+
+/** 좁은 칸의 각주: 잘리지 않고 다음 줄로 넘어간다. */
+export const NarrowFootnote: Story = {
+  render: () => <StatCard
+    label="처리량"
+    value={108}
+    unit="건"
+    caption="주간 집계 · v3"
+    footnote="완료 시각 기준이며 점검 중인 장비의 작업은 집계에서 뺍니다"
+    comparison={{ kind: 'absolute', current: 108, previous: 120, formatValue: value => `${value}건`, formatChange: magnitude => `${magnitude}건` }}
+    trend={[120, 108]}
+  />,
+};

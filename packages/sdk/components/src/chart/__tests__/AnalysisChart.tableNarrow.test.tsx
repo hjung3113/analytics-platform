@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
-import { AnalysisChart, type ChartSpec, type HeatmapSpec } from '../AnalysisChart';
+import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
+import type { HeatmapSpec } from '../heatmapOption';
 import type { EChartProps } from '../EChart';
 
 vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => <div role="img" aria-label={props.ariaLabel} /> }));
@@ -24,7 +25,7 @@ const withReason: HeatmapSpec = { ...heat, cells: heat.cells.map(cell => ({ ...c
 const histogram = { kind: 'histogram', xLabel: 'Duration', xUnit: 's', bins: [{ start: 6, end: 7, count: 2 }, { start: 7, end: 8, count: 3 }], binStatus: () => ({ tone: 'warning', label: '보정 중', reason }) } satisfies ChartSpec;
 
 it.each([
-  ['box plot outlier list', box, 'Box', '이상치'],
+  ['box plot outlier list', box, 'Box', '이상치 (초)'],
   ['heatmap status reason', withReason, 'Heat', '상태'],
   ['histogram status reason', histogram, 'Hist', '상태'],
 ])('wraps a long %s while the short columns stay on one line (#3655)', async (_name, spec, title, header) => {
@@ -49,7 +50,7 @@ it('keeps the chart table cell spacing and one line per cell in the table view (
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   const table = screen.getByRole('table');
   const head = within(table).getAllByRole('columnheader');
-  expect(head.map(cell => cell.textContent)).toEqual(['x', 'y', '값', '범주', '선택']);
+  expect(head.map(cell => cell.textContent)).toEqual(['x', 'y', '값 (초)', '범주', '선택']);
 
   // Cell spacing: every header and cell has the chart tables' side padding.
   const cells = within(table).getAllByRole('cell');

@@ -5,10 +5,9 @@
  * `console:access` (the `workspace-admin` rule) AND `features:access` (declared redundantly while the feature space still gates it; it stays when the space goes) keep the section out of reach for non-admins; the screens' own `PermissionGate` stays a display hint (the backend decides).
  * 권한 요청 검토 is the group's one primary menu. The paths stay under `/operations/` (the 운영 콘솔 space) and never alias `/admin/*`.
  */
-import { lazy } from 'react';
 import { KeyRound, FileCheck2, KeySquare, Layers, ListTree } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, carrySetId, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 
 /** The app's `features` carry set (`managedSystem` list scope + `returnTo`); declared in the app's registry call, joined here per menu. */
 const FEATURES_CARRY_SET = carrySetId('features');
@@ -22,7 +21,7 @@ export const manifests: MenuEntry[] = [
     path: '/operations/permission-request-review', icon: FileCheck2, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['tab', 'focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeaturePermissionRequests')),
+    component: screenModule(() => import('./pages/FeaturePermissionRequests')),
   },
   {
     id: 'permission-grants', group: GROUP, label: { ko: '부여 목록', en: 'Grants' },
@@ -30,7 +29,7 @@ export const manifests: MenuEntry[] = [
     path: '/operations/permission-grants', icon: KeyRound, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['tab', 'focus', 'grantCapability', 'grantSystem', 'grantSite', 'grantRoom', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeaturePermissionGrants')),
+    component: screenModule(() => import('./pages/FeaturePermissionGrants')),
   },
   {
     id: 'permission-groups', group: GROUP, label: { ko: '권한 그룹', en: 'Permission groups' },
@@ -38,7 +37,7 @@ export const manifests: MenuEntry[] = [
     path: '/operations/permission-groups', icon: Layers, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['tab', 'focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeaturePermissionGroups')),
+    component: screenModule(() => import('./pages/FeaturePermissionGroups')),
   },
   {
     id: 'department-rules', group: GROUP, label: { ko: '부서 규칙', en: 'Department rules' },
@@ -46,13 +45,13 @@ export const manifests: MenuEntry[] = [
     path: '/operations/department-rules', icon: ListTree, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['focus', 'managedSystem', 'returnTo'], carrySet: FEATURES_CARRY_SET,
-    component: lazy(() => import('./pages/FeatureDepartmentRules')),
+    component: screenModule(() => import('./pages/FeatureDepartmentRules')),
   },
   {
     id: 'service-tokens', group: GROUP, label: { ko: '서비스 토큰', en: 'Service tokens' },
     description: { ko: '플랫폼 토큰 조회·폐기와 system Actor 토큰 발급', en: 'Review workspace tokens and issue system Actor tokens' },
     path: '/operations/service-tokens', icon: KeySquare, permission: 'console:access', additionalPermissions: ['features:access'], requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['noExpiry', 'kind'],
-    component: lazy(() => import('./pages/ServiceTokens')),
+    component: screenModule(() => import('./pages/ServiceTokens')),
   },
 ];

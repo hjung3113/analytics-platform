@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef, type KeyboardEvent, type Ref } from 'react';
+import { useCallback, useContext, useRef, type AriaAttributes, type KeyboardEvent, type Ref } from 'react';
 import { Search, X } from 'lucide-react';
 import { Button } from '../components/Button.js';
 import { Input } from '../components/shadcn/input.js';
@@ -12,7 +12,9 @@ import { cn } from '../utils/cn.js';
 import { SearchInputSizeContext } from '../toolbar/ToolbarSearchSizeProvider.js';
 import { useImeEnterGuard } from './useImeEnterGuard.js';
 
-export interface SearchInputProps {
+export interface SearchInputProps extends Pick<AriaAttributes, 'aria-activedescendant' | 'aria-autocomplete' | 'aria-controls' | 'aria-expanded'> {
+  /** Semantics for a controlled search that owns a suggestion list. */
+  role?: 'combobox';
   messages?: Partial<{ placeholder: string; disabled: string; clear: string }>;
   placeholder?: string;
   size?: 'default' | 'toolbar';
@@ -59,6 +61,11 @@ export function SearchInput({
   onKeyDown,
   size,
   'aria-label': ariaLabel,
+  role,
+  'aria-activedescendant': activeDescendant,
+  'aria-autocomplete': autocomplete,
+  'aria-controls': controls,
+  'aria-expanded': expanded,
   clearLabel = messages?.clear ?? DEFAULT_MESSAGES.clear,
 }: SearchInputProps) {
   const defaultSize = useContext(SearchInputSizeContext);
@@ -128,6 +135,11 @@ export function SearchInput({
         ref={setInput}
         inputSize={inputSize}
         type="search"
+        role={role}
+        aria-activedescendant={activeDescendant}
+        aria-autocomplete={autocomplete}
+        aria-controls={controls}
+        aria-expanded={expanded}
         value={value}
         placeholder={placeholder}
         aria-label={ariaLabel ?? placeholder}

@@ -31,6 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  useFormSurface,
   useImeEnterGuard,
   type PermissionBlockedPanelProps,
 } from '@ap/ui';
@@ -336,6 +337,24 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
     discardDraft();
     setOpen(false);
   };
+  const dirty = submitted === null && (
+    reason.trim().length > 0 ||
+    expiration !== '' ||
+    (!exactTarget && (draftScopeKind !== initialScopeKind || draftScopeRoom !== initialScopeRoom))
+  );
+  const surface = useFormSurface({
+    values: { reason, expiration, draftScopeKind, draftScopeRoom },
+    dirty,
+    active: open || dirty,
+    modal: true,
+    leaves: 'path',
+    onSubmit: () => {},
+    onRouteDiscard: () => {
+      setReason('');
+      setExpiration('');
+      closeDialog();
+    },
+  });
   const accessGranted = props.onAccessGranted !== undefined;
   const handleAccessGranted = useEffectEvent(() => {
     closeDialog();
@@ -383,6 +402,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
       setErrorMessage(null);
       setConflict(null);
       const showReceipt = () => {
+        surface.markSaved();
         setSubmitted({
           id: result.id,
           status: result.status,
@@ -819,6 +839,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
         </Button>
       )}
       {dialog}
+      {surface.confirmation}
     </div>
   );
 }

@@ -3,15 +3,17 @@
 // `core.audit_log` only through the allowlisted projection (core/audit), never directly.
 
 import type { Db } from '../../db/client.js';
+import { isUuid } from '../../lib/input/fields.js';
 import {
+  type AuditActionMap,
+  type PlatformAuditAction,
   type PlatformAuditRow,
   platformAuditEvents,
   platformEntityAuditPage,
 } from '../core/audit/index.js';
 import type { CheckService } from '../permissions/check-service.js';
-import { createSelectedReadService } from '../permissions/index.js';
-import { AUDIT_ACTION_BY_EVENT_TYPE, type PlatformAuditAction } from './audit-actions.js';
-import { ENTITY_READABLE_TYPES, isUuid, parseAuditQuery } from './audit-query.js';
+import { createPermissionAdminTargetLabelReader } from '../permissions/index.js';
+import { parseAuditQuery } from './audit-query.js';
 import {
   ENTITY_AUDIT_PAGE_MAX,
   decodeEntityAuditCursor,
@@ -51,6 +53,8 @@ export interface PlatformAuditServiceDeps {
   checkService: CheckService;
   /** The shared read gate: `entityAudit` releases exactly what `getEntity` would. */
   entityReader: EntityReader;
+  /** The events this server knows; the projection drops a row of any other. */
+  auditActions: AuditActionMap;
 }
 
 function tokenScopeChanges(row: PlatformAuditRow): PlatformAuditEvent['changes'] {
@@ -61,8 +65,10 @@ function tokenScopeChanges(row: PlatformAuditRow): PlatformAuditEvent['changes']
   return undefined;
 }
 
-export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): PlatformAuditEvent {
+export function toAuditEvent(row: PlatformAuditRow, actions: AuditActionMap, targetLabel?: string): PlatformAuditEvent {
   const changes = { ...tokenScopeChanges(row), ...row.changes };
+  const action = actions[row.eventType];
+  if (!action) throw new Error(`audit event '${row.eventType}' has no platform action`);
   return {
     id: row.id,
     at: row.at,
@@ -71,7 +77,7 @@ export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): Platf
     ...(row.actorLabelIsLogin && { actorLabelIsLogin: true }),
     ...(row.actorIsTarget && { actorIsTarget: row.actorIsTarget }),
     ...(row.actorDisambiguation !== undefined && { actorDisambiguation: row.actorDisambiguation }),
-    action: AUDIT_ACTION_BY_EVENT_TYPE[row.eventType as keyof typeof AUDIT_ACTION_BY_EVENT_TYPE],
+    action,
     source: row.actorType === 'system' ? 'system' : 'user',
     target: {
       type: row.subjectType, id: row.subjectId, scopeId: null,
@@ -84,7 +90,7 @@ export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): Platf
 }
 
 export function createPlatformAuditService(deps: PlatformAuditServiceDeps) {
-  const { adminTargetLabel } = createSelectedReadService(deps);
+  const { adminTargetLabel } = createPermissionAdminTargetLabelReader(deps);
 
   async function auditTrail(
     actor: PlatformActor,
@@ -108,7 +114,7 @@ export function createPlatformAuditService(deps: PlatformAuditServiceDeps) {
       ...(query.source !== undefined ? { source: query.source } : {}),
       ...(query.from ? { from: query.from } : {}),
       ...(query.to ? { to: query.to } : {}),
-      actionByEventType: AUDIT_ACTION_BY_EVENT_TYPE,
+      actionByEventType: deps.auditActions,
       sort: query.sort,
       limit: query.pageSize,
       offset: BigInt(query.page - 1) * BigInt(query.pageSize),
@@ -117,8 +123,8 @@ export function createPlatformAuditService(deps: PlatformAuditServiceDeps) {
     const labels = new Map<string, Promise<string | undefined>>();
     const items = await Promise.all(rows.map(async row => {
       const permissionRequest = row.subjectType === 'permission_request';
-      if (!query.includeLabels || (!permissionRequest && !(ENTITY_READABLE_TYPES as readonly string[]).includes(row.subjectType))) {
-        return toAuditEvent(row);
+      if (!query.includeLabels || (!permissionRequest && !deps.entityReader.hasType(row.subjectType))) {
+        return toAuditEvent(row, deps.auditActions);
       }
       const key = `${row.subjectType}:${row.subjectId}`;
       let label = labels.get(key);
@@ -129,7 +135,7 @@ export function createPlatformAuditService(deps: PlatformAuditServiceDeps) {
             .then(gate => gate.ok ? gate.entity.title : undefined);
         labels.set(key, label);
       }
-      return toAuditEvent(row, await label);
+      return toAuditEvent(row, deps.auditActions, await label);
     }));
     return { outcome: 'ok', data: { items, total } };
   }
@@ -149,7 +155,7 @@ export function createPlatformAuditService(deps: PlatformAuditServiceDeps) {
       workspaceId: actor.workspace_id,
       subjectType: type,
       subjectId: id,
-      actionByEventType: AUDIT_ACTION_BY_EVENT_TYPE,
+      actionByEventType: deps.auditActions,
       after,
       limit: ENTITY_AUDIT_PAGE_MAX + 1,
     });
@@ -160,7 +166,7 @@ export function createPlatformAuditService(deps: PlatformAuditServiceDeps) {
       rows.length > ENTITY_AUDIT_PAGE_MAX && last
         ? encodeEntityAuditCursor(gate.ref, { at: last.at, id: last.id })
         : null;
-    return { outcome: 'ok', data: { events: page.map(row => toAuditEvent(row)), nextCursor } };
+    return { outcome: 'ok', data: { events: page.map(row => toAuditEvent(row, deps.auditActions)), nextCursor } };
   }
 
   return { auditTrail, entityAudit };

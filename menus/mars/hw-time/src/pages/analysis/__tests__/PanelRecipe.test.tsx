@@ -48,6 +48,14 @@ describe('panel recipe', () => {
     expect(recipeOf('trend')?.code?.files).toContainEqual({ name: 'RunTrendChart.tsx', lines });
   });
 
+  it('gives the trend a recipe and none of the answers the manifest also declares', async () => {
+    window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck');
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
+    const recipes = async (id: string) => within(await screen.findByRole('region', { name: `panel ${id}` })).queryAllByRole('button', { name: '이 패널 만든 방법' });
+    expect(await recipes('default-trend')).toHaveLength(1);
+    for (const id of ['motion-breakdown', 'motion-distribution', 'motion-equipment']) expect(await recipes(id)).toHaveLength(0);
+  });
+
   it.each(['inside', 'outside'] as const)('restores the same panel root only when focus is %s the recipe', async focus => {
     window.history.replaceState(null, '', '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck&pins=trend');
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><button>외부 대상</button><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);

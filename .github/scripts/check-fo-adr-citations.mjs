@@ -31,6 +31,9 @@ const MAX_FO = 72;
 
 // Runtime message strings kept bare on purpose: file -> exact trimmed lines (a new citation in the same file still fails).
 const RUNTIME_STRINGS = {
+  'apps/platform-api/src/db/__tests__/pgboss-schema.integration.test.ts': [
+    "'permitted via pgboss.create_queue from fops_app (ADR-0008); pre-create partitioned queues via a Drizzle ' +",
+  ],
   'packages/feature/screens/src/features/admin/settings/__tests__/workspace-settings-screen.test.tsx': [
     "expect(document.body.textContent).not.toMatch(/SELF_APPROVAL|ADR-0026|∩|합집합|교집합/);",
   ],
@@ -86,7 +89,7 @@ const RUNTIME_STRINGS = {
     "'WORKSPACE_ID env var is required. Generate a UUID and reuse it across migrate/seed/app boots so every record binds to the same Workspace per ADR-0006.',",
     "'fixture team that platform_app cannot insert per ADR-0019).',",
   ],
-  'apps/platform-api/src/server.ts': [
+  'apps/platform-api/src/composition/core-server.ts': [
     "'WORKSPACE_ID env var is required to build the server (ADR-0006 single seeded workspace).',",
     "'AUTH_PROVIDER=mock is not permitted in production (ADR-0006). Set AUTH_PROVIDER=oidc.',",
   ],

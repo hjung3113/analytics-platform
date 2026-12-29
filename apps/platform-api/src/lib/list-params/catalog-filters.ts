@@ -7,11 +7,11 @@
 // EXISTS element in the values, `notIn` = at least one element AND NOT EXISTS element in the values,
 // `isEmpty` = no element.
 
+import { isUuid } from '../input/fields.js';
 import { unsafeText } from '../text-safety.js';
 
 export const FILTER_VALUES_MAX = 200;
 export const FILTER_TEXT_MAX = 200;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type CatalogFilterOp = 'in' | 'notIn' | 'isEmpty' | 'isNotEmpty';
 
@@ -55,7 +55,7 @@ function validValue(spec: CatalogFilterFieldSpec, v: string): boolean {
       return v.trim() !== '' && v.length <= (spec.maxLength ?? FILTER_TEXT_MAX) && !unsafeText(v);
     case 'uuid':
     default:
-      return UUID.test(v) || (spec.literals ?? []).includes(v);
+      return isUuid(v) || (spec.literals ?? []).includes(v);
   }
 }
 

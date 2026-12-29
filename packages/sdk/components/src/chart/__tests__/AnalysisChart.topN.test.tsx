@@ -58,7 +58,7 @@ it('drops raw colors and duplicate IDs, filters legends by displayed tokens in c
     { label: 'Unused', colorToken: 'chart-series-2' }, { label: 'Used', colorToken: 'chart-series-1' }, { label: 'Duplicate', colorToken: 'chart-series-1' }, { label: 'Invalid', colorToken: 'rgb(1,2,3)' as never },
   ] }, false, 'ea');
   expect(data.rows.map(row => row.value)).toEqual([2]);
-  expect(data.legend.map(row => row.label)).toEqual(['Used (ea)']);
+  expect(data.legend.map(row => row.label)).toEqual(['Used']);
 });
 it('requests controlled collapse without changing the accepted value; carries it into uncontrolled mode', async () => {
   const onExpandedChange = vi.fn();

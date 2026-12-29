@@ -9,6 +9,7 @@ import type { PgBoss } from 'pg-boss';
 import type { Db } from '../../../db/client.js';
 import { stateLiteral } from '../../../db/schema/check-values.js';
 import { JOB_WORK_OPTIONS, type JobLog, withJobLogging } from '../../../lib/job-log.js';
+import { pgError } from '../../../lib/pg-unique-violation.js';
 import { allManagedSystemWorkspacePairs } from '../../managed-systems/read-projections.js';
 import { VOC_RECOMMENDATION_SIMILARITY_THRESHOLD } from '../recommendations/constants.js';
 
@@ -71,7 +72,7 @@ interface SummaryDbRow extends Record<string, unknown> {
 }
 
 function isStatementTimeoutError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === '57014';
+  return pgError(error)?.code === '57014';
 }
 
 /**

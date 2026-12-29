@@ -1,5 +1,5 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
-import type { HeatmapCategory, HeatmapCell, HeatmapSpec } from './AnalysisChart';
+import type { HeatmapCategory, HeatmapCell, HeatmapSpec } from './heatmapOption';
 import type { CHART_MARKS } from './chartMarks';
 import { HEATMAP_CATEGORY_TOKENS, UNKNOWN_HEATMAP_CATEGORY_TOKENS } from './heatmapCategories';
 

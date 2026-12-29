@@ -12,21 +12,25 @@ export async function signInAs(page: Page, role: Role) {
   await page.addInitScript(r => localStorage.setItem('platform:role', JSON.stringify(r)), role);
 }
 
-/** Dev-tools scenario label (ko) → mock response scenario. */
+/**
+ * Dev-tools scenario label (ko) → mock response scenario. The popover is closed with its own button, not Escape: the switch rebuilds the
+ * screen, a query editor kept open can come back on top, and Escape closes only the topmost layer (#4835).
+ */
 export async function setScenario(page: Page, label: string) {
-  await page.getByRole('button', { name: '응답 시나리오' }).click();
+  const trigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+  await trigger.click();
   await page.getByRole('radio', { name: label }).click();
-  await page.keyboard.press('Escape');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 }
 
 type ForcedEndpointOutcome = 'empty' | 'too_large' | 'forbidden' | null;
 
-/** Pin one read in the tab's Vite dev mock server and refresh the mounted app. */
+/** Pin one read in the tab's mock server (the mock assembly's test seam, `window.__apMock`) and refresh the mounted app. */
 export async function forceEndpointOutcome(page: Page, endpointId: string, outcome: ForcedEndpointOutcome) {
-  await page.evaluate(async ([url, id, value]) => {
-    const server: { setEndpointOutcome(endpoint: string, outcome: ForcedEndpointOutcome): void } = await import(/* @vite-ignore */ url);
-    server.setEndpointOutcome(id, value);
-  }, ['/@id/@ap/mock-server', endpointId, outcome] as const);
+  await page.evaluate(([id, value]) => {
+    (window as unknown as { __apMock: { setEndpointOutcome(endpoint: string, outcome: ForcedEndpointOutcome): void } }).__apMock.setEndpointOutcome(id!, value);
+  }, [endpointId, outcome] as const);
 }
 
 export async function switchScope(page: Page, label: string) {
@@ -51,9 +55,12 @@ export const pageConditions = (page: Page) =>
 
 export const workspaceLayout = (page: Page) => page.getByRole('button', { name: '배치', exact: true });
 export const workspaceHeight = (page: Page) => page.getByRole('button', { name: '높이 방식', exact: true }).or(workspaceLayout(page));
+/** A closing menu gives focus back to its button. A key pressed before that lands on the button and opens the menu again. */
+export const layoutMenuClosed = (page: Page) => expect(workspaceHeight(page)).toBeFocused();
 export async function chooseWorkspacePreset(page: Page, name: string) {
   await workspaceLayout(page).click();
   await page.getByRole('menuitemradio', { name, exact: true }).click();
+  await layoutMenuClosed(page);
 }
 
 export async function expectWorkspacePreset(page: Page, name: string) {
@@ -65,6 +72,7 @@ export async function expectWorkspacePreset(page: Page, name: string) {
 export async function resetWorkspaceLayout(page: Page) {
   await workspaceLayout(page).click();
   await page.getByRole('menuitem', { name: '기본 배치', exact: true }).click();
+  await layoutMenuClosed(page);
 }
 
 export async function pinQueryEditor(page: Page) {
@@ -229,16 +237,15 @@ export const tableStatusLine = (page: Page) =>
 /** 방문(visit) count of one row in the 메뉴 활용률 table, read by row id after the summary settled. */
 export async function usageVisits(page: Page, rowId: string): Promise<number> {
   const table = resultTable(page);
-  await expect(table).toBeVisible({ timeout: 10_000 });
-  const headers = (await table.getByRole('columnheader').allInnerTexts()).map(h => h.trim());
-  const index = headers.indexOf('방문');
-  expect(index, 'usage table has a 방문 column').toBeGreaterThanOrEqual(0);
+  // The screen before may still show its own table: a first menu pick waits a moment for the code of the tabs (#4523).
+  await expect(table.getByRole('columnheader', { name: '방문', exact: true })).toBeVisible({ timeout: 10_000 });
+  const index = (await table.getByRole('columnheader').allInnerTexts()).map(h => h.trim()).indexOf('방문');
   const cell = table.locator(`[data-row-id="${rowId}"]`).getByRole('cell').nth(index);
   await expect(cell).toBeVisible();
   return Number((await cell.innerText()).trim());
 }
 
-/** Raw usage rows the mock server stored for this tab (dev-server handle `window.__apUsageEvents`, no `@ap/*` import). */
+/** Raw usage rows the mock server stored for this tab (development-assembly handle `window.__apUsageEvents`, no `@ap/*` import). */
 export async function storedUsageEvents(page: Page): Promise<Record<string, unknown>[]> {
   return page.evaluate(() => (window as unknown as { __apUsageEvents: () => Record<string, unknown>[] }).__apUsageEvents());
 }
@@ -287,6 +294,93 @@ export async function waitForFiniteAnimations(locator: Locator): Promise<void> {
 export async function settledBox(locator: Locator) {
   await waitForFiniteAnimations(locator);
   return locator.boundingBox();
+}
+
+/**
+ * Drags a range over the part of the plot in `panel` the reader can see, and leaves the mouse button down. `axis` is the category or time axis: `y` for horizontal bars.
+ * `part` is the start and end of the drag along that axis, 0 to 1. Returns the scroll offsets right before the press, once plot and pointer are in place.
+ */
+export async function holdRangeDrag(page: Page, panel: Locator, axis: 'x' | 'y' = 'x', part: readonly [number, number] = [0.35, 0.65]) {
+  const trigger = panel.getByRole('button', { name: '구간 선택', exact: true });
+  if (await trigger.getAttribute('aria-pressed') !== 'true') await trigger.click();
+  const plot = panel.getByRole('img').first();
+  await plot.scrollIntoViewIfNeeded();
+  await settledBox(plot);
+  const area = await plot.evaluate(element => new Promise<DOMRectReadOnly>(resolve => {
+    new IntersectionObserver(([entry], observer) => { observer.disconnect(); resolve(entry!.intersectionRect); }).observe(element);
+  }));
+  const to = (at: number) => [area.x + area.width * (axis === 'x' ? at : 0.5), area.y + area.height * (axis === 'y' ? at : 0.5)] as const;
+  await page.mouse.move(...to(part[0]));
+  const before = await scrollOffsets(panel.first());
+  await page.mouse.down();
+  await page.mouse.move(...to(part[1]), { steps: 8 });
+  return before;
+}
+
+/** The scroll offset of `element` and of everything around it. */
+export function scrollOffsets(element: Locator) {
+  return element.evaluate(start => {
+    const offsets: number[] = [];
+    for (let node: Element | null = start; node; node = node.parentElement) offsets.push(node.scrollTop);
+    return offsets;
+  });
+}
+
+/** #4522: after a drag, the footer sits below the plot, its text and buttons never cover each other, and the reader sees every button without scrolling. */
+export async function expectSelectionFooterClear(page: Page, panel: Locator) {
+  await holdRangeDrag(page, panel);
+  await page.mouse.up();
+  await expectFooterClear(panel);
+}
+
+/**
+ * The checks of `expectSelectionFooterClear` on a range that is already dragged. `statistics`: where the panel's height puts them. In a low filled
+ * panel they stand behind the info button beside the title (contract §16), see `expectStatisticsInTip`.
+ */
+export async function expectFooterClear(panel: Locator, { statistics = 'footer' }: { statistics?: 'footer' | 'tip' } = {}) {
+  const plot = panel.getByRole('img').first();
+  const summary = panel.getByRole('region', { name: '선택 요약' });
+  const range = summary.getByText(/^선택 구간: /);
+  await expect(range).toBeVisible();
+  await expect(summary.getByRole('button', { name: '분석 구간으로 적용' })).toBeVisible();
+  // Laid out is not enough: a pane or page scroller may clip the footer. The chart itself brings the row into view once.
+  for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+  const counts = summary.getByText(/: n=\d+/);
+  if (statistics === 'tip') await expect(counts.filter({ visible: true }), 'the statistics left the footer').toHaveCount(0);
+  const texts = statistics === 'tip' ? [range] : [range, ...await counts.all()];
+  if (statistics === 'footer') expect(texts.length, 'the statistics show').toBeGreaterThan(1);
+  const buttons = await summary.getByRole('button').all();
+  const card = (await settledBox(summary))!;
+  const drawn = (await settledBox(plot))!;
+  expect(card.y, 'the footer starts below the plot').toBeGreaterThanOrEqual(drawn.y + drawn.height - 1);
+  for (const text of texts) {
+    const a = (await settledBox(text))!;
+    for (const button of buttons) {
+      const b = (await settledBox(button))!;
+      const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+      expect(apart, `${await text.innerText()} / ${await button.innerText()} do not overlap`).toBe(true);
+      expect(b.x).toBeGreaterThanOrEqual(card.x);
+      expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width);
+    }
+  }
+  expect(await summary.evaluate(element => element.scrollHeight - element.clientHeight), 'the footer does not scroll').toBeLessThanOrEqual(0);
+  for (const text of texts) {
+    const a = (await settledBox(text))!;
+    expect(a.x + a.width, `${await text.innerText()} ends inside the footer`).toBeLessThanOrEqual(card.x + card.width);
+  }
+  expect(await summary.evaluate(element => element.scrollWidth - element.clientWidth), 'the footer does not scroll sideways').toBeLessThanOrEqual(0);
+}
+
+/** Contract §16: statistics that left the footer of a low panel are read behind the info button beside the title. Opening it may scroll the pane. */
+export async function expectStatisticsInTip(page: Page, panel: Locator, series: readonly string[]) {
+  await panel.getByRole('button', { name: '차트 설명', exact: true }).hover();
+  // The line itself, not the tip's text: hidden text counts as text, and a hidden line still has a place in the viewport.
+  const lines = page.getByRole('tooltip').locator('p');
+  for (const name of series) {
+    const line = lines.filter({ hasText: new RegExp(`${name}: n=\\d+ · avg [\\d.,]+ \\S+ · max [\\d.,]+ `) });
+    await expect(line).toBeVisible();
+    await expect(line).toBeInViewport({ ratio: 1 });
+  }
 }
 
 /** Waits until `read()` returns the same value on two consecutive polls (a layout, a count or a stored value that has stopped moving). */

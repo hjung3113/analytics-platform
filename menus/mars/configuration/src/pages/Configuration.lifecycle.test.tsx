@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act, useState, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Settings } from 'lucide-react';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, parseQuery, spaceId, type AnalysisSelection, type ApiResponse, type GlobalContext } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useAnalysisSelectionChips, useAnalysisSelectionOutput, useMenuQuery, usePlatform, useQueryDraft, type LentPanelProps } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { createFakeSavedViewStore, memoryStorage, registerLentPanel, settleQueries, testAdapter, testMenu, testSavedView, testSession, testSpace, testViewCapabilities, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
-import type { PageFilterField } from '@ap/components';
+import { preloadWorkspaceEngines, type PageFilterField } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { CONFIGURATION_CONTEXT, CONFIGURATION_CONTEXT_KEYS, CONFIGURATION_TARGET_KEYS, configurationDetailEndpoint, configurationExportEndpoint, configurationHistoryEndpoint, configurationPivotEndpoint, configurationTreeEndpoint, DEFAULT_LEVELS, EXPORT_LIMIT, REF_OUTSIDE_CONTEXT, SAVED_VIEW_SUPPORT, TREE_WINDOW, filterDeclarations, configurationLendingEndpoint, type ConfigHistory, type ConfigurationLending, type HistoryParams, type LendingParams, type TreePage, type TreeParams, type TreeRow } from '../endpoints';
 import { manifests } from '../index';
@@ -81,6 +81,8 @@ function DraftProbe() { draft = useQueryDraft(); platform = usePlatform(); retur
 function Toasts() { const toasts = useToastsForTest(); return <output>{JSON.stringify(toasts)}</output>; }
 let host: HTMLDivElement;
 let root: Root;
+// Load the lazy chart and dock chunks first, so their import time does not count against a wait inside a test (#4451).
+beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); });
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
@@ -1062,7 +1064,7 @@ it('keeps two borrowed HW Time periods, saves and restores the hold, and lets th
   expect(add).toBeDefined();
   await act(async () => add!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
   const hold = await vi.waitFor(() => {
-    const item = document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 붙잡기"]');
+    const item = document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 선택 유지"]');
     expect(item).not.toBeNull();
     return item!;
   });
@@ -1070,7 +1072,7 @@ it('keeps two borrowed HW Time periods, saves and restores the hold, and lets th
   await settleQueries();
   await vi.waitFor(() => expect(periods()).toEqual([original.from, original.from]));
   expect(window.location.href).toBe(before);
-  expect(host.textContent).toContain('붙잡음');
+  expect(host.textContent).toContain('선택 유지 중');
 
   await act(async () => {
     url.searchParams.set('from', later.from);
@@ -1141,7 +1143,7 @@ async function addHeldTrend() {
   const add = workspaceButton('새 패널');
   expect(add).toBeDefined();
   await act(async () => add!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 붙잡기"]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="HW Time · 선택 유지"]')!.click());
 }
 async function moveToLivePeriod() {
   await act(async () => {
@@ -1278,7 +1280,7 @@ it('keeps the comparison target when closing the original returns focus to anoth
 });
 
 it('clears kept dock places when closing trend, HW Time trend, and comparison from their bodies (#3466)', async () => {
-  const key = 'platform:workspace:v2:u1:configuration:configuration-analysis';
+  const key = 'platform:workspace:preference:v2:["u1","configuration","configuration-analysis"]';
   const storage = memoryStorage();
   vi.stubGlobal('localStorage', storage);
   storage.setItem(key, JSON.stringify({
@@ -1326,7 +1328,7 @@ it('blocks an unreadable comparison query and reopens both slots after following
   await act(async () => { expect(await views().select(broken.id)).toMatchObject({ ok: true }); });
   await vi.waitFor(() => {
     expectSlotRequest(liveSlot, livePeriod);
-    expect(hwTimeSlot(copySlot)?.textContent).toContain('붙잡은 기간을 열 수 없습니다.');
+    expect(hwTimeSlot(copySlot)?.textContent).toContain('유지하던 기간을 열 수 없습니다.');
   });
   expect(trendRequests()).toHaveLength(1);
   await clickWorkspaceButton('따라가기로 바꾸기');

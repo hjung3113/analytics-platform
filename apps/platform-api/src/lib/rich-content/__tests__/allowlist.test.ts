@@ -8,7 +8,7 @@ import {
   type Surface as SharedSurface,
   type SurfaceAllowlists as SharedAllowlists,
   getExtensionsForSurface,
-} from '../surface-allowlists.js';
+} from './_surfaces.js';
 
 describe('shared rich-content allowlist', () => {
   it('SHARED_SURFACES tuple has 5 entries', () => {

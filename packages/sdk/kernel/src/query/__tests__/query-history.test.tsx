@@ -5,6 +5,7 @@ import { defineEndpoint, buildQuery, emptyGlobal, type Pair, type QueryHistoryEn
 import { useLayoutEffect, useState } from 'react';
 import { useMenuQuery } from '../query';
 import { PaneQueryDraftProvider, PaneScreenProvider, type PaneScreen, PlatformProvider, useHostPlatform } from '../../platform/platform';
+import { useSubscribeScreen } from '../../platform/subscriptions';
 import { canonicalHistoryQuery, useQueryHistory } from '../query-history';
 import { createRegistry } from '../../registry/registry';
 import { noContext, testAdapter, testSession, testSpace } from '../../testing';
@@ -496,4 +497,58 @@ it('applied-query history keeps the order of a repeated key: z,a and a,z are dif
   const z = canonicalHistoryQuery(values(['z', 'a']), ['filter'], ['filter']);
   expect(z).toContain('filter=z&filter=a');
   expect(canonicalHistoryQuery(values(['a', 'z']), ['filter'], ['filter'])).not.toBe(z);
+});
+
+/** Counts the renders of a whole-platform consumer and the notices of its screen from the call on. */
+function mountCounted(entries: QueryHistoryEntry[], url: string) {
+  const seen = { renders: 0, notices: 0 };
+  function Watcher() {
+    const subscribe = useSubscribeScreen();
+    useHostPlatform();
+    seen.renders += 1;
+    useLayoutEffect(() => subscribe(() => { seen.notices += 1; }), [subscribe]);
+    return null;
+  }
+  window.history.replaceState(null, '', url);
+  const session = testSession(['platform:view']);
+  const store: QueryHistoryStore = { list: async () => entries, record: vi.fn(async () => {}), remove: async () => {}, clear: async () => {} };
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} queryHistory={store}><Probe /><Watcher /></PlatformProvider></I18nProvider>);
+  return { seen, store, reset: () => { Object.assign(seen, { renders: 0, notices: 0 }); } };
+}
+it('one address write draws a screen with query history once: neither the draft nor its history mark is announced again', async () => {
+  const { seen, reset } = mountCounted([entry()], '/' + buildQuery(global, [['filter', 'a']]));
+  act(() => history.open());
+  await waitFor(() => expect(history.entries[0]?.status).toBe('ready'));
+  for (const page of ['2', '3']) {
+    reset();
+    act(() => screen.setPage({ page }));
+    expect(screen.pageParam('page')).toBe(page);
+    expect(seen).toEqual({ renders: 1, notices: 1 });
+    expect(screen.queryDraft).toMatchObject({ draft: { page: [['filter', 'a'], ['page', page]] }, dirty: [], canApply: true });
+  }
+  // History can still replace the draft that was written down without a notice.
+  await act(async () => { expect(await history.restore(at(history.entries, 0))).toBe(true); });
+  expect(screen.queryDraft.draft.page).toEqual([['filter', 'old']]);
+});
+it('shows the end of an Apply when its address arrives, and records it once', async () => {
+  const { store } = mountCounted([], '/' + buildQuery(global));
+  await waitFor(() => expect(history.status).toBe('ready'));
+  act(() => screen.queryDraft.setDraftPage({ filter: 'new' }));
+  expect(screen.queryDraft).toMatchObject({ dirty: ['filter'], canApply: true, applying: false });
+  const revision = screen.queryDraft.appliedRevision ?? 0;
+  act(() => screen.queryDraft.apply());
+  expect(screen.page).toEqual([['filter', 'new']]);
+  expect(screen.queryDraft).toMatchObject({ dirty: [], canApply: true, applying: false });
+  expect(screen.queryDraft.appliedRevision).toBeGreaterThan(revision);
+  await waitFor(() => expect(store.record).toHaveBeenCalledTimes(1));
+  expect(store.record).toHaveBeenCalledWith({ userId: screen.user.id, menuId: 'home', scopeId: null }, expect.objectContaining({ query: buildQuery(global, [['filter', 'new']]) }));
+});
+it('shows the newest history row restored into an empty draft on the first visit', async () => {
+  mountCounted([entry()], '/');
+  expect(screen.queryDraft.draft.page).toEqual([]);
+  await waitFor(() => expect(history.status).toBe('ready'));
+  await waitFor(() => expect(history.entries[0]?.status).toBe('ready'));
+  expect(screen.queryDraft).toMatchObject({ draft: { global: { from: global.from, to: global.to }, page: [['filter', 'old']] }, canApply: true });
+  expect(screen.queryDraft.dirty).toContain('filter');
+  expect(screen.page).toEqual([]);
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { workspaceSettingsUpdatedDetailSchema } from '../workspace-settings.js';
+import { workspaceSettingsUpdatedDetailSchema } from '../../core/audit/workspace-settings.js';
 
 describe('suggestion opt-in audit policy diff', () => {
   it.each([

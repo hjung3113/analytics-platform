@@ -1,14 +1,17 @@
 import { useMeBridge } from '../../../../lib/api/me';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { normalizeVocId } from '../../../../lib/cross-system/vocQueryKeys';
 import type { DetailParts, DetailPartsOptions } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import { SkeletonBlocks } from '@ap/ui';
 import * as React from 'react';
 
 import { VocHeaderActions } from './DetailHeader';
 import { DetailPanelNotFound } from './DetailPanelNotFound';
+import { ReadAgainButton, type RereadFailure, RereadFailedNotice, rereadFailure, useReadAgain } from './RereadFailedNotice';
 import { SummaryPermissionBody } from './SummaryPermissionView';
 import { VocDetailBody, type RenderVocDetailRegions } from './VocDetailBody';
 import { useDetailCloseGuard } from './useDetailCloseGuard';
@@ -63,6 +66,19 @@ function DetailPanelSkeleton(): React.ReactElement {
   );
 }
 
+function DetailPanelLoadError({
+  failure,
+}: {
+  failure?: RereadFailure;
+}): React.ReactElement {
+  return (
+    <div role="alert" className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+      <p key={failure?.count} className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
+      {failure ? <ReadAgainButton failure={failure} /> : null}
+    </div>
+  );
+}
+
 /**
  * The VOC detail as the parts a host places in its own frame (`DetailParts`): the standalone panel and the platform
  * bridge both render these. Needs a `HostSeamProvider` (navigation, notices, title) and the feature providers.
@@ -73,9 +89,18 @@ export function useVocDetailParts({
   onClose,
   titleInHeader,
 }: UseVocDetailPartsArgs): VocDetailParts {
-  const { data, isLoading, isError, isSuccess, isFetching, error } = useVocDetail(vocId);
+  const detail = useVocDetail(vocId);
+  const { data, isLoading, isPending, isError, isSuccess, isFetching, error } = detail;
+  const loading = Boolean(vocId) && (isPending || isLoading);
+  const lost = isError && data === undefined;
+  const readAgain = useReadAgain(vocId, detail);
+  const summaryRef = React.useRef<HTMLDivElement>(null);
+  // An error with data is a failure that may pass, or a 401: the content stays, and its name with it.
   const documentTitleRecord =
-    isSuccess && !isFetching && data?.id === vocId && 'title' in data
+    ((isSuccess && !isFetching) || isError) &&
+    data !== undefined &&
+    normalizeVocId(data.id) === normalizeVocId(vocId) &&
+    'title' in data
       ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
       : null;
   // `null` while the scope-exit effect clears `selected`: rendering the old record for that tick is the bug this closes.
@@ -83,16 +108,16 @@ export function useVocDetailParts({
   const { data: me } = useMeBridge();
   const selectedScopeExcludesVoc =
     managedSystemId !== undefined &&
-    !isLoading &&
-    !isError &&
+    !loading &&
+    !lost &&
     data !== undefined &&
     data.primary_managed_system_id !== managedSystemId;
 
-  // The guard follows the full body's lifetime: any state that discards the body (error, summary, hidden, loading)
+  // The guard follows the full body's lifetime: any state that discards the body (lost, summary, hidden, loading)
   // gives the next full body a clean guard, as the keyed full view did.
   const fullBodyShown =
-    !isLoading &&
-    !isError &&
+    !loading &&
+    !lost &&
     data !== undefined &&
     !selectedScopeExcludesVoc &&
     !isSummaryEnvelope(data);
@@ -105,7 +130,16 @@ export function useVocDetailParts({
   const { requestClose } = closeGuard;
   const base = { requestClose };
 
-  if (isLoading) {
+  if (data === undefined && readAgain.retrying) {
+    return {
+      ...base,
+      view: { kind: 'error' },
+      title: 'VOC',
+      body: <DetailPanelLoadError failure={readAgain} />,
+    };
+  }
+
+  if (loading) {
     return {
       ...base,
       view: { kind: 'loading' },
@@ -114,7 +148,7 @@ export function useVocDetailParts({
     };
   }
 
-  if (isError) {
+  if (lost) {
     const code = (error as { code?: string } | null)?.code;
     if (code === 'not_found.record') {
       return {
@@ -124,15 +158,12 @@ export function useVocDetailParts({
         body: <DetailPanelNotFound onClearSelection={onClose} />,
       };
     }
+    const canRetry = !withdrawsRecord(error);
     return {
       ...base,
       view: { kind: 'error' },
       title: 'VOC',
-      body: (
-        <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
-          <p className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
-        </div>
-      ),
+      body: <DetailPanelLoadError {...(canRetry ? { failure: readAgain } : {})} />,
     };
   }
 
@@ -149,6 +180,8 @@ export function useVocDetailParts({
     return { ...base, view: { kind: 'hidden' }, title: 'VOC', body: null };
   }
 
+  const failure = rereadFailure(detail);
+
   if (isSummaryEnvelope(data)) {
     return {
       ...base,
@@ -156,7 +189,12 @@ export function useVocDetailParts({
       id: data.display_id,
       title: data.display_id,
       headerActions: <VocHeaderActions vocId={vocId} displayId={data.display_id} />,
-      body: <SummaryPermissionBody data={data} />,
+      body: (
+        <div ref={summaryRef} tabIndex={-1} className="flex flex-1 flex-col outline-hidden">
+          {failure ? <RereadFailedNotice failure={failure} detailRef={summaryRef} /> : null}
+          <SummaryPermissionBody data={data} />
+        </div>
+      ),
     };
   }
 
@@ -182,6 +220,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
+        failure={failure}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}
         canRenderAllowedTask={canRenderAllowedTask}
@@ -195,6 +234,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
+        failure={failure}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}
         canRenderAllowedTask={canRenderAllowedTask}

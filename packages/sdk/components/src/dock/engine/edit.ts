@@ -1,9 +1,8 @@
-import { layoutAddress, type LayoutAddress } from '../engineModel';
 import { drawTracks, type Limits } from './draw';
+import { divideSize, sizeOf, type RowSize } from './rowLimit';
 import { CAP, FULL, allot, divmod, rebase, refine, roundProduct, sumWeights } from './shares';
-import { flattenChild, isStackRowNode, locate, locatePanel, panelOrder, type FlattenShares, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from './tree';
+import { flattenChild, isStackRowNode, layoutAddress, locate, locatePanel, panelOrder, type Edge, type FlattenShares, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type LayoutAddress, type StackRow } from './tree';
 
-type Edge = 'left' | 'right' | 'top' | 'bottom';
 type Fraction = { w: number; of: number };
 type SlotBase = {
   panels: string[];
@@ -15,7 +14,7 @@ type SlotBase = {
 };
 export type Slot = SlotBase & (
   | { tab: { group: string[]; at: number }; share?: undefined }
-  | { share: { px?: number } }
+  | { share: RowSize }
   | {
     share: Fraction;
     recipient?: string;
@@ -33,10 +32,17 @@ export function flattenOf(slot: Slot | undefined): FlattenShares | undefined {
 }
 
 export type Target =
-  | { rowAt: number; px?: number }
+  | ({ rowAt: number } & RowSize)
   | { panelId: string; position: 'center' | Edge }
   | { root: Edge }
-  | { below: number; px?: number };
+  | ({ below: number } & RowSize);
+
+/**
+ * A part of a layout: a whole row (in Fit the whole), or the `tracks` from one index up to another, but not all, of the split at `path` in it.
+ * The commands have no such target. It places a panel nobody placed (`withPlacesOf`).
+ */
+export type Part = { row: number; path: readonly []; tracks?: undefined } | { row: number; path: readonly number[]; tracks: readonly [number, number] };
+type PartTarget = { part: Part; position: Edge };
 
 export type Share =
   | { ofTarget: number }
@@ -56,7 +62,7 @@ export function removePanels(
   layout: Layout,
   ids: ReadonlySet<string>,
   creditOf?: CreditOf,
-  { activeFallback = 'adjacent' }: { activeFallback?: 'first' | 'adjacent' } = {},
+  { activeFallback = 'adjacent' }: { activeFallback?: 'first' | 'adjacent' | 'left' } = {},
 ): { layout: Layout | null; slots: Slot[]; rebased: boolean } {
   const slots: Slot[] = [];
   let rebased = false;
@@ -73,7 +79,8 @@ export function removePanels(
       if (first === undefined) return null;
       const previous = node.panels.indexOf(node.active);
       const next = node.panels.slice(0, previous).reduce((count, id) => count + Number(!ids.has(id)), 0);
-      const fallbackIndex = activeFallback === 'first' ? 0 : Math.min(next, panels.length - 1);
+      // `next` is the nearest remaining tab on the right of the front one, and the one before it the nearest on the left. With none there it is the first.
+      const fallbackIndex = activeFallback === 'first' ? 0 : activeFallback === 'left' ? next - 1 : Math.min(next, panels.length - 1);
       const active = panels.includes(node.active) ? node.active : panels[fallbackIndex] ?? first;
       const remaining: FreeGroup = { type: 'group', panels, active };
       for (const [index, id] of node.panels.entries()) {
@@ -183,14 +190,14 @@ export function removePanels(
       rows.push(node === row.node ? row : { ...row, node });
     } else if (node) {
       // A collapsed column branch becomes top-level stack rows in the same order.
-      const heights = row.px === undefined ? [] : allot(row.px, node.sizes);
+      const sizes = divideSize(row, node.sizes);
       for (const [at, child] of node.children.entries()) {
         if (!isStackRowNode(child)) continue;
-        const px = heights[at];
-        rows.push(px ? { node: child, px } : { node: child });
+        const size = sizes[at];
+        rows.push(size?.px ? { node: child, ...size } : { node: child });
       }
     } else {
-      slots.push({ panels: panelOrder(row.node), path: [], index: rows.length, share: row.px === undefined ? {} : { px: row.px } });
+      slots.push({ panels: panelOrder(row.node), path: [], index: rows.length, share: sizeOf(row) });
     }
   }
   const rowsAfter = rows.map(({ node }) => node);
@@ -273,7 +280,7 @@ function insertAt<T>(items: T[], index: number, ...added: T[]): T[] {
 export function insert(
   layout: Layout,
   group: FreeNode,
-  target: Target | RestoreTarget,
+  target: Target | PartTarget | RestoreTarget,
   share: Share,
   at?: { tabIndex: number },
 ): EditResult {
@@ -283,15 +290,16 @@ export function insert(
   let rebased = false;
   if ('below' in target || ('rowAt' in target && layout.mode === 'stack')) {
     if (layout.mode !== 'stack' || !isStackRowNode(group)) return { layout, rebased };
-    const row = target.px === undefined ? { node: group } : { node: group, px: target.px };
+    const row = { node: group, ...sizeOf(target) };
     const index = 'below' in target ? target.below : target.rowAt;
     return { layout: { mode: 'stack', rows: insertAt(layout.rows, index, row) }, rebased };
   }
-  const match = 'panelId' in target ? locatePanel(layout, target.panelId) : undefined;
-  if ('panelId' in target && !match) return { layout, rebased };
+  const found = 'panelId' in target ? locatePanel(layout, target.panelId) : undefined;
+  if ('panelId' in target && !found) return { layout, rebased };
+  const match = 'part' in target ? target.part : found;
   const position = 'rowAt' in target ? 'bottom' : 'root' in target ? target.root : target.position;
-  if (position === 'center' && match && group.type === 'group') {
-    const { group: old, row, path } = match;
+  if (position === 'center' && found && group.type === 'group') {
+    const { group: old, row, path } = found;
     const tabIndex = at?.tabIndex ?? old.panels.length;
     return {
       layout: updateLayout(layout, row, (root) => replaceNode(root, path, () => ({
@@ -301,7 +309,8 @@ export function insert(
     };
   }
 
-  if (layout.mode === 'stack' && (position === 'top' || position === 'bottom') && (match?.path.length ?? 0) === 0) {
+  const tracks = 'part' in target ? target.part.tracks : undefined;
+  if (layout.mode === 'stack' && (position === 'top' || position === 'bottom') && !tracks && (match?.path.length ?? 0) === 0) {
     const row = match?.row ?? (position === 'top' ? 0 : layout.rows.length - 1);
     return insert(layout, group, { below: position === 'top' ? row : row + 1 }, share);
   }
@@ -351,8 +360,31 @@ export function insert(
     return { type: 'branch', dir, sizes, children };
   }
 
+  function joined(parent: FreeBranch, index: number, child: FreeNode): FreeBranch {
+    if (child.type !== 'branch' || child.dir !== parent.dir) return parent;
+    const flattened = flattenChild(parent, index, child);
+    rebased ||= flattened.rebased;
+    return flattened.branch;
+  }
+
+  /** The tracks give the space together, and keep their ratios. */
+  function besideTracks(branch: FreeBranch, [from, to]: readonly [number, number]): FreeBranch {
+    const sizes = branch.sizes.slice(from, to);
+    const children = branch.children.slice(from, to);
+    const [first] = children;
+    if (!first) return branch;
+    const part = children.length === 1 ? first : { ...branch, sizes, children };
+    const unit = joined(wrap(part), before ? 1 : 0, part);
+    return joined({
+      ...branch,
+      sizes: [...branch.sizes.slice(0, from), sumWeights(sizes), ...branch.sizes.slice(to)],
+      children: [...branch.children.slice(0, from), unit, ...branch.children.slice(to)],
+    }, from, unit);
+  }
+
   const next = updateLayout(layout, match?.row ?? 0, (root) => {
     const path = match?.path ?? [];
+    if (tracks) return replaceNode(root, path, (node) => node.type === 'branch' ? besideTracks(node, tracks) : node);
     if (path.length === 0) {
       if (root.type === 'branch' && root.dir === dir) {
         const index = 'rowAt' in target ? target.rowAt : before ? 0 : root.children.length;
@@ -526,7 +558,7 @@ function insertAtSlot(layout: Layout, group: FreeGroup, target: RestoreTarget): 
   const { slot } = target;
   if ('below' in target) {
     if (layout.mode !== 'stack' || !slot.share || 'w' in slot.share) return { layout, rebased: false };
-    const row = slot.share.px === undefined ? { node: group } : { node: group, px: slot.share.px };
+    const row = { node: group, ...sizeOf(slot.share) };
     return { layout: { mode: 'stack', rows: insertAt(layout.rows, target.below, row) }, rebased: false };
   }
 
@@ -675,8 +707,15 @@ export function resizeLayout(
   const { row, path: branch } = address;
   let rebased = false;
   const next = updateLayout(layout, row, (root) => replaceNode(root, branch, (node) => {
-    if (node.type !== 'branch' || node.sizes.length !== px.length || px.some((value) => !Number.isInteger(value) || value < 1)) return node;
-    const edit = resizeWeights(node.sizes, sumWeights(px), limits, px, { index });
+    if (node.type !== 'branch' || node.sizes.length !== px.length || px.some(value => !Number.isFinite(value) || value < 1)) return node;
+    // Round cumulative edges, so the integer track vector keeps the rounded total.
+    let edge = 0;
+    const whole = px.map(track => {
+      const start = Math.round(edge);
+      edge += track;
+      return Math.round(edge) - start;
+    });
+    const edit = resizeWeights(node.sizes, Math.round(edge), limits, whole, { index });
     rebased = edit.rebased;
     return edit.sizes === node.sizes ? node : { ...node, sizes: edit.sizes };
   }));

@@ -326,7 +326,7 @@ Card with 'Pitch Black' background (#f3f7fe) and 12px border-radius, no shadow. 
 ### Body Card
 **Role:** Rich body content container inside detail panels (introduced PR #59)
 
-Card using 'Deep Slate' background (`bg-surface-card-elevated`, `#edf3fb`), 6px border-radius (`rounded-md`), 16px padding (`p-4`). Preceded by an uppercase English section label `BODY` styled `text-xs font-semibold uppercase tracking-wide text-text-muted mb-2`. Body text inside uses `text-sm text-text-secondary leading-relaxed`. `RichContentRenderer` renders the TipTap content inside the card; empty state shows `'설명 없음'` with `text-text-muted`. Canonical implementation: `DescriptionSection` in `packages/feature/screens/src/features/voc/components/detail/`. Used on both VOC Inbox Detail and Triage Panel overview sections.
+Card using 'Deep Slate' background (`bg-surface-card-elevated`, `#edf3fb`), 6px border-radius (`rounded-md`), 16px padding (`p-4`). Preceded by an uppercase English section label `BODY` styled `text-xs font-semibold uppercase tracking-wide text-text-muted mb-2`. Body text inside uses `text-sm text-text-secondary leading-relaxed`. `RichContentRenderer` renders the TipTap content inside the card; empty state shows `'본문 없음'` with `text-text-muted`. Canonical implementation: `DescriptionSection` in `packages/feature/screens/src/features/voc/components/detail/`. Used on both VOC Inbox Detail and Triage Panel overview sections.
 
 ### Input Field
 **Role:** User input fields
@@ -451,4 +451,4 @@ consumer invariant — plus:
 - explicit source declarations for the app tree and any local package code.
 
 See FO ADR-0058 for the full contract and the consumer-contract test in
-`packages/feature/screens/src/ui/styles/__tests__/consumer-contract.test.ts`.
+`packages/feature/screens/src/ui/styles/__tests__/consumer-contract.node.test.ts`.

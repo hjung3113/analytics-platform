@@ -268,6 +268,7 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
       const { reviewId, itemId } = a.data as { reviewId: string; itemId: string };
 
       const item = await one('select * from knowledge.knowledge_item where id = $1', [itemId]);
+      expect(a.data).toEqual({ draftId: d.id, reviewId, itemId, itemNo: item?.item_no, revisionNo: 1 });
       expect(item).toMatchObject({ publication_state: 'published', latest_revision_no: 1, row_version: 1, owner_model_id: ids.model, created_by: reviewer.id });
       const rev = await one('select * from knowledge.knowledge_item_revision where item_id = $1 and revision_no = 1', [itemId]);
       expect(rev).toMatchObject({ title: title('approve-create'), type_code: 'anomaly', published_by: reviewer.id });
@@ -501,6 +502,8 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
       const before = await itemTableCounts();
       const r = await act('draftReject', { id: d.id, rationale: 'secret reason' }, { who: reviewer, expectedVersion: d.version });
       expect(r).toMatchObject({ outcome: 'ok', data: { draftId: d.id, status: 'rejected' } });
+      expect(r.version).toBe('3');
+      expect(r.data).toEqual({ draftId: d.id, reviewId: (await reviews(d.id))[0]?.id, status: 'rejected' });
       const after = await itemTableCounts();
       expect({ ...after, reviews: 0, audits: 0 }).toEqual({ ...before, reviews: 0, audits: 0 });
       expect(await draftRow(d.id)).toMatchObject({ status: 'rejected', closed_by: reviewer.id });
@@ -515,6 +518,8 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
       const d = await submitted('changes');
       const rc = await act('draftRequestChanges', { id: d.id, rationale: 'please clarify' }, { who: reviewer, expectedVersion: d.version });
       expect(rc).toMatchObject({ outcome: 'ok', data: { status: 'changes_requested' } });
+      expect(rc.version).toBe('3');
+      expect(rc.data).toEqual({ draftId: d.id, reviewId: (await reviews(d.id))[0]?.id, status: 'changes_requested' });
       expect(await draftRow(d.id)).toMatchObject({ status: 'changes_requested', closed_at: null });
       // the item tables are untouched by the decision
       expect((await sql('select 1 from knowledge.knowledge_item_revision where title = $1', [title('changes')])).rows).toHaveLength(0);
@@ -567,6 +572,15 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
   });
 
   describe('walls', () => {
+    it('refuses an out-of-domain decision through the application role', async () => {
+      const d = await submitted('wall-decision');
+      await expect(appSql(
+        `insert into knowledge.draft_review (workspace_id, draft_id, reviewed_draft_rev_no, decision, rationale, reviewer_actor_id)
+         values ($1, $2, 1, 'withdrawn', 'invalid decision', $3)`,
+        [WORKSPACE_ID, d.id, reviewer.id],
+      )).rejects.toMatchObject({ code: '23514', constraint: 'draft_review_decision_check' });
+    });
+
     it('the app role can insert and read but never update or delete a review; the trigger refuses the migrate role', async () => {
       const d = await submitted('wall');
       const r = await act('draftRequestChanges', { id: d.id, rationale: 'w' }, { who: reviewer, expectedVersion: d.version });
@@ -593,6 +607,37 @@ describe.skipIf(!runIntegration)('log knowledge draft review (#1198 b)', () => {
   });
 
   describe('reads', () => {
+    it('only a publisher sees the current target versions while a revise draft is submitted', async () => {
+      const target = await newItem('target-versions');
+      const d = await submitted('target-versions', author, reviseProposal('target-versions'), target.id);
+      const revised = await act(
+        'itemRevise',
+        { id: target.id, title: title('target-versions-revised'), typeCode: 'anomaly', observation: 'new observation', changeNote: 'advance target' },
+        { who: admin, expectedVersion: target.version },
+      );
+      expect(revised).toMatchObject({ outcome: 'ok', version: '2', data: { revisionNo: 2 } });
+      const assessed = await act(
+        'itemAssess',
+        { id: target.id, dimension: 'verification', newState: 'verified', rationale: 'confirmed new observation' },
+        { who: admin, expectedVersion: '2' },
+      );
+      expect(assessed).toMatchObject({ outcome: 'ok', version: '3' });
+
+      const params = { draftId: d.id };
+      expect(await read('logKnowledge.draftDetail', params, reviewer)).toMatchObject({
+        outcome: 'ok', data: { draft: { baseRevisionNo: 1 }, targetItemVersion: 3, targetLatestRevisionNo: 2 },
+      });
+      expect(await read('logKnowledge.draftDetail', params, author)).toMatchObject({
+        outcome: 'ok', data: { targetItemVersion: null, targetLatestRevisionNo: null },
+      });
+
+      const withdrawn = await act('draftWithdraw', { id: d.id }, { expectedVersion: d.version });
+      expect(withdrawn.outcome).toBe('ok');
+      expect(await read('logKnowledge.draftDetail', params, reviewer)).toMatchObject({
+        outcome: 'ok', data: { targetItemVersion: null, targetLatestRevisionNo: null },
+      });
+    });
+
     it('draftDetail lists the reviews newest first and gives a publish holder the target item version; drafts rows carry postedItemId', async () => {
       const target = await newItem('read-target');
       const d = await submitted('read-d', author, reviseProposal('read-d'), target.id);

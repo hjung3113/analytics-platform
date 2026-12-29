@@ -236,7 +236,7 @@ it('shows an absent facts port as an error with its reason and retry, never as e
     <TargetPicker global={baseGlobal} cap={{ ...noContext, roomNames: 'apply' }} onChange={vi.fn()} />
   </PlatformProvider></I18nProvider>);
   fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('호스트가 listEquipmentFacts를 제공하지 않습니다.');
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 환경에서는 설비 기본 정보 조회를 지원하지 않습니다.');
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeEnabled();
 });
@@ -372,7 +372,7 @@ it.each([null, ['PHOTO']])('blocks rule saving for an injected roomNames axis wi
   const dialog = await screen.findByRole('dialog', { name: '대상' });
   await within(dialog).findByRole('table');
   expect(within(dialog).getByRole('button', { name: '그룹으로 저장' })).toBeDisabled();
-  expect(within(dialog).getByRole('note')).toHaveTextContent('roomNames 축을 고른 조건은 고정으로만 저장');
+  expect(within(dialog).getByRole('note')).toHaveTextContent('‘주입 축’ 선택이 있는 조건은 고정으로만 저장');
   fireEvent.click(within(dialog).getByRole('checkbox', { name: 'E1 선택' }));
   expect(within(dialog).getByRole('button', { name: '그룹으로 저장' })).toBeEnabled();
   fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
@@ -525,4 +525,33 @@ it.each([
   });
   fireEvent.click(button);
   expect(apply).toHaveBeenCalledWith({ roomNames: null, lineNames: ['L1'] });
+});
+
+it('removes customGroup when its last picked group is unticked, keeping other conditions and allowing save and apply', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const store = createFakeSavedViewStore([customGroup('g1', 'Photo set', { fixed: ['E1'] })]);
+  const session = testSession(['platform:view']);
+  const apply = vi.fn();
+  render(<I18nProvider><PlatformProvider registry={registry} savedViews={store} equipmentAxes={equipmentAxes} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}>
+    <TargetPicker global={baseGlobal} cap={{ ...noContext, condition: 'apply' }} onChange={apply} />
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  await within(dialog).findByRole('table');
+  fireEvent.click(within(dialog).getByRole('button', { name: /제조사 2개/ }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'A만 선택' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: /커스텀 조회 그룹/ }));
+  const checkbox = await within(dialog).findByRole('checkbox', { name: 'Photo set' });
+  fireEvent.click(checkbox);
+  expect(checkbox).toBeChecked();
+  fireEvent.click(checkbox);
+  expect(checkbox).not.toBeChecked();
+  expect(within(dialog).queryByText(/분류마다/)).toBeNull();
+  expect(within(dialog).getByRole('button', { name: '그룹으로 저장' })).toBeEnabled();
+  expect(within(dialog).getByRole('button', { name: '제조사 A' })).toBeVisible();
+  const applyButton = await within(dialog).findByRole('button', { name: '조건 적용 · 1대' });
+  await waitFor(() => expect(applyButton).toBeEnabled());
+  fireEvent.click(applyButton);
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ condition: { maker: ['A'] } });
 });

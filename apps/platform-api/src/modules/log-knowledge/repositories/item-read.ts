@@ -18,13 +18,14 @@ import {
   softwareVersions,
   vendors,
 } from '../../../db/schema/knowledge.js';
-import type { Tx } from '../../../db/tx.js';
+import type { DrizzleTx, Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
+import type { SubjectRelation } from '../domain/item-subject-input.js';
 import { type Viewer, ref, visibleItemSql, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
 import { escapeLike, type ListQuery, type Page } from './catalog-read.js';
-import { type EvidenceFile, type ItemFile, readItemFiles } from './item-attachments.js';
-import { type ItemRelationRow, itemRelations } from './item-relation.js';
-import { type ResolvedSubject, resolvedSubjects } from './item-subject.js';
+import { type EvidenceFile, readItemFiles } from './item-attachments.js';
+import { itemRelations } from './item-relation.js';
+import { resolvedSubjects } from './item-subject.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'title', 'updatedAt'] as const;
 /**
@@ -41,19 +42,6 @@ export interface ItemOwner {
   softwareId?: string;
   versionLabel?: string;
 }
-export interface ItemRow {
-  id: string;
-  itemNo: number;
-  title: string;
-  typeCode: string;
-  owner: ItemOwner;
-  verificationState: string;
-  processingState: string;
-  publicationState: string;
-  latestRevisionNo: number;
-  updatedAt: string;
-}
-
 const iso = (value: Date | string): string => (value instanceof Date ? value : new Date(value)).toISOString();
 
 const i = knowledgeItems;
@@ -84,8 +72,8 @@ function itemSelect(tx: Tx) {
 }
 type Joined = Awaited<ReturnType<typeof itemSelect>>[number];
 
-function toRow(row: Joined): ItemRow {
-  const owner: ItemOwner =
+function toRow(row: Joined) {
+  const owner = (
     row.item.ownerSoftwareId === null
       ? { kind: 'model', modelId: row.modelId, modelName: row.modelName }
       : {
@@ -94,7 +82,8 @@ function toRow(row: Joined): ItemRow {
           modelName: row.modelName,
           softwareId: row.softwareId as string,
           versionLabel: row.versionLabel as string,
-        };
+        }
+  ) satisfies ItemOwner;
   return {
     id: row.item.id,
     itemNo: row.item.itemNo,
@@ -108,6 +97,8 @@ function toRow(row: Joined): ItemRow {
     updatedAt: iso(row.item.updatedAt),
   };
 }
+
+export type ItemRow = ReturnType<typeof toRow>;
 
 function inOrNot(column: AnyPgColumn, condition: FilterCondition | undefined): SQL | undefined {
   if (!condition) return undefined;
@@ -138,7 +129,7 @@ function textFilter(q: string | null): SQL | undefined {
   return no ? or(eq(i.itemNo, Number(no[1])), byTitle) : byTitle;
 }
 
-export async function listItems(tx: Tx, q: ListQuery, viewer: Viewer): Promise<Page<ItemRow>> {
+export async function listItems(tx: Tx, q: ListQuery, viewer: Viewer) {
   const c = q.conditions;
   const includeSoftware = c.includeSoftware?.values[0] === 'true';
   const where = and(
@@ -172,61 +163,7 @@ export async function listItems(tx: Tx, q: ListQuery, viewer: Viewer): Promise<P
       and(eq(md.workspaceId, i.workspaceId), eq(md.id, sql`coalesce(${i.ownerModelId}, ${sw.modelId})`)),
     )
     .where(where);
-  return { total: Number(totalRow?.n ?? 0), rows: rows.map(toRow) };
-}
-
-export interface ItemDetail {
-  item: ItemRow & { version: string; createdBy: string; createdAt: string };
-  revision: {
-    revisionNo: number;
-    title: string;
-    typeCode: string;
-    observation: string | null;
-    expected: string | null;
-    analysisOpinion: string | null;
-    improvement: string | null;
-    changeNote: string | null;
-    publishedBy: string;
-    publishedAt: string;
-    /** An `attachment` pointer (#3808 f) also carries its file's `fileName` and `deleted`; other kinds as stored. */
-    evidence: ({
-      ordinal: number;
-      sourceKind: string;
-      sourceOwner: string;
-      sourceRef: string;
-      sourceVersion: string | null;
-      contentHash: string | null;
-      locator: string | null;
-      note: string | null;
-    } & Partial<EvidenceFile>)[];
-  };
-  revisions: { revisionNo: number; title: string; publishedBy: string; publishedAt: string; changeNote: string | null }[];
-  assessments: {
-    id: string;
-    dimension: string;
-    priorState: string;
-    newState: string;
-    rationale: string;
-    actorId: string;
-    basedOnRevisionNo: number;
-    observedAt: string;
-  }[];
-  links: {
-    kind: string;
-    direction: 'outgoing' | 'incoming';
-    itemId: string;
-    itemNo: number;
-    title: string;
-    owner: ItemOwner;
-    sourceRevisionNo: number | null;
-  }[];
-  /** The targets the shown revision is about (#1196 f), resolved against each model's current published spec. */
-  subjects: ResolvedSubject[];
-  /** The Event relation records of the shown revision (#1505): `before` pairs, empty for an item without any. */
-  relations: ItemRelationRow[];
-  /** The Item's active files (#3808 f2), oldest first, whatever Revision is shown. */
-  files: ItemFile[];
-  archivedAttachmentIds: string[];
+  return { total: Number(totalRow?.n ?? 0), rows: rows.map(toRow) } satisfies Page<ItemRow>;
 }
 
 /** One item with one revision (`revisionNo`, default the latest); null when the item or the revision does not exist in the workspace. */
@@ -236,7 +173,7 @@ export async function getItemDetail(
   workspaceId: string,
   itemId: string,
   revisionNo: number | null,
-): Promise<ItemDetail | null> {
+) {
   // A hidden item is not found: the same `null` as an id that does not exist (ADR-0124).
   const [found] = await itemSelect(tx).where(and(eq(i.workspaceId, workspaceId), eq(i.id, itemId), visibleItemSql(viewer, ref(i.id)))).limit(1);
   if (!found) return null;
@@ -362,9 +299,7 @@ export async function getItemDetail(
   };
 }
 
-export interface SubjectItemRow extends ItemRow {
-  subjectRelation: string;
-}
+export type ItemDetail = NonNullable<Awaited<ReturnType<typeof getItemDetail>>>;
 
 /**
  * `specSubjectItems` (#1196 f): the published items whose LATEST revision is about this model target. Same visibility as
@@ -377,7 +312,7 @@ export async function listSubjectItems(
   modelId: string,
   targetKey: string,
   paging: { page: number; pageSize: number },
-): Promise<Page<SubjectItemRow>> {
+) {
   const match = sql`exists (select 1 from knowledge.item_revision_subject sub where sub.workspace_id = ${i.workspaceId} and sub.item_id = ${i.id} and sub.revision_no = ${i.latestRevisionNo} and sub.model_id = ${modelId} and sub.target_key = ${targetKey})`;
   const where = and(eq(i.workspaceId, workspaceId), eq(i.publicationState, 'published'), visibleItemSql(viewer, ref(i.id)), match);
   const rows = await itemSelect(tx)
@@ -390,7 +325,7 @@ export async function listSubjectItems(
     .from(i)
     .innerJoin(r, and(eq(r.workspaceId, i.workspaceId), eq(r.itemId, i.id), eq(r.revisionNo, i.latestRevisionNo)))
     .where(where);
-  const relations = new Map<string, string>();
+  const relations = new Map<string, SubjectRelation>();
   if (rows.length > 0) {
     const found = await tx
       .select({ itemId: itemRevisionSubjects.itemId, relation: itemRevisionSubjects.subjectRelation, revisionNo: itemRevisionSubjects.revisionNo })
@@ -439,7 +374,7 @@ export interface ModelProfile {
  */
 const publishedItemsOfSoftware = (viewer: Viewer) => sql<number>`(select count(*)::int from ${i} ki where ki.workspace_id = "knowledge"."software_version"."workspace_id" and ki.owner_software_id = "knowledge"."software_version"."id" and ki.publication_state = 'published' and ${visibleItemSql(viewer, sql`ki.id`)})`;
 
-export async function getModelProfile(tx: Tx, viewer: Viewer, workspaceId: string, modelId: string): Promise<ModelProfile | null> {
+export async function getModelProfile(tx: DrizzleTx, viewer: Viewer, workspaceId: string, modelId: string) {
   const [row] = await tx
     .select({ model: equipmentModels, vendor: vendors })
     .from(equipmentModels)
@@ -488,5 +423,5 @@ export async function getModelProfile(tx: Tx, viewer: Viewer, workspaceId: strin
     })),
     truncated: versions.length > SOFTWARE_LIST_CAP,
     modelItems: { total: Number(own?.n ?? 0) },
-  };
+  } satisfies ModelProfile;
 }

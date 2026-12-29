@@ -110,7 +110,7 @@ function expectEnglishDocument({ fixtureHeading }: { fixtureHeading?: HTMLElemen
 it('names the Event view in English and relabels loaded rows without fetching again', async () => {
   const { query } = mount();
   await screen.findByRole('button', { name: 'Move' });
-  expect(screen.getByRole('combobox', { name: 'SW version' })).toBeTruthy();
+  expect(await screen.findByRole('combobox', { name: 'SW version' })).toBeTruthy();
   expect(await screen.findByText('1 without a rule · 1 requirement')).toBeTruthy();
   expect(screen.getByRole('columnheader', { name: 'Concepts' }).style.width).toBe('280px');
   expect(screen.getByRole('columnheader', { name: 'SW changes' }).style.width).toBe('190px');
@@ -247,7 +247,9 @@ it('names the revalidation confirmation in English', async () => {
 it('names the draft editor and its release confirmation portal in English', async () => {
   mount(`&drawer=draft&revision=${revisionId}`);
   const editor = await screen.findByRole('region', { name: 'Edit spec draft' });
-  fireEvent.click(await within(editor).findByRole('button', { name: 'Publish' }));
+  const publish = await within(editor).findByRole<HTMLButtonElement>('button', { name: 'Publish' });
+  await waitFor(() => expect(publish.disabled).toBe(false));
+  fireEvent.click(publish);
   const dialog = await screen.findByRole('dialog', { name: 'Publish specification?' });
   expect(within(dialog).getByRole('button', { name: 'Confirm publication' })).toBeTruthy();
   expectEnglishDocument();

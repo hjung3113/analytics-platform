@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
-import { developmentProjects, executionAttempts, executionRequests, validationRounds } from '../../../db/schema/log-lifecycle.js';
+import { developmentProjects, executionAttempts, executionRequests, validationRounds, vfFollowupRequests } from '../../../db/schema/log-lifecycle.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -230,8 +230,15 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
     const payload = create(requestId, { kind: 'apply', decisionSetDigest: pinned });
     const first = await answer(payload);
     expect(first).toMatchObject({ outcome: 'ok', replayed: false, data: { requestId, kind: 'apply', state: 'queued', verdictRevision: binding.verdictRevision, decisionSetDigest: pinned } });
-    expect(await answer(payload)).toMatchObject({ outcome: 'ok', replayed: true, data: first.data });
+    const replay = await answer(payload);
+    expect(replay).toMatchObject({ outcome: 'ok', replayed: true, data: first.data });
     const { followupId } = first.data as { followupId: string };
+    expect(first.version).toBeNull();
+    expect(first.data).toStrictEqual({
+      followupId, requestId, kind: 'apply', state: 'queued', verdictRevision: binding.verdictRevision, decisionSetDigest: pinned,
+    });
+    expect(replay.version).toBeNull();
+    expect(replay.data).toStrictEqual(first.data);
     expect((await sql('select frozen_decisions from log_lifecycle.vf_followup_request where id = $1', [followupId])).rows)
       .toEqual([{ frozen_decisions: [{ itemId: item.itemId, decisionId, decisionVersion, decisionDigest }] }]);
     expect(await readVfFollowups(runtime.db, { workspaceId, actorId: reviewer.id }, requestId)).toMatchObject({
@@ -254,14 +261,22 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
   it('compares raw port input but restores the original creation data on a canonical saved-command match', async () => {
     const { requestId, roundId } = await fixture();
     const payload = create(requestId);
-    const { followupId } = await queued(payload);
+    const first = await answer(payload);
+    expect(first).toMatchObject({ outcome: 'ok', version: null, replayed: false, data: { state: 'queued' } });
+    const { rows } = await runtime.pool.query<{ id: string }>(`select id from log_lifecycle.vf_followup_request
+      where workspace_id = $1 and request_id = $2 and creation_command_id = $3`, [workspaceId, requestId, payload.idempotencyKey]);
+    const followupId = defined(rows[0]).id;
     const original = { followupId, requestId, kind: 'remerge', state: 'queued', verdictRevision: binding.verdictRevision, decisionSetDigest: null };
+    expect(first.data).toStrictEqual(original);
     const normalized = create(requestId.toUpperCase(), {}, payload.idempotencyKey);
     expect(await answer(normalized)).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse' });
     await invalid(payload, 'idempotencyKey', 'idempotency_key_reuse', second.headers);
     await close(roundId);
     expect((await answer(cancel(followupId))).outcome).toBe('ok');
-    expect(await answer(payload)).toMatchObject({ outcome: 'ok', replayed: true, data: original });
+    const replay = await answer(payload);
+    expect(replay).toMatchObject({ outcome: 'ok', replayed: true, data: original });
+    expect(replay.version).toBeNull();
+    expect(replay.data).toStrictEqual(original);
     await sql(`insert into core.idempotency_keys (actor_id, key, request_hash, response_status, response_body, created_at)
       select $1, key, request_hash, response_status, response_body, now() - interval '25 hours'
       from core.idempotency_keys where actor_id = $2 and key = $3`, [second.id, reviewer.id, payload.idempotencyKey]);
@@ -271,7 +286,10 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
       [payload.idempotencyKey, [reviewer.id, second.id]])).rows)
       .toEqual([{ actor_id: second.id }]);
     await invalid(create(requestId, { verdictRevision: 'different' }, payload.idempotencyKey), 'idempotencyKey', 'idempotency_key_reuse');
-    expect(await answer(normalized)).toMatchObject({ outcome: 'ok', replayed: false, data: original });
+    const restored = await answer(normalized);
+    expect(restored).toMatchObject({ outcome: 'ok', replayed: false, data: original });
+    expect(restored.version).toBeNull();
+    expect(restored.data).toStrictEqual(original);
     expect((await audit(requestId)).rowCount).toBe(2);
   });
 
@@ -284,8 +302,14 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
     await close(roundId);
     const payload = cancel(followupId);
     const data = { followupId, state: 'cancelled' };
-    expect(await answer(payload)).toMatchObject({ outcome: 'ok', replayed: false, data });
-    expect(await answer(payload)).toMatchObject({ outcome: 'ok', replayed: true, data });
+    const first = await answer(payload);
+    expect(first).toMatchObject({ outcome: 'ok', replayed: false, data });
+    expect(first.version).toBeNull();
+    expect(first.data).toStrictEqual(data);
+    const replay = await answer(payload);
+    expect(replay).toMatchObject({ outcome: 'ok', replayed: true, data });
+    expect(replay.version).toBeNull();
+    expect(replay.data).toStrictEqual(data);
     await invalid(cancel(followupId), 'followupId', 'illegal_transition');
     expect((await sql('select state, lease_expires_at, cancel_reason from log_lifecycle.vf_followup_request where id = $1', [followupId])).rows)
       .toEqual([{ state: 'cancelled', lease_expires_at: null, cancel_reason: 'cancelled' }]);
@@ -482,6 +506,16 @@ describe.skipIf(!runIntegration)('VF follow-up through menuAction (#3424a)', { t
       const list = /\(OLD\.state, NEW\.state\) NOT IN \(([\s\S]*?)\) THEN/.exec(body)?.[1] ?? '';
       const pairs = [...list.matchAll(/\('([a-z]+)', '([a-z]+)'\)/g)].map(([, from, to]) => `${from}/${to}`);
       expect(pairs.sort()).toEqual(VF_FOLLOWUP_TRANSITIONS.map(([from, to]) => `${from}/${to}`).sort());
+    });
+
+    it('matches storage metadata to the installed start state and transition endpoints', async () => {
+      const body = await installedGuardSource(migrate.pool, 'log_lifecycle.vf_followup_request_guard()');
+      const start = /IF NEW\.state <> '([a-z]+)' OR NEW\.attempt_no <> 0 THEN/.exec(body)?.[1];
+      expect(start).toBe(vfFollowupRequests.state.default);
+      const list = /\(OLD\.state, NEW\.state\) NOT IN \(([\s\S]*?)\) THEN/.exec(body)?.[1] ?? '';
+      const endpoints = [...list.matchAll(/\('([a-z]+)', '([a-z]+)'\)/g)].flatMap(([, from, to]) => [from, to]);
+      expect(vfFollowupRequests.state.enumValues, 'installed transition endpoints').toBeDefined();
+      expect(new Set(vfFollowupRequests.state.enumValues)).toEqual(new Set(endpoints));
     });
 
     it('accepts every legal pair, including requeued heartbeat recovery and late results', async () => {

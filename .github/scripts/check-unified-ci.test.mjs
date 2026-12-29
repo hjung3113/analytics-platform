@@ -1,9 +1,10 @@
 // Exercise workflow verdicts and ordering without services or builds; the inventory guard reads tracked paths.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { dirname, matchesGlob } from 'node:path';
+import { dirname, join, matchesGlob } from 'node:path';
 import { parse } from 'yaml';
 import { test } from 'node:test';
 import { matrixParallel, maxPrE2eShards } from './select-e2e.mjs';
@@ -37,8 +38,8 @@ test('required workspace verdict fails every failed, cancelled or accidental ski
 
 test('a failed changes job discards populated skip and matrix outputs at every consumer', () => {
   const partial = { code: 'false', server: 'false', sdk: 'false', full: 'false', e2e: 'none',
-    e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_shards: '[1]', e2e_total: '1',
-    e2e_parallel: '3', integration_parallel: '3' };
+    e2e_base_path: 'false', e2e_storybook: 'true', e2e_kit: 'false', e2e_perf: 'false', e2e_shards: '[1]', e2e_total: '1',
+    e2e_parallel: '3', integration_parallel: '2', arch: 'false', bundle: 'false' };
   const references = [...workflow.matchAll(/needs\.changes\.outputs\.(\w+)/g)]
     .filter(([, key]) => key !== 'baseline');
   assert.deepEqual(new Set(references.map(([, key]) => key)), new Set(Object.keys(partial)));
@@ -98,11 +99,37 @@ test('only a PR with code=false or server=false may skip integration; server PRs
   }
 });
 
-// #2643: the PR guard (size, round and scope caps) is required through the workspace verdict, on every event; a skipped or failed guard fails it.
+// #4467: the upgrade gate runs on a PR under the same condition as the tarball step of Platform static, and beside that job.
+test('the SDK upgrade gate runs on a PR unless sdk=false, and never waits for Platform static', () => {
+  const jobs = workflowJobs(workflow);
+  const gate = jobs.get('sdk-upgrade-gate');
+  for (const [outputs, active] of [
+    [{ code: 'true', sdk: 'true' }, true], [{ code: 'true', sdk: 'false' }, false], [{ code: 'false', sdk: 'false' }, false], [{}, true],
+  ]) assert.equal(prJobActive(gate.condition, outputs), active, JSON.stringify(outputs));
+  assert.equal(prJobActive(gate.condition, { code: 'true', sdk: 'false' }, 'failure'), true, 'a failed Changes job runs the gate');
+  assert.ok(!gate.needs.includes('platform-static'));
+  assert.ok(jobs.get('platform-contracts-e2e').needs.includes('sdk-upgrade-gate'), 'a required aggregate reads the result');
+  assert.equal(prJobActive(jobs.get('sdk-upgrade-gate-selftest').condition, {}), false, 'the self-test stays off PRs');
+  const step = parse(workflow).jobs['platform-static'].steps.find(({ name }) => name === 'SDK release tarballs and outside consumer');
+  const sdkTerm = "(github.event_name != 'pull_request' || (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false')";
+  for (const condition of [step.if, gate.condition]) assert.ok(condition.includes(sdkTerm), condition);
+});
+
+test('pull requests run CI on open, synchronize and reopen', () => {
+  assert.deepEqual(parse(workflow).on.pull_request.types, ['opened', 'synchronize', 'reopened']);
+});
+
+test('required checks publish fixed job names', () => {
+  const { jobs } = parse(workflow);
+  assert.equal(jobs['platform-workspace'].name, 'Platform workspace (pnpm monorepo)');
+  assert.equal(jobs['platform-contracts-e2e'].name, 'Platform contracts (E2E)');
+});
+
+// #2643: the PR guard (size, scope and PR intent) is required through the workspace verdict, on every event; a skipped or failed guard fails it.
 test('required workspace verdict fails unless the PR guard succeeded', () => {
   const guardJob = workflow.split('  pr-guard:\n')[1].split('\n  # The required check')[0];
   assert.match(guardJob, /if: \$\{\{ github\.event_name == 'pull_request' \}\}/);
-  assert.match(guardJob, /pull-requests: read\n\s+actions: read/);
+  assert.match(guardJob, /pull-requests: read\n\s+issues: read\n\s+actions: read/);
   assert.match(guardJob, /run: node \.github\/scripts\/pr-guard\.mjs/);
   assert.match(workflow, /node \.github\/scripts\/pr-guard\.mjs --self-test/);
   for (const GUARD of ['success', 'failure', 'cancelled', 'skipped', '']) {
@@ -127,6 +154,8 @@ test('mock-dist readers precede real production build; folded feature coverage s
   assert.ok(real < realLazy && realLazy < edge);
   assert.match(staticJob, /docker build -f apps\/platform-web\/Dockerfile -t platform-release-web:ci \./);
   assert.match(staticJob, /docker run --rm --memory 256m platform-release-web:ci nginx -t/);
+  // #4550: the same step asks the running image for its assets with and without `br`.
+  assert.match(staticJob, /nginx -t\n\s+node ops\/platform-api\/edge\/brotli-image-check\.mjs platform-release-web:ci\n/);
   for (const name of ['Real build keeps heavy engines out of the start-up closure', 'Edge image builds and nginx -t passes']) {
     const step = staticJob.slice(staticJob.indexOf(`- name: ${name}`)).split('\n      - ')[0];
     // #2182: production-assembly checks run on main push and manual runs only, never on a PR.
@@ -134,24 +163,88 @@ test('mock-dist readers precede real production build; folded feature coverage s
   }
   assert.match(staticJob, /fetch-depth: 0/);
   assert.match(staticJob, /FEATURE_LINT_BASE:.*pull_request.base.sha.*github.event.before/);
-  assert.match(staticJob, /gate.sh static-extra/);
   assert.match(workflow, /pnpm exec turbo run test \$SHARD_FILTER/);
   assert.match(workflow, /if:.*needs\.changes\.outputs\.code \|\| ''\) != 'false'/);
   assert.match(workflow, /image: mirror.gcr.io\/pgvector\/pgvector:pg16/);
-  assert.match(workflow, /bash ops\/platform-api\/scripts\/ci\/gate.sh integration --shard=\$\{\{ matrix.shard \}\}\/3/);
-  assert.match(workflow, /Backend integration \(\$\{\{ matrix.shard \}\}\/3\)[\s\S]*?matrix:\n\s+shard: \[1, 2, 3\]/);
+  assert.match(workflow, /bash ops\/platform-api\/scripts\/ci\/gate.sh integration --shard=\$\{\{ matrix.shard \}\}\/2/);
+  assert.match(workflow, /Backend integration \(\$\{\{ matrix.shard \}\}\/2\)[\s\S]*?matrix:\n\s+shard: \[1, 2\]\n/);
   assert.equal(existsSync(new URL('../workflows/feedbackops.yml', import.meta.url)), false);
+});
+
+// #4665 (owner, 2026-12-24): the start-up size is also judged before the merge, without the type check that Platform typecheck already runs.
+test('a PR that can change the app bundle builds the real bundle; main keeps the whole production build', () => {
+  const staticJob = workflow.split('  platform-static:\n')[1].split('  platform-typecheck:\n')[0];
+  const steps = staticJob.split('\n      - ');
+  const step = (text) => { const found = steps.filter((s) => s.includes(text)); assert.equal(found.length, 1, text); return found[0]; };
+  const onPr = step('run: pnpm --filter @ap/platform-web check:start-size');
+  assert.match(onPr, /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name == 'pull_request' && \(needs\.changes\.result == 'success' && needs\.changes\.outputs\.bundle \|\| ''\) != 'false' \}\}/);
+  // Only the size gate and the guards inside that build. The marker check on the real output stays with the main push.
+  assert.match(step('check-lazy-chunks.mjs apps/platform-web/dist'), /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name != 'pull_request' \}\}/);
+  assert.ok(!onPr.includes('continue-on-error'));
+  assert.match(workflow, /\n      bundle: \$\{\{ steps\.classify\.outputs\.bundle \}\}\n/);
+  // It overwrites the mock dist, so it comes after every reader of that one.
+  assert.ok(staticJob.indexOf('pnpm sdk:api') < staticJob.indexOf('check:start-size') && staticJob.indexOf('check:prod-graph') < staticJob.indexOf('check:start-size'));
+  assert.match(step('run: pnpm --filter @ap/platform-web build:real-prod'), /if: \$\{\{ env\.DOCS_ONLY != 'true' && github\.event_name != 'pull_request' \}\}/);
+  const { scripts } = JSON.parse(readFileSync(new URL('../../apps/platform-web/package.json', import.meta.url), 'utf8'));
+  assert.equal(scripts['build:real-prod'], 'node scripts/build-real-prod.mjs');
+  assert.equal(scripts['check:start-size'], 'node scripts/build-real-prod.mjs --bundle-only');
+  // The script itself, with a stand-in `pnpm` that prints what it was asked for: one flag leaves out the type checks, and a failure is passed on.
+  const dir = mkdtempSync(join(tmpdir(), 'start-size-'));
+  try {
+    writeFileSync(join(dir, 'pnpm'), '#!/bin/sh\necho "$* | $AP_PLATFORM_ASSEMBLY"\nexit "$PNPM_EXIT"\n', { mode: 0o755 });
+    const script = fileURLToPath(new URL('../../apps/platform-web/scripts/build-real-prod.mjs', import.meta.url));
+    for (const [flags, asked] of [[['--bundle-only'], 'exec vite build'], [[], 'run build:prod']]) {
+      for (const status of [0, 1]) {
+        const run = spawnSync(process.execPath, [script, ...flags], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PNPM_EXIT: String(status) } });
+        assert.equal(run.stdout.trim(), `${asked} | ${join(dirname(script), '../src/real/http-assembly.tsx')}`);
+        assert.equal(run.status, status);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The runtime cycle gate of the static report also runs on a PR that changes SDK code; both callers fail on a cycle and only warn when the tool cannot run.
+test('SDK runtime cycles fail a PR that changes the SDK, and main; a tool failure fails neither', () => {
+  const { jobs } = parse(workflow);
+  assert.equal(jobs['static-report'].if, "${{ github.event_name != 'pull_request' }}");
+  const dir = mkdtempSync(join(tmpdir(), 'sdk-cycles-'));
+  const script = 'tooling/scripts/static-report.mjs';
+  const callers = { 'platform-static': [script, '--runtime-cycles'], 'static-report': [script, '--out', `${dir}/static-report`] };
+  try {
+    // A stand-in `node` writes down the argument count and the arguments of each call, NUL after each, and exits with the status given for the self-test or for the report.
+    writeFileSync(join(dir, 'node'), '#!/bin/sh\nprintf "%s\\0" "$#" "$@" >> "$CALLS"\ncase "$*" in *self-test) exit "$SELF_TEST_EXIT";; esac\nexit "$REPORT_EXIT"\n', { mode: 0o755 });
+    for (const [job, report] of Object.entries(callers)) {
+      const steps = jobs[job].steps.filter((step) => step.run?.includes('static-report.mjs'));
+      assert.equal(steps.length, 1, job);
+      assert.equal(steps[0].if, job === 'platform-static'
+        ? "${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}" : undefined);
+      assert.equal(steps[0]['continue-on-error'], undefined);
+      const selfTest = `${script} --self-test`.split(' ');
+      for (const [selfTestExit, reportExit, expected, calls] of [
+        [0, 0, 0, [selfTest, report]], [0, 1, 0, [selfTest, report]], [0, 2, 2, [selfTest, report]], [0, 3, 3, [selfTest, report]], [1, 0, 1, [selfTest]],
+      ]) {
+        const log = join(dir, 'calls');
+        writeFileSync(log, '');
+        const run = spawnSync('bash', ['-e', '-c', steps[0].run], { encoding: 'utf8',
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: log, SELF_TEST_EXIT: String(selfTestExit), REPORT_EXIT: String(reportExit) } });
+        const label = `${job}: self-test ${selfTestExit}, report ${reportExit}`;
+        assert.equal(run.status, expected, label);
+        assert.deepEqual(readFileSync(log, 'utf8').split('\0').slice(0, -1), calls.flatMap((call) => [String(call.length), ...call]), label);
+        assert.equal(run.stdout.includes('::warning::'), reportExit === 1, label);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // #1680: `Platform test` is split into shards. The last shard is "everything else", written only as exclusions, so it
 // must exclude exactly what the other shards include plus @ap/platform-api (the integration job runs that suite).
 function checkTestShards(yaml) {
   const job = parse(yaml).jobs['platform-test'];
-  const shards = job.strategy.matrix.include.map(({ shard, filter, workers }) => ({
+  const shards = job.strategy.matrix.include.map(({ shard, filter, packages, workers }) => ({
     shard, filters: filter.trim().split(/\s+/).map(f => {
       assert.match(f, /^--filter=!?((?:@[\w.-]+\/)?[\w.-]+|\.\/[\w./-]+(?:\/\*)?)$/);
       return f.slice('--filter='.length);
-    }), workers: Number(workers),
+    }), packages: Number(packages), workers: Number(workers),
   }));
   assert.deepEqual(shards.map(s => s.shard), [1, 2, 3, 4]);
   const included = shards.slice(0, -1).flatMap(s => s.filters);
@@ -171,18 +264,21 @@ function checkTestShards(yaml) {
       : filters.some(matches)).map(({ shard }) => shard);
     assert.equal(memberships.length, name === '@ap/platform-api' ? 0 : 1, `${name} matches shards ${memberships.join(', ')}`);
   }
-  // One package alone may use every vCPU; shards running two packages at once keep 2 workers each (4 vCPUs).
-  for (const s of shards) assert.ok(s.workers * (s.filters.length === 1 && !s.filters[0].includes('*') ? 1 : 2) <= 4, `shard ${s.shard} workers`);
+  // Packages at once × workers of each = the runner's 4 vCPUs, and turbo gets that package count (#4683).
+  for (const s of shards) assert.equal(s.packages * s.workers, 4, `shard ${s.shard} workers`);
+  assert.equal(job.env.VITEST_MAX_WORKERS, '${{ matrix.workers }}');
+  const runs = job.steps.find(step => step.name?.startsWith('Test (shard')).run.split('\n').filter(line => line.includes('turbo run test'));
+  assert.ok(runs.length > 0 && runs.every(line => line.includes(' $SHARD_FILTER --concurrency=${{ matrix.packages }}')), 'every test command sets the package count');
   assert.match(job.steps.find(step => step.uses?.startsWith('actions/cache/restore@')).with.key, /^turbo-\$\{\{ runner\.os \}\}-node\$\{\{ hashFiles\('\.nvmrc'\) \}\}-test-\$\{\{ matrix\.shard \}\}-/);
 }
 
 test('Platform test shards cover every package once', () => {
   checkTestShards(workflow);
   // Keep the exclusion list mirrored but add a directory whose package is already selected by name.
-  const overlap = workflow.replaceAll('./packages/sdk/*', './packages/sdk/* --filter=./packages/feature/screens')
-    .replace('--filter=!./packages/sdk/* --filter=./packages/feature/screens',
-      '--filter=!./packages/sdk/* --filter=!./packages/feature/screens');
-  assert.throws(() => checkTestShards(overlap), /@ap\/feature-screens.*shards 1, 2/);
+  const overlap = workflow.replaceAll('./menus/mars/*', './menus/mars/* --filter=./packages/feature/screens')
+    .replace('--filter=!./menus/mars/* --filter=./packages/feature/screens',
+      '--filter=!./menus/mars/* --filter=!./packages/feature/screens');
+  assert.throws(() => checkTestShards(overlap), /@ap\/feature-screens.*shards 1, 3/);
 });
 
 // Model just the workflow forms used here. Reject unsupported expressions or matrix forms.
@@ -227,16 +323,18 @@ function workflowJobs(yaml) {
   }));
 }
 
-function prJobActive(condition, outputs) {
+// `changesResult` 'failure' models a failed Changes job: GitHub drops its outputs, so each guard yields '' whatever `outputs` holds.
+function prJobActive(condition, outputs, changesResult = 'success') {
   if (condition === undefined) return true;
   assert.match(condition, /^\$\{\{ .+ \}\}$/);
   const evalTerm = (term) => {
     if (term === '!cancelled()' || term === 'failure()') return true;
-    if (/^needs\.[\w-]+\.result == 'success'$/.test(term)) return true;
-    const match = /^(github\.event_name|changes\.(\w+)) (==|!=) '([^']+)'$/.exec(term);
+    if (/^needs\.[\w-]+\.result == 'success'$/.test(term)) return changesResult === 'success';
+    const match = /^\(?((?:github\.event_name|changes\.\w+))\)? (==|!=) '([^']*)'$/.exec(term);
     assert.ok(match, `unsupported job condition term: ${term}`);
-    const value = match[2] ? resultGuard(match[2], '', outputs) : 'pull_request';
-    return (value === match[4]) === (match[3] === '==');
+    const key = match[1].replace(/^changes\./, '');
+    const value = key !== 'github.event_name' ? resultGuard(key, '', changesResult === 'success' ? outputs : {}) : 'pull_request';
+    return (value === match[3]) === (match[2] === '==');
   };
   return condition.slice(4, -3).trim().replace(comparableOutput, (expression, key, fallback) => {
     assert.equal(fallback, '', `unsupported comparison fallback: ${expression}`);
@@ -320,6 +418,7 @@ function resolveChangesJob(yaml, { isPr = true, classify, e2e }) {
       e2e: e2e.e2e,
       e2e_base_path: e2e.e2e_base_path ?? 'false',
       e2e_storybook: e2e.e2e_storybook ?? 'false',
+      e2e_perf: e2e.e2e_perf ?? 'false',
       e2e_shards: e2e.e2e_shards ?? '[1]',
       e2e_total: String(e2e.total ?? 1),
       e2e_kit: String(!isPr),
@@ -392,7 +491,7 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, nonServerMultiE2e.outputs), true);
   assert.equal(prSlots(jobs, nonServerMultiE2e.outputs), 9);
 
-  // Server-only PR: integration_parallel=3 must be published by jobs.changes.outputs so consumers do not fall back to 2.
+  // Server-only PR: jobs.changes.outputs must publish integration_parallel.
   const serverOnly = resolveChangesJob(workflow, {
     isPr: true,
     classify: { code: 'true', server: 'true' },
@@ -400,10 +499,10 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   });
   assert.equal(serverOnly.selectorEnv.SERVER, 'true');
   assert.equal(serverOnly.outputs.server, 'true');
-  assert.equal(serverOnly.outputs.integration_parallel, '3', 'server-only PR must publish integration_parallel=3');
+  assert.equal(serverOnly.outputs.integration_parallel, '2', 'server-only PR must publish integration_parallel=2');
   assert.equal(prJobActive(jobs.get('feature-integration').condition, serverOnly.outputs), true);
   assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, serverOnly.outputs), false);
-  assert.equal(prSlots(jobs, serverOnly.outputs), 9);
+  assert.equal(prSlots(jobs, serverOnly.outputs), 8);
 
   const storybookOnly = resolveChangesJob(workflow, {
     classify: { code: 'true', server: 'false' },
@@ -427,6 +526,46 @@ test('changes job wires classifier step → selector env SERVER → job outputs 
   }
   assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookOnly.outputs), false);
   assert.equal(prJobActive(aggregateEnv.BASE_ONLY, storybookAndBase), true);
+
+  // #4443: `launch.live.mjs` needs the Playwright image's browser, so it runs on shard 1 of a PR that changes the benchmark scripts,
+  // and the required verdict then needs that shard's result. Platform static runs `*.test.mjs` under scripts/perf only.
+  const perfOnly = resolveChangesJob(workflow, { classify: { code: 'true', server: 'false' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
+  assert.equal(perfOnly.outputs.e2e_perf, 'true', 'the shard job and the verdict must see the benchmark launch selection');
+  assert.equal(perfOnly.outputs.e2e_shards, '[1]', 'a benchmark-script-only PR runs one shard');
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, perfOnly.outputs), true, 'a benchmark-script-only PR runs the shard job');
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, serverOnly.outputs), false);
+  // Six workspace jobs, two integration shards and the one E2E shard: a server PR that also changes the benchmark scripts stays inside the budget.
+  const perfServer = resolveChangesJob(workflow, { classify: { code: 'true', server: 'true' }, e2e: { e2e: 'none', e2e_perf: 'true' } });
+  assertPrBudget(jobs, JSON.parse(readFileSync(new URL('../ci-budget.json', import.meta.url), 'utf8')).maxParallelPrJobs, perfServer.outputs);
+  const launchStep = parsed.jobs['platform-contracts-e2e-shard'].steps.find(step => step.name === 'Action-speed benchmark launch check');
+  assert.match(launchStep?.run ?? '', /node --test apps\/platform-e2e\/scripts\/perf\/launch\.live\.mjs/, 'the launch check runs in the Playwright image job');
+  // The launch check runs on shard 1 after the image guard, and in the full E2E fallback (a failed Changes job, like the Storybook step) so the
+  // required verdict cannot pass without it.
+  const launchGuard = "${{ matrix.shard == 1 && !cancelled() && steps.playwright-image.outcome == 'success' && ";
+  assert.ok(launchStep.if.startsWith(launchGuard), 'the launch check runs on shard 1 after the image guard');
+  const launchCondition = `${'$'}{{ ${launchStep.if.slice(launchGuard.length)}`;
+  assert.equal(prJobActive(launchCondition, perfOnly.outputs), true, 'a benchmark-script PR runs the launch check');
+  assert.equal(prJobActive(launchCondition, serverOnly.outputs), false, 'other PRs do not run the launch check');
+  assert.equal(prJobActive(launchCondition, { e2e: 'none', e2e_perf: 'false' }), false, 'an explicit false skips the launch check');
+  assert.equal(prJobActive(launchCondition, perfOnly.outputs, 'failure'), true, 'a failed Changes job with partial outputs still runs the launch check');
+  assert.equal(prJobActive(launchCondition, {}, 'failure'), true, 'a failed Changes job without outputs still runs the launch check');
+  const shardVerdict = parsed.jobs['platform-contracts-e2e'].steps.find(step => step.name === 'Shard verdict');
+  assert.equal(shardVerdict.env.E2E_PERF, "${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_perf || '' }}", 'the verdict reads the benchmark launch selection');
+  const staticJob = parsed.jobs['platform-static'].steps.flatMap(step => typeof step.run === 'string' ? step.run.split('\n') : []);
+  const perfLines = staticJob.filter(line => line.includes('node --test') && line.includes('apps/platform-e2e/scripts/perf/'));
+  assert.equal(perfLines.length, 1, 'Platform static runs the benchmark unit tests once');
+  // C19: the step is Node's own quoted glob. No shell expansion and no filter: a shell command that selects test files failed CI twice.
+  assert.equal(perfLines[0].trim(), "node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'", 'Platform static runs the quoted glob and nothing else');
+  assert.ok(!staticJob.some(line => line.includes('launch.live.mjs') && !line.trimStart().startsWith('#')), 'Platform static must not run the live-browser launch file');
+  // The glob is safe only while no file it matches launches a browser: the live check keeps a name outside `*.test.mjs`.
+  const perfDir = new URL('../../apps/platform-e2e/scripts/perf/', import.meta.url);
+  const perfFiles = readdirSync(perfDir);
+  assert.ok(existsSync(new URL('launch.live.mjs', perfDir)), 'launch.live.mjs exists beside the unit tests');
+  assert.match(readFileSync(new URL('launch.live.mjs', perfDir), 'utf8'), /from '@playwright\/test'/, 'launch.live.mjs is the browser-launching check');
+  const launchesBrowser = source => /from ['"]@playwright\/test['"]|chromium\.launch\(/.test(source);
+  for (const name of perfFiles.filter(file => file.endsWith('.test.mjs'))) {
+    assert.equal(launchesBrowser(readFileSync(new URL(name, perfDir), 'utf8')), false, `${name} matches the Platform static glob and must not launch a browser`);
+  }
 
   // Server PR with multi-shard E2E: both suites share 2 + 2 through the published outputs.
   const bothSuites = resolveChangesJob(workflow, {
@@ -490,7 +629,7 @@ test('both required aggregate jobs run on live events when a prerequisite failed
 test('PR job graph stays within the CI runner slot budget', () => {
   const budget = JSON.parse(readFileSync(new URL('../ci-budget.json', import.meta.url), 'utf8'));
   const jobs = workflowJobs(workflow);
-  const wired = (classify, e2e) => resolveChangesJob(workflow, { isPr: true, classify, e2e }).outputs;
+  const wired = (classify, e2e) => resolveChangesJob(workflow, { isPr: true, classify: { sdk: 'true', ...classify }, e2e }).outputs;
   const scenarios = [
     ...['true', ''].flatMap((code) => ['true', 'false', ''].flatMap((server) =>
       ['all', 'none', 'base-path-only', 'contract-shell.spec.ts', ''].map((e2e) =>
@@ -502,15 +641,15 @@ test('PR job graph stays within the CI runner slot budget', () => {
       wired({ code: 'true', server }, { e2e: 'contract-board.spec.ts contract-shell.spec.ts', total: 8 })),
   ];
   for (const outputs of scenarios) assertPrBudget(jobs, budget.maxParallelPrJobs, outputs);
-  // #3100, #3471, #4032: a single suite runs up to 3 shards; a server PR with a 1-shard E2E runs 3 + 1;
+  // #3100, #3471, #4032, #4451: E2E alone runs up to 3 shards; integration has 2; a server PR with a 1-shard E2E runs 2 + 1;
   // when both need multiple shards (or changes fails), each gets 2 so 6 workspace + 4 = budget.
   const screenSelection = wired({ code: 'true', server: 'false' }, { e2e: 'contract-shell.spec.ts', total: 1 });
   const screenFailSafe = wired({ code: 'true', server: 'false' }, { e2e: 'all', total: 8, e2e_shards: '[1,2,3,4,5,6,7,8]' });
   assert.equal(prSlots(jobs, screenFailSafe) - prSlots(jobs, screenSelection), 2);
   const serverOnly = wired({ code: 'true', server: 'true' }, { e2e: 'none', total: 1 });
-  assert.equal(prSlots(jobs, serverOnly), 9);
+  assert.equal(prSlots(jobs, serverOnly), 8);
   const serverPlusSmallE2e = wired({ code: 'true', server: 'true' }, { e2e: 'contract-shell.spec.ts', total: 1 });
-  assert.equal(prSlots(jobs, serverPlusSmallE2e), budget.maxParallelPrJobs);
+  assert.equal(prSlots(jobs, serverPlusSmallE2e), 9);
   const both = wired({ code: 'true', server: 'true' }, { e2e: 'all', total: 8, e2e_shards: '[1,2,3,4,5,6,7,8]' });
   assert.equal(both.e2e_parallel, '2');
   assert.equal(both.integration_parallel, '2');
@@ -526,7 +665,7 @@ test('push and dispatch publish full parallelism for both matrices', () => {
       env: { EVENT: event, FULL_INPUT: 'false' }, encoding: 'utf8',
     });
     assert.match(output, /^e2e_parallel=8$/m, event);
-    assert.match(output, /^integration_parallel=3$/m, event);
+    assert.match(output, /^integration_parallel=2$/m, event);
   }
 });
 
@@ -546,7 +685,7 @@ test('push and dispatch run every matrix shard at once and are never cancelled',
   const throttled = workflow.replace("github.event_name != 'pull_request' && 8 ||", "github.event_name != 'pull_request' && 2 ||");
   assert.notEqual(throttled, workflow);
   assert.notDeepEqual(nonPrShortfalls(workflowJobs(throttled)), []);
-  const throttledIntegration = workflow.replace("github.event_name != 'pull_request' && 3 ||", "github.event_name != 'pull_request' && 1 ||");
+  const throttledIntegration = workflow.replace("github.event_name != 'pull_request' && 2 ||", "github.event_name != 'pull_request' && 1 ||");
   assert.notEqual(throttledIntegration, workflow);
   assert.notDeepEqual(nonPrShortfalls(workflowJobs(throttledIntegration)), []);
   // Only a superseded PR run is cancelled; a manual run has its own group.
@@ -580,7 +719,7 @@ test('quoted strategy keys still count all ten slots in the busiest staged wave'
 
 // #1951: the Node version lives in .nvmrc only, so a Node upgrade is one edit and no job runs a stale version.
 test('every setup-node step reads .nvmrc', () => {
-  for (const name of ['ci.yml', 'pages.yml', 'css-selectors.yml']) {
+  for (const name of ['ci.yml', 'pages.yml', 'intro-archive.yml', 'css-selectors.yml']) {
     const text = readFileSync(new URL(`../workflows/${name}`, import.meta.url), 'utf8');
     assert.doesNotMatch(text, /node-version:\s/, `${name} hardcodes node-version`);
     assert.doesNotMatch(text, /node\d+\.\d+\.\d+/, `${name} hardcodes a Node version in a cache key`);
@@ -648,6 +787,25 @@ test('typecheck runs in its own job, not in Platform static', () => {
   assert.match(aggregate, /"typecheck=\$TYPECHECK"/);
 });
 
+// #4917: the longest static step runs in the typecheck job. Once, and nothing may hide its failure; each of the two results shows when the other failed.
+test('static-extra runs once, after the typecheck in its job, and a failure of either is reported', () => {
+  const { jobs } = parse(workflow);
+  const callers = Object.entries(jobs).flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.run?.includes('gate.sh static-extra')).map((step) => [id, step]));
+  assert.deepEqual(callers.map(([id]) => id), ['platform-typecheck']);
+  const [[, extra]] = callers;
+  const { steps } = jobs['platform-typecheck'];
+  assert.equal(extra.run, 'bash ops/platform-api/scripts/ci/gate.sh static-extra');
+  const typecheck = steps.find((step) => step.run === 'pnpm typecheck --concurrency=4');
+  assert.equal(typecheck.if, "${{ env.DOCS_ONLY != 'true' }}");
+  // Without `!cancelled()` a type error would skip it; without the install it could only fail for that reason.
+  assert.equal(extra.if, "${{ !cancelled() && steps.install.outcome == 'success' }}");
+  const install = steps.find((step) => step.id === 'install');
+  assert.deepEqual(steps.filter((step) => [install, typecheck, extra].includes(step)), [install, typecheck, extra]);
+  assert.equal(install.run, 'pnpm install --frozen-lockfile');
+  assert.equal(install.if, "${{ env.DOCS_ONLY != 'true' }}");
+  for (const owner of [jobs['platform-typecheck'], install, typecheck, extra]) assert.equal(owner['continue-on-error'], undefined);
+});
+
 test('SDK drift reports on PR; declared drift passes on main push and workflow_dispatch (#3489)', () => {
   const step = workflow.slice(workflow.indexOf('- name: SDK public API snapshots')).split('\n      # #430:')[0];
   assert.match(step, /if \[ "\$\{\{ github\.event_name == 'pull_request'/);
@@ -661,15 +819,70 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
   assert.doesNotMatch(step, /pnpm build|--update/);
 });
 
+// The test files a gate stage really runs: bash runs the stage with a `step` that only records its arguments, so comments, quotes
+// and continued lines are read as bash reads them. Then as node reads them: options end at the first file, and without --test
+// before it only that file runs; the others are its arguments. An option can also run fewer tests (--test-shard, a name pattern,
+// NODE_OPTIONS), so only the options below may stand before the files. Add one here after checking that it leaves every test in.
+const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
+function stageTestFiles(body, inherited = '') {
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }; printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.split('\0\0').map((command) => command.split('\0')).filter(([name]) => name === 'node').flatMap(([, ...args]) => {
+    const first = args.findIndex((arg) => !arg.startsWith('-'));
+    const unknown = args.slice(0, first < 0 ? undefined : first).filter((arg) => !STAGE_NODE_OPTION.test(arg));
+    assert.deepEqual(unknown, [], 'node options this check does not know (write a value as --option=value)');
+    if (first < 0) return [];
+    return args.slice(0, first).includes('--test') ? args.slice(first) : [args[first]];
+  }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path));
+}
+
+test('a test file that a stage names without running it does not count as listed', () => {
+  for (const [body, runs] of [
+    ['step node --test --test-concurrency="$(echo 4)" "$FEATURE_OPS/a.test.mjs" \\\n  "b.test.mjs"', ['ops/platform-api/a.test.mjs', 'b.test.mjs']],
+    [`step node --test 'a #1.test.mjs' b.test.mjs`, ['a #1.test.mjs', 'b.test.mjs']],
+    ['step node --test a.test.mjs # b.test.mjs', ['a.test.mjs']],
+    ['step node --test a.test.mjs;# a.test.mjs b.test.mjs', ['a.test.mjs']],
+    ['step node --test a.test.mjs # \\\n#  b.test.mjs', ['a.test.mjs']],
+    ['# step node a.test.mjs', []],
+    ['step node a.test.mjs b.test.mjs', ['a.test.mjs']],
+    ['step node a.test.mjs b.test.mjs --test', ['a.test.mjs']],
+  ]) assert.deepEqual(stageTestFiles(body), runs, body);
+  for (const body of [
+    'step node --test --test-shard=1/2 a.test.mjs b.test.mjs',
+    'step node --test --test-name-pattern=x a.test.mjs',
+    'step node --test-concurrency 1 --test a.test.mjs',
+    'NODE_OPTIONS=--test-shard=1/2 step node --test a.test.mjs b.test.mjs',
+  ]) assert.throws(() => stageTestFiles(body), /node options this check does not know|NODE_OPTIONS on a step/, body);
+});
+
 // New focused Node tests must enter static-extra even though these packages have no test script.
 test('static-extra lists every tracked ops and real-server Node test exactly once', () => {
   const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
-  const stage = gate.split('stage_static_extra() {')[1].split('\n}')[0];
-  const listed = [...stage.matchAll(/step node (?:--test )?("[^"\n]+"|[^\s]+)/g)]
-    .map(([, path]) => path.replaceAll('"', '').replace('$FEATURE_OPS', 'ops/platform-api')).sort();
+  // A value that the CI step or the caller's shell hands down must not reach the tests either.
+  const listed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0], '--test-shard=1/2').sort();
   const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
   assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
   assert.deepEqual(listed, tracked);
+});
+
+// static-extra drops NODE_OPTIONS for its tests; the lint that `gate.sh static` runs after it keeps the caller's memory setting.
+test('the lint after static-extra still gets the NODE_OPTIONS of the caller', () => {
+  const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
+  const body = (name) => gate.split(`${name}() {\n`)[1].split('\n}\n')[0];
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `node() { :; }; feature_ops() { :; }
+step() { "$@"; }
+env() { printf '%s' "\${NODE_OPTIONS-unset}"; }
+stage_static_extra() { ${body('stage_static_extra')}
+}
+stage_static() { ${body('stage_static')}
+}
+stage_static`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: '--max-old-space-size=4096' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, '--max-old-space-size=4096');
 });
 
 // GitHub rejects a whole workflow file (a push run with no jobs, "workflow file issue") when an `env` block uses a
@@ -688,4 +901,113 @@ test('workflow-level and job-level env blocks only use contexts GitHub offers th
     }
   }
   assert.deepEqual(found, []);
+});
+
+const GIT_HTTP_LOW_SPEED = { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' };
+
+function readLocalAction(actionPath) {
+  for (const filename of ['action.yml', 'action.yaml']) {
+    const file = join(root, actionPath, filename);
+    if (existsSync(file)) return parse(readFileSync(file, 'utf8'));
+  }
+  return null;
+}
+
+function localActionKey(step) {
+  const uses = typeof step?.uses === 'string' ? step.uses.trim() : '';
+  if (!uses.startsWith('./')) return '';
+  return uses.replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+function stepChecksOut(step, readAction, seen) {
+  const uses = typeof step?.uses === 'string' ? step.uses.trim() : '';
+  if (uses.startsWith('actions/checkout@')) return true;
+  const key = localActionKey(step);
+  if (!key || seen.has(key)) return false;
+  seen.add(key);
+  const action = readAction(key);
+  return (action?.runs?.steps ?? []).some((sub) => stepChecksOut(sub, readAction, seen));
+}
+
+function stepEnvOverrides(step, prefix, envKey, readAction, seen, out) {
+  if (Object.hasOwn(step?.env ?? {}, envKey)) out.push(`${prefix}.env must not override ${envKey}`);
+  const actionKey = localActionKey(step);
+  if (!actionKey || seen.has(actionKey)) return;
+  seen.add(actionKey);
+  const action = readAction(actionKey);
+  for (const [index, sub] of (action?.runs?.steps ?? []).entries()) {
+    stepEnvOverrides(sub, `${prefix} -> ${actionKey}.steps[${index}]`, envKey, readAction, seen, out);
+  }
+}
+
+function checkoutLowSpeedViolations(name, doc, { readAction = readLocalAction } = {}) {
+  const jobs = Object.entries(doc?.jobs ?? {});
+  const checksOut = jobs.some(([, job]) => (job?.steps ?? []).some((step) => stepChecksOut(step, readAction, new Set())));
+  if (!checksOut) return { checked: false, violations: [] };
+  const violations = [];
+  for (const [key, value] of Object.entries(GIT_HTTP_LOW_SPEED)) {
+    if (doc.env?.[key] !== value) violations.push(`${name}: workflow env.${key} must be '${value}'`);
+    for (const [id, job] of jobs) {
+      if (Object.hasOwn(job?.env ?? {}, key)) violations.push(`${name}: jobs.${id}.env must not override ${key}`);
+      for (const [index, step] of (job?.steps ?? []).entries()) {
+        stepEnvOverrides(step, `${name}: jobs.${id}.steps[${index}]`, key, readAction, new Set(), violations);
+      }
+    }
+  }
+  return { checked: true, violations };
+}
+
+// #4820: git ends a stalled HTTP fetch so actions/checkout@v7 can retry instead of hanging for the whole job timeout.
+test('every workflow that checks out code sets git HTTP low-speed timeouts without job or step overrides', () => {
+  const compositeActions = {
+    '.github/actions/outer': { runs: { using: 'composite', steps: [{ uses: './.github/actions/inner' }] } },
+    '.github/actions/inner': { runs: { using: 'composite', steps: [{ uses: 'actions/checkout@v7' }] } },
+  };
+  const readSynthetic = (key) => compositeActions[key] ?? null;
+  const syntheticCases = [
+    ['numeric fetch-depth 0', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': 0 } }] } } }],
+    ['quoted fetch-depth "0"', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': '0' } }] } } }],
+    ['expression fetch-depth', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': "${{ github.event_name == 'pull_request' && 0 || 1 }}" } }] } } }],
+    ['no fetch-depth', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7' }] } } }],
+    ['local composite checkout', { jobs: { a: { steps: [{ uses: './.github/actions/outer' }] } } }],
+  ];
+  for (const [label, doc] of syntheticCases) {
+    const result = checkoutLowSpeedViolations(label, doc, { readAction: readSynthetic });
+    assert.equal(result.checked, true, `${label}: must be recognized as checking out code`);
+    assert.equal(result.violations.length, 2, `${label}: missing both env values must be reported`);
+    const ok = checkoutLowSpeedViolations(label, { ...doc, env: { ...GIT_HTTP_LOW_SPEED } }, { readAction: readSynthetic });
+    assert.deepEqual(ok.violations, [], `${label}: setting both workflow env values must pass`);
+  }
+  assert.deepEqual(
+    checkoutLowSpeedViolations('no-checkout', { jobs: { a: { steps: [{ run: 'echo hi' }] } } }, { readAction: readSynthetic }),
+    { checked: false, violations: [] },
+    'workflows without checkout are not required to set git HTTP low-speed timeouts',
+  );
+  const overrideResult = checkoutLowSpeedViolations('override', {
+    env: { ...GIT_HTTP_LOW_SPEED },
+    jobs: { a: { env: { GIT_HTTP_LOW_SPEED_TIME: '99' }, steps: [{ uses: 'actions/checkout@v7', env: { GIT_HTTP_LOW_SPEED_LIMIT: '0' } }] } },
+  });
+  assert.equal(overrideResult.violations.length, 2, 'job and step overrides must both be reported');
+  const compositeOverrideActions = {
+    '.github/actions/outer': { runs: { using: 'composite', steps: [{ uses: './.github/actions/inner' }] } },
+    '.github/actions/inner': { runs: { using: 'composite', steps: [{ uses: 'actions/checkout@v7', env: { GIT_HTTP_LOW_SPEED_TIME: '0' } }] } },
+  };
+  const compositeOverrideResult = checkoutLowSpeedViolations('composite-override', {
+    env: { ...GIT_HTTP_LOW_SPEED },
+    jobs: { a: { steps: [{ uses: './.github/actions/outer' }] } },
+  }, { readAction: (key) => compositeOverrideActions[key] ?? null });
+  assert.equal(compositeOverrideResult.violations.length, 1, 'an internal step override inside a local composite must be reported');
+  assert.match(compositeOverrideResult.violations[0], /GIT_HTTP_LOW_SPEED_TIME/);
+
+  const dir = new URL('../workflows/', import.meta.url);
+  const checked = [];
+  const violations = [];
+  for (const file of readdirSync(dir).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+    const doc = parse(readFileSync(new URL(file, dir), 'utf8'));
+    const result = checkoutLowSpeedViolations(file, doc);
+    if (result.checked) checked.push(file);
+    violations.push(...result.violations);
+  }
+  assert.ok(checked.length > 0, 'at least one workflow that checks out code must be checked');
+  assert.deepEqual(violations, []);
 });

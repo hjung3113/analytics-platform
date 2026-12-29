@@ -20,6 +20,7 @@ import {
 } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import { LOG_EXPLORER_AUDIT_EVENTS } from './audit-events.js';
 import type { InvestigationDeps } from './deps.js';
 import { addEvidence, removeEvidence, storedEvidence } from './domain/evidence.js';
 import {
@@ -44,7 +45,7 @@ const INVALIDATES = ['logExplorer.investigations', 'logExplorer.investigationDet
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
 export function investigationActions(deps: InvestigationDeps): MenuActionDeclaration[] {
-  const audit = createAuditService();
+  const audit = createAuditService(LOG_EXPLORER_AUDIT_EVENTS);
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
     applyAdminModuleBypass(

@@ -1,11 +1,20 @@
-import { emptyGlobal, projectContext } from '@ap/contracts';
-import type { ApiResponse, EndpointSpec, GlobalContext } from '@ap/contracts';
+import { chunkParamsProblem, emptyGlobal, projectContext } from '@ap/contracts';
+import type { ApiResponse, ColumnarRows, EndpointSpec, GlobalContext } from '@ap/contracts';
 import { nextCorrelation, requiredContextProblem, serve, type EndpointOutcome, type MockResponseMetadata } from '../server';
 import { contextShapeError } from '../access/context-validation';
 import type { Equipment, RoleId } from '../world';
 
+type ColumnarRowsBrand = Exclude<keyof ColumnarRows, 'count' | 'columns'>;
+type MockHandlerData<T> = 0 extends (1 & T)
+  ? T
+  : [T] extends [never]
+    ? T
+    : [ColumnarRowsBrand] extends [keyof T]
+      ? readonly object[]
+      : T;
+
 /** A menu's mock handler for one declared endpoint. Lives in the menu's `src/mock/` from step 5 on. */
-export type MockEndpoint<P, T, Result extends T | Promise<T> = T> = {
+export type MockEndpoint<P, T, Result extends MockHandlerData<T> | Promise<MockHandlerData<T>> = MockHandlerData<T>> = {
   spec: EndpointSpec<P, T>;
   /**
    * Receives only neutralized input: equipment already resolved by the engine, `context` with non-applied keys reset to
@@ -14,11 +23,11 @@ export type MockEndpoint<P, T, Result extends T | Promise<T> = T> = {
    * Throw `MockRequestError` to refuse a request only the data can judge (e.g. a cursor issued to another actor).
    */
   handle: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId; can?: (permission: string) => boolean; signal?: AbortSignal | undefined }) => Result;
-  isEmpty?: (data: T) => boolean;
+  isEmpty?: (data: MockHandlerData<T>) => boolean;
   /** Overrides period-based Data Trust for non-empty, well-formed mart responses. */
-  provisional?: (input: { data: T; params: P; context: GlobalContext }) => boolean;
+  provisional?: (input: { data: MockHandlerData<T>; params: P; context: GlobalContext }) => boolean;
   /** Supplies Trust and optional assessment evidence for a well-formed mart result, including an empty result. */
-  responseMetadata?: (data: T) => MockResponseMetadata;
+  responseMetadata?: (data: MockHandlerData<T>) => MockResponseMetadata;
   /** Caps submitted fixed equipment and any fixed selection proposed by time-domain recovery. */
   maxFixedEquipment?: number;
   /** Trust source shown in Data Trust; defaults like serve(). */
@@ -42,11 +51,11 @@ export type MockEndpoint<P, T, Result extends T | Promise<T> = T> = {
    */
   validate?: (input: { context: GlobalContext; params: P }) => string | null;
   /**
-   * A well-formed answer for a request whose seeded answer is empty (`isEmpty`), served in its place only by an adapter created
+   * A well-formed answer for a request whose seeded answer is empty (`isEmpty`, or zero rows for a `columns` endpoint), served in its place only by an adapter created
    * with `probeSamples: true`. An outcome check compares a forced outcome with this answer; a dev server never opts in, so the
    * seed stays what a person sees. The outcome engine consumes this sample synchronously.
    */
-  probeSample?: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId }) => T;
+  probeSample?: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId }) => MockHandlerData<T>;
 };
 
 export const defineMockEndpoint = <P, T>(
@@ -57,8 +66,8 @@ export const defineMockEndpoint = <P, T>(
 /** Opts a query handler into asynchronous work with the request's abort signal. */
 export const defineMockAsyncEndpoint = <P, T>(
   spec: EndpointSpec<P, T>,
-  impl: Omit<MockEndpoint<P, T, Promise<T>>, 'spec'>,
-): MockEndpoint<P, T, Promise<T>> => ({ spec, ...impl });
+  impl: Omit<MockEndpoint<P, T, Promise<MockHandlerData<T>>>, 'spec'>,
+): MockEndpoint<P, T, Promise<MockHandlerData<T>>> => ({ spec, ...impl });
 
 /** Heterogeneous list (P invariant, see AnyEndpointSpec). */
 export type AnyMockEndpoint = MockEndpoint<any, any>;
@@ -156,6 +165,11 @@ export async function serveEndpoint(
   const requiredError = requiredContextProblem(endpoint.spec, req.context);
   if (requiredError !== null) return requestError(requiredError);
 
+  if (endpoint.spec.chunk !== undefined) {
+    const chunkProblem = chunkParamsProblem(endpoint.spec.chunk, req.context, req.params);
+    if (chunkProblem !== null) return requestError(chunkProblem);
+  }
+
   // Build handler input from the validated projection; emptyGlobal keeps non-applied fields neutral.
   // No non-applied request key reaches scope resolution, time-domain checks, or the handler.
   const requestedContext = { ...emptyGlobal, ...req.context } as GlobalContext;
@@ -175,6 +189,7 @@ export async function serveEndpoint(
       requiresScope: endpoint.spec.requiresScope,
       maxHours: endpoint.spec.limits?.maxHours,
       maxRows: endpoint.spec.limits?.maxRows,
+      columns: endpoint.spec.columns,
       maxFixedEquipment: endpoint.maxFixedEquipment,
       maxEquipment: endpoint.spec.limits?.maxEquipment,
       mergeTimeDomain: endpoint.spec.mergeTimeDomain,

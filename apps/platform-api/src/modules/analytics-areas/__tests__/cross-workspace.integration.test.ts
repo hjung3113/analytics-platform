@@ -26,7 +26,7 @@ import {
   type SecondWorkspaceSeed,
   seedSecondWorkspace,
 } from '../../../test-support/seed-second-workspace.js';
-import { createAuditService } from '../../core/audit/audit-service.js';
+import { CORE_AUDIT_EVENTS, createAuditService } from '../../core/audit/index.js';
 import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
 import { type ActorContext, createCheckService } from '../../permissions/check-service.js';
 import {
@@ -64,7 +64,7 @@ describe.skipIf(!runIntegration)(
       tableauMsId = msId;
 
       const checkService = createCheckService({ db: handle.db });
-      const auditService = createAuditService();
+      const auditService = createAuditService(CORE_AUDIT_EVENTS);
       const idempotencyService = createIdempotencyService();
       aaService = createAnalyticsAreaService({
         db: handle.db,

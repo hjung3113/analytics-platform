@@ -4,6 +4,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Combobox, FormField } from '@ap/ui';
 import { useStateMessageBox } from '../StateView';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { PEOPLE_MESSAGES } from './messages';
 import { useAsyncSearch } from './useAsyncSearch';
 import { readableEntityText } from './readablePersonText';
 
@@ -38,7 +39,7 @@ interface PickerProps<T extends EntityOption> {
 export type EntityPickerProps = PickerProps<EntityOption> & { placeholder?: string };
 
 export function EntityPicker(props: EntityPickerProps) {
-  const message = useMessages(COMPONENTS_MESSAGES);
+  const message = useMessages(PEOPLE_MESSAGES);
   return <NamedEntityPicker {...props} placeholder={props.placeholder ?? message('entityPickerPlaceholder')} />;
 }
 
@@ -49,7 +50,8 @@ export function NamedEntityPicker<T extends EntityOption>({
   required, error, hint, disabled, placeholder, clearPlacement = 'outside',
 }: PickerProps<T> & { placeholder: string }) {
   const { t } = useI18n();
-  const message = useMessages(COMPONENTS_MESSAGES);
+  const message = useMessages(PEOPLE_MESSAGES);
+  const shared = useMessages(COMPONENTS_MESSAGES);
   const generatedId = useId();
   const fieldId = id ?? generatedId;
   const selectionId = useId();
@@ -60,7 +62,7 @@ export function NamedEntityPicker<T extends EntityOption>({
   const lookup = useAsyncSearch(search, tooLong ? '' : searchQuery, { debounceMs: SEARCH_DEBOUNCE_MS });
   const searchResults = lookup.status === 'ready' ? lookup.results : NO_OPTIONS;
   const selectable = searching ? searchResults : initialOptions;
-  const name = (entity: EntityOption) => readableEntityText(entity.label, entity.id) || message('personNameUnavailable');
+  const name = (entity: EntityOption) => readableEntityText(entity.label, entity.id) || shared('personNameUnavailable');
   const format = (entity: EntityOption) => {
     const title = name(entity);
     const detail = readableEntityText(entity.detail ?? '', entity.id);
@@ -79,10 +81,10 @@ export function NamedEntityPicker<T extends EntityOption>({
     statusText = message('pickerSearchTooLong', { limit: String(maxSearchLength) });
   } else if (searching) {
     switch (lookup.status) {
-      case 'error': statusText = message('svSearchFailed'); break;
-      case 'ready': if (selectable.length === 0) statusText = message('svSearchEmpty'); break;
+      case 'error': statusText = shared('svSearchFailed'); break;
+      case 'ready': if (selectable.length === 0) statusText = shared('svSearchEmpty'); break;
       case 'idle':
-      case 'loading': statusText = message('svSearching'); break;
+      case 'loading': statusText = shared('svSearching'); break;
     }
   }
   const StatusIcon = showError ? CircleAlert : Search;
@@ -115,8 +117,8 @@ export function NamedEntityPicker<T extends EntityOption>({
         onClear={() => onChange(null)} selectedContent={selection} searchLabel={label}
         onSearchChange={setQuery} filterOptions={false} truncateOptionLabels placeholder={placeholder}
         searchPlaceholder={message('pickerSearch')}
-        listboxLabel={searching ? message('svSearchResults') : initialOptionsLabel ?? message('svSearchResults')}
-        emptyText={message('svSearchEmpty')} emptyContent={status}
+        listboxLabel={searching ? shared('svSearchResults') : initialOptionsLabel ?? shared('svSearchResults')}
+        emptyText={shared('svSearchEmpty')} emptyContent={status}
         loading={searching && lookup.status === 'loading'} />;
 
       return insetClear ? <div className="relative">{picker}{clear}</div> : picker;

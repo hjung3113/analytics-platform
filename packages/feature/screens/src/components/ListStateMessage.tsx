@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Inbox } from 'lucide-react';
 
 import { Button, EmptyState } from '@ap/ui';
@@ -8,6 +8,8 @@ export type ListStateVariant = 'empty' | 'filtered' | 'error';
 export interface ListStateAction {
   label: string;
   onClick: () => void;
+  /** Optional staying control to focus in the press before `onClick` runs (e.g. first filter field on filter reset). */
+  focusTarget?: RefObject<HTMLElement | null> | (() => HTMLElement | null);
 }
 
 interface ListStateMessageBase {
@@ -37,7 +39,21 @@ export function ListStateMessage({
 }: ListStateMessageProps) {
   const renderedAction =
     action !== undefined ? (
-      <Button type="button" variant="primary" size="sm" onClick={action.onClick}>
+      <Button
+        type="button"
+        variant="primary"
+        size="sm"
+        onClick={() => {
+          if (action.focusTarget !== undefined) {
+            const target =
+              typeof action.focusTarget === 'function'
+                ? action.focusTarget()
+                : action.focusTarget.current;
+            target?.focus({ preventScroll: true });
+          }
+          action.onClick();
+        }}
+      >
         {action.label}
       </Button>
     ) : (

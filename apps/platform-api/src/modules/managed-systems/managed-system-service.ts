@@ -18,15 +18,13 @@
 // path lands in Slice 2 #11; until then the inner SELECT returns an empty
 // set and `cascaded_analytics_area_ids` is `[]`.
 
-import { RESPONSIBILITY_DEFAULT_ROLES, type VocCreateMode } from '@ap/feature-shared/enums';
+import {
+  RESPONSIBILITY_DEFAULT_ROLES,
+  type VocCreateMode,
+  type ManagedSystemDefaultCandidates,
+  type SpaceLinksResponse,
+} from '@ap/feature-shared/core';
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
-
-import type {
-  AuditEventType,
-  ManagedSystemDefaultCandidates,
-  SpaceLinksResponse,
-} from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
 import { actors, managedSystems } from '../../db/schema/core.js';
@@ -34,7 +32,7 @@ import { spaceLinks } from '../../db/schema/space-links.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { cascadeArchiveActiveChildren } from '../analytics-areas/analytics-area-service.js';
-import type { AuditService } from '../core/audit/audit-service.js';
+import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import type { IdempotencyService } from '../core/idempotency/idempotency-service.js';
 import type { ActorContext, CheckService } from '../permissions/check-service.js';
@@ -50,13 +48,19 @@ import {
   validateResponsibilityDefault,
 } from './responsibility-target.js';
 import { isoInstantSql } from '../../lib/pg-timestamp.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 
 // FO ADR-0017 slug shape: lower-kebab, must start with a letter.
 export const MS_SLUG_REGEX = /^[a-z][a-z0-9-]*$/;
 
-const REGISTERED: AuditEventType = 'managed_system_registered';
-const UPDATED: AuditEventType = 'managed_system_updated';
-const ARCHIVED: AuditEventType = 'managed_system_archived';
+/** Always advance the millisecond revision even when two writes share one clock tick. */
+export function nextUpdatedAt(previous: Date): Date {
+  return new Date(Math.max(Date.now(), previous.getTime() + 1));
+}
+
+const REGISTERED: CoreAuditEvent = 'managed_system_registered';
+const UPDATED: CoreAuditEvent = 'managed_system_updated';
+const ARCHIVED: CoreAuditEvent = 'managed_system_archived';
 
 function systemManagedError(): HttpError {
   return new HttpError('conflict.system_managed', 'registry-owned system cannot be archived', {
@@ -82,6 +86,7 @@ export interface RegisterManagedSystemBody {
 }
 
 export interface UpdateManagedSystemBody {
+  expected_updated_at?: string | undefined;
   name?: string | undefined;
   external_key?: string | null | undefined;
   default_owner_actor_id?: string | null | undefined;
@@ -248,8 +253,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
           }
           inserted = row;
         } catch (err) {
-          const pgErr = err as DatabaseError;
-          if (pgErr?.code === '23505') {
+          if (isUniqueViolation(err)) {
             throw new HttpError('conflict.duplicate_slug', 'slug already in use', {
               fields: [{ path: ['slug'], code: 'duplicate_slug' }],
             });
@@ -286,6 +290,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
             options.idempotencyKey,
             requestHash,
             run,
+            { beforeReplay: async () => { await requireWorkspaceAdmin(checkService, actor, tx); } },
           )
         : run();
     });
@@ -324,6 +329,15 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
             'managed_system is archived and cannot be updated',
             { fields: [{ path: ['id'], code: 'record_archived' }] },
           );
+        }
+
+        if (
+          body.expected_updated_at !== undefined &&
+          existing.updatedAt.getTime() !== new Date(body.expected_updated_at).getTime()
+        ) {
+          throw new HttpError('conflict.stale_write', 'managed_system changed', {
+            current_updated_at: existing.updatedAt.toISOString(),
+          });
         }
 
         // Build change diff. Slug is intentionally not in the body type;
@@ -471,7 +485,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
 
         const updatedRows = await tx
           .update(managedSystems)
-          .set({ ...patch, updatedAt: new Date() })
+          .set({ ...patch, updatedAt: nextUpdatedAt(existing.updatedAt) })
           .where(and(eq(managedSystems.workspaceId, actor.workspace_id), eq(managedSystems.id, id)))
           .returning();
         const updated = updatedRows[0];
@@ -510,6 +524,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
             options.idempotencyKey,
             requestHash,
             run,
+            { beforeReplay: async () => { await requireWorkspaceAdmin(checkService, actor, tx); } },
           )
         : run();
     });
@@ -534,7 +549,8 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
           .select()
           .from(managedSystems)
           .where(and(eq(managedSystems.workspaceId, actor.workspace_id), eq(managedSystems.id, id)))
-          .limit(1);
+          .limit(1)
+          .for('update');
         const existing = existingRows[0];
         if (!existing) {
           throw new HttpError('not_found.record', 'managed_system not found');
@@ -565,7 +581,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
           .limit(1);
         if (declaredLinks.length > 0) throw systemManagedError();
 
-        const now = new Date();
+        const now = nextUpdatedAt(existing.updatedAt);
         const archivedRows = await tx
           .update(managedSystems)
           .set({ archivedAt: now, archivedByActorId: actor.actor_id, updatedAt: now })
@@ -609,6 +625,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
             options.idempotencyKey,
             requestHash,
             run,
+            { beforeReplay: async () => { await requireWorkspaceAdmin(checkService, actor, tx); } },
           )
         : run();
     });

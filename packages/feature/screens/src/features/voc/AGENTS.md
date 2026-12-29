@@ -18,7 +18,7 @@
 - VOC creation requires Managed System, allows optional Analytics Area under the selected Managed System and optional Source Context, and must not ask Reporter for severity.
 - Use list/detail layout and URL-selected detail state.
 - Linked Findings, Tasks, and Evidence render through backend-approved summaries and `LinkedEntityTrail`.
-- **VCS-01** · `packages/feature/screens/src/features/voc/hooks/useTriageQueue.ts` · When the current repeat postpone fails, drop the failed override immediately to restore the previous marker. The next settled read supplies the marker. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useTriageQueue.lifetime.test.tsx`
+- **VCS-01** · `packages/feature/screens/src/features/voc/hooks/useTriageOwnWrites.ts` · Hold a VOC while its command has no answer (through its last answer, undo included), drop the running look immediately when a command fails, and follow the newest saved record among the row, detail and this screen's own write answer. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useTriageOwnWrites.test.tsx`
 - **VCS-02** · `packages/feature/screens/src/features/voc/hooks/useTriageQueue.ts` · Expire a missing VOC only after a successful settled server read. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useTriageQueue.lifetime.test.tsx`
 - **VCS-03** · `packages/feature/screens/src/features/voc/hooks/useUndoableMutation.ts` · Compensate a successful write when undo runs before the response, during same-tick settlement or after settlement. Leave the pending write running so its success can be compensated. A failed write needs no compensation. See `packages/feature/screens/src/features/voc/hooks/__tests__/useUndoableMutation.test.ts`. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useUndoableMutation.race.test.ts`
 
@@ -32,6 +32,7 @@
 
 - `components/reporter/` — bridge-safe reporter perspective for the platform `내 VOC` (platform ADR-0071); the list is the public `PublicVocListScreen`, which the platform filters to the own VOCs. `ReporterVocDetail` draws a fixed read allowlist plus one write, the existing `ReporterReplyComposer` on the signed-in actor's own VOC (#1159); no public update, internal comment, triage, or Finding control.
 - `components/public/` — bridge-safe 소통 › VOC (ADR-0110, #1288): `PublicVocListScreen` (`GET /vocs/public`), `PublicVocDetail` (renders `PublicVocView` only), and `VocReadingPane`, which reads `GET /vocs/public/:id` first and mounts `ReporterVocDetail` only for the server's `mine: true`.
+  - Both details share `components/detail/ReaderVocLayout.tsx`, the one place for their failure notice, focus root and first-read failure. Transient failures of every read that supplies the header or body are combined into the detail's single re-read notice, whose retry refetches only the failed reads. The reading order is decided once per opening and never follows a refetch (`packages/feature/screens/docs/specs/voc.md` §5.12).
   - A VOC that is not the actor's own never causes a reporter or operator request.
 
 ## Close-out contract (FO ADR-0067)

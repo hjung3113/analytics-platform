@@ -2,19 +2,18 @@
  * @ap/menu-log-my-work — Personal review and recent-model destinations for Log Dev (ADR-0065).
  * My log validation queue (`log-my-queue`, ADR-0181 decision 7); the planned recent-models menu stays declared and routable but leaves the navigation (#3689).
  */
-import { lazy } from 'react';
 import { History, Inbox } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
-import type { MenuEntry } from '@ap/kernel';
+import { screenModule, type MenuEntry } from '@ap/kernel';
 import { MY_QUEUE_PERMISSION } from './endpoints';
-import { messages } from './messages';
+import { MY_QUEUE_LABELS as messages } from './manifestLabels';
 
 const GROUP = groupId('logMyWork');
 
 export const manifests: MenuEntry[] = [
   {
     id: 'log-my-queue', primary: true, sidebarHidden: true, group: GROUP, label: messages.title, keywords: { ko: ['내 검증 대기', '내 로그 검증 대기', '내가 검수할 것'], en: ['My VF review queue', 'My log validation queue', 'My review work'] },
-    description: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items I can decide' },
+    description: { ko: '내가 결정할 로그 검증 항목', en: 'Log validation items I can decide' },
     path: '/log/my-queue', icon: Inbox, permission: MY_QUEUE_PERMISSION, requiresScope: false, pageType: 'overview',
     // A direct denied address can request the existing decide capability (L-03, #3764).
     requiredCapability: {
@@ -25,8 +24,8 @@ export const manifests: MenuEntry[] = [
       },
     },
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
-    linkTargets: { optional: ['log-model-round'] },
-    component: lazy(() => import('./pages/MyQueuePage')),
+    linkTargets: { optional: ['log-model-project'] },
+    component: screenModule(() => import('./pages/MyQueuePage')),
   },
   {
     id: 'log-recent-models', group: GROUP, navHidden: true, label: { ko: '최근 모델', en: 'Recent models' },

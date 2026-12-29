@@ -331,6 +331,16 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
       expect(byKey.R1).toMatchObject({ rule_result_id: r1, grade: 'high', mark: 'flag', note: NOTE, input_revision: 'prompt-3', producer: 'in-house-llm', actor_id: systemA, submission_id: 's1' });
       expect(byKey.R1?.token_id).toBeTruthy();
       expect(byKey.R1?.evidence).toEqual([{ fileRef: SAMPLE().files[0]?.fileRef, line: 7, fileSha256: H('b') }]);
+      const history = await read('opinions', { attemptId: s.attemptId, itemKey: 'R1' });
+      expect(history.data).toEqual({
+        total: 1,
+        rows: [{
+          id: byKey.R1?.id, itemKey: 'R1', ruleResultId: r1, grade: { key: 'high', label: 'High' },
+          mark: { key: 'flag', label: 'Flag' }, note: NOTE, inputRevision: 'prompt-3', producer: 'in-house-llm',
+          evidence: [{ fileRef: SAMPLE().files[0]?.fileRef, line: 7, fileSha256: H('b') }],
+          author: { id: systemA, displayName: expect.any(String) }, at: expect.any(String),
+        }],
+      });
       expect(byKey['FOUND-BY-LLM']?.rule_result_id).toBeNull();
       expect(byKey.OTHER?.rule_result_id).toBeNull();
       expect(await opinionRows(other.attemptId)).toHaveLength(0);

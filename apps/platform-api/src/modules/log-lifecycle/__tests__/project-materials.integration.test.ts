@@ -143,6 +143,19 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('development project mat
     }
   });
 
+  it('lists every material in link order with the ID as a tie-breaker', async () => {
+    const target = await seedProject('internal');
+    const first = await upload();
+    const tied = [await upload(), await upload()].sort().reverse();
+    for (const attachmentIds of [[first], tied]) {
+      expect((await act(manager, 'projectMaterialAttach', { projectId: target.projectId, attachmentIds })).json())
+        .toMatchObject({ outcome: 'ok' });
+    }
+    expect((await list(viewer, target.projectId)).json()).toMatchObject({ outcome: 'ok', data: { rows: [
+      { id: first }, ...tied.toReversed().map(id => ({ id })),
+    ] } });
+  });
+
   it('atomically links the manager’s default uploads, lists the public fields and audits each byte read', async () => {
     const attachmentId = await upload();
     const wrongProfile = await upload('data-file');
@@ -193,11 +206,22 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('development project mat
     const remove = () => act(admin, 'projectMaterialDelete', { attachmentId, reason: 'Replaced' }, deleteKey);
     const added = (await attach()).json();
     expect(added).toMatchObject({ outcome: 'ok', data: { attachmentIds: [attachmentId] } });
-    expect((await attach()).json()).toMatchObject({ outcome: 'ok', data: added.data, replayed: true });
+    expect(added).toMatchObject({ version: null, replayed: false });
+    expect(added.data).toEqual({ attachmentIds: [attachmentId] });
+    const attachReplay = (await attach()).json();
+    expect(attachReplay).toMatchObject({ outcome: 'ok', data: added.data, replayed: true });
+    expect(attachReplay.version).toBeNull();
+    expect(attachReplay.data).toEqual(added.data);
     const deleted = (await remove()).json();
     expect(deleted.outcome).toBe('ok');
+    expect(deleted).toMatchObject({ version: null, replayed: false });
+    const { rows } = await sql('select id from log_lifecycle.project_material_deletion where project_id = $1 and attachment_id = $2', [projectId, attachmentId]);
+    expect(deleted.data).toEqual({ attachmentId, eventId: defined(rows[0]).id });
     expect((await attach()).json()).toMatchObject({ outcome: 'not_found', data: null });
-    expect((await remove()).json()).toMatchObject({ outcome: 'ok', data: deleted.data, replayed: true });
+    const deleteReplay = (await remove()).json();
+    expect(deleteReplay).toMatchObject({ outcome: 'ok', data: deleted.data, replayed: true });
+    expect(deleteReplay.version).toBeNull();
+    expect(deleteReplay.data).toEqual(deleted.data);
   });
 
   it('keeps the list on the snapshot that admitted the viewer', async () => {

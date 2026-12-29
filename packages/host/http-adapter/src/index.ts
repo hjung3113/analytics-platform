@@ -1,4 +1,6 @@
 export { bootstrapHttpAdapter } from './session/bootstrap.js';
+export { bootstrapRequest } from './session/bootstrap-request.js';
+export type { BootstrapRequest } from './session/bootstrap-request.js';
 export type { BootstrapResult, HttpAdapterOptions } from './session/bootstrap.js';
 export type { SessionLossDetails } from './session/session.js';
 export type { ImportLocal, SavedViewImportCommand, SavedViewImportOutcome, SavedViewImportRow, SavedViewImportRowResult } from './saved-views/store.js';

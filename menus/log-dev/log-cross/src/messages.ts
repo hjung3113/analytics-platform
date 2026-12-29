@@ -1,10 +1,11 @@
 /** UI messages for @ap/menu-log-cross (로그 검증 결함 큐, #3427). */
 import type { Text } from '@ap/kernel';
+import { DEFECTS_LABELS } from './manifestLabels';
 import type { VfApplyState, VfDefectsOrder, VfDefectsPeriod } from './endpoints';
 
 export const messages = {
   /** The screen name; the menu label reads this too, so the two cannot drift (#3690). */
-  title: { ko: '결함 목록', en: 'Defects' },
+  ...DEFECTS_LABELS,
   scope: {
     ko: '로그 검증에서 사람이 결함으로 확인한 항목을 조회합니다. 근거가 바뀐 결정은 다시 확인될 때까지 빠집니다.',
     en: 'Confirmed log validation defects (excludes items needing reconfirmation).',

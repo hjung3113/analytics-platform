@@ -511,7 +511,7 @@ export function handleIssueAction(name: string, input: Params, actor: RoleId, up
     if (!target) throw new MockActionNotFound();
     const { occurrence: occ, round } = target;
     const files = round.sampleSet.files;
-    const refs = (input.refs as { fileRef: string; line: number; fileSha256: string }[])
+    const refs = (input.refs as IssueOccurrence['evidence'][number][])
       .map(ref => ({ ...ref, fileSha256: ref.fileSha256.toLowerCase() }));
     const errors = refs.flatMap((ref, i) => files.some(f => f.fileRef === ref.fileRef) ? [] : [field(`refs.${i}.fileRef`, 'not_in_sample')]);
     if (errors.length) throw new MockActionInvalid(errors);

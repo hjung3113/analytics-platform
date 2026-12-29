@@ -2,6 +2,18 @@
 
 내부 버전이며 발행하지 않는다. SDK 범위는 package.json의 ap.sdk를 따른다.
 
+## 0.6.3 — 2026-12-28
+
+- (#4801) 테스트 데이터셋의 Baseline 사유나 결과 검토 사유를 쓰다가 다른 탭, Revision, Baseline, Suite, 비교 항목, 분류, 페이지, 행으로 옮기거나 서랍을 닫거나 화면을 떠나면 먼저 묻는다. 쓴 글이 없거나 저장에 성공하면 묻지 않는다.
+
+## 0.6.2 — 2026-12-25
+
+- (#4694) 데이터셋의 결과 검토 라벨과 권한 안내에서 내부 이름을 뺀다(«오탐», «미탐», «변경 수용», «검토 필요»).
+
+## 0.6.1 — 2026-12-17
+
+- (#4198) Use the same person labels in the dataset list and details, Baseline history, and the owner column’s export value. Baseline history shows the person label on its own.
+
 ## 0.6.0 — 2026-12-13
 
 - (#3933) 검증 규칙의 모델 검색 결과가 없으면 개발 건 등록을 안내

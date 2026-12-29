@@ -3,7 +3,7 @@
 // judged request, `Cache-Control: no-store` on every response, one error handler, and the
 // cookie-session lookup. Notice routes are children of the platform plugin and inherit all of it.
 
-import { errorCodeSchema } from '@ap/feature-shared';
+import { errorCodeSchema } from '@ap/feature-shared/core';
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
 
 import { replyIfDbTimeout } from '../../lib/db-timeout.js';

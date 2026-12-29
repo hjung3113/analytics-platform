@@ -541,16 +541,16 @@ describe('Fix round 1 regressions', () => {
     view.rerender(<Page><Widget q={result === 'single' ? a : query(response('ok'))} /><Widget q={query(response('ok'))} name="Widget B" /></Page>);
     expect(screen.getByRole('region', { name: 'Page content' })).toHaveFocus();
   });
-  it.each([['main', true], ['page content', false]] as const)('inside the platform layout returns focus to %s without an extra landmark', (_, withMain) => {
+  it.each(['main', 'side card', 'page content'] as const)('inside the platform layout returns focus to the %s without an extra landmark', place => {
     const a = query(); const b = query();
     const Layout = ({ children }: { children: ReactNode }) => {
       const content = <div data-platform-page-content tabIndex={-1}><OutcomeScope><OutcomeBanners />{children}</OutcomeScope></div>;
-      return <I18nProvider>{withMain ? <main tabIndex={-1}>{content}</main> : content}</I18nProvider>;
+      return <I18nProvider>{place === 'main' ? <main tabIndex={-1}>{content}</main> : place === 'side card' ? <section data-side-screen tabIndex={-1}>{content}</section> : content}</I18nProvider>;
     };
     const view = render(<Layout><Widget q={a} /><Widget q={b} name="Widget B" /></Layout>);
     within(screen.getByRole('group', { name: '위젯 상태 요약' })).getByRole('button').focus();
     view.rerender(<Layout><Widget q={query(response('ok'))} /><Widget q={query(response('ok'))} name="Widget B" /></Layout>);
-    const expected = withMain ? screen.getByRole('main') : view.container.querySelector<HTMLElement>('[data-platform-page-content]')!;
+    const expected = view.container.querySelector<HTMLElement>({ main: 'main', 'side card': '[data-side-screen]', 'page content': '[data-platform-page-content]' }[place])!;
     expect(expected).toHaveFocus();
     expect(screen.queryByRole('region')).toBeNull();
   });

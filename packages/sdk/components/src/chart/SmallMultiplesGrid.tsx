@@ -3,14 +3,23 @@ import { TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatWallClock, type Text } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useOptionalAnalysisSelectionOutput } from '@ap/kernel/host';
-import { cn, InfoTip, RowSelectionBar, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { cn, InfoTip, RowSelectionBar, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, isFocusUnclaimed } from '@ap/ui';
 import { gridKeyTarget } from '../grid/gridKeyTarget';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { LocalPanelOptions } from '../workspace/PanelOptions';
 import { QueryPanelContentContext } from '../workspace/panelContext';
+import { AbsentKey } from './AbsentKey';
+import { absentLabel, absentStates } from './chartApplicability';
+import { chartPrecision, valueWriter } from './chartNumbers';
 import { ChartBoundsLegend } from './ChartBoundsLegend';
+import { CHART_LEGEND_ROW } from './ChartStatusLegend';
+import { ChartUnitLine } from './ChartUnitLine';
+import { placeUnits, unitTexts, valueWithUnit, withUnit } from './chartUnit';
+import { useSameValue } from './chartDrawing';
 import { ChartTableToggle } from './ChartInteractionToolbar';
-import { chartDiagnostic } from './analysisChartData';
+import { chartDiagnostic } from './chartRows';
+import { HIDDEN_NAME, othersIn } from './chartTextFit';
+import { FittedText } from './FittedText';
 import type { ChartBoundLabels } from './chartBounds';
 import { IntervalTable } from './canvasChartTable';
 import { statusGlyph, statusText, type ChartStatus } from './chartStatus';
@@ -95,17 +104,17 @@ const ORIGINAL_ORDER = 'original';
 const SORT_ID = 'sort';
 const INDEPENDENT = 'independent';
 const AXIS_OPTION = {
-  id: 'axis', kind: 'choice', label: COMPONENTS_MESSAGES.smallMultiplesAxis, default: 'shared',
+  id: 'axis', kind: 'choice', label: CHART_MESSAGES.smallMultiplesAxis, default: 'shared',
   choices: [
-    { value: 'shared', label: COMPONENTS_MESSAGES.smallMultiplesShared },
-    { value: INDEPENDENT, label: COMPONENTS_MESSAGES.smallMultiplesIndependent },
+    { value: 'shared', label: CHART_MESSAGES.smallMultiplesShared },
+    { value: INDEPENDENT, label: CHART_MESSAGES.smallMultiplesIndependent },
   ],
 } as const satisfies DisplayOption;
 const DENSITY_OPTION = {
-  id: 'density', kind: 'choice', label: COMPONENTS_MESSAGES.smallMultiplesDensity, default: 'regular',
+  id: 'density', kind: 'choice', label: CHART_MESSAGES.smallMultiplesDensity, default: 'regular',
   choices: [
-    { value: 'regular', label: COMPONENTS_MESSAGES.smallMultiplesRegular },
-    { value: 'compact', label: COMPONENTS_MESSAGES.smallMultiplesCompact },
+    { value: 'regular', label: CHART_MESSAGES.smallMultiplesRegular },
+    { value: 'compact', label: CHART_MESSAGES.smallMultiplesCompact },
   ],
 } as const satisfies DisplayOption;
 const tileHeight = { compact: 'h-18', regular: 'h-30' } as const;
@@ -142,7 +151,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
   sortOptions, sortId, defaultSortId = ORIGINAL_ORDER, onSortChange, showAxisControl,
   analysisSelectionOutput, selectionDisabled, toolbarStart, actions, table }: SmallMultiplesGridProps) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const [localSortId, setLocalSortId] = useState(defaultSortId);
   const [independent, setIndependent] = useState(false);
   const [localDensity, setLocalDensity] = useState<Density>(DENSITY_OPTION.default);
@@ -167,6 +176,8 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
       .sort((a, b) => sort.compare(a.source, b.source))
       .map(({ tile }) => tile);
   }, [inputTiles, series, sort]);
+  const labels = useSameValue(series.map(item => item.label));
+  const tileNames = useMemo(() => othersIn(labels), [labels]);
   const priorResult = useContext(QueryPanelContentContext) === 'prior';
   const canSelect = !!analysisSelectionOutput && !selectionDisabled && !priorResult;
   const available = useMemo(() => canSelect ? [...new Set(series.flatMap(s => s.selectionValue ? [s.selectionValue] : []))].sort() : undefined, [series, canSelect]);
@@ -199,7 +210,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
     if (!previous || previous.isConnected) return;
     focusedButton.current = null;
     const scroll = scrollRef.current;
-    if (!scroll || scroll.ownerDocument.activeElement !== scroll.ownerDocument.body) return;
+    if (!scroll || !isFocusUnclaimed(scroll.ownerDocument)) return;
     const tabStop = scroll.querySelector<HTMLButtonElement>('[data-tile-index][tabindex="0"]');
     if (tabStop) focusTile(scroll, tabStop);
   });
@@ -213,8 +224,16 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
   const from = Number.isFinite(x.min) ? formatDateTime(new Date(x.min)) : '';
   const to = from ? formatDateTime(new Date(x.max)) : '';
   const precision = from.endsWith(':00') && to.endsWith(':00') ? 'minute' : 'second';
-  const formatY = (value: number) => formatNumber(value, lang);
-  const formatRange = ({ min, max }: typeof y) => `${formatY(min)}–${formatY(max)} ${unit}`.trim();
+  const formatY = useMemo(() => valueWriter(undefined, chartPrecision(tiles.flatMap(tile => tile.points.flatMap(({ at, value }) => {
+    const { lower, upper } = tile.bounds?.at(at) ?? {};
+    return [value, lower, upper].filter(item => item != null);
+  }))), lang), [tiles, lang]);
+  // An empty tile draws no line and says so itself.
+  const absent = useMemo(() => absentStates(tiles.filter(tile => tile.hasValues).flatMap(tile => tile.points.map(point => point.value))), [tiles]);
+  const rangeText = ({ min, max }: typeof y) => `${formatY(min)}–${formatY(max)}`;
+  const formatRange = (domain: typeof y) => valueWithUnit(rangeText(domain), unit);
+  // The tiles have no value axis, so the grid says its unit once, before its legend.
+  const unitParts = useMemo(() => unitTexts(placeUnits([{ unit, room: 0 }]), lang).line, [unit, lang]);
   const tableOptions = table === true ? DEFAULT_TABLE : table || undefined;
   const [tableShown, setTableShown] = useState(false);
   const [tablePage, setTablePage] = useState(0);
@@ -227,26 +246,25 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
     })).filter(row => tableOptions.includeRow?.(row) ?? true);
     // Day buckets read as dates; anything finer keeps the grid's own wall-clock precision.
     const days = rows.every(row => row.x.endsWith('T00:00:00'));
-    const number = (value: number | null | undefined) => value == null ? '—' : formatNumber(value, lang);
-    const withUnit = (label: string) => unit ? `${label} (${unit})` : label;
+    const number = (value: number | null | undefined) => value == null ? '—' : formatY(value);
     const defaults: SmallMultiplesTableColumn[] = [
       { id: 'series', label: m('chartHeaderName'), cell: row => row.series },
       { id: 'x', label: m('chartAxisTime'), nowrap: true, cell: row => days ? row.x.slice(0, 10) : formatWallClock(row.x, precision) },
-      { id: 'value', label: withUnit(m('chartHeaderValue')), numeric: true, cell: row => number(row.y) },
+      { id: 'value', label: withUnit(m('chartHeaderValue'), unit), numeric: true, cell: row => row.y === null ? absentLabel('null', lang) : formatY(row.y) },
     ];
     if (legend.parts.length > 0) defaults.push(
-      { id: 'lower', label: withUnit(legend.labels.lower), numeric: true, cell: row => number(row.lower) },
-      { id: 'upper', label: withUnit(legend.labels.upper), numeric: true, cell: row => number(row.upper) },
+      { id: 'lower', label: withUnit(legend.labels.lower, unit), numeric: true, cell: row => number(row.lower) },
+      { id: 'upper', label: withUnit(legend.labels.upper, unit), numeric: true, cell: row => number(row.upper) },
     );
     if (rows.some(row => row.status)) defaults.push({ id: 'status', label: m('chartHeaderStatus'), cell: row => statusText(row.status) });
     const columns = tableOptions.columns?.(defaults) ?? defaults;
     return { rows, columns };
-  }, [showTable, tiles, tableOptions, lang, unit, legend, precision, m]);
+  }, [showTable, tiles, tableOptions, lang, formatY, unit, legend, precision, m]);
   const options: DisplayOption[] = [];
   if (sorts.size > 0) options.push({
-    id: SORT_ID, kind: 'choice', label: COMPONENTS_MESSAGES.smallMultiplesSort, default: ORIGINAL_ORDER,
+    id: SORT_ID, kind: 'choice', label: CHART_MESSAGES.smallMultiplesSort, default: ORIGINAL_ORDER,
     choices: [
-      { value: ORIGINAL_ORDER, label: COMPONENTS_MESSAGES.smallMultiplesOriginal },
+      { value: ORIGINAL_ORDER, label: CHART_MESSAGES.smallMultiplesOriginal },
       ...Array.from(sorts.values(), option => ({ value: option.id, label: option.label })),
     ],
   });
@@ -290,7 +308,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
   }
 
   return <section aria-label={title} className="flex h-full min-h-0 min-w-0 flex-col break-keep">
-    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle px-3 py-1">
+    <div className={cn(CHART_LEGEND_ROW, 'shrink-0 border-b border-border-subtle px-3 py-1')}>
       {from && <InfoTip label={m(independent ? 'smallMultiplesIndependentScale' : 'smallMultiplesScale')}>
         <div className="space-y-1 tabular">
           <p>{formatWallClock(from, precision)} – {formatWallClock(to, precision)}</p>
@@ -299,8 +317,10 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
         </div>
       </InfoTip>}
       <h3 className="text-sm">{title}</h3>
-      {tiles.length > 0 && <span className="text-caption tabular text-text-secondary">{m('smallMultiplesCount', { count: formatY(tiles.length) })}</span>}
+      {tiles.length > 0 && <span className="text-caption tabular text-text-secondary">{m('smallMultiplesCount', { count: formatNumber(tiles.length, lang) })}</span>}
+      {tiles.length > 0 && !tableView && <ChartUnitLine parts={unitParts} />}
       <ChartBoundsLegend bounds={legend} singleLine />
+      {!tableView && <AbsentKey states={absent} />}
       {(toolbarStart || options.length > 0 || actions || (tableOptions && tiles.length > 0)) && <div className={cn('ml-auto flex items-center gap-2', options.length > 0 && 'flex-wrap')}>
         {toolbarStart}
         {options.length > 0 && <LocalPanelOptions options={options} values={{ [SORT_ID]: sort?.id ?? ORIGINAL_ORDER,
@@ -309,7 +329,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
         {actions}
       </div>}
     </div>
-    {tiles.length === 0 ? <p className="p-3 text-sm text-text-secondary">{m('panelTrustEmpty')}</p> : tableView ?
+    {tiles.length === 0 ? <p className="p-3 text-sm text-text-secondary">{absentLabel('none', lang)}</p> : tableView ?
       <div className="scrollbar-panel min-h-0 overflow-y-auto overscroll-contain">
         <IntervalTable title={title} caption={tableOptions?.caption} columns={tableView.columns.map(({ label, numeric, nowrap }) => ({ label, numeric, nowrap }))}
           count={tableView.rows.length} page={tablePage} onPage={setTablePage}
@@ -326,9 +346,9 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
               const paint = status && smallMultipleStatusPaint(status);
               const tileY = independent ? tile.independentY : undefined;
               const range = tileY && formatRange(tileY);
-              const empty = tile.hasValues ? undefined : m('panelTrustEmpty');
-              const caption = [empty, range].filter(Boolean).join(' · ');
-              const description = [statusText(status), caption].filter(Boolean).join(' · ');
+              const empty = tile.hasValues ? undefined : absentLabel('none', lang);
+              const caption = [empty, tileY && rangeText(tileY)].filter(Boolean).join(' · ');
+              const description = [statusText(status), empty, range].filter(Boolean).join(' · ');
               const index = row * count + column;
               const button = <button type="button" data-tile-index={index} tabIndex={tile.id === tabbableId ? 0 : -1} aria-label={tile.label}
                   aria-pressed={analysisSelectionOutput && value !== undefined ? pressed : undefined} aria-disabled={!enabled || undefined}
@@ -352,7 +372,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
                     !paint && (pressed ? 'border-border-selected' : 'border-transparent'))}>
                   {pressed && <RowSelectionBar />}
                   <span className={cn('flex min-w-0 shrink-0 items-center gap-1.5', !independent && 'h-lh', compact ? 'text-tiny leading-3' : 'text-xs')}>
-                    <span className="min-w-0 truncate">{tile.label}</span>
+                    <FittedText name={tile.label} others={tileNames} nothing={HIDDEN_NAME} />
                     {status && <span aria-hidden className={cn('ml-auto shrink-0', iconTone[status.tone])}>
                       {status.tone === 'neutral' ? statusGlyph(status) : <TriangleAlert className={compact ? 'size-3' : 'size-3.5'} />}
                     </span>}

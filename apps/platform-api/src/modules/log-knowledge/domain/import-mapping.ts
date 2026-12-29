@@ -1,10 +1,12 @@
 // Column mapping of a catalog import (#1195 a, design v0.6 §6.2 ②, product reference §15.4): the fields each entity
 // takes and the checks of a `{<field>: <header>}` mapping against the file's headers. Pure.
 
+import { CATALOG_TARGET_KINDS, type CatalogTargetKind } from '@ap/feature-shared/enums';
+
 import type { FieldError } from '../../menu-dispatch/types.js';
 
-export type ImportEntity = 'vendor' | 'process' | 'model' | 'software';
-export const IMPORT_ENTITIES: readonly ImportEntity[] = ['vendor', 'process', 'model', 'software'];
+export type ImportEntity = CatalogTargetKind;
+export const IMPORT_ENTITIES: readonly ImportEntity[] = CATALOG_TARGET_KINDS;
 
 export interface EntityFields {
   required: readonly string[];

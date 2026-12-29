@@ -1,8 +1,9 @@
-import { isRecord, PORT_ERROR_CODES, PortError, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type ApiResponse, type MenuAction, type PortErrorCode, type UploadFileResponse } from '@ap/contracts';
+import { isRecord, PORT_ERROR_CODES, PortError, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type ApiResponse, type MenuAction, type MenuQueryResponse, type PortErrorCode, type UploadedFile, type UploadFileResponse } from '@ap/contracts';
 import { newRequestId } from './correlation.js';
 import { abortError, parseJson, type Parsed, type Raw, type SendRequest, type Transport } from './transport.js';
 import { UPLOAD_INTERRUPTED, type SessionStore } from '../session/session.js';
-import { safeMessage, toActionResponse, toEnvelope } from '../validate.js';
+import type { Answer } from '../answers.js';
+import { safeMessage, toActionResponse, toEnvelope, toUploadResponse } from '../validate.js';
 
 /**
  * A transport failure of a non-envelope or fire-and-forget method. `code` is one of the short strings of contract §2.1
@@ -37,8 +38,13 @@ type CallOptions = {
 
 type Fail = { code: string; correlationId: string };
 
+/** Every adapter and store call leaves here. Once the session is over nothing is sent; the call ends like one the server refused. */
 async function send(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions): Promise<Raw> {
-  const headers = { ...(options.csrf ? { 'X-CSRF-Token': context.store.csrfToken() } : {}), ...options.headers };
+  if (context.store.generation() === null) {
+    const correlationId = options.correlationId ?? newRequestId();
+    return options.signal?.aborted ? { kind: 'aborted' } : { kind: 'response', status: 401, ok: false, text: '', correlationId };
+  }
+  const headers = { ...request.headers, ...(options.csrf ? { 'X-CSRF-Token': context.store.csrfToken() } : {}), ...options.headers };
   const raw = await context.transport.send({
     ...request,
     headers,
@@ -96,7 +102,7 @@ function body(raw: Raw): Parsed {
  * Envelope methods (06 §19) never reject; the only exception is Kernel cancellation, which the Kernel discards.
  * Every failure becomes an `error`/`timeout` envelope with a short code (contract §2.1).
  */
-export async function envelopeCall<T>(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions = {}): Promise<ApiResponse<T>> {
+async function sendEnvelope<T>(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions, includeRateLimitCapacity: boolean): Promise<MenuQueryResponse<T>> {
   const raw = await send(context, request, options);
   if (raw.kind === 'aborted') throw abortError();
   const converted = (outcome: 'error' | 'timeout', message: string, correlationId: string): ApiResponse<T> =>
@@ -106,7 +112,14 @@ export async function envelopeCall<T>(context: CallContext, request: Omit<SendRe
     const result = converted(raw.kind === 'timeout' ? 'timeout' : 'error', failed.code, failed.correlationId);
     const transient = raw.kind === 'timeout' || raw.kind === 'network'
       || (raw.kind === 'response' && (raw.status === 504 || (raw.status === 503 && raw.retryAfterSeconds !== undefined)));
-    return transient ? { ...result, recovery: { retryable: true } } : result;
+    const capacity = includeRateLimitCapacity && raw.kind === 'response' && raw.status === 429
+      ? { reason: 'rate_limit' as const, ...(raw.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: raw.retryAfterSeconds }) }
+      : undefined;
+    return {
+      ...result,
+      ...(transient ? { recovery: { retryable: true } } : {}),
+      ...(capacity ? { capacity } : {}),
+    };
   }
   const correlationId = raw.kind === 'response' ? raw.correlationId : '';
   const parsed = body(raw);
@@ -115,12 +128,21 @@ export async function envelopeCall<T>(context: CallContext, request: Omit<SendRe
   return envelope ? (envelope as ApiResponse<T>) : converted('error', 'invalid_envelope', correlationId);
 }
 
+export async function envelopeCall<T>(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions = {}): Promise<ApiResponse<T>> {
+  return sendEnvelope<T>(context, request, options, false);
+}
+
+/** Menu query envelope call: carries the adapter-derived HTTP 429 `capacity` signal alongside the ordinary envelope. */
+export async function menuQueryCall<T>(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions = {}): Promise<MenuQueryResponse<T>> {
+  return sendEnvelope<T>(context, request, options, true);
+}
+
 /**
  * The write envelope. A reply that is not a well-formed `ActionResponse` of a 2xx — network, timeout, 5xx, any other
  * status, bad JSON — leaves the write's effect unknown, so it is `unknown` (never `error`, which means "answered and
- * changed nothing", checklist §2). Only the server's own judged answer is passed through.
+ * changed nothing", checklist §2). Only the server's own judged answer is passed through. An upload names its `file`.
  */
-export async function actionCall(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, action: MenuAction, signal?: AbortSignal, timeoutMs?: number): Promise<ActionResponse<unknown> & Pick<UploadFileResponse, 'capacity'>> {
+export async function actionCall(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, action: MenuAction, signal?: AbortSignal, timeoutMs?: number, file?: Answer<UploadedFile>): Promise<ActionResponse<unknown> & Pick<UploadFileResponse, 'capacity'>> {
   const headers: Record<string, string> = { 'Idempotency-Key': action.idempotencyKey };
   if (action.expectedVersion !== undefined) headers['If-Match'] = action.expectedVersion;
   const raw = await send(context, request, { signal, csrf: true, headers, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
@@ -151,12 +173,15 @@ export async function actionCall(context: CallContext, request: Omit<SendRequest
   const correlationId = raw.kind === 'response' ? raw.correlationId : '';
   const parsed = body(raw);
   if (!parsed.ok) return unknown('invalid_response', correlationId);
-  const response = toActionResponse(parsed.value);
+  const envelope = toActionResponse(parsed.value);
+  if (!envelope) return unknown('invalid_envelope', correlationId);
+  const response = file ? toUploadResponse(envelope, parsed.value, file) : envelope;
+  if (!response) return unknown('invalid_response', envelope.correlationId);
   // Upload admission refuses before reading the file, with a judged error and Retry-After on HTTP 200.
-  if (request.formData && response?.outcome === 'error' && raw.kind === 'response' && raw.retryAfterSeconds !== undefined) {
+  if (request.formData && response.outcome === 'error' && raw.kind === 'response' && raw.retryAfterSeconds !== undefined) {
     return { ...response, capacity: { reason: 'busy', retryAfterSeconds: raw.retryAfterSeconds } };
   }
-  return response ?? unknown('invalid_envelope', correlationId);
+  return response;
 }
 
 /** A parsed 2xx body and the response's correlation id, kept so a later shape check can still name the response. */

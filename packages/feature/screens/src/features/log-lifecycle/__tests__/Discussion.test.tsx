@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Attempt, CursorPage, DiscussionComment, Project, ReadState, RequestDetail, RoundDetail, RuleResult, ScreenProps, Presentation, ValidationIssueRow, WriteResult } from '../contracts';
 import { fakeUi, RoundScreen } from './presentation';
 
@@ -9,7 +9,7 @@ const ROUND = '00000000-0000-4000-8000-000000000003';
 const ISSUE = '00000000-0000-4000-8000-000000000501';
 const project = { id: 'project', model: { code: 'SYN-300' }, softwareLabel: '3.2.1' } as Project;
 const attempt: Attempt = { id: 'attempt', attemptNo: 2, outcome: 'succeeded', verdict: 'fail', workerActorId: 'actor', manifestMatches: true, counts: { FAIL: 1 }, requiredUnchecked: 0, ruleCount: 1, startedAt: '', endedAt: '', ruleSetRevision: null, inputManifestDigest: '' };
-const request = { id: 'request', roundId: ROUND, state: 'succeeded', attempts: [attempt] } as RequestDetail;
+const request = { id: 'request', roundId: ROUND, projectId: project.id, state: 'succeeded', attempts: [attempt] } as RequestDetail;
 const sha = 'a'.repeat(64);
 const rule: RuleResult = { id: 'rule-result', ruleId: 'SYN-R001', result: 'FAIL', required: true, expected: '종료 이벤트', observed: '종료 이벤트 없음', evidence: [{ fileRef: 'synthetic/sample-01.log', line: 7, fileSha256: sha, hasExcerpt: true }], hasExcerpt: true };
 const round: RoundDetail = { id: ROUND, projectId: 'project', seq: 3, stage: 'alpha', status: 'open', version: '1', createdAt: '', specPin: null, sampleManifestDigest: '', note: null, sampleSet: { sourceOwner: 'synthetic', files: [{ fileRef: 'synthetic/sample-01.log', order: 1, sha256: sha }] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '1', reasons: [], decisions: { approved: { allowed: false, reasons: [] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: {} } };
@@ -19,7 +19,7 @@ const comment = (id: string, body: string, author = 'other-actor-id'): Discussio
 type Read = unknown;
 /** Marks a read state (status/denied) rather than data; RoundDetail itself has a `status` field. */
 const state = (value: Partial<ReadState<unknown>>) => ({ readState: value });
-type Options = { /** Labels the host's rule gives (3763i); omitted, the host gives no labels. */ people?: Record<string, string>; source?: boolean; issueDetail?: Presentation['issueDetail'] | null; canContribute?: boolean; canLink?: boolean; reads?: Record<string, (params: Record<string, unknown>) => Read>; answers?: Record<string, (input: Record<string, unknown>) => Promise<WriteResult>> };
+type Options = { /** Labels the host's rule gives (3763i); omitted, the host gives no labels. */ people?: Record<string, string>; source?: boolean; issueDetail?: Presentation['issueDetail'] | null; canContribute?: boolean; canLink?: boolean; pendingActions?: ReadonlySet<string>; reads?: Record<string, (params: Record<string, unknown>) => Read>; answers?: Record<string, (input: Record<string, unknown>) => Promise<WriteResult>> };
 const ok = (data: Record<string, unknown>): WriteResult => ({ outcome: 'ok', data, version: null, fieldErrors: [] });
 const page = <T,>(rows: T[], nextCursor?: string): CursorPage<T> => ({ rows, ...(nextCursor ? { nextCursor } : {}) });
 const base: Record<string, (params: Record<string, unknown>) => Read> = {
@@ -48,7 +48,7 @@ function setup(options: Options = {}) {
           return { status: 'done', data: null, retry: vi.fn(), ...shaped } as ReadState<T>;
         },
         ...(options.people ? { useActorLabels: (ids: readonly string[]) => { asked.push(ids); return (id: string) => options.people?.[id] ?? `fallback ${id}`; } } : {}),
-        useAction: (name: string) => ({ pending: false, run: (input: Record<string, unknown>) => { runs.push({ name, input }); return options.answers?.[name]?.(input) ?? Promise.resolve(ok({ id: 'new' })); } }),
+        useAction: (name: string) => ({ pending: options.pendingActions?.has(name) ?? false, run: (input: Record<string, unknown>) => { runs.push({ name, input }); return options.answers?.[name]?.(input) ?? Promise.resolve(ok({ id: 'new' })); } }),
       },
     };
     return <RoundScreen {...props} project={project} roundId={ROUND} />;
@@ -127,10 +127,43 @@ it('shows the cursor pager only when the human-registered list can move to anoth
   } });
   await user.click(issues().getByRole('button', { name: '다음' }));
   expect(issues().getByText('둘째 항목')).toBeVisible();
-  expect(issues().getByRole('button', { name: '다음' })).toBeDisabled();
+  expect(issues().getByRole('button', { name: '다음' })).toHaveAttribute('aria-disabled', 'true');
   expect(calls.filter(call => call.name === 'validationIssues').at(-1)?.params).toHaveProperty('cursor', 'next');
   await user.click(issues().getByRole('button', { name: '이전' }));
   expect(issues().getByText('합성 관찰 항목')).toBeVisible();
+});
+it('gives the focus to the issue table when its page buttons leave for the next read (#4819)', async () => {
+  setup({ reads: {
+    validationIssues: params => params.cursor ? state({ status: 'loading', data: null }) : page([issueRow], 'next'),
+  } });
+  const region = screen.getByRole('region', { name: '사람 등록 항목' });
+  const user = userEvent.setup();
+  within(region).getByRole('button', { name: '다음' }).focus();
+  await user.keyboard('{Enter}');
+  expect(within(region).queryByRole('button', { name: '다음' })).toBeNull();
+  expect(region).toHaveFocus();
+});
+it('keeps the focus on the issue page button at the last and the first page when the answer is already there (#4819)', async () => {
+  const { calls } = setup({ reads: {
+    validationIssues: params => params.cursor ? page([issueRow]) : page([issueRow], 'next'),
+  } });
+  const issues = within(screen.getByRole('region', { name: '사람 등록 항목' }));
+  const user = userEvent.setup();
+  const pressed = async (name: string) => {
+    const pager = issues.getByRole('button', { name });
+    pager.focus();
+    await user.keyboard('{Enter}');
+    expect(pager).toHaveFocus();
+    // A native disabled button drops the focus in a browser.
+    expect(pager).not.toBeDisabled();
+    expect(pager).toHaveAttribute('aria-disabled', 'true');
+    const reads = calls.length;
+    await user.keyboard('{Enter}');
+    expect(calls).toHaveLength(reads);
+  };
+  await pressed('다음');
+  await pressed('이전');
+  await pressed('다음');
 });
 it('returns to the first issue page while the second read is still pending', async () => {
   const { calls } = setup({ reads: {
@@ -390,14 +423,15 @@ it('waits for both steps of another rule link before allowing an evidence retry'
   await user.click(next.getByRole('button', { name: '상세 닫기' }));
   await user.click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   const retry = screen.getByRole('button', { name: '같은 요청 다시 확인' });
-  expect(retry).toBeDisabled();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+  expect(retry).not.toBeDisabled();
   await user.click(retry);
   expect(evidenceRetry).not.toHaveBeenCalled();
   finishOccurrenceB(ok({ id: 'occ-b', added: true }));
   await waitFor(() => expect(t.runs.filter(run => run.name === 'validationIssueLinkEvidence' && run.input.occurrenceId === 'occ-b')).toHaveLength(1));
-  expect(retry).toBeDisabled();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
   finishEvidenceB(ok({ id: 'occ-b', count: 1 }));
-  await waitFor(() => expect(retry).toBeEnabled());
+  await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled', 'true'));
   await user.click(retry);
   expect(evidenceRetry).toHaveBeenCalledTimes(1);
 });
@@ -422,4 +456,189 @@ it('shows «이름 확인 불가» when the host gives no label rule (#4085)', (
   expect(within(screen.getByRole('region', { name: '사람 등록 항목' })).getByText('이름 확인 불가')).toBeVisible();
   tab('차수 토론');
   expect(within(screen.getByRole('list', { name: '차수 전체 댓글' })).getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^이름 확인 불가 · /);
+});
+
+it('keeps focus on the retry of a comment while it is pending, and a second press sends nothing (#4819)', async () => {
+  const pendingActions = new Set<string>();
+  let resolveRetry!: (result: WriteResult) => void;
+  let refreshView: () => void = () => {};
+  const retry = vi.fn(() => {
+    pendingActions.add('roundDiscussionComment');
+    refreshView();
+    return new Promise<WriteResult>(resolve => {
+      resolveRetry = value => { pendingActions.delete('roundDiscussionComment'); refreshView(); resolve(value); };
+    });
+  });
+  const view = setup({
+    canContribute: true,
+    pendingActions,
+    answers: {
+      roundDiscussionComment: () => Promise.resolve({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry }),
+    },
+  });
+  refreshView = view.refresh;
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  await user.type(within(form).getByRole('textbox'), '첫 번째 댓글');
+  await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+
+  const retryButton = await within(form).findByRole('button', { name: '같은 요청 다시 확인' });
+  retryButton.focus();
+  await user.keyboard('{Enter}');
+
+  // While retry is in flight: alert and button stay mounted, aria-disabled (not native disabled), and second press does nothing.
+  expect(within(form).getByRole('alert')).toBeVisible();
+  expect(retryButton).toBeInTheDocument();
+  expect(document.activeElement).toBe(retryButton);
+  expect(retryButton).toHaveAttribute('aria-disabled', 'true');
+  expect(retryButton).not.toBeDisabled();
+  await user.click(retryButton);
+  expect(retry).toHaveBeenCalledTimes(1);
+
+  resolveRetry(ok({ id: 'comment-1' }));
+  await waitFor(() => expect(within(form).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+});
+
+it('does not steal focus when the user moves away while WriteError retry is pending in CommentComposer (#4819)', async () => {
+  let resolveRetry!: (result: WriteResult) => void;
+  const retry = vi.fn(() => new Promise<WriteResult>(resolve => { resolveRetry = resolve; }));
+  setup({
+    canContribute: true,
+    answers: {
+      roundDiscussionComment: () => Promise.resolve({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry }),
+    },
+  });
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  await user.type(within(form).getByRole('textbox'), '두 번째 댓글');
+  await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+
+  const retryButton = await within(form).findByRole('button', { name: '같은 요청 다시 확인' });
+  retryButton.focus();
+  await user.keyboard('{Enter}');
+
+  const otherTab = screen.getByRole('tab', { name: '결과·결함' });
+  otherTab.focus();
+  expect(document.activeElement).toBe(otherTab);
+
+  resolveRetry(ok({ id: 'comment-2' }));
+  await waitFor(() => expect(within(form).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+  expect(document.activeElement).toBe(otherTab);
+});
+
+it.each([
+  ['the read is refused', '같은 요청 다시 확인', state({ status: 'error', denied: true, data: null })],
+  ['the read is refused while the text has the focus', null, state({ status: 'error', denied: true, data: null })],
+])('hands focus to the round discussion when the whole comment form leaves because %s (#4819)', async (_when, name, refused) => {
+  let answer: unknown = page([comment('r1', 'Round 전체 의견')]);
+  const t = setup({
+    canContribute: true, reads: { roundDiscussion: () => answer },
+    answers: {
+      roundDiscussionComment: () => Promise.resolve({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry: () => new Promise<WriteResult>(() => {}) }),
+    },
+  });
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  const outer = form.closest('section');
+  expect(outer).not.toBeNull();
+  if (name) {
+    await user.type(within(form).getByRole('textbox'), '네 번째 댓글');
+    await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+    (await within(form).findByRole('button', { name })).focus();
+  } else within(form).getByRole('textbox').focus();
+  answer = refused;
+  t.refresh();
+  expect(form.isConnected).toBe(false);
+  await act(async () => {});
+  expect(document.activeElement === outer).toBe(true);
+  // The form coming back takes nothing from where the person went.
+  const other = screen.getByRole('tab', { name: '결과·결함' });
+  other.focus();
+  answer = page([comment('r1', 'Round 전체 의견')]);
+  t.refresh();
+  expect(document.activeElement === other).toBe(true);
+});
+
+it.each([
+  ['the same request succeeds', '같은 요청 다시 확인'],
+  ['the draft is unlocked for a new request', '초안 고쳐 새로 보내기'],
+])('hands focus to the comment form when %s and the pressed button leaves (#4819)', async (_when, name) => {
+  setup({
+    canContribute: true,
+    answers: {
+      roundDiscussionComment: () => Promise.resolve({ outcome: 'error', data: null, version: null, fieldErrors: [], retry: () => Promise.resolve(ok({ id: 'comment-3' })) }),
+    },
+  });
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  await user.type(within(form).getByRole('textbox'), '세 번째 댓글');
+  await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+  (await within(form).findByRole('button', { name })).focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(within(form).queryByRole('button', { name })).toBeNull());
+  expect(document.activeElement === form).toBe(true);
+});
+
+it.each(['loading', 'error'] as const)('hands the focus of «처음부터 다시 보기» to the issue list when the next page is %s (#4971)', async status => {
+  setup({ reads: { validationIssues: params => params.cursor ? state({ status, data: null }) : page([issueRow], 'next') } });
+  const user = userEvent.setup();
+  const region = screen.getByRole('region', { name: '사람 등록 항목' });
+  await user.click(within(region).getByRole('button', { name: '다음' }));
+  const restart = within(region).getByRole('button', { name: '처음부터 다시 보기' });
+  restart.focus();
+  await user.keyboard('{Enter}');
+  expect(restart).not.toBeInTheDocument();
+  expect(region).toHaveFocus();
+});
+describe('focus in the comment feed (#4971)', () => {
+  const list = () => screen.getByRole('list', { name: '차수 전체 댓글' });
+  const press = async (name: string) => {
+    const pressed = within(list()).getByRole('button', { name });
+    pressed.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(pressed).not.toBeInTheDocument();
+    expect(list()).toHaveFocus();
+  };
+  const answered = (completedAt: number, id: string, next?: string) => state({ status: 'done', data: page([comment(id, `의견 ${id}`)], next), completedAt });
+
+  it('the list holds it after «더 보기» and «처음부터 다시 보기»', async () => {
+    setup({ reads: { roundDiscussion: params => params.cursor === 'c-3' ? state({ status: 'error', data: null })
+      : params.cursor ? page([comment('r2', '둘째 의견')], 'c-3') : page([comment('r1', '첫째 의견')], 'c-2') } });
+    tab('차수 토론');
+    await press('더 보기');
+    expect(screen.getByText('둘째 의견')).toBeVisible();
+    await press('더 보기');
+    await press('처음부터 다시 보기');
+  });
+  it('the list keeps it when a write reads every page again', async () => {
+    let again = false;
+    const t = setup({ reads: { roundDiscussion: params => again ? state({ status: 'loading', data: null })
+      : params.cursor ? answered(1, 'r2') : answered(1, 'r1', 'c-2') } });
+    tab('차수 토론');
+    await press('더 보기');
+    again = true;
+    t.refresh();
+    expect(screen.queryByText('의견 r1')).toBeNull();
+    expect(list()).toHaveFocus();
+  });
+  it('the list takes it from the last page when an earlier page fails late and the feed starts over', async () => {
+    let late = false;
+    const t = setup({ reads: { roundDiscussion: params => params.cursor === 'c-3' ? answered(1, 'r3', 'c-4')
+      : params.cursor ? late ? state({ status: 'error', data: null, completedAt: 2 }) : answered(1, 'r2', 'c-3') : answered(1, 'r1', 'c-2') } });
+    tab('차수 토론');
+    await press('더 보기');
+    await press('더 보기');
+    const more = within(list()).getByRole('button', { name: '더 보기' });
+    more.focus();
+    late = true;
+    t.refresh();
+    expect(screen.queryByText('의견 r3')).toBeNull();
+    expect(more).not.toBeInTheDocument();
+    await act(async () => {});
+    expect(list()).toHaveFocus();
+  });
 });

@@ -1,9 +1,18 @@
 import { serializeGlobal, type ApiResponse } from '@ap/contracts';
-import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
+import { useRefusalTarget } from '../platform/hierarchy-refresh';
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { useActivationRead } from './activation-read';
+import { useReportedRead } from './stale-declarations';
 import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './query';
+
+export type ProtectedPlatformQueryOptions = PlatformQueryOptions & {
+  /**
+   * The menu whose endpoint `run` reads. An accepted refusal refreshes that menu's hierarchy (contract §5.4).
+   * Omitted, the menu is the screen's menu when the read starts.
+   */
+  endpointMenuId?: string;
+};
 
 /**
  * Protected single-read lifecycle (contract §17/§19) backed by the internal effect-based activation core
@@ -30,31 +39,32 @@ import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './que
  */
 export function useProtectedPlatformQuery<T>(
   run: (signal: AbortSignal) => Promise<ApiResponse<T>>,
-  options: PlatformQueryOptions = {},
+  options: ProtectedPlatformQueryOptions = {},
 ): QueryState<T> {
-  const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0 } = options;
+  const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0, endpointMenuId } = options;
   const { global, route } = useHostPlatform();
   const { gen } = useQueryEngine();
   const identityHash = jsonHash([gen, identity === 'session' ? null : serializeGlobal(global), pageInputs]);
 
-  const requestRoute = screenReadRoute(route);
+  const { channel, target } = useRefusalTarget(endpointMenuId ?? route?.menu.id);
+  const reportedRun = useReportedRead(run);
   const read = useActivationRead({
     identityHash,
     enabled,
     refreshEpoch,
-    run: async (signal): Promise<{ response: ApiResponse<T>; requestRoute: string | null }> => ({ response: await run(signal), requestRoute }),
-    onError: error => ({ response: errorEnvelope(error), requestRoute }),
+    run: reportedRun,
+    onError: errorEnvelope,
+    onAccept: response => { channel.accept(response, target); },
   });
 
-  const refusalPending = useScreenRefusalPending(read.answer?.response ?? null, read.activation, undefined, read.answer?.requestRoute);
-  const answer = refusalPending ? null : read.answer;
+  const { answer } = read;
   const status = read.cancelled || answer !== null ? 'done' : 'loading';
 
   return {
     status,
-    response: answer?.response ?? null,
+    response: answer,
     missing: [],
-    completedAt: refusalPending ? null : read.completedAt,
+    completedAt: read.completedAt,
     refetch: read.restart,
     cancel: read.cancel,
     cancelled: read.cancelled || undefined,

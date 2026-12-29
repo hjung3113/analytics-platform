@@ -52,7 +52,7 @@ function mount(opts: { perms?: string[]; studio?: boolean; canEdit?: boolean; mo
     session: () => session,
     menuQuery: async (req: MenuQuery) => {
       queries.push(req);
-      if (req.endpoint === 'logKnowledge.modelTopView') return ok(answer(req.params as { softwareId?: string }));
+      if (req.endpoint === 'logKnowledge.modelTopView') return ok(await answer(req.params as { softwareId?: string }));
       if (req.endpoint === 'logKnowledge.topViewRevisionOptions') return optionsAnswer() as never;
       return ok({ rows: [], total: 0 });
     },
@@ -166,6 +166,14 @@ describe('Studio link', () => {
 });
 
 describe('manager controls', () => {
+  it('renders the row unlink action as a bordered button', async () => {
+    answer = () => linked();
+    mount();
+    const row = await screen.findByRole('listitem');
+    const unlink = within(row).getByRole('button', { name: '해제' });
+    expect(unlink.classList.contains('border-border-subtle')).toBe(true);
+  });
+
   it('are absent for a reader', async () => {
     answer = () => linked();
     mount({ canEdit: false });
@@ -287,6 +295,27 @@ describe('기준 SW stays in every state', () => {
     expect(await screen.findByText(appliedText(/^적용: /), {}, slow)).toBeTruthy();
   });
 
+  it.each(['keyboard', 'mouse'])('the section holds the focus while the chosen SW is read and after the answer, by %s (#4819)', async how => {
+    let release: () => void = () => undefined;
+    answer = p => p.softwareId === 's1' ? new Promise(resolve => { release = () => resolve(unlinked); }) : linked();
+    mount();
+    await screen.findByText(appliedText(/^적용: /), {}, slow);
+    if (how === 'mouse') await pick('v1.0');
+    else {
+      const trigger = screen.getByRole('combobox', { name: '기준 SW' });
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: 'Enter' });
+      const option = await screen.findByRole('option', { name: 'v1.0' }, slow);
+      option.focus();
+      fireEvent.keyDown(option, { key: 'Enter' });
+    }
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '기준 SW' })).toBeNull(), slow);
+    const held = screen.getByTestId('model-top-view');
+    await waitFor(() => expect(document.activeElement === held).toBe(true));
+    await waitFor(() => { release(); expect(screen.queryByText('미연결')).not.toBeNull(); }, slow);
+    expect(document.activeElement === held).toBe(true);
+  });
+
   it('is absent only when the model has no SW option', async () => {
     answer = () => ({ ...linked(), softwareOptions: [] });
     mount();
@@ -379,6 +408,50 @@ describe('focus after a successful unlink', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('button', { name: '해제' })[0]), slow);
     await unlinkRow(0, []);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Top View 연결' })), slow);
+  });
+
+  it('keeps focus where the user moved it while the list refreshes after unlink', async () => {
+    answer = () => linked({ links: three });
+    mount();
+    const unlinkButtons = await screen.findAllByRole('button', { name: '해제' }, slow);
+    fireEvent.click(unlinkButtons[1]!);
+    const dialog = await screen.findByRole('alertdialog');
+    let finishRefresh!: (data: ReturnType<typeof linked>) => void;
+    const refresh = new Promise<ReturnType<typeof linked>>(resolve => { finishRefresh = resolve; });
+    answer = () => refresh;
+    fireEvent.click(within(dialog).getByRole('button', { name: '해제' }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull(), slow);
+    expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(3);
+    const softwarePicker = screen.getByRole('combobox', { name: '기준 SW' });
+    softwarePicker.focus();
+    expect(document.activeElement).toBe(softwarePicker);
+
+    finishRefresh(linked({ links: [three[0]!, three[2]!] }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(2), slow);
+    expect(document.activeElement).toBe(softwarePicker);
+  });
+
+  it('moves to the next 해제 button when the refresh finishes late and the user has not moved', async () => {
+    answer = () => linked({ links: three });
+    mount();
+    const unlinkButtons = await screen.findAllByRole('button', { name: '해제' }, slow);
+    unlinkButtons[1]!.focus();
+    fireEvent.click(unlinkButtons[1]!);
+    const dialog = await screen.findByRole('alertdialog');
+    let finishRefresh!: (data: ReturnType<typeof linked>) => void;
+    const refresh = new Promise<ReturnType<typeof linked>>(resolve => { finishRefresh = resolve; });
+    answer = () => refresh;
+    const confirm = within(dialog).getByRole('button', { name: '해제' });
+    confirm.focus();
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull(), slow);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('model-top-view')), slow);
+
+    finishRefresh(linked({ links: [three[0]!, three[2]!] }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '해제' })).toHaveLength(2), slow);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('button', { name: '해제' })[1]), slow);
   });
 });
 

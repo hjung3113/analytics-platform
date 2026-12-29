@@ -32,6 +32,9 @@ import {
   cleanupTestActorsByExternalIdPrefix,
   insertVocDirectly,
 } from '../../../test-support/voc-fixtures.js';
+import { loginAs } from '../../../test-support/auth.js';
+import { createMs } from './_seed-helpers.js';
+import { paragraphDoc } from '../../../test-support/rich-content-fixtures.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -39,44 +42,6 @@ const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 
 // ── helpers ──────────────────────────────────────────────────────────────
-function extractSessionCookie(setCookie: string | string[] | undefined): string | null {
-  if (!setCookie) return null;
-  const arr = Array.isArray(setCookie) ? setCookie : [setCookie];
-  for (const c of arr) {
-    const m = c.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`));
-    if (m?.[1]) return m[1];
-  }
-  return null;
-}
-
-async function loginAs(app: FastifyInstance, externalId: string): Promise<string> {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/auth/mock-login',
-    headers: { 'user-agent': 'integration-test' },
-    payload: { external_id: externalId },
-  });
-  const cookie = extractSessionCookie(res.headers['set-cookie']);
-  if (!cookie) throw new Error(`mock-login failed: ${res.statusCode} ${res.body}`);
-  return cookie;
-}
-
-async function createMs(
-  app: FastifyInstance,
-  cookie: string,
-  slug: string,
-  name: string,
-): Promise<string> {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/managed-systems',
-    headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'content-type': 'application/json' },
-    payload: { slug, name },
-  });
-  if (res.statusCode !== 201) throw new Error(`createMs failed: ${res.statusCode} ${res.body}`);
-  return res.json().id;
-}
-
 async function createAa(
   app: FastifyInstance,
   cookie: string,
@@ -90,18 +55,6 @@ async function createAa(
   });
   if (res.statusCode !== 201) throw new Error(`createAa failed: ${res.statusCode} ${res.body}`);
   return res.json().id;
-}
-
-function paragraphDoc(text: string) {
-  return {
-    type: 'doc' as const,
-    content: [
-      {
-        type: 'paragraph',
-        content: [{ type: 'text', text }],
-      },
-    ],
-  };
 }
 
 async function postVoc(
@@ -894,6 +847,40 @@ describe.skipIf(!runIntegration)('PATCH /vocs/:id (#14)', () => {
       expect(types).toContain('voc_triage_postponed');
       expect(types).not.toContain('voc_triage_committed');
     }
+  });
+
+  it('PATCH { postpone_review: true } stores triage_state_review_postponed_at equal to the answered updated_at to the millisecond', async () => {
+    const admin = await loginAs(app, 'mock-admin-1');
+    const msId = await createMs(app, admin, 'it-patch-postpone-ms', 'Postpone MS Eq');
+    const reporter = await loginAs(app, 'mock-user-1');
+    const voc = await postVoc(
+      app,
+      reporter,
+      { primary_managed_system_id: msId, title: 'v', description_rich_content: paragraphDoc('x') },
+      randomUUID(),
+    );
+
+    const res = await patchVoc(
+      app,
+      admin,
+      voc.id,
+      { postpone_review: true },
+      { idempotencyKey: randomUUID(), ifMatch: voc.updated_at },
+    );
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { updated_at: string };
+    const dbRow = await dbHandle.pool.query<{ postponed_at: Date | string | null }>(
+      'select triage_state_review_postponed_at as postponed_at from voc.vocs where id = $1',
+      [voc.id],
+    );
+    const postponedAt = dbRow.rows[0]?.postponed_at;
+    expect(postponedAt).not.toBeNull();
+    const postponedIso =
+      postponedAt instanceof Date
+        ? postponedAt.toISOString()
+        : new Date(String(postponedAt)).toISOString();
+    expect(postponedIso).toBe(body.updated_at);
   });
 
   // ── 9b. postpone + multi-field: combined audit order (F13) ────────────────
@@ -2327,7 +2314,7 @@ describe.skipIf(!runIntegration)('VOC actionable ownership (#1172)', () => {
   });
 
   beforeEach(async () => {
-    // Rate-limit keys are `<workspace_id>:<actor_id>` (server.ts keyGenerator).
+    // Rate-limit keys are `<workspace_id>:<actor_id>` (composition/core-transport.ts key generator).
     await handle.pool.query('delete from core.rate_limits where key=any($1::text[])', [
       Object.values(ids).map((id) => `${WORKSPACE_ID}:${id}`),
     ]);

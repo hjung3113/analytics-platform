@@ -11,6 +11,7 @@ import { initBoss, shutdownBoss } from '../../../lib/jobs.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
+import { testClientAddress } from '../../../test-support/auth.js';
 import { createFailAfterEnqueueNotificationDispatcher } from '../../../test-support/fail-after-enqueue-dispatcher.js';
 import { recoveryIdentity } from '../../dashboard/identity.js';
 import {
@@ -37,6 +38,7 @@ function sessionCookie(setCookie: string | string[] | undefined): string {
 async function loginAs(app: FastifyInstance, externalId: string): Promise<string> {
   const response = await app.inject({
     method: 'POST',
+    remoteAddress: testClientAddress(externalId),
     url: '/auth/mock-login',
     headers: { 'user-agent': 'permission-decision-integration-test' },
     payload: { external_id: externalId },

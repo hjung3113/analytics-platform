@@ -76,6 +76,9 @@ export interface RoundWorkspace {
     resultSent?: RoundResultSent | null;
     latestRequestCreatedAt: string | null;
     latestCompletedVerdict?: string | null;
+    /** Required unchecked rules on the same attempt as latestCompletedVerdict. Null when unconfirmed. Older servers may omit it. */
+    latestCompletedRequiredUnchecked?: number | null;
+    latestCompletedRequiredUncheckedSubject?: { requestId: string; attemptId: string } | null;
     latestAttempt: {
       id: string;
       outcome: string;

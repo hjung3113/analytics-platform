@@ -208,17 +208,17 @@ describe('HW Time table page', () => {
 
     it('uses the query chip format and updates on Apply', async () => {
       const caption = renderPeriod();
-      const initial = `${before}12-31 → 01-01 (${days})${after}`;
+      const initial = `${before}2025-12-31 → 2026-01-01 (${days})${after}`;
       await waitFor(() => expect(caption()).toContain(initial));
       fireEvent.click(screen.getByRole('button', { name: 'Edit period' }));
       expect(caption()).toContain(initial);
       fireEvent.click(screen.getByRole('button', { name: 'Apply period' }));
-      await waitFor(() => expect(caption()).toContain(`${before}01-02 → 01-02 (${nextDays})${after}`));
+      await waitFor(() => expect(caption()).toContain(`${before}2026-01-02 → 2026-01-02 (${nextDays})${after}`));
     });
 
     it('keeps both dates and the day count together while the caption words can wrap', async () => {
       const status = renderPeriod();
-      const period = `12-31 → 01-01 (${days})`;
+      const period = `2025-12-31 → 2026-01-01 (${days})`;
       await waitFor(() => expect(status()).toContain(`${before}${period}${after}`));
       const periodText = screen.getByText(period);
       expect(periodText.textContent).toBe(period);
@@ -323,6 +323,26 @@ describe('HW Time table page', () => {
     const items = within(legend).getAllByRole('listitem').map(item => item.textContent);
     expect(items).toEqual(['PM110.00 초', 'PM210.00 초', 'PM3미측정', 'PM410.00 초']);
     expect(legend.querySelectorAll('[data-legend-swatch]')).toHaveLength(4);
+  });
+
+  it('recolours the open drawer legend when the theme changes', async () => {
+    const style = document.createElement('style');
+    style.textContent = ':root { --chart-blue: 1 2 3; } [data-theme="swatch-test"] { --chart-blue: 4 5 6; }';
+    document.head.append(style);
+    try {
+      await renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'PHOTO0103 보기' }));
+      const legend = await screen.findByRole('list', { name: '구성 범례' });
+      // The trend's answer repaints the drawer too: let it arrive before the theme changes.
+      expect((await screen.findByTestId('hw-time-table-drawer-trend-series')).textContent).toContain('2026-09-25=4');
+      const colors = () => [...legend.querySelectorAll<HTMLElement>('[data-legend-swatch]')].map(swatch => swatch.style.backgroundColor);
+      expect(colors()).toEqual(Array(4).fill('rgb(1, 2, 3)'));
+      await act(async () => { document.documentElement.setAttribute('data-theme', 'swatch-test'); });
+      expect(colors()).toEqual(Array(4).fill('rgb(4, 5, 6)'));
+    } finally {
+      document.documentElement.removeAttribute('data-theme');
+      style.remove();
+    }
   });
 
   it.each([

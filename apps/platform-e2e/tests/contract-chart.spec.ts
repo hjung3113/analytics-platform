@@ -1,7 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, periodPreset } from './contract-helpers';
-import { chooseWorkspacePreset, queryEditor, pickTargetRoom, expandQueryBar, contextBar, evidence, expectScopeValid, mainHeading, nextFrames, query, settleOn, showSlowExecutions, signInAs, switchScope } from './support';
+import { chooseWorkspacePreset, queryEditor, pickTargetRoom, expandQueryBar, contextBar, evidence, expectScopeValid, mainHeading, nextFrames, query, settleOn, showSlowExecutions, signInAs, switchScope, expectSelectionFooterClear, holdRangeDrag, scrollOffsets } from './support';
 
 const cycleTrend = (page: Page) => page.getByRole('region', { name: '사이클타임 추세', exact: true });
 const cycleTrendHead = (page: Page) => page.locator('.dv-tabs-and-actions-container').filter({
@@ -87,6 +87,27 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
       const [card, inner] = await Promise.all([frame.boundingBox(), summary.boundingBox()]);
       return card !== null && inner !== null && inner.x + inner.width <= card.x + card.width;
     }).toBe(true);
+  });
+
+  test('생산성 개요에서 고른 구간의 요약과 조작이 서로 겹치지 않는다 (#4522)', async ({ page }, testInfo) => {
+    await page.goto(PRODUCTIVITY);
+    await expectSelectionFooterClear(page, page.getByRole('region', { name: 'Job 처리량 추세', exact: true }));
+    await evidence(page, testInfo, 'selection-footer');
+  });
+
+  test('조작이 이미 보이면 구간을 끌어 골라도 화면이 움직이지 않는다 (#4522)', async ({ page }) => {
+    await page.goto(PRODUCTIVITY);
+    const panel = page.getByRole('region', { name: 'Job 처리량 추세', exact: true }).filter({ has: page.getByRole('img') }).first();
+    await expect(panel).toBeVisible();
+    await panel.evaluate(element => element.scrollIntoView({ block: 'center' }));
+    await holdRangeDrag(page, panel);
+    const before = await scrollOffsets(panel);
+    await page.mouse.up();
+    const summary = panel.getByRole('region', { name: '선택 요약' });
+    await expect(summary.getByRole('button', { name: '지우기' })).toBeVisible();
+    for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+    await nextFrames(page);
+    expect(await scrollOffsets(panel)).toEqual(before);
   });
 
   test('키보드만으로 빠른 구간을 골라 분석 구간을 적용한다 (#307)', async ({ page }, testInfo) => {
@@ -193,6 +214,20 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     expect(query(page).get('to')).toBe('2026-09-26T08:00:00');
   });
 
+  /** Returns the container holding saved notes: inline in `frame`, or the portaled popover opened via «주석 N» (contract 16-03 step 4). */
+  async function notesContainer(page: Page, frame: Locator, text?: string | RegExp): Promise<Locator> {
+    const trigger = frame.getByRole('button', { name: /^주석 \d+$/ });
+    const inline = text !== undefined ? frame.getByText(text) : frame.getByRole('button', { name: /^삭제: / }).first();
+    await expect(trigger.or(inline).first()).toBeVisible();
+    if (await trigger.isVisible()) {
+      const dialog = page.getByRole('dialog', { name: /^주석 \d+$/ });
+      if (!(await dialog.isVisible())) await trigger.click();
+      await expect(dialog).toBeVisible();
+      return dialog;
+    }
+    return frame;
+  }
+
   test('주석이 있는 차트에서 끄는 중 폭이 바뀌어도 Brush 선택이 끝난다 (#808)', async ({ page }) => {
     // A note makes the option follow the plot width, so a resize mid-drag re-applies the option. Replacing the brush component
     // then dropped the brush being drawn: no brushEnd, and the selection stayed the previous one.
@@ -202,7 +237,12 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     await cycleTrendHead(page).getByRole('button', { name: '주석', exact: true }).click();
     await frame.getByRole('textbox', { name: '주석 내용' }).fill('끌기 중 폭 변경');
     await frame.getByRole('button', { name: '저장' }).click();
-    await expect(frame.getByText(/끌기 중 폭 변경/)).toBeVisible();
+    const notes = await notesContainer(page, frame, /끌기 중 폭 변경/);
+    await expect(notes.getByText(/끌기 중 폭 변경/)).toBeVisible();
+    if (notes !== frame) {
+      await page.keyboard.press('Escape');
+      await expect(notes).toBeHidden();
+    }
     const summary = frame.getByRole('region', { name: '선택 요약' });
     const before = await summary.innerText();
     // The saved note moves the plot: measure it again.
@@ -228,9 +268,13 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     await cycleTrendHead(page).getByRole('button', { name: '주석', exact: true }).click();
     await frame.getByRole('textbox', { name: '주석 내용' }).fill('MEM 전용 PM 작업');
     await frame.getByRole('button', { name: '저장' }).click();
-    const note = frame.getByText(/MEM 전용 PM 작업/);
-    await expect(note).toBeVisible();
+    const notesMem = await notesContainer(page, frame, /MEM 전용 PM 작업/);
+    await expect(notesMem.getByText(/MEM 전용 PM 작업/)).toBeVisible();
     await evidence(page, testInfo, 'annotation-mem');
+    if (notesMem !== frame) {
+      await page.keyboard.press('Escape');
+      await expect(notesMem).toBeHidden();
+    }
 
     await switchScope(page, 'FDRY');
     await expectScopeValid(page, 'FDRY · 파운드리');
@@ -240,12 +284,14 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     await cycleTrend(page).hover();
     await expect(cycleTrendHead(page).getByRole('button', { name: '구간 선택', exact: true })).toBeVisible();
     await expect(cycleTrend(page).getByText(/MEM 전용 PM 작업/)).toHaveCount(0);
+    await expect(cycleTrend(page).getByRole('button', { name: /^주석 \d+$/ })).toHaveCount(0);
     await evidence(page, testInfo, 'annotation-fdry-isolated');
 
     await switchScope(page, 'MEM');
     await expectScopeValid(page, 'MEM · 메모리');
     await applyRoomInQueryBar(page, 'PHOTO');
-    await expect(cycleTrend(page).getByText(/MEM 전용 PM 작업/)).toBeVisible();
+    const notesBack = await notesContainer(page, cycleTrend(page), /MEM 전용 PM 작업/);
+    await expect(notesBack.getByText(/MEM 전용 PM 작업/)).toBeVisible();
   });
 
   test('주석 삭제를 키보드로 확정하면 포커스가 남은 주석의 삭제 버튼으로 옮겨진다 (06 §26)', async ({ page }) => {
@@ -260,25 +306,31 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
       await annotate.click();
       await frame.getByRole('textbox', { name: '주석 내용' }).fill(`${tag}-${suffix}`);
       await frame.getByRole('button', { name: '저장' }).click();
-      await expect(frame.getByText(`${tag}-${suffix}`)).toBeVisible();
+      const saved = await notesContainer(page, frame, `${tag}-${suffix}`);
+      await expect(saved.getByText(`${tag}-${suffix}`)).toBeVisible();
+      if (saved !== frame) {
+        await page.keyboard.press('Escape');
+        await expect(saved).toBeHidden();
+      }
     }
-    const mine = frame.getByRole('button', { name: new RegExp(`^삭제: ${tag}-`) });
+    const notes = await notesContainer(page, frame);
+    const mine = notes.getByRole('button', { name: new RegExp(`^삭제: ${tag}-`) });
     await expect(mine).toHaveCount(2);
     const firstName = (await mine.first().getAttribute('aria-label'))!;
     const secondName = (await mine.nth(1).getAttribute('aria-label'))!;
 
-    const first = frame.getByRole('button', { name: firstName, exact: true });
+    const first = notes.getByRole('button', { name: firstName, exact: true });
     await first.focus();
     await expect(first).toBeFocused();
     await page.keyboard.press('Enter');
-    const confirmRow = frame.getByRole('group', { name: `삭제 확인: ${firstName.replace('삭제: ', '')}` });
+    const confirmRow = notes.getByRole('group', { name: `삭제 확인: ${firstName.replace('삭제: ', '')}` });
     const confirm = confirmRow.getByRole('button', { name: '삭제 확정' });
     await expect(confirm).toBeFocused();
     await page.keyboard.press('Enter');
 
-    await expect(frame.getByRole('button', { name: firstName, exact: true })).toHaveCount(0);
+    await expect(notes.getByRole('button', { name: firstName, exact: true })).toHaveCount(0);
     // Chromium blurs the removed button; focus must still land on the remaining note, not body.
-    await expect(frame.getByRole('button', { name: secondName, exact: true })).toBeFocused();
+    await expect(notes.getByRole('button', { name: secondName, exact: true })).toBeFocused();
     expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe(secondName);
   });
 
@@ -361,6 +413,56 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
       await evidence(page, testInfo, `chart-catalog-${kind}-selection`);
     });
   }
+  test('생키 — 고른 항목을 지난 양만큼만 띠를 켠다 (#4525)', async ({ page }, testInfo) => {
+    await signInAs(page, 'engineer');
+    await page.goto(`${catalog}&kind=sankey`);
+    const workspace = page.getByRole('region', { name: '차트 작업 영역', exact: true });
+    await workspace.getByRole('radio', { name: '재작업', exact: true }).click();
+    const plot = workspace.getByRole('group', { name: /방향키/ });
+    const canvas = plot.locator('canvas').first();
+    await expect(canvas).toBeVisible();
+    const reading = workspace.getByTestId('sankey-reading');
+    await plot.focus();
+    await expect(reading).toContainText('접수');
+    for (const step of ['2단계', '3단계', '4단계']) { await plot.press('ArrowRight'); await expect(reading).toContainText(step); }
+    // Of the four items at step 4, «수리» is the second.
+    for (let i = 0; i < 4; i += 1) await plot.press('ArrowUp');
+    await plot.press('ArrowDown');
+    await expect(reading).toContainText('수리 · 95 건');
+    await plot.press('Enter');
+    await expect(workspace.getByRole('region', { name: '선택 요약' })).toContainText('수리 · 95 건');
+
+    // «출하» at step 6 is 275 units; the 95 that were repaired arrive in the lit part of its ribbon.
+    const measure = () => canvas.evaluate(element => {
+      const target = element as HTMLCanvasElement;
+      const { width, height } = target;
+      const { data } = target.getContext('2d')!.getImageData(0, 0, width, height);
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'rgb(var(--chart-series-4))';
+      const color = getComputedStyle(probe).color.match(/\d+/g)!.map(Number);
+      probe.remove();
+      // The canvas is transparent, so a dimmed mark differs from a lit one in alpha only.
+      const alpha = (x: number, y: number) => data[(y * width + x) * 4 + 3]!;
+      const rows = Array.from({ length: height }, (_, y) => y);
+      const node = (x: number) => rows.filter(y => alpha(x, y) === 255 && color.every((value, i) => Math.abs(data[(y * width + x) * 4 + i]! - value) <= 2)).length;
+      const columns = Array.from({ length: width }, (_, x) => node(x));
+      const tall = Math.max(...columns);
+      const left = columns.findIndex(count => count >= tall - 2);
+      const lit = rows.filter(y => alpha(left - 4, y) > 90).length;
+      return { node: tall, lit, share: tall ? lit / tall : 0 };
+    });
+    await expect.poll(async () => Math.abs((await measure()).share - 95 / 275), { message: 'lit width over the width of «출하»' }).toBeLessThan(0.03);
+    expect((await measure()).node).toBeGreaterThan(40);
+    await evidence(page, testInfo, 'chart-catalog-sankey-share');
+
+    // One pointer move is enough: lighting the flow redraws the plot, and the tooltip stays open.
+    await plot.press('Escape');
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + 22, box.y + box.height / 2);
+    await expect(workspace.locator('[data-chart-tooltip]')).toContainText('1단계 · 접수');
+    await nextFrames(page);
+    await expect(workspace.locator('[data-chart-tooltip]')).toContainText('1단계 · 접수');
+  });
   test('차트 도구 줄은 좁은 카드에서도 추가 조작을 가리지 않는다 (#2737)', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
     await page.goto(`${catalog}&kind=bar`);
@@ -452,7 +554,7 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     const workspace = page.getByRole('region', { name: '차트 작업 영역', exact: true });
     const stacked = workspace.getByRole('region', { name: /상태별 시간/ });
     await stacked.getByRole('button', { name: '표로 보기', exact: true }).click();
-    await expect(stacked.getByRole('table').getByRole('columnheader', { name: '합계', exact: true })).toBeVisible();
+    await expect(stacked.getByRole('table').getByRole('columnheader', { name: '합계 (분)', exact: true })).toBeVisible();
     await expect(workspace.locator('[data-breakdown-server-total]')).toContainText(/서버 합계 · 그룹 A [\d.]+% · 그룹 B 없음/);
     await workspace.getByRole('checkbox', { name: '최소·최대 표시' }).check();
     await expect(workspace.getByRole('checkbox', { name: '최소·최대 표시' })).toBeChecked();
@@ -491,6 +593,73 @@ test.describe('차트 카탈로그 — 종류별 상호작용 (06 §16, #530)', 
     await expect(panel).toContainText('단일 실제 항목');
     await expect(panel).toContainText('06 §16');
     await evidence(page, testInfo, 'chart-catalog-support-reasons');
+  });
+  test('도넛 범례의 값은 크기를 다시 재기 전에도 숫자 중간에서 잘리지 않음 (#4557)', async ({ page }) => {
+    // React's development build hands `overrideProps` to this hook.
+    await page.addInitScript(() => {
+      const none = () => undefined;
+      Object.assign(window, { __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: true, onCommitFiberRoot: none, onCommitFiberUnmount: none, onPostCommitFiberRoot: none,
+        inject: (renderer: unknown) => { Object.assign(window, { __testRenderer: renderer }); return 1; } } });
+    });
+    await signInAs(page, 'engineer');
+    await page.goto('/hw-time/steps?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM');
+    await page.getByRole('button', { name: '패널 추가', exact: true }).click();
+    await page.getByRole('dialog', { name: '패널 추가' }).getByRole('option', { name: /판정 비율 도넛/ }).click();
+    const entry = page.getByRole('region', { name: '판정 비율 도넛', exact: true }).getByRole('group', { name: '범례', exact: true }).locator('[title*=" · "]').first();
+    await expect(entry).toBeVisible();
+    // All within one task, so no size reaches the chart in between: what is painted at each width is what the page alone makes of the last fit.
+    const sweep = (target: Locator, { unnamed = false, figuresFrom = 1 } = {}) => target.evaluate((element, { unnamed, figuresFrom }) => {
+      const host = (unnamed ? element.cloneNode(true) : element) as HTMLElement;
+      // The key of a slice without a name: the same line, of which the name is not painted.
+      if (unnamed) { host.querySelector('[data-painted-text]')?.remove(); element.after(host); }
+      const figures = [...host.querySelectorAll<HTMLElement>('[data-painted-text]')].slice(unnamed ? 0 : figuresFrom);
+      const states = new Set<string>();
+      const cut: string[] = [];
+      for (let width = Math.ceil(element.getBoundingClientRect().width); width >= 8; width -= 0.25) {
+        host.style.width = `${width}px`;
+        const line = figures[0]?.parentElement?.getBoundingClientRect();
+        if (!line) return { states: [], cut: ['no figure'] };
+        states.add(figures.map(figure => {
+          const box = figure.getBoundingClientRect();
+          if (box.top >= line.bottom - 0.5) return 'left out';
+          if (box.left < line.left - 0.5 || box.right > line.right + 0.5 || box.bottom > line.bottom + 0.5 || figure.scrollWidth > figure.clientWidth + 1) cut.push(`${width}px: ${figure.dataset.paintedText}`);
+          return 'whole';
+        }).join(', '));
+      }
+      if (unnamed) host.remove(); else host.style.width = '';
+      return { states: [...states], cut };
+    }, { unnamed, figuresFrom });
+    const seen = await sweep(entry);
+    expect(seen.cut).toEqual([]);
+    expect(seen.states).toEqual(['whole, whole', 'whole, left out', 'left out, left out']);
+    const unnamed = await sweep(entry, { unnamed: true });
+    expect(unnamed.cut).toEqual([]);
+    expect(unnamed.states).toEqual(['whole, whole', 'whole, left out', 'left out, left out']);
+    // The amount in the ring stands in the middle of its room and has no name beside it.
+    const amount = await sweep(page.getByTestId('donut-centre').locator('.t-card-title'), { figuresFrom: 0 });
+    expect(amount.cut).toEqual([]);
+    expect(amount.states).toEqual(['whole', 'left out']);
+    // A part of a date reads as another date, so a date is one piece too. No screen names a slice by date: the same donut gets such names.
+    const dates = ['2026-09-19', '2026-09-20', '2026-09-21', '2026-09-22', '2026-09-23'];
+    await entry.evaluate((element, dates) => {
+      type Fiber = { return: Fiber | null; memoizedProps: { spec?: { kind?: string; slices: object[] } } | null };
+      const own = element as unknown as Record<string, Fiber>;
+      let fiber: Fiber | null = own[Object.keys(own).find(key => key.startsWith('__reactFiber$')) ?? ''] ?? null;
+      while (fiber && fiber.memoizedProps?.spec?.kind !== 'donut') fiber = fiber.return;
+      const spec = fiber?.memoizedProps?.spec;
+      if (!spec) throw new Error('no donut above the legend');
+      (window as unknown as { __testRenderer: { overrideProps(fiber: Fiber | null, path: string[], value: unknown): void } }).__testRenderer
+        .overrideProps(fiber, ['spec'], { ...spec, centerLabel: dates[0], slices: spec.slices.map((slice, i) => ({ ...slice, label: dates[i] })) });
+    }, dates);
+    await expect(entry).toHaveAttribute('title', new RegExp(`^${dates[0]} · `));
+    const dated = await sweep(entry, { figuresFrom: 0 });
+    expect(dated.cut).toEqual([]);
+    expect(dated.states).toEqual(['whole, whole, whole', 'whole, whole, left out', 'whole, left out, left out', 'left out, left out, left out']);
+    const centreName = page.getByTestId('donut-centre').locator('> *').first();
+    await expect(centreName).toContainText(dates[0]);
+    const centred = await sweep(centreName, { figuresFrom: 0 });
+    expect(centred.cut).toEqual([]);
+    expect(centred.states).toEqual(['whole', 'left out']);
   });
   test('kind 딥링크·새로고침·뒤로·앞으로', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');

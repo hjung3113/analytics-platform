@@ -17,8 +17,17 @@
 // Runs as the migrate role: `platform_app` deliberately has no DELETE on
 // `core.audit_log` (FO ADR-0008/0019), so it cannot clear the table that causes
 // the FK abort in the first place.
+//
+// Boundary of the policy in `test-db-guard.ts` (#4382): the reset authorizes the environment itself before it
+// opens a connection, whatever caller reached it, and only truncates the database the grant named as
+// DATABASE_URL_MIGRATE. The grant covers the truncate CASCADE below as a whole. PRESERVED_SCHEMAS and
+// PRESERVED_TABLES only keep those names out of the direct selection: CASCADE still follows foreign keys, so
+// a preserved table that references a truncated one is emptied as well.
+
+import type pg from 'pg';
 
 import { createDb } from '../db/client.js';
+import { authorizeTestDbReset, TestDbRefusedError } from './test-db-guard.js';
 
 // `drizzle` holds the applied-migration ledger. Truncating it would make
 // drizzle-kit replay every migration against a schema that already has them.
@@ -42,32 +51,54 @@ const PRESERVED_SCHEMAS = ['pg_catalog', 'information_schema', 'drizzle', 'pgbos
 // time. The seed re-creates the rows it needs.
 const PRESERVED_TABLES = ['voc.reporter_facing_status_transitions'];
 
+/**
+ * The truncate itself, without authorization: for `resetDatabase` below and for a throwaway database the caller
+ * created itself (the core boot's scratch clone). Never call it on a configured database.
+ */
+export async function truncateProductTables(client: Pick<pg.Pool, 'query'>): Promise<number> {
+  const { rows } = await client.query<{ qualified: string }>(
+    `select quote_ident(table_schema) || '.' || quote_ident(table_name) as qualified
+       from information_schema.tables
+      where table_type = 'BASE TABLE'
+        and table_schema <> all($1::text[])
+        and table_schema || '.' || table_name <> all($2::text[])
+      order by table_schema, table_name`,
+    [PRESERVED_SCHEMAS, PRESERVED_TABLES],
+  );
+
+  if (rows.length === 0) return 0;
+
+  // One statement so CASCADE resolves the whole FK graph at once — deleting
+  // these tables one at a time is exactly the ordering problem being worked
+  // around here.
+  const targets = rows.map((row) => row.qualified).join(', ');
+  await client.query(`truncate table ${targets} restart identity cascade`);
+  return rows.length;
+}
+
 export interface ResetResult {
   tablesTruncated: number;
 }
 
 export async function resetDatabase(migrateUrl: string): Promise<ResetResult> {
+  // `unit` (no database variable) is silent for the bootstrap, but not here: an empty or inherited URL would
+  // let pg fall back to PG* defaults, so the reset needs a target the grant actually named.
+  const verdict = await authorizeTestDbReset();
+  if (verdict.mode !== 'authorized') {
+    throw new TestDbRefusedError(
+      'not-authorized',
+      'Refusing to reset: no database is authorized for this run.',
+    );
+  }
+  if (migrateUrl !== (process.env.DATABASE_URL_MIGRATE ?? '')) {
+    throw new Error(
+      'Refusing to reset: the URL given to resetDatabase is not the DATABASE_URL_MIGRATE the run was authorized for.',
+    );
+  }
+
   const handle = createDb(migrateUrl);
   try {
-    const { rows } = await handle.pool.query<{ qualified: string }>(
-      `select quote_ident(table_schema) || '.' || quote_ident(table_name) as qualified
-         from information_schema.tables
-        where table_type = 'BASE TABLE'
-          and table_schema <> all($1::text[])
-          and table_schema || '.' || table_name <> all($2::text[])
-        order by table_schema, table_name`,
-      [PRESERVED_SCHEMAS, PRESERVED_TABLES],
-    );
-
-    if (rows.length === 0) return { tablesTruncated: 0 };
-
-    // One statement so CASCADE resolves the whole FK graph at once — deleting
-    // these tables one at a time is exactly the ordering problem being worked
-    // around here.
-    const targets = rows.map((row) => row.qualified).join(', ');
-    await handle.pool.query(`truncate table ${targets} restart identity cascade`);
-
-    return { tablesTruncated: rows.length };
+    return { tablesTruncated: await truncateProductTables(handle.pool) };
   } finally {
     await handle.close();
   }

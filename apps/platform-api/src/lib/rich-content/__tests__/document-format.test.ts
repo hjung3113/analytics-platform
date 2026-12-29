@@ -2,8 +2,8 @@
 // Internal reader surfaces carry the structural set; the provider-dependent nodes (mention, attachmentRef, image) stay
 // with the surfaces whose write path validates them; external surfaces add tables and code blocks only.
 import { describe, expect, it } from 'vitest';
-import { sanitizeTipTap } from '../sanitize.js';
-import { SURFACE_EXTENSION_CAPABILITIES } from '../surface-allowlists.js';
+import { sanitizeTipTap } from './_surfaces.js';
+import { SURFACE_EXTENSION_CAPABILITIES } from './_surfaces.js';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const text = (value: string, marks?: unknown[]) => ({ type: 'text', text: value, ...(marks ? { marks } : {}) });

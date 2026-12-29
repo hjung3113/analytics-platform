@@ -1,6 +1,5 @@
 // InternalCommentComposer — attachment dropzone wiring tests (PLAN-22 C7a).
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as React from 'react';
@@ -47,6 +46,10 @@ import { ApiError } from '../../../../../lib/api/types';
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { InternalCommentComposer } from '../InternalCommentComposer';
+import { makeQueryWrapper } from '../../../../../test/query-wrapper';
+
+/** The mutation hook always hands the sent variables back; their content does not matter here. */
+const SENT_VARS = { vocId: 'sent-voc', ifMatch: '', body: {} } as never;
 
 const ADMIN_ID = '00000000-0000-0000-0000-000000000002';
 
@@ -128,14 +131,6 @@ function pickFile(file: File): void {
   fireEvent.change(input, { target: { files: [file] } });
 }
 
-function wrap() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: qc }, children);
-}
-
 describe('<InternalCommentComposer> attachments (PLAN-22 C7a)', () => {
   beforeEach(() => {
     vi.mocked(useVocInternalCommentMutation).mockReturnValue(
@@ -154,7 +149,7 @@ describe('<InternalCommentComposer> attachments (PLAN-22 C7a)', () => {
       mutate: mutateMock,
     } as unknown as ReturnType<typeof useVocInternalCommentMutation>);
 
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     const user = userEvent.setup();
     await user.click(screen.getByTestId('rich-editor-internal-comment'));
@@ -185,13 +180,13 @@ describe('<InternalCommentComposer> attachments (PLAN-22 C7a)', () => {
     const mutateMock = vi.fn();
     let capturedOnSuccess: ((data: InternalCommentSuccess) => void) | undefined;
     vi.mocked(useVocInternalCommentMutation).mockImplementation((args) => {
-      capturedOnSuccess = args?.onSuccess as ((data: InternalCommentSuccess) => void) | undefined;
+      capturedOnSuccess = (data) => args?.onSuccess?.(data, SENT_VARS);
       return { ...DEFAULT_MUTATION, mutate: mutateMock } as unknown as ReturnType<
         typeof useVocInternalCommentMutation
       >;
     });
 
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
     const user = userEvent.setup();
 
     await user.click(screen.getByTestId('rich-editor-internal-comment'));
@@ -239,7 +234,7 @@ describe('<InternalCommentComposer> attachments (PLAN-22 C7a)', () => {
       mutate: mutateMock,
     } as unknown as ReturnType<typeof useVocInternalCommentMutation>);
 
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     const user = userEvent.setup();
     await user.click(screen.getByTestId('rich-editor-internal-comment'));
@@ -273,7 +268,7 @@ describe('<InternalCommentComposer> attachments (PLAN-22 C7a)', () => {
       }),
     );
 
-    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: wrap() });
+    render(<InternalCommentComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: makeQueryWrapper() });
 
     const user = userEvent.setup();
     await user.click(screen.getByTestId('rich-editor-internal-comment'));

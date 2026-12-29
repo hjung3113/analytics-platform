@@ -302,6 +302,14 @@ describe('ReporterStatusChangeBlock', () => {
     expect(screen.getByText('변경 예정')).toBeInTheDocument();
   });
 
+  // #4648: violet accent text reads at 4.41:1 on an 18% tint over the canvas and at 4.53:1 on 16% (DESIGN.md allows 10-16%).
+  it('puts accent text on tints of 16% at most', () => {
+    const { container } = render(<ReporterStatusChangeBlock voc={BASE_VOC} nextStatus="reviewing" onChangeStatus={vi.fn()} draftDoc={null} owner={OWNER} />);
+    const tints = [...container.querySelectorAll('span.text-accent-primary-label')].flatMap(node => /bg-accent-primary\/(\d+)/.exec(node.className)?.[1] ?? []);
+    expect(tints.length).toBeGreaterThanOrEqual(2);
+    expect(tints.filter(tint => Number(tint) > 16)).toEqual([]);
+  });
+
   it('keeps the status list within the height the viewport offers, so its last reason stays reachable', async () => {
     render(
       <ReporterStatusChangeBlock

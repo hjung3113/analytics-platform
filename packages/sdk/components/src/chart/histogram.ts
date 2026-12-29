@@ -1,10 +1,11 @@
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
-import { chartDiagnostic, type ChartRow } from './analysisChartData';
-import type { KindProjection } from './analysisChartKinds';
-import { histogramBinKey, percent } from './analysisChartShared';
-import { buildHistogramOption } from './buildChartOption';
+import { chartDiagnostic, type ChartRow } from './chartRows';
+import { histogramBinKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { boundaryPrecision, shareNumber, sharePrecision, sharesRound, shareText, valueText, valueWriter, WHOLE } from './chartNumbers';
+import { buildHistogramOption } from './histogramOption';
+import { centredUnitAxis, valueWithUnit, withUnit } from './chartUnit';
 import { distinctStatuses, statusGlyph, statusText } from './chartStatus';
 
 import { itemAt } from '../itemAt';
@@ -25,11 +26,12 @@ const edge = (value: number, step: number) => {
 const invalid = (message: string): HistogramBin[] => { chartDiagnostic(`histogram: ${message}`); return []; };
 
 export function histogramBins(spec: HistogramSpec): HistogramBin[] {
-  if ((spec.bins !== undefined) === (spec.values !== undefined)) return invalid('provide exactly one of bins or values');
-  if (spec.bins !== undefined) {
+  const { bins: suppliedBins, values: suppliedValues } = spec;
+  if (suppliedBins !== undefined) {
+    if (suppliedValues !== undefined) return invalid('provide exactly one of bins or values');
     if (spec.binning !== undefined) return invalid('binning only applies to values');
     let previousEnd = -Infinity;
-    return spec.bins.flatMap(bin => {
+    return suppliedBins.flatMap(bin => {
       const count = Math.round(bin.count);
       if (![bin.start, bin.end, bin.count].every(Number.isFinite) || bin.start >= bin.end || bin.start < previousEnd
         || bin.count < 0 || !Number.isSafeInteger(count) || Math.abs(bin.count - count) > COUNT_TOLERANCE) {
@@ -39,13 +41,14 @@ export function histogramBins(spec: HistogramSpec): HistogramBin[] {
       return [{ ...bin, count }];
     });
   }
+  if (suppliedValues === undefined) return invalid('provide exactly one of bins or values');
   const { width, count, domain } = spec.binning ?? {};
   if (width !== undefined && count !== undefined) return invalid('provide width or count, not both');
   if (width !== undefined && (!Number.isFinite(width) || width <= 0)) return invalid('width must be finite and positive');
   if (count !== undefined && (!Number.isSafeInteger(count) || count <= 0)) return invalid('count must be a positive safe integer');
   if (domain && (!domain.every(Number.isFinite) || domain[0] >= domain[1])) return invalid('domain must be finite and increasing');
-  const values = spec.values!.filter(value => Number.isFinite(value) && (!domain || (value >= domain[0] && value <= domain[1])));
-  if (values.length !== spec.values!.length) chartDiagnostic('histogram: non-finite or out-of-domain values dropped');
+  const values = suppliedValues.filter(value => Number.isFinite(value) && (!domain || (value >= domain[0] && value <= domain[1])));
+  if (values.length !== suppliedValues.length) chartDiagnostic('histogram: non-finite or out-of-domain values dropped');
   if (!values.length) return [];
   let min = domain?.[0] ?? Infinity; let max = domain?.[1] ?? -Infinity;
   if (!domain) for (const value of values) { min = Math.min(min, value); max = Math.max(max, value); }
@@ -88,24 +91,42 @@ export function histogramBins(spec: HistogramSpec): HistogramBin[] {
 export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
   const bins = histogramBins(spec);
   const total = bins.reduce((sum, bin) => sum + bin.count, 0);
-  const rows: ChartRow[] = bins.map(bin => ({ key: histogramBinKey(bin),
-    label: `${bin.start}–${bin.end}`, value: bin.count, share: total ? bin.count / total * 100 : 0,
-    status: spec.binStatus?.(bin), color: 'chart-series-1' }));
+  const shares = bins.map(bin => total ? bin.count / total * 100 : 0);
+  const precision = sharePrecision(shares);
+  const edgeText = valueWriter(spec.valueFormat, boundaryPrecision(bins.flatMap(bin => [bin.start, bin.end])), lang);
+  const countText = (value: number) => valueText(value, WHOLE, lang);
+  const rows = bins.map((bin, i) => ({ key: histogramBinKey(bin),
+    // Written where a selection or a tooltip names the bin; the plot itself does not.
+    get label() { return `${edgeText(bin.start)}–${edgeText(bin.end)}`; }, value: bin.count, share: itemAt(shares, i),
+    status: spec.binStatus?.(bin), color: 'chart-series-1' } satisfies ChartRow));
   const statuses = distinctStatuses(rows.map(row => row.status));
   const hasStatuses = statuses.length > 0;
-  const text = (key: keyof typeof COMPONENTS_MESSAGES) => formatText(COMPONENTS_MESSAGES[key], lang);
+  const text = (key: keyof typeof CHART_MESSAGES) => formatText(CHART_MESSAGES[key], lang);
   const count = text('chartHistogramCount');
-  const headers = [`${text('chartHistogramStart')} (${spec.xUnit})`, `${text('chartHistogramEnd')} (${spec.xUnit})`, count, text('chartHistogramShare')];
+  const headers = [withUnit(text('chartHistogramStart'), spec.xUnit), withUnit(text('chartHistogramEnd'), spec.xUnit), count, withUnit(text('chartHistogramShare'), '%')];
+  const tableValues = writtenOnce(() => bins.map((bin, i) => {
+    const { share, status } = itemAt(rows, i);
+    return [edgeText(bin.start), edgeText(bin.end), countText(bin.count), shareNumber(share, precision, lang), ...(hasStatuses ? [statusText(status)] : [])];
+  }));
   return {
-    rows, total, empty: !bins.length,
-    summary: formatText(COMPONENTS_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total, xLabel: spec.xLabel, xUnit: spec.xUnit }),
+    rows, total, empty: !bins.length, tableRounds: sharesRound(shares, precision),
+    summary: formatText(CHART_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total: countText(total), xLabel: withUnit(spec.xLabel, spec.xUnit) }),
     headers: [...headers, ...(hasStatuses ? [text('chartHeaderStatus')] : [])],
-    tableValues: bins.map((bin, i) => [`${bin.start} ${spec.xUnit}`, `${bin.end} ${spec.xUnit}`, String(bin.count), percent(itemAt(rows, i).share!), ...(hasStatuses ? [statusText(itemAt(rows, i).status)] : [])]),
+    get tableValues() { return tableValues(); },
     wrapColumns: hasStatuses ? [headers.length] : undefined,
     csvHeaders: [...headers, ...(hasStatuses ? [text('chartHeaderStatus'), text('chartHeaderReason')] : [])],
-    csvValues: bins.map((bin, i) => { const status = itemAt(rows, i).status; return [bin.start, bin.end, bin.count, itemAt(rows, i).share!, ...(hasStatuses ? [status ? `${statusGlyph(status)} ${status.label}` : '', status?.reason ?? ''] : [])]; }),
-    legend: [{ label: count, color: 'chart-series-1', symbol: 'rect' }, ...statuses.map(status => ({ label: status.label, color: 'chart-series-1' as const, symbol: 'rect', status }))],
+    csvValues: bins.map((bin, i) => {
+      const { share, status } = itemAt(rows, i);
+      const statusLabel = status ? `${statusGlyph(status)} ${status.label}` : '';
+      return [bin.start, bin.end, bin.count, share, ...(hasStatuses ? [statusLabel, status?.reason ?? ''] : [])];
+    }),
+    // The axis names the count.
+    legend: statuses.map(status => ({ label: status.label, color: 'chart-series-1', symbol: 'rect', status })),
     seriesKeys: [spec.selectedBin === undefined ? [] : rows.map(row => row.key), []],
-    option: active => buildHistogramOption({ spec, bins, rows, countLabel: count, selectedKey: active[0] }),
+    unitAxes: () => [centredUnitAxis(spec.xLabel, spec.xUnit)],
+    option: (active, _split, [xName] = []) => buildHistogramOption({ spec, bins, rows, countLabel: count, xName, selectedKey: active[0], tooltipLines: index => {
+      const row = rows[index];
+      return row && [valueWithUnit(row.label, spec.xUnit), `${count}: ${countText(row.value)}`, shareText(row.share, precision, lang), row.status ? statusText(row.status) : undefined];
+    } }),
   };
 }

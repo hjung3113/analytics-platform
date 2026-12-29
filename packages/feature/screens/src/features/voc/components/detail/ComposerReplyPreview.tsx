@@ -10,7 +10,7 @@
 //     const trimmed = (draftHtml || '').replace(/<[^>]*>/g, '').trim();
 //     return (
 //       <div className="vstack" style={{ gap: 12 }}>
-//         <span className="text-xs muted">Reporter 1:1 답장 화면 미리보기입니다. 공개 타임라인에도 기록됩니다.</span>
+//         <span className="text-xs muted">Reporter 1:1 답글 화면 미리보기입니다. 공개 타임라인에도 기록됩니다.</span>
 //         <div style={{ padding: 14, background: 'var(--color-pitch-black)', borderRadius: 8,
 //           boxShadow: 'inset 0 0 0 1px var(--border-subtle)',
 //           display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -102,7 +102,7 @@ export function ComposerReplyPreview({
     <div className="flex flex-col gap-3">
       {/* Disclaimer */}
       <span className="text-xs text-text-muted">
-        신고자 1:1 답장 화면 미리보기입니다. 신고자와 담당자에게만 보입니다.
+        신고자 1:1 답글 화면 미리보기입니다. 신고자와 담당자에게만 보입니다.
       </span>
 
       {/* Preview card — prototype: padding 14, bg pitch-black, inset border */}

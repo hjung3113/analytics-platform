@@ -154,14 +154,21 @@ it('T7 restores the starting address on story revisit', async () => {
 });
 
 it.each([
-  { id: 'table-view-initial-unknown', value: '90 s', destination: 'A' },
-  { id: 'table-view-updated-unknown', value: '미측정', destination: 'B' },
-])('T8 reaches $id with an ordered value update and the original execution target', async ({ id, value, destination }) => {
+  { id: 'table-view-initial-unknown', values: { A: '30', B: '90' }, destination: 'A' },
+  { id: 'table-view-updated-unknown', values: { A: '30', B: '미측정' }, destination: 'B' },
+])('T8 reaches $id with an ordered value update and the original execution target', async ({ id, values, destination }) => {
   render(<I18nProvider><HeatmapStateCollection /></I18nProvider>);
   await launch(id);
   const box = await card(id).findByRole('checkbox', { name: /^선택 SYN · B/ });
   await waitFor(() => expect(box).toBeChecked());
-  expect(within(box.closest('tr')!).getByRole('cell', { name: value })).toBeInTheDocument();
+  // A screen reader meets the unit header and, in the row of the checked point, that point and its value.
+  expect(within(box.closest('table')!).getByRole('columnheader', { name: '값 (s)' })).toBeInTheDocument();
+  for (const name of ['B', values.B]) expect(within(box.closest('tr')!).getByRole('cell', { name })).toBeInTheDocument();
+  // The header of the value column says the unit once, no other header does, and the cells under it are bare (#4605).
+  const [head = [], ...rows] = [...box.closest('table')!.rows].map(row => [...row.cells].map(cell => cell.textContent));
+  const [x, y, value] = ['x', 'y', '값 (s)'].map(name => head.indexOf(name));
+  expect(head.filter(name => /값|\(s\)/.test(name))).toEqual(['값 (s)']);
+  expect(rows.map(row => [row[x!], row[y!], row[value!]])).toEqual([['A', 'SYN', values.A], ['B', 'SYN', values.B]]);
   fireEvent.click(card(id).getByRole('button', { name: '선택 지점 실행' }));
   expect(card(id).getByText(`마지막 동작: 실행: SYN · ${destination}`)).toBeInTheDocument();
   expect(card(id).queryByRole('button', { name: '표본 값 갱신' })).not.toBeInTheDocument();

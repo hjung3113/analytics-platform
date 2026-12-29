@@ -184,7 +184,7 @@ These opt-in props encode repeated caller treatments. Their default values prese
 | ToggleGroup | `appearance=filter` | Compact card-surface track for filter choices |
 | ToggleGroupItem | `appearance=selected-filter` | Selected filter uses the selected border, row background, text, and weight |
 | `ProgressMeter` | `size=thin`, `normal`; `clip` (clip the fill to the rounded track; off by default); primary, success, warning, danger tones; unannotated by default, decorative, or labeled `meter` / `progressbar` semantics | Value is expressed as fill width; decorative mode hides the track and fill from assistive technology |
-| `StatusBadgeFrame` | `reporter`, `task`, `severity`, `compact`, `compact-identity`, `compact-outline`, `link`; shared success, warning, muted, danger, and internal status tones | Shared geometry and token classes; tone plus token uses the exact `rgb(var(--token) / 0.12)` tint; each domain retains its own label and status-to-tone map |
+| `StatusBadgeFrame` | `reporter`, `task`, `severity`, `compact`, `compact-identity`, `compact-outline`, `link`, `plain` (no fill, for ordinary states in a list); shared success, warning, muted, danger, and internal status tones | Shared geometry and token classes; tone plus token uses the exact `rgb(var(--token) / 0.12)` tint; each domain retains its own label and status-to-tone map |
 | `ManagedSystemMark` | 16, 18, 22, 28px | Decorative square initial mark with caller-provided label and identity color |
 | `SkeletonRows` | `size=compact`, `regular`; caller-owned count | Repeated list placeholders without owning caller spacing |
 | `SkeletonBlocks` | `line`, `title`, `body`, `badge` | Named detail-panel placeholder shapes |
@@ -967,11 +967,14 @@ adjusts both first-page totals by one; a failure undoes only that invocation's m
 count delta, so a later move of another Task is never overwritten. Settlement invalidates lists
 immediately but defers active list refetches until no status move remains pending or the oldest
 deferred settlement has waited 1,500 ms, whichever comes first. One timer per board is cleared
-on flush and unmount; unmount and scope, grouping or filter changes flush immediately.
+on flush and unmount; same-session unmount and scope, grouping or filter changes flush immediately.
+Transition preparation, completion callbacks, and scheduled reconciliation use the feature
+session captured by the hook; once that session ends, they stop cache reads and writes.
 Board reconciliation re-reads the touched columns or open set, all three summary totals,
-and the active detail for each moved Task. A move settling after a context change includes the
-affected keys in the current board. A stale-write conflict or a move settling after unmount
-re-reads all active Task lists. Reconciliation restarts affected in-flight reads. Deadline
+and the active detail for each moved Task. A move settling after a same-session context change
+includes the affected keys in the current board. A current-session stale-write conflict or a
+move settling after a same-session unmount re-reads all active Task lists. Reconciliation restarts
+affected in-flight reads. Deadline
 reads rebase outstanding per-invocation deltas on fresh pages so later rollback
 still undoes only that move. Per-Task tokens guard rollback. Rejected keyboard recovery stays
 alive while reconciliation is queued and until that flush's reads settle.

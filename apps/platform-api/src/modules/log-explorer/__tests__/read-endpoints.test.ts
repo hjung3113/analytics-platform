@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createAuditService } from '../../core/audit/audit-service.js';
+import { LOG_EXPLORER_AUDIT_EVENTS } from '../audit-events.js';
 import type { EndpointHandlerArgs, UntypedEndpointResult, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
 import type { LogExplorerReadDeps, SourceOwnerAccess } from '../deps.js';
 import { createSyntheticScenario, SYNTHETIC_LEAK_MARKER, type SyntheticScenario } from '../adapters/synthetic/index.js';
@@ -43,7 +44,7 @@ function harness(scenario: SyntheticScenario | null, over: { port?: SourceReadPo
         return state.capability ? { allow: true, via: 'direct_grant' } : { allow: false, reason: 'no_grant', requestable: null };
       },
     } as never,
-    audit: createAuditService(),
+    audit: createAuditService(LOG_EXPLORER_AUDIT_EVENTS),
     clock: () => new Date(state.now),
     sourceReadPort: over.port !== undefined ? over.port : scenario === null ? null : synthetic.port,
     sourceOwnerAccess: over.ownerAccess ?? { allows: async (_a, owner) => state.owners === 'all' || state.owners.has(owner) },
@@ -438,7 +439,7 @@ describe('audit holds no body', () => {
     const broken = logExplorerReadEndpoints({
       db: { transaction: async () => { throw new Error('audit down'); } } as never,
       checkService: { checkCapability: async () => ({ allow: true, via: 'role' }) } as never,
-      audit: createAuditService(),
+      audit: createAuditService(LOG_EXPLORER_AUDIT_EVENTS),
       clock: () => new Date(),
       sourceReadPort: createSyntheticScenario('typical').port,
       sourceOwnerAccess: { allows: async () => true },

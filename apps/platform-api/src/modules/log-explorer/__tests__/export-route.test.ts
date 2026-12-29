@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
 
 import { createAuditService } from '../../core/audit/audit-service.js';
+import { LOG_EXPLORER_AUDIT_EVENTS } from '../audit-events.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { createSyntheticSourceReadPort, sampleSetOf, syntheticFixture } from '../adapters/synthetic/index.js';
 import type { LogExplorerExportDeps } from '../deps.js';
@@ -22,7 +23,7 @@ async function server() {
   const deps: LogExplorerExportDeps = {
     db: { transaction: async (fn: (t: unknown) => Promise<void>) => fn(tx) } as never,
     checkService: { checkCapability: async () => (state.allowed ? { allow: true, via: 'direct_grant' } : { allow: false, reason: 'no_grant', requestable: null }) } as never,
-    audit: createAuditService(),
+    audit: createAuditService(LOG_EXPLORER_AUDIT_EVENTS),
     clock: () => new Date(Date.UTC(2026, 10, 8, 12)),
     sourceReadPort: null,
     sourceOwnerAccess: { allows: async () => true },

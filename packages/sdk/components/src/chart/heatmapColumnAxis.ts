@@ -1,12 +1,22 @@
-import { init, type ECharts, type EChartsCoreOption } from 'echarts/core';
+import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { reportChartUnavailable } from './ChartUnavailable';
-import { sameDrawing } from './chartDrawing';
+import { isOptionObject, sameDrawing } from './chartDrawing';
 import { chartEChartsTheme } from './chartMarks';
+import { repaintText } from './chartMotion';
+import { drawnColumnNames, type FitNames } from './chartTextLayout';
+import { createEngine } from './engineClose';
 import { chartGridRect } from './heatmapGridContext';
+
+const carriesNames = (axis: unknown) => isOptionObject(axis) && isOptionObject(axis.axisLabel) && !!axis.axisLabel.fitNames;
+/** The axis of the strip writes the names the main chart fitted, so the two never differ. Time names carry no fit and pass as they are. */
+function withDrawnNames(axis: unknown, main: ECharts) {
+  const texts = carriesNames(axis) ? drawnColumnNames(main) : undefined;
+  return texts ? { ...(axis as object), axisLabel: { ...(axis as { axisLabel: object }).axisLabel, fitNames: { texts } satisfies FitNames } } : axis;
+}
 
 /** Owns the axis renderer for one main engine. The stage and tooltip keep their original height. */
 export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
-  let strip: { host: HTMLElement; canvas: HTMLCanvasElement; engine: ECharts; option?: EChartsCoreOption } | undefined;
+  let strip: { host: HTMLElement; canvas: HTMLCanvasElement; engine: ECharts; option?: EChartsCoreOption; /** A font arrived since it was drawn. */ late?: boolean } | undefined;
   const failedHosts = new WeakSet<HTMLElement>();
 
   function clear() {
@@ -43,7 +53,7 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
       animation: false,
       textStyle: resolved.textStyle,
       grid: { left: grid.x, width: grid.width, top: 0, height: 0, outerBoundsMode: 'none' },
-      xAxis: resolved.xAxis,
+      xAxis: withDrawnNames(resolved.xAxis, main),
       yAxis: { type: 'category', show: false, data: [''] },
     };
     let canvas = strip?.canvas;
@@ -56,7 +66,7 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
         canvas.style.display = 'block';
         canvas.style.width = `${width}px`;
         canvas.style.height = `${gutter}px`;
-        const engine = init(canvas, chartEChartsTheme(plot), { renderer: 'canvas', width, height: gutter, devicePixelRatio: main.getDevicePixelRatio() });
+        const engine = createEngine(canvas, chartEChartsTheme(plot), { renderer: 'canvas', width, height: gutter, devicePixelRatio: main.getDevicePixelRatio() });
         strip = { host, canvas, engine };
       }
       const { engine } = strip;
@@ -66,7 +76,8 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
         if (resize) engine.resize({ width, height: gutter, silent: true });
         engine.getZr().flush();
         strip.option = option;
-      }
+      } else if (strip.late) repaintText(engine);
+      strip.late = false;
     } catch (cause) {
       failedHosts.add(host);
       if (strip) clear();
@@ -81,5 +92,12 @@ export function createHeatmapColumnAxis(plot: HTMLElement, frame: HTMLElement) {
     plot.style.clipPath = `inset(0 0 ${gutter}px)`;
   }
 
-  return { layout, clear };
+  /** Names the main chart fits wait for `layout`, which runs after that fit: painted before it they would be those of the older font. */
+  function takeLateFont() {
+    if (!strip) return;
+    if (carriesNames(strip.option?.xAxis)) strip.late = true;
+    else repaintText(strip.engine);
+  }
+
+  return { layout, clear, takeLateFont };
 }

@@ -25,9 +25,9 @@ export const FEATURE_DOCS = [
   'docs/agents/feature-implementation.md',
 ];
 export const FEATURE_PACKAGE_DIRS = [FEATURE_BACKEND, FEATURE_FRONTEND, FEATURE_SHARED];
-// Where Biome looks: the tool package itself and the docs (design-prototype .jsx is Biome-checked).
+// Where Biome looks: the tool package itself, the moved architecture gates (#4464) and the docs (design-prototype .jsx is Biome-checked).
 // platform-api and feature-shared lint with ESLint since #1102 a, feature-screens (with src/ui) since #1102 b (their `lint` scripts).
-export const FEATURE_BIOME_SCOPE = [FEATURE_OPS, ...FEATURE_DOCS];
+export const FEATURE_BIOME_SCOPE = [FEATURE_OPS, 'tooling/architecture', ...FEATURE_DOCS];
 
 // FEATURE_PATHS_REPO_ROOT is for the fixture tests only (they build a throwaway tree laid out by this map).
 export const REPO_ROOT = process.env.FEATURE_PATHS_REPO_ROOT

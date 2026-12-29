@@ -1041,6 +1041,92 @@ it('uses only the live publisher’s report and rejects a follow wire to the oth
 
 });
 
+const staleCopy: PanelInstance = { ...wiredSource('copy', 'kc'), outputs: [{ key: 'kc', shape: 'set', dimension: 'old' }] };
+it.each<[name: string, instances: PanelInstance[] | undefined, owner: string | null | undefined, id: string | undefined, counts: boolean]>([
+  ['the id of the owner', [wiredSource('c', 'kc')], 'c', 'c', true],
+  ['no id, a menu that lists nothing', undefined, undefined, undefined, true],
+  ['no id, an owner is listed', [wiredSource('c', 'kc')], 'c', undefined, false],
+  ['no id, a stale copy beside the owner', [wiredSource('c', 'kc'), staleCopy], 'c', undefined, false],
+  ['the id of a stale copy', [wiredSource('c', 'kc'), staleCopy], 'c', 'copy', false],
+  ['the id of another copy', [wiredSource('c', 'kc'), wiredSource('copy', 'kc')], 'c', 'copy', false],
+  ['the id of an instance nobody publishes for', [wiredSource('c', 'kc')], null, 'c', false],
+])('only the publisher reports and highlights: %s', (_name, instances, owner, instanceId, counts) => {
+  function Reporter() {
+    const { availabilityCurrent, highlighted } = useAnalysisSelectionOutput('kc', 'kc', { available: ['D'], ...(instanceId !== undefined && { instanceId }) });
+    return <><output data-testid="current">{String(availabilityCurrent)}</output><output data-testid="highlighted">{String(highlighted)}</output></>;
+  }
+  function Read() {
+    const hover = useAnalysisSelectionHoverTarget('kc');
+    return <><button type="button" onClick={() => { hover(); }}>Hover</button><output data-testid="unavailable">{useAnalysisSelectionInputs('ka').unavailable.join()}</output></>;
+  }
+  const publishers = owner === undefined ? undefined : new Map([['kc', owner]]);
+  const view = (drawn: boolean) => <I18nProvider><PlatformProvider adapter={adapter} registry={wiredRegistry}>
+    <AnalysisSelectionInstances instances={instances} {...(publishers && { publishers })}><Read />{drawn && <Reporter />}</AnalysisSelectionInstances>
+  </PlatformProvider></I18nProvider>;
+  window.history.replaceState(null, '', '/mars/analysis?v=1&kc=C');
+  const { rerender } = render(view(true));
+  fireEvent.click(screen.getByRole('button', { name: 'Hover' }));
+  expect(screen.getByTestId('current').textContent).toBe(String(counts));
+  expect(screen.getByTestId('highlighted').textContent).toBe(String(counts));
+  expect(screen.getByTestId('unavailable').textContent).toBe(counts ? 'kc' : '');
+  // A body that goes takes its report with it.
+  rerender(view(false));
+  expect(screen.getByTestId('unavailable').textContent).toBe('');
+});
+
+describe('a follow of the page value, an output of no instance (#4493)', () => {
+  const [ka, kb, kc] = wiredRegistry.menus.find(({ id }) => id === 'analysis')!.panels!;
+  /** «kc» only arrives with a link: no panel writes it. */
+  const inboundRegistry = createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: [home, { ...home, id: 'analysis', path: '/analysis', primary: false, pageKeys: wiredKeys, repeatedPageKeys: wiredKeys, contextResetKeys: wiredKeys,
+      analysisSelectionInbound: [{ key: 'kc', dimension: 'equipment', shape: 'set' }], panels: [ka!, kb!, { ...kc!, outputs: [] }] }],
+  });
+  const PAGE_VALUE: PanelInstanceInput = { key: 'kc', from: '.kc', mode: 'follow' };
+  type Given = { publishers?: [string, string | null][]; report?: { id?: string; available: string[] }; inbound?: true };
+  const reading = (instances: PanelInstance[] | undefined, input: PanelInstanceInput, { publishers, report, inbound }: Given = {}) => mount(() => {
+    useAnalysisSelectionOutput(inbound ? 'kb' : 'kc', inbound ? 'kb' : 'kc', { ...(report && { available: report.available }), ...(report?.id !== undefined && { instanceId: report.id }) });
+    const { applied, unavailable, rejectedHeld } = useAnalysisSelectionInputs('ka', [input]);
+    return [applied.map(({ key, selection, held, source }) => `${key} ${selection.shape === 'set' ? selection.values.join() : ''}${held ? ' held' : ''} ${source?.panelId ?? '-'}`), [...unavailable, ...rejectedHeld]];
+  }, '&kb=B&kc=C', ({ children }: { children: ReactNode }) => <I18nProvider><PlatformProvider adapter={adapter} registry={inbound ? inboundRegistry : wiredRegistry}>
+    <AnalysisSelectionInstances instances={instances} {...(publishers && { publishers: new Map(publishers) })}>
+      <HeldAnalysisSelections held={input.mode === 'hold' ? { [input.key]: { dimension: 'equipment', selection: input.value } } : {}}>{children}</HeldAnalysisSelections>
+    </AnalysisSelectionInstances>
+  </PlatformProvider></I18nProvider>).current;
+
+  it.each<[string, PanelInstance[] | undefined, [string, string | null][] | undefined]>([
+    ['no instances', undefined, undefined],
+    ['none of its writer listed', [wiredSource('b', 'kb')], undefined],
+    ['a copy that publishes', [wiredSource('c', 'kc')], [['kc', 'c']]],
+    ['a copy under the name of the writer while nobody publishes', [wiredSource('kc', 'kc')], [['kc', null]]],
+    ['a stale copy under the name of the writer', [{ ...staleCopy, id: 'kc' }], [['kc', null]]],
+  ])('is answered: %s', (_name, instances, publishers) => {
+    expect(reading(instances, PAGE_VALUE, { publishers })).toEqual([['kc C kc'], []]);
+    expect(reading(instances, { ...PAGE_VALUE, mode: 'hold', value: { shape: 'set', values: ['H'] } }, { publishers })).toEqual([['kc H held kc'], []]);
+  });
+
+  it.each([['with', [wiredSource('b', 'kb')]], ['without', undefined]] as const)('is answered for a key no panel writes, %s instances', (_name, instances) => {
+    expect(reading(instances && [...instances], PAGE_VALUE, { inbound: true })).toEqual([['kc C -'], []]);
+  });
+
+  it('is read with the report that counts for the key', () => {
+    expect(reading([wiredSource('b', 'kb')], PAGE_VALUE, { report: { available: ['D'] } })).toEqual([[], ['kc']]);
+    expect(reading([wiredSource('c', 'kc')], PAGE_VALUE, { publishers: [['kc', 'c']], report: { id: 'c', available: ['D'] } })).toEqual([[], ['kc']]);
+    expect(reading([wiredSource('c', 'kc')], PAGE_VALUE, { publishers: [['kc', 'c']], report: { available: ['D'] } })).toEqual([['kc C kc'], []]);
+  });
+
+  it.each<[string, PanelInstance[] | undefined, string]>([
+    ['a listed instance that does not publish', [wiredSource('c', 'kc'), wiredSource('copy', 'kc')], 'copy.kc'],
+    ['a listed output of another dimension, under the name of the panel', [{ ...staleCopy, id: 'kc' }], 'kc.kc'],
+    ['an instance that is gone', [wiredSource('c', 'kc')], 'gone.kc'],
+    ['a panel by its declared name, not listed', [wiredSource('c', 'kc')], 'kc.kc'],
+    ['the page value of another key', [wiredSource('c', 'kc')], '.kb'],
+    ['the page value of another key, without instances', undefined, '.kb'],
+  ])('any other name is refused: %s', (_name, instances, from) => {
+    expect(reading(instances, { key: 'kc', from, mode: 'follow' }, { publishers: [['kc', 'c']] })).toEqual([[], ['kc']]);
+  });
+});
+
 it('updates the applied source when rewiring an equal held value', () => {
   const instances = [wiredSource('b', 'kb'), wiredSource('c', 'kc')];
   const held = { kb: { dimension: 'equipment', selection: { shape: 'set', values: ['H'] } } } as const;

@@ -16,29 +16,13 @@ import {
   softwareVersions,
 } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
-import type { EvidencePointer } from '../domain/item-input.js';
+import type { Assessment, EvidencePointer } from '../domain/item-input.js';
 import { type Viewer, canSeeItem, canSeeModel, canSeeSoftware, lockOwnerAccess } from './access-visibility.js';
 import { allocateItemNo } from './item-number.js';
 import { enqueueItems } from './search-outbox.js';
 
-export interface ItemRow {
-  id: string;
-  itemNo: number;
-  latestRevisionNo: number;
-  publicationState: string;
-  verificationState: string;
-  processingState: string;
-  rowVersion: number;
-}
-
-export interface RevisionContent {
-  typeCode: string;
-  title: string;
-  observation: string | null;
-  expected: string | null;
-  analysisOpinion: string | null;
-  improvement: string | null;
-}
+export type RevisionContent = Pick<typeof knowledgeItemRevisions.$inferSelect,
+  'typeCode' | 'title' | 'observation' | 'expected' | 'analysisOpinion' | 'improvement'>;
 
 const itemColumns = {
   id: knowledgeItems.id,
@@ -49,6 +33,8 @@ const itemColumns = {
   processingState: knowledgeItems.processingState,
   rowVersion: knowledgeItems.rowVersion,
 };
+
+export type ItemRow = Pick<typeof knowledgeItems.$inferSelect, keyof typeof itemColumns>;
 
 /** Locks the item `FOR UPDATE`; null when it is not in the workspace or the viewer cannot see it (#1504: a hidden item is not found). */
 export async function lockItem(tx: Tx, viewer: Viewer, id: string): Promise<ItemRow | null> {
@@ -241,9 +227,7 @@ export async function appendAssessment(
   workspaceId: string,
   actorId: string,
   item: ItemRow,
-  dimension: 'verification' | 'processing',
-  newState: string,
-  rationale: string,
+  { dimension, newState, rationale }: Assessment,
 ): Promise<ItemRow> {
   const priorState = dimension === 'verification' ? item.verificationState : item.processingState;
   await tx.insert(itemAssessmentEvents).values({
@@ -261,7 +245,9 @@ export async function appendAssessment(
     workspaceId,
     item.id,
     actorId,
-    dimension === 'verification' ? { verificationState: newState } : { processingState: newState },
+    dimension === 'verification'
+      ? { verificationState: newState }
+      : { processingState: newState },
   );
 }
 
@@ -269,8 +255,8 @@ export async function setPublicationState(
   tx: Tx,
   workspaceId: string,
   actorId: string,
-  item: ItemRow,
-  publicationState: 'published' | 'archived',
+  item: Pick<ItemRow, 'id'>,
+  publicationState: ItemRow['publicationState'],
 ): Promise<ItemRow> {
   const bumped = await bump(tx, workspaceId, item.id, actorId, { publicationState });
   await enqueueItems(tx, workspaceId, [item.id], publicationState === 'archived' ? 'archived' : 'published'); // #1506
@@ -301,12 +287,7 @@ async function bump(
   workspaceId: string,
   id: string,
   actorId: string,
-  set: Partial<{
-    latestRevisionNo: number;
-    publicationState: string;
-    verificationState: string;
-    processingState: string;
-  }>,
+  set: Partial<Pick<ItemRow, 'latestRevisionNo' | 'publicationState' | 'verificationState' | 'processingState'>>,
 ): Promise<ItemRow> {
   const [row] = await tx
     .update(knowledgeItems)

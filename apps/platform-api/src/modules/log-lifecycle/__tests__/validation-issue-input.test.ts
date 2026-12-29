@@ -44,6 +44,9 @@ describe('validation issue comment intake', () => {
     ['secret in rich prose', { bodyRichContent: rich('Bearer abcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
     ['secret joined by a carriage return the normalizer drops', { bodyRichContent: rich('Bearer\rabcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
     ['secret joined by a vertical tab the normalizer drops', { bodyRichContent: rich('Bearer\u000babcdefghijklmnopqrstuvwxyz123456') }, 'body', 'secret_detected'],
+    ['secret joined by a carriage return in a heading', { bodyRichContent: {
+      type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Bearer\rabcdefghijklmnopqrstuvwxyz123456' }] }],
+    } }, 'body', 'secret_detected'],
     ['secret in a link href', { bodyRichContent: rich('Reference', 'https://example.test/?api_key=synthetic123456') }, 'bodyRichContent', 'secret_detected'],
     ['secret in a code block language', { bodyRichContent: {
       type: 'doc', content: [{

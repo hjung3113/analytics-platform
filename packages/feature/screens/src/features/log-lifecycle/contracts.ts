@@ -1,6 +1,6 @@
-import type { NextStepDecision, ProtectedRead, SubjectHandle } from './readAdmission';
+import type { NextStepDecision, ProtectedRead, SubjectHandle, requireRight } from './readAdmission';
 import type { ComponentType, ReactNode, RefObject } from 'react';
-import type { VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
+import type { EvidenceRef, OpinionEvidence, VALIDATION_ISSUE_STATES } from '@ap/feature-shared';
 import type { VfBlock, VfReference, VfReview, VfTarget } from './VfReview.types';
 import type { VfWriteController } from './VfWriteController';
 import type { HostText } from '../../lib/host/host-text';
@@ -8,6 +8,10 @@ import type { HostText } from '../../lib/host/host-text';
 const koOf = (map: Record<string, HostText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
 export { isClosedProjectStage } from '@ap/feature-shared';
+export type {
+  DiagnosticBodyState, DiagnosticIdentity, DiagnosticItem, DiagnosticList, DiagnosticListRow, DiagnosticTable,
+  EvidenceStateRow, ExcerptState, OpinionEvidence, OpinionScale, SourceState,
+} from '@ap/feature-shared';
 export const STAGE_TEXT: Record<string, HostText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
 export const STAGE_LABEL: Record<string, string> = koOf(STAGE_TEXT);
 const stateText = {
@@ -71,6 +75,8 @@ export type RoundWorkspace = {
     resultSent?: { at: string; recipient: string; actorId: string } | null;
     latestRequestCreatedAt: string | null;
     latestCompletedVerdict?: string | null;
+    latestCompletedRequiredUnchecked?: number | null;
+    latestCompletedRequiredUncheckedSubject?: { requestId: string; attemptId: string } | null;
     latestAttempt: (Pick<Attempt, 'id' | 'outcome' | 'verdict' | 'startedAt' | 'endedAt'> & {
       workerKind: string | null;
       workerName: string | null;
@@ -91,18 +97,12 @@ export type AttemptRuleSet = null | { state: 'matched'; ruleSetKey: string; revi
 export type WorkerSummaryV1 = { fixture?: 'synthetic'; mode?: 'pass' | 'fail' | 'incomplete'; durationMs?: number; producer?: string; producerVersion?: string };
 export type Attempt = { workerSummaryProjection?: 1; workerSummaryState?: 'not_submitted' | 'no_allowed_fields' | 'available'; workerSummary?: WorkerSummaryV1 | null; opinionCount?: number; id: string; attemptNo: number; outcome: string; workerActorId: string; verdict: string | null; manifestMatches: boolean; counts: Record<string, number>; requiredUnchecked: number; ruleCount: number; startedAt: string; endedAt: string | null; ruleSetRevision: string | null; inputManifestDigest: string; ruleSet?: AttemptRuleSet };
 export type RequestDetail = RequestRow & { attempts: Attempt[]; cancelReason: string | null };
-export type RuleResult = { opinion?: OpinionSummary | null; id: string; ruleId: string; result: string; required: boolean; expected: string | null; observed: string | null; evidence: { fileRef: string; line: number; fileSha256: string; hasExcerpt: boolean }[]; hasExcerpt: boolean };
-/** `logLifecycle.evidenceStates`: the excerpt axis and the Source axis of one evidence row; never one merged status, never body text. */
-export type ExcerptState = 'not_submitted' | 'not_loaded' | 'no_permission' | 'unknown';
-export type SourceState = 'no_permission' | 'hash_mismatch' | 'not_checked';
-export type EvidenceStateRow = { ruleResultId: string; evidenceIndex: number; evidenceRef: { fileRef: string; line: number; fileSha256: string }; excerptState: ExcerptState; sourceState: SourceState };
+export type RuleResult = { opinion?: OpinionSummary | null; id: string; ruleId: string; result: string; required: boolean; expected: string | null; observed: string | null; evidence: (EvidenceRef & { hasExcerpt: boolean })[]; hasExcerpt: boolean };
 /** Labels are nullable when a historical key has left the workspace declaration. */
 export type OpinionValue = { key: string; label: string | null };
-export type OpinionScale = { grades: { key: string; label: string }[]; marks: { key: string; label: string }[] };
 export type OpinionSummary = { grade: OpinionValue; mark: OpinionValue | null; hasNote: boolean; at: string; count: number };
 /** `logLifecycle.opinions` without an item filter and with `unlinked: true`: one summary row per item, never the note body. */
 export type OpinionListRow = OpinionSummary & { itemKey: string };
-export type OpinionEvidence = { fileRef: string; line: number; fileSha256: string };
 /** `logLifecycle.opinions` with `itemKey` or `ruleResultId`: the item's history, the only read that carries the note body. */
 export type Opinion = { id: string; itemKey: string; grade: OpinionValue; mark: OpinionValue | null; at: string; ruleResultId: string | null; note: string | null; evidence: OpinionEvidence[]; inputRevision: string | null; producer: string | null; author: { id: string; displayName: string } };
 /** Human validation records (#1808 N2): cursor pages (default 50, max 100), no total; ids only, no display names; list rows carry the current state and assignee id (#1808 H3). */
@@ -128,12 +128,6 @@ export type IssueOccurrence = { id: string; roundId: string; attemptId: string |
 export type ValidationIssueDetail = { id: string; projectId: string; firstRoundId: string; title: string; body: string; expected: string | null; actual: string | null; repro: string | null; reporterActorId: string; createdAt: string; occurrences: CursorPage<IssueOccurrence> };
 export type DiscussionComment = { id: string; authorActorId: string; body: string; correctsCommentId: string | null; createdAt: string };
 export type IssueHistoryEvent = { id: string; kind: 'field_corrected'; field: string; body: string; correctsEventId: string | null; actorId: string; createdAt: string };
-export type DiagnosticBodyState = 'live' | 'erased_retention' | 'erased_admin';
-export type DiagnosticIdentity = { producer: string; itemKey: string; origin: 'rule' | 'analysis'; ruleResultId: string | null; bodyState: DiagnosticBodyState };
-export type DiagnosticListRow = DiagnosticIdentity & { title: string | null; evidenceCount: number; tableCount: number; rowCounts: number[] };
-export type DiagnosticList = { access: 'granted' | 'no_permission'; documents: { producer: string; producerVersion: string; schemaVersion: 1; itemCount: number; createdAt: string }[]; rows: DiagnosticListRow[]; total: number };
-export type DiagnosticTable = { tableKey: string; title: string | null; columns: { key: string; label: string | null; type: 'string' | 'number' | 'boolean' }[]; totalRows: number; rowOffset: number; rows: Record<string, string | number | boolean | null>[] };
-export type DiagnosticItem = DiagnosticIdentity & { title: string | null; explanation: string | null; evidenceRefs: OpinionEvidence[]; tables: DiagnosticTable[] };
 export type QueueStatus = { engineProfiles?: string[]; defaultEngineProfile?: string | null; unclaimedProfiles?: string[]; runWindow: { timezone: string; weekday: { fromHour: number; toHour: number }; weekendAllDay: boolean }; immediateLimit: number; serverAt: string; withinWindow: boolean };
 export type Params = Record<string, unknown>;
 export type ReadState<T> = {
@@ -160,7 +154,8 @@ export type Action = { pending: boolean; run(input: Params, options?: { expected
 export type SharedLifecycleRead = 'vendors' | 'processes' | 'queueStatus' | 'opinionScale';
 export type LifecycleApi = {
   useSharedRead?<T>(name: SharedLifecycleRead, params: Params, enabled?: boolean): ReadState<T>;
-  useRead<T>(name: string, params: Params, enabled?: boolean, readKey?: string): ReadState<T>; useAction(name: string): Action;
+  /** `refreshIds`: other endpoints whose invalidation also reads again, in place. */
+  useRead<T>(name: string, params: Params, enabled?: boolean, readKey?: string, refreshIds?: readonly string[]): ReadState<T>; useAction(name: string): Action;
   /**
    * People's labels by id: the host's one rule (`@ap/kernel` `useActorLabels`: name, else «나», else «이름 확인 불가»). The host
    * gives it inside one lookup scope per screen, so callers ask per row without a request per row. Absent, the screens show «이름 확인 불가».
@@ -169,8 +164,12 @@ export type LifecycleApi = {
   /** Resolved names for fields whose fallback is the exact actor ID. */
   useActorNames?(ids: readonly string[]): ReadonlyMap<string, string>;
 };
+/**
+ * What the Round's 사람 등록 항목 reads follow besides themselves: a VF item's create or link belongs to another menu and
+ * invalidates only `vfReviewItems` (API doc «VF item discussion issue», Re-read).
+ */
+export const ISSUE_READ_FOLLOWS = ['logLifecycle.vfReviewItems'] as const;
 export type ProtectedLifecycleApi = LifecycleApi & {
-  useRead<T>(name: string, params: Params, enabled?: boolean, readKey?: string, refreshIds?: readonly string[]): ReadState<T>;
   useSharedRead<T>(name: SharedLifecycleRead, params: Params, enabled?: boolean): ReadState<T>;
 };
 export type Column<T> = { id: string; header: string; size?: number; align?: 'right'; cell: (row: T) => ReactNode; sortable: false; exportValue?: (row: T) => string | number | boolean | null };
@@ -196,6 +195,7 @@ type IssueDetailParts = {
   issueId: string;
   expectedProjectId?: string;
   hostRoundId?: string;
+  linkedRequest?: { key: string; proof: ReturnType<typeof requireRight> };
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose(): void;
   source?: { roundId: string; files: readonly { order: number; fileRef: string; sha256: string }[]; open(order: number, line: number): void };
@@ -225,11 +225,6 @@ export type VfItemDetailParts = {
   issueLabels: Record<string, string>;
   /** Opens the linked 사람 등록 항목 in one URL change; the host decides where focus returns when that detail closes. */
   onOpenIssue(issueId: string): void;
-  /**
-   * A create or link changed the item's 사람 등록 항목 (answered `ok` or `conflict`). The VF actions invalidate only
-   * `vfReviewItems`, so the host re-reads the issue lists it shows itself (API doc «VF item discussion issue», Re-read).
-   */
-  onIssueChanged(): void;
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose(): void;
 };

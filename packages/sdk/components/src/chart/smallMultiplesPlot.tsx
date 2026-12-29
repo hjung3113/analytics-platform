@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { wallClockEpochMs } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
-import { chartDiagnostic } from './analysisChartData';
+import { chartDiagnostic } from './chartRows';
 import { BOUND_DASH, boundLabelsOf, projectChartBounds, type BoundProjection, type ChartBoundLabels, type ChartBounds } from './chartBounds';
 import { CHART_MARKS } from './chartMarks';
 import { statusColorToken, statusGlyph, type ChartStatus } from './chartStatus';

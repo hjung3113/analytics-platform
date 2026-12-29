@@ -1,14 +1,18 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ContextType } from 'react';
+import { useHostPlatformSelector } from '../platform/subscriptions';
+import { useCallback, useContext, useEffect, useId, useMemo, useState, useSyncExternalStore, type ContextType } from 'react';
 import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { jsonHash } from '../json-hash';
 import type { QueryMissing } from './query-draft';
 import { bindQueryRecovery } from './recovery-evidence';
+import { reportStaleDeclarations, useReportedRead } from './stale-declarations';
 import { narrowedGlobal } from './condition-preset';
+import { IsolatedReadContext } from '../platform/contexts';
 import { LentPanelQueryContext } from './lent-panel-context';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
-import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-refresh';
+import { useRefusalTarget } from '../platform/hierarchy-refresh';
+import { useCommittedRead } from './activation-read';
 import { useScopeValidationId } from '../platform/hooks';
-import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
+import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type AnnotationQuery, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type MenuQueryResponse, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, expandCustomGroups } from '../saved-view/expand-custom-groups';
 import { readEquipmentFacts } from '../scope/equipment-facts-cache';
 import { readCustomGroupList } from '../saved-view/custom-group-list-cache';
@@ -22,13 +26,17 @@ import { useCursorPages, type CursorMore, type CursorMoreError, type CursorMoreL
 export type QueryStatus = 'idle' | 'loading' | 'refreshing' | 'done';
 
 export type QueryState<T> = {
-  /** See {@link QueryStatus}. */
+  /** See {@link QueryStatus}. `done` together with `cancel` is not settled: the shown answer is an earlier one and a newer read is queued offline. */
   status: QueryStatus;
   missing: readonly QueryMissing[];
   completedAt: number | null;
   response: ApiResponse<T> | null;
   refetch: () => void;
-  /** Pause this observer. The engine aborts transport when the last observer pauses. */
+  /**
+   * Pause this observer. The engine aborts transport when the last observer pauses.
+   * Given exactly while a read of this observer's open gate is under way or queued offline, so it is absent once the read settles, on a
+   * closed gate and after this observer cancelled.
+   */
   cancel?: () => void;
   cancelled?: true;
   /** Last successful read available on error, within this session and query identity. */
@@ -69,11 +77,29 @@ export type PlatformQueryOptions = {
  */
 export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiResponse<T>>, options: PlatformQueryOptions = {}): QueryState<T> {
   const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0 } = options;
-  const { global, route } = useHostPlatform();
+  const { global, route } = useHostPlatformSelector(({ global, route }) => ({ global, route }), 'shallow');
+  const read = useReportedRead(run);
   const instance = useId();
-  const requestRoute = screenReadRoute(route);
   return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs],
-    async signal => ({ response: await run(signal), requestRoute }), enabled, refreshEpoch, null, undefined, { screen: {} });
+    async signal => ({ response: await read(signal) }), enabled, refreshEpoch, null, undefined, { menuId: route?.menu.id });
+}
+
+/** Chart lists keep independent axis/range results and refresh together for their session's storage target. */
+export function useChartAnnotationList(ref: AnnotationQuery, enabled: boolean) {
+  const { chartId, scopeId, axisKind, from, to } = ref;
+  const { adapter, route } = useHostPlatformSelector(({ adapter, route }) => ({ adapter, route }), 'shallow');
+  const { client, gen } = useQueryEngine();
+  const instance = useId();
+  const query = useQueryLifecycle(['chart-annotations', chartId, scopeId, instance, axisKind, from, to],
+    async signal => ({ response: await adapter.listAnnotations(ref, signal) }),
+    enabled && scopeId !== null, 0, null, undefined, { menuId: route?.menu.id });
+
+  const refreshAfterWrite = useCallback(() => {
+    const filters = { queryKey: ['chart-annotations', gen, chartId, scopeId] };
+    // Cancel even a pending first read. Active lists then read after the write, including other axes and periods.
+    void client.cancelQueries(filters).then(() => client.invalidateQueries(filters, { cancelRefetch: false }));
+  }, [client, gen, chartId, scopeId]);
+  return { query, refreshAfterWrite };
 }
 
 /** A rejected read is transient only when the producer supplies an explicit platform error name. */
@@ -82,8 +108,16 @@ export function isTransientReadError(error: unknown): boolean {
 }
 
 export function errorEnvelope(error: unknown): ApiResponse<never> {
-  return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId(), message: String(error),
-    ...(isTransientReadError(error) ? { recovery: { retryable: true } } : {}) };
+  let message = 'Unknown error';
+  let retryable = false;
+  try {
+    message = String(error);
+    retryable = isTransientReadError(error);
+  } catch {
+    // Thrown values can raise another exception during conversion or inspection.
+  }
+  return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: clientCorrelationId(), message,
+    ...(retryable ? { recovery: { retryable: true } } : {}) };
 }
 
 type Accepted<T> = { key: string; scope: string; answer: QueryAnswer<T>; at: number; params: unknown };
@@ -128,14 +162,17 @@ function useDropOnIdle(client: QueryClient, openKey: QueryKey, hash: string, isI
  * lets an enabled hook keep its last accepted `ok`/`empty` result as `refreshing` while a key that differs only in page inputs
  * loads; the kept result keeps its own `completedAt`, and any reply of the new key (also an error) replaces it.
  */
-function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; screen?: { endpointMenuId?: string } }): QueryState<T> {
+function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; menuId?: string }): QueryState<T> {
   const { client, gen } = useQueryEngine();
+  const { target } = useRefusalTarget(options?.menuId);
   const isIdle = idle !== null;
   const [kind, ...rest] = parts;
   const queryKey = [kind, gen, ...rest, isIdle];
   const hash = jsonHash(queryKey);
   const scopeHash = jsonHash([kind, gen, ...(keepScope ?? []), isIdle]);
   const ready = enabled && !isIdle;
+  const rendered = { key: hash, run, target, ready };
+  const committed = useCommittedRead(rendered);
   const [cancelledKey, setCancelledKey] = useState<string | null>(null);
   const cancelled = ready && cancelledKey === hash;
   if (cancelledKey !== null && !cancelled) setCancelledKey(null);
@@ -149,15 +186,20 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     queryKey,
     queryFn: async ({ signal }) => {
       const request = ++lastRequest;
+      const current = committed.current;
+      // Another observer may still use this function for its own key.
+      const dispatched = current?.key === hash ? current : rendered;
+      let result: ReadResult<T>;
       try {
-        const result = await run(signal);
-        return { ...result, request };
+        result = await dispatched.run(signal);
       } catch (error) {
         // Only the Kernel's own abort means superseded (#183); any other rejection — even an adapter-internal AbortError
         // timeout — is the normal error path, like validateScope since #167.
         if (signal.aborted) throw error;
-        return { response: errorEnvelope(error), request };
+        result = { response: errorEnvelope(error) };
       }
+      const refusalTarget = result.notSent || signal.aborted ? undefined : dispatched.target;
+      return { ...result, request, refusalTarget };
     },
     enabled: active,
   }, client);
@@ -182,8 +224,6 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     if (prior?.at !== live.at || prior.key !== live.key || prior.answer !== live.answer) setLastSuccess(live);
   } else if (lastSuccess && (!prior || revoked)) setLastSuccess(null);
 
-  const guard = useRef({ ready });
-  useLayoutEffect(() => { guard.current = { ready }; });
   const { refetch: engineRefetch } = query;
   const [epoch, setEpoch] = useState({ value: refreshEpoch, after: 0 });
   const epochChanged = !Object.is(epoch.value, refreshEpoch);
@@ -196,19 +236,20 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   // A read may predate reopening the gate or changing the epoch. Let it settle before starting one fresh read.
   const needsFreshAnswer = active && answer !== undefined && answer.request <= Math.max(discardThrough, epoch.after) && query.fetchStatus === 'idle';
   const waitingForEpoch = epochChanged || (answer !== undefined && answer.request <= epoch.after);
-  const acceptedScreenAnswer = options?.screen && active && !waitingForEpoch && query.fetchStatus === 'idle' && !live?.answer.notSent ? live?.answer ?? null : null;
-  const refusalPending = useScreenRefusalPending(acceptedScreenAnswer?.response ?? null, acceptedScreenAnswer, options?.screen?.endpointMenuId, acceptedScreenAnswer?.requestRoute);
-  const shown = refusalPending ? null : live ?? same ?? kept;
+  const shown = live ?? same ?? kept;
   useEffect(() => {
-    if (needsFreshAnswer) void engineRefetch({ cancelRefetch: false });
-  }, [needsFreshAnswer, engineRefetch]);
+    if (needsFreshAnswer && committed.current?.ready) void engineRefetch({ cancelRefetch: false });
+  }, [needsFreshAnswer, engineRefetch, committed]);
   // TanStack's `refetch()` ignores `enabled`; a closed gate (06 §19) stays closed. `cancelRefetch: false` lets observers of one key share the request.
   const refetch = useCallback(() => {
-    if (!guard.current.ready) return;
+    if (!committed.current?.ready) return;
     setCancelledKey(null);
     void engineRefetch({ cancelRefetch: false });
-  }, [engineRefetch]);
-  const pause = useCallback(() => setCancelledKey(hash), [hash]);
+  }, [engineRefetch, committed]);
+  const pause = useCallback(() => {
+    const current = committed.current;
+    if (current?.ready && current.key === hash) setCancelledKey(hash);
+  }, [committed, hash]);
 
   const extra = (result: Accepted<T> | null) => !options || !keepScope ? {} : {
     resultParams: result?.params,
@@ -230,7 +271,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
  * server-side change (revision) or a ref change does. The menu casts the result; the kernel stays type-agnostic.
  */
 export function useEntityQuery<T>(ref: EntityRef, pageInputs: unknown = null, enabled = true): QueryState<T> {
-  const { adapter } = useHostPlatform();
+  const adapter = useHostPlatformSelector(platform => platform.adapter);
   return useQueryLifecycle<T>(['entity', ref, pageInputs], async signal => ({ response: await adapter.getEntity(ref, signal) as ApiResponse<T> }), enabled, 0, null);
 }
 
@@ -249,7 +290,7 @@ export type AuditMoreLast = CursorMoreLast;
  * list starts again from the first page. The page count is not in the URL.
  */
 export function useEntityAudit(ref: EntityRef, enabled = true): { query: QueryState<EntityAuditPage>; timeline: { events: readonly AuditEvent[]; more: AuditMore } } {
-  const { adapter } = useHostPlatform();
+  const adapter = useHostPlatformSelector(platform => platform.adapter);
   const { client, gen, auditReads } = useQueryEngine();
   const hash = jsonHash(['audit', gen, ref, false]);
   const getAuditRead = useCallback(() => auditReads.get(hash), [auditReads, hash]);
@@ -316,7 +357,7 @@ function requestedEmptySet(projected: MenuQueryContext): boolean {
 }
 
 /** Replaces an `ok`/`empty` reply whose assessment kinds differ from the declaration with a `contract_violation` error. */
-function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryContext, response: ApiResponse<unknown>): ApiResponse<T> {
+function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryContext, response: MenuQueryResponse<unknown>): MenuQueryResponse<T> {
   const explicitEmpty = requestedEmptySet(projected) && response.outcome === 'empty' && response.assessments.length === 0 && response.trust === null;
   if ((isAnswered(response.outcome)) && !explicitEmpty && !hasExactAssessmentKinds(response.assessments, spec.kinds)) {
     const got = `[${response.assessments.map(({ kind }) => kind).join(', ')}]`;
@@ -330,11 +371,21 @@ function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryC
       message: `contract_violation: assessments ${got} ≠ declared ${declared}`,
     };
   }
-  return response as ApiResponse<T>;
+  return response as MenuQueryResponse<T>;
 }
 
 /** What the request gates read from the platform; a host port reads it at call time instead of from a hook. */
-export type MenuRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'page' | 'route' | 'scope' | 'session' | 'queryPolicy' | 'savedViewStore'> & { queryEngine: QueryEngine };
+function useMenuRequestInputs() {
+  const fields = useHostPlatformSelector(({ adapter, global, route, scope, session, queryPolicy, savedViewStore, refreshEpochs, reportShellError }) => ({ adapter, global, route, scope, session, queryPolicy, savedViewStore, refreshEpochs, reportShellError }), 'shallow');
+  const presetKey = fields.route?.menu.conditionPreset?.key;
+  const preset = useHostPlatformSelector(platform => presetKey === undefined ? null : platform.pageParam(presetKey));
+  return useMemo(() => ({
+    ...fields,
+    page: presetKey !== undefined && preset !== null ? [[presetKey, preset]] as MenuRequestInputs['page'] : [],
+  }), [fields, presetKey, preset]);
+}
+
+export type MenuRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'page' | 'route' | 'scope' | 'session' | 'queryPolicy' | 'savedViewStore' | 'refreshEpochs' | 'reportShellError'> & { queryEngine: QueryEngine };
 
 /** The Context a menu request carries: `projectContext` over the global Context narrowed to the screen's applied Condition preset (06 §6.4). */
 export function projectMenuContext<P, T>(spec: EndpointSpec<P, T>, { global, page, route }: Pick<MenuRequestInputs, 'global' | 'page' | 'route'>, options?: { detached?: boolean; lent?: ContextType<typeof LentPanelQueryContext> }): MenuQueryContext {
@@ -406,20 +457,22 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   const scopeReady = !spec.requiresScope || (scope.status === 'valid' && scope.scopeId === global.scopeId && scope.validatedFor === session);
   const groupReadPending = Boolean(projected.condition?.[CUSTOM_GROUP_AXIS]?.length) && scope.status === 'validating';
   const periodReady = spec.context.time !== 'apply' || (global.from !== null && global.to !== null);
-  const transport = async (context: MenuQueryContext, params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => {
+  const transport = async (context: MenuQueryContext, params: P, signal?: AbortSignal): Promise<MenuQueryResponse<T>> => {
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     // Keep the submitted Context apart from both platform state and adapter normalization.
     const submitted = structuredClone(context);
     const requestContext = structuredClone(submitted);
     const projectedKey = jsonHash([projected]);
     const response = await adapter.menuQuery({ endpoint: spec.id, context: requestContext, params }, signal);
+    // A lent panel has no route of its own; its report goes out under the receiving screen.
+    reportStaleDeclarations(response, inputs, inputs.route !== null || !!lent);
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     const checked = checkMenuResponse(spec, submitted, response);
     return lent ? checked : bindQueryRecovery(checked, submitted, inputs,
       host => jsonHash([projectMenuContext(spec, host, options)]) === projectedKey, signal);
   };
   // Without a chosen custom group the adapter is called in the same tick as before; only expansion adds awaits.
-  const read = (params: P, callerSignal?: AbortSignal): Promise<ReadResult<T>> => {
+  const read = (params: P, callerSignal?: AbortSignal): Promise<ReadResult<T, MenuQueryResponse<T>>> => {
     const signal = lent && callerSignal ? AbortSignal.any([lent.signal, callerSignal]) : lent?.signal ?? callerSignal;
     if (lent && (aborted(signal) || !lent.current())) return Promise.reject(new DOMException('aborted', 'AbortError'));
     const sendContext = (context: MenuQueryContext) => transport(context, params, signal).then(response => ({ response }));
@@ -442,6 +495,20 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   const screenReady = !ownScreen || (queryPolicy.ready && (optionSource || (!queryPolicy.idle && !queryPolicy.drillGap)));
   const missing = ownScreen && queryPolicy.idle ? queryPolicy.missing : null;
   return { projected, ready: endpointAllowed && scopeReady && !groupReadPending && periodReady && screenReady, missing, read, send, notReady };
+}
+
+// The gate and identity of a screen-bound menu read. `spec.id` and the projected Context name what is asked; the lent instance
+// keeps one lent panel's answer out of another. The validation ID, only where the answer depends on Scope grants (`requiresScope`
+// or a chosen custom group), drops answers from before a revalidation. Callers add params; the lifecycle adds the session.
+export function useMenuReadIdentity<P, T>(spec: EndpointSpec<P, T>) {
+  const platform = useMenuRequestInputs();
+  const scopeValidationId = useScopeValidationId();
+  const queryEngine = useQueryEngine();
+  const lent = useContext(LentPanelQueryContext);
+  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
+  const identity = [spec.id, projected, lent?.instanceId ?? null,
+    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null] as const;
+  return { ready, missing, read, identity };
 }
 
 /** `useMenuQuery` result: `QueryState` with `resultParams` typed as the endpoint's `P` (the params the shown result was loaded with). */
@@ -474,16 +541,10 @@ export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>,
 export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, third?: boolean | MenuQueryOptions | undefined, fourth?: MenuQueryOptions): MenuQueryState<P, T> {
   const options = typeof third === 'object' ? third : fourth;
   const enabled = (typeof third === 'boolean' ? third : true) && (options?.enabled ?? true);
-  const platform = useHostPlatform();
-  const scopeValidationId = useScopeValidationId();
-  const queryEngine = useQueryEngine();
-  const lent = useContext(LentPanelQueryContext);
-  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
+  const { ready, missing, read, identity } = useMenuReadIdentity(spec);
   // `resultParams` is the `params` object handed to the lifecycle below, so it is a `P`; the engine layer types it `unknown`.
-  const identity = [spec.id, projected, lent?.instanceId ?? null,
-    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null] as const;
   const parts = ['menu', ...identity, params] as const;
-  return useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, options?.keepPrevious ? identity : undefined, { params, requestReady: ready, screen: { endpointMenuId: spec.menuId } }) as MenuQueryState<P, T>;
+  return useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, options?.keepPrevious ? identity : undefined, { params, requestReady: ready, menuId: spec.menuId }) as MenuQueryState<P, T>;
 }
 
 export type MenuFetch<P, T> = {
@@ -500,16 +561,20 @@ export type MenuFetch<P, T> = {
  * never sends an unvalidated Scope.
  */
 export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
-  const platform = useHostPlatform();
+  const platform = useMenuRequestInputs();
   const queryEngine = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
+  const isolated = useContext(IsolatedReadContext);
   return useMemo(() => {
     const { ready, send, notReady } = menuRequest(spec, { ...platform, queryEngine }, { detached: true, lent });
-    const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => ready && (!lent || lent.current())
-      ? send(params, signal)
-      : Promise.resolve(notReady());
+    const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => {
+      if (!ready || (lent && !lent.current())) return Promise.resolve(notReady());
+      const readSignal = isolated ? isolated.readSignal(signal) : signal;
+      if (readSignal === null) return Promise.reject(new DOMException('aborted', 'AbortError'));
+      return send(params, readSignal);
+    };
     return { ready, fetch };
-  }, [spec, platform, queryEngine, lent]);
+  }, [spec, platform, queryEngine, lent, isolated]);
 }
 
 /**
@@ -521,7 +586,7 @@ export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
  * different write sets.
  */
 export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number {
-  const { refreshEpochs } = useHostPlatform();
+  const refreshEpochs = useHostPlatformSelector(platform => platform.refreshEpochs);
   // Joined ids are a stable primitive, so an inline array does not resubscribe or change the snapshot function.
   const key = endpointIds.join('\u0000');
   const getSnapshot = useCallback(() => (key === '' ? [] : key.split('\u0000')).reduce((sum, id) => sum + refreshEpochs.get(id), 0), [refreshEpochs, key]);
@@ -533,7 +598,7 @@ export function useEndpointRefreshEpoch(endpointIds: readonly string[]): number 
  * A read key with this snapshot can only reuse an answer from the same set and counts.
  */
 export function useEndpointWatchSnapshot(endpointIds: readonly string[]): string {
-  const { refreshEpochs } = useHostPlatform();
+  const refreshEpochs = useHostPlatformSelector(platform => platform.refreshEpochs);
   // The id list as one primitive: an inline array neither resubscribes nor changes the snapshot function.
   const ids = JSON.stringify([...new Set(endpointIds)].sort());
   const getSnapshot = useCallback(() => JSON.stringify((JSON.parse(ids) as string[]).map(id => [id, refreshEpochs.get(id)])), [refreshEpochs, ids]);
@@ -546,14 +611,9 @@ export function useEndpointWatchSnapshot(endpointIds: readonly string[]): string
  * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.
  */
 export function useIsolatedMenuRead<P, T>(spec: EndpointSpec<P, T>, params: P, generation: readonly [instance: string, step: number, watchRevision: number], enabled: boolean): QueryState<T> & { requestReady: boolean } {
-  const platform = useHostPlatform();
-  const scopeValidationId = useScopeValidationId();
-  const queryEngine = useQueryEngine();
-  const lent = useContext(LentPanelQueryContext);
-  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
-  const parts = ['menu-isolated', generation, spec.id, projected, lent?.instanceId ?? null,
-    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null, params] as const;
-  const state = useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, undefined, { params, requestReady: ready });
+  const { ready, missing, read, identity } = useMenuReadIdentity(spec);
+  const parts = ['menu-isolated', generation, ...identity, params] as const;
+  const state = useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, undefined, { params, requestReady: ready, menuId: spec.menuId });
   return { ...state, requestReady: ready };
 }
 

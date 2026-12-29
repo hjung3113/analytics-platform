@@ -1,4 +1,4 @@
-import { personFallbackLabel, shortId } from '@ap/contracts';
+import { disambiguateLabels, labelComparisonKey, personFallbackLabel, shortId, shortestUniqueIdSuffix } from '@ap/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
 import { OutcomeView, PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
+  useFocusHome,
 } from '@ap/ui';
 import { APPLY_STATE_KEY, messages, ORDER_OPTION_KEY, PERIOD_OPTION_KEY } from '../messages';
 import {
@@ -38,10 +39,10 @@ import {
 import { useVfItemDrawer } from './useVfItemDrawer';
 
 
-const ROUND_MENU = 'log-model-round';
+const PROJECT_MENU = 'log-model-project';
 const PAGE_LIMIT = 50;
 const STACKS = ['defects', 'reconfirm'] as const;
-const linkClass = 'min-w-0 truncate text-accent-primary hover:underline';
+const linkClass = 'min-w-0 text-accent-primary hover:underline';
 
 type Filters = {
   /** The selected model label comes from the current response's `modelCounts` (#3427 F2). */
@@ -114,12 +115,65 @@ const RECONFIRM_SIZE: Record<Lang, { item: number; status: number; reason: numbe
 
 const rowId = (row: Pick<VfQueueRowBase, 'requestId' | 'itemId'>) => `${row.requestId}:${row.itemId}`;
 
+function duplicateItemLabels(rows: readonly VfQueueRowBase[]) {
+  const byLabel = new Map<string, VfQueueRowBase[]>();
+  for (const row of rows) {
+    const label = labelComparisonKey(row.title ?? shortId(row.itemId));
+    const group = byLabel.get(label) ?? [];
+    group.push(row);
+    byLabel.set(label, group);
+  }
+
+  const titlePairs = new Set(rows.flatMap(row => row.title === undefined ? [] : [JSON.stringify([row.itemId, row.title])]));
+  const itemLabels = disambiguateLabels(
+    rows.map(row => ({ id: row.itemId, text: row.title ?? shortId(row.itemId) })),
+    {
+      suffix: shortestUniqueIdSuffix,
+      shouldSuffix: entry => titlePairs.has(JSON.stringify([entry.id, entry.text])),
+    },
+  );
+
+  const labels = new Map<string, string>();
+  const occupied = new Set(byLabel.keys());
+  const requestLabels = new Map<string, { row: VfQueueRowBase; label: string }>();
+  rows.forEach((row, index) => {
+    const group = byLabel.get(labelComparisonKey(row.title ?? shortId(row.itemId)));
+    if (row.title === undefined || !group || group.length < 2) return;
+
+    const itemLabel = itemLabels[index] ?? row.title;
+    const repeatedItem = group.some(other => other.itemId === row.itemId && other.requestId !== row.requestId);
+    if (!repeatedItem) {
+      occupied.add(labelComparisonKey(itemLabel));
+      labels.set(rowId(row), itemLabel);
+      return;
+    }
+    const requestIds = new Set(group.map(other => other.requestId));
+    const distinctShortRequests = new Set([...requestIds].map(id => shortId(id))).size === requestIds.size;
+    const request = distinctShortRequests ? shortId(row.requestId) : row.requestId;
+    requestLabels.set(`${row.itemId}:${row.requestId}`, { row, label: `${itemLabel} · ${request}` });
+  });
+
+  // View-local request qualifiers must leave the shared item labels available.
+  const sorted = [...requestLabels].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  for (const [, { row, label: candidate }] of sorted) {
+    let label = candidate;
+    for (let counter = 2; occupied.has(labelComparisonKey(label)); counter++) {
+      label = `${candidate} · ${counter}`;
+    }
+    occupied.add(labelComparisonKey(label));
+    labels.set(rowId(row), label);
+  }
+  return labels;
+}
+
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
   const { lang, t } = useI18n();
   const m = useMessages(messages);
   const title = m('title');
   const [filters, setFilters] = useState(initialFilters);
+  // A new read takes the whole content away, with the control that started it.
+  const listHome = useFocusHome<HTMLDivElement>();
   const list = useProtectedCursorList(vfDefects, {
     stacks: STACKS,
     empty: EMPTY_RESPONSE,
@@ -137,6 +191,8 @@ export default function DefectsPage(_props: PageProps) {
   const { defects: cursor, reconfirm: reconfirmCursor } = list.cursor;
   const filtered = filters.modelId !== null || filters.period !== 'all';
   const answered = list.status === 'answered' ? list.data : null;
+  const defectItemLabels = useMemo(() => duplicateItemLabels(answered?.rows ?? []), [answered]);
+  const reconfirmItemLabels = useMemo(() => duplicateItemLabels(answered?.reconfirm.rows ?? []), [answered]);
   const listSettled = list.status !== 'loading' && list.status !== 'idle';
   const vfRows = useMemo<InPlaceDetailRows | null>(() => {
     if (!listSettled) return null;
@@ -153,10 +209,14 @@ export default function DefectsPage(_props: PageProps) {
     ariaLabel?: string,
     /** Which list the item link sits in, so a closed drawer returns focus within that list. */
     itemScope = 'defects',
+    wrap = false,
   ) => {
-    const link = resolveLink(ROUND_MENU, {
-      params: { projectId: row.projectId, roundId: row.roundId },
+    const link = resolveLink(PROJECT_MENU, {
+      params: { projectId: row.projectId },
       page: {
+        round: row.roundId,
+        stage: target === 'item' ? 'review' : 'validate',
+        view: target === 'item' ? 'vf-review' : 'verify',
         request: row.requestId,
         attempt: row.attemptId,
         ...(target === 'item' ? { vfItem: row.itemId } : {}),
@@ -167,8 +227,23 @@ export default function DefectsPage(_props: PageProps) {
     const control = target === 'item'
       ? itemControl(itemScope, rowId(row), { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
       : {};
-    return <PlatformLink className={linkClass} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
+    return <PlatformLink className={wrap ? linkClass : `${linkClass} truncate`} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
   }, [resolveLink, itemControl]);
+
+  const itemLink = useCallback((row: VfQueueRowBase, itemScope: 'defects' | 'reconfirm' | 'reconfirmSummary') => {
+    const labels = itemScope === 'defects' ? defectItemLabels : reconfirmItemLabels;
+    const duplicateLabel = labels.get(rowId(row));
+    const label = duplicateLabel ?? row.title ?? shortId(row.itemId);
+    const className = itemScope === 'reconfirmSummary' ? '' : 'font-mono text-xs';
+    return roundLink(
+      row,
+      <span className={duplicateLabel ? `${className} wrap-anywhere` : className} title={row.itemId}>{label}</span>,
+      'item',
+      m('openItem', { itemId: label }),
+      itemScope,
+      duplicateLabel !== undefined,
+    );
+  }, [defectItemLabels, reconfirmItemLabels, roundLink, m]);
 
   const defectColumns = useMemo<PlatformColumn<VfDefectRow>[]>(() => [
     {
@@ -189,7 +264,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }))}
+          {itemLink(row, 'defects')}
         </span>
       ),
     },
@@ -235,7 +310,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => row.validationIssueId ? roundLink(row, m('viewIssue'), 'issue') : m('noneValue'),
     },
-  ], [roundLink, m, lang]);
+  ], [itemLink, roundLink, m, lang]);
 
   const reconfirmColumns = useMemo<PlatformColumn<VfReconfirmRow>[]>(() => [
     {
@@ -256,7 +331,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }), 'reconfirm')}
+          {itemLink(row, 'reconfirm')}
         </span>
       ),
     },
@@ -306,7 +381,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => <DefectTime at={row.previousDecision.recordedAt} />,
     },
-  ], [roundLink, m, lang]);
+  ], [itemLink, roundLink, m, lang]);
 
   const periodOptions = useMemo(
     () => VF_DEFECTS_PERIODS.map((id): [string, string] => [id, m(PERIOD_OPTION_KEY[id])]),
@@ -352,7 +427,7 @@ export default function DefectsPage(_props: PageProps) {
             {m('reconfirmHeading', { total: data.reconfirm.total })}
             {data.reconfirm.rows.map(row => (
               <span key={rowId(row)}>
-                {roundLink(row, <span title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }), 'reconfirmSummary')}
+                {itemLink(row, 'reconfirmSummary')}
               </span>
             ))}
           </span>
@@ -483,14 +558,16 @@ export default function DefectsPage(_props: PageProps) {
 
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
-      {list.status === 'denied' ? (
-        <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
-      ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
-          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
-          {renderContent()}
-        </div>
-      )}
+      <div className="min-w-0 outline-hidden" data-testid="vf-defects-frame" {...listHome}>
+        {list.status === 'denied' ? (
+          <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
+        ) : (
+          <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
+            {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
+            {renderContent()}
+          </div>
+        )}
+      </div>
       {vfItem.view}
     </PlatformPage>
   );

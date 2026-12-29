@@ -1,4 +1,4 @@
-import { errorCodeSchema } from '@ap/feature-shared';
+import { errorCodeSchema } from '@ap/feature-shared/core';
 import type { FastifyInstance } from 'fastify';
 import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
 
@@ -15,7 +15,10 @@ export function registerHttpErrorHandler(app: FastifyInstance): void {
     // (closed ErrorCode union from @ap/feature-shared) so an unknown code like
     // `internal.something_new` falls through to the generic 500 branch
     // below instead of being silently widened by a regex+`as never` cast.
-    const rawCode = (err as { code?: string }).code;
+    // `throw` takes any value, so `err` may be no Error: only its named fields are read. A thrown null fails on the next
+    // line and Fastify answers 500 with that TypeError's text (fixed by core-transport-answers.test.ts).
+    const thrown = err as { code?: unknown; message?: unknown };
+    const rawCode = thrown.code;
     if (typeof rawCode === 'string') {
       const parsed = errorCodeSchema.safeParse(rawCode);
       if (parsed.success) {
@@ -26,7 +29,7 @@ export function registerHttpErrorHandler(app: FastifyInstance): void {
           req.log.warn({ code: parsed.data }, 'rate limit exceeded');
         }
         // F3: `requestable_permission` belongs at the top level of ErrorEnvelope
-        // (FO ADR-0012 / packages/feature/shared/src/errors/codes.ts:67-71). Hoist it out
+        // (FO ADR-0012 / packages/feature/shared/src/core/errors/codes.ts:67-71). Hoist it out
         // of `detail` when present so the wire format matches the typed contract.
         let hoisted: Record<string, unknown> | undefined;
         let cleanDetail: Record<string, unknown> | undefined = errDetail;
@@ -37,7 +40,7 @@ export function registerHttpErrorHandler(app: FastifyInstance): void {
         }
         const envelope: Record<string, unknown> = {
           code: parsed.data,
-          message: err.message,
+          message: thrown.message,
           detail: cleanDetail,
         };
         if (hoisted !== undefined) envelope.requestable_permission = hoisted;
@@ -59,7 +62,7 @@ export function registerHttpErrorHandler(app: FastifyInstance): void {
         : [];
       return reply.code(422).send({
         code: 'validation.failed',
-        message: err.message,
+        message: thrown.message,
         detail: { fields: fieldsFromZodIssues(issues) },
       });
     }

@@ -5,15 +5,17 @@ import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDateTime, groupId, spaceId, type AnnotationInput, type ApiResponse, type AnnotationRef, type ChartAnnotation, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform } from '@ap/kernel';
+import { PaneScreenProvider } from '@ap/kernel/host';
 import userEvent from '@testing-library/user-event';
 import { AnalysisSectionContext } from '../../archetypes/AnalysisSectionContext';
 import { TransientOverlayScope } from '@ap/ui';
 import { InWorkspacePanelProvider, QueryPanelContentContext } from '../../workspace/panelContext';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import { assignNoteLevels } from '../annotationLayout';
+import { chartChunk } from '../engineChunk';
 import { useAnnotationEditor } from '../useAnnotationEditor';
 import type { EChartProps } from '../EChart';
-import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
+import { memoryStorage, noContext, settleQueries, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 import { itemAt } from '../../itemAt';
 
 vi.mock('../EChartImpl', () => ({ default: FakePlot }));
@@ -29,7 +31,7 @@ type CapturedSeries = {
   lineStyle?: { color?: string; type?: string | number[] };
   itemStyle?: { color?: string };
   markLine?: { lineStyle?: { color?: string }; label?: { color?: string; position?: string } };
-  markArea?: { data?: [{ name?: string; label?: { position?: string } }, unknown][] };
+  markArea?: { data?: [{ name?: string; label?: { position?: string; show?: boolean } }, unknown][] };
 };
 let plottedSeries: CapturedSeries[] = [];
 /** The props the frame last gave the plot, so a test can play the instance's ready and resize reports. */
@@ -171,6 +173,20 @@ describe('AnalysisChartFrame follows the menu manifest features (06 §16, issue 
     }
   });
 
+  it('returns from the table to the chart (#4583)', async () => {
+    // The toolbar can appear before the chart's code has loaded.
+    await chartChunk.preload();
+    mount(fixture().adapter, off);
+    const toggle = await screen.findByRole('button', { name: '표로 보기' });
+    expect(screen.getByRole('img')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByRole('img')).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('offers all three when the menu declares them', async () => {
     mount(fixture().adapter, on);
     expect(await screen.findByRole('button', { name: '비교' })).toBeTruthy();
@@ -275,7 +291,7 @@ describe('chart stroke aliases (#203)', () => {
       expect(plottedSeries.find(item => item.id === 'line')?.itemStyle?.color).toBe('rgb(59,156,255)');
       expect(plottedSeries.find(item => item.id === 'bar')?.itemStyle?.color).toBe('rgb(59,156,255)');
       // Legend swatches follow their mark: a stroke-colored line or a filled bar square with stroke outline.
-      const swatch = (name: string) => screen.getByText(`${name} (ea)`, { selector: 'label' });
+      const swatch = (name: string) => screen.getByText(name, { selector: 'label' });
       expect(swatch('Line').querySelector('svg line')?.getAttribute('stroke')).toBe('rgb(37,119,204)');
       const barSwatch = swatch('Bar').querySelector('span[aria-hidden]') as HTMLElement;
       expect(barSwatch.style.backgroundColor).toBe('rgb(59, 156, 255)');
@@ -337,10 +353,10 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
     const rows = within(await screen.findByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(4);
     const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map(cell => cell.textContent);
-    expect(cells(itemAt(rows, 1))).toEqual(['2026-10-01 00:00', '—', '20', '—']);
-    expect(cells(itemAt(rows, 2))).toEqual(['2026-10-02 00:00', '10', '—', '—']);
+    expect(cells(itemAt(rows, 1))).toEqual(['2026-10-01 00:00', '데이터 없음', '20', '데이터 없음']);
+    expect(cells(itemAt(rows, 2))).toEqual(['2026-10-02 00:00', '10', '데이터 없음', '데이터 없음']);
     // A null point is unknown, never 0.
-    expect(cells(itemAt(rows, 3))).toEqual(['2026-10-03 00:00', '—', '—', '—']);
+    expect(cells(itemAt(rows, 3))).toEqual(['2026-10-03 00:00', '데이터 없음', '데이터 없음', '미측정']);
   });
 
   it('exports the same projection with RFC 4180 cells and bare numbers', async () => {
@@ -359,7 +375,7 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
       await expect(blobStartsWithBom(itemAt(blobs, 0))).resolves.toBe(true);
       await expect(blobText(itemAt(blobs, 0))).resolves.toBe(
         '# Chart · scopeId=MEM · from= · to= · unit=ea\r\n'
-        + 'x,"rate, %","say ""hi""","행\n분리"\r\n'
+        + 'x,"rate, % (ea)","say ""hi"" (ea)","행\n분리 (ea)"\r\n'
         + '2026-10-01T00:00:00,,20,\r\n'
         + '2026-10-02T00:00:00,10,,\r\n'
         + '2026-10-03T00:00:00,,,\r\n',
@@ -382,14 +398,14 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '표로 보기' }));
     const table = await screen.findByRole('table');
     expect(table).toHaveAccessibleName('Chart'); // aria-labelledby → the chart title id (06 §26 table access path)
-    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'A', 'B']);
-    // 0 is a value; only null renders as —.
+    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'A (ea)', 'B (ea)']);
+    // 0 is a value; only null renders as not measured.
     expect(within(table).getAllByRole('row')[1]?.textContent).toContain('0');
-    fireEvent.click(within(screen.getByRole('group', { name: '범례' })).getByRole('checkbox', { name: 'A (ea)' }));
-    await waitFor(() => expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'B']));
+    fireEvent.click(within(screen.getByRole('group', { name: '범례' })).getByRole('checkbox', { name: 'A' }));
+    await waitFor(() => expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'B (ea)']));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(3);
-    expect(within(itemAt(rows, 1)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-01 00:00', '—']);
+    expect(within(itemAt(rows, 1)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-01 00:00', '미측정']);
     expect(within(itemAt(rows, 2)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-02 00:00', '3']);
   });
 
@@ -510,16 +526,16 @@ describe('chart legend and comparison encoding (#207)', () => {
     expect.soft(current.getAttribute('aria-labelledby')).toBe(currentHeading.id);
     expect.soft(previous.getAttribute('aria-label')).toBeNull();
     expect.soft(previous.getAttribute('aria-labelledby')).toBe(previousHeading.id);
-    expect(within(current).getByText('S1 (ea)', { selector: 'label' })).toBeTruthy();
-    expect(within(previous).getByText('S2 (ea)', { selector: 'label' })).toBeTruthy();
+    expect(within(current).getByText('S1', { selector: 'label' })).toBeTruthy();
+    expect(within(previous).getByText('S2', { selector: 'label' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '비교' }));
     await waitFor(() => {
       expect(screen.queryByRole('group', { name: '현재 기간' })).toBeNull();
       expect(screen.queryByRole('group', { name: '이전 기간' })).toBeNull();
     });
-    expect(screen.getByText('S1 (ea)', { selector: 'label' })).toBeTruthy();
-    expect(screen.queryByText('S2 (ea)', { selector: 'label' })).toBeNull();
+    expect(screen.getByText('S1', { selector: 'label' })).toBeTruthy();
+    expect(screen.queryByText('S2', { selector: 'label' })).toBeNull();
   });
 
   it('removes a previous-period series from the plot when its legend checkbox is cleared', async () => {
@@ -527,7 +543,7 @@ describe('chart legend and comparison encoding (#207)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '비교' }));
     await waitFor(() => expect(plottedSeries.some(item => item.id === 's2')).toBe(true));
 
-    fireEvent.click(within(screen.getByRole('group', { name: '이전 기간' })).getByRole('checkbox', { name: 'S2 (ea)' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '이전 기간' })).getByRole('checkbox', { name: 'S2' }));
     await waitFor(() => expect(plottedSeries.some(item => item.id === 's2')).toBe(false));
   });
 
@@ -560,7 +576,7 @@ describe('chart legend and comparison encoding (#207)', () => {
     expect(legend.querySelector('[data-period-legend-grid]')).toBeNull();
     const current = within(legend).getByRole('group', { name: '현재 기간' });
     expect(current.className).toContain('flex-wrap');
-    for (const item of many) expect(within(current).getByText(`${item.name} (ea)`, { selector: 'label' })).toBeTruthy();
+    for (const item of many) expect(within(current).getByText(item.name, { selector: 'label' })).toBeTruthy();
   });
 
   it('derives previous line patterns, matches their legend swatches, outlines bars, and neutralizes reference lines', async () => {
@@ -599,7 +615,7 @@ describe('chart legend and comparison encoding (#207)', () => {
       expect(plotted('p95-prev')?.lineStyle?.color).toBe('rgb(180,83,9)');
 
       const legend = screen.getByRole('group', { name: '범례' });
-      const swatch = (name: string) => within(legend).getByText(`${name} (ea)`, { selector: 'label' });
+      const swatch = (name: string) => within(legend).getByText(name, { selector: 'label' });
       expect.soft(swatch('P50').querySelector('svg line')?.getAttribute('stroke-dasharray')).toBeNull();
       expect.soft(swatch('P95').querySelector('svg line')?.getAttribute('stroke-dasharray')).toBe('8 4');
       expect.soft(swatch('P50 previous').querySelector('svg line')?.getAttribute('stroke-dasharray')).toBe('2 2');
@@ -617,7 +633,7 @@ describe('chart legend and comparison encoding (#207)', () => {
       const barSwatch = swatch('Run count').querySelector('[aria-hidden="true"]') as HTMLElement;
       expect(barSwatch.tagName).toBe('SPAN');
       expect(barSwatch.className).toContain('size-3');
-      expect(barSwatch.className).toContain('border-2');
+      expect(barSwatch.style.borderWidth).toBe('2px');
       expect(barSwatch.style.backgroundColor).toBe('rgb(161, 116, 245)');
       expect(barSwatch.style.borderColor).toBe('rgb(129, 84, 206)');
 
@@ -656,8 +672,12 @@ describe('chart annotations are keyed by chart and Scope (06 §16 layer 4)', () 
     await screen.findByText(/PM 작업/);
     const areas = plottedSeries.find(s => s.markArea)?.markArea?.data ?? [];
     // markArea labels default to `top`: same range + same position = the two labels draw on top of each other.
-    const position = (name: string) => areas.find(([start]) => start.name === name)?.[0].label?.position ?? 'top';
-    expect(areas.map(([start]) => start.name)).toEqual(['선택', 'PM 작업']);
+    // A raised layer draws the selection label (#4522), and the band is a layer without one (#4531), so read the labels that are painted.
+    const painted = plottedSeries.flatMap(s => s.markArea?.data ?? []).filter(([start]) => start.label?.show !== false);
+    const position = (name: string) => painted.find(([start]) => start.name === name)?.[0].label?.position ?? 'top';
+    expect(areas.map(([start]) => start.name)).toEqual(['PM 작업']);
+    expect(plottedSeries.some(s => s.id === '__selectionBand')).toBe(true);
+    expect(painted.map(([start]) => start.name).sort()).toEqual(['PM 작업', '선택']);
     expect(position('선택')).not.toBe(position('PM 작업'));
   });
 
@@ -963,6 +983,297 @@ describe('author-only annotation delete (#399, ADR-0041)', () => {
     rerender('chart-2');
     expect(result.current.pendingDelete).toBe('x1');
   });
+
+  function mountSwitchableChart(adapter: PlatformAdapter) {
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const tree = (chartId: string) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <ToastProbe />
+      <AnalysisChartFrame chartId={chartId} title="Chart" series={series} unit="ea" />
+    </PlatformProvider></I18nProvider>;
+    const view = render(tree('chart-1'));
+    return (chartId: string) => view.rerender(tree(chartId));
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
+  }
+
+  it('refreshes after delete even while an earlier list is pending (#4368)', async () => {
+    const f = fixture();
+    const first = note('x1', 'Deleted note', true);
+    f.rows.push(first, note('x2', 'Next note', true), note('x3', 'Other chart note', true, { chartId: 'chart-2' }));
+    const stale = deferred<void>();
+    const deletion = deferred<void>();
+    const listRows = f.list.getMockImplementation()!;
+    const deleteRow = f.del.getMockImplementation()!;
+    const switchChart = mountSwitchableChart(f.adapter);
+    await screen.findByRole('button', { name: '삭제: Deleted note' });
+    switchChart('chart-2');
+    await screen.findByRole('button', { name: '삭제: Other chart note' });
+
+    f.list.mockImplementationOnce(async ref => {
+      const snapshot = await listRows(ref);
+      await stale.promise;
+      return snapshot;
+    });
+    switchChart('chart-1');
+    await waitFor(() => expect(f.list).toHaveBeenCalledTimes(3));
+    f.del.mockImplementationOnce(ref => deletion.promise.then(() => deleteRow(ref)));
+    fireEvent.click(screen.getByRole('button', { name: '삭제: Deleted note' }));
+    const confirm = screen.getByRole('button', { name: '삭제 확정' });
+    expect(confirm).toHaveFocus();
+    fireEvent.click(confirm);
+    expect(f.del).toHaveBeenCalledExactlyOnceWith({ chartId: 'chart-1', scopeId: 'MEM', id: first.id });
+
+    await act(async () => { deletion.resolve(); });
+    expect.soft(f.list).toHaveBeenCalledTimes(4);
+    await act(async () => { stale.resolve(); });
+    await settleQueries();
+    expect.soft(f.list.mock.calls.map(([ref]) => ref.chartId)).toEqual(['chart-1', 'chart-2', 'chart-1', 'chart-1']);
+    expect.soft(screen.queryByText(/: Deleted note/)).toBeNull();
+    expect.soft(screen.queryByRole('group', { name: '삭제 확인: Deleted note' })).toBeNull();
+    const next = screen.getByRole('button', { name: '삭제: Next note' });
+    expect.soft(next).toHaveFocus();
+    fireEvent.click(next);
+    fireEvent.click(within(screen.getByRole('group', { name: '삭제 확인: Next note' })).getByRole('button', { name: '삭제 확정' }));
+    expect.soft(f.del).toHaveBeenNthCalledWith(2, { chartId: 'chart-1', scopeId: 'MEM', id: 'x2' });
+    await act(async () => {});
+  });
+
+  it('keeps the same chart and Scope isolated across session generations in one Provider (#4368)', async () => {
+    const old = fixture();
+    const current = fixture();
+    old.rows.push(note('old', 'Old session note', true));
+    current.rows.push(note('current', 'Current session note', true));
+    const deletion = deferred<void>();
+    const oldRead = deferred<void>();
+    const deleteRow = old.del.getMockImplementation()!;
+    old.del.mockImplementationOnce(ref => deletion.promise.then(() => deleteRow(ref)));
+    const oldList = old.list.getMockImplementation()!;
+    old.list.mockImplementationOnce(oldList).mockImplementationOnce(async ref => {
+      const snapshot = await oldList(ref);
+      await oldRead.promise;
+      return snapshot;
+    });
+    const currentSession = testSession(['platform:view', 'analytics:view'], { user: { id: 'current-user' } });
+    const currentAdapter = testAdapter({ ...current.adapter, session: () => currentSession });
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const tree = (adapter: PlatformAdapter) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <AnalysisChartFrame chartId="chart-1" title="Writer" series={series} unit="ea" />
+      <AnalysisChartFrame chartId="chart-1" title="Observer" series={series} unit="ea" />
+    </PlatformProvider></I18nProvider>;
+    const view = render(tree(old.adapter));
+    const writer = within(screen.getByRole('region', { name: 'Writer' }));
+    fireEvent.click(await writer.findByRole('button', { name: '삭제: Old session note' }));
+    fireEvent.click(writer.getByRole('button', { name: '삭제 확정' }));
+    expect(old.del).toHaveBeenCalledTimes(1);
+    expect(old.list).toHaveBeenCalledTimes(2);
+
+    view.rerender(tree(currentAdapter));
+    expect(screen.queryByText(/: Old session note/)).toBeNull();
+    // Each chart reads on its own, so the two notes may arrive in separate commits.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '삭제: Current session note' })).toHaveLength(2));
+    expect(screen.queryByText(/: Old session note/)).toBeNull();
+    await act(async () => { deletion.resolve(); oldRead.resolve(); });
+    await settleQueries();
+
+    expect(current.list).toHaveBeenCalledTimes(2);
+    expect(old.list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/: Old session note/)).toBeNull();
+    expect(screen.getAllByRole('button', { name: '삭제: Current session note' })).toHaveLength(2);
+  });
+
+  it.each(['save', 'delete'] as const)('refreshes only observers of the submitted target after %s and a chart switch (#4368)', async operation => {
+    const f = fixture();
+    const otherSession = fixture();
+    f.rows.push(note('x1', 'Shared note', true), note('x2', 'Other Scope note', true, { scopeId: 'FDRY' }));
+    otherSession.rows.push(note('s1', 'Other session note', true));
+    const write = deferred<void>();
+    const saveRow = f.save.getMockImplementation()!;
+    const deleteRow = f.del.getMockImplementation()!;
+    f.save.mockImplementationOnce(input => write.promise.then(() => saveRow(input)));
+    f.del.mockImplementationOnce(ref => write.promise.then(() => deleteRow(ref)));
+    const registry = registryWith(on);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&from=2026-09-01T00:00:00&to=2026-09-03T00:00:00');
+    const tree = (chartId: string) => <I18nProvider>
+      <PlatformProvider adapter={f.adapter} registry={registry}>
+        <AnalysisChartFrame chartId={chartId} title="Writer" series={series} unit="ea" xType="time" />
+        <AnalysisChartFrame chartId="chart-1" title="Observer" series={series} unit="ea" xType="category" />
+        <PaneScreenProvider paneId="scope-pane" screen={{ menuId: 'home', params: {}, query: '?v=1&scopeId=FDRY' }} onChange={() => {}} onLeave={() => {}}>
+          <AnalysisChartFrame chartId="chart-1" title="Other Scope" series={series} unit="ea" />
+        </PaneScreenProvider>
+      </PlatformProvider>
+      <PlatformProvider adapter={otherSession.adapter} registry={registry}>
+        <AnalysisChartFrame chartId="chart-1" title="Other session" series={series} unit="ea" />
+      </PlatformProvider>
+    </I18nProvider>;
+    const view = render(tree('chart-1'));
+    const chart = (name: string) => within(screen.getByRole('region', { name }));
+    const writer = chart('Writer');
+    const observer = chart('Observer');
+    await writer.findByRole('button', { name: '삭제: Shared note' });
+    await observer.findByRole('button', { name: '삭제: Shared note' });
+    await chart('Other Scope').findByRole('button', { name: '삭제: Other Scope note' });
+    await chart('Other session').findByRole('button', { name: '삭제: Other session note' });
+    expect(f.list).toHaveBeenCalledTimes(3);
+    expect(otherSession.list).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(observer.getByRole('button', { name: '삭제: Shared note' }));
+    expect(writer.queryByRole('button', { name: '삭제 확정' })).toBeNull();
+    fireEvent.click(observer.getByRole('button', { name: '취소' }));
+    if (operation === 'save') {
+      fireEvent.click(writer.getByText('fake-brush'));
+      fireEvent.click(writer.getByRole('button', { name: '주석' }));
+      fireEvent.change(writer.getByLabelText('주석 내용'), { target: { value: 'New shared note' } });
+      fireEvent.click(writer.getByRole('button', { name: '저장' }));
+      expect(f.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chartId: 'chart-1', scopeId: 'MEM' }));
+    } else {
+      fireEvent.click(writer.getByRole('button', { name: '삭제: Shared note' }));
+      fireEvent.click(writer.getByRole('button', { name: '삭제 확정' }));
+      expect(f.del).toHaveBeenCalledExactlyOnceWith({ chartId: 'chart-1', scopeId: 'MEM', id: 'x1' });
+      expect(observer.queryByRole('button', { name: '삭제 확정' })).toBeNull();
+    }
+    view.rerender(tree('chart-2'));
+    await waitFor(() => expect(f.list).toHaveBeenCalledTimes(4));
+    await act(async () => { write.resolve(); });
+
+    expect.soft(f.list.mock.calls.slice(4).map(([ref]) => ref)).toEqual([
+      { chartId: 'chart-1', scopeId: 'MEM', axisKind: 'category', from: undefined, to: undefined },
+    ]);
+    if (operation === 'save') expect(await observer.findByText(/: New shared note/)).toBeVisible();
+    else await waitFor(() => expect(observer.queryByText(/: Shared note/)).toBeNull());
+    expect(writer.queryByText(/: (New shared note|Shared note)/)).toBeNull();
+    expect(chart('Other Scope').getByText(/: Other Scope note/)).toBeVisible();
+    expect(chart('Other session').getByText(/: Other session note/)).toBeVisible();
+    expect(otherSession.list).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['save', 'delete'] as const)('supersedes an overlapping %s refresh when the second write succeeds (#4368)', async first => {
+    const f = fixture();
+    f.rows.push(note('x1', 'Deleted note', true));
+    const saving = deferred<void>();
+    const deleting = deferred<void>();
+    const firstRefresh = deferred<void>();
+    const listRows = f.list.getMockImplementation()!;
+    const saveRow = f.save.getMockImplementation()!;
+    const deleteRow = f.del.getMockImplementation()!;
+    f.save.mockImplementationOnce(input => saving.promise.then(() => saveRow(input)));
+    f.del.mockImplementationOnce(ref => deleting.promise.then(() => deleteRow(ref)));
+    mount(f.adapter, on);
+    await screen.findByRole('button', { name: '삭제: Deleted note' });
+    await brushAndOpenNote();
+    fireEvent.change(screen.getByLabelText('주석 내용'), { target: { value: 'Saved note' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.click(screen.getByRole('button', { name: '삭제: Deleted note' }));
+    fireEvent.click(screen.getByRole('button', { name: '삭제 확정' }));
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.del).toHaveBeenCalledTimes(1);
+    f.list.mockImplementationOnce(async ref => {
+      const snapshot = await listRows(ref);
+      await firstRefresh.promise;
+      return snapshot;
+    });
+
+    const [firstWrite, secondWrite] = first === 'save' ? [saving, deleting] : [deleting, saving];
+    await act(async () => { firstWrite.resolve(); });
+    await waitFor(() => expect(f.list).toHaveBeenCalledTimes(2));
+    await act(async () => { secondWrite.resolve(); });
+    expect.soft(f.list).toHaveBeenCalledTimes(3);
+    await act(async () => { firstRefresh.resolve(); });
+    await settleQueries();
+    expect.soft(screen.queryByText(/: Deleted note/)).toBeNull();
+    expect(await screen.findByText(/: Saved note/)).toBeVisible();
+  });
+
+  it('keeps the next chart’s confirmation and focus when the previous chart’s delete rejects (#3633)', async () => {
+    const f = fixture();
+    f.rows.push(note('x1', 'First chart note', true), note('x2', 'Second chart note', true, { chartId: 'chart-2' }));
+    const deletion = deferred<ApiResponse<{ id: string }>>();
+    const finishSecondDelete = deferred<void>();
+    const deleteRow = f.del.getMockImplementation()!;
+    f.del.mockReturnValueOnce(deletion.promise)
+      .mockImplementationOnce(ref => finishSecondDelete.promise.then(() => deleteRow(ref)));
+    const switchChart = mountSwitchableChart(f.adapter);
+    fireEvent.click(await screen.findByRole('button', { name: '삭제: First chart note' }));
+    fireEvent.click(screen.getByRole('button', { name: '삭제 확정' }));
+    expect(f.del).toHaveBeenCalledExactlyOnceWith({ chartId: 'chart-1', scopeId: 'MEM', id: 'x1' });
+
+    switchChart('chart-2');
+    fireEvent.click(await screen.findByRole('button', { name: '삭제: Second chart note' }));
+    const group = screen.getByRole('group', { name: '삭제 확인: Second chart note' });
+    const confirm = within(group).getByRole('button', { name: '삭제 확정' });
+    expect.soft(confirm).not.toHaveAttribute('aria-disabled', 'true');
+    expect(confirm).toHaveFocus();
+    fireEvent.click(confirm);
+    expect.soft(f.del).toHaveBeenNthCalledWith(2, { chartId: 'chart-2', scopeId: 'MEM', id: 'x2' });
+
+    await act(async () => { deletion.reject(new Error('Synthetic rejection')); });
+    expect.soft(group).toBeInTheDocument();
+    expect.soft(confirm).toHaveFocus();
+    expect.soft(confirm).toHaveAttribute('aria-disabled', 'true');
+    expect.soft(screen.queryByText('주석을 삭제하지 못했습니다.')).toBeNull();
+    await act(async () => { finishSecondDelete.resolve(); });
+    await waitFor(() => expect(screen.queryByText(/Second chart note/)).toBeNull());
+    expect(screen.getByRole('button', { name: '구간 선택' })).toHaveFocus();
+  });
+
+  it.each([['B', 'chart-2'], ['A after returning from B', 'chart-1']])(
+    'keeps the draft, focus and active save on %s when the original save succeeds (#3633)',
+    async (_destination, chartId) => {
+      const f = fixture();
+      f.rows.push(note('x2', 'Second chart note', false, { chartId: 'chart-2' }));
+      const originalSave = deferred<ApiResponse<ChartAnnotation>>();
+      const nextSave = deferred<ApiResponse<ChartAnnotation>>();
+      f.save.mockReturnValueOnce(originalSave.promise).mockReturnValueOnce(nextSave.promise);
+      const switchChart = mountSwitchableChart(f.adapter);
+      await brushAndOpenNote();
+      const input = screen.getByRole('textbox', { name: '주석 내용' });
+      const submit = screen.getByRole('button', { name: '저장' });
+      fireEvent.change(input, { target: { value: 'Original draft' } });
+      fireEvent.click(submit);
+      expect(f.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        chartId: 'chart-1', scopeId: 'MEM', text: 'Original draft',
+      }));
+
+      switchChart('chart-2');
+      await screen.findByText(/Second chart note/);
+      if (chartId === 'chart-1') {
+        await act(async () => { switchChart(chartId); });
+      }
+      expect(input).toHaveValue('Original draft');
+      expect.soft(submit).toBeEnabled();
+      fireEvent.change(input, { target: { value: 'Current draft' } });
+      fireEvent.click(submit);
+      expect.soft(f.save).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        chartId, scopeId: 'MEM', text: 'Current draft',
+      }));
+      expect(submit).toHaveAttribute('aria-disabled', 'true');
+      input.focus();
+
+      const readsBeforeCompletion = f.list.mock.calls.length;
+      const saved = note('x1', 'Original draft', true);
+      f.rows.push(saved);
+      await act(async () => { originalSave.resolve({ ...envelope, outcome: 'ok', data: saved }); });
+      expect.soft(screen.queryByRole('textbox', { name: '주석 내용' })).toBe(input);
+      expect(input).toHaveValue('Current draft');
+      expect.soft(input).toHaveFocus();
+      expect.soft(submit).toHaveAttribute('aria-disabled', 'true');
+      expect.soft(screen.queryByText('주석을 저장했습니다.')).toBeNull();
+      if (chartId === 'chart-1') {
+        expect(await screen.findByText(/: Original draft/)).toBeVisible();
+      } else {
+        expect(f.list).toHaveBeenCalledTimes(readsBeforeCompletion);
+        switchChart('chart-1');
+        expect(await screen.findByText(/: Original draft/)).toBeVisible();
+      }
+      await act(async () => { nextSave.resolve(none_('forbidden')); });
+    },
+  );
 
   it.each(['delete', 'save'] as const)('finishes a pending annotation %s while Suspense hides the Frame (#3609)', async operation => {
     const f = fixture();
@@ -1348,15 +1659,15 @@ it('keeps compare, hidden series, brush selection, annotation draft and focus ac
   </PlatformProvider></I18nProvider>;
   const view = render(node('regular')); await screen.findByRole('img');
   fireEvent.click(screen.getByRole('button', { name: '비교' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'S1 (ea)' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'S1' }));
   await brushAndOpenNote();
   const input = screen.getByRole('textbox'); fireEvent.change(input, { target: { value: 'Draft' } }); input.focus();
   view.rerender(node('compact'));
   expect(input).toHaveFocus(); expect(input).toHaveValue('Draft');
   expect(screen.getByRole('button', { name: '비교' })).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('checkbox', { name: 'S1 (ea)' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'S1' })).not.toBeChecked();
   const legend = screen.getByRole('group', { name: '범례' });
-  for (const label of legend.querySelectorAll('label, strong')) expect(label).toHaveClass('text-tiny');
+  for (const label of legend.querySelectorAll('label, strong')) expect(label).toHaveClass('text-xs');
 });
 
 it.each([undefined, 'Details', <em key="rich">Details</em>])('keeps frame version visible with description %j in every size', async description => {
@@ -1551,4 +1862,146 @@ it.each([
   expect(plottedSeries.flatMap(s => s.markArea?.data ?? [])).toHaveLength(included ? 1 : 0);
   expect(screen.queryByText(/현재 축이나 기간에 맞지 않는 주석 1개/ ) !== null).toBe(!included);
   expect(screen.getByRole('button', { name: /Boundary note.*삭제|삭제.*Boundary note/ })).toBeVisible();
+});
+
+describe('AnalysisChartFrame annotation editor focus recovery (#4819)', () => {
+  it('returns focus to the annotate button after saving a note with Enter', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    mount(f.adapter, on);
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByLabelText('주석 내용')).toHaveFocus();
+    await user.keyboard('PM 작업{Enter}');
+    await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
+    await screen.findByText(/PM 작업/);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '주석' })).toHaveFocus();
+  });
+
+  it('returns focus to the annotate button after cancelling a note with Enter', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    mount(f.adapter, on);
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    const cancel = screen.getByRole('button', { name: '취소' });
+    cancel.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByLabelText('주석 내용')).toBeNull());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('button', { name: '주석' })).toHaveFocus();
+  });
+
+  it('does not steal focus moved elsewhere while saving a note', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    let resolveSave!: () => void;
+    f.save.mockImplementationOnce(async input => {
+      await new Promise<void>(resolve => { resolveSave = resolve; });
+      const row: ChartAnnotation = { id: 'a1', chartId: input.chartId, scopeId: input.scopeId as string, from: input.from, to: input.to, text: input.text, at: '2026-09-29T10:00', mine: true };
+      f.rows.push(row);
+      return { ...envelope, outcome: 'ok', data: row };
+    });
+    mount(f.adapter, on);
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    await user.keyboard('PM 작업{Enter}');
+    await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
+    const other = screen.getByRole('button', { name: 'to-photo' });
+    other.focus();
+    expect(other).toHaveFocus();
+    await act(async () => { resolveSave(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(other).toHaveFocus();
+  });
+
+  it('moves focus to the chart plot when a prior result removes the focused note form', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    const ui = (state: 'current' | 'prior') => <I18nProvider><PlatformProvider adapter={f.adapter} registry={registryWith(on)}>
+      <QueryPanelContentContext.Provider value={state}>
+        <AnalysisChartFrame chartId="chart-1" title="Chart" unit="ms" series={series} compareSeries={compareSeries} />
+      </QueryPanelContentContext.Provider>
+    </PlatformProvider></I18nProvider>;
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const { rerender } = render(ui('current'));
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    const input = screen.getByLabelText('주석 내용');
+    expect(input).toHaveFocus();
+    rerender(ui('prior'));
+    expect(screen.queryByLabelText('주석 내용')).toBeNull();
+    expect(screen.queryByRole('button', { name: '주석' })).toBeNull();
+    expect(screen.getByRole('button', { name: '구간 선택' })).toBeDisabled();
+    const plot = document.querySelector<HTMLElement>('[data-chart-plot]');
+    expect(plot).not.toBeNull();
+    expect(plot).toHaveFocus();
+  });
+
+  it('keeps Save focusable via aria-disabled while saving on Enter, ignores a second Enter, and returns focus to Annotate', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    let resolveSave!: () => void;
+    f.save.mockImplementationOnce(async input => {
+      await new Promise<void>(resolve => { resolveSave = resolve; });
+      const row: ChartAnnotation = { id: 'a1', chartId: input.chartId, scopeId: input.scopeId as string, from: input.from, to: input.to, text: input.text, at: '2026-09-29T10:00', mine: true };
+      f.rows.push(row);
+      return { ...envelope, outcome: 'ok', data: row };
+    });
+    mount(f.adapter, on);
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    await user.type(screen.getByLabelText('주석 내용'), 'PM 작업');
+    const saveButton = screen.getByRole('button', { name: '저장' });
+    saveButton.focus();
+    expect(saveButton).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
+    expect(saveButton).not.toBeDisabled();
+    expect(saveButton).toHaveAttribute('aria-disabled', 'true');
+    expect(saveButton).toHaveClass('aria-disabled:opacity-50', 'aria-disabled:hover:bg-accent-primary');
+    // A busy button stays a pointer target: a second mouse press must not move focus off it (#4819).
+    expect(saveButton).not.toHaveClass('aria-disabled:pointer-events-none');
+    await user.keyboard('{Enter}');
+    expect(f.save).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveSave(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    await screen.findByText(/PM 작업/);
+    expect(screen.getByRole('button', { name: '주석' })).toHaveFocus();
+  });
+
+  it('keeps focus on Save after a failed save started with Enter', async () => {
+    const user = userEvent.setup();
+    const f = fixture();
+    let resolveSave!: () => void;
+    f.save.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { resolveSave = resolve; });
+      return { ...envelope, outcome: 'error' as const, data: null as unknown as ChartAnnotation };
+    });
+    mount(f.adapter, on);
+    await user.click(await screen.findByText('fake-brush'));
+    const annotate = await screen.findByRole('button', { name: '주석' });
+    annotate.focus();
+    await user.keyboard('{Enter}');
+    await user.type(screen.getByLabelText('주석 내용'), 'PM 작업');
+    const saveButton = screen.getByRole('button', { name: '저장' });
+    saveButton.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
+    expect(saveButton).not.toBeDisabled();
+    expect(saveButton).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => { resolveSave(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(saveButton).toBeInTheDocument();
+    expect(saveButton).not.toHaveAttribute('aria-disabled', 'true');
+    expect(saveButton).toHaveFocus();
+  });
 });

@@ -22,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
+  useFocusHome,
 } from '@ap/ui';
 import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../messages';
 import {
@@ -38,7 +39,7 @@ import { useVfItemDrawer } from './useVfItemDrawer';
 import { reviewRowLabels } from '../review-row-labels';
 
 
-const ROUND_MENU = 'log-model-round';
+const PROJECT_MENU = 'log-model-project';
 const PAGE_LIMIT = 50;
 const STACKS = ['queue'] as const;
 const linkClass = 'min-w-0 text-accent-primary hover:underline';
@@ -103,6 +104,8 @@ export default function MyQueuePage(_props: PageProps) {
   const m = useMessages(messages);
   const title = m('title');
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
+  // A new read takes the whole content away, with the control that started it.
+  const listHome = useFocusHome<HTMLDivElement>();
   const list = useProtectedCursorList(vfMyQueue, {
     stacks: STACKS,
     empty: EMPTY_RESPONSE,
@@ -135,9 +138,12 @@ export default function MyQueuePage(_props: PageProps) {
     target: 'round' | 'item',
     { ariaLabel, wrap = false }: { ariaLabel?: string; wrap?: boolean } = {},
   ) => {
-    const link = resolveLink(ROUND_MENU, {
-      params: { projectId: row.projectId, roundId: row.roundId },
+    const link = resolveLink(PROJECT_MENU, {
+      params: { projectId: row.projectId },
       page: {
+        round: row.roundId,
+        stage: target === 'item' ? 'review' : 'validate',
+        view: target === 'item' ? 'vf-review' : 'verify',
         request: row.requestId,
         attempt: row.attemptId,
         ...(target === 'item' ? { vfItem: row.itemId } : {}),
@@ -171,11 +177,12 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => {
         const plainItem = shortId(row.itemId);
-        const { itemText, requestSuffix } = itemLabels.get(row) ?? { itemText: plainItem, requestSuffix: '' };
-        const wrap = itemText !== plainItem || Boolean(requestSuffix);
+        const { itemText, requestSuffix, collisionSuffix = '' } = itemLabels.get(row) ?? { itemText: row.title ?? plainItem, requestSuffix: '' };
+        const suffix = requestSuffix + collisionSuffix;
+        const wrap = itemText !== plainItem || Boolean(suffix);
         return <span className={wrap ? 'min-w-0 whitespace-normal wrap-anywhere' : 'min-w-0'}>
-          {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{itemText}</span>{requestSuffix}</>, 'item', {
-            ariaLabel: m('openItem', { itemId: itemText + requestSuffix }), wrap,
+          {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{itemText}</span>{suffix}</>, 'item', {
+            ariaLabel: m('openItem', { itemId: itemText + suffix }), wrap,
           })}
         </span>;
       },
@@ -276,14 +283,16 @@ export default function MyQueuePage(_props: PageProps) {
 
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
-      {list.status === 'denied' ? (
-        <DeniedNotice />
-      ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
-          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
-          {renderContent()}
-        </div>
-      )}
+      <div className="min-w-0 outline-hidden" data-testid="vf-my-queue-frame" {...listHome}>
+        {list.status === 'denied' ? (
+          <DeniedNotice />
+        ) : (
+          <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
+            {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
+            {renderContent()}
+          </div>
+        )}
+      </div>
       {vfItem.view}
     </PlatformPage>
   );

@@ -96,8 +96,10 @@ describe('Panel chart chrome', () => {
     }
     expect(screen.getByRole('heading', { name: 'Kind' })).toHaveClass('sr-only');
     const region = screen.getByRole('region', { name: 'Kind' });
-    expect(document.getElementById(region.getAttribute('aria-describedby')!)).toHaveClass('sr-only');
-    expect(screen.getByRole('group', { name: '범례' })).toBeVisible();
+    expect(document.getElementById(region.getAttribute('aria-describedby')!.split(' ')[0]!)).toHaveClass('sr-only');
+    // The groups of a box plot and one colour of items are named at the plot: no list, and no empty group either.
+    if (spec.kind === 'boxPlot' || spec.kind === 'topNBar') expect(screen.queryByRole('group', { name: '범례' })).toBeNull();
+    else expect(screen.getByRole('group', { name: '범례' })).toBeVisible();
     // Every kind keeps Show as table and Export on the icon toolbar, like Top N and the Frame (#2736).
     expect(within(toolbar).getByRole('button', { name: '내보내기' })).toBeVisible();
     fireEvent.click(within(toolbar).getByRole('button', { name: '표로 보기' }));
@@ -172,7 +174,7 @@ describe('Panel chart chrome', () => {
     fireEvent.change(within(more).getByRole('combobox', { name: '차트 지점 선택' }), { target: { value: JSON.stringify(['s', 'B']) } });
     fireEvent.click(within(more).getByRole('button', { name: '선택 지점 실행' }));
     expect(onActivate).toHaveBeenCalledWith({ x: 'B', seriesId: 's', value: 2 });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Series (s)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Series' }));
     expect(screen.getByRole('status')).toHaveTextContent('모두 껐습니다');
   });
 

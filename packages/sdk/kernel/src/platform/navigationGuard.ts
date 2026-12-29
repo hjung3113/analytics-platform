@@ -1,4 +1,7 @@
 import type { MainUsageVia, Text } from '@ap/contracts';
+import { stripDetailExpansion } from '../links/detail-expansion';
+import type { PaneScreen } from './PaneProviders';
+import type { Place, SideChange } from './tab-stamp';
 
 /** What a menu declares with `useUnsavedGuard` (ADR-0115). */
 export type UnsavedGuardOptions = {
@@ -19,6 +22,9 @@ export type UnsavedGuardOptions = {
   onDiscard?: () => void;
 };
 
+/** `staysInTab`: the edits come back with their live tab (`useTabWork`), so a move to another tab loses nothing. `unload`: false for a closed tab that asks on history loss but not on page unload. Asked at each move. */
+export type GuardOptions = UnsavedGuardOptions & { readonly staysInTab?: boolean; readonly unload?: boolean };
+
 /** A navigation waiting for the person's answer. Exposed to the shell by `useLeaveRequest()` (`@ap/kernel/host`). */
 export type LeaveRequest = {
   kind?: 'form';
@@ -34,17 +40,32 @@ export type LeaveRequest = {
   cancel: () => void;
 };
 
-type Entry = { read: () => UnsavedGuardOptions; seq: number; unloadOnly: boolean };
+/** The screen an edit is in: the main one, a side screen (`side:<id>`), a board pane, or one `away` in a tab that is not shown. Only a document unload asks about a pane; about the last one so does a move that `loses` it. */
+export type GuardedScreen = Place | 'pane' | 'away';
+type Entry = { read: () => GuardOptions; seq: number; screen: GuardedScreen };
+const isSidePlace = (screen: GuardedScreen): screen is `side:${string}` => screen.startsWith('side:');
+const sideIdOf = (screen: `side:${string}`): string => screen.slice('side:'.length);
 /** `hiddenKeys`: page keys the destination menu keeps out of its address; a Back/Forward address can still carry one from an older entry, so a `{ pageKeys }` comparison skips them. */
-export type AddressChange = { from: string; to: string; hiddenKeys?: readonly string[] };
+/** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left, but for work that stays in its tab. */
+/** `loses`: whether the entry it shows of that tab lacks a screen whose unsaved work the tab keeps, so that work ends with the move. Asked again while the question is open (`recheck`). */
+/** `sides`: the side screens that change by id. Without an entry for its id, that side screen stays, whatever else moves. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
+/** `keepsTabWork`: the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
+export type AddressChange = {
+  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: () => boolean; keepsTabWork?: 'all' | 'main'; sides?: readonly SideChange[];
+};
 
-const pathOf = (url: string): string => {
+/** A side screen's own address, for comparison only: a stored menu id need not be registered. `/` where there is none. */
+const sideAddress = (screen: PaneScreen | null): string => (screen === null ? '/' : '/' + JSON.stringify([screen.menuId,
+  Object.entries(screen.params).sort(([a], [b]) => a.localeCompare(b))]).replace(/[?#%]/g, encodeURIComponent) + screen.query);
+
+export const pathOf = (url: string): string => {
   const [beforeQuery = ''] = url.split('?');
   const [path = ''] = beforeQuery.split('#');
   return path;
 };
+/** Without the platform's presentation keys: opening or closing a window over a screen leaves none of it. */
 const addressOf = (url: string): string => {
-  const [address = ''] = url.split('#');
+  const [address = ''] = stripDetailExpansion(url).split('#');
   return address;
 };
 /** The ordered decoded values of one query key. The query is everything after the first `?` (a later `?` is part of a value), fragment excluded. */
@@ -55,6 +76,8 @@ const valuesOf = (url: string, key: string): string[] => {
 };
 const sameValues = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
+export type LeaveReleaseSnapshot = { released: (view: LeaveRequest) => boolean };
+
 /**
  * The Kernel-internal registry of unsaved-edit guards and the one pending leave request. Headless: the shell draws the dialog.
  * Registered entries are the dirty ones; a hook unregisters on `dirty=false` or unmount.
@@ -62,34 +85,55 @@ const sameValues = (a: readonly string[], b: readonly string[]): boolean => a.le
 export function createNavigationGuard() {
   const entries = new Set<Entry>();
   let seq = 0;
-  let request: { view: LeaveRequest; blockers: Entry[] } | null = null;
+  let request: { view: LeaveRequest; change: AddressChange; blockers: Entry[] } | null = null;
   const confirming = new Set<LeaveRequest>();
   const listeners = new Set<() => void>();
   const traversals = new Set<() => void>();
-  const notify = () => { for (const l of [...listeners]) l(); };
+  const releases = new WeakMap<LeaveRequest, number>();
+  let revision = 0;
+  let snapshot: LeaveReleaseSnapshot = { released: () => false };
+  const release = (view: LeaveRequest) => { releases.set(view, revision + 1); };
+  const notify = () => {
+    const at = ++revision;
+    snapshot = { released: view => (releases.get(view) ?? Infinity) <= at };
+    for (const l of [...listeners]) l();
+  };
 
   let unloadAttached = false;
   const onUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
   const syncUnload = () => {
     if (typeof window === 'undefined') return;
-    if (entries.size > 0 && !unloadAttached) { window.addEventListener('beforeunload', onUnload); unloadAttached = true; }
-    else if (entries.size === 0 && unloadAttached) { window.removeEventListener('beforeunload', onUnload); unloadAttached = false; }
+    const guardsUnload = [...entries].some(entry => entry.read().unload !== false);
+    if (guardsUnload && !unloadAttached) { window.addEventListener('beforeunload', onUnload); unloadAttached = true; }
+    else if (!guardsUnload && unloadAttached) { window.removeEventListener('beforeunload', onUnload); unloadAttached = false; }
   };
 
-  const blocks = (entry: Entry, change: AddressChange): boolean => {
+  const blocks = (entry: Entry, move: AddressChange): boolean => {
+    if (entry.screen === 'away') return move.loses?.() === true;
+    if (entry.read().staysInTab === true) {
+      if (move.tabChanged || move.keepsTabWork === 'all') return false;
+      if (entry.screen === 'main' && move.keepsTabWork === 'main') return false;
+    } else if (move.tabChanged) {
+      return true;
+    }
+    const { screen } = entry;
+    const side = isSidePlace(screen) ? move.sides?.find(({ id }) => id === sideIdOf(screen)) : undefined;
+    if (isSidePlace(screen) && !side) return false;
+    // A side screen keeps every page key in its own query, so no key of it is hidden.
+    const change: AddressChange = side ? { from: sideAddress(side.from), to: sideAddress(side.to) } : move;
     const leaves = entry.read().leaves ?? 'path';
-    if (leaves === 'address') return addressOf(change.from) !== addressOf(change.to);
+    if (leaves === 'address' || side?.opens) return addressOf(change.from) !== addressOf(change.to);
     if (pathOf(change.from) !== pathOf(change.to)) return true;
     return typeof leaves === 'object' && leaves.pageKeys.some(key => !(change.hiddenKeys?.includes(key) ?? false) && !sameValues(valuesOf(change.from, key), valuesOf(change.to, key)));
   };
-  const blockersFor = (change: AddressChange): Entry[] => [...entries].filter(e => !e.unloadOnly && blocks(e, change)).sort((a, b) => a.seq - b.seq);
+  const blockersFor = (change: AddressChange): Entry[] => [...entries].filter(e => e.screen !== 'pane' && blocks(e, change)).sort((a, b) => a.seq - b.seq);
 
-  const dropRequest = () => { if (request !== null) { request = null; notify(); } };
+  const dropRequest = () => { if (request !== null) { release(request.view); request = null; notify(); } };
 
   return {
     /** Registers a dirty guard; returns its unregister. */
-    register(read: () => UnsavedGuardOptions, options?: { unloadOnly?: boolean }): () => void {
-      const entry: Entry = { read, seq: ++seq, unloadOnly: options?.unloadOnly === true };
+    register(read: () => GuardOptions, screen: GuardedScreen = 'main'): () => void {
+      const entry: Entry = { read, seq: ++seq, screen };
       entries.add(entry);
       syncUnload();
       return () => {
@@ -99,12 +143,28 @@ export function createNavigationGuard() {
         if (request !== null && !request.blockers.some(b => entries.has(b))) dropRequest();
       };
     },
+    /** What a registration `away` answers has changed: the unload question follows, and an open question goes once its own move loses nothing any more. */
+    recheck(): void {
+      syncUnload();
+      const open = request;
+      if (open !== null && !open.blockers.some(b => entries.has(b) && (b.screen !== 'away' || blocks(b, open.change)))) dropRequest();
+    },
     hasDirty: () => entries.size > 0,
     /** True when a dirty registrant would be left by `change`. */
     shouldBlock: (change: AddressChange): boolean => entries.size > 0 && blockersFor(change).length > 0,
+    /** Only input in side screens is asked about. */
+    asksSideOnly: (change: AddressChange): boolean => {
+      const blockers = blockersFor(change);
+      return blockers.length > 0 && blockers.every(({ screen }) => isSidePlace(screen));
+    },
+    /** The id of the first blocking side screen, or null when the first blocker is not a side screen. */
+    firstSideBlocker: (change: AddressChange): string | null => {
+      const first = blockersFor(change)[0];
+      return first && isSidePlace(first.screen) ? sideIdOf(first.screen) : null;
+    },
     pending: (): boolean => request !== null,
-    /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Returns null when nobody blocks. */
-    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; proceed: () => void }): LeaveRequest | null {
+    /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Once `isCurrent` says no, an answer discards nothing. Returns null when nobody blocks. */
+    request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; isCurrent?: () => boolean; proceed: () => void }): LeaveRequest | null {
       const blockers = blockersFor(info.change);
       if (blockers.length === 0) return null;
       const options = blockers.map(blocker => blocker.read()).reverse();
@@ -114,7 +174,7 @@ export function createNavigationGuard() {
         destination: info.destination, message: innermost, via: info.via,
         ...(kind ? { kind } : {}),
         confirm: () => {
-          if (request?.view !== view) return;
+          if (request?.view !== view || info.isCurrent?.() === false) return;
           confirming.add(view);
           request = null;
           try {
@@ -124,12 +184,14 @@ export function createNavigationGuard() {
             info.proceed();
           } finally {
             confirming.delete(view);
+            release(view);
             notify();
           }
         },
         cancel: () => { if (request?.view === view) dropRequest(); },
       };
-      request = { view, blockers };
+      if (request !== null) release(request.view);
+      request = { view, change: info.change, blockers };
       for (const option of options) option.onRequest?.();
       notify();
       return view;
@@ -137,6 +199,7 @@ export function createNavigationGuard() {
     dropRequest,
     subscribe: (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     getRequest: (): LeaveRequest | null => request?.view ?? null,
+    getSnapshot: () => snapshot,
     /** Held navigation work stays active until confirmation finishes replaying, even after the dialog closes. */
     isRequestActive: (view: LeaveRequest): boolean => request?.view === view || confirming.has(view),
     /** An address arrival by Back/Forward the Kernel accepted (not a cancelled or compensated one). */

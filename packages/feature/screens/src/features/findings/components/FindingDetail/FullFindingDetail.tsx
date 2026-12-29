@@ -72,7 +72,6 @@ export function FullFindingDetail({
     actorsById,
     actorsError,
     actorsPending,
-    eligibleOwners,
     managedSystemsById,
     analyticsAreasById,
     linkedVocTitle,
@@ -172,7 +171,6 @@ export function FullFindingDetail({
               actorsById={actorsById}
               actorsError={actorsError}
               actorsPending={actorsPending}
-              eligibleOwners={eligibleOwners}
             />
             <FieldList>
               <FieldRow label="생성자" inset="none">

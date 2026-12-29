@@ -51,6 +51,9 @@
   --color-surface-card: rgb(var(--surface-card));
   --color-surface-card-elevated: rgb(var(--surface-card-elevated));
   --color-surface-band: rgb(var(--surface-band));
+  --color-surface-pane-floor: rgb(var(--surface-pane-floor));
+  /* `--surface-sunken` is a platform token (platform-tokens.css); the separate imports fall back to the same color (#4669). */
+  --color-surface-sunken: rgb(var(--surface-sunken, var(--color-deep-slate)));
 
   /* --- Text tokens --- */
   --color-text-primary: rgb(var(--text-primary));
@@ -79,6 +82,7 @@
   --color-border-card: rgb(var(--border-card));
   --color-border-chrome: rgb(var(--border-chrome));
   --color-border-row: rgb(var(--border-row));
+  --color-border-pane: rgb(var(--border-pane));
 
   /* --- Focus tokens --- */
   --color-focus-ring: rgb(var(--focus-ring));
@@ -86,13 +90,24 @@
 
   /* --- Accent tokens --- */
   --color-accent-primary: rgb(var(--accent-primary));
+  --color-accent-primary-label: rgb(var(--accent-primary-label));
+  --color-accent-primary-soft: rgb(var(--accent-primary-soft));
   --color-accent-info: rgb(var(--accent-info));
+  --color-accent-info-soft: rgb(var(--accent-info-soft));
   --color-accent-warn: rgb(var(--accent-warn));
+  --color-accent-warn-soft: rgb(var(--accent-warn-soft));
   --color-accent-danger: rgb(var(--accent-danger));
+  --color-accent-danger-soft: rgb(var(--accent-danger-soft));
   --color-accent-success: rgb(var(--accent-success));
+  --color-accent-success-soft: rgb(var(--accent-success-soft));
   --color-accent-neutral: rgb(var(--accent-neutral));
+  --color-accent-neutral-soft: rgb(var(--accent-neutral-soft));
   --color-accent-voc: rgb(var(--accent-voc));
   --color-accent-task: rgb(var(--accent-task));
+
+  /* --- Scrims: full colours with their own alpha (#4639) --- */
+  --color-scrim-modal: var(--scrim-modal);
+  --color-scrim-palette: var(--scrim-palette);
 
   /* --- Entity icon tokens (#801) --- */
   --color-entity-icon-voc: rgb(var(--entity-icon-voc));

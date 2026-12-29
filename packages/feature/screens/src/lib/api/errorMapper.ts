@@ -54,7 +54,7 @@ const CATALOG_EN: Partial<Record<ErrorCode, CatalogEntry>> = {
   'validation.immutable_field': { tone: 'error', message: 'This field cannot be changed.' },
   'validation.unexpected_field': { tone: 'error', message: 'The request contains an unsupported field.' },
 
-  'conflict.idempotency_key_reuse': { tone: 'error', message: 'A different action was attempted with the same request key. Refresh and try again.' },
+  'conflict.idempotency_key_reuse': { tone: 'error', message: 'This may already have been processed. Check whether it was applied first.' },
   'conflict.capability_already_granted': { tone: 'info', message: 'This permission is already granted.' },
   'conflict.capability_already_denied': { tone: 'info', message: 'This permission is already denied.' },
   'conflict.permission_request_duplicate': { tone: 'info', message: 'An identical permission request is already in review.' },
@@ -143,7 +143,7 @@ export const CATALOG: Partial<Record<ErrorCode, CatalogEntry>> = {
   'validation.unexpected_field':          { tone: 'error', message: '허용되지 않는 필드가 포함되어 있습니다.' },
 
   // conflict.*
-  'conflict.idempotency_key_reuse':        { tone: 'error', message: '같은 요청 키로 다른 작업을 시도했습니다. 새로고침 후 다시 시도해 주세요.' },
+  'conflict.idempotency_key_reuse':        { tone: 'error', message: '이미 처리됐을 수 있습니다. 반영됐는지 먼저 확인해 주세요.' },
   'conflict.capability_already_granted':   { tone: 'info',  message: '이미 권한이 부여되어 있습니다.' },
   'conflict.capability_already_denied':    { tone: 'info',  message: '이미 권한이 거부되어 있습니다.' },
   'conflict.permission_request_duplicate': { tone: 'info',  message: '동일한 권한 요청이 이미 진행 중입니다.' },
@@ -252,6 +252,15 @@ export function mapUnknownError(
     return errorMapper({ code: 'auth.session_required', message: '' }, opts);
   }
   return errorMapper(undefined, opts);
+}
+
+/**
+ * For a failure shown while the host session is still open. A 401 then says nothing about signing in: the host is
+ * checking the session itself (#4342), so the reader is asked to try again, not to sign in.
+ */
+export function mapHostedError(error: unknown, opts?: { lang?: 'ko' | 'en' }): MappedError {
+  if (error instanceof ApiError && error.status === 401) return errorMapper(undefined, opts);
+  return mapUnknownError(error, opts);
 }
 
 // 501 tombstone for a server-internal unimplemented endpoint; no user copy by design.

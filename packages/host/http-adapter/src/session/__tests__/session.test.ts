@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionStore } from '../session.js';
-import { bootstrapBody, ENVELOPE, json, ready, type Call, type Handler } from '../../__tests__/test-support.js';
+import { bootstrapHttpAdapter } from '../../index.js';
+import { fakeUploadXhr } from '../../__tests__/fake-upload-xhr.js';
+import { bootstrapBody, ENVELOPE, json, ready, server, type Call, type Handler } from '../../__tests__/test-support.js';
 import type { Transport } from '../../calls/transport.js';
 import { toBootstrap } from '../../validate.js';
 
@@ -410,5 +412,146 @@ describe('re-check failure scope', () => {
     await expect(store.recheck()).rejects.toThrow('transport bug');
     // Single-flight is released: the next re-check runs again instead of returning the settled promise.
     await expect(store.recheck()).rejects.toThrow('transport bug');
+  });
+});
+
+describe('a re-check and the queued retry (#4342)', () => {
+  type Reply = Awaited<ReturnType<Transport['send']>>;
+  const reply = (status: number, version = 'v1', csrfToken?: string): Reply => ({ kind: 'response', status, ok: status === 200, correlationId: 'srv-b', text: JSON.stringify(bootstrapBody(version, csrfToken)) });
+  function controlled() {
+    const answers: ((value: Reply) => void)[] = [];
+    const send = vi.fn<Transport['send']>(() => new Promise(resolve => { answers.push(resolve); }));
+    const store = createSessionStore(toBootstrap(bootstrapBody())!, { transport: { send }, pollMs: 1e9, timeoutMs: 1000 });
+    return { store, send, answer: async (value: Reply) => { answers.shift()!(value); await vi.advanceTimersByTimeAsync(0); } };
+  }
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('a check that starts at the retry deadline uses up the queued retry', async () => {
+    const { store, send, answer } = controlled();
+    const stop = store.subscribe(() => undefined);
+    void store.recheck();
+    await answer(reply(503));
+    vi.setSystemTime(Date.now() + 5_000); // the deadline passed, the queued callback has not run yet
+    void store.recheck();
+    expect(send).toHaveBeenCalledTimes(2);
+    await answer(reply(200));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(send).toHaveBeenCalledTimes(2);
+    stop();
+  });
+});
+
+describe('a re-check that answers with another account (#4342)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const answer = (userId: string, version: string, csrfToken: string) => {
+    const body = bootstrapBody(version, csrfToken);
+    body.session.user.id = userId;
+    return body;
+  };
+  /** The cookie's account changes under the page: `state.userId` is whom bootstrap and session-state answer for. */
+  async function page() {
+    const state = { userId: 'u1', version: 'v1', csrf: 't1', apiStatus: 200 };
+    const onSessionLost = vi.fn();
+    const s = server((call) => {
+      if (isBoot(call)) return json(answer(state.userId, state.version, state.csrf));
+      if (call.path.endsWith('/session-state')) return json({ sessionVersion: state.version });
+      return state.apiStatus === 200 ? json(ENVELOPE) : new Response('', { status: state.apiStatus });
+    });
+    const xhr = fakeUploadXhr(() => new Response('', { status: state.apiStatus }));
+    const result = await bootstrapHttpAdapter({ fetch: s.fetch, onSessionLost });
+    if (result.kind !== 'ready') throw new Error('not ready');
+    return { ...s, uploads: xhr.calls, ...result, state, onSessionLost, becomes: (userId: string, version = 'v2', csrf = 't2') => Object.assign(state, { userId, version, csrf }) };
+  }
+
+  it('publishes nothing of the answer and ends this session once with the reason', async () => {
+    const initial = toBootstrap(bootstrapBody())!;
+    const transport: Transport = { send: async () => ({ kind: 'response', status: 200, ok: true, correlationId: 'srv-d', text: JSON.stringify(answer('u2', 'v2', 't2')) }) };
+    const onSessionLost = vi.fn();
+    const onChange = vi.fn();
+    const store = createSessionStore(initial, { transport, pollMs: 1e9, timeoutMs: 1000, onSessionLost });
+    const stop = store.subscribe(onChange);
+    await Promise.all([store.recheck(), store.recheck()]);
+    await store.recheck();
+    expect(onSessionLost).toHaveBeenCalledExactlyOnceWith({ reason: 'account-changed' });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(store.session()).toBe(initial.session);
+    expect(store.csrfToken()).toBe('t1');
+    expect(store.generation()).toBeNull();
+    stop();
+  });
+
+  it('ends the session when only the account differs, with the same version and token', async () => {
+    const { adapter, onSessionLost, confirmSessionLoss, becomes } = await page();
+    becomes('u2', 'v1', 't1');
+    confirmSessionLoss!();
+    await vi.waitFor(() => expect(onSessionLost).toHaveBeenCalledExactlyOnceWith({ reason: 'account-changed' }));
+    expect(adapter.session().user.id).toBe('u1');
+  });
+
+  it('publishes a new version of the same account in place', async () => {
+    const { adapter, onSessionLost, confirmSessionLoss, becomes } = await page();
+    const onChange = vi.fn();
+    const stop = adapter.subscribe(onChange);
+    becomes('u1');
+    confirmSessionLoss!();
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+    expect(onSessionLost).not.toHaveBeenCalled();
+    await adapter.saveAnnotation(NOTE);
+    stop();
+  });
+
+  it('wins over an interrupted upload', async () => {
+    const transport: Transport = { send: async () => ({ kind: 'response', status: 200, ok: true, correlationId: 'srv-e', text: JSON.stringify(answer('u2', 'v2', 't2')) }) };
+    const onSessionLost = vi.fn();
+    const store = createSessionStore(toBootstrap(bootstrapBody())!, { transport, pollMs: 1e9, timeoutMs: 1000, onSessionLost });
+    store.beginUpload();
+    await store.recheck({ reason: 'upload-interrupted' });
+    expect(onSessionLost).toHaveBeenCalledExactlyOnceWith({ reason: 'account-changed' });
+  });
+
+  it('sends no adapter or store call after the session ended, and answers each like a refused one', async () => {
+    const { adapter, store, importLocal, shareSnapshots, addressStates, onSessionLost, confirmSessionLoss, becomes, calls, sent, uploads, state } = await page();
+    const menu = { userId: 'u1', menuId: 'report' };
+    const action = { action: 'a', context: {}, input: {}, idempotencyKey: 'k' } as never;
+    const outcomes = async () => {
+      const file = new Blob(['x']);
+      const settled = await Promise.allSettled([
+        adapter.menuQuery(QUERY),
+        adapter.saveAnnotation(NOTE),
+        adapter.readPreferences!(),
+        adapter.patchPreferences!({ expectedVersion: 1, set: {}, remove: [] } as never),
+        adapter.menuAction!(action),
+        adapter.validateScope('s'),
+        adapter.lookupPeople!(['u1']),
+        adapter.recordUsage([]),
+        adapter.reportClientError({ correlationId: 'req-x' } as never),
+        store.list(menu),
+        store.getDefaultId(menu),
+        importLocal({ importToken: 't', rows: [], defaults: [] }),
+        shareSnapshots.issue({ menuId: 'report', href: '/report?v=1' }),
+        addressStates.put('/report?v=1'),
+        adapter.uploadFile!({ file, name: 'a.txt', idempotencyKey: 'k' } as never),
+      ]);
+      return settled.map((r) => {
+        const value = (r.status === 'fulfilled' ? r.value : r.reason) as { outcome?: string; ok?: boolean; reason?: string; message?: string };
+        return [r.status, value.outcome ?? value.reason ?? '', value.message ?? ''];
+      });
+    };
+    state.apiStatus = 401;
+    const refused = await outcomes();
+    expect(sent().length + uploads.length).toBe(refused.length);
+    expect(refused.filter(([status, outcome, message]) => status === 'fulfilled' && outcome === '' && message === '')).toEqual([]);
+    await vi.waitFor(() => expect(calls.filter(isBoot).length).toBeGreaterThan(1));
+    await tick();
+
+    becomes('u2');
+    confirmSessionLoss!();
+    await vi.waitFor(() => expect(onSessionLost).toHaveBeenCalledOnce());
+    const sentBefore = calls.length;
+    expect(await outcomes()).toEqual(refused);
+    expect(calls.length).toBe(sentBefore);
+    expect(uploads).toHaveLength(1);
+    expect(onSessionLost).toHaveBeenCalledOnce();
   });
 });

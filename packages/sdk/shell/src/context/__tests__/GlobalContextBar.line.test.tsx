@@ -23,6 +23,8 @@ const registry = createRegistry({
   }],
 });
 
+const equipmentAxes = [{ id: 'team', label: { ko: '팀', en: 'Team' }, membershipHistory: false }, { id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }];
+
 const longValue = 'LongValueThatNeedsTruncation';
 let laneWidth: number;
 const bar = () => screen.getByRole('region', { name: '전역 Context' });
@@ -62,7 +64,7 @@ function mount({ returnTo, condition, savedViews, scopeId, pageSummary = [{ key:
   window.history.replaceState(null, '', returnTo ? `${url}&returnTo=${encodeURIComponent(returnTo)}` : url);
   const session = returnTo || scopeId ? testSession(['platform:view']) : undefined;
   const app = <I18nProvider><PlatformProvider registry={registry} savedViews={savedViews} slots={{ contextBar: <GlobalContextBar /> }}
-    equipmentAxes={[{ id: 'team', label: { ko: '팀', en: 'Team' }, membershipHistory: false }, { id: 'maker', label: { ko: '제조사', en: 'Maker' }, membershipHistory: false }]}
+    equipmentAxes={equipmentAxes}
     adapter={testAdapter(session ? { session: () => session, listEquipmentFacts: async () => ({ version: '1', items: [
       { equipmentId: 'E1', room: 'PHOTO', axes: { team: ['T1'] } },
       { equipmentId: 'E2', room: 'PHOTO', axes: { team: ['T2'] } },
@@ -573,6 +575,34 @@ function RecoveryButton() {
   return <button type="button" onClick={open}>조건 열기</button>;
 }
 
+const [home] = registry.menus;
+const applyRegistry = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [{ ...home!, pageType: 'analysis', query: { mode: 'apply' } }] });
+it.each([
+  { from: 'live', menus: registry },
+  { from: 'Apply', menus: applyRegistry },
+])('starts the live line closed when the first applied summary replaces a head the person opened on a page mounted as $from (#4615)', async ({ menus }) => {
+  const user = userEvent.setup();
+  let supply: (items: SummaryItem[]) => void = () => {};
+  function LiveFillPage() {
+    const [items, setItems] = useState<SummaryItem[]>();
+    supply = setItems;
+    return <PlatformPage layout="fill" contextExtension={<input aria-label="집계 단위 입력" />} queryBarExtension={{ appliedPageSummary: items }}><p>본문</p></PlatformPage>;
+  }
+  const adapter = testAdapter();
+  window.history.replaceState(null, '', '/?v=1');
+  const page = (current: typeof registry) => <I18nProvider><PlatformProvider registry={current} equipmentAxes={equipmentAxes} adapter={adapter} slots={{ contextBar: <GlobalContextBar /> }}>
+    <LiveFillPage />
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(page(menus));
+  await user.click(screen.getByRole('button', { name: '페이지 머리 펼치기' }));
+  expect(screen.getByRole('button', { name: '페이지 머리 접기' })).toHaveFocus();
+
+  rerender(page(registry));
+  act(() => supply([{ key: 'grain', label: '집계 단위', value: '시간' }]));
+  expect(within(bar()).getByRole('button', { name: /집계 단위 시간/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('region', { name: '페이지 조건' })).toBeNull();
+});
+
 it('returns focus on Escape and pins the editor in flow outside the sticky header', async () => {
   mount();
   const opener = period();
@@ -589,4 +619,17 @@ it('returns focus on Escape and pins the editor in flow outside the sticky heade
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   expect(pinned).not.toBeInTheDocument();
   expect(opener).toHaveFocus();
+});
+
+for (const strict of [false, true]) it(`moves focus from a chip of a live line that another Scope replaces to the new line's conditions button${strict ? ' in Strict Mode' : ''} (#4819)`, async () => {
+  mount({ scopeId: 'S1', strict });
+  const old = bar();
+  within(old).getByRole('button', { name: '집계 단위 시간' }).focus();
+  expect(old).toContainElement(document.activeElement as HTMLElement);
+  act(() => {
+    window.history.pushState(null, '', window.location.href.replace('scopeId=S1', 'scopeId=S2'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await waitFor(() => { expect(old.isConnected).toBe(false); });
+  expect(within(bar()).getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
 });

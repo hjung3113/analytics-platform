@@ -15,6 +15,7 @@ import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertDevActor } from '../../../test-support/actor-fixtures.js';
+import { testClientAddress } from '../../../test-support/auth.js';
 import { seedSecondWorkspace } from '../../../test-support/seed-second-workspace.js';
 import { createRecordingNotificationDispatcher } from '../../notifications/port.js';
 
@@ -60,6 +61,7 @@ async function loginAs(
 ): Promise<string> {
   const response = await app.inject({
     method: 'POST',
+    remoteAddress: testClientAddress(externalId),
     url: '/auth/mock-login',
     headers: { 'user-agent': userAgent },
     payload: { external_id: externalId },

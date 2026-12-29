@@ -160,11 +160,11 @@ describe('Kernel blocked screens (#1893, 06 §26)', () => {
     expect(screen.getByRole('main')).toHaveFocus();
   });
 
-  it('leaves arrival focus for the final menu title while the metric version is stamped', () => {
+  it('leaves arrival focus for the final menu title while the metric version is stamped', async () => {
     mount();
     act(() => { platform.navigate('/mars/metric?v=1&metricId=CT', { focus: 'page' }); });
     expect(new URLSearchParams(window.location.search).get('metricVersion')).toBe('7');
-    expect(within(screen.getByRole('main')).getByRole('heading', { level: 1, name: '지표 화면' })).toHaveFocus();
+    expect(await within(screen.getByRole('main')).findByRole('heading', { level: 1, name: '지표 화면' })).toHaveFocus();
   });
 
   it('does not move focus to the new title when permission alone recovers before the dialog gate opens', () => {
@@ -424,6 +424,24 @@ describe('Kernel blocked screens: next actions (#1940)', () => {
     const main = within(screen.getByRole('main'));
     expect(main.getByRole('link', { name: '운영 콘솔에서 직접 부여' })).toHaveAttribute('href', grantHref);
     expect(main.getAllByRole('link').map(link => link.textContent)).toEqual(['권한 요청', '운영 콘솔에서 직접 부여', '홈으로']);
+  });
+
+  it('moves the focus of the console link to the request when the next answer drops the link (#4971)', () => {
+    let drop!: () => void;
+    const Pending: AccessRequestSlot['Pending'] = ({ children }) => {
+      const [allowed, setAllowed] = useState(true);
+      drop = () => { setAllowed(false); };
+      return <>{children({
+        pending: false, statusHref: null, requestHref: '/permission-requests?new=1', ...(allowed ? { grantHref: '/operations/permission-grants?v=1' } : {}),
+      })}</>;
+    };
+    mountWith('/mars/equipment?v=1', { accessRequest: { ...slot, Pending } });
+    const main = within(screen.getByRole('main'));
+    const grant = main.getByRole('link', { name: '운영 콘솔에서 직접 부여' });
+    grant.focus();
+    act(drop);
+    expect(grant.isConnected).toBe(false);
+    expect(main.getByRole('link', { name: '권한 요청' })).toHaveFocus();
   });
 
   it('without grantHref the menu card offers no console link (#3764)', () => {
