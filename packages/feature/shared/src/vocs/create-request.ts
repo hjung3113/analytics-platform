@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { SOURCE_CONTEXTS } from '../enums/voc.js';
 
 import { isTipTapDocBlank } from './rich-content.js';
+import { vocScreenContextSchema } from './screen-context.js';
 
 export { SOURCE_CONTEXTS } from '../enums/voc.js';
 export const sourceContextSchema = z.enum(SOURCE_CONTEXTS);
@@ -74,6 +75,8 @@ export const createVocRequestSchema = z.object({
   attachment_ids: attachmentIdsSchema.optional(),
   // Optional client error id (#606); absent stays absent (stored null).
   trace_id: vocTraceIdSchema.optional(),
+  // Optional screen context captured when filing (#4694); absent stays absent (stored null).
+  screen_context: vocScreenContextSchema.optional(),
   owner_user_id: z.string().uuid().nullable().optional(),
   owner_team_id: z.string().uuid().nullable().optional(),
 });

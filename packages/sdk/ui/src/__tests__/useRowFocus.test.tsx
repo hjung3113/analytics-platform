@@ -23,6 +23,12 @@ function List({ rows: given, keep = false, disableOnPress = false }: { rows: str
   </div>;
 }
 
+/** Rows told apart by their place, as in a form's list. */
+function ByPlace({ rows }: { rows: string[] }) {
+  const control = useRowFocus();
+  return rows.map((row, at) => <button key={at} type="button" ref={control} aria-label={`remove ${row}`} />);
+}
+
 const button = (name: string) => screen.getByRole('button', { name });
 const focused = () => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent;
 const press = async (name: string) => { button(name).focus(); await act(async () => { fireEvent.click(button(name)); }); };
@@ -250,6 +256,36 @@ describe('useRowFocus (#5063)', () => {
     expect(focused()).toBe('remove c');
   });
 
+  it('a press while nobody has the focus goes to the next row also where rows are told apart by their place', async () => {
+    const view = render(<ByPlace rows={['a', 'b', 'c']} />);
+    await act(async () => { fireEvent.click(screen.getAllByRole('button')[1]!); });
+    await act(async () => { view.rerender(<ByPlace rows={['a', 'c']} />); });
+    expect(focused()).toBe('remove c');
+  });
+
+  it.each([
+    ['only moves the focus', () => { button('no').focus(); }, 'remove c'],
+    ['presses its button', () => { fireEvent.pointerDown(button('no')); button('no').focus(); fireEvent.click(button('no')); }, 'remove c'],
+    ['presses its button where a button takes no focus', () => { fireEvent.pointerDown(button('no')); (document.activeElement as HTMLElement).blur(); fireEvent.click(button('no')); }, 'remove c'],
+    ['presses its button with a key', () => { button('no').focus(); fireEvent.keyDown(button('no'), { key: 'Enter' }); fireEvent.click(button('no')); }, 'remove c'],
+    ['was on another row in between', () => { button('remove a').focus(); button('no').focus(); }, 'remove c'],
+    ['presses a key that does nothing', () => { fireEvent.keyDown(button('yes'), { key: 'ArrowDown' }); }, null],
+  ] as const)('goes to the next row as the dialog closes when the row left before it, and the person %s', async (_, does, target) => {
+    function Asked({ rows, asking }: { rows: string[]; asking: string | null }) {
+      const control = useRowFocus();
+      return <>{rows.map(row => <button key={row} type="button" ref={control} aria-label={`remove ${row}`} aria-controls={asking === row ? 'ask' : undefined} />)}
+        {asking && <div id="ask"><button type="button">yes</button><button type="button">no</button></div>}</>;
+    }
+    const view = render(<Asked rows={['a', 'b', 'c']} asking="b" />);
+    button('yes').focus();
+    await act(async () => { view.rerender(<Asked rows={['a', 'c']} asking="b" />); });
+    expect(focused()).toBe('yes');
+    act(does);
+    await act(async () => { view.rerender(<Asked rows={['a', 'c']} asking={null} />); });
+    if (target) expect(focused()).toBe(target);
+    else expect(document.activeElement).toBe(document.body);
+  });
+
   it('a row that left while the surface was hidden gives no focus as the surface is shown again', async () => {
     const view = render(<Activity mode="visible"><List rows={['a', 'b', 'c']} keep /></Activity>);
     button('remove b').focus();
@@ -258,6 +294,16 @@ describe('useRowFocus (#5063)', () => {
     await act(async () => { view.rerender(<Activity mode="hidden"><List rows={['a', 'c']} keep /></Activity>); });
     await act(async () => { view.rerender(<Activity mode="visible"><List rows={['a', 'c']} keep /></Activity>); });
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it.each([
+    ['the last shown row', ['a', 'b'], 'b', ['a', 'c'], 'remove c'],
+    ['the first shown row', ['a', 'b'], 'a', ['x', 'b'], 'remove x'],
+  ])('goes to a row that moves into the place of %s', async (_, rows, row, after, target) => {
+    const view = render(<List rows={rows} keep />);
+    button(`remove ${row}`).focus();
+    await act(async () => { view.rerender(<List rows={after} keep />); });
+    expect(focused()).toBe(target);
   });
 
   it('skips rows that leave together', async () => {
@@ -405,7 +451,8 @@ describe('useRowFocus (#5063)', () => {
       const stays = before === 'elsewhere' || before === 'c' || (before === 'b' && left === 'a');
       const rows = ['a', 'b', 'c'].filter(row => !left.includes(row));
       view.rerender(<Page rows={rows} />);
-      const expected = stays ? before : person.on && left.includes(person.on) ? rows[0] : null;
+      // A row that stays has its own control take the focus, as where rows are told apart by their place.
+      const expected = stays ? before : person.on && left.includes(person.on) ? rows[0] : person.on;
       const now = document.activeElement?.getAttribute('aria-label') ?? null;
       if (now !== expected) wrong.push(`${[first, second, third].filter(Boolean).join(' > ')}, ${left} leaves: ${now}, not ${expected}`);
       cleanup();

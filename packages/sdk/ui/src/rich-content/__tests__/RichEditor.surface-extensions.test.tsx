@@ -133,7 +133,7 @@ describe('RichEditor surface extension registration', () => {
   });
 
   // #1167: the extension only decorates the DOM; the drawing CSS lives in @ap/ui's compat.css
-  // (consumer-contract.test.ts compiles the documented recipe and asserts the rule). Here we pin
+  // (consumer-contract.node.test.ts compiles the documented recipe and asserts the rule). Here we pin
   // the decoration side: the configured text lands on the empty editor's first node, so the CSS
   // selector `.rich-editor .is-editor-empty:first-child::before` has something to draw.
   it('decorates the empty editor first node with the configured placeholder', async () => {

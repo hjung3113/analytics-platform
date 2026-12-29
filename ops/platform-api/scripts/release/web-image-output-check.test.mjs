@@ -87,3 +87,36 @@ test('refuses a missing image argument before calling docker', () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /usage/);
 });
+
+test('scans a build output folder without docker, with the same allowed origins', () => {
+  const dist = mkdtempSync(join(tmpdir(), 'ap-web-dist-test-'));
+  const run = () =>
+    spawnSync(process.execPath, [script, '--dir', dist], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: '' },
+    });
+  try {
+    writeFileSync(join(dist, 'index.html'), '');
+    writeFileSync(join(dist, 'app.js'), 'new URL(p,"https://recovery.internal")');
+    const clean = run();
+    assert.equal(clean.status, 0, clean.stderr);
+    writeFileSync(join(dist, 'app.js'), 'new URL(p,"https://other.internal")');
+    const failed = run();
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /app\.js: external origin https:\/\/other\.internal/);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+
+test('refuses --dir without a folder, and a folder with nothing in it', () => {
+  assert.equal(spawnSync('node', [script, '--dir'], { encoding: 'utf8' }).status, 2);
+  const empty = mkdtempSync(join(tmpdir(), 'ap-web-dist-test-'));
+  try {
+    const result = spawnSync('node', [script, '--dir', empty], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /no index\.html/);
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});

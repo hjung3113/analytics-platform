@@ -61,6 +61,7 @@ import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
 import { ComposerReplyPreview } from './ComposerReplyPreview';
 import { ReporterReplyToolbar } from './rich-toolbars/ReporterReplyToolbar';
+import { useComposerHold } from './useComposerHold';
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
@@ -77,6 +78,8 @@ export interface ReporterReplyComposerProps {
   guardedByParent?: boolean;
   /** Reports non-body edits (attachments) to a parent composer guard. */
   onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Reports that the surface must stay shown (`useComposerHold`). Must be stable (a state setter). */
+  onHeldChange?: (held: boolean) => void;
   /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
   discardGeneration?: number;
 }
@@ -102,6 +105,7 @@ export function ReporterReplyComposer({
   onPosted,
   guardedByParent = false,
   onExtraDirtyChange,
+  onHeldChange,
   discardGeneration = 0,
 }: ReporterReplyComposerProps): ReactElement {
   const queryClient = useQueryClient();
@@ -122,10 +126,12 @@ export function ReporterReplyComposer({
   }
 
   const [previewOpen, setPreviewOpen] = useState(false);
+  const submitInFlightRef = useRef(false);
 
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = useState(false);
+  const [failedAttachments, setFailedAttachments] = useState(0);
   // #354: bumped on send success so the dropzone drops only the rows the server
   // has now linked to the sent reply.
   const [attachmentReset, setAttachmentReset] = useState<{ token: number; serverIds: readonly string[] }>({
@@ -212,6 +218,7 @@ export function ReporterReplyComposer({
 
   const mutation = useVocReporterReplyMutation({
     onSuccess: (_data, vars) => {
+      submitInFlightRef.current = false;
       draftRevision.markSucceeded(vars.idempotencyKey);
       queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
       const linkedIds = sentAttachmentIdsRef.current;
@@ -227,6 +234,8 @@ export function ReporterReplyComposer({
       onPosted?.('public');
     },
     onError: (error, vars) => {
+      submitInFlightRef.current = false;
+      draftRevision.markFailed(error, vars.idempotencyKey);
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
         void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });
@@ -238,11 +247,14 @@ export function ReporterReplyComposer({
     },
   });
 
+  useComposerHold(draftRevision, mutation.isPending, failedAttachments, onHeldChange);
+
   function handleSubmit() {
     if (
       !draftDoc ||
       draftRevision.isConflictLocked ||
       mutation.isPending ||
+      submitInFlightRef.current ||
       attachmentsUploading ||
       editorUpload.isUploading
     ) {
@@ -254,6 +266,7 @@ export function ReporterReplyComposer({
     sentAttachmentIdsRef.current = attachmentIds;
     // The reply allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
+    submitInFlightRef.current = true;
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
@@ -334,6 +347,7 @@ export function ReporterReplyComposer({
         testId="reporter-reply-attachment-dropzone"
         onChange={handleAttachmentIdsChange}
         onUploadingChange={handleAttachmentsUploadingChange}
+        onErrorCountChange={setFailedAttachments}
         resetToken={attachmentReset.token}
         resetServerIds={attachmentReset.serverIds}
         discardToken={attachmentDiscardToken}

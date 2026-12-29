@@ -149,6 +149,7 @@ export function createIdempotencyService() {
     handler: () => Promise<IdempotentResult<TBody>>,
     options?: RecordOptions & {
       beforeReplay?: (stored: IdempotentResult<TBody>) => Promise<TBody | undefined> | Promise<void>;
+      toStoredBody?: (body: TBody) => unknown;
     },
   ): Promise<IdempotentResult<TBody>> {
     // FO ADR-0015 race-surface amendment: serialise first-time retries with the
@@ -172,7 +173,8 @@ export function createIdempotencyService() {
     }
 
     const response = await handler();
-    await record(tx, actorId, key, requestHash, response.status, response.body, options);
+    const bodyToStore = options?.toStoredBody ? options.toStoredBody(response.body) : response.body;
+    await record(tx, actorId, key, requestHash, response.status, bodyToStore, options);
     return response;
   }
 

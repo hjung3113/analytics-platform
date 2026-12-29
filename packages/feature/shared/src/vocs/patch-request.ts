@@ -19,6 +19,8 @@ export const FORBIDDEN_PATCH_FIELDS = [
   'reporter_id',
   'workspace_id',
   'primary_managed_system_id',
+  // Write-once at create (#4694); immutable after filing.
+  'screen_context',
   // Excluded from Slice 3 (Q5 resolved: cluster CRUD in Slice 3+).
   'cluster_decision',
 ] as const;
@@ -34,6 +36,7 @@ export const FORBIDDEN_PATCH_FIELD_ERROR_CODES: Readonly<Record<ForbiddenPatchFi
   reporter_id: 'validation.unexpected_field',
   workspace_id: 'validation.unexpected_field',
   primary_managed_system_id: 'validation.unexpected_field',
+  screen_context: 'validation.unexpected_field',
   cluster_decision: 'validation.unexpected_field',
 };
 

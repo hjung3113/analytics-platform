@@ -27,6 +27,7 @@ import { DirtyConfirmation } from '@ap/ui';
 import { X } from 'lucide-react';
 import * as React from 'react';
 import { ComposerTabs } from './ComposerTabs';
+import type { ConversationTabSignal } from './ConversationTimeline';
 import { InternalCommentComposer } from './InternalCommentComposer';
 import { PublicUpdateComposer } from './PublicUpdateComposer';
 import { ReporterReplyComposer } from './ReporterReplyComposer';
@@ -65,6 +66,8 @@ export interface ComposerSectionProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Successful posts select 공개, or 내부 for an internal comment with canTriage. */
   onConversationPosted?: (tab: 'public' | 'internal') => void;
+  /** The latest conversation tab the person chose; the field moves to that side unless the surface shown holds something unsent. */
+  chosenSignal?: ConversationTabSignal;
   /** Registers a discard callback so a parent route guard drops all composer drafts on 버리기. */
   onRegisterDiscard?: (discard: (() => void) | null) => void;
 }
@@ -78,6 +81,7 @@ export function ComposerSection({
   onCloseRequest,
   onDirtyChange,
   onConversationPosted,
+  chosenSignal,
   onRegisterDiscard,
 }: ComposerSectionProps): React.ReactElement | null {
   const visibility = useComposerVisibility(voc, me, canTriage);
@@ -103,6 +107,10 @@ export function ComposerSection({
   const [publicExtraDirty, setPublicExtraDirty] = React.useState(false);
   const [replyExtraDirty, setReplyExtraDirty] = React.useState(false);
   const [internalExtraDirty, setInternalExtraDirty] = React.useState(false);
+  // What `useComposerHold` reports: holds the surface in place, but is no reason to ask before closing.
+  const [publicHeld, setPublicHeld] = React.useState(false);
+  const [replyHeld, setReplyHeld] = React.useState(false);
+  const [internalHeld, setInternalHeld] = React.useState(false);
   const [discardGeneration, setDiscardGeneration] = React.useState(0);
   const sectionRef = React.useRef<HTMLDivElement>(null);
   const focusWasInActiveSurfaceRef = React.useRef(false);
@@ -149,6 +157,26 @@ export function ComposerSection({
     setPublicExtraDirty(false);
     setReplyExtraDirty(false);
     setInternalExtraDirty(false);
+  }
+
+  // #4988: each choice is used once, when it is made; one the field could not follow is not kept for later.
+  const [seenChosenSeq, setSeenChosenSeq] = React.useState(chosenSignal?.seq);
+  if (seenChosenSeq !== chosenSignal?.seq) {
+    setSeenChosenSeq(chosenSignal?.seq);
+    const target =
+      chosenSignal?.tab === 'internal'
+        ? 'internal'
+        : effectiveActiveTab !== 'internal'
+          ? effectiveActiveTab
+          : getDefaultTab();
+    const holdsUnsent =
+      !isTipTapDocStructurallyEmpty(draft.state[effectiveActiveTab]) ||
+      {
+        public: publicExtraDirty || publicHeld,
+        reply: replyExtraDirty || replyHeld,
+        internal: internalExtraDirty || internalHeld,
+      }[effectiveActiveTab];
+    if (chosenSignal && isSurfaceVisible(target) && !holdsUnsent) setActiveTab(target);
   }
 
   // REV-1 #6: notify parent panel whenever dirty state changes.
@@ -253,6 +281,7 @@ export function ComposerSection({
               onDraftChange={(doc) => draft.setDraft('public', doc)}
               guardedByParent
               onExtraDirtyChange={setPublicExtraDirty}
+              onHeldChange={setPublicHeld}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
             />
           </div>
@@ -267,6 +296,7 @@ export function ComposerSection({
               onDraftChange={(doc) => draft.setDraft('reply', doc)}
               guardedByParent
               onExtraDirtyChange={setReplyExtraDirty}
+              onHeldChange={setReplyHeld}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
             />
           </div>
@@ -281,6 +311,7 @@ export function ComposerSection({
               onDraftChange={(doc) => draft.setDraft('internal', doc)}
               guardedByParent
               onExtraDirtyChange={setInternalExtraDirty}
+              onHeldChange={setInternalHeld}
               {...(onConversationPosted
                 ? { onCommentAdded: () => onConversationPosted('internal') }
                 : {})}

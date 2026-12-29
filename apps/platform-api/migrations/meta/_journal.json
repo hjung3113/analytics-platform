@@ -1296,6 +1296,13 @@
       "when": 1798325486036,
       "tag": "0184_site_room_declared_capabilities",
       "breakpoints": true
+    },
+    {
+      "idx": 185,
+      "version": "7",
+      "when": 1798559484289,
+      "tag": "0185_voc_screen_context",
+      "breakpoints": true
     }
   ]
 }

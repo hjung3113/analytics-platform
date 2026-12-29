@@ -3,7 +3,7 @@ import { catalogMessages, commonMessages, itemMessages, searchMessages, specMess
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronUp, Pencil, Plus, X } from 'lucide-react';
 import { useI18n, useMenuQuery } from '@ap/kernel';
-import { Button, FieldLabel, FocusTooltip, FormField, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
+import { Button, FieldLabel, FocusTooltip, FormField, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge, useRowFocus } from '@ap/ui';
 import { ITEM_RELATION_LIMITS, modelSpecEndpoint } from '../../endpoints';
 import { eventsOf, eventIdentity } from '../spec/specModel';
 import { EventKeyPicker } from './EventKeyPicker';
@@ -24,11 +24,11 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
   const { tx } = useI18n();
   const uid = useId(), [expanded, setExpanded] = useState<number | null>(null);
   const root = useRef<HTMLElement>(null), addButton = useRef<HTMLButtonElement>(null);
-  const focusRequest = useRef<{ index: number } | 'add' | null>(null);
+  const removeFocus = useRowFocus(addButton);
+  const focusRequest = useRef<{ index: number } | null>(null);
   useLayoutEffect(() => {
     const request = focusRequest.current;
-    if (request === 'add') addButton.current?.focus();
-    else if (request) {
+    if (request) {
       const row = root.current?.querySelector(`[data-relation-index="${request.index}"]`);
       const control = row?.querySelector<HTMLButtonElement>('[data-relation-input]') ?? row?.querySelector<HTMLButtonElement>('[data-relation-edit]') ?? addButton.current;
       control?.focus();
@@ -37,7 +37,6 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
   }, [expanded, rows.length]);
   const patch = (index: number, change: Partial<RelationRow>) => onChange(rows.map((row, at) => at === index ? { ...row, ...change } : row));
   const remove = (index: number) => {
-    focusRequest.current = rows.length === 1 ? 'add' : { index: Math.min(index, rows.length - 2) };
     onChange(rows.filter((_, at) => at !== index));
     setExpanded(current => current === null || current === index ? null : current > index ? current - 1 : current);
   };
@@ -51,7 +50,7 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
       const target = row.target || 'Event B';
       return <fieldset key={index} data-relation-index={index} aria-label={name} className="min-w-0 rounded-md border border-border-subtle bg-surface-card p-3">
         <legend className="flex items-center gap-2 px-1 text-xs font-semibold text-text-secondary">
-          {name}<Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${name} ${tx(itemMessages.remove)}`} onClick={() => remove(index)}><X className="size-3.5" aria-hidden /></Button>
+          {name}<Button ref={removeFocus} type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${name} ${tx(itemMessages.remove)}`} onClick={() => remove(index)}><X className="size-3.5" aria-hidden /></Button>
           {editing && <RelationCollapseButton label={collapseLabel} onCollapse={() => { focusRequest.current = { index }; setExpanded(null); }} />}
         </legend>
         {editing ? <div className="grid gap-2">

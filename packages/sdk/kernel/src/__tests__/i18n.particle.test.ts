@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONTEXT_LABELS } from '../context/contextLabels';
-import { objectParticle, queryMissingSentence, URL_FIELD_NAMES, userFacingEntries } from '../i18n';
+import { objectParticle, queryMissingSentence, subjectParticle, URL_FIELD_NAMES, userFacingEntries } from '../i18n';
 
 describe('objectParticle', () => {
   it.each([['공정', '을'], ['기간', '을'], ['지표', '를'], ['Scope', '를'], ['PPID', '를'], ['', '를']] as const)('%s → %s', (name, particle) => {
@@ -8,11 +8,27 @@ describe('objectParticle', () => {
   });
 });
 
+describe('subjectParticle', () => {
+  it.each([['공정', '이'], ['설비 선택', '이'], ['지표', '가'], ['EQP', '가'], ['Scope', '가'], ['', '가']] as const)('%s → %s', (name, particle) => {
+    expect(subjectParticle(name)).toBe(particle);
+  });
+});
+
 describe('queryMissingSentence', () => {
-  it('fills the label and particle in ko and leaves en unchanged', () => {
-    expect(queryMissingSentence('ko', { ko: '공정', en: 'Process' })).toBe('공정을 선택하세요');
-    expect(queryMissingSentence('ko', { ko: '지표', en: 'Metric' })).toBe('지표를 선택하세요');
-    expect(queryMissingSentence('en', { ko: '공정', en: 'Process' })).toBe('Select Process');
+  it('names the label with its subject particle in ko and says it is required in en (#5059)', () => {
+    expect(queryMissingSentence('ko', { ko: '공정', en: 'Process' })).toBe('공정이 필요합니다');
+    expect(queryMissingSentence('ko', { ko: '지표', en: 'Metric' })).toBe('지표가 필요합니다');
+    expect(queryMissingSentence('en', { ko: '공정', en: 'Process' })).toBe('Process is required');
+  });
+  it.each([
+    ['설비 선택', '설비 선택이 필요합니다'],
+    ['EQP', 'EQP가 필요합니다'],
+  ] as const)('particles the name that ends in %s by its last letter', (label, sentence) => {
+    expect(queryMissingSentence('ko', { ko: label, en: label })).toBe(sentence);
+    expect(queryMissingSentence('en', { ko: label, en: label })).toBe(`${label} is required`);
+  });
+  it('never writes the particle in parentheses', () => {
+    for (const label of ['공정', '지표', '설비 선택', 'EQP']) expect(queryMissingSentence('ko', { ko: label, en: label })).not.toMatch(/\([가이]\)/);
   });
 });
 
