@@ -2,6 +2,7 @@ import { type QueryClient, useQuery } from '@tanstack/react-query';
 
 import { resolveActors } from '../../../lib/api/actors';
 import { fetchEveryAnalyticsAreaPage } from '../../../lib/api/analytics-areas-all';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 
 export const AA_KEY = ['analytics-areas'] as const;
@@ -10,6 +11,7 @@ export function useManagedSystemsList(includeArchived: boolean) {
   return useQuery({
     queryKey: ['managed-systems', { includeArchived }] as const,
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived, signal }),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchManagedSystems>>>(),
     retry: false,
   });
 }
@@ -26,6 +28,7 @@ export function useAnalyticsAreasList(
         includeArchived,
         signal,
       }),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchEveryAnalyticsAreaPage>>>(),
     retry: false,
   });
 }

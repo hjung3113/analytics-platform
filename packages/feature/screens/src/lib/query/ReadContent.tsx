@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from 'react';
 
-import { RereadFailedNotice, rereadFailure, type RereadQuery } from '../../components/RereadFailedNotice';
+import { RereadFailedNotice, rereadFailure, type RereadNoticeCopy, type RereadQuery } from '../../components/RereadFailedNotice';
 import { withdrawsRecord } from './refused-read';
 
 type ContentRead<T> = {
@@ -37,10 +37,12 @@ export function ReadContent<T>({
 export function ReadContentRegion({
   reads,
   detailRef,
+  noticeCopy,
   className,
   children,
 }: {
   reads: RereadQuery[];
+  noticeCopy?: RereadNoticeCopy | undefined;
   detailRef: RefObject<HTMLDivElement | null>;
   className?: string;
   children: ReactNode;
@@ -52,7 +54,7 @@ export function ReadContentRegion({
   const failure = rereadFailure(...keptFailures);
   return (
     <div ref={detailRef} tabIndex={-1} className={className}>
-      {failure && <RereadFailedNotice failure={failure} detailRef={detailRef} />}
+      {failure && <RereadFailedNotice failure={failure} detailRef={detailRef} copy={noticeCopy} />}
       {children}
     </div>
   );

@@ -95,6 +95,8 @@ export function AnalyticsAreasCatalog({
   pending,
   areasIsError,
   areasError,
+  onRetryAreas,
+  canAddArea,
   systems,
   renderedSystems,
   areasByMs,
@@ -110,6 +112,8 @@ export function AnalyticsAreasCatalog({
   pending: boolean;
   areasIsError: boolean;
   areasError: unknown;
+  onRetryAreas: () => void;
+  canAddArea: boolean;
   systems: ManagedSystemDto[];
   renderedSystems: ManagedSystemDto[];
   areasByMs: Map<string, AnalyticsAreaDto[]>;
@@ -144,9 +148,12 @@ export function AnalyticsAreasCatalog({
         {pending ? (
           <p className="text-sm text-text-muted">불러오는 중…</p>
         ) : areasIsError ? (
-          <p className="text-sm text-accent-danger" data-testid="aa-list-error">
-            오류: {envelopeMessage(areasError)}
-          </p>
+          <div className="flex items-center gap-2">
+            <p role="alert" className="text-sm text-accent-danger" data-testid="aa-list-error">
+              오류: {envelopeMessage(areasError)}
+            </p>
+            <Button size="sm" variant="secondary" onClick={onRetryAreas}>다시 시도</Button>
+          </div>
         ) : systems.length === 0 ? (
           <div
             className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
@@ -180,6 +187,7 @@ export function AnalyticsAreasCatalog({
                 resolved={resolved}
                 onRowClick={onRowClick}
                 onAddArea={() => onAddArea(m.id)}
+                canAddArea={canAddArea}
               />
             ))}
           </div>
@@ -195,12 +203,14 @@ function GroupCard({
   resolved,
   onRowClick,
   onAddArea,
+  canAddArea,
 }: {
   ms: ManagedSystemDto;
   areas: AnalyticsAreaDto[];
   resolved: ResolveActorsResponse | undefined;
   onRowClick: (a: AnalyticsAreaDto, trigger: HTMLElement) => void;
   onAddArea: () => void;
+  canAddArea: boolean;
 }) {
   const mark = scopeMark(ms.slug, ms.name);
   return (
@@ -217,6 +227,7 @@ function GroupCard({
         <Button
           variant="subtle"
           size="sm"
+          disabled={!canAddArea}
           onClick={onAddArea}
           data-testid={`aa-add-area-${ms.slug}`}
         >

@@ -1,3 +1,5 @@
+import { rereadFailure } from '../../../components/RereadFailedNotice';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 import type { PickerOption } from '../../../ui/index';
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -52,6 +54,13 @@ export function AnalyticsAreasBody({
 
   const msQuery = useManagedSystemsList(includeArchived);
   const aaQuery = useAnalyticsAreasList(managedSystemId, includeArchived);
+
+  const confirmedEditTarget = editTarget && aaQuery.isSuccess
+    ? aaQuery.data.items.find(area => area.id === editTarget.id)
+    : undefined;
+  const editReadFailure = rereadFailure(aaQuery);
+  const registerReadFailure = rereadFailure(msQuery);
+  if (editTarget && withdrawsRecord(aaQuery.error)) setEditTarget(null);
 
   const systems = useMemo(() => msQuery.data?.items ?? [], [msQuery.data]);
   const renderedSystems = useMemo(
@@ -127,6 +136,8 @@ export function AnalyticsAreasBody({
         pending={aaQuery.isPending || msQuery.isPending}
         areasIsError={aaQuery.isError}
         areasError={aaQuery.error}
+        onRetryAreas={() => void aaQuery.refetch()}
+        canAddArea={msQuery.isSuccess}
         systems={systems}
         renderedSystems={renderedSystems}
         areasByMs={areasByMs}
@@ -140,6 +151,8 @@ export function AnalyticsAreasBody({
       <RegisterDialog
         ctx={registerCtx}
         msOptions={msOptions}
+        canWrite={msQuery.isSuccess}
+        readFailure={registerReadFailure}
         onOpenChange={(open) => setRegisterCtx({ open, msId: open ? registerCtx.msId : null })}
         onSaved={async () => {
           setRegisterCtx({ open: false, msId: null });
@@ -155,7 +168,9 @@ export function AnalyticsAreasBody({
               resolved: resolveQuery.data,
               ...(titleInHeader ? { titleInHeader } : {}),
               onClose: requestCloseDetail,
+              canEdit: aaQuery.isSuccess,
               onEdit: (area) => {
+                if (!aaQuery.isSuccess) return;
                 closeDetail();
                 setEditTarget(area);
               },
@@ -171,7 +186,9 @@ export function AnalyticsAreasBody({
           onOpenChange={(open) => {
             if (!open) closeDetail();
           }}
+          canEdit={aaQuery.isSuccess}
           onEdit={(area) => {
+            if (!aaQuery.isSuccess) return;
             closeDetail();
             setEditTarget(area);
           }}
@@ -179,7 +196,9 @@ export function AnalyticsAreasBody({
       ) : null}
 
       <EditDialog
-        target={editTarget}
+        target={confirmedEditTarget ?? editTarget}
+        canWrite={confirmedEditTarget !== undefined}
+        readFailure={editReadFailure}
         onOpenChange={(open) => {
           if (!open) setEditTarget(null);
         }}

@@ -490,8 +490,10 @@ belongs in all-history with label `철회` and no decisions. Selection or revisi
 changes clear decision/risk drafts; stale conflicts refetch, latch an inline
 review notice above the form until the Admin picks a new action, and require fresh
 review, never auto-submit. `selected-permission-request-detail.tsx` uses a per-ID selected query;
-loading/error has no decision controls and retains URL selection. Drafts, mutation
-state and intent keys start fresh on ID or revision change; an unchanged
+the initial load retains URL selection. A transient failure keeps the single or
+batch review body and draft with retry. The decision controls require successful
+detail reads for every member. A refusal withdraws the affected review body. Drafts,
+mutation state and intent keys start fresh on ID or revision change; an unchanged
 background refetch (same ID and revision) must preserve them. A successful review
 refreshes to a new revision, which starts the next draft fresh. When a same-ID
 revision refetch resets a non-empty Admin draft, the decision area shows an inline
@@ -518,7 +520,10 @@ scope is omitted. Terminal requests retain the section with
 `현재 상태 기준`: these are current facts, not a snapshot of the original decision.
 
 `/admin/permissions/grants` stays `ListShell` with its existing grants/denies tabs.
-Its `권한 부여` primary action opens a feature-local form; direct-grant success
+Revocation and deny lift require a successful read of the relevant list and
+its selected record. A grant returned by direct creation can appear in the
+list before a read confirms it. A failed re-read keeps the visible record and reason draft
+with retry. Its `권한 부여` primary action opens a feature-local form; direct-grant success
 selects the actual returned grant in the grants tab while preserving URL/history
 semantics. Server options, explicit workspace administrative governance,
 `permission_self_approval`, reason and optional expiry govern submission. When

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
@@ -153,7 +153,7 @@ function renderBridge({
       </HostHarness>
     </QueryClientProvider>,
   );
-  return { onNavigate, requests };
+  return { client, onNavigate, requests };
 }
 
 describe('Analytics Areas host seam', () => {
@@ -302,4 +302,51 @@ describe('Analytics Areas host seam', () => {
     expect(await screen.findByTestId('aa-slide-over')).toBeInTheDocument();
     expect(screen.queryByTestId('host-aa-detail')).not.toBeInTheDocument();
   });
+});
+
+
+test.each(['detail', 'draft'] as const)('closes Analytics Area writes from a kept %s', async (stage) => {
+  let fails = false;
+  const { client } = renderBridge({
+    initialSearch: { selected: AREA_ONE_ID },
+    areasResponse: () => fails
+      ? jsonResponse({ code: 'test.unavailable', message: 'unavailable' }, 503)
+      : jsonResponse({ items: [AREA_ONE, AREA_TWO], total: 2 }),
+  });
+  const edit = await screen.findByRole('button', { name: 'Area One 수정' });
+  if (stage === 'draft') {
+    fireEvent.click(edit);
+    fireEvent.change(screen.getByTestId('aa-name-input-area-one'), { target: { value: 'Area draft' } });
+  }
+  fails = true;
+  await act(() => client.invalidateQueries({ queryKey: ['analytics-areas'] }));
+  if (stage === 'detail') {
+    await waitFor(() => expect(edit).toBeDisabled());
+  } else {
+    const save = screen.getByTestId('aa-save-area-one');
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(screen.getByTestId('aa-archive-area-one')).toBeDisabled();
+    expect(screen.getByTestId('aa-name-input-area-one')).toHaveValue('Area draft');
+  }
+});
+
+
+test.each(['opener', 'draft'] as const)('closes Analytics Area creation from a kept system in the %s', async (stage) => {
+  const { client } = renderBridge();
+  const add = await screen.findByTestId('aa-add-area-tableau');
+  if (stage === 'draft') fireEvent.click(add);
+
+  const fetch = globalThis.fetch;
+  globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes('/managed-systems')
+      ? Promise.resolve(jsonResponse({ code: 'test.unavailable', message: 'unavailable' }, 503))
+      : fetch(input, init),
+  );
+  try {
+    await act(() => client.invalidateQueries({ queryKey: ['managed-systems'] }));
+    const button = stage === 'draft' ? screen.getByTestId('create-aa-submit') : add;
+    await waitFor(() => expect(button).toBeDisabled());
+  } finally {
+    globalThis.fetch = fetch;
+  }
 });

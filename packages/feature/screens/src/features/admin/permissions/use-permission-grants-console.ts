@@ -5,6 +5,7 @@ import {
   useWorkspaceAdmin,
   writeAdminList,
 } from '../../../lib/api/admin-read-denial';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
 import { classifyActorDirectory } from '../../../lib/cross-system/actorDirectoryState';
 import { type WorkspaceActor, useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
@@ -22,6 +23,8 @@ import {
   validatePermissionGrantsSearch,
 } from './permission-grants-search.js';
 import {
+  awaitingGrantListRead,
+  type GrantListItem,
   carryReturnedGrant,
   dropReturnedGrant,
   permissionDeniesListKey,
@@ -30,7 +33,7 @@ import {
 } from './useRevokePermission.js';
 
 export type ActivePermission =
-  | { kind: 'grants'; item: PermissionGrantAdminItem }
+  | { kind: 'grants'; item: GrantListItem }
   | { kind: 'denies'; item: PermissionDenyAdminItem };
 
 const GRANTS_PATH = '/admin/permissions/grants';
@@ -54,7 +57,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   discardReturnedGrant: (id: string) => void;
   handleCreatedGrant: (id: string) => void;
   admin: ReturnType<typeof useWorkspaceAdmin>;
-  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown };
+  selectedConfirmed: boolean;
+  listQuery: { isPending: boolean; isError: boolean; isSuccess: boolean; error: unknown; refetch(): Promise<unknown> };
   grantCountKnown: boolean;
   denyCountKnown: boolean;
   handleTabChange: (next: PermissionGrantTab) => void;
@@ -74,6 +78,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
       readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, () =>
         fetchPermissionDenies(signal),
       { signal }),
+    behavior: withdrawOnRefusal<PermissionDenyAdminItem[]>(),
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });
@@ -143,7 +148,7 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     if (!canReadAdminLists(queryClient)) return;
     carryReturnedGrant(queryClient, item);
     writeAdminList<PermissionGrantAdminItem[]>(queryClient, permissionGrantsListKey, (current) => [
-      item,
+      awaitingGrantListRead(item),
       ...(current ?? []).filter((grant) => grant.id !== item.id),
     ]);
   }
@@ -230,6 +235,8 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
     discardReturnedGrant,
     handleCreatedGrant,
     admin,
+    selectedConfirmed: activeQuery.isSuccess && selected !== null &&
+      (selected.kind === 'denies' || !selected.item.awaitingListRead),
     listQuery: activeQuery,
     grantCountKnown: admin.allowed && grantsQuery.isSuccess,
     denyCountKnown: admin.allowed && deniesQuery.isSuccess,

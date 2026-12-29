@@ -1,5 +1,5 @@
 import type { NotificationDto } from '@ap/feature-shared';
-import { CancelledError, type Query, type QueryClient, type QueryKey, type QueryState, type Updater, useQueryClient } from '@tanstack/react-query';
+import { CancelledError, type Query, type QueryClient, type QueryKey, type QueryState, useQueryClient } from '@tanstack/react-query';
 
 import { permissionCheckQueryOptions, usePermissionCheckBridge } from '../cross-system/usePermissionCheckBridge';
 import type { PermissionCheckResponse } from './permission-reads';
@@ -231,10 +231,22 @@ export async function readAdminList<T>(
   return accept ? accept(result) : result;
 }
 
-export function writeAdminList<T>(client: QueryClient, queryKey: QueryKey, updater: Updater<T | undefined, T | undefined>): void {
+export function writeAdminList<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  update: (current: T | undefined) => T | undefined,
+): void {
   if (!canReadAdminLists(client)) return;
   const session = ensureAdminSession(client);
-  client.setQueryData<T>(queryKey, updater);
-  const query = client.getQueryCache().find({ queryKey, exact: true });
-  if (query && !session.lists.has(query)) session.lists.set(query, 'idle');
+  const filter = { queryKey, exact: true };
+  const query = client.getQueryCache().find(filter);
+  if (query?.state.status === 'error') {
+    // A local update changes the displayed rows without certifying the failed read.
+    const data = update(client.getQueryData<T>(queryKey));
+    if (data !== undefined) query.setState({ data });
+  } else {
+    client.setQueryData<T>(queryKey, update);
+  }
+  const updated = query ?? client.getQueryCache().find(filter);
+  if (updated && !session.lists.has(updated)) session.lists.set(updated, 'idle');
 }

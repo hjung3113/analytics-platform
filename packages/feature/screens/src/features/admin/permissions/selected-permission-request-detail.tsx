@@ -1,6 +1,6 @@
 import { personFallbackLabel } from '@ap/ui';
 import { Button } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { fetchPermissionRequestAdminDetail } from '../../../lib/api/permission-admin';
@@ -9,7 +9,18 @@ import { PERMISSION_REVIEW_TEXT as COPY } from '../../../lib/copy/admin-permissi
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostLang } from '../../../lib/host/host-seam';
 import type { SystemNamesRead } from './permission-request-decision-form';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { PermissionRequestDetail } from './permission-request-detail';
+
+export function permissionReviewDetailOptions(id: string) {
+  return queryOptions({
+    queryKey: permissionRequestAdminDetailKey(id),
+    queryFn: ({ signal }) => fetchPermissionRequestAdminDetail(id, signal),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestAdminDetail>>>(),
+    retry: false,
+    staleTime: 0,
+  });
+}
 
 type ReviewMember = { id: string; revision: number };
 export function usePermissionReviewState(members: ReviewMember[]) {
@@ -67,15 +78,10 @@ export function SelectedPermissionRequestDetail({
   renderDetail?: (parts: ClosableDetailParts) => React.ReactNode;
 }) {
   const lang = useHostLang();
-  const query = useQuery({
-    queryKey: permissionRequestAdminDetailKey(id),
-    queryFn: ({ signal }) => fetchPermissionRequestAdminDetail(id, signal),
-    retry: false,
-    staleTime: 0,
-  });
+  const query = useQuery(permissionReviewDetailOptions(id));
   const detail = query.data;
   const { revisionKey, ...review } = usePermissionReviewState(detail ? [detail] : []);
-  if (query.isError || !detail || !query.isFetchedAfterMount) {
+  if (!detail || !query.isFetchedAfterMount) {
     if (renderDetail) {
       return renderDetail({
         title: COPY.request[lang],
@@ -114,6 +120,8 @@ export function SelectedPermissionRequestDetail({
     <PermissionRequestDetail
       key={revisionKey}
       request={detail}
+      reads={[query]}
+      canDecide={query.isSuccess}
       actorName={personFallbackLabel({ id: detail.requester_actor_id, displayName: detail.requester.display_name, unavailableText: '' })
         || personFallbackLabel({ displayName: actorNames[detail.requester_actor_id], pending: actorsPending, unavailableText: COPY.unknownName[lang] })}
       managedSystemNames={managedSystemNames}

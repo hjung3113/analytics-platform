@@ -12,6 +12,8 @@ export interface RereadFailure {
   onRetry: () => void;
 }
 
+export type RereadNoticeCopy = { message: string; retry: string };
+
 export type RereadQuery = Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'> &
   Partial<Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isRefetchError'>>;
 
@@ -86,11 +88,13 @@ export function RereadFailedNotice({
   detailRef,
   surface = 'card',
   framed = false,
+  copy,
 }: {
   failure: RereadFailure;
   detailRef: React.RefObject<HTMLElement | null>;
   surface?: 'card' | 'canvas';
   framed?: boolean;
+  copy?: RereadNoticeCopy | undefined;
 }): React.ReactElement {
   return (
     <div
@@ -108,11 +112,11 @@ export function RereadFailedNotice({
         action={
           // The button is taller than a line of text: it reaches into the padding, so its middle is that of the first line.
           <div className="-my-1.5 flex">
-            <ReadAgainButton failure={failure} returnFocus={detailRef} />
+            <ReadAgainButton failure={failure} returnFocus={detailRef} {...(copy ? { label: copy.retry } : {})} />
           </div>
         }
       >
-        <span key={failure.count} className="break-keep">최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.</span>
+        <span key={failure.count} className="break-keep">{copy?.message ?? '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'}</span>
       </Callout>
     </div>
   );
