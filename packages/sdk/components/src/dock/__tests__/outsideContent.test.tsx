@@ -1,6 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Activity } from 'react';
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayout } from '../DockLayout';
 import { preloadDockEngine } from '../engineChunk';
@@ -164,44 +163,19 @@ it('says that a tab is dragged from the moment after the browser took it until i
 });
 
 it.each([
-  { name: 'narrow first report precedes a deferred observer', width: 350, visible: ['b'] },
-  { name: 'zero after a wide measurement keeps the wide arrangement', width: 900, visible: ['a', 'b'] },
-  { name: 'an unavailable first width still reports a wide arrangement', width: 0, visible: ['a', 'b'] },
-])('$name', async ({ width, visible }) => {
+  { narrow: true, visible: ['b'] },
+  { narrow: false, visible: ['a', 'b'] },
+])('reports places for narrow=$narrow before observer delivery', async ({ narrow, visible }) => {
   await preloadDockEngine();
   sizes.restore();
   sizes = installResizeObserver({ deferred: true });
-  const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, 500));
-  onTestFinished(() => { rect.mockRestore(); });
   const reports: string[][] = [];
   mountDock({
     layout: row([50, 50], group(['a']), group(['b'])),
     ids: ['a', 'b'],
-    props: { stackBelow: 700, currentPanelId: 'b', outside: { ...outside, onPlaces: next => { reports.push(next.filter(place => place.visible).map(place => place.panelId)); } } },
+    props: { narrow, currentPanelId: 'b', outside: { ...outside, onPlaces: next => { reports.push(next.filter(place => place.visible).map(place => place.panelId)); } } },
   });
   expect(reports[0]).toEqual(visible);
   sizes.resize(0, 500);
   expect(reports.at(-1)).toEqual(visible);
-});
-
-it('remeasures a revealed dock before reporting any changed places', async () => {
-  await preloadDockEngine();
-  sizes.restore();
-  sizes = installResizeObserver({ deferred: true });
-  let width = 900;
-  const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 500));
-  onTestFinished(() => { box.mockRestore(); });
-  const reports: string[][] = [];
-  const layout = row([50, 50], group(['a']), group(['b']));
-  const report = { ...outside, onPlaces: (next: readonly DockPlace[]) => { reports.push(next.filter(place => place.visible).map(place => place.panelId)); } };
-  const draw = (mode: 'visible' | 'hidden') => <I18nProvider><Activity mode={mode}><DockLayout label="dock" layout={layout}
-    panels={[{ id: 'a', title: 'a', render: () => null }, { id: 'b', title: 'b', render: () => null }]}
-    onLayoutChange={() => {}} separatorLabel={() => 'size'} stackBelow={700} currentPanelId="b" outside={report} /></Activity></I18nProvider>;
-  const view = render(draw('visible'));
-  expect(reports[0]).toEqual(['a', 'b']);
-  view.rerender(draw('hidden'));
-  reports.length = 0;
-  width = 350;
-  view.rerender(draw('visible'));
-  expect(reports[0]).toEqual(['b']);
 });

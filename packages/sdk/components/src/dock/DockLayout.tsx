@@ -217,7 +217,7 @@ function drawingFor(layout: Layout, rows?: DockRows): Layout {
 
 /** Internal workspace capabilities: rows, reveal and floating. */
 export function DockLayoutBase(props: WorkspaceDockProps) {
-  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt, outside } = props;
+  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, narrow = false, label, currentPanelId, tabA11y, canDropAt, outside } = props;
   const layout = useMemo(() => dockRoot(addressLayout), [addressLayout]);
   const { t } = useI18n();
   const instanceId = useId();
@@ -231,41 +231,6 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const minHeight = props.minPanelSize?.height ?? DEFAULT_MIN_PANEL_SIZE.height;
   const minPanelSize = useMemo(() => ({ width: minWidth, height: minHeight }), [minWidth, minHeight]);
 
-  // A controlled projection already has its width. Observer-driven internal docks only need the side of the limit.
-  const limit = props.narrow === undefined ? stackBelow : undefined;
-  const measureBeforeReport = limit !== undefined && outside !== undefined;
-  const [stack, setStack] = useState<{ narrow: boolean; limit?: number }>({ narrow: false });
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element || limit === undefined) return;
-    let live = true;
-    const measure = (width: number) => {
-      if (!live) return;
-      setStack(previous => {
-        const narrow = measureBeforeReport && width <= 0 ? previous.narrow : width < limit;
-        return previous.limit === limit && previous.narrow === narrow ? previous : { narrow, limit };
-      });
-    };
-    if (measureBeforeReport) {
-      const style = getComputedStyle(element);
-      const edges = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
-        .reduce((total, value) => total + (parseFloat(value) || 0), 0);
-      measure(element.getBoundingClientRect().width - edges);
-    }
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
-      const entry = entries.at(-1);
-      if (entry) measure(entry.contentRect.width);
-    });
-    observer?.observe(element);
-    return () => {
-      live = false;
-      observer?.disconnect();
-      if (measureBeforeReport) setStack(previous => ({ narrow: previous.narrow }));
-    };
-  }, [limit, measureBeforeReport]);
-  const narrow = props.narrow ?? (limit !== undefined && stack.narrow);
-  const waitForWidth = measureBeforeReport && stack.limit !== limit;
-  const placedOutside = useMemo(() => outside && waitForWidth ? { ...outside, onPlaces: () => {} } : outside, [outside, waitForWidth]);
   /** Row mode is on screen (D8): programmatic focus then also reveals the element in the page's scroll container. */
   const rowMode = rows !== undefined && !narrow;
 
@@ -612,7 +577,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
-          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={placedOutside}
+          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={outside}
           containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} scrollScope={props.scrollScope} gestureScope={props.gestureScope} reveal={reveal} />
       </Suspense>
     </ChunkLoadBoundary>

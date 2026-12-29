@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
+import { observeBox } from '../board/layout';
 import { isFocusUnclaimed } from '@ap/ui';
 import { setKeyOf, type Arranged, type PanePlace, type PanePlaces } from '../tabs/menuPick';
 import { ALONE, heirOf, pairPlaces } from './settled';
@@ -68,9 +69,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   useLayoutEffect(() => {
     const element = area.current;
     if (key === null || !element) return;
-    let live = true;
-    const measure = (entry?: ResizeObserverEntry) => {
-      if (!live) return;
+    return observeBox(element, entry => {
       const border = entry?.borderBoxSize?.[0];
       const rect = border ? null : element.getBoundingClientRect();
       const width = border?.inlineSize ?? (rect?.width || entry?.contentRect.width || 0);
@@ -79,11 +78,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
         if (previous?.key === key && (width === 0 || (previous.width === width && previous.height === height))) return previous;
         return { key, width, height };
       });
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => measure(entries.at(-1)));
-    observer?.observe(element, { box: 'border-box' });
-    return () => { live = false; observer?.disconnect(); };
+    }, 'border-box');
   }, [area, key]);
 
   const matching = arranged.tab === tab && arranged.sides === set;
