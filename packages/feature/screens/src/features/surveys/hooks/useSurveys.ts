@@ -302,7 +302,6 @@ export function useSurveyQuestionMutations(surveyId: string) {
     onSuccess: invalidate,
   });
   const updateSurvey = useMutation({
-    networkMode: 'always',
     mutationFn: async (body: SurveyPatchInput) =>
       (await apiClient<Survey>('PATCH', apiPath`/surveys/${surveyId}`, { body })).data,
     onSuccess: invalidate,

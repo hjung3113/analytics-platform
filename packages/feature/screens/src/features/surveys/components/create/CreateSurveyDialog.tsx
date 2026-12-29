@@ -44,9 +44,13 @@ import {
 } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import { listTasks } from '../../../../lib/api/tasks';
+import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import * as React from 'react';
 import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
-import { useSelectedOutcomeTask } from '../../hooks/useSelectedOutcomeTask';
+import {
+  SURVEY_OUTCOME_PICKER_QUERY_KEY,
+  useSelectedOutcomeTask,
+} from '../../hooks/useSelectedOutcomeTask';
 import {
   useCreateSurvey,
   useSurveyCopySource,
@@ -150,7 +154,7 @@ export function CreateSurveyDialog({
     retry: false,
   });
   const tasks = useQuery({
-    queryKey: ['tasks', 'survey-outcome-picker', system, taskSearch],
+    queryKey: [...SURVEY_OUTCOME_PICKER_QUERY_KEY, system, taskSearch],
     queryFn: ({ signal }) =>
       listTasks({
         managed_system_id: system,
@@ -160,6 +164,7 @@ export function CreateSurveyDialog({
       }),
     enabled: open && type === 'outcome' && Boolean(system),
     retry: false,
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof listTasks>>>(),
   });
   const selectedOutcomeTask = useSelectedOutcomeTask(outcomeTaskId, {
     enabled: open && canManage && type === 'outcome' && Boolean(system),

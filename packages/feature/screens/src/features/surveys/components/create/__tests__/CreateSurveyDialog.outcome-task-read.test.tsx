@@ -12,6 +12,12 @@ import {
   surveyVisualFixture,
 } from '../../../../../test/fixtures/surveys';
 import { CreateSurveyDialog } from '../../../../../test/surveys-host/screen';
+import { useSurveys } from '../../../hooks/useSurveys';
+
+function SurveyListObserver() {
+  useSurveys();
+  return null;
+}
 
 const fetchCapabilityScopeMock = vi.hoisted(() =>
   vi.fn(async () => ({ scope: { kind: 'all' as const } })),
@@ -568,6 +574,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
   it('T2: keeps the same key after editing title, shows 409 guidance, refreshes survey list, and preserves input', async () => {
     const user = userEvent.setup();
     const postAttempts: { body: Record<string, unknown>; key: string | null }[] = [];
+    let surveyListReads = 0;
 
     vi.stubGlobal(
       'fetch',
@@ -581,6 +588,10 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
           if (postAttempts.length === 1) throw new TypeError('network response lost');
           return json({ code: 'conflict.idempotency_key_reuse', message: 'Key reused' }, 409);
         }
+        if ((!init?.method || init.method === 'GET') && url.endsWith('/surveys')) {
+          surveyListReads += 1;
+          return json({ items: [], page: { has_more: false } });
+        }
         if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
         if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) return json(OUTCOME_TASK);
         if (url.includes('/tasks')) return json({ items: [OUTCOME_TASK], page: { has_more: false } });
@@ -589,17 +600,20 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     );
 
     const client = createFeatureQueryClient();
-    client.setQueryData(['surveys'], { items: [], page: { has_more: false } });
     render(
       <QueryClientProvider client={client}>
+        <SurveyListObserver />
         <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
       </QueryClientProvider>,
     );
 
     await selectOutcomeTemplateAndTask(user);
+    await waitFor(() => expect(surveyListReads).toBeGreaterThanOrEqual(1));
 
     await user.click(screen.getByTestId('survey-create-submit'));
     await waitFor(() => expect(postAttempts).toHaveLength(1));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    const listReadsBeforeConflict = surveyListReads;
 
     const titleInput = screen.getByLabelText('제목');
     await user.type(titleInput, ' 수정됨');
@@ -612,7 +626,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(
       await screen.findByText('이미 처리됐을 수 있습니다. 반영됐는지 먼저 확인해 주세요.'),
     ).toBeVisible();
-    expect(client.getQueryState(['surveys'])?.isInvalidated).toBe(true);
+    await waitFor(() => expect(surveyListReads).toBeGreaterThan(listReadsBeforeConflict));
     expect(titleInput).toHaveValue(editedTitle);
   });
 
@@ -970,5 +984,72 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     });
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
+  });
+
+  it('C27: retires picker list pages on 403 exact read so clearing the choice while list re-read is held hides the cached row until new authorized list evidence arrives', async () => {
+    const user = userEvent.setup();
+    let refused = false;
+    let holdListReads = false;
+    const heldListReads: Array<ReturnType<typeof deferred<Response>>> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (refused) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          if (holdListReads) {
+            const next = deferred<Response>();
+            heldListReads.push(next);
+            return next.promise;
+          }
+          return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+
+    // Lose access: exact read returns 403 promptly while list re-read is held.
+    refused = true;
+    holdListReads = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
+
+    // Take the choice back and open the picker before the list answers.
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
+    await user.click(picker());
+
+    expect(
+      screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(OUTCOME_TASK.title)).not.toBeInTheDocument();
+
+    // Only new authorized list evidence can bring the row back.
+    holdListReads = false;
+    const latestListRead = heldListReads.at(-1);
+    expect(latestListRead).toBeDefined();
+    latestListRead?.resolve(json({ items: [OUTCOME_TASK], page: { has_more: false } }));
+
+    expect(
+      await screen.findByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }),
+    ).toBeVisible();
   });
 });

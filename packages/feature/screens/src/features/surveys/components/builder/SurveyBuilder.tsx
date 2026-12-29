@@ -87,14 +87,9 @@ export function SurveyBuilder({
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
-    hasPendingOutcomeTaskChange,
-    canClearSavedOutcomeTask,
-    excludedOutcomeTaskIds,
     outcomeTaskLoading,
     outcomeTaskLoadError,
-    outcomeTaskError,
     setOutcomeTask,
-    cancelOutcomeTaskChange,
     clearOutcomeTask,
     preview,
     setPreview,
@@ -317,15 +312,9 @@ export function SurveyBuilder({
           outcomeTaskId={outcomeTaskId}
           outcomeTask={outcomeTask}
           hasOutcomeTask={hasOutcomeTask}
-          hasPendingOutcomeTaskChange={hasPendingOutcomeTaskChange}
-          canClearSavedOutcomeTask={canClearSavedOutcomeTask}
-          excludedOutcomeTaskIds={excludedOutcomeTaskIds}
-          isSaving={isSaving}
           outcomeTaskLoading={outcomeTaskLoading}
           outcomeTaskLoadError={outcomeTaskLoadError}
-          outcomeTaskError={outcomeTaskError}
           onOutcomeTaskChange={setOutcomeTask}
-          onOutcomeTaskCancel={cancelOutcomeTaskChange}
           onOutcomeTaskClear={clearOutcomeTask}
         />
       </div>

@@ -1,14 +1,59 @@
 import type { TaskDetailDto } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { type Query, type QueryClient, notifyManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getTask } from '../../../lib/api/tasks';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
-import { isFinalAnswer, withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
+import {
+  clearAnswer,
+  isFinalAnswer,
+  withdrawOnRefusal,
+  withdrawsRecord,
+} from '../../../lib/query/refused-read';
+
+export const SURVEY_OUTCOME_PICKER_QUERY_KEY = ['tasks', 'survey-outcome-picker'] as const;
+
+/**
+ * Retires every cached Task picker list page (Create and Builder share the same key family)
+ * when an exact Task read is refused, cancelling any pre-refusal in-flight list read so a
+ * later unmount cannot revert the cache back to the refused row (FSC-08). Observed enabled
+ * pickers start a fresh list read; new authorized list evidence is required before any row returns.
+ */
+function retireOutcomeTaskPickerPages(client: QueryClient): void {
+  const queries = client.getQueryCache().findAll({ queryKey: SURVEY_OUTCOME_PICKER_QUERY_KEY });
+  const toClearOnly: Query[] = [];
+  const toClearAndAsk: Query[] = [];
+
+  for (const query of queries) {
+    if (query.getObserversCount() === 0 || query.isDisabled()) {
+      toClearOnly.push(query);
+      continue;
+    }
+    if (
+      query.state.status === 'error' &&
+      query.state.data === undefined &&
+      query.state.fetchStatus === 'idle'
+    ) {
+      continue;
+    }
+    if (query.state.data !== undefined || query.state.fetchStatus !== 'idle') {
+      toClearAndAsk.push(query);
+    }
+  }
+
+  notifyManager.batch(() => {
+    for (const query of toClearOnly) clearAnswer(client, query);
+    for (const query of toClearAndAsk) {
+      clearAnswer(client, query);
+      void query.fetch().catch(() => undefined);
+    }
+  });
+}
 
 /**
  * Exact read for a user-chosen outcome Task ID (#4989).
  * The Task is shown and sent only from a finished, successful, non-placeholder read of that exact
  * ID (`staleTime: 0`). Absence from a picker list alone never clears it; a refused or failed read
- * means it is neither shown nor sent.
+ * means it is neither shown nor sent. A refused exact read also retires the Task picker list pages
+ * so clearing the choice cannot expose a cached row before new authorized list evidence arrives.
  */
 export function useSelectedOutcomeTask(
   taskId: string | null,
@@ -18,6 +63,7 @@ export function useSelectedOutcomeTask(
   isFetching: boolean;
   errorMessage: string | undefined;
 } {
+  const queryClient = useQueryClient();
   const active = options.enabled && taskId !== null && options.systemId !== '';
   const query = useQuery<TaskDetailDto>({
     queryKey: ['task', taskId] as const,
@@ -25,7 +71,10 @@ export function useSelectedOutcomeTask(
     enabled: active,
     staleTime: 0,
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
+    behavior: withdrawOnRefusal<TaskDetailDto>(() => {
+      retireOutcomeTaskPickerPages(queryClient);
+      return [];
+    }),
   });
 
   const isIdle = !query.isFetching && !query.isPaused;
