@@ -15,10 +15,17 @@ const backgrounds = {
 
 export const TIMELINE_OVERVIEW_END_INSET = 'pe-2';
 const overviewTime = (time: number) => exactTime(time).replace(/:00$/u, '');
+// The diagonal hatch repeats roughly every 11px along the time axis.
+const STATUS_MIN_WIDTH = '12px';
 
-function Band({ left, width, className }: { left: number; width: number; className: string }) {
-  return <span className={`absolute left-(--timeline-start) w-(--timeline-span) ${className}`}
-    style={{ '--timeline-start': `${left}%`, '--timeline-span': `${width}%` } as CSSProperties} />;
+function Band({ left, width, className, status = false }: { left: number; width: number; className: string; status?: boolean }) {
+  return <span className={`absolute left-[var(--timeline-band-left,var(--timeline-start))] w-[var(--timeline-band-width,var(--timeline-span))] ${className}`}
+    style={{
+      '--timeline-start': `${left}%`,
+      '--timeline-span': `${width}%`,
+      '--timeline-band-left': status ? `max(0px, min(var(--timeline-start), calc(100% - ${STATUS_MIN_WIDTH})))` : undefined,
+      '--timeline-band-width': status ? `min(100%, max(${STATUS_MIN_WIDTH}, var(--timeline-span)))` : undefined,
+    } as CSSProperties} />;
 }
 
 /** Full-domain coverage remains legible even while the viewport is zoomed into one chunk. */
@@ -51,8 +58,10 @@ export function TimelineOverview({ domain, chunks, empty, view, gutter }: Pick<T
     return <>
       {covered.map(part =>
         <Band key={part.from} className="inset-y-1 bg-chart-remainder" {...position(part.from, part.to)} />)}
-      {empty.map((part, index) =>
-        <Band key={index} className={`inset-y-1 ${backgrounds[part.kind]}`} {...position(part.from, part.to)} />)}
+      {empty.map((part, index) => {
+        const band = position(part.from, part.to);
+        return band.width > 0 && <Band key={index} status className={`inset-y-1 ${backgrounds[part.kind]}`} {...band} />;
+      })}
     </>;
   }, [chunks, empty, position]);
 

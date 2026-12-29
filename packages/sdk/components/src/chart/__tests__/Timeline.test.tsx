@@ -1467,3 +1467,33 @@ it('joins adjacent overview coverage bands and preserves empty, loading, failed 
   expect(bands('.border-dotted')).toEqual([['37.5%', '12.5%']]);
   expect(bands('.surface-hatched')).toEqual([['65%', '5%']]);
 });
+
+it('gives six-minute overview statuses a visible width across a full day', () => {
+  const minute = 60 * S, day = 1440 * minute;
+  const covered = { ...chunk, from: 6 * minute, to: day - 6 * minute, start: Float64Array.of(10 * minute), end: Float64Array.of(11 * minute) };
+  shown({
+    overview: true,
+    data: {
+      revision: data.revision, domain: [0, day], chunks: [covered],
+      failed: [{ from: 0, to: 6 * minute }],
+      gaps: [{ from: 960 * minute, to: 966 * minute, rowIds: ['r0'] }],
+    },
+    rows: { ...rows, placements: new Map([[covered.key, { row: Uint32Array.of(0) }]]) },
+  });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const statuses = ['.border-dashed', '.surface-hatched', '.border-dotted'].map(
+    selector => overview.querySelector<HTMLElement>(selector)?.style,
+  );
+  expect(statuses.map(style => style?.getPropertyValue('--timeline-band-width'))).toEqual(Array(3).fill('min(100%, max(12px, var(--timeline-span)))'));
+  expect(statuses.map(style => style?.getPropertyValue('--timeline-band-left'))).toEqual(Array(3).fill('max(0px, min(var(--timeline-start), calc(100% - 12px)))'));
+  expect(statuses.map(style => Number.parseFloat(style?.getPropertyValue('--timeline-start') ?? '')))
+    .toEqual([0, 100 * 960 / 1440, 100 * 1434 / 1440]);
+
+  const plot = screen.getByRole<HTMLCanvasElement>('img', { name: 'Bars' });
+  const plotWidth = plot.width - GUTTER;
+  const clip = logs.get(plot)?.find(([op, x, y, , height]) =>
+    op === 'rect' && Number(x) > GUTTER + plotWidth / 2 && y === 0 && height === 24);
+  expect(clip?.[3]).toBeCloseTo(plotWidth * 6 / 1440);
+  const sheets = [...logs].filter(([sheet]) => !sheet.isConnected).map(([, ops]) => ops);
+  expect(sheets.some(ops => ops.some(([op, , y]) => op === 'lineTo' && Number(y) > 0))).toBe(true);
+});

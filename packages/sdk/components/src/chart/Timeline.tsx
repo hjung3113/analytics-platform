@@ -34,6 +34,7 @@ import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, type TimelineBar } from './timeline/timelineLayout';
+import { HEADER_HEIGHT } from './laneTimelineGeometry';
 import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
@@ -362,7 +363,7 @@ export function Timeline(props: TimelineProps) {
     {dockToolbar && description && <div className="px-4">{description}</div>}
     {unavailable ? <ChartUnavailable /> : <div ref={plotBox} className={cn('relative scrollbar-panel overflow-x-auto', props.fill && 'min-h-0 flex-1 overflow-y-hidden')}>
       <div className={cn('min-w-[352px]', props.fill && 'absolute inset-x-0 top-0', props.overview && TIMELINE_OVERVIEW_END_INSET)}>
-        {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px` } as CSSProperties}>{props.rowHeader}</div>}
+        {props.rowHeader && <div className="absolute start-0 top-0 z-10 flex h-(--timeline-axis-height) w-(--timeline-gutter) items-center px-2" style={{ '--timeline-gutter': `${NAME_GUTTER}px`, '--timeline-axis-height': `${HEADER_HEIGHT}px` } as CSSProperties}>{props.rowHeader}</div>}
         <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
         <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
           <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"

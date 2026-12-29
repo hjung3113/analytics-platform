@@ -308,6 +308,31 @@ it.each(MCC_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion =>
   },
 );
 
+it('shows overlapping transfers of two routes in separate lanes of the same Module-Motion row', async () => {
+  const outgoing = { ...moduleInfo, motion: 'Get' };
+  const incoming = { ...outgoing, fromId: outgoing.toId, toId: outgoing.fromId };
+  const start = wallClockEpochMs(FROM)! + 5 * 60_000;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') {
+      const rows = fixture(req, 'bars', outgoing).data as MccSummaryRow[];
+      return good([...rows, { ...rows[0]!, ...incoming }]);
+    }
+    const bars: MccBarRow[] = [
+      { ...outgoing, type: 'bar', id: 'outgoing', start, end: start + 4000 },
+      { ...incoming, type: 'bar', id: 'incoming', start: start + 1000, end: start + 5000 },
+    ];
+    return good(packColumnarRows(bars, { dictionary: MCC_BARS_DICTIONARY }));
+  }, [EQ], { to: SHORT_TO, basis: 'module-motion' });
+  await wait(() => expect(drawn()).toBe(true));
+  const canvas = plot()?.querySelector('canvas[role="img"]');
+  const tooltip = () => document.querySelector('[role="tooltip"]:not([hidden])')?.textContent;
+  // Both routes cover the same x coordinate. Both points are inside the first 24px row.
+  for (const [clientY, route] of [[6, 'LL1 → PM1'], [18, 'PM1 → LL1']] as const) {
+    act(() => canvas?.dispatchEvent(new MouseEvent('pointermove', { clientX: 390, clientY, bubbles: true })));
+    await wait(() => expect(tooltip()).toContain(`Module VTM1 · Motion Get · 이송 ${route}`));
+  }
+});
+
 it('keeps a chosen bar and zoom when the basis changes without a new read', async () => {
   const read = vi.fn(async req => fixture(req));
   load(read, [EQ], { to: SHORT_TO });

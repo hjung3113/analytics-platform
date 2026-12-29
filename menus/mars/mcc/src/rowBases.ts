@@ -110,23 +110,15 @@ export function mccRowBasis(
 
     let draft: KindRowDraft;
     if (id === 'module-motion') {
-      const rowId =
-        fromEntry && toEntry
-          ? JSON.stringify([id, modEntry.mod.id, kind.motion, fromEntry.mod.id, toEntry.mod.id])
-          : JSON.stringify([id, modEntry.mod.id, kind.motion]);
-      const label =
-        fromEntry && toEntry
-          ? `${modEntry.mod.name} ${kind.motion} (${fromEntry.mod.name} - ${toEntry.mod.name})`
-          : `${modEntry.mod.name} ${kind.motion}`;
       draft = {
-        id: rowId,
-        label,
+        id: JSON.stringify([id, modEntry.mod.id, kind.motion]),
+        label: `${modEntry.mod.name} ${kind.motion}`,
         group: { id: modEntry.mod.id, label: modEntry.mod.name },
         majorOrder: modEntry.order,
         motion: kind.motion,
-        hasRoute: fromEntry && toEntry ? 1 : 0,
-        fromOrder: fromEntry ? fromEntry.order : -1,
-        toOrder: toEntry ? toEntry.order : -1,
+        hasRoute: 0,
+        fromOrder: -1,
+        toOrder: -1,
       };
     } else if (id === 'type-motion') {
       const modType = modEntry.mod.type;
