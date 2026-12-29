@@ -24,7 +24,7 @@ function getState(doc: Document): DocFocusHome {
   let active = false;
   let holding = false;
   let moveTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastFocusIn: Event | null = null;
+  let lastFocusIn: WeakRef<Event> | null = null;
   const clearMove = () => {
     if (moveTimer !== null) {
       clearTimeout(moveTimer);
@@ -89,13 +89,13 @@ function getState(doc: Document): DocFocusHome {
   const onFocusIn = (event: FocusEvent) => {
     if (state.control && event.target !== state.control) stopWatch();
     if (state.held && event.target !== state.held) endHold();
-    lastFocusIn = event;
+    lastFocusIn = new WeakRef(event);
   };
   const observer = new MutationObserver(settle);
   const state: DocFocusHome = {
     event: null, control: null, homes: [], held: null,
     watch: (home, target, nativeEvent) => {
-      if (doc.activeElement !== target && nativeEvent !== lastFocusIn) return;
+      if (doc.activeElement !== target && nativeEvent !== lastFocusIn?.deref()) return;
       if (state.held && state.held !== target) endHold();
       if (state.event === nativeEvent && state.control === target) {
         if (!state.homes.includes(home)) state.homes.push(home);
