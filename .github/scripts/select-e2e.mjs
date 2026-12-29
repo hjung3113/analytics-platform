@@ -25,6 +25,7 @@
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
 //   packages/sdk/components/src/drawer/ source and the held-surfaces fixture → also drawer-focus (#4819)
 //   the page, query bar and focus hook files that hand focus on when the conditions line leaves → also conditions-line-focus (#4819)
+//   the shared modal dialog files and DetailDrawer.tsx → also dialog-focus (#4968)
 //   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
 //     downloads from a built app, and this code decides that (#4443)
 //     (none of these source rules counts __tests__/, __fixtures__/, *.test.* or *.md; the fixture folders named for geometry count whole)
@@ -84,6 +85,8 @@ const WATCHED = [
   // #4819: jsdom keeps focus on controls a browser takes it from, so where focus goes is checked only in these two specs.
   { path: sdkSource('components/src/drawer'), specs: ['drawer-focus.spec.ts'] },
   { path: /^packages\/sdk\/(?:components\/src\/archetypes\/(?:PlatformPage|WorkspaceQueryBar)|shell\/src\/context\/(?:QueryBar|GlobalContextBar)|ui\/src\/useDetachFocusFallback)\.tsx?$/, specs: ['conditions-line-focus.spec.ts'] },
+  // #4968: the shared modal dialogs, and the drawer that must not claim focus from them.
+  { path: /^packages\/sdk\/(?:components\/src\/drawer\/DetailDrawer|ui\/src\/components\/(?:useDialogKeepsFocus|shadcn\/(?:dialog|alert-dialog|sheet)))\.tsx?$/, specs: ['dialog-focus.spec.ts'] },
   { path: /^apps\/platform-web\/src\/dev\/(?:fixtures\/field-rows\/|__tests__\/field-rows\.fixture\.tsx$)/, specs: ['contract-field-rows.spec.ts'] },
   { path: sdkSource(`${heldGeometryOwners}/src`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
   { path: new RegExp(`^packages/sdk/${heldGeometryOwners}/package\\.json$`), specs: [HELD_SURFACES_SPEC, HELD_TABLE_SPEC] },
@@ -312,9 +315,11 @@ function selfTest() {
   ]);
   for (const f of [`${C}chart/EChartImpl.tsx`, `${C}chart/nested/a.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(`${BASE_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   check('watch: the drawer also runs its focus spec', pr([`${C}drawer/DetailDrawer.tsx`], all),
-    sub(`contract-chart.spec.ts drawer-focus.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+    sub(`contract-chart.spec.ts dialog-focus.spec.ts drawer-focus.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of [`${C}archetypes/PlatformPage.tsx`, `${C}archetypes/WorkspaceQueryBar.tsx`, 'packages/sdk/ui/src/useDetachFocusFallback.ts']) check(`watch: PR ${f} → conditions line focus`, pr([f], all),
     sub(`conditions-line-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
+  for (const f of ['useDialogKeepsFocus.ts', 'shadcn/dialog.tsx', 'shadcn/alert-dialog.tsx', 'shadcn/sheet.tsx']) check(`watch: PR ${f} → dialog focus`, pr([`packages/sdk/ui/src/components/${f}`], all),
+    sub(`dialog-focus.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   for (const f of ['QueryBar.tsx', 'GlobalContextBar.tsx']) check(`watch: PR shell ${f} → conditions line focus`, pr([`packages/sdk/shell/src/context/${f}`], all),
     sub('conditions-line-focus.spec.ts', 'true'));
   for (const f of [`${C}dock/DockEngine.tsx`, `${C}dock/dock.css`]) check(`watch: PR ${f}`, pr([f], all), sub(`${DOCK_SPECS} ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));

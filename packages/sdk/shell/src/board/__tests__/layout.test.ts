@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultArrangement, type BoardLayout } from '../boardModel';
-import { effectiveTracks, drawnColumns } from '../layout';
+import { effectiveTracks } from '../gridTracks';
+import { drawnColumns } from '../layout';
 
 describe('effective board tracks', () => {
   it.each(['1x1', '1x2', '2x1', '2x2'] as BoardLayout[])('fits %s and exposes its pixel minimum bounds', layout => {

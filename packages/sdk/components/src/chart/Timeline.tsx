@@ -1,11 +1,12 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { RotateCcw, Rows4, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Assessment } from '@ap/contracts';
-import { useI18n, useMessages } from '@ap/kernel';
+import { formatNumber, type Assessment } from '@ap/contracts';
+import { formatText, useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, InfoTip } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { useDockChartHead } from '../dock/DockChartHead';
 import { itemAt } from '../itemAt';
+import { groupToggleName } from '../table/rowGroups';
 import type { ChartTrust } from '../state/trustFormat';
 import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisChartFrameParts';
 import { BodyTooltipPortal } from './bodyTooltipPortal';
@@ -23,8 +24,10 @@ import { CHART_MESSAGES } from './messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
 import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
-import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placesOf, rowsOf, type TimelineBar } from './timeline/timelineLayout';
+import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
+import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, type TimelineBar } from './timeline/timelineLayout';
 import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
+import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView } from './timeline/timelineView';
@@ -36,6 +39,12 @@ export type TimelineProps = {
   /** The bars, by chunk of time. Memoize each layer: a new object of one layer redoes the work of that layer only. */
   data: TimelineData;
   rows: TimelineRows;
+  /**
+   * The ids of the folded groups, for a screen that keeps them. Memoize the set. Omitted, the timeline keeps them itself, all open at first.
+   * Ids of groups that are not in the rows change nothing and stay in the set that `onCollapsedGroupsChange` gives.
+   */
+  collapsedGroups?: ReadonlySet<string>;
+  onCollapsedGroupsChange?: (ids: ReadonlySet<string>) => void;
   /** The palette is also the legend. */
   paint: TimelinePaint;
   /** From `useTimelineView`: the visible time, the top row and the row height, held by the screen. Omitted, they end with this component. */
@@ -69,6 +78,7 @@ export type TimelineProps = {
   assessments?: Assessment[];
 };
 const noOverlays: TimelineOverlay[] = [];
+const noHeadings: number[] = [];
 const startOf = (line: TimelineBar | EmptyTime) => 'kind' in line ? line.from : itemAt(line.chunk.start, line.bar);
 /** The legend of the times without bars, as they are drawn. */
 const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
@@ -98,10 +108,36 @@ export function Timeline(props: TimelineProps) {
   /** The height «all rows» goes back to. */
   const handHeight = useRef(DEFAULT_ROW);
 
-  const layout = useMemo(() => layoutTimeline(data, rows), [data, rows]);
+  const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const collapsed = props.collapsedGroups ?? localCollapsed;
+  /** Two presses before the next render both count. */
+  const latestCollapsed = useRef(collapsed);
+  useEffect(() => { latestCollapsed.current = collapsed; });
+  function toggleGroup(id: string) {
+    const next = new Set(latestCollapsed.current); if (!next.delete(id)) next.add(id);
+    latestCollapsed.current = next; setLocalCollapsed(next); props.onCollapsedGroupsChange?.(next);
+  }
+  const runs = useMemo(() => rows.groups && groupRuns(rows.rows, rows.groups), [rows.rows, rows.groups]);
+  const parted = runs === null;
+  const warnedParted = useRef(false);
+  useEffect(() => {
+    if (!parted) { warnedParted.current = false; return; }
+    if (warnedParted.current) return;
+    warnedParted.current = true;
+    if (process.env.NODE_ENV !== 'production') console.warn('Timeline: `rows` are drawn without group headings, as a row names a group that is not in `groups`, the rows of a group do not follow each other, or a heading id clashes with a row id');
+  }, [parted]);
+  const fold = useMemo(() => runs?.length ? foldRows(rows.rows, runs, collapsed) : null, [rows.rows, runs, collapsed]);
+  /** The rows of the picture. Texts name the rows as given: `rows`. */
+  const pictured = useMemo((): TimelineRows => fold ? { rows: fold.rows, placements: foldPlacements(fold, rows.placements) } : rows, [fold, rows]);
+  const layout = useMemo(() => layoutTimeline(data, pictured), [data, pictured]);
   const empty = useMemo(() => emptyTimes(layout, data.gaps), [layout, data.gaps]);
+  const picturedEmpty = useMemo(() => fold ? foldEmptyTimes(fold, empty) : empty, [fold, empty]);
+  const givenRows = ({ chunk, bar }: TimelineBar) => placedRows(rows.placements.get(chunk.key), bar, rows.rows.length);
+  /** The given rows a bar is on at one row of the picture: at a heading, those of its group. */
+  const givenAt = (place: BarPlace) => !fold ? [place.row] : layout.rows[place.row]?.heading ? givenRows(place).filter(row => fold.shownOf[row] === place.row) : [itemAt(fold.givenOf, place.row)];
   const emptyNames: Record<EmptyTime['kind'], string> = { loading: m('intervalLoading'), failed: m('timelineFailed'), gap: m('chartNoData') };
-  const nameOf = useRowNames(rows.rows, NAME_ROOM.width, NAME_ROOM.height);
+  const countOf = useCallback((heading: GroupHeading) => formatText(CHART_MESSAGES.timelineGroupCount, lang, { count: formatNumber(heading.rows.length, lang) }), [lang]);
+  const nameOf = useRowNames(layout.rows, NAME_ROOM.width, NAME_ROOM.height, countOf);
   const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
   const overlayLines = useMemo(() => overlaySummaries(overlays), [overlays]);
   const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
@@ -129,10 +165,15 @@ export function Timeline(props: TimelineProps) {
     return more ? `${line}\n${more}` : line;
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
+  const chosenRows = useMemo(
+    () => !chosen ? undefined : !fold ? chosen.rows : placedRows(rows.placements.get(chosen.chunk.key), chosen.bar, rows.rows.length),
+    [chosen, fold, rows.placements, rows.rows.length],
+  );
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.height, leastSpan: props.leastSpan,
-    emptyTimes: empty, emptyNames,
-    describe: place => describe(place, [place.row]), formatTick: props.formatTick, describeTimes: timesText,
+    headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
+    emptyTimes: picturedEmpty, emptyNames,
+    describe: place => describe(place, givenAt(place)), formatTick: props.formatTick, describeTimes: timesText,
     gestureOf: props.gestureOf,
     onSelect: select, onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover,
   };
@@ -196,18 +237,24 @@ export function Timeline(props: TimelineProps) {
 
   // The bars and the times without them, by start: what the picture shows is all in here.
   const lines = useMemo(() => {
-    const found: (TimelineBar | EmptyTime)[] = table ? barsIn(layout, -Infinity, Infinity) : [];
-    return table && empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
-  }, [table, layout, empty]);
+    if (!table) return [];
+    const bars = barsIn(layout, -Infinity, Infinity);
+    if (fold) {
+      const chunkOrder = new Map(layout.chunks.map(({ chunk }, i) => [chunk, i]));
+      bars.sort((a, b) => itemAt(a.chunk.start, a.bar) - itemAt(b.chunk.start, b.bar) || (chunkOrder.get(a.chunk) ?? 0) - (chunkOrder.get(b.chunk) ?? 0) || a.bar - b.bar);
+    }
+    const found: (TimelineBar | EmptyTime)[] = bars;
+    return empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
+  }, [table, layout, empty, fold]);
   const columns = [{ label: m('timelineRow') }, { label: m('chartStart'), nowrap: true }, { label: m('chartEnd'), nowrap: true }, { label: m('timelineCategory') }, { label: m('intervalColLength'), numeric: true, nowrap: true }];
   const tableRows = (from: number, to: number) => lines.slice(from, to).map((line, place) => {
     if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), timeText(line.from), timeText(line.to), emptyNames[line.kind], formatDurationMs(line.to - line.from, lang)] };
     const { chunk, bar } = line;
     const id = chunk.barId(bar), start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
     const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id)].filter(Boolean).join(' · ');
-    return { key: id, selected: id === selectedId, cells: [rowsOf(layout, chunk, bar).map(row => rows.rows[row]?.label).join(', '), timeText(start), timeText(end), about || '—', formatDurationMs(end - start, lang)] };
+    return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), timeText(start), timeText(end), about || '—', formatDurationMs(end - start, lang)] };
   });
-  const chosenText = chosen && describe(chosen, chosen.rows), { range } = brush;
+  const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
 
   return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { engine.current?.letGo(event.code); }} onBlur={() => { engine.current?.letGo(); }} onContextMenu={onContextMenu}
     className="relative min-w-0 rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel">
@@ -232,8 +279,8 @@ export function Timeline(props: TimelineProps) {
           <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
             onPointerLeave={() => { clearGutterName(canvas.current); }}
             onPointerMove={event => {
-              const row = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER ? engine.current?.rowAt(event.clientY) : undefined;
-              showGutterName(event.currentTarget, row === undefined ? undefined : rows.rows[row]?.label, row === undefined || allRows ? undefined : nameOf(row));
+              const hit = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER ? engine.current?.nameAt(event.clientY) : null;
+              showGutterName(event.currentTarget, hit?.name, hit?.drawn);
             }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
           <div ref={spacer} className="pointer-events-none relative overflow-hidden" />
         </div>
