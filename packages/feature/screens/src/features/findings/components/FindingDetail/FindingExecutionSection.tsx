@@ -1,7 +1,10 @@
+import type { RereadQuery } from '../../../../components/RereadFailedNotice';
 import { fetchEntityLinksBySource } from '../../../../lib/api/entity-links';
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
+import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import { contentView, useCheckQuery } from '../../../../lib/query/use-read';
 import type {
   EntityLinkTargetSummary,
   FindingDto,
@@ -10,7 +13,6 @@ import type {
 } from '@ap/feature-shared';
 import { taskRequestStatusSchema } from '@ap/feature-shared';
 import { Button, FieldRow, isFocusUnclaimed } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { FindingRequestTaskDraftHost } from './FindingRequestTaskDraftHost';
 
@@ -52,26 +54,29 @@ export interface FindingExecutionSectionController {
   retryInProgress: boolean;
   pendingTaskRequest: RequestedTaskRequestSummary | undefined;
   handleRetryRequestedTaskRequests: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  rereadQuery?: RereadQuery;
 }
 
 export function useFindingExecutionSection(finding: FindingDto): FindingExecutionSectionController {
   const [requestTaskOpen, setRequestTaskOpen] = React.useState(false);
   const taskRequestRegionRef = React.useRef<HTMLDivElement>(null);
-  const requestedTaskRequestQuery = useQuery({
+  const requestedTaskRequestQuery = useCheckQuery({
     queryKey: ['entity-links', 'finding', finding.id, 'requested_task'] as const,
     queryFn: ({ signal }) => fetchEntityLinksBySource('finding', finding.id, { signal }),
     select: (response) => requestedTaskRequestsFromEntityLinks(finding.id, response),
     staleTime: 30 * 1000,
+    behavior: withdrawOnRefusal<ListEntityLinksResponse>(),
     retry: false,
   });
+  const shownTaskRequestQuery = contentView(requestedTaskRequestQuery);
   const [retryInProgress, setRetryInProgress] = React.useState(false);
   const retryInProgressRef = React.useRef(false);
   const retryObservedFetchingRef = React.useRef(false);
   const retryHadFocusRef = React.useRef(false);
   const retryButtonAtActivationRef = React.useRef<HTMLButtonElement | null>(null);
-  const requestedTaskRequestQueryState = requestedTaskRequestQuery.isError
+  const requestedTaskRequestQueryState = shownTaskRequestQuery.isError
     ? 'error'
-    : requestedTaskRequestQuery.isPending
+    : shownTaskRequestQuery.isPending
       ? 'loading'
       : 'loaded';
 
@@ -112,8 +117,8 @@ export function useFindingExecutionSection(finding: FindingDto): FindingExecutio
     void requestedTaskRequestQuery.refetch();
   }
 
-  const requestedTaskRequests = requestedTaskRequestQuery.isSuccess
-    ? (requestedTaskRequestQuery.data ?? [])
+  const requestedTaskRequests = shownTaskRequestQuery.isSuccess
+    ? (shownTaskRequestQuery.data ?? [])
     : [];
 
   return {
@@ -127,6 +132,7 @@ export function useFindingExecutionSection(finding: FindingDto): FindingExecutio
       (request) => request.status === 'pending_review' || request.status === 'needs_more_evidence',
     ),
     handleRetryRequestedTaskRequests,
+    rereadQuery: requestedTaskRequestQuery,
   };
 }
 

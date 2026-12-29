@@ -7,6 +7,7 @@ import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reas
 import type { DetailParts, DetailPartsOptions } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
+import { contentView } from '../../../../lib/query/use-read';
 import type { FindingDto } from '@ap/feature-shared';
 import { Button, EmptyState, PermissionBlockedPanel, SkeletonBlocks } from '@ap/ui';
 import type * as React from 'react';
@@ -95,7 +96,8 @@ export function useFindingDetailParts({
   onClose,
   titleInHeader,
 }: UseFindingDetailPartsArgs): FindingDetailParts {
-  const { data, isLoading, isError, isSuccess, isFetching, error } = useFindingDetail(findingId);
+  const findingQuery = useFindingDetail(findingId);
+  const { data, isLoading, isError, isSuccess, isFetching, error } = contentView(findingQuery);
   useHostTitle(
     isSuccess && !isFetching && data?.id === findingId
       ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
@@ -159,6 +161,7 @@ export function useFindingDetailParts({
       <FullFindingDetail
         key={data.id}
         finding={data}
+        detailQuery={findingQuery}
         {...(titleInHeader ? { titleInHeader } : {})}
       />
     ),

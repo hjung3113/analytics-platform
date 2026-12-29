@@ -17,6 +17,7 @@ import noShellIdLiteralComparison from './no-shell-id-literal-comparison.js';
 import noLangCopyTernary from './no-lang-copy-ternary.js';
 import noColorVarShorthand from './no-color-var-shorthand.js';
 import noBrowserRandomUuid from './no-browser-random-uuid.js';
+import noDirectQueryHook from './no-direct-query-hook.js';
 import imeEnterGuard from './ime-enter-guard.js';
 import formFieldAction from './form-field-action.js';
 import noRawFocusBody from './no-raw-focus-body.js';
@@ -362,6 +363,7 @@ function layerConfig({ restriction, extraRules = {} }) {
           'form-field-action': formFieldAction,
           'no-direct-locale-format': noDirectLocaleFormat,
           'no-raw-focus-body': noRawFocusBody,
+          'no-direct-query-hook': noDirectQueryHook,
         },
       },
     },
@@ -492,6 +494,17 @@ const focusUnclaimed = (sources = {}) => ({
   files: ['**/*.{ts,tsx}'],
   ignores: [...TEST_ENTRY_FILES, '**/__tests__/**', ...Object.keys(sources)],
   rules: { 'ap/no-raw-focus-body': 'error' },
+});
+
+// #5016: Direct uses of TanStack Query read hooks bypass contentView / check-read separation (rule source: no-direct-query-hook.js).
+// On in every preset that may import `@tanstack/react-query` outside the kernel package (`featureScreensPreset` and `featureBridgePreset`);
+// tests and the defining module (`src/lib/query/use-read.ts`) are exempt. Existing legacy files live in a shrinking per-file count allowlist.
+const directQueryHook = ({ allowlistFile, ignores = [] } = {}) => ({
+  files: ['src/**/*.{ts,tsx}'],
+  ignores: [...TEST_ENTRY_FILES, '**/__tests__/**', ...ignores],
+  rules: {
+    'ap/no-direct-query-hook': ['error', ...(allowlistFile ? [{ allowlistFile }] : [])],
+  },
 });
 
 /** @type {import('eslint').Linter.Config[]} */
@@ -843,6 +856,7 @@ export const featureBridgePreset = [
   designSystem(),
   focusUnclaimed(),
   directLocaleFormat(),
+  directQueryHook({ allowlistFile: 'direct-query-hook-allowlist.txt' }),
   NON_NULL,
   switchExhaustiveness,
 ];
@@ -925,7 +939,7 @@ const eqvBanOnlyFor = (allowEqvPackages = []) => ({
   // One `ap` plugin per preset array: flat config rejects a second definition of the same plugin name. The screens-only
   // `no-browser-random-uuid`, `require-api-path` and `ime-enter-guard` are registered here (dormant in every other feature preset)
   // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` and `no-raw-focus-body` likewise.
-  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction } } },
+  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction, 'no-direct-query-hook': noDirectQueryHook } } },
   rules: {
     'no-restricted-imports': ['error', { patterns: [{ regex: eqvRegex([], allowEqvPackages), message: EQV_MESSAGE }] }],
     'ap/restricted-import-source': ['error', { eqvOnly: true, eqvMessage: EQV_MESSAGE, allowEqvPackages }],
@@ -976,6 +990,9 @@ export const featureScreensPreset = [...featureUi({
   },
 }, IME_ENTER_GUARD, focusUnclaimed(), directLocaleFormat({
   'src/lib/format/datetime.ts': "the screens' own Asia/Seoul formatter for hosts without the Kernel notation (standalone fallback).",
+}), directQueryHook({
+  allowlistFile: 'src/lib/query/direct-query-hook-allowlist.txt',
+  ignores: ['src/lib/query/use-read.ts'],
 }), {
   // #2211: src/ui is where the feature primitives are defined (the former feature-ui package): they style themselves, so restyle and
   // static-class checks are off there as for the ui package; arbitrary layout values stay allowed.

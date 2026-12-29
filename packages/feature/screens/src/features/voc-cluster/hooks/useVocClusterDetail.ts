@@ -4,12 +4,14 @@ import { apiPath } from '../../../lib/api/path';
 
 import { apiRequest } from '../../../lib/api/client';
 import { ApiParseError } from '../../../lib/api/types';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import { vocClusterDtoSchema } from '@ap/feature-shared';
 import type { VocClusterDto } from '@ap/feature-shared';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import type { UseQueryResult } from '@tanstack/react-query';
 
 export function useVocClusterDetail(id: string | null | undefined): UseQueryResult<VocClusterDto> {
-  return useQuery({
+  return useCheckQuery({
     queryKey: ['voc-cluster', id] as const,
     queryFn: async ({ signal }) => {
       const res = await apiRequest<VocClusterDto>(
@@ -22,6 +24,7 @@ export function useVocClusterDetail(id: string | null | undefined): UseQueryResu
     },
     enabled: Boolean(id),
     staleTime: 30_000,
+    behavior: withdrawOnRefusal<VocClusterDto>(),
     // A parse failure is deterministic: retrying it only delays the error.
     retry: (failureCount, error) => !(error instanceof ApiParseError) && failureCount < 1,
   });

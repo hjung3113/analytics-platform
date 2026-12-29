@@ -20,9 +20,11 @@ import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import { contentView, useCheckQuery } from '../../../../lib/query/use-read';
+import type { RereadQuery } from '../../../../components/RereadFailedNotice';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { createDecisionUndoToastAction } from '@ap/ui';
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import type { UseQueryResult } from '@tanstack/react-query';
 import * as React from 'react';
 import { useFindingStatusMutation } from '../../hooks/useFindingStatusMutation';
 
@@ -50,6 +52,7 @@ export interface FindingDetailController {
   handleMarkNotActionable: () => void;
   markNotActionableDisabled: boolean;
   notActionableHistory: string | null;
+  rereadQueries: RereadQuery[];
 }
 
 // FO ADR-0057 A2 amendment keeps navigation Korean and entity nouns English.
@@ -75,12 +78,12 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     () => new Map((actors ?? []).map((actor) => [actor.id, readableActorLabel(actor)])),
     [actors],
   );
-  const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());
+  const managedSystemsQuery = useCheckQuery(managedSystemsCatalogQuery());
   const managedSystemsById = React.useMemo(
     () => new Map((managedSystemsQuery.data?.items ?? []).map((ms) => [ms.id, ms.name])),
     [managedSystemsQuery.data?.items],
   );
-  const analyticsAreasQuery = useQuery(
+  const analyticsAreasQuery = useCheckQuery(
     analyticsAreasCatalogQuery(finding.primary_managed_system_id),
   );
   const analyticsAreasById = React.useMemo(
@@ -88,7 +91,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     [analyticsAreasQuery.data?.items],
   );
   const linkedVocQuery = useVocDetail(finding.source_type === 'voc' ? finding.source_id : null);
-  const linkedTaskQuery = useQuery({
+  const linkedTaskQuery = useCheckQuery({
     queryKey: ['task', finding.linked_task_id] as const,
     queryFn: ({ signal }) => getTask(finding.linked_task_id as string, signal),
     enabled: finding.linked_task_id !== null,
@@ -106,14 +109,14 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
   const linkedClusterQuery = useVocClusterDetail(
     finding.source_type === 'voc_cluster' && finding.source_id !== null ? finding.source_id : null,
   );
-  // #1174 FIX1: TanStack Query keeps cached `data` when a refetch errors, so
-  // project the identity only from a successful read — a previously readable
-  // Cluster must not stay named or linked after its read turns denied/not-found.
-  const linkedClusterTitle = linkedClusterQuery.isSuccess
-    ? (linkedClusterQuery.data?.title ?? null)
+  // #1174 FIX1 / #5016: a refusal drops cached data (withdrawOnRefusal) so contentView
+  // reports isSuccess: false, while a transient 5xx keeps the last authorized Cluster identity.
+  const shownCluster = contentView(linkedClusterQuery);
+  const linkedClusterTitle = shownCluster.isSuccess
+    ? (shownCluster.data?.title ?? null)
     : null;
-  const linkedClusterDisplayId = linkedClusterQuery.isSuccess
-    ? (linkedClusterQuery.data?.display_id ?? null)
+  const linkedClusterDisplayId = shownCluster.isSuccess
+    ? (shownCluster.data?.display_id ?? null)
     : null;
   const { key: statusIdempotencyKey, markConsumed: markStatusKeyConsumed } = useIdempotencyKey();
   const { notify, notifyError, notifySuccess, dismiss } = useHostSeam();
@@ -210,5 +213,6 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     handleMarkNotActionable,
     markNotActionableDisabled,
     notActionableHistory,
+    rereadQueries: [linkedTaskQuery, linkedClusterQuery, managedSystemsQuery, analyticsAreasQuery],
   };
 }

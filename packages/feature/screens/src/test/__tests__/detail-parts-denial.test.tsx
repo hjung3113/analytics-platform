@@ -563,7 +563,7 @@ describe('production detail parts under a host that owns the title: denial, miss
     expect(screen.queryByTestId('milestone-record')).not.toBeInTheDocument();
   });
 
-  it('Finding: a settled failed refetch keeps the React Query data but never renders the stale record', async () => {
+  it('Finding: a settled refused refetch withdraws the cached React Query data and never renders the stale record', async () => {
     const { queryClient } = renderAtRoute('/findings', FindingSelection);
     await waitFor(() => expect(screen.getByTestId('finding-record')).toBeInTheDocument());
 
@@ -581,7 +581,8 @@ describe('production detail parts under a host that owns the title: denial, miss
     await waitFor(() =>
       expect(queryClient.getQueryState(['finding', IDS.allowed])?.status).toBe('error'),
     );
-    expect(queryClient.getQueryData(['finding', IDS.allowed])).toMatchObject({ id: IDS.allowed });
+    // #5016: useFindingDetail uses withdrawOnRefusal so a refused read drops cached data and a later 503 cannot restore it.
+    expect(queryClient.getQueryData(['finding', IDS.allowed])).toBeUndefined();
     expect(screen.queryByTestId('finding-record')).not.toBeInTheDocument();
   });
 

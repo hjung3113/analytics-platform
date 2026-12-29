@@ -1,6 +1,12 @@
 // FullFindingDetail — composition/rendering for a loaded Finding.
 // Detail and execution state live in their Finding-owned section controllers.
 
+import {
+  RereadFailedNotice,
+  type RereadQuery,
+  rereadFailure,
+} from '../../../../components/RereadFailedNotice';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { ProgressNotesSection } from '../../../cross-system/progress-notes/ProgressNotesSection';
 import { isRateLimited } from '../../../../lib/api/types';
 import {
@@ -29,6 +35,7 @@ import {
 } from '@ap/ui';
 import { Lock } from 'lucide-react';
 import type * as React from 'react';
+import { useEvidenceHighlights } from '../../hooks/useEvidenceHighlights';
 import { useFindingEvidenceVocs } from '../../hooks/useFindingEvidenceVocs';
 import { AddEvidenceModal } from './AddEvidenceModal';
 import { EvidenceHighlightsSection } from './EvidenceHighlights';
@@ -53,11 +60,14 @@ const LINKED_SOURCE_CLASS =
 
 interface FullFindingDetailProps {
   finding: FindingDto;
+  /** Raw Finding detail query so one RereadFailedNotice covers the record and its drawn sub-reads (#5016). */
+  detailQuery?: RereadQuery;
   /** The host's frame already shows the title; the summary section keeps only 요약 and the text (#1168 C-1). */
   titleInHeader?: boolean;
 }
 export function FullFindingDetail({
   finding,
+  detailQuery,
   titleInHeader,
 }: FullFindingDetailProps): React.ReactElement {
   const {
@@ -83,12 +93,30 @@ export function FullFindingDetail({
     handleMarkNotActionable,
     markNotActionableDisabled,
     notActionableHistory,
+    rereadQueries: controllerRereadQueries,
   } = useFindingDetailController(finding);
   const creatorName = actorsById.get(finding.created_by);
   const creatorRateLimited = !creatorName && isRateLimited(actorsError);
   const creatorUnavailableLabel = personFallbackLabel({});
   const executionController = useFindingExecutionSection(finding);
   const evidenceVocs = useFindingEvidenceVocs(finding.id);
+  const highlightsQuery = useEvidenceHighlights(finding.id);
+  // Only kept re-read failures (data already on screen, whole re-read failed, not refused)
+  // belong in RereadFailedNotice; first-read failures render their own section error UI.
+  const keptRereadQueries = [
+    ...(detailQuery ? [detailQuery] : []),
+    ...controllerRereadQueries,
+    ...(executionController.rereadQuery ? [executionController.rereadQuery] : []),
+    ...(evidenceVocs.rereadQueries ?? []),
+    highlightsQuery,
+  ].filter(
+    (read) =>
+      read.isError &&
+      read.data !== undefined &&
+      read.isRefetchError !== false &&
+      !withdrawsRecord(read.error),
+  );
+  const rereadNotice = rereadFailure(...keptRereadQueries);
   const { canLink } = useHostSeam();
   const linkedTaskTo = searchHref('/tasks', {
     view: 'backlog',
@@ -132,8 +160,10 @@ export function FullFindingDetail({
 
         <div
           ref={scrollRef}
-          className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-6"
+          tabIndex={-1}
+          className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-6 outline-hidden"
         >
+          {rereadNotice ? <RereadFailedNotice failure={rereadNotice} detailRef={scrollRef} /> : null}
           {/* Summary */}
           <div data-anchor="summary" className="flex flex-col gap-1">
             {!titleInHeader && <PanelTitleBlock title={finding.title} className="px-0" />}

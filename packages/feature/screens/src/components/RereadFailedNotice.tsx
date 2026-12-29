@@ -1,4 +1,5 @@
 import { Button, Callout } from '@ap/ui';
+import type { UseQueryResult } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
 import * as React from 'react';
 import { useFocusHandOver } from './useFocusHandOver';
@@ -9,6 +10,24 @@ export interface RereadFailure {
   /** A read that failed is running again. */
   retrying: boolean;
   onRetry: () => void;
+}
+
+export type RereadQuery = Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'> &
+  Partial<Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isRefetchError'>>;
+
+/** The failure of the reads behind a detail that is on screen, or null when none of them failed. */
+export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
+  // Exclude paging errors (next/previous page): when data is present, TanStack Query sets `isRefetchError` to false
+  // only for directional page fetches, keeping whole re-read failures and data-less secondary read failures included.
+  const failed = reads.filter((read) => read.isError && (read.data === undefined || read.isRefetchError !== false));
+  if (failed.length === 0) return null;
+  return {
+    count: reads.reduce((sum, read) => sum + (read.errorUpdateCount ?? 0), 0),
+    retrying: failed.some((read) => read.isFetching),
+    onRetry: () => {
+      for (const read of failed) void read.refetch();
+    },
+  };
 }
 
 /** The one «다시 시도» of a failed detail read. It keeps its focus while the read runs, asks once, and hands focus back if it unmounts while focused. */

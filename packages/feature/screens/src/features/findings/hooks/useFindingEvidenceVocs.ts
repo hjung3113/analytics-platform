@@ -4,12 +4,14 @@ import { apiPath, withRequestedId } from '../../../lib/api/path';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { normalizeVocId } from '../../../lib/cross-system/vocQueryKeys';
 import { type VocDetailResult, vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { contentView, useCheckQueries, useCheckQuery } from '../../../lib/query/use-read';
+import type { RereadQuery } from '../../../components/RereadFailedNotice';
 import type {
   EntityLinkDto,
   ListEntityLinksResponse,
   VocDetailEnvelope,
 } from '@ap/feature-shared';
-import { useQueries, useQuery } from '@tanstack/react-query';
 
 const EVIDENCE_LINKS_STALE_TIME_MS = 30 * 1000;
 
@@ -22,6 +24,7 @@ export type LinkedEvidenceVocItem =
 export interface FindingEvidenceVocsResult {
   status: 'loading' | 'error' | 'loaded';
   items: LinkedEvidenceVocItem[];
+  rereadQueries?: RereadQuery[];
 }
 
 export function evidenceVocLinksFromEntityLinks(
@@ -58,15 +61,17 @@ function hasFullVocTitle(voc: VocDetailResult | undefined): voc is VocDetailEnve
 }
 
 export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsResult {
-  const linksQuery = useQuery({
+  const linksQuery = useCheckQuery({
     queryKey: ['entity-links', 'finding', findingId, 'evidence_of'] as const,
     queryFn: ({ signal }) => fetchEntityLinksByTarget('finding', findingId, { signal }),
     select: (response) => evidenceVocLinksFromEntityLinks(findingId, response),
     staleTime: EVIDENCE_LINKS_STALE_TIME_MS,
+    behavior: withdrawOnRefusal<ListEntityLinksResponse>(),
     retry: false,
   });
+  const shownLinks = contentView(linksQuery);
 
-  const links = linksQuery.isSuccess ? (linksQuery.data ?? []) : [];
+  const links = shownLinks.isSuccess ? (shownLinks.data ?? []) : [];
   const allowedVocIds = [
     ...new Set(
       links
@@ -80,7 +85,7 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
 
   // vocEntityLinkProvider.getInternalSummary returns null and entityLinkTargetSummarySchema
   // has no 'voc' variant, so resolve readable VOC display_id + title via GET /vocs/:id.
-  const vocQueries = useQueries({
+  const vocQueries = useCheckQueries({
     queries: allowedVocIds.map((vocId) => ({
       // Own key: useVocDetail caches the raw response under ['voc', id].
       queryKey: ['voc', normalizeVocId(vocId), 'evidence-ref'] as const,
@@ -94,16 +99,19 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
         return res.data;
       },
       staleTime: EVIDENCE_LINKS_STALE_TIME_MS,
+      behavior: withdrawOnRefusal<VocDetailResult>(),
       retry: shouldRetryDetailRead,
     })),
   });
 
-  if (linksQuery.isPending) {
-    return { status: 'loading', items: [] };
+  const rereadQueries: RereadQuery[] = [linksQuery, ...vocQueries];
+
+  if (shownLinks.isPending) {
+    return { status: 'loading', items: [], rereadQueries };
   }
 
-  if (linksQuery.isError) {
-    return { status: 'error', items: [] };
+  if (shownLinks.isError) {
+    return { status: 'error', items: [], rereadQueries };
   }
 
   const vocQueryById = new Map(allowedVocIds.map((vocId, index) => [vocId, vocQueries[index]]));
@@ -111,8 +119,12 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
     if (link.visibility_state !== 'allowed') {
       return { kind: 'restricted', linkId: link.id };
     }
-    const vocQuery = vocQueryById.get(link.source_id);
-    if (!vocQuery || vocQuery.isPending) {
+    const rawVocQuery = vocQueryById.get(link.source_id);
+    if (!rawVocQuery) {
+      return { kind: 'loading', linkId: link.id };
+    }
+    const vocQuery = contentView(rawVocQuery);
+    if (vocQuery.isPending) {
       return { kind: 'loading', linkId: link.id };
     }
     // A read the server refused stays a placeholder; any other failure (parse, 5xx) is an error.
@@ -134,5 +146,5 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
     return { kind: 'restricted', linkId: link.id };
   });
 
-  return { status: 'loaded', items };
+  return { status: 'loaded', items, rereadQueries };
 }

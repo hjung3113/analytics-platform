@@ -26,6 +26,7 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 - When the same override or hard-coded value repeats, add a shared token, variant or component instead of repeating it.
 - The root Radix rule (`@radix-ui/*` only in `@ap/ui`) is enforced here by `pnpm --filter @ap/platform-api-ops check:boundaries`.
+- Read hooks (`lib/query/use-read.ts`): `ap/no-direct-query-hook` guards direct `@tanstack/react-query` read-hook uses, but passing a `contentView` result to a decision (permission, submit, effect, candidate or paging gate) is not caught by lint.
 
 ## Design rules
 

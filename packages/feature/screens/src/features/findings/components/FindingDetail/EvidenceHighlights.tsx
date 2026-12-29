@@ -5,6 +5,7 @@ import {
 } from '../../../../lib/copy/enum-labels';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
+import { contentView } from '../../../../lib/query/use-read';
 import type { EvidenceHighlightDto } from '@ap/feature-shared';
 import { EmptyState, SkeletonBlocks } from '@ap/ui';
 import type * as React from 'react';
@@ -100,7 +101,7 @@ interface EvidenceHighlightsSectionProps {
 export function EvidenceHighlightsSection({
   findingId,
 }: EvidenceHighlightsSectionProps): React.ReactElement {
-  const { data: highlights, isLoading, isError } = useEvidenceHighlights(findingId);
+  const { data: highlights, isLoading, isError } = contentView(useEvidenceHighlights(findingId));
 
   if (isLoading) {
     return (
