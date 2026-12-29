@@ -764,7 +764,7 @@ it('restores the previous drawing when only the incoming dock throws', async () 
   await waitFor(() => { expect(side('new')).toBeVisible(); });
 });
 
-it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window refocus', 'Tab', 'request'])(
+it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window refocus', 'Tab', 'right button then Tab', 'request'])(
   'scrolls on focus according to the last input or shell request: %s', async action => {
     shell.inPage.draw = name => name === 'a' && <>
       <label htmlFor="focus-field">Focus field</label>
@@ -777,23 +777,24 @@ it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window 
     const area = first().parentElement!;
     expect(area.classList.contains('overflow-x-auto')).toBe(true);
     Object.defineProperties(area, { clientWidth: { value: 1148 }, scrollWidth: { value: 1400 } });
+    const field = screen.getByLabelText('Focus field');
     vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (action === 'right button then Tab' && this === field) return new DOMRect(100 - area.scrollLeft, 0, 80, 24);
       return this === first() ? new DOMRect(80 - area.scrollLeft, 0, 338, 700) : new DOMRect(0, 0, geometry.width, 700);
     });
     area.scrollLeft = 200;
-    const field = screen.getByLabelText('Focus field');
-    const press = (target: Element, button = 0) => fireEvent(target,
-      Object.assign(new MouseEvent('pointerdown', { bubbles: true, button }), { isPrimary: true, pointerId: 1 }));
+    const pointer = (target: Element, type: 'pointerdown' | 'pointerup', button = 0) => fireEvent(target,
+      Object.assign(new MouseEvent(type, { bubbles: true, button }), { isPrimary: true, pointerId: 1 }));
 
     if (action === 'right button') {
-      press(field, 2);
+      pointer(field, 'pointerdown', 2);
       act(() => { field.focus(); });
     } else if (action === 'sibling focus') {
-      press(screen.getByRole('button', { name: 'Focus sibling' }));
+      pointer(screen.getByRole('button', { name: 'Focus sibling' }), 'pointerdown');
     } else if (action === 'label click') {
       const label = screen.getByText('Focus field');
-      press(label);
-      fireEvent.pointerUp(label, { pointerId: 1 });
+      pointer(label, 'pointerdown');
+      pointer(label, 'pointerup');
       fireEvent.click(label);
       act(() => { field.focus(); });
     } else if (action === 'toast close') {
@@ -805,17 +806,24 @@ it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window 
       fireEvent.keyDown(area, { key: 'Tab' });
       fireEvent.blur(window);
       act(() => { field.focus(); });
-    } else if (action === 'Tab') {
-      press(field);
-      fireEvent.keyDown(field, { key: 'Tab' });
+    } else if (action === 'Tab' || action === 'right button then Tab') {
+      const target = action === 'Tab' ? field : area;
+      pointer(target, 'pointerdown', action === 'Tab' ? 0 : 2);
+      fireEvent.keyDown(target, { key: 'Tab' });
       act(() => { field.focus(); });
     } else {
-      press(area);
+      pointer(area, 'pointerdown');
       await act(async () => { shell.main.sideFocus.ask(''); });
       expect(first()).toHaveFocus();
     }
     if (action !== 'request' && action !== 'toast close') expect(field).toHaveFocus();
-    expect(area.scrollLeft).toBe(action === 'Tab' || action === 'request' ? 80 : 200);
+    if (action === 'right button then Tab') {
+      const { left, right } = field.getBoundingClientRect();
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(area.clientWidth);
+    } else {
+      expect(area.scrollLeft).toBe(action === 'Tab' || action === 'request' ? 80 : 200);
+    }
   },
 );
 
@@ -876,6 +884,26 @@ it.each(['visible focus', 'scrolled away', 'held pointer', 'still visible'] as c
     if (condition === 'held pointer') fireEvent.pointerUp(size, { pointerId: 1 });
   },
 );
+
+it('reveals retained keyboard focus on redraw after a right-button press loses its release', async () => {
+  const { area, size, visible } = await wideFocusFixture();
+  await act(async () => { shell.main.closeSide('s2'); });
+  resize(850);
+  expect(visible()).toBe(false);
+
+  fireEvent(area, Object.assign(new MouseEvent('pointerdown', { bubbles: true, button: 2, buttons: 2 }), { pointerId: 1 }));
+  fireEvent.keyDown(area, { key: 'Tab', shiftKey: true });
+  act(() => { size.focus({ preventScroll: true }); });
+  expect(size).toHaveFocus();
+  expect(visible()).toBe(true);
+  const before = area.scrollLeft;
+
+  await shell.go(() => { history.back(); });
+  expect(side('s2')).toBeVisible();
+  expect(size).toHaveFocus();
+  expect(visible()).toBe(true);
+  expect(area.scrollLeft).toBeGreaterThan(before);
+});
 
 it('focuses and reveals the restore button when click itself does not give focus', async () => {
   const { size, area, visible } = await wideFocusFixture();

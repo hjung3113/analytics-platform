@@ -56,6 +56,8 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs, pressed }:
     const onKey = (event: KeyboardEvent) => {
       if (MODIFIERS.has(event.key)) return;
       lastKey.current = true;
+      // The last input decides, and a native context menu can take the release of its press.
+      pointers?.clear();
       if (!event.repeat) onPress(event);
     };
     const onFocus = () => {
