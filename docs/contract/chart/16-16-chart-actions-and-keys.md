@@ -113,11 +113,14 @@
 
 ⌘Z·Ctrl+Z는 주 화면의 직전 항목이 [분석 선택](16-12-analysis-selection-feed.md)만 바꿨을 때([옆 화면](../kernel/06-06-analysis-context-cell.md) 제외) 한 항목을 되돌린다. 새로고침하면 단축키 기록은 사라지고 뒤로가기는 남는다. 시간선에 초점이 있으면 보기를 먼저 되돌린다.
 
-다음 경우에는 쓰지 않는다.
+키는 Ctrl 또는 ⌘와 Z 글자다(대소문자 무관). Shift·Alt를 함께 누른 입력, 누르고 있어 이어진 입력, 글자 조합 중 입력, 다른 곳이 기본 동작을 이미 막은 입력에는 쓰지 않는다. 다음 경우에도 쓰지 않는다.
 
 | 상황 | 규칙 |
 | --- | --- |
-| 편집 필드에 초점이 있음 | 필드가 키를 받음 |
-| 대화상자(`role="dialog"`), 확인 창(`role="alertdialog"`), `<dialog>` 안에 초점이 있음 | 모달이 아니거나 닫히는 중인 창도 같음 |
-| 초점은 밖에 있고 대화상자, 확인 창, 팝오버가 열려 있음 | `aria-modal="false"`를 적은 `role` 창과 닫히는 중인 `role` 창은 막지 않음. 열린 `<dialog>`는 그 속성이 있어도 막음 |
-| 메뉴나 목록 상자가 열려 있음 | 초점의 자리와 관계없이 막음 |
+| 분석 보드, 보드의 패널, 떠 있는 창 안에서 누르거나 그 안에 초점이 있음 | 주 화면의 선택을 되돌리지 않음 |
+| 편집 필드(`input`, `textarea`, `select`, `textbox`·`combobox` 역할, `contenteditable`)에 초점이 있음 | 필드가 키를 받음 |
+| 대화상자(`role="dialog"`), 확인 창(`role="alertdialog"`), 열린 `<dialog open>` 안에 초점이 있음 | `role` 창은 `aria-modal`과 `data-state`의 값에 관계없이 막음 |
+| 화면 어딘가에 대화상자나 확인 창(`role`이 `dialog`인 팝오버 포함)이 있음 | `aria-modal="false"`나 `data-state="closed"`를 적은 `role` 창은 빼고 막음. `<dialog open>`은 두 속성이 있어도 막음 |
+| 화면 어딘가에 `data-state="open"`인 메뉴(`role="menu"`)나 목록 상자(`role="listbox"`)가 있음 | 막음 |
+
+마지막 두 줄은 자신이나 조상에 `hidden` 또는 `aria-hidden="true"`가 있는 요소를 세지 않는다.
