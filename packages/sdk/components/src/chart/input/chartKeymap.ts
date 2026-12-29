@@ -5,18 +5,18 @@ import {
   type ChartActionId,
   type ChartKeySet,
 } from './chartActions';
-import { formatBinding, isHeldLetterCode, normalizeKeyCode, parseBinding, refusal } from './chartBinding';
+import { formatBinding, isHeldLetterCode, normalizeKeyCode, parseBinding, refusal, type ParsedBinding } from './chartBinding';
 
 export type ChartKeys = {
   readonly v: 1;
   readonly set: ChartKeySet;
-  /** Overrides differing from the set; `null` disables an action. Unknown action ids are preserved for write-back. */
+  /** What the person chose, `null` being off. A choice outlives a change of the set, so it can equal the default of the one in use. Unknown action ids are preserved for write-back. */
   readonly own?: Readonly<Record<string, string | null>>;
 };
 
 export type ChartKeymap = {
   readonly bindings: ReadonlyMap<ChartActionId, string | null>;
-  /** Actions disabled by a conflict, mapped to the winning action id. */
+  /** Actions disabled by a conflict, mapped to the first action they lost to. `conflictsOf` with `wantedBinding` names every one. */
   readonly lost: ReadonlyMap<ChartActionId, ChartActionId>;
 };
 
@@ -94,60 +94,52 @@ export function readChartKeys(value: unknown): ChartKeys {
   return entries.length > 0 ? { v: 1, set, own: Object.fromEntries(entries) } : { v: 1, set };
 }
 
+/** A letter held for the wheel or a drag is pressed first, and that press already runs a key action on the letter. With Mod no letter is held. */
+function pressesHeldLetter(key: ParsedBinding | null, held: ParsedBinding | null): boolean {
+  return key?.takes === 'key' && held !== null && held.held !== null && key.code === held.held &&
+    !key.mod && !held.mod && key.shift === held.shift && key.alt === held.alt;
+}
+
+/** Whether two actions cannot both have these bindings: the same one, or a key on the letter that the other holds. */
+export function overlaps(a: string, b: string): boolean {
+  if (a === b) return true;
+  const left = parseBinding(a), right = parseBinding(b);
+  return pressesHeldLetter(left, right) || pressesHeldLetter(right, left);
+}
+
+/** The person's valid choice for an action: `null` is off, `undefined` is none. */
+function ownChoice({ own }: ChartKeys, id: ChartActionId): string | null | undefined {
+  if (own === undefined || !Object.hasOwn(own, id)) return undefined;
+  const choice = own[id];
+  return typeof choice === 'string' && refusal(choice, chartActionById(id).takes) !== null ? undefined : choice;
+}
+
+/** What an action has when no other one takes it: the person's choice, else the default of the set. */
+export function wantedBinding(keys: ChartKeys, id: ChartActionId): string | null {
+  const choice = ownChoice(keys, id);
+  return choice === undefined ? chartActionById(id).defaults[keys.set] : choice;
+}
+
 /**
  * Resolves effective bindings and conflict losers.
  * A person's own choice wins over a set default; between two own choices, the earlier action in `CHART_ACTIONS` wins.
  */
 export function chartKeymap(keys: ChartKeys): ChartKeymap {
-  const claimed = new Map<string, ChartActionId>();
+  const claimed: [string, ChartActionId][] = [];
   const resolved = new Map<ChartActionId, string | null>();
   const lost = new Map<ChartActionId, ChartActionId>();
 
-  const ownBinding = (id: ChartActionId): { has: boolean; value: string | null } => {
-    if (keys.own === undefined || !Object.hasOwn(keys.own, id)) return { has: false, value: null };
-    const raw = keys.own[id];
-    if (raw === null) return { has: true, value: null };
-    if (typeof raw === 'string' && refusal(raw, chartActionById(id).takes) === null) {
-      return { has: true, value: raw };
-    }
-    return { has: false, value: null };
+  const claim = (id: ChartActionId, binding: string | null) => {
+    const winner = binding === null ? undefined : claimed.find(([taken]) => overlaps(taken, binding))?.[1];
+    if (winner !== undefined) lost.set(id, winner);
+    else if (binding !== null) claimed.push([binding, id]);
+    resolved.set(id, winner === undefined ? binding : null);
   };
-
-  // Pass 1: own choices in CHART_ACTIONS order
-  for (const action of CHART_ACTIONS) {
-    const choice = ownBinding(action.id);
-    if (!choice.has) continue;
-    if (choice.value === null) {
-      resolved.set(action.id, null);
-      continue;
-    }
-    const winner = claimed.get(choice.value);
-    if (winner !== undefined) {
-      resolved.set(action.id, null);
-      lost.set(action.id, winner);
-    } else {
-      claimed.set(choice.value, action.id);
-      resolved.set(action.id, choice.value);
-    }
+  for (const { id } of CHART_ACTIONS) {
+    const choice = ownChoice(keys, id);
+    if (choice !== undefined) claim(id, choice);
   }
-
-  // Pass 2: set defaults for actions without a valid own choice
-  for (const action of CHART_ACTIONS) {
-    if (resolved.has(action.id)) continue;
-    const binding = action.defaults[keys.set];
-    if (binding === null) {
-      resolved.set(action.id, null);
-      continue;
-    }
-    const winner = claimed.get(binding);
-    if (winner !== undefined) {
-      resolved.set(action.id, null);
-      lost.set(action.id, winner);
-    } else {
-      claimed.set(binding, action.id);
-      resolved.set(action.id, binding);
-    }
-  }
+  for (const { id, defaults } of CHART_ACTIONS) if (!resolved.has(id)) claim(id, defaults[keys.set]);
 
   const bindings = new Map<ChartActionId, string | null>();
   for (const action of CHART_ACTIONS) {
@@ -157,7 +149,7 @@ export function chartKeymap(keys: ChartKeys): ChartKeymap {
   return { bindings, lost };
 }
 
-/** Returns the other actions that currently hold `binding`. */
+/** The other actions that now hold a binding overlapping `binding`, in the order of `CHART_ACTIONS`. */
 export function conflictsOf(
   keys: ChartKeys,
   actionId: ChartActionId,
@@ -167,11 +159,62 @@ export function conflictsOf(
   const { bindings } = chartKeymap(keys);
   const matches: ChartActionId[] = [];
   for (const action of CHART_ACTIONS) {
-    if (action.id !== actionId && bindings.get(action.id) === binding) {
+    const active = bindings.get(action.id) ?? null;
+    if (action.id !== actionId && active !== null && overlaps(active, binding)) {
       matches.push(action.id);
     }
   }
   return matches;
+}
+
+/** The keys with other choices for some actions; `undefined` takes a choice away. Everything else stays, also ids this version does not know. */
+function withChoices({ v, set, own = {} }: ChartKeys, choices: ReadonlyMap<string, string | null | undefined>): ChartKeys {
+  const entries = [...Object.entries(own).filter(([id]) => !choices.has(id)), ...choices].filter(([, binding]) => binding !== undefined);
+  return entries.length > 0 ? { v, set, own: Object.fromEntries(entries) as Record<string, string | null> } : { v, set };
+}
+
+/**
+ * What it means that an action takes a binding, or with `null` the default of the set: the binding, the keys after it and the actions that go off.
+ * Another action that chose an overlapping binding loses that choice for good, also when it only waits for it. One that has it by default is `lost`
+ * without being written, and comes back by itself.
+ */
+export function takeChartKey(keys: ChartKeys, id: ChartActionId, asked: string | null): { binding: string | null; keys: ChartKeys; off: ChartActionId[] } {
+  const standard = chartActionById(id).defaults[keys.set], binding = asked ?? standard;
+  const choices = new Map<string, string | null | undefined>([[id, binding === standard ? undefined : binding]]);
+  const { bindings } = chartKeymap(keys), off: ChartActionId[] = [];
+  for (const { id: other } of CHART_ACTIONS) {
+    const wanted = wantedBinding(keys, other);
+    if (other === id || binding === null || wanted === null || !overlaps(wanted, binding)) continue;
+    const chosen = ownChoice(keys, other) !== undefined;
+    if (chosen) choices.set(other, null);
+    if (chosen || bindings.get(other) !== null) off.push(other);
+  }
+  return { binding, keys: withChoices(keys, choices), off };
+}
+
+/** Off in every set. */
+export function turnOffChartKey(keys: ChartKeys, id: ChartActionId): ChartKeys {
+  return withChoices(keys, new Map([[id, null]]));
+}
+
+/** The set stays. */
+export function resetChartKeys(keys: ChartKeys): ChartKeys {
+  return withChoices(keys, new Map(CHART_ACTIONS.map(({ id }) => [id, undefined])));
+}
+
+/** Whether `resetChartKeys` has something to take away: a choice can equal the default of the set in use. */
+export function hasChartKeyChoices(keys: ChartKeys): boolean {
+  return CHART_ACTIONS.some(({ id }) => ownChoice(keys, id) !== undefined);
+}
+
+/** Every choice stays, also one that is the default of the new set: going back finds it. */
+export function chooseChartKeySet(keys: ChartKeys, set: ChartKeySet): ChartKeys {
+  return { ...keys, set };
+}
+
+/** The actions whose own choice differs from the default of the set in use. */
+export function changedChartKeys(keys: ChartKeys): ChartActionId[] {
+  return CHART_ACTIONS.filter(({ id, defaults }) => wantedBinding(keys, id) !== defaults[keys.set]).map(({ id }) => id);
 }
 
 function findActionByBinding(
@@ -182,6 +225,20 @@ function findActionByBinding(
     if (active === binding) return id;
   }
   return null;
+}
+
+export function keyBindingOf(event: ChartKeyEvent): string | null {
+  if (event.isComposing || event.keyCode === 229) return null;
+  const normalized = normalizeKeyCode(event.code, Boolean(event.shiftKey));
+  if (normalized === null) return null;
+  return formatBinding({
+    takes: 'key',
+    mod: Boolean(event.ctrlKey || event.metaKey),
+    shift: normalized.shift,
+    alt: Boolean(event.altKey),
+    held: null,
+    code: normalized.code,
+  });
 }
 
 /**
@@ -201,18 +258,8 @@ export function actionOf(
   const validHeld = held !== null && isHeldLetterCode(held) ? held : null;
 
   if (event.kind === 'key') {
-    if (event.isComposing || event.keyCode === 229) return null;
-    const normalized = normalizeKeyCode(event.code, shift);
-    if (normalized === null) return null;
-    const binding = formatBinding({
-      takes: 'key',
-      mod,
-      shift: normalized.shift,
-      alt,
-      held: null,
-      code: normalized.code,
-    });
-    return findActionByBinding(bindings, binding);
+    const binding = keyBindingOf(event);
+    return binding === null ? null : findActionByBinding(bindings, binding);
   }
 
   if (event.kind === 'drag') {

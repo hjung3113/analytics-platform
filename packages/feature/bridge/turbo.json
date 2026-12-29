@@ -15,6 +15,7 @@
     },
     "test": {
       "inputs": [
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/platform/**/*.css",
         "$TURBO_ROOT$/menus/**/*.css",

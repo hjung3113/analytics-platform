@@ -28,7 +28,7 @@ describe('preferences', () => {
   });
 
   it('keep chartKeys with unknown future action ids intact', async () => {
-    const chartKeys = { v: 1, set: 'ctrl', own: { 'view.back': 'Shift+KeyB', 'future.action': 'KeyQ' } };
+    const chartKeys = { v: 1, set: 'ctrl', own: { 'view.all': 'Shift+KeyB', 'future.action': 'KeyQ' } };
     await patchPreferences({ set: { chartKeys } }, undefined, as('engineer'));
     expect((await readPreferences(undefined, as('engineer'))).data?.values).toEqual({ chartKeys });
   });

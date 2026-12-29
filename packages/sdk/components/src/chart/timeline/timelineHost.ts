@@ -1,8 +1,10 @@
 import { readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { paintRangeBand } from '../chartMarks';
-import { clampView, HEADER_HEIGHT } from '../laneTimelineGeometry';
+import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from '../useRangeBrush';
 import { plainGesture, type GestureOf, type TimelineGesture, type TimelinePart } from './timelineGestures';
+import type { ViewRun } from './timelineView';
+import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
 /** The time, size and scroll one frame is drawn with. */
 export type TimelineFrame = { view: [number, number]; /** Width of the row names, left of the plot. */ gutter: number; width: number; plotWidth: number; height: number; scroll: number; /** Canvas px per CSS px. */ ratio: number };
@@ -28,6 +30,8 @@ export type TimelineScene = {
   gestureOf?: GestureOf;
   /** What an analysis timeline has beyond that. With it, a drag that is cancelled puts back what was there before it. Omitted, only the brush picks a range. */
   analysis?: {
+    /** Runs a whole input before reporting its move boundaries. */
+    during: <T>(run: () => T) => T;
     /** The range under a drag while it moves, and the earlier one when the drag is cancelled. */
     onRange: (range: AxisRange | null) => void;
     rowHeight: () => number;
@@ -36,7 +40,10 @@ export type TimelineScene = {
     /** Notes the row height and the scroll place. Returns the way back to them. */
     holdRows: () => () => void;
     /** A gesture or a held key began or ended to move the view. Turns of the wheel that follow each other are one. */
-    onMoving: (phase: 'start' | 'end') => void;
+    begin: (kind: ViewRun) => void;
+    end: (kind: 'wheel' | 'drag') => void;
+    endKey: () => void;
+    onViewChange?: (offset?: number | null) => void;
   };
   /** The shortest time the view goes to, 1 ms when omitted. A shorter one is widened around its middle. */
   leastSpan?: () => number | undefined;
@@ -70,7 +77,9 @@ export type TimelineScene = {
   hoverAt: (x: number, y: number) => TimelineHover;
   press: (x: number, y: number) => void;
   /** A frame was drawn. */
-  onFrame?: () => void;
+  painted?: (frame: TimelineFrame) => void;
+  /** The timeline container resized or its scrollbar changed. */
+  onResize?: () => void;
   /** The offset supplied by the scene. `null` means there is no box to draw. */
   look?: (restore?: boolean) => number | null;
   box?: { visible: () => boolean; restore: () => number | null };
@@ -87,8 +96,6 @@ export function inPlot(ctx: CanvasRenderingContext2D, { gutter, plotWidth, heigh
 export const plotHeight = (boxHeight: number | undefined) => Math.max(24, (boxHeight !== undefined && Number.isFinite(boxHeight) ? boxHeight : 360) - HEADER_HEIGHT);
 /** How long the view must rest before a coarse frame is drawn again sharp. */
 const REST_MS = 120;
-/** How long the wheel must rest for the next turn to be another gesture. */
-const WHEEL_REST_MS = 150;
 /** One px of a drag that zooms. */
 const DRAG_ZOOM = 0.01;
 /** One turn of the wheel on the row height. */
@@ -158,11 +165,13 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     scroll.style.height = `${height}px`; spacer.style.height = `${contentHeight}px`;
     // Rows that fit leave nothing to scroll here: the wheel goes on to the panel or page instead of stopping at this box.
     scroll.style.overscrollBehavior = contentHeight > height ? '' : 'auto';
+    scene.onResize?.();
     restyle();
   }
   let resting: ReturnType<typeof setTimeout> | null = null;
   /** The view moved: a full frame stays coarse until nothing has moved for a while. */
   function moved() {
+    if (destroyed) return;
     if (resting !== null) clearTimeout(resting);
     resting = scene.coarse?.() ? setTimeout(sharpen, REST_MS) : null;
   }
@@ -212,7 +221,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const last = drawn, changed = drawData(next);
     drawOverlay(next);
     if (drawn !== next) return;
-    scene.onFrame?.();
+    scene.painted?.(next);
+    if (destroyed) return;
     if (drawn === next && hoverOfFrame && last) refreshHover(last, next, changed);
   }
   function drawAxis(next: TimelineFrame) {
@@ -287,9 +297,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame);
     tooltipFrame = requestAnimationFrame(() => { tooltipFrame = null; place(); });
   }
-  function inBounds([from, to]: readonly [number, number]): [number, number] {
-    const least = scene.leastSpan?.() ?? 0, missing = Math.max(0, least - (to - from)) / 2;
-    return clampView([from - missing, to + missing], whole());
+  function inBounds(range: readonly [number, number]): [number, number] {
+    return clampTimeRange(range, whole(), scene.leastSpan?.() ?? 0);
   }
   function setView(next?: readonly [number, number]) {
     const time = inBounds(next ?? view), changed = time[0] !== view[0] || time[1] !== view[1];
@@ -298,22 +307,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     schedule();
   }
   function zoom(factor: number, anchor = 0.5, from: readonly [number, number] = view) {
-    const [start, end] = scene.domain(); const span = from[1] - from[0]; const next = Math.min(end - start, Math.max(Math.min(scene.leastSpan?.() ?? 1, end - start), span * factor));
-    const at = from[0] + span * anchor - next * anchor; setView([at, at + next]);
-  }
-  // What moves the view now, so that a screen can take a whole gesture as one step.
-  let moving: 'wheel' | 'drag' | 'key' | null = null; let wheelRest: ReturnType<typeof setTimeout> | null = null;
-  function startMoving(by: 'wheel' | 'drag' | 'key') {
-    if (!analysis) return;
-    if (moving !== by) { stopMoving(); moving = by; analysis.onMoving('start'); }
-    if (wheelRest !== null) clearTimeout(wheelRest);
-    wheelRest = by === 'wheel' ? setTimeout(() => { stopMoving(); }, WHEEL_REST_MS) : null;
-  }
-  /** `by`: only what this moves. */
-  function stopMoving(by = moving) {
-    if (by !== moving) return;
-    if (wheelRest !== null) { clearTimeout(wheelRest); wheelRest = null; }
-    if (moving) { moving = null; analysis?.onMoving('end'); }
+    setView(zoomTimeRange(from, factor, anchor, scene.domain(), scene.leastSpan?.()));
   }
   const partAt = (event: MouseEvent): TimelinePart | null => {
     const inNames = event.clientX - canvas.getBoundingClientRect().left < gutter;
@@ -323,19 +317,20 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     // Preserve vertical trackpad/document scrolling unless the user requests a gesture of the chart.
     const part = partAt(event), gesture = part && gestureOf(event, part);
     // Browsers turn Shift+wheel sideways, some of them only in the scroll it causes.
-    const turn = event.deltaY || (analysis && event.shiftKey ? event.deltaX : 0);
-    if (!gesture || !turn) return;
+    const turn = wheelTurn(event, Boolean(analysis));
+    if (!gesture || gesture === 'press' || !turn) return;
     event.preventDefault();
     // A drag that is under way keeps the view to itself.
-    if (!drawn || (analysis && drag?.moved)) return;
-    startMoving('wheel');
+    if (!drawn || (analysis && drag)) return;
+    analysis?.begin('wheel');
     const bounds = canvas.getBoundingClientRect(), { plotWidth } = drawn;
-    if (gesture === 'time.pan' || gesture === 'view.drag') { const by = turn / Math.max(1, plotWidth) * (view[1] - view[0]); setView([view[0] + by, view[1] + by]); }
+    if (gesture === 'time.pan' || gesture === 'view.drag') setView(panTimeRange(view, turn, plotWidth));
     if (gesture === 'rows.zoom' || gesture === 'both.zoom') analysis?.resizeRows(analysis.rowHeight() * ROW_STEP ** -Math.sign(turn), event.clientY - bounds.top);
     if (gesture === 'time.zoom' || gesture === 'both.zoom') {
       const anchor = event.clientX ? Math.max(0, Math.min(1, (event.clientX - bounds.left - gutter) / Math.max(1, plotWidth))) : 0.5;
-      zoom(Math.exp(Math.max(-1, Math.min(1, turn * 0.002))), anchor);
+      zoom(wheelZoomFactor(turn), anchor);
     }
+    analysis?.onViewChange?.();
   }
   /** The time under a client x, clamped to the plot, in the given transform. */
   function timeAt(clientX: number, tView: readonly [number, number], tPlotWidth: number) {
@@ -345,6 +340,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const pick = ([a, b]: readonly [number, number]) => analysis?.onRange([Math.min(a, b), Math.max(a, b)]);
   const holds = ({ on, pointer }: Drag) => on.hasPointerCapture?.(pointer);
   function pointerDown(event: PointerEvent) {
+    if (analysis && drag && drag.pointer === event.pointerId && event.buttons & ~drag.buttons) { dropDrag(); return; }
     // Another finger does not take over a drag the canvas still holds.
     if (!drawn || (drag && drag.pointer !== event.pointerId && holds(drag) !== false)) return;
     const part = partAt(event), gesture = part && gestureOf(event, part); if (!part || !gesture) return;
@@ -352,8 +348,9 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const range = drag?.moved && drag.gesture === 'range.pick' ? drag.range : brush?.range ?? null;
     dropDrag();
     const on = part === 'axis' ? axis : canvas;
+    const from = analysis ? view : drawn.view;
     drag = {
-      pointer: event.pointerId, buttons: event.buttons, on, part, gesture, x: event.clientX, y: event.clientY, time: timeAt(event.clientX, drawn.view, drawn.plotWidth), view: [...drawn.view], plotWidth: drawn.plotWidth, moved: false,
+      pointer: event.pointerId, buttons: event.buttons, on, part, gesture, x: event.clientX, y: event.clientY, time: timeAt(event.clientX, from, drawn.plotWidth), view: [...from], plotWidth: drawn.plotWidth, moved: false,
       range, rowHeight: analysis?.rowHeight() ?? 0, rowsBack: analysis?.holdRows() ?? (() => {}),
     };
     hoverPoint = null;
@@ -362,16 +359,18 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function dragTo(held: Drag, event: PointerEvent) {
     const byX = event.clientX - held.x, byY = event.clientY - held.y, { gesture } = held;
     if (!held.moved) {
-      const far = gesture === 'rows.zoom' ? Math.abs(byY) : gesture === 'both.zoom' ? Math.max(Math.abs(byX), Math.abs(byY)) : Math.abs(byX);
+      const far = analysis && gesture === 'press' ? Math.max(Math.abs(byX), Math.abs(byY)) : gesture === 'rows.zoom' ? Math.abs(byY) : gesture === 'both.zoom' ? Math.max(Math.abs(byX), Math.abs(byY)) : Math.abs(byX);
       if (far <= RANGE_BRUSH_DRAG_THRESHOLD) return;
       held.moved = true;
     }
-    if (gesture !== 'range.pick') startMoving('drag');
+    if (analysis && gesture === 'press') return;
+    if (gesture !== 'range.pick') analysis?.begin('drag');
     if (gesture === 'range.pick' || brush?.mode) { brushDraft = [held.time, timeAt(event.clientX, held.view, held.plotWidth)]; schedule(false); if (gesture === 'range.pick') pick(brushDraft); return; }
     if (gesture === 'time.pan' || gesture === 'view.drag') { const offset = byX / Math.max(1, held.plotWidth) * (held.view[1] - held.view[0]); setView([held.view[0] - offset, held.view[1] - offset]); }
     // Right and down are nearer, as if the axis or the row were pulled longer.
     if (gesture === 'rows.zoom' || gesture === 'both.zoom') analysis?.resizeRows(held.rowHeight * Math.exp(byY * DRAG_ZOOM), held.y - canvas.getBoundingClientRect().top);
     if (gesture === 'time.zoom' || gesture === 'both.zoom') zoom(Math.exp(-byX * DRAG_ZOOM), (held.time - held.view[0]) / (held.view[1] - held.view[0]), held.view);
+    analysis?.onViewChange?.();
   }
   function pointerMove(event: PointerEvent) {
     if (drag) {
@@ -405,41 +404,48 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     // Whatever the mode is now (Escape mid-drag turns it off), an unfinished band never outlives its drag.
     if (brushDraft) { brushDraft = null; schedule(false); }
     if (holds(held)) held.on.releasePointerCapture(held.pointer);
-    stopMoving('drag');
+    analysis?.end('drag');
   }
+  /** A press moves nothing and a range drag only the range: the view is the drag's own only in the others. */
+  const ownsView = (held: Drag | null) => held !== null && held.gesture !== 'range.pick' && held.gesture !== 'press';
   /** Escape ends the gesture under a pointer that is still down: the rest of it neither pans, selects nor picks a range. An analysis timeline also puts back what the drag changed, unless `back` is false: then nobody is there for it any more. */
   function dropDrag(back = true) {
     const held = drag; drag = null;
     if (brushDraft) { brushDraft = null; schedule(false); }
-    if (back && held?.moved && analysis) { if (held.gesture === 'range.pick') analysis.onRange(held.range); else { held.rowsBack(); setView(held.view); } }
+    if (back && held?.moved && analysis) { if (held.gesture === 'range.pick') analysis.onRange(held.range); else if (ownsView(held)) { held.rowsBack(); setView(held.view); } }
     // After `drag` is cleared, so `lostpointercapture` finds nothing to end.
     if (held && holds(held)) held.on.releasePointerCapture(held.pointer);
-    stopMoving('drag');
+    if (held) analysis?.end('drag');
   }
   /** The gesture under way belongs to a query or a timeline that ends: what it moved stays, and only the end of the move is said. */
-  function letDragGo() { dropDrag(false); stopMoving(); }
+  function letDragGo() { dropDrag(false); }
   /** The pointer or the keys may be let go in another window, and then nothing else would end what they do. */
-  function blur() { dropDrag(); stopMoving(); }
+  function blur() { dropDrag(); analysis?.end('wheel'); analysis?.endKey(); }
   function pointerLeave() { if (!drag) dropHover(); }
   /** The rows moved under the same time, so the axis stays as it is. */
   function scrollView() {
     // Noted here too: the box can be hidden before its frame.
-    if (scene.box) scene.look?.(false);
+    const offset = scene.look?.(false);
+    analysis?.onViewChange?.(offset);
     tooltip.hidden = true; moved(); dataDirty = true; request();
   }
   // A box can reopen at the same size. Let its scene restore its place even then.
   function boxResized() { resize(); if (scene.box) request(); }
+  function input<E extends Event>(run: (event: E) => void): (event: E) => void {
+    return analysis ? event => analysis.during(() => run(event)) : run;
+  }
   const observer = new ResizeObserver(boxResized); observer.observe(scroll);
   const theme = new MutationObserver(restyle);
   // Observe the cascade roots (including caller-owned containers), not the canvas mutations.
   for (let element: HTMLElement | null = root; element; element = element.parentElement) theme.observe(element, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-theme-scope'] });
+  const onWheel = input(wheel), onBlur = input(blur), onEndDrag = input(endDrag);
   // The rows' own buttons stand over the canvas, in the spacer.
-  canvas.addEventListener('wheel', wheel, { passive: false }); spacer.addEventListener('wheel', wheel, { passive: false });
-  const drags = [['pointerdown', pointerDown], ['pointermove', pointerMove], ['pointerup', endDrag], ['pointercancel', endDrag], ['lostpointercapture', endDrag]] as const;
+  canvas.addEventListener('wheel', onWheel, { passive: false }); spacer.addEventListener('wheel', onWheel, { passive: false });
+  const drags = [['pointerdown', input(pointerDown)], ['pointermove', input(pointerMove)], ['pointerup', onEndDrag], ['pointercancel', onEndDrag], ['lostpointercapture', onEndDrag]] as const;
   for (const on of [canvas, axis]) for (const [type, run] of drags) on.addEventListener(type, run);
   canvas.addEventListener('pointerleave', pointerLeave);
   scroll.addEventListener('scroll', scrollView, { passive: true }); window.addEventListener('resize', boxResized);
-  window.addEventListener('blur', blur);
+  window.addEventListener('blur', onBlur);
   resize();
   return {
     color, font, schedule,
@@ -450,11 +456,15 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     },
     /** The texts of the ticks are others: the rows stay as they are. */
     redrawAxis() { axisDirty = true; request(); },
-    resize, openBox, setView, zoom, clearHover, closeTooltip, dropDrag, letDragGo, startMoving, stopMoving,
+    resize, openBox,
+    /** Whether the box could be seen when it was last looked at. */
+    boxOpen: () => boxOpen,
+    setView, inBounds, zoom, clearHover, closeTooltip, dropDrag, letDragGo,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
     /** Whether a drag is under way. */
     dragging: () => drag !== null,
+    draggingView: () => ownsView(drag),
     showAll: () => setView(whole()),
     setBrush(next: TimelineBrush | null) {
       const last = brush; brush = next;
@@ -467,10 +477,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       boxOpen = false; sizeKey = ''; resize();
     },
     destroy() {
-      letDragGo(); destroyed = true; if (resting !== null) clearTimeout(resting); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
-      canvas.removeEventListener('wheel', wheel); spacer.removeEventListener('wheel', wheel); for (const on of [canvas, axis]) for (const [type, run] of drags) on.removeEventListener(type, run);
+      destroyed = true; if (resting !== null) clearTimeout(resting); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
+      canvas.removeEventListener('wheel', onWheel); spacer.removeEventListener('wheel', onWheel); for (const on of [canvas, axis]) for (const [type, run] of drags) on.removeEventListener(type, run);
       canvas.removeEventListener('pointerleave', pointerLeave);
-      scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', boxResized); window.removeEventListener('blur', blur);
+      scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', boxResized); window.removeEventListener('blur', onBlur);
+      letDragGo();
     },
   };
 }

@@ -578,7 +578,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       await blocker.query('rollback');
       blocker.release();
     }
-  }, 10_000);
+  });
 
   it('locks the project and smaller attachment UUID before waiting for the larger UUID', async () => {
     const projectId = await freshProject();
@@ -600,7 +600,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       blocker.release();
       await expect(opened).resolves.toMatchObject({ outcome: 'ok' });
     }
-  }, 10_000);
+  });
 
   it('serializes concurrent opens by key and replays even after the archive is linked', async () => {
     const id = await freshProject();
@@ -632,7 +632,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect(retry).toMatchObject({ outcome: 'ok', replayed: true, data: defined(first, 'first open').data });
     expect(await openWithKey(id, [file], key, 'different')).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse' });
     expect((await sql('select id from log_lifecycle.validation_round where project_id = $1', [id])).rows).toHaveLength(1);
-  }, 10_000);
+  });
 
   it('judges expiry after the attachment lock wait using the wall clock', async () => {
     const id = await freshProject();
@@ -653,7 +653,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       blocker.release();
       await expect(opened).resolves.toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'not_found' }] });
     }
-  }, 12_000);
+  });
 
   it('leaves no writes for a competing project when its shared archive is linked', async () => {
     const winnerId = await freshProject();
@@ -685,7 +685,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect(winner).toMatchObject({ outcome: 'ok' });
     expect(loser).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'not_unlinked' }] });
     await expectNoOpen(loserId, [unique], key);
-  }, 10_000);
+  });
 
   it.each(['event', 'audit'] as const)('rolls back the Round, links, files and replay if the %s insert fails', async kind => {
     const projectId = await freshProject();
@@ -770,7 +770,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     const id = await freshProject();
     expect(await open(id, ...over)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'log_total_too_large' }] });
     expect(await open(id, ...ids)).toMatchObject({ outcome: 'ok' });
-  }, 15_000);
+  });
 
   describe.each(['compressed', 'inflated'] as const)('%s Round byte budget', budget => {
     const mib = 1024 * 1024;
@@ -1825,7 +1825,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         .toEqual([{ after: { roundId, attachmentId: file, eventId } }]);
       expect((await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'lifecycle.round.log_file_deleted'", [roundId])).rows)
         .toEqual([{ detail: { attachmentId: file, eventId } }]);
-    }, 10_000);
+    });
 
     it.each([
       { scenario: 'a same-key replay after losing Round access', replay: true },

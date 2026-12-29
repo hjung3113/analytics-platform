@@ -92,7 +92,7 @@ it('renders the population P95 as a reference line on the trend y-axis', async (
     vi.unstubAllGlobals();
     window.history.replaceState(null, '', url);
   }
-}, 10_000);
+});
 
 it('declares icons for the summary, distribution and slow workspace panels (#2435)', async () => {
   const components = await import('@ap/components');

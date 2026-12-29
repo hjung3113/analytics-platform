@@ -56,8 +56,10 @@ export const VALID_KEY_CODES: ReadonlySet<string> = new Set([
   'NumpadDecimal',
 ]);
 
+export const VIEW_UNDO_BINDING = 'Mod+KeyZ';
+
 const PLATFORM_BINDINGS: ReadonlySet<string> = new Set([
-  'Mod+KeyZ',
+  VIEW_UNDO_BINDING,
   'Mod+KeyK',
   'Mod+KeyC',
   'BracketLeft',
@@ -103,6 +105,7 @@ const REFUSAL_REASONS = {
   plainWheel: { ko: '보조 키 없는 휠은 화면 스크롤에 쓰입니다', en: 'Plain wheel is reserved for scrolling' },
   platform: { ko: '플랫폼 단축키로 이미 쓰입니다', en: 'Reserved by the platform' },
   browser: { ko: '브라우저가 먼저 쓰는 키입니다', en: 'Reserved by the browser' },
+  modAndLetter: { ko: '⌘나 Ctrl과 함께 누른 글자는 세지 않습니다', en: 'A held letter does not count with ⌘ or Ctrl' },
   fixedChart: { ko: '차트 탐색에 고정된 키입니다', en: 'Fixed key for chart navigation' },
 } as const satisfies Record<string, Text>;
 
@@ -183,6 +186,9 @@ export function formatBinding(parsed: ParsedBinding): string {
 export function refusal(binding: string, takes: ChartActionTakes): Text | null {
   const parsed = parseBinding(binding);
   if (parsed === null || parsed.takes !== takes) return REFUSAL_REASONS.invalidForAction;
+
+  // `createHeldKeys` holds no letter while Mod is down, so this could never happen.
+  if (parsed.mod && parsed.held !== null) return REFUSAL_REASONS.modAndLetter;
 
   if (parsed.takes === 'wheel' && !parsed.mod && !parsed.shift && !parsed.alt && parsed.held === null) {
     return REFUSAL_REASONS.plainWheel;
@@ -267,5 +273,6 @@ export function bindingLabel(binding: string, lang: 'ko' | 'en', mac: boolean = 
     return mods.length > 0 ? `${mods.join('+')}+${heldPart}` : heldPart;
   }
 
+  if (mac && binding === VIEW_UNDO_BINDING) return `⌘${target}`;
   return mods.length > 0 ? `${mods.join('+')}+${target}` : target;
 }

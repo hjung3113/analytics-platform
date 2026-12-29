@@ -206,6 +206,11 @@ export function useTabScroll(shown: ShownTab, stacked: boolean, inFront: readonl
   useLayoutEffect(() => {
     const place = key === null ? undefined : places.current.get(key);
     if (!place) return;
+    if (panes === '[]' && followed.current.size > 0) {
+      for (const end of followed.current.values()) end();
+      followed.current.clear();
+      arrival.current = 'return';
+    }
     for (const pane of JSON.parse(panes) as string[]) {
       if (!followed.current.has(pane) && elementOf(portOf(pane))) followed.current.set(pane, keepPlace(portOf(pane), place, arrival.current));
     }

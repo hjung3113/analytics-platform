@@ -60,9 +60,9 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
   handleTabChange: (next: PermissionGrantTab) => void;
   handleSelect: (id: string) => void;
   handleClose: () => void;
-  /** The prefilled direct-grant target of the page keys (#3764), `invalid`, or `null`. */
+  /** The prefilled direct-grant target arriving in the page keys (#3764), `invalid`, or `null`. */
   grantTarget: GrantTarget | 'invalid' | null;
-  /** Drops the target keys from the address (replace): the link opens the form once, never again on reload or Back. */
+  /** Drops the target keys from the address on arrival (replace): screen memory owns the target, so reload or Back never replays it. */
   clearGrantTarget: () => void;
 } {
   const { search, write } = useHostSearchWriter(GRANTS_PATH, validatePermissionGrantsSearch);

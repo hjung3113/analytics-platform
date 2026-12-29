@@ -20,25 +20,30 @@ const scrollbarWidth = (element: HTMLElement): number => {
   return Math.max(0, element.offsetWidth - element.clientWidth - pixels(style.borderLeftWidth, style.borderRightWidth));
 };
 
+export function observeBox(element: HTMLElement, measure: (entry?: ResizeObserverEntry) => void, box?: ResizeObserverBoxOptions) {
+  measure();
+  let live = true;
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+    const entry = entries.at(-1);
+    if (live && entry) measure(entry);
+  });
+  observer?.observe(element, box ? { box } : undefined);
+  return () => { live = false; observer?.disconnect(); };
+}
+
 /**
- * Width of an element's content box, tracked with a ResizeObserver, a scrollbar of its own counted in: the layout this width picks may be what
- * brings that scrollbar, so it must not decide the next pick. 0 until measured (or where there is no observer).
- * While `active` is false (the board is minimized: `display: none` measures 0) nothing is observed and the last valid width stays;
- * becoming active measures again.
+ * Observable content width including its own scrollbar, so a projection cannot change its breakpoint by bringing a scrollbar.
+ * Null before the first read. A zero read keeps the previous width, and an inactive element is measured again when it is shown.
  */
-export function useElementWidth(ref: RefObject<HTMLElement | null>, active = true): number {
-  const [width, setWidth] = useState(0);
+export function useElementWidth(ref: RefObject<HTMLElement | null>, active = true): number | null {
+  const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !active) return;
-    setWidth(contentWidth(element));
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(entries => {
-      const entry = entries[entries.length - 1];
-      if (entry) setWidth(entry.contentRect.width + scrollbarWidth(element));
+    return observeBox(element, entry => {
+      const measured = entry ? entry.contentRect.width + scrollbarWidth(element) : contentWidth(element);
+      setWidth(previous => measured > 0 ? measured : previous ?? 0);
     });
-    observer.observe(element);
-    return () => observer.disconnect();
   }, [ref, active]);
   return width;
 }

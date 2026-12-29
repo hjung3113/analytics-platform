@@ -185,8 +185,10 @@ export default function DockEngine(props: DockEngineProps) {
     [drawing, minPanelSize, panels, peekId, draggableFloats],
   );
   useDockFloat(surface, props.readOnly || !draggableFloats.length, layoutScope, props.gestureScope, floatGeneration, panelMap, minPanelSize, edit);
+  // A host that renders the cards owns the edit of the layout it offered at the press.
+  const gestureEdit = outside ? onEdit : edit;
   const commitDrop = (drop: MoveEdit) => {
-    flushSync(() => edit(drop));
+    flushSync(() => gestureEdit(drop));
     const [panelId] = drop.panels;
     const root = containerRef.current;
     if (panelId && root) {
@@ -199,7 +201,7 @@ export default function DockEngine(props: DockEngineProps) {
   const { pressSash, pressRow } = useDockSash({
     root: containerRef, surface, committedSources, size, geometry, addressLayout, rows,
     scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, rowGeneration,
-    enabled: movable, visible, onEdit: edit,
+    enabled: movable, visible, onEdit: gestureEdit,
   });
 
   const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, layoutScope, gestureScope: props.gestureScope }),

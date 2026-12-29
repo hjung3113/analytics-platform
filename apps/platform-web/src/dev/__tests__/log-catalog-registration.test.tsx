@@ -23,7 +23,6 @@ function Route({ shell = false }: { shell?: boolean }) {
 }
 
 configure({ asyncUtilTimeout: 5000 });
-vi.setConfig({ testTimeout: 12000 });
 
 const adapter = createMockAdapter({ registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, actions: MOCK_ACTIONS, latency: 0 });
 const catalogRoute = '/log-dev/log-knowledge-catalog';

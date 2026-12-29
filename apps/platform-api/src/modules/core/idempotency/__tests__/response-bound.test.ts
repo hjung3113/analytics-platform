@@ -48,6 +48,25 @@ describe('idempotency response byte bound', () => {
     expect(inserted[0]).toMatchObject({ requestHash: 'h', responseBody: body });
   });
 
+  it('honors a custom response bound through runIdempotent', async () => {
+    const { tx, inserted } = spyTx();
+    const transaction = Object.assign(tx, {
+      execute: async () => undefined,
+      select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
+    });
+    const body = bodyOf(40 * 1024);
+    await service.runIdempotent(
+      transaction,
+      'a',
+      'k',
+      'h',
+      async () => ({ status: 200, body }),
+      { responseBodyMaxBytes: 128 * 1024 },
+    );
+    expect(inserted[0]?.requestHash).toBe('h');
+    expect(inserted[0]?.responseBody).toEqual(body);
+  });
+
   it('still marks a body over the caller bound as skipped', async () => {
     const { tx, inserted } = spyTx();
     await service.record(tx, 'a', 'k', 'h', 200, bodyOf(2048), { responseBodyMaxBytes: 1024 });

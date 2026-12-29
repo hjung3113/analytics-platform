@@ -59,7 +59,7 @@ describe('refusal', () => {
     ['Minus', 'key'],
     ['Shift+ArrowUp', 'key'],
     ['Shift+ArrowDown', 'key'],
-    ['Shift+KeyZ', 'key'],
+    ['Shift+KeyB', 'key'],
     ['KeyR', 'key'],
     ['Digit0', 'key'],
   ])('allows %s for %s', (binding, takes) => {
@@ -125,13 +125,17 @@ describe('refusal', () => {
     expect(reason?.ko).toContain('스크롤');
   });
 
+  it.each<[string, ChartActionTakes]>([['Mod+KeyB+Wheel', 'wheel'], ['Mod+Shift+KeyB+Drag', 'drag']])('refuses %s, as no letter is held with Mod', (binding, takes) => {
+    expect(refusal(binding, takes)?.en).toContain('held letter');
+  });
+
   it.each<[string, ChartActionTakes]>([
     ['Mod+Wheel', 'drag'],
     ['Mod+Wheel', 'key'],
     ['Shift+Drag', 'wheel'],
     ['Shift+Drag', 'key'],
-    ['Shift+KeyZ', 'wheel'],
-    ['Shift+KeyZ', 'drag'],
+    ['Shift+KeyB', 'wheel'],
+    ['Shift+KeyB', 'drag'],
     ['not-a-binding', 'key'],
     ['Shift+Plus', 'key'],
     ['Mod+Shift+Plus', 'key'],
@@ -147,13 +151,15 @@ describe('refusal', () => {
 describe('bindingLabel', () => {
   it.each([
     ['Mod+Wheel', 'ko', false, 'Ctrl+휠'],
+    ['Mod+KeyZ', 'en', false, 'Ctrl+Z'],
+    ['Mod+KeyZ', 'ko', true, '⌘Z'],
     ['Mod+Wheel', 'ko', true, '⌘+휠'],
     ['Mod+Shift+Wheel', 'ko', true, '⌘+Shift+휠'],
     ['Mod+Shift+Wheel', 'en', false, 'Ctrl+Shift+Wheel'],
     ['KeyX+Wheel', 'ko', false, 'X 누른 채 휠'],
     ['KeyX+Wheel', 'en', false, 'Hold X + Wheel'],
-    ['Shift+KeyZ', 'ko', false, 'Shift+Z'],
-    ['Shift+KeyZ', 'en', true, 'Shift+Z'],
+    ['Shift+KeyB', 'ko', false, 'Shift+B'],
+    ['Shift+KeyB', 'en', true, 'Shift+B'],
     ['Shift+ArrowUp', 'ko', false, 'Shift+↑'],
     ['Shift+ArrowDown', 'en', false, 'Shift+↓'],
     ['Plus', 'ko', false, '+'],

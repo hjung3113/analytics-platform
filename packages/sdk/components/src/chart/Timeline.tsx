@@ -1,25 +1,30 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { RotateCcw, Rows4, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { X, ZoomIn } from 'lucide-react';
 import { formatNumber, type Assessment } from '@ap/contracts';
-import { formatText, useI18n, useMessages } from '@ap/kernel';
-import { Button, cn, InfoTip } from '@ap/ui';
+import { formatText, useI18n, useMessages, usePreferenceController, usePreferenceState } from '@ap/kernel';
+import { Button, cn } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { useDockChartHead } from '../dock/DockChartHead';
 import { itemAt } from '../itemAt';
 import { groupToggleName } from '../table/rowGroups';
 import type { ChartTrust } from '../state/trustFormat';
-import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisChartFrameParts';
+import { ChartCardHeader, ChartTrustFooter } from './analysisChartFrameParts';
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { formatDurationMs, IntervalTable } from './canvasChartTable';
 import { chartToolVariant } from './chartChrome';
 import { MINUTE_MS } from './chartTimeLabels';
-import { ChartTableToggle } from './ChartInteractionToolbar';
 import { CHART_MARKS } from './chartMarks';
 import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { clearGutterName, showGutterName } from './gutterName';
 import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
+import { VIEW_UNDO_BINDING } from './input/chartBinding';
+import { actionOf, chartKeymap, keyBindingOf, readChartKeys, type ChartKeyEvent } from './input/chartKeymap';
+import { createHeldKeys, isEditable } from './input/heldKeys';
+import { timelineGesture } from './timeline/timelineKeys';
+import { TimelineHelp, TimelineTools } from './timeline/TimelineTools';
+import { TimelineWheelHint } from './timeline/TimelineWheelHint';
 import { CHART_MESSAGES } from './messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
 import type { ScreenGestureOf } from './timeline/timelineGestures';
@@ -60,8 +65,7 @@ export type TimelineProps = {
   onRangeChange?: (range: AxisRange | null) => void;
   /**
    * What a turn of the wheel or a press does, asked once when it begins, with the part of the timeline it is on: `null` leaves it to the page, `undefined`
-   * to the timeline. Its own rule: a drag picks a range and with Shift moves the view, Ctrl+wheel zooms the time, Ctrl+Shift+wheel the rows, Shift+wheel moves the time.
-   * Over the names the wheel does the same, so that Ctrl+wheel never zooms the page; a drag there or on the axis does nothing.
+   * to the timeline. Its rule uses chart key preferences on the plot and for the wheel on the names. Axis and names drags zoom time and rows respectively.
    */
   gestureOf?: ScreenGestureOf;
   /** Marks over the bars. Memoize the array. */
@@ -90,6 +94,8 @@ const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
 const wholeDays = (text: string) => text.split(/((?:[+-]\d{2})?\d{4}-\d{2}-\d{2})/).map((part, i) => i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part);
 /** The shortest range the keyboard makes. */
 const LEAST_RANGE_MS = 1_000;
+const CHART_KEYS_PREFERENCE = ['chartKeys'] as const;
+const UNDO_FOCUS_OVERLAY = 'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
 /** A row name inside its padding. */
 const NAME_ROOM = { width: NAME_GUTTER - 16, height: DEFAULT_ROW };
 
@@ -97,6 +103,12 @@ const NAME_ROOM = { width: NAME_GUTTER - 16, height: DEFAULT_ROW };
 export function Timeline(props: TimelineProps) {
   const { data, rows, paint, describeBar, onBarMenu } = props;
   const { lang, t } = useI18n(); const m = useMessages(CHART_MESSAGES);
+  const account = usePreferenceController();
+  usePreferenceState(account, CHART_KEYS_PREFERENCE);
+  const chartKeys = account?.get('chartKeys');
+  const keymap = useMemo(() => chartKeymap(readChartKeys(chartKeys)), [chartKeys]);
+  const [heldKeys] = useState(createHeldKeys);
+  useEffect(() => heldKeys.listen(), [heldKeys]);
   const section = useContext(AnalysisSectionContext);
   const root = useRef<HTMLElement>(null), scroll = useRef<HTMLDivElement>(null), spacer = useRef<HTMLDivElement>(null), tooltip = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null), overlay = useRef<HTMLCanvasElement>(null), axis = useRef<HTMLCanvasElement>(null);
@@ -105,8 +117,7 @@ export function Timeline(props: TimelineProps) {
   const markUnavailable = useCallback(() => { setUnavailable(true); }, []);
   const ownView = useTimelineView(), view = storeOf(props.view ?? ownView);
   const allRows = useSyncExternalStore(useCallback(changed => view.subscribe(changed, { when: 'frame' }), [view]), () => view.get().rowHeight === 'all', () => false);
-  /** The height «all rows» goes back to. */
-  const handHeight = useRef(DEFAULT_ROW);
+  const canGoBack = useSyncExternalStore(view.steps.subscribe, view.steps.canGoBack, view.steps.canGoBack);
 
   const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const collapsed = props.collapsedGroups ?? localCollapsed;
@@ -174,7 +185,10 @@ export function Timeline(props: TimelineProps) {
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
     describe: place => describe(place, givenAt(place)), formatTick: props.formatTick, describeTimes: timesText,
-    gestureOf: props.gestureOf,
+    gestureOf: (event, part) => {
+      const asked = props.gestureOf?.(event, part);
+      return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
+    },
     onSelect: select, onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover,
   };
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` compares them.
@@ -190,8 +204,9 @@ export function Timeline(props: TimelineProps) {
       markUnavailable();
     }
   });
-  // Before the page takes the box away, and with it the place it is scrolled to.
-  useLayoutEffect(() => () => { engine.current?.leave(); }, [view]);
+  // Before the page takes the box away, and with it the place it is scrolled to. This is not yet the end: React also hides a part of the
+  // page (Suspense) by ending its layout effects, and the timeline then goes on as in a hidden panel.
+  useLayoutEffect(() => () => { engine.current?.notePlace(); }, [view]);
   // Another view starts another renderer: the clean-up runs before the effect above.
   useEffect(() => () => { engine.current?.destroy(); engine.current = null; }, [view]);
 
@@ -199,30 +214,76 @@ export function Timeline(props: TimelineProps) {
   function clearRange() { root.current?.focus({ preventScroll: true }); brush.clear(); }
   function toggleAllRows() {
     const { rowHeight } = view.get();
-    if (rowHeight !== 'all') handHeight.current = rowHeight;
-    engine.current?.setRowHeight(rowHeight === 'all' ? handHeight.current : 'all');
+    engine.current?.setRowHeight(rowHeight === 'all' ? view.handHeight : 'all');
   }
+  // Escape ends one thing at a time, and never the finished range. Each says whether there was something to end.
+  function endDrag(): boolean {
+    const at = engine.current; if (!at?.dragging()) return false;
+    at.dropDrag(); at.clearHover(); setHover(null);
+    return true;
+  }
+  function endPlace(): boolean {
+    const at = engine.current; if (!at || (selectedId === null && !at.focus())) return false;
+    at.clearFocus(); if (selectedId !== null) select(null);
+    at.clearHover(); setHover(null);
+    return true;
+  }
+  const escape = useRef({ endDrag, endPlace });
+  useLayoutEffect(() => { escape.current = { endDrag, endPlace }; });
+  useLayoutEffect(() => view.onEscape({
+    endDrag: () => escape.current.endDrag(),
+    endPlace: () => root.current !== null && root.current.contains(document.activeElement) && escape.current.endPlace(),
+  }), [view]);
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>) {
-    const at = engine.current; if (event.target !== event.currentTarget || !at) return;
-    const { key, code } = event;
-    if (key === 'Escape') {
-      // One thing at a time, and never the finished range. With nothing to end the key is left to the panel around it.
-      if (at.dragging()) at.dropDrag();
-      else if (selectedId !== null || at.focus()) { at.clearFocus(); if (selectedId !== null) select(null); }
-      else return;
-      event.preventDefault(); event.stopPropagation(); at.clearHover(); setHover(null);
+    const at = engine.current, { target, currentTarget, key, code } = event;
+    if (event.defaultPrevented || !at || !(target instanceof Node) || !currentTarget.contains(target) || isEditable(target)) return;
+    const onPlot = target === currentTarget;
+    if (onPlot && key === 'Escape') {
+      // With nothing to end the key is left to the panel around it.
+      if (endDrag() || endPlace()) { event.preventDefault(); event.stopPropagation(); }
       return;
     }
-    if (event.ctrlKey || event.metaKey) return;
-    if (event.altKey) {
-      if (key === 'ArrowUp' || key === 'ArrowDown') { event.preventDefault(); at.resizeRowsByKey(key === 'ArrowUp' ? 1 : -1, code); }
+    if (!onPlot && (key === ' ' || key === 'Enter' || code === 'Space' || code === 'NumpadEnter')) return;
+    const native = event.nativeEvent;
+    const input: ChartKeyEvent = {
+      kind: 'key', code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
+      isComposing: native.isComposing, keyCode: native.keyCode,
+    };
+    if (event.ctrlKey !== event.metaKey && keyBindingOf(input) === VIEW_UNDO_BINDING) {
+      const overlay = target instanceof Element ? target.closest(UNDO_FOCUS_OVERLAY) : null;
+      if (overlay && currentTarget.contains(overlay)) return;
+      if (!event.repeat && !at.dragging() && at.goBack()) event.preventDefault();
       return;
     }
+    const action = actionOf(keymap, input);
+    if (action) {
+      if (at.dragging()) return;
+      switch (action) {
+        case 'time.zoomIn': at.zoomByKey(0.8, code); break;
+        case 'time.zoomOut': at.zoomByKey(1.25, code); break;
+        case 'rows.taller': at.resizeRowsByKey(1, code); break;
+        case 'rows.shorter': at.resizeRowsByKey(-1, code); break;
+        case 'view.all': if (event.repeat) return; at.showAll(); break;
+        case 'time.zoom':
+        case 'rows.zoom':
+        case 'both.zoom':
+        case 'time.pan':
+        case 'range.pick':
+        case 'view.drag': return;
+      }
+      event.preventDefault();
+      return;
+    }
+    if (!onPlot || event.ctrlKey || event.metaKey || event.altKey || native.isComposing || native.keyCode === 229) return;
     if (brush.keyDown(event, at.view())) return;
     if (isFocusKey(key)) { event.preventDefault(); at.moveFocus(key); }
-    else if (key === 'Enter') { const place = at.focus(); if (place) { event.preventDefault(); select(place.chunk.barId(place.bar)); } }
-    else if (key === '+' || key === '=') { event.preventDefault(); at.zoomByKey(0.8, code); }
-    else if (key === '-') { event.preventDefault(); at.zoomByKey(1.25, code); }
+    else if (key === 'Enter' && !event.repeat) {
+      const place = at.activePlace();
+      if (!place) return;
+      event.preventDefault();
+      const id = place.chunk.barId(place.bar);
+      if (id === selectedId) at.showBar(place); else select(id);
+    }
   }
   /** The menu key sends the same event as a right click, to the element that has the focus. */
   function onContextMenu(event: React.MouseEvent<HTMLElement>) {
@@ -230,7 +291,7 @@ export function Timeline(props: TimelineProps) {
     at.dropDrag();
     if (!onBarMenu) return;
     const byKey = event.target === event.currentTarget;
-    const place = byKey ? at.focus() ?? (chosen?.rows.length ? { ...chosen, row: itemAt(chosen.rows, 0) } : null) : event.target === canvas.current ? at.barAtPoint(event.clientX, event.clientY) : null;
+    const place = byKey ? at.activePlace() : event.target === canvas.current ? at.barAtPoint(event.clientX, event.clientY) : null;
     const point = place && (byKey ? at.pointOf(place) : { x: event.clientX, y: event.clientY });
     if (place && point) { event.preventDefault(); at.clearHover(); setHover(null); onBarMenu(place.chunk.barId(place.bar), point); }
   }
@@ -256,32 +317,45 @@ export function Timeline(props: TimelineProps) {
   });
   const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
 
-  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { engine.current?.letGo(event.code); }} onBlur={() => { engine.current?.letGo(); }} onContextMenu={onContextMenu}
+  return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { if (event.target instanceof Node && event.currentTarget.contains(event.target)) engine.current?.letGo(event.code); }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) engine.current?.letGo(); }} onContextMenu={onContextMenu}
     className="relative min-w-0 rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel">
     <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
       subtitle={props.description && <p className="text-xs text-text-muted">{props.description}</p>} actions={<>
-        <InfoTip label={m('laneHowToInteract')}><span className="whitespace-pre-line">{m('timelineHelp')}</span></InfoTip>
-        <ChartZoomButton label={m('laneZoomIn')} icon={ZoomIn} onClick={() => engine.current?.zoom(0.8)} />
-        <ChartZoomButton label={m('laneZoomOut')} icon={ZoomOut} onClick={() => engine.current?.zoom(1.25)} />
-        <ChartZoomButton label={m('laneZoomReset')} icon={RotateCcw} onClick={() => engine.current?.showAll()} />
-        <Button type="button" size="icon-xs" variant={chartToolVariant(true, allRows)} aria-label={m('timelineAllRows')} title={m('timelineAllRows')} aria-pressed={allRows} onClick={toggleAllRows}><Rows4 className="size-3.5" aria-hidden /></Button>
-        <ChartTableToggle compact shown={table} toggle={() => { setTable(shown => !shown); }} />
+        <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} />
+        <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
+          canGoBack={canGoBack} table={table} toggleTable={() => { setTable(shown => !shown); }}
+          actions={{
+            'time.zoomIn': () => engine.current?.zoom(0.8),
+            'time.zoomOut': () => engine.current?.zoom(1.25),
+            'view.all': () => engine.current?.showAll(),
+            'rows.taller': () => engine.current?.resizeRows(1),
+            'rows.shorter': () => engine.current?.resizeRows(-1),
+            undo: () => engine.current?.goBack(),
+          }} />
       </>} />
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
       {paint.palette.slice(0, MOST_COLORS).map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
       {(['gap', 'failed', 'loading'] as const).filter(kind => empty.some(time => time.kind === kind)).map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{emptyNames[kind]}</span>)}
     </div>
-    <p id={helpId} className="sr-only">{m('timelineHelp')}</p>
     {unavailable ? <ChartUnavailable /> : <div className="scrollbar-panel overflow-x-auto">
       <div className="min-w-[352px]">
-        <canvas ref={axis} aria-hidden className="block w-full touch-pan-y" />
+        <canvas ref={axis} aria-hidden className="block w-full cursor-ew-resize touch-pan-y" />
         <div ref={scroll} onScroll={() => { clearGutterName(canvas.current); }} className="relative scrollbar-panel overflow-y-auto overscroll-contain">
           <div className="sticky top-0 h-0"><canvas ref={canvas} role="img" aria-label={props.ariaLabel} className="block w-full touch-pan-y"
-            onPointerLeave={() => { clearGutterName(canvas.current); }}
+            onDoubleClick={event => {
+              const at = engine.current, place = at?.barAtPoint(event.clientX, event.clientY);
+              if (place) at?.showBar(place);
+            }}
+            onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); }}
             onPointerMove={event => {
-              const hit = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER ? engine.current?.nameAt(event.clientY) : null;
+              const inNames = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER;
+              const hit = inNames ? engine.current?.nameAt(event.clientY) : null;
+              event.currentTarget.style.cursor = inNames ? 'ns-resize' : '';
               showGutterName(event.currentTarget, hit?.name, hit?.drawn);
             }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
+          <div className="pointer-events-none sticky top-0 h-0">
+            <TimelineWheelHint root={root} keys={heldKeys} keymap={keymap} lang={lang} />
+          </div>
           <div ref={spacer} className="pointer-events-none relative overflow-hidden" />
         </div>
       </div>
