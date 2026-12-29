@@ -25,9 +25,10 @@ export type OverviewEnvironment = {
 
 export type OverviewDisplay = {
   environment: OverviewEnvironment;
+  view: TimelineViewStore;
   frame: {
     subscribe: (changed: () => void) => () => void;
-    read: () => { time: AxisRange; spoken: AxisRange } | undefined;
+    read: () => { time: AxisRange; spoken: AxisRange; revision: TimelineData['revision']; domain: AxisRange; leastSpan: number | undefined } | undefined;
   };
 };
 
@@ -571,17 +572,22 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     subscribe(changed) { frameListeners.add(changed); return () => { frameListeners.delete(changed); }; },
     read: () => overviewFrame,
   };
-  function publishOverviewFrame(time: AxisRange) {
+  function publishOverviewFrame(time?: AxisRange) {
     const spoken = plotDragTime ?? time;
-    if (overviewFrame?.time[0] === time[0] && overviewFrame.time[1] === time[1]
-      && overviewFrame.spoken[0] === spoken[0] && overviewFrame.spoken[1] === spoken[1]) return;
-    overviewFrame = { time, spoken };
+    if (time && spoken) {
+      if (overviewFrame?.time[0] === time[0] && overviewFrame.time[1] === time[1]
+        && overviewFrame.spoken[0] === spoken[0] && overviewFrame.spoken[1] === spoken[1]) return;
+      overviewFrame = { time, spoken, revision: state.data.revision, domain: state.data.domain, leastSpan: state.leastSpan };
+    } else {
+      if (!overviewFrame) return;
+      overviewFrame = undefined;
+    }
     for (const changed of frameListeners) changed();
   }
   let overviewDisplay: OverviewDisplay | undefined;
   let lastPlotWidth: number | undefined;
   function publishOverviewEnvironment(color: (token: ThemeColorToken) => string, ratio: number) {
-    overviewDisplay = { environment: { ratio, color }, frame: frameSource };
+    overviewDisplay = { environment: { ratio, color }, view: initialView, frame: frameSource };
     state.onOverviewDisplay?.(overviewDisplay);
   }
   function readPlot() {
@@ -620,7 +626,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       sheets.clear();
       publishOverviewEnvironment(color, ratio);
     },
-    drawHeader, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
+    drawHeader, drawRows, drawnNothing: () => { drawn = null; publishOverviewFrame(); }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => {
       focus = null; sayFocus();
       const place = placeAt(x, y);
@@ -750,7 +756,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         if (offset !== null) write(undefined, 'height');
         else host.schedule();
       }
-      if (timeBoundsChanged) host.setView();
+      if (timeBoundsChanged) { publishOverviewFrame(); host.setView(); }
       if (next.layout !== last.layout) {
         if (focus) {
           const same = copiesOn(next.layout, focus.chunk.barId(focus.bar));
@@ -765,8 +771,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
     if (next.paint !== last.paint) { colors = null; host.schedule(); }
     if (next.onOverviewDisplay !== last.onOverviewDisplay) {
+      publishOverviewFrame();
       if (overviewDisplay) next.onOverviewDisplay?.(overviewDisplay);
-      overviewFrame = undefined;
       if (next.onOverviewDisplay) host.schedule();
     }
     if (next.onPlotWidth !== last.onPlotWidth) next.onPlotWidth?.(host.plotWidth());

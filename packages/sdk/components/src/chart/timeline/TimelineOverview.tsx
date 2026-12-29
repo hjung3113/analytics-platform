@@ -13,7 +13,8 @@ import { overviewArrow, overviewKeyLabels } from './timelineKeys';
 import type { createTimelineRenderer, OverviewDisplay } from './timelineRenderer';
 import { exactTime, timelineTicks } from './timelineTicks';
 import type { EmptyTime } from './timelineTimes';
-import { clampTimeRange, panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
+import type { TimelineViewStore } from './timelineView';
+import { panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
 
 export const TIMELINE_OVERVIEW_END_INSET = 'pe-4';
 const shortTime = (time: number) => exactTime(time).replace(/:00$/u, '');
@@ -25,10 +26,11 @@ const OUTSIDE_WINDOW_OPACITY = 0.15;
 
 type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
 
-export function TimelineOverview({ data, rows, paint, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
+export function TimelineOverview({ data, rows, paint, view, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
+  view: TimelineViewStore;
   input: () => OverviewInput | undefined;
   display: OverviewDisplay;
   times: readonly EmptyTime[];
@@ -42,7 +44,11 @@ export function TimelineOverview({ data, rows, paint, input, display, times, una
 }) {
   const { domain } = data, [from, to] = domain;
   const { environment, frame } = display;
-  const drawn = useSyncExternalStore(frame.subscribe, frame.read);
+  const painted = useSyncExternalStore(frame.subscribe, frame.read);
+  // React can commit new props before the renderer receives them.
+  const drawn = display.view === view && painted?.revision === data.revision
+    && painted.domain[0] === from && painted.domain[1] === to && painted.leastSpan === leastSpan ? painted : undefined;
+  const enabled = drawn !== undefined;
   const { lang } = useI18n();
   const m = useMessages(CHART_MESSAGES);
   const hint = useId();
@@ -57,7 +63,6 @@ export function TimelineOverview({ data, rows, paint, input, display, times, una
   const width = plotWidth ?? 0;
   const span = to - from || 1;
   const minimum = Math.min(Math.max(1, leastSpan ?? 1), Math.max(0, to - from));
-  const current = drawn ? clampTimeRange(drawn.time, domain, minimum) : domain;
   const overviewTime = formatTick ?? shortTime;
   const startText = overviewTime(from), endText = overviewTime(to);
   const labelLine = useRef<HTMLDivElement>(null);
@@ -80,11 +85,10 @@ export function TimelineOverview({ data, rows, paint, input, display, times, una
     setTicks(placed);
   }, [from, to, startText, endText, plotWidth, formatTick, fontGeneration]);
   const duration = (time: readonly [number, number]) => m('timelineVisibleDuration', { duration: formatDurationMs(time[1] - time[0], lang) });
-  const length = duration(current);
   const position = useCallback((time: number) => 100 * (Math.max(from, Math.min(time, to)) - from) / span, [from, to, span]);
   useLayoutEffect(() => {
     const on = slider.current;
-    if (!on) return;
+    if (!on || !enabled) return;
     function wheel(event: WheelEvent) {
       const owner = input();
       if (!owner) return;
@@ -98,11 +102,11 @@ export function TimelineOverview({ data, rows, paint, input, display, times, una
     }
     on.addEventListener('wheel', wheel, { passive: false });
     return () => on.removeEventListener('wheel', wheel);
-  }, [domain, width, minimum, input]);
+  }, [domain, width, minimum, input, enabled]);
 
   function press(event: PointerEvent<HTMLDivElement>) {
     const owner = input();
-    if (!owner || event.button !== 0 || event.isPrimary === false || !width || to <= from) return;
+    if (!enabled || !owner || event.button !== 0 || event.isPrimary === false || !width || to <= from) return;
     const { clientX: x, target, currentTarget: on } = event;
     const element = target instanceof Element ? target : null;
     const edge = element?.closest<HTMLElement>('[data-timeline-edge]')?.dataset.timelineEdge;
@@ -139,6 +143,7 @@ export function TimelineOverview({ data, rows, paint, input, display, times, una
     if (!onFrame) hold.move(base);
   }
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!enabled) { event.stopPropagation(); return; }
     const owner = input();
     if (event.defaultPrevented || !overviewArrow(event.nativeEvent) || !width || !owner) return;
     event.preventDefault();
@@ -159,16 +164,18 @@ export function TimelineOverview({ data, rows, paint, input, display, times, una
     adjust(event.nativeEvent);
   }
 
-  const left = position(current[0]) * width / 100, right = position(current[1]) * width / 100;
+  const left = drawn ? position(drawn.time[0]) * width / 100 : 0;
+  const right = drawn ? position(drawn.time[1]) * width / 100 : 0;
   const center = (left + right) / 2, startZoneEnd = Math.min(left + 8, center - 6), endZoneStart = Math.max(right - 8, center + 6);
   const grips = [
     { edge: 'start', from: Math.min(left - 8, center - 16), to: startZoneEnd, pill: Math.min(left, center - 8) },
     { edge: 'end', from: endZoneStart, to: Math.max(right + 8, center + 16), pill: Math.max(right, center + 8) },
   ] as const;
-  const spoken = held?.time ?? (drawn && drawn.spoken !== drawn.time ? clampTimeRange(drawn.spoken, domain, minimum) : current);
-  return <div ref={setSlider} role="slider" tabIndex={0} aria-label={`${m('timelineOverview')} · ${startText} – ${endText}`}
-    aria-describedby={`${hint} ${pictureStatus}`} aria-valuemin={from} aria-valuemax={Math.max(from, to - (spoken[1] - spoken[0]))} aria-valuenow={spoken[0]}
-    aria-valuetext={`${overviewTime(spoken[0])} – ${overviewTime(spoken[1])} · ${duration(spoken)}`}
+  const spoken = drawn && (held?.time ?? drawn.spoken);
+  return <div ref={setSlider} role={enabled ? 'slider' : 'group'} tabIndex={enabled ? 0 : -1} aria-disabled={!enabled || undefined}
+    aria-label={`${m('timelineOverview')} · ${startText} – ${endText}`} aria-describedby={enabled ? `${hint} ${pictureStatus}` : pictureStatus}
+    aria-valuemin={spoken ? from : undefined} aria-valuemax={spoken ? Math.max(from, to - (spoken[1] - spoken[0])) : undefined} aria-valuenow={spoken?.[0]}
+    aria-valuetext={spoken && `${overviewTime(spoken[0])} – ${overviewTime(spoken[1])} · ${duration(spoken)}`}
     data-pointer-focus={pointerFocus || undefined}
     onKeyDown={keyDown} onBlur={() => setPointerFocus(false)}
     className={`group/timeline-overview relative shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus:outline-none ${TIMELINE_OVERVIEW_END_INSET}`}
@@ -181,30 +188,32 @@ export function TimelineOverview({ data, rows, paint, input, display, times, una
         {ticks.map(({ time, text }) => <span key={time} className="absolute left-(--timeline-tick) -translate-x-1/2 whitespace-nowrap"
           style={{ '--timeline-tick': `${position(time)}%` } as CSSProperties}>{text}</span>)}
       </div>
-      <div ref={track} data-timeline-track data-grip={held?.grip}
-        className="relative h-(--timeline-overview-height) touch-pan-y cursor-crosshair select-none bg-surface-sunken data-[grip=window]:cursor-grabbing data-[grip=start]:cursor-ew-resize data-[grip=end]:cursor-ew-resize"
-        style={{ '--timeline-window-left': `${left}px`,
-          '--timeline-window-width': `${right - left}px`, '--timeline-outside-end': `${width - right}px` } as CSSProperties}
+      <div ref={track} data-timeline-track data-grip={enabled ? held?.grip : undefined}
+        className={`relative h-(--timeline-overview-height) touch-pan-y select-none bg-surface-sunken ${enabled ? 'cursor-crosshair data-[grip=window]:cursor-grabbing data-[grip=start]:cursor-ew-resize data-[grip=end]:cursor-ew-resize' : ''}`}
+        style={enabled ? { '--timeline-window-left': `${left}px`,
+          '--timeline-window-width': `${right - left}px`, '--timeline-outside-end': `${width - right}px` } as CSSProperties : undefined}
         onPointerDown={press}>
-        <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{length}</div>
+        {drawn && <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{duration(drawn.time)}</div>}
         <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment}
           statusId={pictureStatus} times={times} unavailable={unavailable} onUnavailable={onUnavailable} />
-        <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
-          style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>
-          <div className="absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken" />
-          <div className="absolute inset-y-0 right-0 w-(--timeline-outside-end) bg-surface-sunken" />
-        </div>
-        <div data-timeline-frame aria-hidden className="pointer-events-none absolute inset-y-0 left-(--timeline-window-left) w-(--timeline-window-width) border-y border-chart-selection-outline outline-0 outline-offset-0 outline-solid outline-focus-ring group-[:focus-visible:not([data-pointer-focus])]/timeline-overview:outline-2">
-          <div className="absolute inset-y-0 left-0 w-px -translate-x-1/2 bg-chart-selection-outline" />
-          <div className="absolute inset-y-0 left-full w-px -translate-x-1/2 bg-chart-selection-outline" />
-        </div>
-        <div data-timeline-window className="absolute inset-y-0 left-(--timeline-zone-left) w-(--timeline-zone-width) cursor-grab active:cursor-grabbing"
-          style={{ '--timeline-zone-left': `${startZoneEnd}px`, '--timeline-zone-width': `${endZoneStart - startZoneEnd}px` } as CSSProperties} />
-        {grips.map(zone => <div key={zone.edge} data-timeline-edge={zone.edge}
-          className="absolute inset-y-0 left-(--timeline-zone-left) w-(--timeline-zone-width) cursor-ew-resize"
-          style={{ '--timeline-zone-left': `${zone.from}px`, '--timeline-zone-width': `${zone.to - zone.from}px`, '--timeline-pill-left': `${zone.pill - zone.from}px` } as CSSProperties}>
-          <div className="pointer-events-none absolute top-1/2 left-(--timeline-pill-left) h-4 w-1 -translate-1/2 rounded-full bg-chart-selection-outline" />
-        </div>)}
+        {enabled && <>
+          <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
+            style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>
+            <div className="absolute inset-y-0 left-0 w-(--timeline-window-left) bg-surface-sunken" />
+            <div className="absolute inset-y-0 right-0 w-(--timeline-outside-end) bg-surface-sunken" />
+          </div>
+          <div data-timeline-frame aria-hidden className="pointer-events-none absolute inset-y-0 left-(--timeline-window-left) w-(--timeline-window-width) border-y border-chart-selection-outline outline-0 outline-offset-0 outline-solid outline-focus-ring group-[:focus-visible:not([data-pointer-focus])]/timeline-overview:outline-2">
+            <div className="absolute inset-y-0 left-0 w-px -translate-x-1/2 bg-chart-selection-outline" />
+            <div className="absolute inset-y-0 left-full w-px -translate-x-1/2 bg-chart-selection-outline" />
+          </div>
+          <div data-timeline-window className="absolute inset-y-0 left-(--timeline-zone-left) w-(--timeline-zone-width) cursor-grab active:cursor-grabbing"
+            style={{ '--timeline-zone-left': `${startZoneEnd}px`, '--timeline-zone-width': `${endZoneStart - startZoneEnd}px` } as CSSProperties} />
+          {grips.map(zone => <div key={zone.edge} data-timeline-edge={zone.edge}
+            className="absolute inset-y-0 left-(--timeline-zone-left) w-(--timeline-zone-width) cursor-ew-resize"
+            style={{ '--timeline-zone-left': `${zone.from}px`, '--timeline-zone-width': `${zone.to - zone.from}px`, '--timeline-pill-left': `${zone.pill - zone.from}px` } as CSSProperties}>
+            <div className="pointer-events-none absolute top-1/2 left-(--timeline-pill-left) h-4 w-1 -translate-1/2 rounded-full bg-chart-selection-outline" />
+          </div>)}
+        </>}
       </div>
     </div>
   </div>;

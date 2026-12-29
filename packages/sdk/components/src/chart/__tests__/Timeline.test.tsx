@@ -2068,6 +2068,77 @@ describe('timeline replacement place handover', () => {
 });
 
 describe('whole-period strip', () => {
+  it('uses only the plot frame drawn for this renderer and query', () => {
+    const initial = new TimelineViewStore({ time: [60 * S, 120 * S] });
+    const replacement = new TimelineViewStore({ time: [210 * S, 270 * S] });
+    const nextData: TimelineData = { ...data, revision: 'two' };
+    const props = { overview: true, view: initial, formatTick: (time: number) => `T${time}` };
+    let commits: (string | null | undefined)[] | undefined;
+    const strictTree = (extra: Partial<TimelineProps> = {}) => <StrictMode><Profiler id="strip handoff" onRender={() => {
+      if (commits) commits.push(region().querySelector('[aria-label^="전체 기간"]')?.getAttribute('aria-disabled'));
+    }}>{tree({ ...props, ...extra })}</Profiler></StrictMode>;
+    const { rerender } = render(strictTree());
+    const header = region().querySelector('canvas[aria-hidden]') as HTMLCanvasElement;
+    const plotTicks = logs.get(header)!;
+    function checkFrame(view: TimelineViewStore, range: readonly [number, number], focused?: HTMLElement) {
+      const strip = screen.getByRole('group', { name: /^전체 기간/u }), track = strip.querySelector<HTMLElement>('[data-timeline-track]')!;
+      const drawing = strip.querySelector<HTMLCanvasElement>('canvas')!;
+      const right = { key: 'ArrowRight', code: 'ArrowRight' };
+      const before = view.get();
+      expect(strip).toHaveAttribute('aria-disabled', 'true');
+      expect(strip).toHaveAttribute('tabindex', '-1');
+      for (const attr of ['aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext']) expect(strip).not.toHaveAttribute(attr);
+      expect(strip).not.toHaveTextContent(/화면 /u);
+      expect(track.querySelector('[data-timeline-frame], [data-timeline-window], [data-timeline-edge], [class*="timeline-outside-opacity"]')).toBeNull();
+      expect(logs.get(drawing)?.some(([op]) => op === 'fillRect')).toBe(true);
+      if (focused) expect(document.activeElement === focused && strip === focused).toBe(true);
+      expect(fireEvent.keyDown(strip, right)).toBe(true);
+      fireEvent.keyUp(strip, right);
+      fireEvent.pointerDown(track, { clientX: 400, pointerId: 7, buttons: 1 });
+      fireEvent.pointerUp(track, { clientX: 400, pointerId: 7 });
+      expect(fireEvent.wheel(strip, { shiftKey: true, deltaX: 80 })).toBe(true);
+      expect(view.get()).toEqual(before);
+      plotTicks.length = 0;
+      expect(queue.size).toBeGreaterThan(0);
+      act(() => {
+        const tasks = [...queue.values()];
+        queue.clear();
+        tasks.forEach(run => run(0));
+      });
+      const drawnTicks = plotTicks.filter(([op, value]) => op === 'fillText' && String(value).startsWith('T'));
+      expect(drawnTicks.map(([, value]) => value)).toContain(`T${range[0]}`);
+      expect(drawnTicks.map(([, value]) => value)).toContain(`T${range[1]}`);
+      expect(strip).not.toHaveAttribute('aria-disabled');
+      expect(screen.getByRole('slider') === strip).toBe(true);
+      expect(strip).toHaveAttribute('tabindex', '0');
+      expect(strip).toHaveAttribute('aria-valuenow', String(range[0]));
+      expect(strip).toHaveAttribute('aria-valuetext', expect.stringContaining(`T${range[0]} – T${range[1]}`));
+      expect(parseFloat(track.style.getPropertyValue('--timeline-window-left'))).toBeCloseTo(range[0] / S);
+      expect(parseFloat(track.style.getPropertyValue('--timeline-window-width'))).toBeCloseTo((range[1] - range[0]) / S);
+      if (focused) expect(document.activeElement === focused).toBe(true);
+      return strip;
+    }
+    const strip = checkFrame(initial, [60 * S, 120 * S]);
+    act(() => strip.focus());
+    commits = [];
+    rerender(strictTree({ view: replacement }));
+    expect(new Set(commits)).toEqual(new Set(['true']));
+    commits = undefined;
+    checkFrame(replacement, [210 * S, 270 * S], strip);
+    commits = [];
+    rerender(strictTree({ view: replacement, data: nextData }));
+    expect(new Set(commits)).toEqual(new Set(['true']));
+    commits = undefined;
+    checkFrame(replacement, [210 * S, 270 * S], strip);
+    rerender(strictTree({ view: replacement, data: nextData, overview: false }));
+    flush();
+    rerender(strictTree({ view: replacement, data: nextData }));
+    const enabled = checkFrame(replacement, [210 * S, 270 * S]);
+    expect(fireEvent.keyDown(enabled, { key: 'ArrowRight', code: 'ArrowRight' })).toBe(false);
+    fireEvent.keyUp(enabled, { key: 'ArrowRight', code: 'ArrowRight' });
+    expect(replacement.get().time).toEqual([225 * S, 285 * S]);
+  });
+
   // Replay the visible canvas's one-pixel-wide rectangles at the top of its first lane.
   // Backing size writes clear the bitmap, even if the assigned size is unchanged.
   function displayedColumns(picture: HTMLCanvasElement) {
@@ -2295,6 +2366,50 @@ describe('whole-period strip', () => {
     expect(found.mock.calls.map(call => call.slice(0, 3))).toEqual([[0, 1, 1]]);
   });
 
+  it.each([false, true])('breaks equal rounded cut-cell weights by palette order (reflected=%s)', reflected => {
+    const to = 16_384;
+    const at = (time: number) => reflected ? to - time : time;
+    const ranges = [[5460, 5461], [5461, 5462], [5461, 5462], [5461, 5462]] as const;
+    const part = { ...chunk, from: 0, to,
+      start: Float64Array.of(...ranges.map(([a, b]) => Math.min(at(a), at(b)))),
+      end: Float64Array.of(...ranges.map(([a, b]) => Math.max(at(a), at(b)))) };
+    const cells = new OverviewCells(1, 2, [0, to]);
+    cells.add({ chunk: part, placement: { row: new Uint32Array(4) }, colors: Uint8Array.of(0, 1, 1, 1) });
+    const found: number[] = [];
+    cells.paint(300, (_lane, column, kind) => { if (column === (reflected ? 200 : 99)) found.push(kind); });
+    expect(found).toEqual([1]);
+  });
+
+  it('allocates count blocks only where a kind or row union first holds duration', () => {
+    const to = 16_384;
+    const cells = new OverviewCells(1, 2, [0, to]);
+    const part = { ...chunk, from: 0, to, start: Float64Array.of(127, 128, 15_000, 100), end: Float64Array.of(128, 129, 15_001, 100) };
+    const adds = [0, 1, 1, 0].map((kind, bar) => ({ chunk: part,
+      placement: { row: Uint32Array.of(0), bar: Uint32Array.of(bar) }, colors: Uint8Array.of(0, kind, kind, 0) }));
+    let bytes = 0;
+    vi.stubGlobal('Float64Array', new Proxy(Float64Array, {
+      construct(ctor, args) {
+        const array = Reflect.construct(ctor, args) as Float64Array;
+        bytes += array.byteLength;
+        return array;
+      },
+    }));
+    cells.add(itemAt(adds, 3));
+    expect(bytes).toBe(0);
+    cells.add(itemAt(adds, 0));
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThanOrEqual(3072);
+    cells.add(itemAt(adds, 1));
+    cells.add(itemAt(adds, 2));
+    expect(bytes).toBeLessThanOrEqual(9216);
+    const allocated = bytes;
+    cells.add(itemAt(adds, 2));
+    expect(bytes).toBe(allocated);
+    const found: number[][] = [];
+    cells.paint(to, (_lane, column, kind) => found.push([column, kind]));
+    expect(found).toEqual([[100, 0], [127, 0], [128, 1], [15_000, 1]]);
+  });
+
   it('paints a point in its owning column and gives positive coverage priority', () => {
     const pixels = new OverviewCells(2, 2, [0, 200]);
     const found = vi.fn();
@@ -2333,7 +2448,7 @@ describe('whole-period strip', () => {
 
   it('draws the placed data and clears loading before the first frame', () => {
     render(tree({ overview: true }));
-    const strip = screen.getByRole('slider');
+    const strip = screen.getByRole('group', { name: /^전체 기간/u });
     expect(strip.querySelector('.border-dotted')).toBeNull();
     expect(logs.get(strip.querySelector('canvas')!)).toContainEqual(['fillRect', 10, 0, 1, expect.any(Number)]);
   });
@@ -2348,7 +2463,7 @@ describe('whole-period strip', () => {
       return fail && this.closest('[data-timeline-track]') ? null : available.apply(this, args);
     } as typeof available);
     const app = render(tree(input));
-    const strip = screen.getByRole('slider');
+    const strip = screen.getByRole('group', { name: /^전체 기간/u });
     expect(strip.querySelector('.border-dotted')).toBeNull();
     expect(logs.get(strip.querySelector('canvas')!)?.some(([op]) => op === 'fillRect')).toBe(false);
     fail = true;

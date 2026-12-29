@@ -426,7 +426,7 @@ export function Timeline(props: TimelineProps) {
             </div>
           </div>
         </div>}
-        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint}
+        {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={view}
           input={overviewInput} display={overviewDisplay} watchSlider={watchOverview}
           times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
           gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan} />}

@@ -58,19 +58,55 @@ export function paintOverview(context: CanvasRenderingContext2D, counts: Overvie
 
 // At 1860 and 3840 device pixels this gives about 8.8 and 4.3 cells per pixel.
 const TIME_CELLS = 16_384;
+const BLOCK_SHIFT = 7;
+const BLOCK_CELLS = 1 << BLOCK_SHIFT;
+const CELL_MASK = BLOCK_CELLS - 1;
+// Subtracting the cut-cell edges can round mathematically equal weights differently.
+const WEIGHT_TIE_TOLERANCE = 1e-11;
 // An instant has no duration. Quarter opacity keeps its one pixel visible over either ground.
 const INSTANT_STRENGTH = 0.25;
 export const overviewDeviceRow = (lane: number, rowCount: number, laneCount: number) => Math.floor(lane * rowCount / laneCount);
 
-type Kind = { time?: Float64Array; instants?: number[] };
+type CellBlocks = (Float64Array | undefined)[];
+type Kind = { time?: CellBlocks; instants?: number[] };
 type Cell = { intervals: number[]; prefix?: number[] };
 type Row = {
   kinds: (Kind | undefined)[];
-  busy: Float64Array;
-  first: Float64Array;
+  /** Covered duration followed by the first covered offset in each block. */
+  union: CellBlocks;
   /** Only cells with more than one piece of the union need an interval list. */
   edges: (Cell | undefined)[];
 };
+
+function writableBlock(blocks: CellBlocks, index: number, valuesPerCell = 1) {
+  return blocks[index] ??= new Float64Array(valuesPerCell * BLOCK_CELLS);
+}
+
+function addWholeCells(sum: number, blocks: CellBlocks, from: number, to: number) {
+  for (let cell = from; cell < to;) {
+    const index = cell >> BLOCK_SHIFT, start = index << BLOCK_SHIFT;
+    const end = Math.min(start + BLOCK_CELLS, to), block = blocks[index];
+    if (block) for (let i = cell - start; i < end - start; i++) sum += block[i] ?? 0;
+    cell = end;
+  }
+  return sum;
+}
+
+function kindWeight(blocks: CellBlocks, first: number, last: number, firstShare: number, lastShare: number) {
+  const firstBlock = first >> BLOCK_SHIFT, lastBlock = last >> BLOCK_SHIFT;
+  const start = first & CELL_MASK, end = last & CELL_MASK;
+  const block = blocks[firstBlock];
+  let sum = (block?.[start] ?? 0) * firstShare;
+  if (first === last) return sum;
+  if (firstBlock === lastBlock) {
+    if (!block) return 0;
+    sum += (block[end] ?? 0) * lastShare;
+    for (let i = start + 1; i < end; i++) sum += block[i] ?? 0;
+    return sum;
+  }
+  sum += (blocks[lastBlock]?.[end] ?? 0) * lastShare;
+  return addWholeCells(sum, blocks, first + 1, last);
+}
 
 /** Keep the union ordered and disjoint, including when a chunk arrives out of order. */
 function include(intervals: number[], left: number, right: number) {
@@ -112,12 +148,13 @@ function coveredUntil(cell: Cell, target: number) {
 }
 
 function coveredPart(row: Row, cell: number, left: number, right: number, span: number) {
-  const covered = row.busy[cell] ?? 0;
+  const block = row.union[cell >> BLOCK_SHIFT], offset = cell & CELL_MASK;
+  const covered = block?.[offset] ?? 0;
   if (covered === 0) return 0;
   if (covered === span) return right - left;
   const edge = row.edges[cell];
   if (edge) return (right === span ? covered : coveredUntil(edge, right)) - (left === 0 ? 0 : coveredUntil(edge, left));
-  const start = row.first[cell] ?? 0;
+  const start = block?.[BLOCK_CELLS + offset] ?? 0;
   return Math.max(0, Math.min(right, start + covered) - Math.max(left, start));
 }
 
@@ -146,7 +183,7 @@ export class OverviewCells {
       if (point && (barStart !== barEnd || barStart !== left || barStart !== right ||
         (barStart === end ? chunk.from >= end : barStart >= chunk.to))) continue;
       const row = this.#rows[overviewDeviceRow(lane, this.rowCount, this.laneCount)] ??= {
-        kinds: [], busy: new Float64Array(TIME_CELLS), first: new Float64Array(TIME_CELLS), edges: [],
+        kinds: [], union: [], edges: [],
       };
       const index = colors?.[bar] ?? 0, color = index < this.colorCount ? index : 0;
       const kind = row.kinds[color] ??= {};
@@ -157,25 +194,27 @@ export class OverviewCells {
         instants.add(points);
         continue;
       }
-      const time = kind.time ??= new Float64Array(TIME_CELLS);
+      const time = kind.time ??= [];
       for (let cell = Math.floor(first / span), edge = cell * span; edge < last; cell++, edge += span) {
         const cellStart = Math.max(edge, first), cellEnd = Math.min(edge + span, last);
         const duration = cellEnd - cellStart;
-        time[cell] = (time[cell] ?? 0) + duration;
-        const busy = row.busy[cell] ?? 0;
+        const index = cell >> BLOCK_SHIFT, offset = cell & CELL_MASK;
+        const weights = writableBlock(time, index), union = writableBlock(row.union, index, 2);
+        weights[offset] = (weights[offset] ?? 0) + duration;
+        const busy = union[offset] ?? 0;
         if (busy === span) continue;
         if (duration === span) {
-          row.busy[cell] = span;
+          union[offset] = span;
           row.edges[cell] = undefined;
           continue;
         }
         const left = cellStart - edge, right = cellEnd - edge;
-        const before = row.first[cell] ?? 0, after = before + busy;
+        const before = union[BLOCK_CELLS + offset] ?? 0, after = before + busy;
         let part = row.edges[cell];
         if (!part && (!busy || (left <= after && right >= before))) {
           const start = busy ? Math.min(before, left) : left;
-          row.first[cell] = start;
-          row.busy[cell] = (busy ? Math.max(after, right) : right) - start;
+          union[BLOCK_CELLS + offset] = start;
+          union[offset] = (busy ? Math.max(after, right) : right) - start;
           continue;
         }
         part ??= row.edges[cell] = { intervals: [before, after] };
@@ -197,9 +236,11 @@ export class OverviewCells {
           if (prefix) prefix[i / 2] = sum;
           sum += itemAt(intervals, i + 1) - itemAt(intervals, i);
         }
-        row.busy[cell] = sum;
+        const union = writableBlock(row.union, cell >> BLOCK_SHIFT, 2);
+        const offset = cell & CELL_MASK;
+        union[offset] = sum;
         if (intervals.length === 2) {
-          row.first[cell] = itemAt(intervals, 0);
+          union[BLOCK_CELLS + offset] = itemAt(intervals, 0);
           row.edges[cell] = undefined;
         }
       }
@@ -217,7 +258,7 @@ export class OverviewCells {
         const start = left - first * span, end = right - last * span;
         let busy = coveredPart(row, first, start, first === last ? end : span, span);
         if (first !== last) busy += coveredPart(row, last, 0, end, span);
-        for (let cell = first + 1; cell < last; cell++) busy += row.busy[cell] ?? 0;
+        busy = addWholeCells(busy, row.union, first + 1, last);
         let winner = -1;
         if (busy > 0) {
           const firstShare = ((first === last ? end : span) - start) / span;
@@ -226,10 +267,11 @@ export class OverviewCells {
           for (let color = 0; color < row.kinds.length; color++) {
             const time = row.kinds[color]?.time;
             if (!time) continue;
-            let sum = (time[first] ?? 0) * firstShare;
-            if (first !== last) sum += (time[last] ?? 0) * lastShare;
-            for (let cell = first + 1; cell < last; cell++) sum += time[cell] ?? 0;
-            if (sum > 0 && sum >= best) { winner = color; best = sum; }
+            const sum = kindWeight(time, first, last, firstShare, lastShare);
+            if (sum > 0 && best - sum <= best * WEIGHT_TIE_TOLERANCE) {
+              winner = color;
+              best = Math.max(best, sum);
+            }
           }
           if (winner >= 0) visit(lane, x, winner, Math.min(1, Math.sqrt(busy / (right - left))));
         } else {
