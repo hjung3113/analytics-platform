@@ -58,7 +58,8 @@ function loadAllowlist(cwd, allowlistFile) {
   return entries;
 }
 
-export default {
+/** @satisfies {import('eslint').JSRuleDefinition} */
+const noDirectQueryHook = {
   meta: {
     type: 'problem',
     docs: {
@@ -209,3 +210,5 @@ export default {
     };
   },
 };
+
+export default noDirectQueryHook;
