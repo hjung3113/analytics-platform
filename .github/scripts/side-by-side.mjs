@@ -91,9 +91,9 @@ async function runAll(commands, max, shell) {
       const idx = next++;
       if (idx >= commands.length) return;
       // Said at once: the output comes at the end, so a command that hangs would leave no trace in the log.
-      process.stdout.write(`started: ${commands[idx]}\n`);
+      process.stderr.write(`started: ${commands[idx]}\n`);
       results[idx] = await runOne(commands[idx], idx, shell);
-      process.stdout.write(`finished: ${commands[idx]} (${formatStatus(results[idx])}, ${results[idx].seconds.toFixed(1)} s)\n`);
+      process.stderr.write(`finished: ${commands[idx]} (${formatStatus(results[idx])}, ${results[idx].seconds.toFixed(1)} s)\n`);
     }
   }
 

@@ -180,11 +180,11 @@ test('quoting, globs, and environment variables behave as in bash', () => {
 });
 
 test('a command that hangs is named in the log before the run ends', async () => {
-  const child = spawn(process.execPath, [runner, '--max', '2'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [runner, '--max', '2'], { stdio: ['pipe', 'ignore', 'pipe'] });
   try {
     let seen = '';
     const named = new Promise((resolve) => {
-      child.stdout.on('data', (chunk) => { seen += chunk; if (/^started: exec sleep 5$/m.test(seen) && /^finished: true \(exit 0, /m.test(seen)) resolve('named'); });
+      child.stderr.on('data', (chunk) => { seen += chunk; if (/^started: exec sleep 5$/m.test(seen) && /^finished: true \(exit 0, /m.test(seen)) resolve('named'); });
       child.on('close', () => resolve('closed'));
     });
     child.stdin.end('exec sleep 5\ntrue\n');
