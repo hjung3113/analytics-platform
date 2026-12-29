@@ -44,7 +44,13 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
       if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
     };
     const onKey = (event: KeyboardEvent) => { if (!event.repeat && !MODIFIERS.has(event.key)) onPress(event); };
-    const onFocus = () => { onPersonActs(); const now = sideFocus.get(); if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now); };
+    const onFocus = () => {
+      // An area that holds a lost focus (`useFocusHome`): nobody moved it.
+      if (isFocusUnclaimed()) return;
+      onPersonActs();
+      const now = sideFocus.get();
+      if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now);
+    };
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);

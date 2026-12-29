@@ -3126,6 +3126,25 @@ test.describe('분석 보드 최소화·복원 (#893 893c)', () => {
     await expect(chip(page)).toHaveCount(0);
   });
 
+  test('넓은 보드를 최소화했다 되돌리면 한 묶음으로 모이지 않고 원래 두 칸으로 바로 나온다 (#4978)', async ({ page }) => {
+    await openSeededBoard(page);
+    await page.getByRole('button', { name: '최소화' }).click();
+    await expect(chip(page)).toBeVisible();
+    await page.evaluate(() => {
+      const strips: number[] = [];
+      Object.assign(window, { strips });
+      const look = () => {
+        const dock = document.querySelector('[data-dock-layout]');
+        if (dock && dock.getClientRects().length > 0) strips.push(dock.querySelectorAll('[role="tablist"]').length);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await chip(page).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { strips: number[] }).strips.length)).toBeGreaterThan(5);
+    expect(new Set(await page.evaluate(() => (window as unknown as { strips: number[] }).strips))).toEqual(new Set([2]));
+  });
+
   test('반복 왕복은 history 항목을 늘리지 않고, 명시적 최소화는 칩으로, 자동 최소화는 목적지로 포커스를 준다', async ({ page }) => {
     await openSeededBoard(page);
     const length = () => page.evaluate(() => history.length);

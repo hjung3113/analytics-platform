@@ -22,7 +22,7 @@ export function useNativeDockDrag({
   generation: string;
   onDrop: (edit: Extract<DockEdit, { kind: 'drop' }>) => void;
 }) {
-  const drag = useRef<{ origin: HTMLElement; frame: Element; panels: string[]; whole: boolean } | null>(null);
+  const drag = useRef<{ origin: HTMLElement; frame: Element; panels: string[]; whole: boolean; commit: typeof commitDrop } | null>(null);
   const preview = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const [tabDrag, setTabDrag] = useState(false);
@@ -64,7 +64,7 @@ export function useNativeDockDrag({
     const whole = panelId === undefined;
     const panels = whole ? group.panels : [panelId];
     if (panels.includes(floating?.peekId ?? '')) return false;
-    drag.current = { origin, frame, panels, whole };
+    drag.current = { origin, frame, panels, whole, commit: commitDrop };
     // A browser gives a drag up when the page changes under the pointer while it starts.
     clearTimeout(dragging.current);
     dragging.current = setTimeout(() => { containerRef.current?.setAttribute('data-dock-dragging', ''); }, 0);
@@ -163,11 +163,12 @@ export function useNativeDockDrag({
     paint(undefined);
   };
   const onDrop = (event: DragEvent | globalThis.DragEvent) => {
+    const commit = drag.current?.commit;
     const target = locate(event);
     stop();
-    if (!target) return;
+    if (!target || !commit) return;
     event.preventDefault();
-    commitDrop(target.edit);
+    commit(target.edit);
   };
   useLayoutEffect(() => {
     const element = strip.current;
@@ -187,8 +188,8 @@ export function useNativeDockDrag({
       element.removeEventListener('drop', drop);
     };
   });
-  const live = useRef({ begin, locate, paint, commitDrop, stop });
-  useLayoutEffect(() => { live.current = { begin, locate, paint, commitDrop, stop }; });
+  const live = useRef({ begin, locate, paint, stop });
+  useLayoutEffect(() => { live.current = { begin, locate, paint, stop }; });
   const startPointer = (event: ReactPointerEvent, entry: DrawnGroup, panelId?: string, origin = event.currentTarget as HTMLElement) => {
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
     const root = containerRef.current;
@@ -209,7 +210,7 @@ export function useNativeDockDrag({
         return target ?? null;
       },
       onDrop: target => {
-        live.current.commitDrop(target.edit);
+        drag.current?.commit(target.edit);
         return undefined;
       },
       onEnd: () => { live.current.stop(); },

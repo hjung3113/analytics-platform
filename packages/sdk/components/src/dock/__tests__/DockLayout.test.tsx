@@ -509,9 +509,9 @@ describe('DockLayout group menu from the keyboard (D19)', () => {
 });
 
 describe('DockLayout narrow display (decision 17)', () => {
-  it('below stackBelow every panel is one tab group, nothing is reported and there are no separators', async () => {
+  it('when narrow every panel is one tab group, nothing is reported and there are no separators', async () => {
     observer.resize(500, 600);
-    const { calls, controls } = mountDock({ layout: row([50, 50], group(['a', 'b'], 'b'), group(['c'])), props: { stackBelow: 692 } });
+    const { calls, controls } = mountDock({ layout: row([50, 50], group(['a', 'b'], 'b'), group(['c'])), props: { narrow: true } });
     await ready();
     await waitFor(() => { expect(screen.getAllByRole('tablist')).toHaveLength(1); });
     expect(groupsOnScreen()).toEqual([['a', 'b', 'c']]);
@@ -527,15 +527,15 @@ describe('DockLayout narrow display (decision 17)', () => {
     expect(calls.layout).toHaveLength(0);
     expect(mounts).toEqual({ a: 1, b: 1, c: 1 });
     // Back to a wide container: the stored layout is shown again.
-    observer.resize(900, 600);
+    controls.setNarrow(false);
     await waitFor(() => { expect(groupsOnScreen()).toEqual([['a', 'b'], ['c']]); });
     expect(screen.getAllByRole('separator')).toHaveLength(1);
     expect(mounts).toEqual({ a: 1, b: 1, c: 1 });
   });
 
-  it('measures its own container, not the viewport', async () => {
-    observer.resize(900, 600);
-    mountDock({ layout: row([50, 50], group(['a']), group(['c'])), props: { stackBelow: 692 } });
+  it('keeps the wide projection the host specified in a small observed box', async () => {
+    observer.resize(500, 600);
+    mountDock({ layout: row([50, 50], group(['a']), group(['c'])), props: { narrow: false } });
     await ready();
     expect(groupsOnScreen()).toEqual([['a'], ['c']]);
     expect(screen.getByRole('region', { name: '테스트 배치' })).toHaveAttribute('data-dock-narrow', 'false');
@@ -671,7 +671,7 @@ describe('DockLayout host controls: current panel, tab order, tab speech', () =>
 
   it('the narrow display shows the host\'s current panel instead of the first group\'s active tab, and tabs follow the panels\' order', async () => {
     observer.resize(500, 600);
-    mountDock({ layout: row([50, 50], group(['a', 'b'], 'b'), group(['c'])), ids: ['c', 'a', 'b'], props: { stackBelow: 692, currentPanelId: 'c' } });
+    mountDock({ layout: row([50, 50], group(['a', 'b'], 'b'), group(['c'])), ids: ['c', 'a', 'b'], props: { narrow: true, currentPanelId: 'c' } });
     await ready();
     await waitFor(() => { expect(screen.getAllByRole('tablist')).toHaveLength(1); });
     expect(groupsOnScreen()).toEqual([['c', 'a', 'b']]);

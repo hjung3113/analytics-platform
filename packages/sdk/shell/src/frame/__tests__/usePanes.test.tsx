@@ -3,13 +3,38 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { useMainTab } from '@ap/kernel/host';
 import { usePanes } from '../usePanes';
 
+const area = { current: document.createElement('div') };
+
 vi.mock('../TabDock', () => new Promise(() => {}));
 afterEach(() => { document.body.replaceChildren(); });
 
 it.each([[false, 'platform-main'], [true, '']])('a lost focus waits for the list and the dock only at the address of a menu (%s)', (page, id) => {
   document.body.innerHTML = '<main id="platform-main" tabindex="-1"></main>';
   const mainTab = { tab: 't', sides: [{ id: 'x' }, { id: 'y' }], focusRequest: null } as unknown as ReturnType<typeof useMainTab>;
-  const { result } = renderHook(() => usePanes({ mainTab, arranged: { tab: null, sides: null, share: 50, dock: null }, covered: false, gaveUp: false, page }));
+  const { result } = renderHook(() => usePanes({ area, working: '', mainTab, owner: "owner", arranged: { tab: null, sides: null, share: 50, dock: null }, covered: false, gaveUp: false, page }));
   act(() => { result.current.loseFocus(); });
   expect(document.activeElement?.id).toBe(id);
+
+  const { shown } = result.current;
+  if (shown?.kind === 'pair' || shown === null) {
+    // @ts-expect-error A concealed pair has no splitter.
+    void (() => shown.splitter);
+    // @ts-expect-error A concealed pair cannot stack.
+    void (() => shown.stacked);
+  }
+});
+
+it('waits for the requested pair before giving up a lost focus', () => {
+  document.body.innerHTML = '<main id="platform-main" tabindex="-1"></main>';
+  const address = (sides: { id: string }[]) => ({ tab: 't', sides, focusRequest: null }) as unknown as ReturnType<typeof useMainTab>;
+  const { result, rerender } = renderHook(({ mainTab, confirmed }) => usePanes({ area, working: '',
+    mainTab, owner: "owner", arranged: { tab: 't', sides: confirmed ? JSON.stringify(['x']) : '[]', share: 30, dock: null },
+    covered: false, gaveUp: false, page: true,
+  }), { initialProps: { mainTab: address([]), confirmed: false } });
+  rerender({ mainTab: address([{ id: 'x' }]), confirmed: false });
+  expect(Object.keys(result.current.shown?.places ?? {}).filter(pane => result.current.shown?.places[pane]?.visible)).toEqual(['']);
+  act(() => { result.current.loseFocus(); });
+  expect(document.activeElement?.id).toBe('');
+  rerender({ mainTab: address([{ id: 'x' }]), confirmed: true });
+  expect(document.activeElement?.id).toBe('platform-main');
 });
