@@ -12,7 +12,8 @@ import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
 import { enlargedPanel, frameCardBox, MIN_PANEL_SIZE, type draw } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
-import { checkRevealScroll, horizontallyVisible, paneAround, type LayoutReveal, type PaneLayoutFocus, type Picture } from './usePanes';
+import { checkRevealScroll, horizontallyVisible, paneAround, type LayoutReveal } from './paneReveal';
+import type { PaneLayoutFocus, Picture } from './usePanes';
 
 export { dockHeight, draw, drawPicture, fitPicture, refit, showPicture } from './tabDrawing';
 

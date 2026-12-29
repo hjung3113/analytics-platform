@@ -5,6 +5,7 @@ import type { LayoutNode } from '../board/boardModel';
 import { isFocusUnclaimed, TransientOverlayScope } from '@ap/ui';
 import { observeBox } from '../board/layout';
 import { setKeyOf, type Arranged, type PanePlaces } from '../tabs/menuPick';
+import { checkRevealScroll, clampOffset, horizontallyVisible, paneAround, type LayoutReveal } from './paneReveal';
 import { ALONE, heirOf, pairPlaces } from './settled';
 import { MAIN_PANE, paneElementId, sideSplit, type LoseFocus } from './sideSplit';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
@@ -36,29 +37,6 @@ type FocusFrameProps = {
   dockCommitted: () => boolean;
   children: ReactNode;
 };
-export type LayoutReveal = { target: Element | null; offset: number };
-
-export function paneAround(area: HTMLElement, element: Element) {
-  const card = element.closest<HTMLElement>('#platform-main, [data-side-screen]');
-  if (card?.parentElement === area) return card;
-  const dock = element.closest('[data-pane-dock]');
-  if (dock?.parentElement === area) return element.closest<HTMLElement>('[data-dock-separator], [data-dock-group]');
-  return null;
-}
-
-export function horizontallyVisible(area: HTMLElement, element: Element, width = area.clientWidth) {
-  const start = area.getBoundingClientRect().left + area.clientLeft;
-  const end = start + width;
-  const rect = element.getBoundingClientRect();
-  if (rect.width === 0 || width <= 0) return false;
-  return rect.width > width ? rect.right > start && rect.left < end : rect.left > start - 1 && rect.right < end + 1;
-}
-
-const clampOffset = (area: HTMLElement, offset: number) => Math.min(offset, Math.max(0, area.scrollWidth - area.clientWidth));
-
-export function checkRevealScroll(area: HTMLElement, pending: LayoutReveal) {
-  if (pending.target && area.scrollLeft !== clampOffset(area, pending.offset)) pending.target = null;
-}
 
 /** Reads the live scroll position just before the draw, then checks focus after cards and dock have been placed. */
 export class PaneLayoutFocus extends Component<FocusFrameProps, object, LayoutReveal | null> {
