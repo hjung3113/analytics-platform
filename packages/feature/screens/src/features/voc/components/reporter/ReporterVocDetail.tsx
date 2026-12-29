@@ -28,6 +28,7 @@ import {
 } from '../detail/ReaderVocLayout';
 import { ReporterReplyComposer } from '../detail/ReporterReplyComposer';
 import { type RereadFailure, type RereadQuery, rereadFailure, useReadAgain } from '../detail/RereadFailedNotice';
+import { ScreenInfoSection } from '../detail/ScreenInfoSection';
 
 export interface ReporterVocDetailProps {
   vocId: string;
@@ -127,6 +128,7 @@ function OwnVoc({ voc, systemName, me, session, workspaceActors, variant, action
       actions={actions}
       failure={failure}
       order={order}
+      screenInfo={<ScreenInfoSection voc={voc} />}
       conversation={
         <>
           <PanelSectionTitle>대화</PanelSectionTitle>
