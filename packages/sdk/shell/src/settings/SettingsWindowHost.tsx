@@ -85,7 +85,8 @@ function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement |
       onEscapeKeyDown={event => {
         // This key is used up here: the covered screen closes its own drawer on Escape. `onKeyDown` below is too late when the window is gone by then.
         event.stopPropagation();
-        if (escapeFirst.current?.()) event.preventDefault();
+        // A key that is still held did its one thing with the first press.
+        if (event.repeat || escapeFirst.current?.()) event.preventDefault();
       }}
       onInteractOutside={event => event.preventDefault()}
       // The covered screen listens for its keys on `document` and `window`. A key pressed in this window is not meant for it.

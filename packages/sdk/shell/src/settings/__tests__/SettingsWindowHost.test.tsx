@@ -187,6 +187,15 @@ describe('the personal settings window (#4648)', () => {
     expect(escape).not.toHaveBeenCalled();
   });
 
+  it('uses up a repeated Escape and closes with the next press', async () => {
+    start(OPEN);
+    await loaded();
+    await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape', repeat: true }); });
+    expect(page()).toBeInTheDocument();
+    await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('stops that Escape before it reaches the focused title', async () => {
     start(OPEN);
     await loaded();
