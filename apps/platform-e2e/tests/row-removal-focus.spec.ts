@@ -150,6 +150,24 @@ test.describe('줄을 지우는 동안 기다리는 제거 버튼과 그 뒤의 
     expect(deletes).toEqual([DELETE_PATH]);
   });
 
+  test('답을 기다리는 동안 새로 누른 Enter를 계속 누르고 있어도 DELETE는 한 번만 간다', async ({ page }) => {
+    const { drawer, answer, deletes } = await openClusterDetail(page);
+    const second = removeButtonOf(drawer, SECOND.display_id);
+    const third = removeButtonOf(drawer, THIRD.display_id);
+    await second.focus();
+    await expect(second).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(second).toBeDisabled();
+    await page.keyboard.down('Enter');
+    await answer();
+    await expect(third).toBeFocused();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await nextFrames(page);
+    expect(deletes).toEqual([DELETE_PATH]);
+  });
+
   test('제거 버튼을 누른 뒤 서랍의 빈 곳을 누르면, 답이 와도 초점은 어느 제거 버튼에도 있지 않다', async ({ page }) => {
     const { drawer, answer, deletes } = await openClusterDetail(page);
     const second = removeButtonOf(drawer, SECOND.display_id);

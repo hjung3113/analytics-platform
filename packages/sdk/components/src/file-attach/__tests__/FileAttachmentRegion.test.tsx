@@ -1044,3 +1044,48 @@ it('hands focus to the next file when the confirmed row leaves before the delete
   await act(async () => { result.resolve(ok); });
   expect(nextButton).toHaveFocus();
 });
+
+it.each(['failure', 'success'] as const)('a held Ctrl+Enter sends one file deletion through %s', async outcome => {
+  const next = { ...existing, id: 'file-1', fileName: 'next.csv' };
+  const result = deferred<ActionResult<unknown>>();
+  const deleteFile = vi.fn().mockReturnValueOnce(result.promise).mockResolvedValue(requestRejection);
+  const view = (files: typeof existing[], pending = false) => <I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    {deleteRegion(deleteFile, { files, pending })}
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(view([existing, next]));
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  expect(reason).toHaveFocus();
+  const shortcut = (repeat = false) => {
+    const target = document.activeElement!;
+    if (fireEvent.keyDown(target, { key: 'Enter', ctrlKey: true, repeat }) && target instanceof HTMLButtonElement) {
+      fireEvent.click(target);
+    }
+  };
+  shortcut();
+  rerender(view([existing, next], true));
+  expect(dialog.getByRole('button', { name: '삭제' })).toBeDisabled();
+  shortcut(true);
+  expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+  await act(async () => {
+    result.resolve(outcome === 'success' ? ok : reasonRejection);
+    rerender(view(outcome === 'success' ? [next] : [existing, next]));
+  });
+
+  if (outcome === 'success') {
+    await waitFor(() => expect(screen.getByRole('button', { name: 'next.csv 삭제' })).toHaveFocus());
+  } else {
+    expect(reason).toHaveFocus();
+    expect(dialog.getByRole('button', { name: '삭제' })).toBeEnabled();
+  }
+  shortcut(true);
+  shortcut(true);
+  expect(deleteFile).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBe(outcome === 'success' ? null : reason.closest('[role="dialog"]'));
+  fireEvent.keyUp(document.activeElement!, { key: 'Enter', ctrlKey: true });
+  if (outcome === 'failure') {
+    await act(async () => { shortcut(); });
+    expect(deleteFile).toHaveBeenCalledTimes(2);
+  }
+});

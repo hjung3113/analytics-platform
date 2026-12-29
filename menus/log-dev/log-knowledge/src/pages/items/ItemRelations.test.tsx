@@ -116,7 +116,7 @@ describe('confirmed collapsed Event relation editor', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '관계 1 빼기' }));
   });
   it.each([0, 1])('returns focus to the collapsed remaining row remove button when removing row %s', removed => {
-    render(<Harness initial={[row, { ...row }]} />);
+    render(<Harness initial={[row, row]} />);
     const remove = screen.getByRole('button', { name: `관계 ${removed + 1} 빼기` });
     remove.focus();
     fireEvent.click(remove);

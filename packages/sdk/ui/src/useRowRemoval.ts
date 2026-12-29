@@ -21,43 +21,49 @@ const canTakeFocus = (element: HTMLElement | null | undefined): element is HTMLE
   !!element?.isConnected && !element.matches(':disabled') && !element.closest('[inert], [hidden]');
 
 function createRowRemoval() {
-  const rows = new Map<unknown, Row>();
+  const rows = new Map<unknown, Row[]>();
   let owner: Row | null = null;
   let ownerDocument: Document | null = null;
   let detached: { row: Row; element: HTMLElement } | null = null;
   let mounted = false;
-  let orderPending = false;
+  let queued = false;
   let fallback: RefObject<HTMLElement | null> | undefined;
-  let guard: { key: string; held: boolean; dispose: () => void } | null = null;
+  let guard: Window | null = null;
 
-  const controlsInOrder = () => [...rows.values()]
+  const controlsInOrder = () => [...rows.values()].flat()
     .filter((row): row is Row & { control: HTMLElement } => row.control !== null)
     .sort((a, b) => a.control.compareDocumentPosition(b.control) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
 
   function recordOrder(): Row[] {
-    orderPending = false;
     const order = controlsInOrder();
     for (const row of order) row.order = order;
     return order;
   }
 
+  const guardListeners = { keydown: guardKey, keyup: releaseKey, pointerdown: stopGuard, mousedown: stopGuard } as const;
+
   function stopGuard() {
-    if (!guard) return;
-    const { dispose } = guard;
+    for (const [type, listener] of Object.entries(guardListeners)) guard?.removeEventListener(type, listener as EventListener, true);
     guard = null;
-    dispose();
   }
 
   function guardKey(event: KeyboardEvent) {
     if (!event.repeat) stopGuard();
-    else if (event.key === guard?.key) {
+    else if (activates(event.key)) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
   }
 
   function releaseKey(event: KeyboardEvent) {
-    if (event.key === guard?.key) stopGuard();
+    if (activates(event.key)) stopGuard();
+  }
+
+  function arm(doc: Document) {
+    if (guard === doc.defaultView) return;
+    stopGuard();
+    guard = doc.defaultView;
+    for (const [type, listener] of Object.entries(guardListeners)) guard?.addEventListener(type, listener as EventListener, true);
   }
 
   function endAct() {
@@ -98,23 +104,17 @@ function createRowRemoval() {
       doc.addEventListener('keydown', outsideKey, true);
     }
     owner = row;
-    const view = doc.defaultView;
-    if (!guard || guard.held || !view) return;
-    const { key } = guard;
-    stopGuard();
-    guard = { key, held: true, dispose: () => {
-      view.removeEventListener('keydown', guardKey, true);
-      view.removeEventListener('keyup', releaseKey, true);
-      view.removeEventListener('pointerdown', stopGuard, true);
-      view.removeEventListener('mousedown', stopGuard, true);
-    } };
-    view.addEventListener('keydown', guardKey, true);
-    view.addEventListener('keyup', releaseKey, true);
-    view.addEventListener('pointerdown', stopGuard, true);
-    view.addEventListener('mousedown', stopGuard, true);
+    arm(doc);
+  }
+
+  function scheduleSettle() {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => { if (queued) settle(); });
   }
 
   function settle() {
+    queued = false;
     if (!mounted) return;
     const note = detached;
     detached = null;
@@ -123,10 +123,14 @@ function createRowRemoval() {
     if (left && left === owner) endAct();
     const previous = left?.order ?? [];
     const order = recordOrder();
-    for (const [id, row] of rows) {
-      if (!gone(row)) continue;
-      row.order = [];
-      rows.delete(id);
+    for (const [id, group] of rows) {
+      const remaining = group.filter(row => {
+        if (!gone(row)) return true;
+        row.order = [];
+        return false;
+      });
+      if (remaining.length === 0) rows.delete(id);
+      else if (remaining.length !== group.length) rows.set(id, remaining);
     }
     if (!left) return;
 
@@ -138,51 +142,41 @@ function createRowRemoval() {
     const onListAncestor = active && (order.length
       ? order.every(row => active.contains(row.control))
       : add && add !== active && active.contains(add));
-    if (!isFocusUnclaimed(doc) && !onControl && !onListAncestor) return;
+    const canHandOver = isFocusUnclaimed(doc) || onControl || onListAncestor;
 
     const above = previous.slice(0, previous.indexOf(left)).reverse().find(row => row.control);
     const at = above ? order.indexOf(above) + 1 : 0;
     const neighbours = [...order.slice(at), ...order.slice(0, at).reverse()];
-    (neighbours.map(row => row.control).find(canTakeFocus) ?? (canTakeFocus(add) ? add : null))?.focus();
+    const target = canHandOver && (neighbours.map(row => row.control).find(canTakeFocus) ?? (canTakeFocus(add) ? add : null));
+    if (target) {
+      arm(doc);
+      target.focus();
+    }
   }
 
   const register = (id: unknown, slot: 'control' | 'confirmation'): RefCallback<HTMLElement> => element => {
     if (!element) return;
-    let row = rows.get(id);
-    if (!row) {
-      row = { control: null, confirmation: null, order: [] };
-      rows.set(id, row);
+    const group = rows.get(id) ?? [];
+    let registered = group.find(row => !row[slot]);
+    if (!registered) {
+      registered = { control: null, confirmation: null, order: [] };
+      group.push(registered);
+      rows.set(id, group);
     }
-    const registered = row;
-    registered[slot] = element;
-    const onAct = (event: Event) => { actOn(registered, element, event); };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || !activates(event.key)) return;
-      stopGuard();
-      // A keyboard click can follow a microtask checkpoint during keydown dispatch.
-      const expires = setTimeout(stopGuard, 0);
-      guard = { key: event.key, held: false, dispose: () => { clearTimeout(expires); } };
-    };
+    const row = registered;
+    row[slot] = element;
+    const onAct = (event: Event) => { actOn(row, element, event); };
     element.addEventListener('click', onAct);
-    element.addEventListener('keydown', onKeyDown);
-    element.addEventListener('keyup', releaseKey);
     if (slot === 'confirmation') element.addEventListener('submit', onAct);
-    if (slot === 'control' && !orderPending) {
-      orderPending = true;
-      // A portal can attach its controls in a commit of its own.
-      queueMicrotask(() => { if (mounted && orderPending) recordOrder(); });
-    }
+    scheduleSettle();
     return () => {
       element.removeEventListener('click', onAct);
-      element.removeEventListener('keydown', onKeyDown);
-      element.removeEventListener('keyup', releaseKey);
       if (slot === 'confirmation') element.removeEventListener('submit', onAct);
-      if (registered[slot] !== element) return;
-      if (mounted && orderPending) recordOrder();
-      if (mounted && element.contains(element.ownerDocument.activeElement)) detached = { row: registered, element };
-      registered[slot] = null;
-      // At ref cleanup the confirmation can still be in the document with its focus trap active.
-      if (slot === 'confirmation') queueMicrotask(settle);
+      // A newly attached portal can lose a control before its first settle.
+      if (mounted && !row.order.length) recordOrder();
+      if (mounted && element.contains(element.ownerDocument.activeElement)) detached = { row, element };
+      row[slot] = null;
+      scheduleSettle();
     };
   };
 
@@ -199,7 +193,7 @@ function createRowRemoval() {
         stopGuard();
         detached = null;
         rows.clear();
-        orderPending = false;
+        queued = false;
       };
     },
     layout(nextFallback: RefObject<HTMLElement | null> | undefined) {

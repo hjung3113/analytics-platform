@@ -780,3 +780,97 @@ it('focus on a container for only one row is distinct from focus on an ancestor 
   view.change({ rows: [a, c] });
   expect(focus()).toBe('box-a');
 });
+
+it.each(['Enter', ' '])('guards a fresh %s held on vacant focus through the handover', async activation => {
+  const remove = vi.fn();
+  const view = list({ onRemove: remove });
+  at('b').focus();
+  pressKey('Enter');
+  release('Enter');
+  blur();
+  expect(document.body).toHaveFocus();
+  pressKey(activation);
+  pressKey(activation, true);
+  view.change({ rows: [a, c] });
+  expect(at('c')).toHaveFocus();
+  pressKey(activation, true);
+  pressKey(activation, true);
+  expect(remove.mock.calls).toEqual([[b]]);
+  release(activation);
+  pressKey(activation);
+  expect(remove.mock.calls).toEqual([[b], [c]]);
+  await ticks();
+});
+
+it('keeps a held Enter from pressing what else took the focus as the row left', () => {
+  const view = list();
+  at('b').focus();
+  pressKey('Enter');
+  view.change({ rows: [a, c], notice: true });
+  expect(at('notice')).toHaveFocus();
+  expect(key('Enter', true)).toBe(false);
+  release('Enter');
+  expect(key('Enter')).toBe(true);
+});
+
+it.each(['remove focused', 'close', 'hidden', 'inert'] as const)('settles after a child-only commit: %s', async change => {
+  let removeRow!: () => void;
+  let setClosed!: (closed: boolean) => void;
+  function Rows({ registered }: { registered: ReturnType<typeof useRowRemoval> }) {
+    const [removed, remove] = useState(false);
+    const [closed, close] = useState(false);
+    useLayoutEffect(() => {
+      removeRow = () => remove(true);
+      setClosed = close;
+    }, []);
+    if (closed && change === 'close') return null;
+    return <div hidden={closed && change === 'hidden'} inert={closed && change === 'inert'}>
+      {!removed && <button type="button" aria-label="b" ref={registered.control(b)} />}
+      <button type="button" aria-label="c" ref={registered.control(c)} />
+    </div>;
+  }
+  function Page() {
+    return <Rows registered={useRowRemoval()} />;
+  }
+  const add = vi.spyOn(document, 'addEventListener');
+  const remove = vi.spyOn(document, 'removeEventListener');
+  const addKey = vi.spyOn(window, 'addEventListener');
+  const removeKey = vi.spyOn(window, 'removeEventListener');
+  try {
+    render(<Page />);
+    await ticks();
+    at('b').focus();
+    if (change !== 'remove focused') {
+      pressKey('Enter');
+      blur();
+    }
+    const ownerListener = add.mock.calls.find(([name, , capture]) => name === 'pointerdown' && capture === true);
+    const keyListener = addKey.mock.calls.find(([name, , capture]) => name === 'keydown' && capture === true);
+    act(() => { if (change === 'remove focused') removeRow(); else setClosed(true); });
+    await ticks();
+    if (change === 'remove focused') {
+      expect(at('c')).toHaveFocus();
+      return;
+    }
+    // Model the server answer with no outside gesture.
+    if (change !== 'close') {
+      act(removeRow);
+      await ticks();
+    }
+    expect(ownerListener).toBeDefined();
+    expect(remove.mock.calls).toContainEqual(ownerListener);
+    expect(keyListener).toBeDefined();
+    expect(removeKey.mock.calls).not.toContainEqual(keyListener);
+    release('Enter');
+    expect(removeKey.mock.calls).toContainEqual(keyListener);
+    if (change === 'close') act(removeRow);
+    act(() => setClosed(false));
+    await ticks();
+    expect(document.body).toHaveFocus();
+  } finally {
+    add.mockRestore();
+    remove.mockRestore();
+    addKey.mockRestore();
+    removeKey.mockRestore();
+  }
+});

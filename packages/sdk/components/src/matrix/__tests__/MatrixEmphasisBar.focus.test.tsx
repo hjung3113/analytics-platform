@@ -40,3 +40,17 @@ describe('MatrixEmphasisBar row focus (#5063)', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'A 강조 지우기' }));
   });
 });
+
+it.each([0, 1])('focuses the surviving chip after removing occurrence %s of the same rule', async removed => {
+  const rule: MatrixEmphasisRule = { row: 'a', match: { kind: 'values', values: ['1'] } };
+  function RepeatedRules() {
+    const [rules, setRules] = useState([rule, rule]);
+    return <I18nProvider><MatrixEmphasisBar emphasis={rules} onEmphasisChange={setRules}
+      onlyMatchingColumns={false} onOnlyMatchingColumnsChange={() => {}} rowLabel={id => id.toUpperCase()} /></I18nProvider>;
+  }
+  render(<RepeatedRules />);
+  const target = screen.getAllByRole('button', { name: 'A 강조 지우기' })[removed]!;
+  target.focus();
+  await act(async () => { fireEvent.click(target); });
+  expect(screen.getByRole('button', { name: 'A 강조 지우기' })).toHaveFocus();
+});
