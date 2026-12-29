@@ -926,16 +926,17 @@ describe('E1-E9: Design C schedules', () => {
       await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
     });
 
-    // Does not overwrite the user's text, keeps it readable, and offers «저장된 설문 보기».
+    // Does not overwrite the user's text, keeps it readable in a readOnly input, and offers «저장된 설문 보기».
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '설문이 더 이상 초안 상태가 아닙니다. 변경 내용을 따로 보관한 뒤 설문을 다시 불러와 주세요.',
     );
-    expect(screen.getByText('열리기 전에 입력한 제목')).toBeInTheDocument();
+    expect(screen.getByLabelText('설문 제목')).toHaveValue('열리기 전에 입력한 제목');
+    expect(screen.getByLabelText('설문 제목')).toHaveAttribute('readonly');
     expect(screen.queryByRole('button', { name: '초안 저장' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '저장된 설문 보기' }));
     expect(await screen.findByText('다른 창에서 연 제목')).toBeInTheDocument();
-    expect(screen.queryByText('열리기 전에 입력한 제목')).toBeNull();
+    expect(screen.queryByDisplayValue('열리기 전에 입력한 제목')).toBeNull();
   });
 });
 
@@ -1179,7 +1180,7 @@ describe('F1-F14: no-merge redesign & C1-C11 regression tests', () => {
     expect(secondOnBack).not.toHaveBeenCalled();
   });
 
-  it('F6: Start stored with lost answer and failed read -> retry inside dialog shows read-only survey', async () => {
+  it('F6: Start stored with lost answer and failed read -> retry in page leaves once', async () => {
     const server = new FakeSurveyServer();
     let failGet = false;
     server.onGet = () => {
@@ -1199,17 +1200,15 @@ describe('F1-F14: no-merge redesign & C1-C11 regression tests', () => {
     const dialog = await screen.findByTestId('survey-open-confirmation');
     fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
     await waitFor(() => expect(server.opens).toHaveLength(1));
-
-    // Retry button is reachable inside the Start dialog.
-    const retryInDialog = await within(
-      screen.getByTestId('survey-open-confirmation'),
-    ).findByRole('button', { name: '다시 시도' });
-    failGet = false;
-    fireEvent.click(retryInDialog);
-
     await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+
+    // Retry button is reachable in the page.
+    const checkAgainBtn = await screen.findByRole('button', { name: '다시 확인' });
+    failGet = false;
+    fireEvent.click(checkAgainBtn);
+
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
     expect(server.opens).toHaveLength(1);
-    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it('F7: another window changes question options and order -> comparison dialog shows both versions', async () => {

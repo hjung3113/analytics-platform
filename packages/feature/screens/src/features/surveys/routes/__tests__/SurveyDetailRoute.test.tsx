@@ -215,7 +215,13 @@ describe('/surveys/:surveyId route', () => {
       primary_managed_system_id: systemId,
       operator_actor_id: actorId,
     };
-    useSurvey.mockReturnValue({ data: namedSurvey, isLoading: false, isError: false });
+    useSurvey.mockReturnValue({
+      data: namedSurvey,
+      isLoading: false,
+      isError: false,
+      isSuccess: true,
+      isFetchedAfterMount: true,
+    });
     useSurveyManageGate.mockReturnValue({ canManage: false, gateState: 'absent' });
     useSurveys.mockReturnValue({ data: [namedSurvey], isLoading: false, error: null });
     useManagedSystemNamesResult.mockReturnValue({

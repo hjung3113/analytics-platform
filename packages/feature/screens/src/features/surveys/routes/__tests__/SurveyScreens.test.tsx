@@ -412,6 +412,7 @@ function renderBuilderRouteWithRouter(
     isError: false,
     isSuccess: true,
     isFetching: false,
+    isFetchedAfterMount: true,
   });
   function SurveyCacheObserver({ children }: { children: React.ReactNode }) {
     useQuery({
@@ -1178,18 +1179,18 @@ describe('설문 screens', () => {
       ),
     );
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-    // Saves first, then opens confirmation for the saved version.
+    // Asks first, then saves, reads, and opens for the saved version.
     const dialog = await screen.findByTestId('survey-open-confirmation');
     await waitFor(() =>
       expect(within(dialog).getByTestId('survey-status-confirm')).not.toBeDisabled(),
     );
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
     const getsAfterSave = apiRequest.mock.calls.filter(
       ([method, path]) => method === 'GET' && path === `/surveys/${SURVEY_ID}`,
     );
     expect(getsAfterSave.length).toBeGreaterThanOrEqual(2);
-    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
-
-    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
     expect(savedQuestionCount).toBe(1);
     expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(1);
     expect(calls('POST', `/surveys/${SURVEY_ID}/open`)[0]?.[2]).toEqual(
@@ -1202,7 +1203,7 @@ describe('설문 screens', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('does not open start confirmation when saving the draft fails before start', async () => {
+  it('does not open the survey when saving the draft fails after confirming start', async () => {
     apiClient.mockImplementation(async (method: string, path: string) => {
       if (method === 'PUT' && path === `/surveys/${SURVEY_ID}/draft`)
         throw new Error('question save failed');
@@ -1223,6 +1224,8 @@ describe('설문 screens', () => {
       ),
     );
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
 
     expect(await screen.findByText('저장하지 못했습니다.')).toBeInTheDocument();
     expect(screen.queryByTestId('survey-open-confirmation')).not.toBeInTheDocument();
@@ -1698,6 +1701,11 @@ describe('설문 screens', () => {
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('survey-status-confirm')).not.toBeDisabled(),
+    );
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
     await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
     expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(0);
     expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.title).toBe(
@@ -1708,11 +1716,6 @@ describe('설문 screens', () => {
         data: { ...survey, title: '저장 후 수정한 제목', updated_at: '2026-07-20T00:00:02.000Z' },
       }),
     );
-    const dialog = await screen.findByTestId('survey-open-confirmation');
-    await waitFor(() =>
-      expect(within(dialog).getByTestId('survey-status-confirm')).not.toBeDisabled(),
-    );
-    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
     await waitFor(() => expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(1));
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
   });

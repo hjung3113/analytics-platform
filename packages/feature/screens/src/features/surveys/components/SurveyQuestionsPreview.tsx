@@ -22,7 +22,8 @@ export function SurveyQuestionsPreview({
   return (
     <ol className={className}>
       {questions.map((question, index) => {
-        const prompt = question.prompt.trim() || SURVEY_BUILDER_COPY.questionTitleMissing;
+        const prompt =
+          question.prompt === '' ? SURVEY_BUILDER_COPY.questionTitleMissing : question.prompt;
         const parentIndex =
           'branch_parent_question_id' in question && question.branch_parent_question_id
             ? questions.findIndex(

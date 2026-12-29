@@ -118,7 +118,7 @@ export function DraftComparisonDialog({
             <div>
               <p className="text-xs text-text-muted">설명</p>
               <p className="whitespace-pre-wrap text-sm text-text-secondary">
-                {storedDescription.trim() || '없음'}
+                {storedDescription === '' ? '없음' : storedDescription}
               </p>
             </div>
             {storedSurvey.type === 'outcome' && (
@@ -152,7 +152,7 @@ export function DraftComparisonDialog({
             <div>
               <p className="text-xs text-text-muted">설명</p>
               <p className="whitespace-pre-wrap text-sm text-text-secondary">
-                {mine.description.trim() || '없음'}
+                {mine.description === '' ? '없음' : mine.description}
               </p>
             </div>
             {storedSurvey.type === 'outcome' && (

@@ -82,6 +82,8 @@ export function SurveyBuilderView({
     effectiveId &&
     openedId !== effectiveId &&
     !writeInFlight &&
+    query.isFetchedAfterMount &&
+    query.isSuccess &&
     confirmed.state === 'known' &&
     confirmed.value.id === effectiveId
   ) {

@@ -8,7 +8,7 @@ import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell } f
 import { ArrowLeft, Check, Megaphone, TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { QuestionKind, Survey } from '../../types';
-import { RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
+import { ReadAgainButton, RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge, surveyStatusLabel } from '../SurveyStatusBadge';
 import { SurveyStatusConfirmationDialog } from '../SurveyStatusConfirmationDialog';
@@ -108,11 +108,14 @@ export function SurveyBuilder({
     savedAt,
     isSaving,
     waitingSaveConfirm,
+    isOpening,
+    waitingOpenConfirm,
     sendLocked,
     checking,
     saveFailed,
     saveError,
-    startMovedNotice,
+    startError,
+    startNotice,
     mineTaskUntouched,
     outcomeTaskId,
     outcomeTask,
@@ -127,9 +130,8 @@ export function SurveyBuilder({
     launchOpen,
     closeLaunch,
     requestStart,
-    launchPending,
-    launchError,
     confirmLaunch,
+    requestBack,
     patch,
     add,
     remove,
@@ -148,6 +150,8 @@ export function SurveyBuilder({
     ...(onDirtyChange ? { onDirtyChange } : {}),
   });
   const editorRef = useRef<HTMLElement>(null);
+  const showsText = editable || hasLeftoverEditOnNonDraft;
+  const textLocked = inputLocked || !editable;
   const titleIsBlank = editable && title.trim().length === 0;
   const titleErrorId = 'survey-title-error';
   const [showValidationErrors, setShowValidationErrors] = useState(false);
@@ -177,13 +181,13 @@ export function SurveyBuilder({
         data-testid="survey-builder-toolbar"
         data-toolbar-height="50"
       >
-        <Button variant="secondary" size="sm" onClick={onBack}>
+        <Button variant="secondary" size="sm" onClick={requestBack}>
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           뒤로
         </Button>
         <span aria-hidden="true" className="h-5 w-px shrink-0 bg-border-subtle" />
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          {editable ? (
+          {showsText ? (
             <>
               <Input
                 aria-label="설문 제목"
@@ -193,7 +197,7 @@ export function SurveyBuilder({
                   // eslint-disable-next-line shadcn/no-restyle -- the editable survey title is styled as heading text inside the builder toolbar
                   'w-80 min-w-0 max-w-full border-transparent bg-transparent font-semibold'
                 }
-                readOnly={inputLocked}
+                readOnly={textLocked}
                 value={title}
                 onChange={(event) => onTitleChange(event.target.value)}
               />
@@ -230,11 +234,17 @@ export function SurveyBuilder({
                   ? checking
                     ? SURVEY_BUILDER_COPY.checking
                     : SURVEY_BUILDER_COPY.saveConfirmFailed
-                  : checking
-                    ? SURVEY_BUILDER_COPY.checking
-                    : dirty
-                      ? '저장되지 않은 변경 사항'
-                      : savedStatus}
+                  : isOpening
+                    ? SURVEY_BUILDER_COPY.starting
+                    : waitingOpenConfirm
+                      ? checking
+                        ? SURVEY_BUILDER_COPY.checkingStart
+                        : SURVEY_BUILDER_COPY.startConfirmFailed
+                      : checking
+                        ? SURVEY_BUILDER_COPY.checking
+                        : dirty
+                          ? '저장되지 않은 변경 사항'
+                          : savedStatus}
             </span>
             <Button
               variant="secondary"
@@ -285,7 +295,29 @@ export function SurveyBuilder({
       </header>
       {failure && (
         <div className="shrink-0 border-b border-border-subtle px-4 py-2">
-          <RereadFailedNotice failure={failure} detailRef={editorRef} framed />
+          {waitingOpenConfirm ? (
+            <div role="alert">
+              <Callout
+                tone="amber"
+                icon={<TriangleAlert className="size-3.5" aria-hidden />}
+                action={
+                  <div className="-my-1.5 flex">
+                    <ReadAgainButton
+                      failure={failure}
+                      label={SURVEY_BUILDER_COPY.checkAgain}
+                      returnFocus={editorRef}
+                    />
+                  </div>
+                }
+              >
+                <span key={failure.count} className="break-keep">
+                  {SURVEY_BUILDER_COPY.startConfirmFailed}
+                </span>
+              </Callout>
+            </div>
+          ) : (
+            <RereadFailedNotice failure={failure} detailRef={editorRef} framed />
+          )}
         </div>
       )}
       {choiceOwed && (
@@ -309,10 +341,10 @@ export function SurveyBuilder({
           </Callout>
         </div>
       )}
-      {startMovedNotice && (
+      {startNotice && (
         <div role="alert" className="shrink-0 border-b border-border-subtle px-4 py-2">
           <Callout tone="amber" icon={<TriangleAlert className="size-3.5" aria-hidden />}>
-            <span className="break-keep">{SURVEY_BUILDER_COPY.startMovedNotice}</span>
+            <span className="break-keep">{startNotice}</span>
           </Callout>
         </div>
       )}
@@ -323,7 +355,15 @@ export function SurveyBuilder({
             icon={<TriangleAlert className="size-3.5" aria-hidden />}
             action={
               <div className="-my-1.5 flex">
-                <Button type="button" variant="secondary" size="sm" onClick={discardLeftoverEdit}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    discardLeftoverEdit();
+                    editorRef.current?.focus();
+                  }}
+                >
                   {SURVEY_BUILDER_COPY.viewStoredSurvey}
                 </Button>
               </div>
@@ -333,7 +373,7 @@ export function SurveyBuilder({
           </Callout>
         </div>
       )}
-      {editable ? (
+      {showsText ? (
         <div className="border-b border-border-subtle px-4 py-3">
           <label className="block text-sm" htmlFor="survey-builder-description">
             설명 (선택)
@@ -341,7 +381,7 @@ export function SurveyBuilder({
               id="survey-builder-description"
               aria-label="설명 (선택)"
               className="mt-1 min-h-20"
-              readOnly={inputLocked}
+              readOnly={textLocked}
               value={description}
               onChange={(event) => onDescriptionChange(event.target.value)}
             />
@@ -364,6 +404,11 @@ export function SurveyBuilder({
       {saveFailed && (
         <div role="alert" className="border-b border-border-subtle px-4 py-2 text-sm text-text-danger-label">
           {saveError}
+        </div>
+      )}
+      {startError && (
+        <div role="alert" className="border-b border-border-subtle px-4 py-2 text-sm text-text-danger-label">
+          {startError}
         </div>
       )}
       <div
@@ -390,7 +435,8 @@ export function SurveyBuilder({
               question={selected}
               questions={questions}
               editable={editable}
-              locked={inputLocked}
+              showsText={showsText}
+              locked={textLocked}
               showValidationErrors={showValidationErrors}
               returnFocusRef={editorRef}
               onChange={patch}
@@ -442,9 +488,9 @@ export function SurveyBuilder({
       <SurveyStatusConfirmationDialog
         open={launchOpen}
         target="open"
-        isPending={launchPending}
+        isPending={false}
         confirmDisabled={sendLocked}
-        error={launchError}
+        error={null}
         {...(failure ? { rereadFailure: failure } : {})}
         onClose={closeLaunch}
         onConfirm={confirmLaunch}

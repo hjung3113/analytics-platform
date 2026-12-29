@@ -22,8 +22,6 @@ export const SURVEY_BUILDER_COPY = {
     rating: '점수 범위로 평가합니다.',
     text: '직접 답변을 작성합니다.',
   },
-  launchSaveFailed: '저장하지 못해 시작하지 않았습니다.',
-  launchOptionValidationFailed: '빈 옵션을 채운 후 다시 시작하세요.',
   permissionCheckFailed: '설문 관리 권한을 확인하지 못했습니다.',
   optionDeleteLabel: (number: number) => `옵션 ${number} 삭제`,
   optionLabel: (number: number) => `옵션 ${number}`,
@@ -36,6 +34,10 @@ export const SURVEY_BUILDER_COPY = {
   saving: '저장 중',
   checking: '확인하는 중',
   saveConfirmFailed: '저장됐는지 확인하지 못했습니다',
+  starting: '설문을 시작하는 중',
+  checkingStart: '시작됐는지 확인하는 중',
+  startConfirmFailed: '시작됐는지 확인하지 못했습니다',
+  checkAgain: '다시 확인',
   draftChangedNotice: '저장된 초안이 그사이 바뀌었습니다. 입력한 내용은 그대로입니다.',
   compareAndChoose: '비교하고 고르기',
   compareTitle: '초안 비교',
@@ -46,6 +48,11 @@ export const SURVEY_BUILDER_COPY = {
   saveMineDraft: '입력한 초안으로 저장',
   viewStoredSurvey: '저장된 설문 보기',
   startMovedNotice: '저장된 초안이 바뀌어 시작하지 않았습니다. 내용을 확인한 뒤 다시 시작하세요.',
+  startCancelledByBackNotice: '뒤로 가기를 눌러 설문은 시작하지 않았습니다.',
+  startDroppedByReadErrorNotice: '저장 결과를 확인하지 못해 설문은 시작하지 않았습니다.',
+  startDroppedByDraftChangeNotice: '저장된 초안이 바뀌어 설문은 시작하지 않았습니다.',
+  startDroppedBySaveErrorNotice: '초안을 저장하지 못해 설문은 시작하지 않았습니다.',
+  startDroppedByClosedNotice: '설문이 이미 종료되어 설문은 시작하지 않았습니다.',
 } as const;
 
 export const SURVEY_START_COPY = {

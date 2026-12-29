@@ -316,8 +316,47 @@ describe('G8 (C16): DraftComparisonDialog renders every visible SurveyQuestion f
 
     const mineCol = screen.getByTestId('comparison-mine-draft');
     expect(mineCol.textContent).not.toContain('NaN');
+    expect(mineCol.textContent).toContain('첫 줄\n둘째 줄');
+    expect(mineCol.textContent).toContain('설명 1\n설명 2');
     expect(mineCol.textContent).toContain('최소 점수 – · 낮음');
     expect(mineCol.textContent).toContain('최대 점수 –');
     expect(within(mineCol).getByText(SURVEY_OUTCOME_LINK_COPY.taskKept)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['leading blank line in description', { storedDesc: '설명', mineDesc: '\n설명', storedPrompt: '질문', minePrompt: '질문' }],
+    ['leading blank line in prompt', { storedDesc: '설명', mineDesc: '설명', storedPrompt: '질문', minePrompt: '\n질문' }],
+    ['spaces vs empty description', { storedDesc: '', mineDesc: '   ', storedPrompt: '질문', minePrompt: '질문' }],
+    ['spaces vs empty prompt', { storedDesc: '설명', mineDesc: '설명', storedPrompt: '', minePrompt: '   ' }],
+  ])('H11 (C16): %s produces different text in the two columns', (_label, pair) => {
+    render(
+      <DraftComparisonDialog
+        open={true}
+        storedSurvey={{
+          ...makeSurvey([makeQuestion({ prompt: pair.storedPrompt })]),
+          description: pair.storedDesc || null,
+        }}
+        storedTask={{ kind: 'none' }}
+        mine={{
+          title: '제목',
+          description: pair.mineDesc,
+          questions: [makeQuestion({ prompt: pair.minePrompt })],
+        }}
+        mineHasOutcomeTask={false}
+        mineOutcomeTask={null}
+        mineOutcomeTaskLoading={false}
+        mineOutcomeTaskError={undefined}
+        sendLocked={false}
+        onClose={() => {}}
+        onUseStored={() => {}}
+        onSaveMine={() => {}}
+      />,
+    );
+
+    const storedCol = screen.getByTestId('comparison-stored-draft');
+    const mineCol = screen.getByTestId('comparison-mine-draft');
+    const storedText = storedCol.textContent?.replace(SURVEY_BUILDER_COPY.storedDraftHeading, '');
+    const mineText = mineCol.textContent?.replace(SURVEY_BUILDER_COPY.mineDraftHeading, '');
+    expect(storedText).not.toBe(mineText);
   });
 });

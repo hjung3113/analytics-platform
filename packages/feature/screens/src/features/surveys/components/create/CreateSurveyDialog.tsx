@@ -48,6 +48,7 @@ import { listTasks } from '../../../../lib/api/tasks';
 import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import * as React from 'react';
 import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
+import { buildOutcomeTaskPickerOptions } from '../builder/lib/outcomeTaskPickerOptions';
 import {
   SURVEY_OUTCOME_PICKER_QUERY_KEY,
   useSelectedOutcomeTask,
@@ -629,23 +630,13 @@ export function CreateSurveyDialog({
                         }}
                         onSearchChange={setTaskSearch}
                         filterOptions={false}
-                        options={[
-                          ...(confirmedOutcomeTask
-                            ? [
-                                {
-                                  value: confirmedOutcomeTask.id,
-                                  label: `${confirmedOutcomeTask.display_id} · ${confirmedOutcomeTask.title}`,
-                                },
-                              ]
-                            : []),
-                          ...(!tasks.isError && !tasks.isPending ? (tasks.data?.items ?? []) : [])
-                            .filter(
-                              (task) =>
-                                task.primary_managed_system_id === system &&
-                                task.id !== outcomeTaskId,
-                            )
-                            .map((task) => ({ value: task.id, label: `${task.display_id} · ${task.title}` })),
-                        ]}
+                        options={buildOutcomeTaskPickerOptions({
+                          confirmedTask: confirmedOutcomeTask,
+                          pendingTaskId: outcomeTaskId,
+                          systemId: system,
+                          listItems: tasks.data?.items,
+                          listUnavailable: tasks.isError || tasks.isPending,
+                        })}
                         disabled={!system}
                         loading={tasks.isLoading || tasks.isFetching || selectedOutcomeTask.isFetching}
                         placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}

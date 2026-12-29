@@ -8,6 +8,7 @@ import { MAX, MIN } from './lib/optionValidation';
 export function OptionsEditor({
   question,
   editable,
+  showsText,
   locked = false,
   showValidationErrors,
   branchTriggerOptionKeys,
@@ -15,11 +16,14 @@ export function OptionsEditor({
 }: {
   question: SurveyQuestion;
   editable: boolean;
+  showsText?: boolean;
   locked?: boolean;
   showValidationErrors: boolean;
   branchTriggerOptionKeys: string[];
   onChange: (patch: Partial<SurveyQuestion>) => void;
 }) {
+  const textEditable = showsText ?? editable;
+  const textLocked = locked || !editable;
   const options = question.options ?? [];
   const branchTriggerKeys = new Set(branchTriggerOptionKeys);
   const branchNoticeId = `survey-branch-option-reset-${question.id}`;
@@ -56,8 +60,8 @@ export function OptionsEditor({
                 {...(hasEmptyLabel ? { 'aria-describedby': errorId } : {})}
                 placeholder={SURVEY_BUILDER_COPY.optionLabel(index + 1)}
                 value={option.label}
-                disabled={!editable}
-                readOnly={locked}
+                disabled={!textEditable}
+                readOnly={textLocked}
                 onChange={(event) =>
                   onChange({
                     options: options.map((item, current) =>

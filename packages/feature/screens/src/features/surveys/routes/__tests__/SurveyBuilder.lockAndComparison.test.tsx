@@ -360,9 +360,19 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     expect(titleInput).toHaveAttribute('readonly');
     expect(titleInput).not.toBeDisabled();
 
-    // Attempt to type, reorder, drop and clear Task while locked: nothing changes.
+    // Attempt to type, reorder (button + drag-and-drop), pick Task, and clear Task while locked: nothing changes.
     fireEvent.change(titleInput, { target: { value: '제목 B' } });
     fireEvent.click(screen.getByRole('button', { name: 'Q1 아래로 이동' }));
+    const rowQ1 = screen.getByTestId(`survey-question-row-${Q1_ID}`);
+    const rowQ2 = screen.getByTestId(`survey-question-row-${Q2_ID}`);
+    fireEvent.dragStart(rowQ1, {
+      dataTransfer: { effectAllowed: '', setData: vi.fn(), dropEffect: '' },
+    });
+    fireEvent.dragOver(rowQ2, { dataTransfer: { dropEffect: '' } });
+    fireEvent.drop(rowQ2, { dataTransfer: {} });
+    const taskCombobox = screen.getByRole('combobox', { name: '효과를 확인할 Task' });
+    expect(taskCombobox).toBeDisabled();
+    fireEvent.click(taskCombobox);
     fireEvent.click(screen.getByRole('button', { name: 'Task 연결 해제' }));
     expect(titleInput).toHaveValue('제목 C');
 
@@ -370,9 +380,13 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
       holdPut.resolve(new Response(null, { status: 200 }));
     });
     await waitFor(() => expect(screen.queryByText('저장 중')).toBeNull());
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
     await waitFor(() => expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull());
     expect(titleInput).toHaveValue('제목 C');
-    expect(titleInput).not.toHaveAttribute('readonly');
+    expect(
+      screen.getAllByTestId(/^survey-question-row-/).map((el) => el.getAttribute('data-testid')),
+    ).toEqual([`survey-question-row-${Q1_ID}`, `survey-question-row-${Q2_ID}`]);
+    expect(screen.getAllByText(/TSK-1 · 첫 번째 Task/).length).toBeGreaterThan(0);
   });
 
   it('G2 (C12): comparison save with question order and lost answer stays locked and settles clean after read', async () => {
@@ -416,6 +430,8 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     await act(async () => {
       holdPut.resolve(undefined);
     });
+    const titleInput = screen.getByLabelText('설문 제목');
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
     await waitFor(() => expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull());
     const rowsAfter = screen.getAllByTestId(/^survey-question-row-/);
     expect(rowsAfter.map((el) => el.getAttribute('data-testid'))).toEqual([
@@ -454,7 +470,7 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     const holdPutResponse = deferred<Response>();
     let failNextGet = false;
     server.onPut = (_req, apply) => {
-      // Server commits and prepares the PUT response with readable Task TSK-1, then delays delivery.
+      // Server commits v2 with readable Task TSK-1, then delays delivery of the PUT response.
       const committedResponse = apply();
       return holdPutResponse.promise.then(() => committedResponse);
     };
@@ -472,21 +488,29 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(1));
 
-    // Withdraw Task access and let a GET finish with hidden Task at v2.
+    // Advance server to a newer v3 with withdrawn Task access, and let a GET finish at v3.
+    server.survey.title = '제목 v3';
     server.survey.outcome_task_link = makeHiddenLink(LINK_1_ID);
+    const v3 = server.bumpVersion();
     await act(async () => {
       await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
     });
     await waitFor(() => expect(screen.queryAllByText(/TSK-1 · 첫 번째 Task/)).toHaveLength(0));
 
-    // Now deliver the delayed PUT response and fail the follow-up GET.
+    // Deliver the older v2 PUT response and fail the follow-up GET.
     failNextGet = true;
     await act(async () => {
       holdPutResponse.resolve(new Response(null, { status: 200 }));
     });
     await screen.findByRole('button', { name: '다시 시도' });
 
-    // The withdrawn Task name must NEVER return.
+    // Neither cache nor screen may roll back to v2 or bring back the withdrawn Task name.
+    const cached = client.getQueryData<{ data: Survey & { outcome_task_link: EntityLinkDto | null } }>([
+      'surveys',
+      SURVEY_ID,
+    ]);
+    expect(cached?.data.updated_at).toBe(v3);
+    expect(cached?.data.outcome_task_link?.visibility_state).toBe('hidden');
     expect(screen.queryAllByText(/TSK-1 · 첫 번째 Task/)).toHaveLength(0);
   });
 
@@ -708,9 +732,10 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
   });
 
-  it('G14: Save + Start with a lost answer that was stored opens Start dialog only after read, for that version', async () => {
+  it('G14: Save + Start with a lost answer that was stored sends POST only after read, for that version', async () => {
     const server = new FakeSurveyServer();
     const holdGet = deferred<Response>();
+    const getStarted = deferred<undefined>();
     let holdPostPutGet = false;
     server.onPut = (_req, apply) => {
       apply(); // commits at v2
@@ -719,6 +744,7 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     };
     server.onGet = () => {
       if (holdPostPutGet) {
+        getStarted.resolve(undefined);
         return holdGet.promise.then(() => json(structuredClone(server.survey), 200));
       }
       return json(structuredClone(server.survey), 200);
@@ -729,24 +755,27 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     const titleInput = await screen.findByLabelText('설문 제목');
     fireEvent.change(titleInput, { target: { value: '시작할 제목' } });
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
 
     await waitFor(() => expect(server.puts).toHaveLength(1));
-    // Start dialog must NOT open before the confirming read finishes.
+    await getStarted.promise;
+    // Before the confirming read finishes: dialog is closed, input is locked, POST has NOT fired.
     expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
+    expect(titleInput).toHaveAttribute('readonly');
+    expect(server.opens).toHaveLength(0);
 
     holdPostPutGet = false;
     await act(async () => {
       holdGet.resolve(new Response(null, { status: 200 }));
     });
-    const dialog = await screen.findByTestId('survey-open-confirmation');
-    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
 
     await waitFor(() => expect(server.opens).toHaveLength(1));
     expect(server.opens[0]?.ifMatch).toBe(server.versionTimestamp(2));
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
   });
 
-  it('aborts a hanging Save after timeout, enters confirming read path, and allows leaving while locked', async () => {
+  it('aborts a hanging Save after timeout, enters confirming read path, recovers on retry, and allows full exit via Back', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
     const server = new FakeSurveyServer();
     let failNextGet = false;
@@ -782,15 +811,29 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31_000);
     });
-    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: '다시 시도' });
     expect(screen.getByText('저장됐는지 확인하지 못했습니다')).toBeInTheDocument();
 
-    // Person can still leave the screen via Back while locked.
+    // Retry recovers and unlocks.
+    failNextGet = false;
+    fireEvent.click(retryBtn);
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(titleInput).not.toHaveAttribute('readonly');
+    expect(titleInput).toHaveValue('응답 없는 저장');
+
+    // Person can also leave completely via Back while dirty.
     fireEvent.click(screen.getByRole('button', { name: '뒤로' }));
     expect(screen.getByText('변경사항이 저장되지 않았습니다')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '이동' }));
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it('aborts a hanging Start after timeout and enters confirming read path', async () => {
+  it('aborts a hanging Start after timeout, keeps lock/copy/Back in page, and recovers on retry', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
     const server = new FakeSurveyServer();
     let failNextGet = false;
@@ -811,6 +854,7 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     await act(async () => {
       await vi.runOnlyPendingTimersAsync();
     });
+    const titleInput = screen.getByLabelText('설문 제목');
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
     const dialog = screen.getByTestId('survey-open-confirmation');
     fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
@@ -818,16 +862,37 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
       await Promise.resolve();
     });
     expect(server.opens).toHaveLength(1);
+    expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31_000);
     });
-    expect(within(dialog).getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+    const checkAgainBtn = screen.getByRole('button', { name: '다시 확인' });
+    expect(screen.getAllByText('시작됐는지 확인하지 못했습니다').length).toBeGreaterThan(0);
+    expect(titleInput).toHaveAttribute('readonly');
+    expect(titleInput).not.toBeDisabled();
+    titleInput.focus();
+    expect(titleInput).toHaveFocus();
+
+    // Back is reachable while locked.
+    fireEvent.click(screen.getByRole('button', { name: '뒤로' }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    // Retry recovers when read confirms open.
+    server.survey.status = 'open';
+    server.survey.opened_at = server.bumpVersion();
+    failNextGet = false;
+    fireEvent.click(checkAgainBtn);
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(onBack).toHaveBeenCalledTimes(2);
   });
 
   it('Start ignores its POST answer and returns to the list only after confirming read shows open', async () => {
     const server = new FakeSurveyServer();
     const holdPostOpenGet = deferred<Response>();
+    const getStarted = deferred<undefined>();
     let holdGets = false;
     server.onOpen = (_req, apply) => {
       holdGets = true;
@@ -835,6 +900,7 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     };
     server.onGet = () => {
       if (holdGets) {
+        getStarted.resolve(undefined);
         return holdPostOpenGet.promise.then(() => json(structuredClone(server.survey), 200));
       }
       return json(structuredClone(server.survey), 200);
@@ -848,10 +914,9 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
 
     await waitFor(() => expect(server.opens).toHaveLength(1));
-    // Even though POST returned 200, onBack must NOT have been called yet before the confirming GET finishes!
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await getStarted.promise;
+    // Confirming GET is in flight: onBack must NOT have been called yet!
+    expect(screen.getByText('시작됐는지 확인하는 중')).toBeInTheDocument();
     expect(onBack).not.toHaveBeenCalled();
 
     holdGets = false;

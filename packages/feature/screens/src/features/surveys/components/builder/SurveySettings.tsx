@@ -7,6 +7,7 @@ import { listTasks } from '../../../../lib/api/tasks';
 import { Button, Combobox } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
+import { buildOutcomeTaskPickerOptions } from './lib/outcomeTaskPickerOptions';
 
 export function SurveySettings({
   survey,
@@ -52,14 +53,22 @@ export function SurveySettings({
     enabled: survey.type === 'outcome' && editable && !outcomeTaskLoadError,
     retry: false,
   });
-  const taskOptions = [
-    ...(outcomeTaskId && outcomeTask && !tasks.data?.items.some((task) => task.id === outcomeTaskId)
-      ? [{ value: outcomeTaskId, label: `${outcomeTask.display_id} · ${outcomeTask.title}` }]
-      : []),
-    ...(tasks.data?.items ?? [])
-      .filter((task) => task.primary_managed_system_id === survey.primary_managed_system_id)
-      .map((task) => ({ value: task.id, label: `${task.display_id} · ${task.title}` })),
-  ];
+  const confirmedTask =
+    outcomeTaskId && outcomeTask ? { id: outcomeTaskId, ...outcomeTask } : null;
+  const taskOptions = buildOutcomeTaskPickerOptions({
+    confirmedTask,
+    pendingTaskId: outcomeTaskId,
+    systemId: survey.primary_managed_system_id,
+    listItems: tasks.data?.items,
+    listUnavailable: false,
+  });
+  const pickerPlaceholder = outcomeTaskLoading
+    ? OUTCOME_LINK_COPY.taskLoading
+    : outcomeTaskError
+      ? OUTCOME_LINK_COPY.taskLoadError
+      : hasOutcomeTask && outcomeTaskId === null
+        ? OUTCOME_LINK_COPY.taskHidden
+        : OUTCOME_LINK_COPY.taskPickerPlaceholder;
   return (
     <aside className="border-l border-border-subtle p-4">
       <p className="text-xs uppercase text-text-muted">설문 설정</p>
@@ -115,7 +124,7 @@ export function SurveySettings({
             <>
               <Combobox
                 id="survey-builder-outcome-task"
-                value={outcomeTaskId}
+                value={confirmedTask ? confirmedTask.id : null}
                 onChange={(id) => {
                   if (id) onOutcomeTaskChange(id);
                 }}
@@ -123,8 +132,8 @@ export function SurveySettings({
                 filterOptions={false}
                 options={taskOptions}
                 disabled={!editable || locked || outcomeTaskLoadError}
-                loading={tasks.isLoading || tasks.isFetching}
-                placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
+                loading={tasks.isLoading || tasks.isFetching || outcomeTaskLoading}
+                placeholder={pickerPlaceholder}
                 searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
                 listboxLabel={OUTCOME_LINK_COPY.taskPickerLabel}
                 emptyText={tasks.isError ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskUnlinked}

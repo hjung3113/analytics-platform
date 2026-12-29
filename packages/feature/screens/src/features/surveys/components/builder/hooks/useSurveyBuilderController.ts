@@ -1,5 +1,6 @@
 import { ApiError } from '../../../../../lib/api/types';
 import { mapUnknownError } from '../../../../../lib/api/errorMapper';
+import { SURVEY_BUILDER_COPY as SURVEY_BUILDER_UI_COPY } from '../../../../../lib/copy/survey-builder';
 import { SURVEY_BUILDER_COPY } from '../../../../../lib/copy/surveys';
 import type { ConfirmedQueryValue } from '../../../../../lib/query/useConfirmedQueryValue';
 import type { RereadFailure } from '../../../../../components/RereadFailedNotice';
@@ -7,6 +8,7 @@ import * as React from 'react';
 import { useSelectedOutcomeTask } from '../../../hooks/useSelectedOutcomeTask';
 import { useOpenSurvey, useSaveSurveyDraft } from '../../../hooks/useSurveys';
 import type { QuestionKind, Survey, SurveyQuestion } from '../../../types';
+import { messageFor as surveyStatusErrorMessage } from '../../SurveyStatusConfirmationDialog';
 import {
   type Draft,
   type DraftEdit,
@@ -24,9 +26,26 @@ import { hasInvalidRatingRange } from '../lib/questionValidation';
 
 type Step =
   | { kind: 'editing' }
-  | { kind: 'waiting'; thenStart: boolean; target: 'save' | 'open'; version?: string }
   | { kind: 'choosing'; version: string }
-  | { kind: 'starting'; version: string };
+  | { kind: 'asking'; version: string }
+  | { kind: 'waiting'; sent: 'save'; thenStart: boolean }
+  | { kind: 'waiting'; sent: 'open'; version: string };
+
+function isDefiniteClientRejection(cause: unknown): boolean {
+  return (
+    cause instanceof ApiError &&
+    cause.status >= 400 &&
+    cause.status < 500 &&
+    cause.status !== 408
+  );
+}
+
+function isDisplayableRejection(cause: unknown): boolean {
+  return (
+    isDefiniteClientRejection(cause) &&
+    !(cause instanceof ApiError && cause.code === 'conflict.stale_write')
+  );
+}
 
 function hasInvalidQuestion(question: SurveyQuestion): boolean {
   return (
@@ -86,11 +105,14 @@ export function useSurveyBuilderController(args: {
   savedAt: Date | null;
   isSaving: boolean;
   waitingSaveConfirm: boolean;
+  isOpening: boolean;
+  waitingOpenConfirm: boolean;
   sendLocked: boolean;
   checking: boolean;
   saveFailed: boolean;
   saveError: string | null;
-  startMovedNotice: boolean;
+  startError: string | null;
+  startNotice: string | null;
   mineTaskUntouched: boolean;
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
@@ -105,9 +127,8 @@ export function useSurveyBuilderController(args: {
   launchOpen: boolean;
   closeLaunch: () => void;
   requestStart: () => void;
-  launchPending: boolean;
-  launchError: ApiError | null;
   confirmLaunch: () => void;
+  requestBack: () => void;
   patch: (next: SurveyQuestion) => void;
   add: (kind?: QuestionKind) => void;
   remove: (id: string) => void;
@@ -140,7 +161,7 @@ export function useSurveyBuilderController(args: {
     id: string;
     childCount: number;
   } | null>(null);
-  const [startMovedNotice, setStartMovedNotice] = React.useState(false);
+  const [startNotice, setStartNotice] = React.useState<string | null>(null);
 
   const saveDraft = useSaveSurveyDraft(survey.id);
   const openSurvey = useOpenSurvey(survey.id);
@@ -148,7 +169,7 @@ export function useSurveyBuilderController(args: {
   const savePending = saveDraft.isPending;
   const openPending = openSurvey.isPending;
   const writeRunning =
-    step.kind === 'waiting' && (step.target === 'save' ? savePending : openPending);
+    step.kind === 'waiting' && (step.sent === 'save' ? savePending : openPending);
 
   // Rule 1: pure reconciliation on every confirmed read once any running write ends.
   const canReconcile = confirmedSurvey.state === 'known' && !writeRunning;
@@ -160,49 +181,76 @@ export function useSurveyBuilderController(args: {
   const choiceOwed = isChoiceOwed(activeEdit, storedSurvey);
 
   let activeStep: Step = step;
+  const readyToSendOpen =
+    step.kind === 'waiting' &&
+    step.sent === 'save' &&
+    step.thenStart &&
+    !savePending &&
+    confirmedSurvey.state === 'known' &&
+    activeEdit === null &&
+    confirmedSurvey.value.status === 'draft';
   const openConfirmed =
     step.kind === 'waiting' &&
-    step.target === 'open' &&
+    step.sent === 'open' &&
     !openPending &&
     confirmedSurvey.state === 'known' &&
     confirmedSurvey.value.status === 'open';
 
-  if (step.kind === 'waiting' && !writeRunning && confirmedSurvey.state === 'known') {
-    if (step.target === 'save') {
+  if (
+    step.kind === 'waiting' &&
+    step.sent === 'save' &&
+    step.thenStart &&
+    !savePending &&
+    confirmedSurvey.state === 'unknown' &&
+    !confirmedSurvey.pending
+  ) {
+    activeStep = { kind: 'waiting', sent: 'save', thenStart: false };
+    setStep(activeStep);
+    setStartNotice(SURVEY_BUILDER_UI_COPY.startDroppedByReadErrorNotice);
+  } else if (step.kind === 'waiting' && !writeRunning && confirmedSurvey.state === 'known') {
+    if (step.sent === 'save') {
       if (activeEdit === null && confirmedSurvey.value.status === 'draft') {
-        setSavedAt(new Date(confirmedSurvey.value.updated_at));
-        activeStep = step.thenStart
-          ? { kind: 'starting', version: confirmedSurvey.value.updated_at }
-          : { kind: 'editing' };
+        if (!step.thenStart) {
+          setSavedAt(new Date(confirmedSurvey.value.updated_at));
+          activeStep = { kind: 'editing' };
+          setStep(activeStep);
+        }
       } else {
         activeStep = { kind: 'editing' };
+        setStep(activeStep);
+        if (step.thenStart) {
+          if (confirmedSurvey.value.status === 'closed') {
+            setStartNotice(SURVEY_BUILDER_UI_COPY.startDroppedByClosedNotice);
+          } else if (confirmedSurvey.value.status === 'draft') {
+            setStartNotice(
+              choiceOwed
+                ? SURVEY_BUILDER_UI_COPY.startDroppedByDraftChangeNotice
+                : SURVEY_BUILDER_UI_COPY.startDroppedBySaveErrorNotice,
+            );
+          }
+        }
       }
-      setStep(activeStep);
     } else if (!openConfirmed) {
-      if (confirmedSurvey.value.status !== 'draft') {
-        activeStep = { kind: 'editing' };
-      } else if (step.version && confirmedSurvey.value.updated_at !== step.version) {
-        activeStep = { kind: 'editing' };
-        setStartMovedNotice(true);
-      } else if (step.version) {
-        activeStep = { kind: 'starting', version: step.version };
-      } else {
-        activeStep = { kind: 'editing' };
-      }
-      setStep(activeStep);
-    }
-  } else if (step.kind === 'starting') {
-    if (activeEdit !== null) {
       activeStep = { kind: 'editing' };
       setStep(activeStep);
-    } else if (confirmedSurvey.state === 'known') {
+      if (
+        confirmedSurvey.value.status === 'draft' &&
+        confirmedSurvey.value.updated_at !== step.version
+      ) {
+        setStartNotice(SURVEY_BUILDER_UI_COPY.startMovedNotice);
+      }
+    }
+  } else if (step.kind === 'asking') {
+    if (confirmedSurvey.state === 'known') {
       if (confirmedSurvey.value.status !== 'draft') {
         activeStep = { kind: 'editing' };
         setStep(activeStep);
       } else if (confirmedSurvey.value.updated_at !== step.version) {
         activeStep = { kind: 'editing' };
         setStep(activeStep);
-        setStartMovedNotice(true);
+        if (!choiceOwed) {
+          setStartNotice(SURVEY_BUILDER_UI_COPY.startMovedNotice);
+        }
       }
     }
   } else if (step.kind === 'choosing') {
@@ -215,15 +263,30 @@ export function useSurveyBuilderController(args: {
     }
   }
 
+  const readyOpenVersion =
+    readyToSendOpen && confirmedSurvey.state === 'known'
+      ? confirmedSurvey.value.updated_at
+      : null;
+  const openSurveyMutateRef = React.useRef(openSurvey.mutate);
+  React.useEffect(() => {
+    openSurveyMutateRef.current = openSurvey.mutate;
+  });
+  React.useEffect(() => {
+    if (!readyOpenVersion) return;
+    setSavedAt(new Date(readyOpenVersion));
+    setStep({ kind: 'waiting', sent: 'open', version: readyOpenVersion });
+    openSurveyMutateRef.current({ ifMatch: readyOpenVersion });
+  }, [readyOpenVersion]);
+
   const onBackRef = React.useRef(onBack);
   React.useEffect(() => {
     onBackRef.current = onBack;
   });
   React.useEffect(() => {
-    if (!openConfirmed) return;
+    if (!openConfirmed || preview) return;
     setStep({ kind: 'editing' });
     onBackRef.current();
-  }, [openConfirmed]);
+  }, [openConfirmed, preview]);
 
   const dirty = activeEdit !== null;
   React.useEffect(() => {
@@ -242,9 +305,12 @@ export function useSurveyBuilderController(args: {
   const selected = questions.find((question) => question.id === effectiveSelectedId) ?? null;
 
   const checking = confirmedSurvey.state === 'unknown' && confirmedSurvey.pending;
-  const isSaving = activeStep.kind === 'waiting' && activeStep.target === 'save' && savePending;
+  const isSaving = activeStep.kind === 'waiting' && activeStep.sent === 'save' && savePending;
   const waitingSaveConfirm =
-    activeStep.kind === 'waiting' && activeStep.target === 'save' && !savePending;
+    activeStep.kind === 'waiting' && activeStep.sent === 'save' && !savePending;
+  const isOpening = activeStep.kind === 'waiting' && activeStep.sent === 'open' && openPending;
+  const waitingOpenConfirm =
+    activeStep.kind === 'waiting' && activeStep.sent === 'open' && !openPending;
   const sendLocked =
     confirmedSurvey.state !== 'known' ||
     activeStep.kind === 'waiting' ||
@@ -293,8 +359,9 @@ export function useSurveyBuilderController(args: {
 
   const mutateDraft = (updater: (current: Draft) => Draft) => {
     if (activeStep.kind !== 'editing') return;
-    setStartMovedNotice(false);
+    setStartNotice(null);
     saveDraft.reset();
+    openSurvey.reset();
     setEdit((current) => {
       const base = current ?? {
         basedOn: storedSurvey.updated_at,
@@ -434,20 +501,16 @@ export function useSurveyBuilderController(args: {
 
   const sendSave = (targetEdit: NonNullable<DraftEdit>, thenStart: boolean) => {
     const body = toDraftSaveBody(targetEdit.draft);
-    setStartMovedNotice(false);
+    setStartNotice(null);
     saveDraft.reset();
-    setStep({ kind: 'waiting', thenStart, target: 'save' });
+    openSurvey.reset();
+    setStep({ kind: 'waiting', sent: 'save', thenStart });
 
     saveDraft.mutate(
       { body, ifMatch: targetEdit.basedOn },
       {
         onError: (cause) => {
-          const isClientRejection =
-            cause instanceof ApiError &&
-            cause.status >= 400 &&
-            cause.status < 500 &&
-            cause.status !== 408;
-          if (!isClientRejection) {
+          if (!isDefiniteClientRejection(cause)) {
             setEdit((current) => (current ? { ...current, saveMayLand: true } : current));
           }
         },
@@ -472,25 +535,32 @@ export function useSurveyBuilderController(args: {
       return;
     }
     if (!validateCurrentDraft()) return;
-    setStartMovedNotice(false);
+    setStartNotice(null);
     openSurvey.reset();
+    setStep({ kind: 'asking', version: storedSurvey.updated_at });
+  };
+
+  const confirmLaunch = () => {
+    if (sendLocked || activeStep.kind !== 'asking') return;
     if (activeEdit === null) {
-      setStep({ kind: 'starting', version: storedSurvey.updated_at });
+      const version = activeStep.version;
+      setStep({ kind: 'waiting', sent: 'open', version });
+      openSurvey.mutate({ ifMatch: version });
     } else {
       sendSave(activeEdit, true);
     }
   };
 
-  const confirmLaunch = () => {
-    if (sendLocked || activeStep.kind !== 'starting' || activeEdit !== null) return;
-    const version = activeStep.version;
-    setStep({ kind: 'waiting', thenStart: false, target: 'open', version });
-    openSurvey.mutate({ ifMatch: version });
+  const closeLaunch = () => {
+    if (activeStep.kind === 'asking') setStep({ kind: 'editing' });
   };
 
-  const closeLaunch = () => {
-    if (openPending) return;
-    setStep({ kind: 'editing' });
+  const requestBack = () => {
+    if (activeStep.kind === 'waiting' && activeStep.sent === 'save' && activeStep.thenStart) {
+      setStep({ kind: 'waiting', sent: 'save', thenStart: false });
+      setStartNotice(SURVEY_BUILDER_UI_COPY.startCancelledByBackNotice);
+    }
+    onBack();
   };
 
   const openComparison = () => {
@@ -507,7 +577,9 @@ export function useSurveyBuilderController(args: {
     if (sendLocked || activeStep.kind !== 'choosing') return;
     setEdit(null);
     setStep({ kind: 'editing' });
+    setStartNotice(null);
     saveDraft.reset();
+    openSurvey.reset();
   };
 
   const saveMineFromComparison = () => {
@@ -535,12 +607,29 @@ export function useSurveyBuilderController(args: {
 
   const discardLeftoverEdit = () => {
     setEdit(null);
+    setStartNotice(null);
     saveDraft.reset();
+    openSurvey.reset();
   };
 
   const saveError =
-    activeEdit !== null && !choiceOwed && activeStep.kind === 'editing'
-      ? formatSaveError(saveDraft.error)
+    activeEdit !== null && activeStep.kind === 'editing'
+      ? choiceOwed
+        ? isDisplayableRejection(saveDraft.error)
+          ? formatSaveError(saveDraft.error)
+          : null
+        : formatSaveError(saveDraft.error)
+      : null;
+
+  const startError =
+    activeStep.kind === 'editing' && openSurvey.error
+      ? choiceOwed
+        ? isDisplayableRejection(openSurvey.error)
+          ? surveyStatusErrorMessage(openSurvey.error, 'open')
+          : null
+        : openSurvey.error instanceof ApiError && openSurvey.error.code === 'conflict.stale_write'
+          ? null
+          : surveyStatusErrorMessage(openSurvey.error, 'open')
       : null;
 
   return {
@@ -568,11 +657,14 @@ export function useSurveyBuilderController(args: {
     savedAt,
     isSaving,
     waitingSaveConfirm,
+    isOpening,
+    waitingOpenConfirm,
     sendLocked,
     checking,
     saveFailed: saveError !== null,
     saveError,
-    startMovedNotice,
+    startError,
+    startNotice,
     mineTaskUntouched: activeEdit !== null && activeEdit.draft.taskId === undefined,
     outcomeTaskId,
     outcomeTask,
@@ -584,14 +676,11 @@ export function useSurveyBuilderController(args: {
     clearOutcomeTask,
     preview,
     setPreview,
-    launchOpen:
-      activeStep.kind === 'starting' ||
-      (activeStep.kind === 'waiting' && activeStep.target === 'open'),
+    launchOpen: activeStep.kind === 'asking',
     closeLaunch,
     requestStart,
-    launchPending: openPending,
-    launchError: openSurvey.error,
     confirmLaunch,
+    requestBack,
     patch,
     add,
     remove,

@@ -22,6 +22,7 @@ export function QuestionEditor({
   question,
   questions,
   editable,
+  showsText,
   locked = false,
   showValidationErrors,
   returnFocusRef,
@@ -30,11 +31,14 @@ export function QuestionEditor({
   question: SurveyQuestion;
   questions: SurveyQuestion[];
   editable: boolean;
+  showsText?: boolean;
   locked?: boolean;
   showValidationErrors: boolean;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
   onChange: (question: SurveyQuestion) => void;
 }) {
+  const textEditable = showsText ?? editable;
+  const textLocked = locked || !editable;
   const containerRef = React.useRef<HTMLDivElement>(null);
   useFocusHandOver(containerRef, returnFocusRef && (() => returnFocusRef.current));
   const [blockedBranchKindChangeId, setBlockedBranchKindChangeId] = React.useState<string | null>(
@@ -114,8 +118,8 @@ export function QuestionEditor({
           placeholder={SURVEY_BUILDER_COPY.promptPlaceholder}
           aria-invalid={promptIsBlank}
           {...(promptIsBlank ? { 'aria-describedby': promptErrorId } : {})}
-          disabled={!editable}
-          readOnly={locked}
+          disabled={!textEditable}
+          readOnly={textLocked}
           onChange={(event) => set({ prompt: event.target.value })}
         />
         {promptIsBlank && (
@@ -128,7 +132,8 @@ export function QuestionEditor({
         <OptionsEditor
           question={question}
           editable={editable}
-          locked={locked}
+          showsText={textEditable}
+          locked={textLocked}
           showValidationErrors={showValidationErrors}
           branchTriggerOptionKeys={branchTriggerOptionKeys}
           onChange={set}
@@ -149,8 +154,8 @@ export function QuestionEditor({
               max={10}
               step={1}
               value={Number.isNaN(question.rating_min) ? '' : (question.rating_min ?? 1)}
-              disabled={!editable}
-              readOnly={locked}
+              disabled={!textEditable}
+              readOnly={textLocked}
               onChange={(event) =>
                 set({
                   rating_min: event.target.value === '' ? Number.NaN : Number(event.target.value),
@@ -171,8 +176,8 @@ export function QuestionEditor({
               max={10}
               step={1}
               value={Number.isNaN(question.rating_max) ? '' : (question.rating_max ?? 5)}
-              disabled={!editable}
-              readOnly={locked}
+              disabled={!textEditable}
+              readOnly={textLocked}
               onChange={(event) =>
                 set({
                   rating_max: event.target.value === '' ? Number.NaN : Number(event.target.value),

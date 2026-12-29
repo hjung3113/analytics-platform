@@ -325,18 +325,17 @@ export function useSaveSurveyDraft(surveyId: string) {
 
 export function useOpenSurvey(surveyId: string) {
   const queryClient = useQueryClient();
-  return useMutation<Survey, ApiError, { ifMatch?: string } | undefined>({
+  return useMutation<undefined, ApiError, { ifMatch?: string } | undefined>({
     mutationKey: surveyKeys.write(surveyId),
     networkMode: 'always',
     mutationFn: async (vars) => {
       const { signal, clear } = createWriteTimeout();
       try {
-        return (
-          await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/open`, {
-            ...(vars?.ifMatch ? { ifMatch: vars.ifMatch } : {}),
-            signal,
-          })
-        ).data;
+        await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/open`, {
+          ...(vars?.ifMatch ? { ifMatch: vars.ifMatch } : {}),
+          signal,
+        });
+        return undefined;
       } finally {
         clear();
         await settleSurveyWrite(queryClient, surveyId);

@@ -1,0 +1,684 @@
+import { MS_1, S1, installSurveysFetch } from '../../__tests__/surveys-seam-fixtures';
+import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EntityLinkDto } from '@ap/feature-shared';
+import { surveyKeys } from '../../hooks/useSurveys';
+import type { Survey, SurveyQuestion } from '../../types';
+import { SurveyBuilderScreen } from '../SurveyBuilderScreen';
+
+const SURVEY_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const Q1_ID = '11111111-1111-4111-8111-111111111201';
+const Q2_ID = '22222222-2222-4222-8222-222222222202';
+const TASK_1_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11';
+const TASK_2_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa12';
+const LINK_1_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb11';
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+function makeChoiceQuestion(
+  id: string,
+  prompt: string,
+  sortOrder: number,
+  options: Array<{ key: string; label: string }>,
+): SurveyQuestion {
+  return {
+    id,
+    survey_id: SURVEY_ID,
+    kind: 'single_choice',
+    prompt,
+    is_required: false,
+    options,
+    rating_min: null,
+    rating_max: null,
+    rating_low_label: null,
+    rating_high_label: null,
+    sort_order: sortOrder,
+    branch_depth: 0,
+    branch_parent_question_id: null,
+    branch_trigger_option_key: null,
+  };
+}
+
+function makeTextQuestion(id: string, prompt: string, sortOrder: number): SurveyQuestion {
+  return {
+    id,
+    survey_id: SURVEY_ID,
+    kind: 'text',
+    prompt,
+    is_required: false,
+    options: null,
+    rating_min: null,
+    rating_max: null,
+    rating_low_label: null,
+    rating_high_label: null,
+    sort_order: sortOrder,
+    branch_depth: 0,
+    branch_parent_question_id: null,
+    branch_trigger_option_key: null,
+  };
+}
+
+function makeTaskLink(
+  linkId: string,
+  taskId: string,
+  displayId: string,
+  title: string,
+): EntityLinkDto {
+  return {
+    id: linkId,
+    source_type: 'survey',
+    source_id: SURVEY_ID,
+    target_type: 'task',
+    target_id: taskId,
+    relation_type: 'measures_outcome_of',
+    visibility: 'internal_only',
+    status: 'active',
+    managed_system_id: MS_1,
+    created_by: S1.created_by,
+    created_at: '2026-07-01T00:00:00.000Z',
+    updated_at: null,
+    visibility_state: 'allowed',
+    target_summary: {
+      type: 'task',
+      id: taskId,
+      display_id: displayId,
+      title,
+      status: 'open',
+      priority: 'medium',
+      primary_managed_system_id: MS_1,
+      assignee_actor_id: null,
+      due_date: null,
+    },
+  };
+}
+
+type Deferred<T> = {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+};
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+type RecordedPut = {
+  ifMatch: string | null;
+  body: {
+    title: string;
+    description: string | null;
+    questions: Array<{
+      id: string;
+      kind: SurveyQuestion['kind'];
+      prompt: string;
+      is_required?: boolean;
+      options?: Array<{ key: string; label: string }> | null;
+    }>;
+    outcome_task_id?: string | null;
+  };
+};
+
+type RecordedOpen = {
+  ifMatch: string | null;
+};
+
+class FakeSurveyServer {
+  versionCounter = 1;
+  survey: Survey & { outcome_task_link: EntityLinkDto | null };
+  puts: RecordedPut[] = [];
+  opens: RecordedOpen[] = [];
+  gets = 0;
+  tasks = [
+    { id: TASK_1_ID, display_id: 'TSK-1', title: '첫 번째 Task', primary_managed_system_id: MS_1, status: 'open' },
+    { id: TASK_2_ID, display_id: 'TSK-2', title: '두 번째 Task', primary_managed_system_id: MS_1, status: 'open' },
+  ];
+  onGet: (() => Promise<Response> | Response) | null = null;
+  onPut: ((req: RecordedPut, apply: () => Response) => Promise<Response> | Response) | null = null;
+  onOpen: ((req: RecordedOpen, apply: () => Response) => Promise<Response> | Response) | null = null;
+  onTaskGet: ((taskId: string) => Promise<Response> | Response) | null = null;
+
+  constructor(overrides?: Partial<Survey & { outcome_task_link: EntityLinkDto | null }>) {
+    this.survey = {
+      ...S1,
+      id: SURVEY_ID,
+      type: 'outcome',
+      status: 'draft',
+      title: '제목 A',
+      description: '설명 A',
+      opened_at: null,
+      closed_at: null,
+      updated_at: this.versionTimestamp(1),
+      questions: [
+        makeChoiceQuestion(Q1_ID, '첫 질문', 0, [
+          { key: 'opt-1', label: '옵션 하나' },
+          { key: 'opt-2', label: '옵션 둘' },
+        ]),
+        makeTextQuestion(Q2_ID, '둘째 질문', 1),
+      ],
+      outcome_task_link: makeTaskLink(LINK_1_ID, TASK_1_ID, 'TSK-1', '첫 번째 Task'),
+      ...overrides,
+    };
+  }
+
+  versionTimestamp(n: number): string {
+    return `2026-07-02T00:00:${String(n).padStart(2, '0')}.000Z`;
+  }
+
+  bumpVersion(): string {
+    this.versionCounter += 1;
+    this.survey.updated_at = this.versionTimestamp(this.versionCounter);
+    return this.survey.updated_at;
+  }
+
+  applyPut(req: RecordedPut): Response {
+    if (this.survey.status !== 'draft') {
+      return json(
+        { code: 'validation.failed', message: 'not draft', detail: { fields: [{ path: ['status'], code: 'not_draft' }] } },
+        422,
+      );
+    }
+    if (req.ifMatch !== this.survey.updated_at) {
+      return json(
+        { code: 'conflict.stale_write', message: 'stale', detail: { current_updated_at: this.survey.updated_at } },
+        409,
+      );
+    }
+    this.survey.title = req.body.title;
+    this.survey.description = req.body.description;
+    this.survey.questions = req.body.questions.map((q, index) => ({
+      id: q.id,
+      survey_id: SURVEY_ID,
+      kind: q.kind,
+      prompt: q.prompt,
+      is_required: q.is_required ?? false,
+      options: q.options ?? null,
+      rating_min: null,
+      rating_max: null,
+      rating_low_label: null,
+      rating_high_label: null,
+      sort_order: index,
+      branch_depth: 0,
+      branch_parent_question_id: null,
+      branch_trigger_option_key: null,
+    }));
+    this.bumpVersion();
+    return json(structuredClone(this.survey), 200);
+  }
+
+  applyOpen(req: RecordedOpen): Response {
+    if (req.ifMatch && req.ifMatch !== this.survey.updated_at) {
+      return json(
+        { code: 'conflict.stale_write', message: 'stale', detail: { current_updated_at: this.survey.updated_at } },
+        409,
+      );
+    }
+    if (this.survey.status === 'open') return json(structuredClone(this.survey), 200);
+    this.survey.status = 'open';
+    this.survey.opened_at = this.bumpVersion();
+    return json(structuredClone(this.survey), 200);
+  }
+
+  install() {
+    installSurveysFetch();
+    const base = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), 'http://localhost');
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const headers = new Headers(init?.headers);
+
+        if (method === 'GET' && url.pathname === `/surveys/${SURVEY_ID}`) {
+          this.gets += 1;
+          if (this.onGet) return await this.onGet();
+          return json(structuredClone(this.survey), 200);
+        }
+        if (method === 'PUT' && url.pathname === `/surveys/${SURVEY_ID}/draft`) {
+          const req: RecordedPut = {
+            ifMatch: headers.get('if-match'),
+            body: JSON.parse(String(init?.body ?? '{}')) as RecordedPut['body'],
+          };
+          this.puts.push(req);
+          if (this.onPut) return await this.onPut(req, () => this.applyPut(req));
+          return this.applyPut(req);
+        }
+        if (method === 'POST' && url.pathname === `/surveys/${SURVEY_ID}/open`) {
+          const req: RecordedOpen = { ifMatch: headers.get('if-match') };
+          this.opens.push(req);
+          if (this.onOpen) return await this.onOpen(req, () => this.applyOpen(req));
+          return this.applyOpen(req);
+        }
+        if (method === 'GET' && url.pathname === '/tasks') {
+          return json({
+            items: this.tasks.map((t) => ({
+              ...t,
+              priority: 'medium',
+              assignee_actor_id: null,
+              due_date: null,
+            })),
+            page: { has_more: false },
+          });
+        }
+        if (method === 'GET' && url.pathname.startsWith('/tasks/')) {
+          const id = url.pathname.slice('/tasks/'.length);
+          if (this.onTaskGet) return await this.onTaskGet(id);
+          const task = this.tasks.find((t) => t.id === id);
+          if (!task) return json({ code: 'not_found.record', message: 'not found' }, 404);
+          return json({ ...task, priority: 'medium', assignee_actor_id: null, due_date: null });
+        }
+        return base(input, init);
+      }),
+    );
+  }
+}
+
+let client: QueryClient;
+let onBack: ReturnType<typeof vi.fn<() => void>>;
+let hostSeam: HostSeam;
+
+function mountScreen() {
+  return render(
+    <QueryClientProvider client={client}>
+      <HostSeamProvider value={hostSeam}>
+        <SurveyBuilderScreen surveyId={SURVEY_ID} onBack={onBack} />
+      </HostSeamProvider>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  onBack = vi.fn<() => void>();
+  hostSeam = {
+    canLink: () => false,
+    Link: () => null,
+    notifyError: () => {},
+    notifySuccess: () => {},
+    useTitle: () => {},
+    useUnsavedGuard: () => {},
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  client.clear();
+  vi.unstubAllGlobals();
+});
+
+describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 (#4989)', () => {
+  it('H1 (C19): confirm Start and hold POST -> dialog closes, text is readOnly and focusable, Back leaves', async () => {
+    const server = new FakeSurveyServer();
+    const holdOpen = deferred<Response>();
+    server.onOpen = (_req, apply) => holdOpen.promise.then(() => apply());
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+    expect(screen.getByText('설문을 시작하는 중')).toBeInTheDocument();
+
+    expect(titleInput).toHaveAttribute('readonly');
+    expect(titleInput).not.toBeDisabled();
+    titleInput.focus();
+    expect(titleInput).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: '뒤로' }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('H2 (C19): POST lost, read fails, Escape keeps lock, no failed text, retry with open leaves once', async () => {
+    const server = new FakeSurveyServer();
+    let failGet = false;
+    server.onOpen = (_req, apply) => {
+      apply(); // opens on server, answer lost
+      failGet = true;
+      throw new TypeError('Failed to fetch');
+    };
+    server.onGet = () => {
+      if (failGet) return json({ code: 'internal.unexpected', message: 'boom' }, 503);
+      return json(structuredClone(server.survey), 200);
+    };
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+
+    const checkAgainBtn = await screen.findByRole('button', { name: '다시 확인' });
+    expect(screen.getAllByText('시작됐는지 확인하지 못했습니다').length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain('실패');
+    expect(titleInput).toHaveAttribute('readonly');
+
+    // Escape must NOT unlock.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(titleInput).toHaveAttribute('readonly');
+    fireEvent.change(titleInput, { target: { value: '잠금 중 입력' } });
+    expect(titleInput).toHaveValue('제목 A');
+
+    // Retry succeeds with open -> leaves once.
+    failGet = false;
+    fireEvent.click(checkAgainBtn);
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+  });
+
+  it('H3 (C20): warm cache reopen holds GET -> no editor during hold or 503, opens with new text on retry', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+
+    const firstView = mountScreen();
+    expect(await screen.findByLabelText('설문 제목')).toHaveValue('제목 A');
+    firstView.unmount();
+
+    // Another window updates title to '새 제목', and reopen GET is held then 503.
+    server.survey.title = '새 제목';
+    server.bumpVersion();
+    const holdGet = deferred<Response>();
+    let phase: 'hold' | 'ok' = 'hold';
+    server.onGet = () => {
+      if (phase === 'hold') return holdGet.promise;
+      return json(structuredClone(server.survey), 200);
+    };
+
+    mountScreen();
+    // Must not admit the editor from the warm cache while GET is held.
+    expect(screen.queryByTestId('survey-builder')).toBeNull();
+    expect(screen.getByText('불러오는 중…')).toBeInTheDocument();
+
+    // Fail the held GET with 503 -> still no editor, shows load-failed + retry.
+    await act(async () => {
+      holdGet.resolve(json({ code: 'internal.unexpected', message: 'boom' }, 503));
+    });
+    const retryBtn = await screen.findByRole('button', { name: '다시 시도' });
+    expect(screen.queryByTestId('survey-builder')).toBeNull();
+
+    // Retry succeeds -> editor opens with new text.
+    phase = 'ok';
+    fireEvent.click(retryBtn);
+    expect(await screen.findByLabelText('설문 제목')).toHaveValue('새 제목');
+  });
+
+  it('H4 (C21): unsaved Start confirmed -> open Preview -> release read -> one POST for saved version, no dialog, leaves after Preview closes', async () => {
+    const server = new FakeSurveyServer();
+    const holdSaveGet = deferred<Response>();
+    let holdNextGet = false;
+    server.onPut = (_req, apply) => {
+      holdNextGet = true;
+      return apply();
+    };
+    server.onGet = () => {
+      if (holdNextGet) {
+        holdNextGet = false;
+        return holdSaveGet.promise.then(() => json(structuredClone(server.survey), 200));
+      }
+      return json(structuredClone(server.survey), 200);
+    };
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.change(titleInput, { target: { value: '저장 후 시작 제목' } });
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+
+    // Ask first -> confirm.
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+
+    // Open Preview while save confirming GET is held.
+    fireEvent.click(screen.getByRole('button', { name: '미리보기' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    // Release save confirming GET -> POST fires for v2, no Start dialog opens, does not leave while Preview is open.
+    await act(async () => {
+      holdSaveGet.resolve(new Response(null, { status: 200 }));
+    });
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+    expect(server.opens[0]?.ifMatch).toBe(server.versionTimestamp(2));
+    expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onBack).not.toHaveBeenCalled();
+
+    // Close Preview -> leaves once.
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+  });
+
+  it('H5 (C21): unsaved Start confirmed -> press Back while PUT held -> leave prompt stays, no POST, notice after stay', async () => {
+    const server = new FakeSurveyServer();
+    const holdPut = deferred<Response>();
+    server.onPut = (_req, apply) => holdPut.promise.then(() => apply());
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.change(titleInput, { target: { value: '뒤로 갈 제목' } });
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+
+    // Press Back while PUT is held -> leave prompt opens.
+    fireEvent.click(screen.getByRole('button', { name: '뒤로' }));
+    expect(await screen.findByText('변경사항이 저장되지 않았습니다')).toBeInTheDocument();
+
+    // Release PUT -> save settles clean, NO POST, leave prompt stays open.
+    await act(async () => {
+      holdPut.resolve(new Response(null, { status: 200 }));
+    });
+    await waitFor(() => expect(server.gets).toBeGreaterThanOrEqual(2));
+    expect(server.opens).toHaveLength(0);
+    expect(screen.getByText('변경사항이 저장되지 않았습니다')).toBeInTheDocument();
+
+    // Stay on page -> notice explains why and says «설문은 시작하지 않았습니다».
+    fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
+    await waitFor(() => expect(screen.queryByText('변경사항이 저장되지 않았습니다')).toBeNull());
+    expect(screen.getByText(/설문은 시작하지 않았습니다/)).toBeInTheDocument();
+    expect(server.opens).toHaveLength(0);
+  });
+
+  it('H6: unsaved Start confirmed -> confirming read fails -> retry succeeds -> clean, no POST, notice shown', async () => {
+    const server = new FakeSurveyServer();
+    let failGet = false;
+    server.onPut = (_req, apply) => {
+      failGet = true;
+      return apply();
+    };
+    server.onGet = () => {
+      if (failGet) return json({ code: 'internal.unexpected', message: 'boom' }, 503);
+      return json(structuredClone(server.survey), 200);
+    };
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.change(titleInput, { target: { value: '읽기 실패 후 재시도 제목' } });
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+
+    const retryBtn = await screen.findByRole('button', { name: '다시 시도' });
+    expect(titleInput).toHaveAttribute('readonly');
+
+    failGet = false;
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
+    expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull();
+    expect(server.opens).toHaveLength(0);
+    expect(screen.getByText(/설문은 시작하지 않았습니다/)).toBeInTheDocument();
+  });
+
+  it('H7: unsaved Start confirmed -> another window saves before read -> choice owed, no POST, notice shown', async () => {
+    const server = new FakeSurveyServer();
+    server.onPut = () => {
+      server.survey.title = '다른 창 저장 제목';
+      server.bumpVersion();
+      return json(
+        { code: 'conflict.stale_write', message: 'stale', detail: { current_updated_at: server.survey.updated_at } },
+        409,
+      );
+    };
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.change(titleInput, { target: { value: '내 제목' } });
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+
+    expect(await screen.findByTestId('survey-builder-choice-notice')).toBeInTheDocument();
+    expect(server.opens).toHaveLength(0);
+    expect(screen.getByText(/설문은 시작하지 않았습니다/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['422 rejection', '422', true],
+    ['409 stale_write', '409', false],
+    ['lost network answer', 'lost', false],
+  ] as const)(
+    'H8 (C23): %s then v3 -> choice owed and rejection visible=%s',
+    async (_label, mode, expectReason) => {
+      const server = new FakeSurveyServer();
+      server.onPut = () => {
+        server.survey.title = '다른 창 v3 제목';
+        server.bumpVersion();
+        if (mode === '422') {
+          return json({ code: 'validation.failed', message: 'Task 권한 없음' }, 422);
+        }
+        if (mode === '409') {
+          return json(
+            { code: 'conflict.stale_write', message: 'stale', detail: { current_updated_at: server.survey.updated_at } },
+            409,
+          );
+        }
+        throw new TypeError('Failed to fetch');
+      };
+      server.install();
+
+      mountScreen();
+      const titleInput = await screen.findByLabelText('설문 제목');
+      fireEvent.change(titleInput, { target: { value: '내 제목' } });
+      fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+
+      await waitFor(() => expect(server.puts).toHaveLength(1));
+      expect(await screen.findByTestId('survey-builder-choice-notice')).toBeInTheDocument();
+
+      const alerts = screen
+        .getAllByRole('alert')
+        .filter((el) => el.getAttribute('data-testid') !== 'survey-builder-choice-notice');
+      const hasRejectionAlert = alerts.some((el) => /입력|올바르지|저장하지 못/.test(el.textContent ?? ''));
+      expect(hasRejectionAlert).toBe(expectReason);
+    },
+  );
+
+  it('H9 (C22): warm Task list -> pick T2 -> hold exact GET then 503 -> trigger never shows T2 name or 선택 안 함', async () => {
+    const server = new FakeSurveyServer({ outcome_task_link: null });
+    const holdTaskGet = deferred<Response>();
+    server.onTaskGet = (id) => {
+      if (id === TASK_2_ID) return holdTaskGet.promise;
+      return json({ code: 'not_found.record', message: 'not found' }, 404);
+    };
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+
+    const combobox = screen.getByRole('combobox', { name: '효과를 확인할 Task' });
+    fireEvent.click(combobox);
+    fireEvent.click(await screen.findByText(/TSK-2 · 두 번째 Task/));
+
+    // While exact GET is held: trigger must not show T2's name and must not say '선택 안 함'.
+    expect(combobox.textContent).not.toContain('TSK-2');
+    expect(combobox.textContent).not.toContain('두 번째 Task');
+    expect(combobox.textContent).not.toContain('선택 안 함');
+
+    // Exact GET fails with 503: still must not show T2's name or '선택 안 함'.
+    await act(async () => {
+      holdTaskGet.resolve(json({ code: 'internal.unexpected', message: 'boom' }, 503));
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument());
+    expect(combobox.textContent).not.toContain('TSK-2');
+    expect(combobox.textContent).not.toContain('두 번째 Task');
+    expect(combobox.textContent).not.toContain('선택 안 함');
+  });
+
+  it('H10 (C24): unsaved prompt and option when survey opened elsewhere stay readOnly & focusable; focus stays then moves to editor on discard', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+
+    mountScreen();
+    const promptInput = await screen.findByLabelText('질문 제목');
+    const option1Input = screen.getByLabelText('옵션 1');
+    fireEvent.change(promptInput, { target: { value: '미저장 질문' } });
+    fireEvent.change(option1Input, { target: { value: '미저장 옵션' } });
+    promptInput.focus();
+    expect(promptInput).toHaveFocus();
+
+    // Another window opens the survey.
+    server.survey.status = 'open';
+    server.survey.opened_at = server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    await screen.findByRole('button', { name: '저장된 설문 보기' });
+    // Focus stays on promptInput; both prompt and option are readOnly (not disabled) and focusable.
+    expect(promptInput).toHaveFocus();
+    expect(promptInput).not.toBeDisabled();
+    expect(promptInput).toHaveAttribute('readonly');
+    expect(option1Input).not.toBeDisabled();
+    expect(option1Input).toHaveAttribute('readonly');
+    option1Input.focus();
+    expect(option1Input).toHaveFocus();
+
+    // Clicking «저장된 설문 보기» moves focus to editor container.
+    const viewStoredBtn = screen.getByRole('button', { name: '저장된 설문 보기' });
+    viewStoredBtn.focus();
+    fireEvent.click(viewStoredBtn);
+    await waitFor(() => expect(screen.getByTestId('survey-builder')).toHaveFocus());
+  });
+
+  it('H12 (C26): Start answers 200 -> no survey body stored in mutation cache', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+    const writeMutations = client
+      .getMutationCache()
+      .findAll({ mutationKey: surveyKeys.write(SURVEY_ID) });
+    expect(writeMutations.length).toBeGreaterThan(0);
+    for (const mutation of writeMutations) {
+      expect(mutation.state.data).toBeUndefined();
+    }
+  });
+});

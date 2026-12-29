@@ -4,7 +4,7 @@ import { RereadFailedNotice, type RereadFailure } from '../../../components/Rere
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ap/ui';
 import { useRef } from 'react';
 
-function messageFor(error: ApiError | null, target: 'open' | 'close') {
+export function messageFor(error: ApiError | null, target: 'open' | 'close') {
   // #561: a network TypeError or non-JSON body is not an ApiError and has no envelope.
   if (target === 'open' && hasValidationField(error, 'questions', 'required'))
     return '설문 시작 전에 질문을 하나 이상 추가해야 합니다.';
@@ -21,7 +21,6 @@ export function SurveyStatusConfirmationDialog({
   isPending,
   confirmDisabled = false,
   error,
-  saveError,
   rereadFailure,
   onClose,
   onConfirm,
@@ -31,14 +30,13 @@ export function SurveyStatusConfirmationDialog({
   isPending: boolean;
   confirmDisabled?: boolean;
   error: ApiError | null;
-  saveError?: string;
   rereadFailure?: RereadFailure;
   onClose: () => void;
   onConfirm: () => void;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const launch = target === 'open';
-  const errorMessage = saveError ?? (error ? messageFor(error, target) : null);
+  const errorMessage = error ? messageFor(error, target) : null;
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !isPending && onClose()}>
       <DialogContent ref={contentRef} tabIndex={-1} data-testid={`survey-${target}-confirmation`}>
