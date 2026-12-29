@@ -48,6 +48,24 @@ function clickEdit(index: number) {
   fireEvent.click(button);
 }
 
+function expectNoSettingsValuesOrControls(form: HTMLElement) {
+  expect(within(form).queryAllByRole('button')).toHaveLength(0);
+  expect(within(form).queryAllByRole('spinbutton')).toHaveLength(0);
+  expect(within(form).queryAllByRole('textbox')).toHaveLength(0);
+  expect(within(form).queryAllByRole('combobox')).toHaveLength(0);
+  expect(form.querySelectorAll('input')).toHaveLength(0);
+  expect(within(form).queryByText(/양호 ≥/)).toBeNull();
+  expect(within(form).queryByText(/응답 \d+건/)).toBeNull();
+  expect(within(form).queryByText('허용')).toBeNull();
+  expect(within(form).queryByText('금지')).toBeNull();
+  expect(within(form).queryByText('차단 (요청만 가능)')).toBeNull();
+  expect(within(form).queryByText('0일')).toBeNull();
+  expect(within(form).queryByText('내 담당 시스템만')).toBeNull();
+  expect(within(form).queryByText('관리자만')).toBeNull();
+  expect(within(form).queryByText('잠김')).toBeNull();
+  expect(within(form).queryByTestId('workspace-settings-save-bar')).toBeNull();
+}
+
 afterEach(() => {
   cleanup();
   configureApiClient({ basePath: '' });
@@ -1181,10 +1199,10 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     });
 
     // While the post-PATCH GET is held: cached settings are discarded (never populated from PATCH),
-    // no settings form is on screen, and loading + save-success notice are shown.
+    // the layout keeps no value text or controls, and loading + save-success notice are shown.
     expect(client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)).toBeUndefined();
     expect(screen.getByTestId('workspace-settings-loading')).toBeInTheDocument();
-    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expectNoSettingsValuesOrControls(screen.getByTestId('workspace-settings-screen'));
     expect(screen.getByTestId('workspace-settings-saved')).toHaveTextContent(
       '플랫폼 설정을 저장했습니다.',
     );
@@ -1268,7 +1286,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     );
     expect(reads).toBe(2);
     expect(client.getQueryData<WorkspaceSettings>(workspaceSettingsQueryKey)).toBeUndefined();
-    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expectNoSettingsValuesOrControls(screen.getByTestId('workspace-settings-screen'));
     expect(screen.getByTestId('workspace-settings-saved')).toHaveTextContent(
       '플랫폼 설정을 저장했습니다.',
     );
@@ -1410,7 +1428,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     });
 
     expect(await screen.findByTestId('workspace-settings-loading')).toBeInTheDocument();
-    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expectNoSettingsValuesOrControls(screen.getByTestId('workspace-settings-screen'));
     expect(client.getQueryData(workspaceSettingsQueryKey)).toBeUndefined();
     expect(screen.getByRole('status')).toHaveTextContent('플랫폼 설정을 저장했습니다.');
 
@@ -1501,7 +1519,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     expect(await screen.findByTestId('workspace-settings-error')).toHaveTextContent(
       '플랫폼 설정을 불러오지 못했습니다.',
     );
-    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expectNoSettingsValuesOrControls(screen.getByTestId('workspace-settings-screen'));
     expect(screen.getByRole('status')).toHaveTextContent('플랫폼 설정을 저장했습니다.');
 
     // Retry GET #3 succeeds with another admin's Good 95 / Warn 50 -> no stale Good 85 overlay.
@@ -1516,7 +1534,7 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
 
     expect(await screen.findByTestId('workspace-settings-error')).toBeInTheDocument();
-    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+    expectNoSettingsValuesOrControls(screen.getByTestId('workspace-settings-screen'));
     expect(screen.getByRole('status')).toHaveTextContent('플랫폼 설정을 저장했습니다.');
 
     // Retry GET #5 succeeds -> shows Good 95 / Warn 50 and anonymity 12.
@@ -2121,175 +2139,130 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     },
   );
 
-  it('FIX9 (UX-1): reserves the form height and keeps the status group sticky across post-save re-read and 500 failure, then releases when the form returns', async () => {
-    const initial = makeSettings();
-    const afterSave = makeSettings({
-      coverage_thresholds: {
-        ...initial.coverage_thresholds,
-        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
-      },
-    });
-    const postSaveRead = createDeferred<Response>();
-    const retryRead = createDeferred<Response>();
-    let reads = 0;
+  it.each(['200', '403'] as const)(
+    'FIX10 (UX-1, C23): keeps the settings layout and #coverage node mounted across post-save re-read and 500 retry without replaying scrollIntoView, ending with %s',
+    async (ending) => {
+      const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+      const initial = makeSettings();
+      const afterSave = makeSettings({
+        coverage_thresholds: {
+          ...initial.coverage_thresholds,
+          'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+        },
+      });
+      const postSaveRead = createDeferred<Response>();
+      const retryRead = createDeferred<Response>();
+      let reads = 0;
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url.includes('/workspace/settings')) {
-          if (init?.method === 'PATCH') {
-            return jsonResponse(afterSave);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.includes('/workspace/settings')) {
+            if (init?.method === 'PATCH') {
+              return jsonResponse(afterSave);
+            }
+            reads += 1;
+            if (reads === 1) return jsonResponse(initial);
+            if (reads === 2) return postSaveRead.promise;
+            return retryRead.promise;
           }
-          reads += 1;
-          if (reads === 1) return jsonResponse(initial);
-          if (reads === 2) return postSaveRead.promise;
-          return retryRead.promise;
+          if (url.includes('/me')) return jsonResponse({ actor: null });
+          return jsonResponse({ items: [] });
+        }),
+      );
+
+      try {
+        const client = createFeatureQueryClient();
+        render(
+          <QueryClientProvider client={client}>
+            <WorkspaceSettingsScreen section="coverage" />
+          </QueryClientProvider>,
+        );
+
+        await waitFor(() =>
+          expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+            VOC_TASK_EDIT_INDEX,
+          ),
+        );
+
+        const coverageSection = document.getElementById('coverage');
+        expect(coverageSection).not.toBeNull();
+        expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+        clickEdit(VOC_TASK_EDIT_INDEX);
+        fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+          target: { value: '85' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+        await waitFor(() => expect(reads).toBe(2));
+
+        // While post-save GET is held: layout stays mounted, #coverage is the same DOM node,
+        // container is aria-busy, status group is sticky+opaque, and no values or controls exist.
+        expect(document.getElementById('coverage')).toBe(coverageSection);
+        const container = screen.getByTestId('workspace-settings-container');
+        expect(container).toHaveAttribute('aria-busy', 'true');
+        const form = screen.getByTestId('workspace-settings-screen');
+        expectNoSettingsValuesOrControls(form);
+        const statusGroup = screen.getByTestId('workspace-settings-status');
+        expect(statusGroup.className).toContain('sticky');
+        expect(statusGroup.className).toContain('bg-surface-canvas');
+        expect(within(statusGroup).getByTestId('workspace-settings-saved')).toHaveTextContent(
+          '플랫폼 설정을 저장했습니다.',
+        );
+        expect(within(statusGroup).getByTestId('workspace-settings-loading')).toBeInTheDocument();
+        expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+        // Post-save GET fails (500): layout and #coverage stay mounted without values or controls.
+        await act(async () => {
+          postSaveRead.resolve(jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500));
+          await Promise.resolve();
+        });
+        expect(await screen.findByTestId('workspace-settings-error')).toHaveTextContent(
+          '플랫폼 설정을 불러오지 못했습니다.',
+        );
+        expect(container).not.toHaveAttribute('aria-busy', 'true');
+        expect(document.getElementById('coverage')).toBe(coverageSection);
+        expectNoSettingsValuesOrControls(form);
+        expect(statusGroup.className).toContain('sticky');
+        expect(statusGroup.className).toContain('bg-surface-canvas');
+
+        // Retry: still mounted, same #coverage node, aria-busy while in flight.
+        fireEvent.click(within(statusGroup).getByRole('button', { name: '다시 시도' }));
+        await waitFor(() => expect(reads).toBe(3));
+        expect(container).toHaveAttribute('aria-busy', 'true');
+        expect(document.getElementById('coverage')).toBe(coverageSection);
+        expectNoSettingsValuesOrControls(form);
+
+        if (ending === '200') {
+          await act(async () => {
+            retryRead.resolve(jsonResponse(afterSave));
+            await Promise.resolve();
+          });
+          expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+            '양호 ≥ 85% · 주의 ≥ 40%',
+          );
+          expect(container).not.toHaveAttribute('aria-busy', 'true');
+          expect(document.getElementById('coverage')).toBe(coverageSection);
+          expect(scrollSpy).toHaveBeenCalledTimes(1);
+          expect(statusGroup.className).toContain('sticky');
+          expect(statusGroup.className).toContain('bg-surface-canvas');
+          expect(within(statusGroup).getByTestId('workspace-settings-saved')).toBeInTheDocument();
+        } else {
+          await act(async () => {
+            retryRead.resolve(jsonResponse({ code: 'auth.forbidden', message: 'denied' }, 403));
+            await Promise.resolve();
+          });
+          expect(await screen.findByTestId('workspace-settings-error')).toBeInTheDocument();
+          expect(container).not.toHaveAttribute('aria-busy', 'true');
+          expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
+          expect(document.getElementById('coverage')).toBeNull();
+          expect(scrollSpy).toHaveBeenCalledTimes(1);
         }
-        if (url.includes('/me')) return jsonResponse({ actor: null });
-        return jsonResponse({ items: [] });
-      }),
-    );
-
-    const client = createFeatureQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <WorkspaceSettingsScreen />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
-        VOC_TASK_EDIT_INDEX,
-      ),
-    );
-
-    const container = screen.getByTestId('workspace-settings-container');
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 1120));
-
-    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('');
-    expect(container.className).not.toContain('min-h-(--workspace-settings-reserved-height)');
-
-    clickEdit(VOC_TASK_EDIT_INDEX);
-    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
-      target: { value: '85' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
-
-    await waitFor(() => expect(reads).toBe(2));
-
-    // While re-reading: form stays hidden, height is reserved, and status group is sticky.
-    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
-    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('1120px');
-    expect(container.className).toContain('min-h-(--workspace-settings-reserved-height)');
-    const statusGroup = screen.getByTestId('workspace-settings-status');
-    expect(statusGroup.className).toContain('sticky');
-    expect(within(statusGroup).getByTestId('workspace-settings-saved')).toHaveTextContent(
-      '플랫폼 설정을 저장했습니다.',
-    );
-    expect(within(statusGroup).getByTestId('workspace-settings-loading')).toBeInTheDocument();
-
-    // Post-save re-read fails (500): height stays reserved and status group stays sticky with error + retry.
-    await act(async () => {
-      postSaveRead.resolve(jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500));
-      await Promise.resolve();
-    });
-    expect(await screen.findByTestId('workspace-settings-error')).toHaveTextContent(
-      '플랫폼 설정을 불러오지 못했습니다.',
-    );
-    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
-    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('1120px');
-    expect(container.className).toContain('min-h-(--workspace-settings-reserved-height)');
-    expect(statusGroup.className).toContain('sticky');
-    expect(within(statusGroup).getByTestId('workspace-settings-saved')).toBeInTheDocument();
-    expect(within(statusGroup).getByTestId('workspace-settings-error')).toBeInTheDocument();
-    const retryButton = within(statusGroup).getByRole('button', { name: '다시 시도' });
-
-    // Retrying keeps the reserved height and sticky status group while in flight.
-    fireEvent.click(retryButton);
-    await waitFor(() => expect(reads).toBe(3));
-    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('1120px');
-    expect(container.className).toContain('min-h-(--workspace-settings-reserved-height)');
-    expect(statusGroup.className).toContain('sticky');
-
-    // Retry succeeds: form returns, reserved height is released, and status group stops being sticky.
-    await act(async () => {
-      retryRead.resolve(jsonResponse(afterSave));
-      await Promise.resolve();
-    });
-    expect(await screen.findByTestId('workspace-settings-screen')).toBeInTheDocument();
-    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('');
-    expect(container.className).not.toContain('min-h-(--workspace-settings-reserved-height)');
-    expect(statusGroup.className).not.toContain('sticky');
-    expect(screen.getByTestId('coverage-band-value-voc-task')).toHaveTextContent(
-      '양호 ≥ 85% · 주의 ≥ 40%',
-    );
-  });
-
-  it('FIX9 (UX-1): releases the reserved height when post-save re-read is withdrawn by a permission refusal (403)', async () => {
-    const initial = makeSettings();
-    const afterSave = makeSettings({
-      coverage_thresholds: {
-        ...initial.coverage_thresholds,
-        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
-      },
-    });
-    const postSaveRead = createDeferred<Response>();
-    let reads = 0;
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url.includes('/workspace/settings')) {
-          if (init?.method === 'PATCH') {
-            return jsonResponse(afterSave);
-          }
-          reads += 1;
-          if (reads === 1) return jsonResponse(initial);
-          return postSaveRead.promise;
-        }
-        if (url.includes('/me')) return jsonResponse({ actor: null });
-        return jsonResponse({ items: [] });
-      }),
-    );
-
-    const client = createFeatureQueryClient();
-    render(
-      <QueryClientProvider client={client}>
-        <WorkspaceSettingsScreen />
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
-        VOC_TASK_EDIT_INDEX,
-      ),
-    );
-
-    const container = screen.getByTestId('workspace-settings-container');
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 1120));
-
-    clickEdit(VOC_TASK_EDIT_INDEX);
-    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
-      target: { value: '85' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
-
-    await waitFor(() => expect(reads).toBe(2));
-    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('1120px');
-    expect(container.className).toContain('min-h-(--workspace-settings-reserved-height)');
-
-    // Permission refusal (403) withdraws the form and releases the reserved height.
-    await act(async () => {
-      postSaveRead.resolve(jsonResponse({ code: 'auth.forbidden', message: 'denied' }, 403));
-      await Promise.resolve();
-    });
-
-    expect(await screen.findByTestId('workspace-settings-error')).toBeInTheDocument();
-    expect(screen.queryByTestId('workspace-settings-screen')).toBeNull();
-    expect(container.style.getPropertyValue('--workspace-settings-reserved-height')).toBe('');
-    expect(container.className).not.toContain('min-h-(--workspace-settings-reserved-height)');
-    expect(screen.getByTestId('workspace-settings-status').className).not.toContain('sticky');
-  });
+      } finally {
+        scrollSpy.mockRestore();
+      }
+    },
+  );
 });
