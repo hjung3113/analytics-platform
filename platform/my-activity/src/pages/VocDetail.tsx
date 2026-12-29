@@ -2,6 +2,7 @@ import { useMessages, usePlatform, type PageProps } from '@ap/kernel';
 import { MY_ACTIVITY_MESSAGES } from '../messages';
 import { SearchX } from 'lucide-react';
 import { PlatformPage, ReturnLink, StateMessage } from '@ap/components';
+import { useFocusHome } from '@ap/ui';
 import { VocReadingPane } from '@ap/feature-screens/global-screens';
 import { FeatureBridge } from '@ap/feature-bridge';
 import { VOC_ID } from '../feature/voc-query';
@@ -14,6 +15,8 @@ export default function VocDetail({ params }: PageProps) {
   const m = useMessages(MY_ACTIVITY_MESSAGES);
   const { pageParam } = usePlatform();
   const vocId = params.vocId ?? '';
+  // The region stays on screen while what is in it is replaced (other VOC, not found, refused), so it is the home of a focus a control inside it loses.
+  const detailHome = useFocusHome<HTMLElement>();
   if (!VOC_ID.test(vocId)) {
     return <PlatformPage>
       <StateMessage icon={<SearchX className="size-4" aria-hidden />}
@@ -22,6 +25,8 @@ export default function VocDetail({ params }: PageProps) {
     </PlatformPage>;
   }
   return <PlatformPage secondaryActions={pageParam('returnTo') !== null ? <ReturnLink /> : undefined}>
-    <FeatureBridge><VocReadingPane vocId={vocId} /></FeatureBridge>
+    <section aria-label={m('myVocVOCDetails')} className="outline-hidden" {...detailHome}>
+      <FeatureBridge><VocReadingPane vocId={vocId} /></FeatureBridge>
+    </section>
   </PlatformPage>;
 }
