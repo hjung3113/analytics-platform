@@ -1,9 +1,30 @@
 import { wallClockEpochMs } from '@ap/contracts';
 import { MockRequestError, defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
-import { mcc, type MccBarRow, type MccSummaryRow, type MccWaferLinkRow, type MccWaferVisitRow } from '../endpoints';
+import {
+  mcc,
+  mccVisitIdsProblem,
+  type MccBarRow,
+  type MccSummaryRow,
+  type MccVisitMotionRow,
+  type MccWaferLinkRow,
+  type MccWaferVisitRow,
+} from '../endpoints';
+import {
+  generateOrdinaryBars,
+  generateOrdinaryLotVisits,
+  generateOrdinaryVisitMotions,
+  generateOrdinaryWaferLinks,
+  generateOrdinaryWaferVisits,
+} from './ordinaryStory';
 import { summarizeMccBars, type MockModule } from './summary';
 import { baseChunkVersion, mccSeed } from './version';
-import { generateMccWaferLinks, generateMccWaferVisits, type MccWaferSource } from './wafers';
+import {
+  generatePoolLotVisits,
+  generatePoolVisitMotions,
+  generatePoolWaferLinks,
+  generatePoolWaferVisits,
+  type MccWaferSource,
+} from './wafers';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -31,7 +52,7 @@ function missingTimes(from: number, to: number): Gap[] {
   return gaps;
 }
 
-/** Lock cycle: Pumping for the first 22 s, then Vent from 158 s. Its robot serves the lock in between. */
+/** Measuring equipment lock cycle: Pumping for 22 s, then Vent from 158 s. */
 const LOCK_CYCLE = 205_000;
 const LOCK_PUMPING = 22_000;
 const LOCK_VENT = 158_000;
@@ -42,34 +63,9 @@ type AddBar = (
 ) => void;
 type ChamberCycle = { chamber: MockModule; cycleMs: number; offset: number };
 
-/** Process length of one chamber cycle, 20 to 34 s. */
+/** Process length of one measuring-equipment chamber cycle, 20 to 34 s. */
 function processDuration(seed: number, cycle: number): number {
   return 20_000 + (((cycle * 317 + seed) % 14_000 + 14_000) % 14_000);
-}
-
-/** Draw from absolute numbers only, so a window read alone takes the same draws as inside a longer period. */
-function draw(seed: number, n: number, modulus: number): number {
-  let hash = Math.imul(n + 0x9e3779b9, 0x85ebca6b) ^ seed;
-  hash ^= hash >>> 13;
-  hash = Math.imul(hash, 0xc2b2ae35);
-  return ((hash ^ (hash >>> 16)) >>> 0) % modulus;
-}
-
-/** Transfer start that lands a wafer at the first Process start of the chamber no earlier than `earliest + duration`. */
-function deliveryStart(chamber: ChamberCycle, earliest: number, duration: number): number {
-  const cycle = Math.ceil((earliest + duration - chamber.offset) / chamber.cycleMs);
-  return cycle * chamber.cycleMs + chamber.offset - duration;
-}
-
-/** First time the chamber's Stabilize ends at or after `earliest`: a finished wafer is ready to leave. */
-function returnStart(seed: number, chamber: ChamberCycle, earliest: number): number {
-  let cycle = Math.floor((earliest - chamber.offset - 43_000) / chamber.cycleMs);
-  let ready = cycle * chamber.cycleMs + chamber.offset + processDuration(seed, cycle) + 9_000;
-  while (ready < earliest) {
-    cycle += 1;
-    ready = cycle * chamber.cycleMs + chamber.offset + processDuration(seed, cycle) + 9_000;
-  }
-  return ready;
 }
 
 /**
@@ -94,43 +90,8 @@ function addDenseTransfers(seed: number, from: number, to: number, add: AddBar):
   }
 }
 
-/**
- * Ordinary equipment: between a lock's Pumping and Vent its robot serves the lock one transfer at a time.
- * A delivery lands a wafer at a Process start of one of the two served chambers; a return leaves when a Stabilize ends.
- * The robot takes the earliest of those four times. Transfers take 6 to 14 s and pause at least 5 s,
- * so at 20 minutes single bars and the gaps between them show.
- */
-function addWindowTransfers(seed: number, from: number, to: number, cycles: readonly ChamberCycle[], add: AddBar): void {
-  for (const [index, robot] of robots.entries()) {
-    const lock = locks[index]!;
-    const served = [cycles[index * 2]!, cycles[index * 2 + 1]!];
-    const offset = index * 51_000;
-    for (let cycle = Math.floor((from - offset - LOCK_VENT) / LOCK_CYCLE); cycle * LOCK_CYCLE + offset + LOCK_PUMPING < to; cycle++) {
-      const opens = cycle * LOCK_CYCLE + offset + LOCK_PUMPING;
-      const closes = cycle * LOCK_CYCLE + offset + LOCK_VENT;
-      let free = opens;
-      for (let step = 0; step < 32; step++) {
-        const id = cycle * 32 + step;
-        const duration = 6_000 + draw(seed, id * 2, 9_000);
-        const earliest = free + 5_000 + draw(seed, id * 2 + 1, 11_000);
-        let chosen: { start: number; chamber: ChamberCycle; toChamber: boolean } | null = null;
-        for (const chamber of served) {
-          const delivery = deliveryStart(chamber, earliest, duration);
-          const retrieval = returnStart(seed, chamber, earliest);
-          if (chosen === null || delivery < chosen.start) chosen = { start: delivery, chamber, toChamber: true };
-          if (retrieval < chosen.start) chosen = { start: retrieval, chamber, toChamber: false };
-        }
-        if (chosen === null || chosen.start + duration > closes) break;
-        add(robot.id, 'Get', id, chosen.start, duration,
-          chosen.toChamber ? lock.id : chosen.chamber.chamber.id, chosen.toChamber ? chosen.chamber.chamber.id : lock.id);
-        free = chosen.start + duration;
-      }
-    }
-  }
-}
-
-/** Visits only cycles that can touch this window, using absolute cycle numbers for identity and jitter. */
-export function generateMccBars(equipment: string, from: number, to: number): MccBarRow[] {
+/** Measuring equipment (`PHOTO0108`) bars, preserved row-for-row. */
+function generateMeasuringBars(equipment: string, from: number, to: number): MccBarRow[] {
   if (from >= to) return [];
   const seed = mccSeed(equipment);
   const gaps = missingTimes(from - 2 * MINUTE, to + 2 * MINUTE);
@@ -163,18 +124,48 @@ export function generateMccBars(equipment: string, from: number, to: number): Mc
       add(chamber.id, 'Stabilize', cycle, start + duration + 7_000, 2_000);
     }
   }
-  if (equipment === MCC_MEASURING_EQUIPMENT) addDenseTransfers(seed, from, to, add);
-  else addWindowTransfers(seed, from, to, cycles, add);
+  addDenseTransfers(seed, from, to, add);
   return rows.sort((a, b) => a.start - b.start || ((a.id ?? '') < (b.id ?? '') ? -1 : (a.id ?? '') > (b.id ?? '') ? 1 : 0));
 }
 
-export { generateMccWaferLinks, generateMccWaferVisits, type MccWaferSource } from './wafers';
+/** Visits only cycles/slots that can touch `[from, to)`, using absolute numbers for identity and timing. */
+export function generateMccBars(equipment: string, from: number, to: number): MccBarRow[] {
+  return equipment === MCC_MEASURING_EQUIPMENT
+    ? generateMeasuringBars(equipment, from, to)
+    : generateOrdinaryBars(equipment, from, to, missingTimes);
+}
+
+export type { MccWaferSource } from './wafers';
 
 export const mccWaferSource: MccWaferSource = {
   generateBars: generateMccBars,
   lockCycleMs: LOCK_CYCLE,
   usesPool: equipment => equipment === MCC_MEASURING_EQUIPMENT,
 };
+
+export function generateMccWaferLinks(equipment: string, from: number, to: number, source: MccWaferSource): MccWaferLinkRow[] {
+  return source.usesPool(equipment)
+    ? generatePoolWaferLinks(equipment, from, to, source)
+    : generateOrdinaryWaferLinks(equipment, from, to, missingTimes);
+}
+
+export function generateMccWaferVisits(equipment: string, from: number, to: number, source: MccWaferSource): MccWaferVisitRow[] {
+  return source.usesPool(equipment)
+    ? generatePoolWaferVisits(equipment, from, to, source)
+    : generateOrdinaryWaferVisits(equipment, from, to);
+}
+
+export function generateMccLotVisits(equipment: string, visitId: string, source: MccWaferSource): MccWaferVisitRow[] {
+  return source.usesPool(equipment)
+    ? generatePoolLotVisits(equipment, visitId, source)
+    : generateOrdinaryLotVisits(equipment, visitId);
+}
+
+export function generateMccVisitMotions(equipment: string, visitIds: readonly string[], source: MccWaferSource): MccVisitMotionRow[] {
+  return source.usesPool(equipment)
+    ? generatePoolVisitMotions(equipment, visitIds, source)
+    : generateOrdinaryVisitMotions(equipment, visitIds, missingTimes);
+}
 
 export const mccMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(mcc.summary, {
@@ -222,6 +213,29 @@ export const mccMock: readonly AnyMockEndpoint[] = [
       const from = wallClockEpochMs(context.from), to = wallClockEpochMs(context.to);
       if (from === null || to === null || from >= to) return [];
       return generateMccWaferVisits(target.equipmentId, from, to, mccWaferSource);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.lotVisits, {
+    validate: ({ params }) => {
+      if (typeof params.visitId !== 'string' || params.visitId.trim().length === 0) {
+        return 'visitId must be a non-blank string';
+      }
+      return null;
+    },
+    handle: ({ equipment, params }): readonly MccWaferVisitRow[] => {
+      const target = equipment[0];
+      if (!target) return [];
+      return generateMccLotVisits(target.equipmentId, params.visitId, mccWaferSource);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.visitMotions, {
+    validate: ({ params }) => mccVisitIdsProblem(params.visitIds),
+    handle: ({ equipment, params }): readonly MccVisitMotionRow[] => {
+      const target = equipment[0];
+      if (!target) return [];
+      return generateMccVisitMotions(target.equipmentId, params.visitIds, mccWaferSource);
     },
     source: 'synthetic.mcc',
   }),

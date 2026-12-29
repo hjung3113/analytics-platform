@@ -2724,6 +2724,39 @@
     }
   },
   {
+    "id": "mcc.lotVisits",
+    "menuId": "mcc",
+    "paramKeys": [
+      "visitId"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "selection": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "limits": {
+      "maxRows": 500,
+      "maxEquipment": 1
+    },
+    "mergeTimeDomain": false,
+    "columns": {
+      "dictionary": [
+        "lotId",
+        "enteredState",
+        "leftState"
+      ]
+    }
+  },
+  {
     "id": "mcc.summary",
     "menuId": "mcc",
     "paramKeys": [],
@@ -2745,6 +2778,42 @@
       "maxEquipment": 1
     },
     "mergeTimeDomain": false
+  },
+  {
+    "id": "mcc.visitMotions",
+    "menuId": "mcc",
+    "paramKeys": [
+      "visitIds"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "selection": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "limits": {
+      "maxRows": 10000,
+      "maxEquipment": 1
+    },
+    "mergeTimeDomain": false,
+    "columns": {
+      "dictionary": [
+        "visitId",
+        "type",
+        "moduleId",
+        "motion",
+        "fromId",
+        "toId"
+      ]
+    }
   },
   {
     "id": "mcc.waferLinks",

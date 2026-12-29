@@ -129,4 +129,37 @@ describe('MCC synthetic source', () => {
     expect(chamber.some(row => row.type === 'gap' && row.moduleId === 'PM5'
       && row.start === wallClockEpochMs('2026-09-26T01:00:00') && row.end === wallClockEpochMs('2026-09-26T01:06:00'))).toBe(true);
   });
+
+  it('lists every Module of the equipment in mcc.summary even when a Module has no bars in the period', () => {
+    const modulesWithIdle = new Map([
+      ...mccSyntheticModules,
+      ['PM9', { id: 'PM9', name: 'PM9', type: 'PM' }],
+    ]);
+    const summary = summarizeMccBars(
+      ORDINARY,
+      '2026-09-25T09:00:00',
+      '2026-09-25T09:30:00',
+      baseChunkVersion,
+      generateMccBars,
+      modulesWithIdle,
+    );
+    const pm9 = summary.find(row => row.moduleId === 'PM9');
+    expect(pm9).toBeDefined();
+    expect(pm9?.moduleName).toBe('PM9');
+    expect(pm9?.moduleType).toBe('PM');
+    expect(pm9?.motion).toBeNull();
+    expect(pm9?.started).toBe(0);
+    expect(pm9?.busyMs).toBe(0);
+    // Also when the entire period has zero bars at all: every module still appears with a module-only row and no empty-chunk marker mixes in.
+    const silentSummary = summarizeMccBars(
+      ORDINARY,
+      '2026-09-25T09:00:00',
+      '2026-09-25T09:30:00',
+      baseChunkVersion,
+      () => [],
+      modulesWithIdle,
+    );
+    expect(new Set(silentSummary.map(row => row.moduleId))).toEqual(new Set(modulesWithIdle.keys()));
+    expect(silentSummary.some(row => row.moduleId === null)).toBe(false);
+  });
 });

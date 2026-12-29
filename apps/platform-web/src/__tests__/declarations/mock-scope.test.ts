@@ -25,7 +25,7 @@ const RESPONSE_FIELDS: Record<string, ReferenceFields> = {
 
 // These response contracts expose aggregates or other entities without equipment IDs.
 const NO_EQUIPMENT_IDS = new Set([
-  'mcc.summary', 'mcc.bars', 'mcc.waferLinks', 'mcc.waferVisits',
+  'mcc.summary', 'mcc.bars', 'mcc.waferLinks', 'mcc.waferVisits', 'mcc.lotVisits', 'mcc.visitMotions',
   'equipment.master.makers',
   'analytics.productivity.kpis', 'analytics.productivity.trend', 'analytics.productivity.breakdown',
   'analytics.cycle.kpi', 'analytics.cycle.trend', 'analytics.cycle.dist',
@@ -209,7 +209,7 @@ it('serves a dense 48-hour MCC summary and the same bars when an interior chunk 
   expect(visits.outcome).toBe('ok');
 
   const barsSpec = endpointSpec('mcc.bars');
-  for (const id of ['mcc.waferLinks', 'mcc.waferVisits'] as const) {
+  for (const id of ['mcc.waferLinks', 'mcc.waferVisits', 'mcc.lotVisits', 'mcc.visitMotions'] as const) {
     const spec = endpointSpec(id);
     expect(spec.permission).toBe(barsSpec.permission);
     expect(spec.requiresScope).toBe(barsSpec.requiresScope);
@@ -218,6 +218,136 @@ it('serves a dense 48-hour MCC summary and the same bars when an interior chunk 
     expect(spec.requiredContext).toEqual(barsSpec.requiredContext);
   }
 }));
+
+it('enforces permission, Scope, equipment-in-Scope, and per-equipment visitId on mcc.lotVisits and mcc.visitMotions', async () => {
+  const validContext = { scopeId: 'MEM', from: '2026-09-25T09:00:00', to: '2026-09-25T09:30:00', selection: ['PHOTO0103'] };
+  const validVisitId = 'PHOTO0103:LL1:S663084:W0';
+  const otherEquipmentVisitId = 'PHOTO0105:LL1:S663084:W0';
+
+  // 1. Authorized engineer on MEM succeeds.
+  await asRole('engineer', async () => {
+    const lotOk = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: validVisitId } });
+    expect(lotOk.outcome).toBe('ok');
+    const motionsOk = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    expect(motionsOk.outcome).toBe('ok');
+  });
+
+  // 2. Without analytics:view permission (viewer): forbidden on both.
+  await asRole('viewer', async () => {
+    const lotDenied = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: validVisitId } });
+    expect(lotDenied.outcome).toBe('forbidden');
+    const motionsDenied = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    expect(motionsDenied.outcome).toBe('forbidden');
+  });
+
+  // 3. Another Scope not granted to engineer: forbidden on both.
+  const adminScopes = await asRole('admin', async () => adapter.session().scopes.map(s => s.id));
+  const engineerScopes = await asRole('engineer', async () => new Set(adapter.session().scopes.map(s => s.id)));
+  const otherScope = adminScopes.find(id => !engineerScopes.has(id));
+  expect(otherScope).toBeDefined();
+  await asRole('engineer', async () => {
+    const otherScopeCtx = { ...validContext, scopeId: otherScope! };
+    const lotOtherScope = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: otherScopeCtx, params: { visitId: validVisitId } });
+    expect(lotOtherScope.outcome).toBe('forbidden');
+    const motionsOtherScope = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: otherScopeCtx, params: { visitIds: [validVisitId] } });
+    expect(motionsOtherScope.outcome).toBe('forbidden');
+  });
+
+  // 4. Equipment outside the chosen Scope (MEM): matches mcc.bars behavior (empty/refused, never ok).
+  const outsideEq = EQUIPMENT.find(e => e.site !== 'MEM');
+  expect(outsideEq).toBeDefined();
+  await asRole('engineer', async () => {
+    const outsideCtx = { ...validContext, selection: [outsideEq!.equipmentId] };
+    const barsOutside = await adapter.menuQuery({ endpoint: 'mcc.bars', context: outsideCtx, params: { from: validContext.from, to: validContext.to, version: 'v1-any' } });
+    const lotOutside = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: outsideCtx, params: { visitId: `${outsideEq!.equipmentId}:LL1:S663084:W0` } });
+    const motionsOutside = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: outsideCtx, params: { visitIds: [`${outsideEq!.equipmentId}:LL1:S663084:W0`] } });
+    expect(lotOutside.outcome).toBe(barsOutside.outcome);
+    expect(motionsOutside.outcome).toBe(barsOutside.outcome);
+    expect(lotOutside.outcome).not.toBe('ok');
+    expect(motionsOutside.outcome).not.toBe('ok');
+  });
+
+  // 5. Nonexistent visit, visit of another equipment, and visit on an unauthorized/out-of-Scope equipment
+  // all produce byte-equal `empty` answers (apart from correlationId and response timestamps), with no message, id, or count.
+  const normalizeEnvelope = (res: unknown): string => {
+    const obj = JSON.parse(JSON.stringify(res)) as Record<string, unknown>;
+    delete obj.correlationId;
+    if (obj.trust && typeof obj.trust === 'object') {
+      delete (obj.trust as Record<string, unknown>).updatedAt;
+      delete (obj.trust as Record<string, unknown>).dataThrough;
+    }
+    if (Array.isArray(obj.assessments)) {
+      for (const a of obj.assessments as Record<string, unknown>[]) delete a.observedAt;
+    }
+    return JSON.stringify(obj);
+  };
+
+  await asRole('engineer', async () => {
+    const forbiddenEqVisitId = `${outsideEq!.equipmentId}:LL1:S663084:W0`;
+
+    const lotMissing = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: 'NO_SUCH_VISIT' } });
+    const lotOther = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: otherEquipmentVisitId } });
+    const lotHidden = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: forbiddenEqVisitId } });
+    expect(lotMissing.outcome).toBe('empty');
+    expect(lotMissing.message).toBeUndefined();
+    expect(normalizeEnvelope(lotOther)).toBe(normalizeEnvelope(lotMissing));
+    expect(normalizeEnvelope(lotHidden)).toBe(normalizeEnvelope(lotMissing));
+
+    const motionsMissing = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: ['NO_SUCH_VISIT'] } });
+    const motionsOther = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [otherEquipmentVisitId] } });
+    const motionsHidden = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [forbiddenEqVisitId] } });
+    expect(motionsMissing.outcome).toBe('empty');
+    expect(motionsMissing.message).toBeUndefined();
+    expect(normalizeEnvelope(motionsOther)).toBe(normalizeEnvelope(motionsMissing));
+    expect(normalizeEnvelope(motionsHidden)).toBe(normalizeEnvelope(motionsMissing));
+
+    // Partial visitMotions leaves out missing/other-equipment/hidden visits without message, id, or count.
+    const motionsSolo = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    const motionsPartial = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId, 'NO_SUCH_VISIT', otherEquipmentVisitId, forbiddenEqVisitId] } });
+    expect(motionsPartial.outcome).toBe('ok');
+    expect(motionsPartial.message).toBeUndefined();
+    expect(normalizeEnvelope(motionsPartial)).toBe(normalizeEnvelope(motionsSolo));
+  });
+
+  // 6. Order of checks: permission and per-row Scope filtering run BEFORE maxRows cap,
+  // so `too_large` never reveals hidden rows.
+  const tightEndpoints = MOCK_ENDPOINTS
+    .filter(ep => ep.spec.menuId === 'mcc')
+    .map(ep =>
+      ep.spec.id === 'mcc.lotVisits' || ep.spec.id === 'mcc.visitMotions'
+        ? { ...ep, spec: { ...ep.spec, limits: { ...ep.spec.limits, maxRows: 5 } } }
+        : ep,
+    );
+  const tightAdapter = createMockAdapter({ endpoints: tightEndpoints, registry, equipmentAxes: EQUIPMENT_AXES });
+  await asRole('engineer', async () => {
+    // Authorized request exceeds tight cap -> too_large.
+    const lotCap = await tightAdapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: validVisitId } });
+    expect(lotCap.outcome).toBe('too_large');
+    const motionsCap = await tightAdapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    expect(motionsCap.outcome).toBe('too_large');
+
+    // Hidden visit (from out-of-Scope equipment whose unfiltered Lot/motions also exceed 5 rows) answers empty, never too_large.
+    const hiddenVisitId = `${outsideEq!.equipmentId}:LL1:S663084:W0`;
+    const lotHiddenCap = await tightAdapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: hiddenVisitId } });
+    expect(lotHiddenCap.outcome).toBe('empty');
+    const motionsHiddenCap = await tightAdapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [hiddenVisitId] } });
+    expect(motionsHiddenCap.outcome).toBe('empty');
+
+    // Out-of-Scope equipment selection answers forbidden (never too_large).
+    const outsideCtx = { ...validContext, selection: [outsideEq!.equipmentId] };
+    const lotOutsideCap = await tightAdapter.menuQuery({ endpoint: 'mcc.lotVisits', context: outsideCtx, params: { visitId: hiddenVisitId } });
+    expect(lotOutsideCap.outcome).toBe('forbidden');
+    const motionsOutsideCap = await tightAdapter.menuQuery({ endpoint: 'mcc.visitMotions', context: outsideCtx, params: { visitIds: [hiddenVisitId] } });
+    expect(motionsOutsideCap.outcome).toBe('forbidden');
+  });
+  await asRole('viewer', async () => {
+    // Missing permission answers forbidden, never too_large.
+    const lotForbiddenCap = await tightAdapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: validVisitId } });
+    expect(lotForbiddenCap.outcome).toBe('forbidden');
+    const motionsForbiddenCap = await tightAdapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    expect(motionsForbiddenCap.outcome).toBe('forbidden');
+  });
+});
 
 it('requires an equipment ID in a successful motionDays scope sample', () => asRole('admin', async () => {
   const spec = endpointSpec('hwTime.motionDays');
