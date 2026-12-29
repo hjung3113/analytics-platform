@@ -10,7 +10,6 @@ import { surveyVisualFixture } from '../../../../test/fixtures/surveys';
 import { SurveySettings } from '../../components/builder/SurveySettings';
 import {
   SURVEY_OUTCOME_PICKER_QUERY_KEY,
-  useOutcomeTaskPickerList,
   useSelectedOutcomeTask,
 } from '../useSelectedOutcomeTask';
 
@@ -81,85 +80,6 @@ function ExactTaskProbe({
 afterEach(() => {
   focusManager.setFocused(undefined);
   vi.unstubAllGlobals();
-});
-
-function PickerPage({ search }: { search: string }) {
-  const list = useOutcomeTaskPickerList({ systemId: SYSTEM_ID, search, enabled: true });
-  if (list.isError) return <p role="alert">읽기 실패</p>;
-  return list.listUnavailable ? null : <p>{list.items?.[0]?.title}</p>;
-}
-
-it.each([
-  ['role_required', true],
-  ['scope_required', false],
-] as const)('C32: %s withdraws the affected search pages before any can reload', async (reason, withdrawOtherScope) => {
-  const client = createFeatureQueryClient();
-  const reload = deferred<Response>();
-  const heldPage = deferred<Response>();
-  let heldSignal: AbortSignal | null | undefined;
-  const otherScope = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, OTHER_SYSTEM_ID, ''] as const;
-  const otherPage = { items: [OTHER_OUTCOME_TASK], page: { has_more: false } };
-  client.setQueryData(otherScope, otherPage);
-  let revoked = false;
-  const fetchList = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).includes('q=held')) {
-      heldSignal = init?.signal;
-      return heldPage.promise;
-    }
-    if (String(input).includes('q=denied')) {
-      revoked = true;
-      return json({
-        code: withdrawOtherScope ? 'permission.denied' : 'permission.scope_required',
-        message: 'Forbidden',
-        detail: { reason },
-      }, 403);
-    }
-    return revoked ? reload.promise : json({ items: [OUTCOME_TASK], page: { has_more: false } });
-  });
-  vi.stubGlobal('fetch', fetchList);
-  const page = (search: string) => (
-    <QueryClientProvider client={client}>
-      <PickerPage search={search} />
-      <PickerPage search="held" />
-    </QueryClientProvider>
-  );
-  const { rerender } = render(page(''));
-  expect(await screen.findByText(OUTCOME_TASK.title)).toBeVisible();
-  await waitFor(() => expect(heldSignal?.aborted).toBe(false));
-  rerender(page('denied'));
-  expect(await screen.findAllByRole('alert')).not.toHaveLength(0);
-  expect(client.getQueryData(otherScope)).toEqual(withdrawOtherScope ? undefined : otherPage);
-  rerender(page(''));
-  await waitFor(() => expect(fetchList).toHaveBeenCalledTimes(4));
-  expect(screen.queryByText(OUTCOME_TASK.title)).toBeNull();
-  expect(heldSignal?.aborted).toBe(true);
-  await act(async () => {
-    reload.resolve(json({ items: [], page: { has_more: false } }));
-    heldPage.resolve(json({ items: [OUTCOME_TASK], page: { has_more: false } }));
-  });
-  expect(screen.queryByText(OUTCOME_TASK.title)).toBeNull();
-});
-
-it('C32: Builder shows a failed list beside its confirmed selection', async () => {
-  const client = createFeatureQueryClient();
-  vi.stubGlobal('fetch', vi.fn(() => json({ code: 'internal.unexpected', message: 'Unavailable' }, 503)));
-  render(
-    <QueryClientProvider client={client}>
-      <SurveySettings
-        survey={OUTCOME_SURVEY}
-        editable
-        outcomeTaskId={OUTCOME_TASK.id}
-        outcomeTask={OUTCOME_TASK}
-        hasOutcomeTask
-        onOutcomeTaskChange={vi.fn()}
-        onOutcomeTaskClear={vi.fn()}
-      />
-    </QueryClientProvider>,
-  );
-  const picker = screen.getByRole('combobox');
-  await userEvent.setup().click(picker);
-  expect(await screen.findByRole('alert')).toHaveTextContent(SURVEY_OUTCOME_LINK_COPY.taskLoadError);
-  expect(picker).toHaveTextContent(OUTCOME_TASK.display_id);
 });
 
 describe('useSelectedOutcomeTask picker list retirement (C27)', () => {

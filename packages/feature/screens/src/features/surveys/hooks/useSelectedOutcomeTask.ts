@@ -2,13 +2,11 @@ import type { TaskDetailDto } from '@ap/feature-shared';
 import { type Query, type QueryClient, notifyManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import type { RereadFailure } from '../../../components/RereadFailedNotice';
-import { isPermissionDenied } from '../../../lib/api/types';
 import { getTask, listTasks } from '../../../lib/api/tasks';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
 import {
   clearAnswer,
   isFinalAnswer,
-  settleRefused,
   withdrawOnRefusal,
   withdrawsRecord,
 } from '../../../lib/query/refused-read';
@@ -26,10 +24,8 @@ export function useOutcomeTaskPickerList(args: {
   enabled: boolean;
 }) {
   const { systemId, search, enabled } = args;
-  const client = useQueryClient();
-  const queryKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, systemId, search] as const;
   const query = useQuery({
-    queryKey,
+    queryKey: [...SURVEY_OUTCOME_PICKER_QUERY_KEY, systemId, search],
     queryFn: ({ signal }) =>
       listTasks({
         managed_system_id: systemId,
@@ -39,22 +35,7 @@ export function useOutcomeTaskPickerList(args: {
       }),
     enabled: enabled && Boolean(systemId),
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof listTasks>>>((error) => {
-      if (!isPermissionDenied(error)) return [];
-      const family = error.detail?.reason === 'role_required'
-        ? SURVEY_OUTCOME_PICKER_QUERY_KEY
-        : [...SURVEY_OUTCOME_PICKER_QUERY_KEY, systemId];
-      const cache = client.getQueryCache();
-      const current = cache.find({ queryKey, exact: true });
-      notifyManager.batch(() => {
-        for (const page of cache.findAll({ queryKey: family })) {
-          if (page === current) continue;
-          if (page.getObserversCount() > 0) settleRefused(page, error);
-          else clearAnswer(client, page);
-        }
-      });
-      return [];
-    }),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof listTasks>>>(),
   });
   return {
     items: query.data?.items,

@@ -632,10 +632,7 @@ export function CreateSurveyDialog({
                         placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
                         searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
                         listboxLabel={OUTCOME_LINK_COPY.taskPickerLabel}
-                        emptyText={OUTCOME_LINK_COPY.taskUnlinked}
-                        emptyContent={tasks.isError ? (
-                          <p role="alert" className="px-3 py-2 text-sm text-text-muted">{OUTCOME_LINK_COPY.taskLoadError}</p>
-                        ) : undefined}
+                        emptyText={tasks.isError ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskUnlinked}
                       />
                     )}
                   </FormField>
