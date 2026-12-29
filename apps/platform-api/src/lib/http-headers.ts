@@ -18,7 +18,7 @@ export function optionalIdempotencyKey(headers: Record<string, unknown>): string
   if (!IDEMPOTENCY_KEY_REGEX.test(headerKey)) {
     throw new HttpError('validation.malformed_idempotency_key', 'Idempotency-Key must be a UUIDv4');
   }
-  return headerKey;
+  return headerKey.toLowerCase();
 }
 
 export function requireIdempotencyKey(headers: Record<string, unknown>): string {
