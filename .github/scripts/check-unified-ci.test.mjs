@@ -1070,9 +1070,9 @@ function checkPlatformStaticWorkflow(yaml) {
     ].join('\n');
     writeFileSync(join(dir, 'node'), `${stubNode}\n`, { mode: 0o755 });
     writeFileSync(join(dir, 'pnpm'), `${stubPnpm}\n`, { mode: 0o755 });
-    // `$out` stays inside the fixture, so cleanup never follows a path the workflow passes.
+    // Each `mktemp` gives its own directory, as the real one does, and all stay inside the fixture that cleanup removes.
     const outDir = join(dir, 'sdk-out');
-    writeFileSync(join(dir, 'mktemp'), '#!/bin/sh\nmkdir -p "$SDK_OUT" && printf "%s\\n" "$SDK_OUT"\n', { mode: 0o755 });
+    writeFileSync(join(dir, 'mktemp'), '#!/bin/sh\nout="$SDK_OUT"\nwhile ! mkdir "$out" 2>/dev/null; do out="$out-next"; done\nprintf "%s\\n" "$out"\n', { mode: 0o755 });
 
     const runStep = (script, extraEnv = {}) => {
       const trace = join(dir, 'trace.log');
@@ -1191,6 +1191,11 @@ test('Platform static keeps every guard, lint, boundary, test-count and SDK tarb
   );
   assert.notEqual(disabledGuard, workflow);
   assert.throws(() => checkPlatformStaticWorkflow(disabledGuard), /guard step condition/);
+
+  // Packing into another directory than the one the consumers read must fail.
+  const splitOut = workflow.replace('pnpm sdk:pack --out "$out"', 'pnpm sdk:pack --out "$(mktemp -d)"');
+  assert.notEqual(splitOut, workflow);
+  assert.throws(() => checkPlatformStaticWorkflow(splitOut), /same \$out/);
 
   const disabledLint = workflow.replace(
     "      - name: Lint and server boundary fixtures\n        if: ${{ env.DOCS_ONLY != 'true' }}\n",

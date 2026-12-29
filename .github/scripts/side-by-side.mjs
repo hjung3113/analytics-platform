@@ -123,7 +123,6 @@ async function main() {
         }
         results[idx] = result;
         printBlock(result, output);
-        rmSync(file, { force: true });
       }
     }
 
