@@ -440,9 +440,8 @@ describe('TaskListRoute display ids', () => {
   });
 
   it('keeps a non-permission task detail failure unavailable', async () => {
-    vi.mocked(getTask).mockRejectedValueOnce(
-      new ApiError(500, { code: 'internal.unexpected', message: 'server failed' }),
-    );
+    const failure = new ApiError(500, { code: 'internal.unexpected', message: 'server failed' });
+    vi.mocked(getTask).mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
     renderWithClient(
       <TaskDetailPanel
         taskId="10000000-0000-0000-0000-000000000001"

@@ -83,12 +83,12 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
     linkedClusterQuery,
     linkedTaskQuery,
     canManage: hasManagePermission,
+    canWrite: canManage,
     handleMarkNotActionable,
     markNotActionableDisabled,
     notActionableHistory,
     rereadQueries: controllerRereadQueries,
   } = useFindingDetailController(finding, confirmed);
-  const canManage = confirmed !== undefined && hasManagePermission;
   const creatorName = actorsById.get(finding.created_by);
   const creatorRateLimited = !creatorName && isRateLimited(actorsError);
   const creatorUnavailableLabel = personFallbackLabel({});

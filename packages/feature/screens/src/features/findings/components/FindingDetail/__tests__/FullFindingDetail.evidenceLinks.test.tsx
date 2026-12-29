@@ -205,9 +205,9 @@ afterEach(() => {
 });
 
 describe('FullFindingDetail linked evidence VOCs (#2531)', () => {
-  it('keeps the evidence title without rereading a stale VOC after the link read fails', async () => {
+  it.each([403, 404])('withdraws the evidence VOC on %s after the link read fails', async (status) => {
     const voc = makeVocDetail(VOC_A_ID, 'VOC-101', '결제 승인 요청 타임아웃');
-    const readVoc = vi.fn(() => jsonResponse(voc));
+    let vocAvailable = true;
     let linksAvailable = true;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost');
@@ -216,7 +216,9 @@ describe('FullFindingDetail linked evidence VOCs (#2531)', () => {
           ? jsonResponse({ items: [makeAllowedEvidenceLink('a1000000-0000-4000-8000-000000000001', VOC_A_ID)] })
           : jsonResponse({ code: 'internal.unexpected', message: 'Links unavailable' }, 503);
       }
-      if (url.pathname === `/vocs/${VOC_A_ID}`) return readVoc();
+      if (url.pathname === `/vocs/${VOC_A_ID}`) {
+        return vocAvailable ? jsonResponse(voc) : jsonResponse({ code: 'permission.denied', message: 'Forbidden' }, status);
+      }
       return jsonResponse({ items: [] });
     }) as typeof globalThis.fetch;
 
@@ -227,14 +229,17 @@ describe('FullFindingDetail linked evidence VOCs (#2531)', () => {
       await queryClient.invalidateQueries({ queryKey: ['entity-links', 'finding', FINDING_ID, 'evidence_of'] });
     });
     expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /VOC-101/ })).toHaveAttribute('href', `/vocs?view=inbox&selected=${VOC_A_ID}`);
+    vocAvailable = false;
 
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: ['voc', VOC_A_ID, 'evidence-ref'], refetchType: 'none' });
       queryClient.getQueryCache().onFocus();
     });
 
-    expect(readVoc).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('VOC-101')).toBeInTheDocument();
+    expect(await screen.findByTestId('linked-evidence-voc-restricted')).toBeInTheDocument();
+    expect(screen.queryByText('VOC-101')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /VOC-101/ })).not.toBeInTheDocument();
   });
   it('links an existing VOC via 기존 근거 연결 and refreshes 연결된 VOC without reload', async () => {
     const user = userEvent.setup();

@@ -2,14 +2,9 @@ import type { TaskDetailDto } from '@ap/feature-shared';
 import { type Query, type QueryClient, notifyManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import type { RereadFailure } from '../../../components/RereadFailedNotice';
-import { getTask } from '../../../lib/api/tasks';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
-import {
-  clearAnswer,
-  isFinalAnswer,
-  withdrawOnRefusal,
-  withdrawsRecord,
-} from '../../../lib/query/refused-read';
+import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
+import { clearAnswer, withdrawsRecord } from '../../../lib/query/refused-read';
 
 export const SURVEY_OUTCOME_PICKER_QUERY_KEY = ['tasks', 'survey-outcome-picker'] as const;
 
@@ -82,16 +77,24 @@ export function useSelectedOutcomeTask(
     setRetrying(null);
   }
   const query = useQuery<TaskDetailDto>({
-    queryKey: ['task', taskId] as const,
-    queryFn: ({ signal }) => getTask(taskId as string, signal),
+    ...taskDetailQueryOptions(taskId),
     enabled: active,
+    // The chooser confirms its selection with a fresh read on each activation.
     staleTime: 0,
-    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    behavior: withdrawOnRefusal<TaskDetailDto>(() => {
-      retireOutcomeTaskPickerPages(queryClient, options.systemId);
-      return [];
-    }),
   });
+  React.useLayoutEffect(() => {
+    if (!active) return;
+    const cache = queryClient.getQueryCache();
+    const selected = cache.find({ queryKey: taskDetailQueryOptions(taskId).queryKey, exact: true });
+    if (!selected) return;
+    // Retire scoped pages at settlement, before the chooser can clear the selection.
+    return cache.subscribe((event) => {
+      if (event.query === selected && event.type === 'updated' && event.action.type === 'error' &&
+          withdrawsRecord(event.action.error)) {
+        retireOutcomeTaskPickerPages(queryClient, options.systemId);
+      }
+    });
+  }, [active, options.systemId, queryClient, taskId]);
 
   const isIdle = !query.isFetching && !query.isPaused;
   const confirmed =

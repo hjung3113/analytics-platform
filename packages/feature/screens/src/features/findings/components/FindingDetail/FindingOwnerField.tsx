@@ -107,7 +107,7 @@ export function FindingOwnerField({
       );
       return response.data;
     },
-    enabled: editing && canSave && !writeDenied,
+    enabled: editing && canManage && !writeDenied,
     staleTime: 0,
     retry: false,
   });

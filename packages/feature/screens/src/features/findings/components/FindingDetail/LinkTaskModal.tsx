@@ -39,7 +39,7 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
     queryKey: ['tasks', 'finding-link-picker', finding.primary_managed_system_id] as const,
     queryFn: ({ signal }) =>
       listAllTasks({ managed_system_id: finding.primary_managed_system_id, signal }),
-    enabled: open && canSubmit,
+    enabled: open,
     staleTime: 30_000,
   });
   const candidates = React.useMemo(

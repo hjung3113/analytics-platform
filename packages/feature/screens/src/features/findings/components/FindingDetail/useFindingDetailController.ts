@@ -10,16 +10,15 @@ import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { FINDING_DECISION_RULES_COPY } from '../../../../lib/copy/finding-decisions';
 import { useMeBridge } from '../../../../lib/api/me';
-import { getTask } from '../../../../lib/api/tasks';
 import type { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
+import { taskDetailQueryOptions } from '../../../../lib/cross-system/taskDetailQueryOptions';
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../../lib/host/host-seam';
-import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import { useCheckQuery } from '../../../../lib/query/use-read';
 import type { RereadQuery } from '../../../../components/RereadFailedNotice';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
@@ -46,6 +45,7 @@ export interface FindingDetailController {
   linkedClusterQuery: ReturnType<typeof useVocClusterDetail>;
   linkedTaskQuery: UseQueryResult<TaskDetailDto>;
   canManage: boolean;
+  canWrite: boolean;
   handleMarkNotActionable: () => void;
   markNotActionableDisabled: boolean;
   notActionableHistory: string | null;
@@ -88,40 +88,32 @@ export function useFindingDetailController(
     () => new Map((managedSystemsQuery.data?.items ?? []).map((ms) => [ms.id, ms.name])),
     [managedSystemsQuery.data?.items],
   );
-  const canReadLinks = confirmed !== undefined;
-  const analyticsAreasQuery = useCheckQuery({
-    ...analyticsAreasCatalogQuery(finding.primary_managed_system_id),
-    enabled: canReadLinks,
-  });
+  const analyticsAreasQuery = useCheckQuery(analyticsAreasCatalogQuery(finding.primary_managed_system_id));
   const analyticsAreasById = React.useMemo(
     () => new Map((analyticsAreasQuery.data?.items ?? []).map((area) => [area.id, area.name])),
     [analyticsAreasQuery.data?.items],
   );
-  const linkedVocQuery = useVocDetail(finding.source_type === 'voc' ? finding.source_id : null, {
-    enabled: canReadLinks,
-  });
+  const linkedVocQuery = useVocDetail(finding.source_type === 'voc' ? finding.source_id : null);
   const linkedTaskQuery = useCheckQuery({
-    queryKey: ['task', finding.linked_task_id] as const,
-    queryFn: ({ signal }) => getTask(finding.linked_task_id as string, signal),
-    enabled: canReadLinks && finding.linked_task_id !== null,
-    staleTime: 30 * 1000,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
+    ...taskDetailQueryOptions(finding.linked_task_id),
+    enabled: finding.linked_task_id !== null,
   });
   const linkedClusterQuery = useVocClusterDetail(
     finding.source_type === 'voc_cluster' ? finding.source_id : null,
-    { enabled: canReadLinks },
   );
   const { key: statusIdempotencyKey, markConsumed: markStatusKeyConsumed } = useIdempotencyKey();
   const { notify, notifyError, notifySuccess, dismiss } = useHostSeam();
   const { data: me } = useMeBridge();
+  const isAdmin = me?.actor.role_level === 'admin';
   const managePermissionQuery = usePermissionCheckBridge({
     capability: 'finding.manage',
     managedSystemId: finding.primary_managed_system_id,
   });
 
   // finding.manage gates both CTAs (display hint only — backend is authoritative).
-  const canManage =
-    me?.actor.role_level === 'admin' || managePermissionQuery.data?.state === 'approved';
+  const approved = managePermissionQuery.data?.state === 'approved';
+  const canManage = isAdmin || approved;
+  const canWrite = confirmed !== undefined && (isAdmin || (approved && managePermissionQuery.isSuccess));
   const isSessionCurrent = captureApiSession();
   const statusMutation = useFindingStatusMutation({
     findingId: finding.id,
@@ -132,7 +124,7 @@ export function useFindingDetailController(
   });
 
   function handleMarkNotActionable(): void {
-    if (!confirmed || !canManage) return;
+    if (!confirmed || !canWrite) return;
     const previousStatus = confirmed.status;
     statusMutation.mutate(
       { status: 'not_actionable' },
@@ -178,7 +170,7 @@ export function useFindingDetailController(
   }
 
   const markNotActionableDisabled =
-    !canManage ||
+    !canWrite ||
     !confirmed ||
     statusMutation.isPending ||
     confirmed.status === 'not_actionable' ||
@@ -203,11 +195,13 @@ export function useFindingDetailController(
     linkedClusterQuery,
     linkedTaskQuery,
     canManage,
+    canWrite,
     handleMarkNotActionable,
     markNotActionableDisabled,
     notActionableHistory,
-    rereadQueries: canReadLinks
-      ? [managedSystemsQuery, linkedTaskQuery, linkedVocQuery, linkedClusterQuery, analyticsAreasQuery]
-      : [managedSystemsQuery],
+    rereadQueries: [
+      managedSystemsQuery, linkedTaskQuery, linkedVocQuery, linkedClusterQuery, analyticsAreasQuery,
+      ...(isAdmin ? [] : [managePermissionQuery]),
+    ],
   };
 }

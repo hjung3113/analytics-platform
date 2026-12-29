@@ -1,4 +1,4 @@
-import { apiPath } from '../../../lib/api/path';
+import { apiPath, withRequestedId } from '../../../lib/api/path';
 import { apiRequest } from '../../../lib/api/client';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { withdrawOnRefusal } from '../../../lib/query/refused-read';
@@ -14,7 +14,7 @@ export function useFindingDetail(id: string | null | undefined): UseQueryResult<
       const res = await apiRequest<FindingDto>(
         'GET',
         apiPath`/findings/${id as string}`,
-        findingDtoSchema,
+        withRequestedId(findingDtoSchema, id as string),
         { signal },
       );
       return res.data;

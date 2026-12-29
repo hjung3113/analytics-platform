@@ -23,6 +23,9 @@ import {
 import { type FindingDetailPartsProps, FindingDetail } from '../FindingDetailParts';
 import { FindingsScreen } from '../../../routes/FindingsScreen';
 import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
+import { findingSourceVoc, linkedTask, vocEvidence } from '../../../../../test/fixtures/finding-detail';
+import { useEditorTimerCleanup } from '../../../../../test/realEditor';
+import { TaskListScreen } from '../../../../tasks/routes/TaskListScreen';
 
 const FINDING_ID = '10000000-0000-0000-0000-000000000001';
 const WORKSPACE_ID = '90000000-0000-0000-0000-000000000009';
@@ -122,6 +125,10 @@ const TASK_REQ_LINKS: ListEntityLinksResponse = {
 
 type ScriptedResponse = { status: number; body: unknown };
 
+const outage = { status: 503, body: { code: 'internal.unexpected', message: 'Temporary outage' } };
+const refusal = { status: 403, body: { code: 'permission.denied', message: 'Forbidden' } };
+const rereadMessage = '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.';
+
 const ORIGINAL_FETCH = globalThis.fetch;
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -165,21 +172,28 @@ function Harness(props: Omit<FindingDetailPartsProps, 'children'>) {
 }
 
 describe('FindingDetailParts reread contract (#5016)', () => {
+  useEditorTimerCleanup();
+
   let findingQueue: ScriptedResponse[] = [];
   let highlightsQueue: ScriptedResponse[] = [];
   let clusterQueue: ScriptedResponse[] = [];
   let taskLinksQueue: ScriptedResponse[] = [];
   let commentsQueue: ScriptedResponse[] = [];
+  let permissionQueue: ScriptedResponse[] = [];
+  let candidatesQueue: ScriptedResponse[] = [];
+  let taskQueue: ScriptedResponse[] = [];
+  let evidenceLinks: ListEntityLinksResponse = { items: [], page: { has_more: false } };
   let listFinding = FINDING_DTO;
   let meRole: 'admin' | 'user' = 'user';
   let permissionState: 'approved' | 'denied' = 'approved';
 
   function installFetch(): void {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost');
       const path = url.pathname;
 
       if (path === `/findings/${FINDING_ID}`) {
+        if (init?.method === 'PATCH') return jsonResponse(200, FINDING_DTO);
         const next = findingQueue.shift();
         if (next) return jsonResponse(next.status, next.body);
         return jsonResponse(200, FINDING_DTO);
@@ -200,7 +214,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
           if (next) return jsonResponse(next.status, next.body);
           return jsonResponse(200, TASK_REQ_LINKS);
         }
-        return jsonResponse(200, { items: [], page: { has_more: false } });
+        return jsonResponse(200, evidenceLinks);
       }
       if (path === '/me') {
         return jsonResponse(200, {
@@ -215,11 +229,25 @@ describe('FindingDetailParts reread contract (#5016)', () => {
         });
       }
       if (path === '/me/permissions/check') {
+        const next = permissionQueue.shift();
+        if (next) return jsonResponse(next.status, next.body);
         return jsonResponse(200, {
           state: permissionState,
           decision: { allow: permissionState === 'approved' },
         });
       }
+      if (path === `/findings/${FINDING_ID}/owner-candidates`) {
+        const next = candidatesQueue.shift();
+        return next
+          ? jsonResponse(next.status, next.body)
+          : jsonResponse(200, { actors: [] });
+      }
+      if (path === `/tasks/${linkedTask.id}`) {
+        const next = taskQueue.shift();
+        return next ? jsonResponse(next.status, next.body) : jsonResponse(200, linkedTask);
+      }
+      if (path === '/tasks') return jsonResponse(200, { items: [{ ...linkedTask, primary_managed_system_id: SYSTEM_ID }], page: { has_more: false } });
+      if (path === `/vocs/${findingSourceVoc.id}`) return jsonResponse(200, findingSourceVoc);
       if (path === `/findings/${FINDING_ID}/comments`) {
         const next = commentsQueue.shift();
         if (next) return jsonResponse(next.status, next.body);
@@ -248,6 +276,10 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     clusterQueue = [];
     taskLinksQueue = [];
     commentsQueue = [];
+    permissionQueue = [];
+    candidatesQueue = [];
+    taskQueue = [];
+    evidenceLinks = { items: [], page: { has_more: false } };
     listFinding = FINDING_DTO;
     meRole = 'user';
     permissionState = 'approved';
@@ -464,7 +496,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     expect(screen.queryByRole('group', { name: '주요 실행' })).not.toBeInTheDocument();
   });
 
-  it('keeps a known Cluster label without refreshing the link while the Finding is unconfirmed', async () => {
+  it.each([403, 404])('withdraws the Cluster on %s while the Finding is unconfirmed', async (status) => {
     findingQueue = [
       { status: 200, body: FINDING_DTO },
       { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
@@ -475,15 +507,227 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     expect(await screen.findByText(CLUSTER_DTO.title)).toBeInTheDocument();
     await act(async () => { await client.invalidateQueries({ queryKey: ['finding', FINDING_ID], exact: true }); });
     expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+    const sourceHref = `/voc-clusters/${CLUSTER_ID}`;
+    expect(screen.getByRole('link', { name: /CLU-9001/ })).toHaveAttribute('href', sourceHref);
+    clusterQueue = [{ ...refusal, status }];
+    findingQueue = [outage, outage];
 
     await act(async () => {
       await client.invalidateQueries({ queryKey: ['voc-cluster', CLUSTER_ID], refetchType: 'none' });
       client.getQueryCache().onFocus();
     });
-    const fetches = vi.mocked(globalThis.fetch).mock.calls.filter(([input]) =>
-      new URL(String(input), 'http://localhost').pathname === `/voc-clusters/${CLUSTER_ID}`);
-    expect(fetches).toHaveLength(1);
-    expect(screen.getByText(CLUSTER_DTO.title)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(CLUSTER_DTO.title)).not.toBeInTheDocument());
+    expect(document.querySelector(`a[href="${sourceHref}"]`)).toBeNull();
+  });
+
+  it('closes writes during a permission outage, preserving the owner editor and typed note until retry', async () => {
+    const { client } = renderFinding();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
+    const owner = screen.getByRole('combobox', { name: '담당자' });
+    const save = screen.getByRole('button', { name: '저장' });
+    const { composer, submit } = await typeNote();
+    expect(save).toBeEnabled();
+    expect(submit).toBeEnabled();
+    permissionQueue = [outage];
+    await act(async () => { await client.invalidateQueries({ queryKey: ['permission-check'] }); });
+    await waitFor(() => expect(screen.getByTestId('mark-not-actionable-btn')).toBeDisabled());
+
+    for (const id of ['mark-not-actionable-btn', 'link-task-btn', 'request-task-btn', 'add-evidence-btn', 'link-evidence-btn']) {
+      expect(screen.getByTestId(id)).toBeDisabled();
+    }
+    expect(save).toBeDisabled();
+    expect(submit).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: '담당자' })).toBe(owner);
+    expect(composer).toHaveTextContent('다음 주에 다시 확인');
+    expect(screen.getAllByText(rereadMessage)).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(submit).toBeEnabled();
+    expect(composer).toHaveTextContent('다음 주에 다시 확인');
+  });
+
+  async function typeNote() {
+    const composer = await screen.findByTestId('progress-notes-composer');
+    const editorDom = composer.querySelector('.ProseMirror') as HTMLElement & {
+      editor: { commands: { setContent: (value: string) => void } };
+    };
+    act(() => { editorDom.editor.commands.setContent('다음 주에 다시 확인'); });
+    return { composer, submit: screen.getByRole('button', { name: '메모 추가' }) };
+  }
+
+  async function failFinding(client: QueryClient) {
+    findingQueue = [outage, outage];
+    await act(async () => { await client.invalidateQueries({ queryKey: ['finding', FINDING_ID], exact: true }); });
+    await screen.findByText(rereadMessage);
+  }
+
+  it.each(['owner and note', 'Task link', 'Task Request'] as const)('closes an open %s write when the Finding re-read fails', async (surface) => {
+    const { client } = renderFinding();
+    const user = userEvent.setup();
+    let submits: HTMLElement[];
+    if (surface === 'owner and note') {
+      await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
+      submits = [screen.getByRole('button', { name: '저장' }), (await typeNote()).submit];
+    } else if (surface === 'Task link') {
+      const open = await screen.findByTestId('link-task-btn');
+      await waitFor(() => expect(open).toBeEnabled());
+      await user.click(open);
+      const select = await screen.findByRole('combobox', { name: 'Task' });
+      select.focus();
+      await user.keyboard('{Enter}');
+      expect(await screen.findByRole('option', { name: new RegExp(linkedTask.display_id) })).toBeInTheDocument();
+      await user.keyboard('{Enter}');
+      submits = [screen.getByTestId('link-task-submit')];
+    } else {
+      const open = await screen.findByTestId('request-task-btn');
+      await waitFor(() => expect(open).toBeEnabled());
+      await user.click(open);
+      await user.type(screen.getByRole('textbox', { name: /요청 결과/ }), '조회 지연 원인 확인');
+      submits = [screen.getByTestId('request-task-submit')];
+    }
+    for (const submit of submits) expect(submit).toBeEnabled();
+    await failFinding(client);
+    for (const submit of submits) {
+      expect(submit).toBeInTheDocument();
+      expect(submit).toBeDisabled();
+    }
+  });
+
+  it('retries owner candidates during a Finding outage and reopens save after recovery', async () => {
+    const { client } = renderFinding();
+    const user = userEvent.setup();
+    candidatesQueue = [outage];
+    await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
+    await screen.findByText('담당자 후보를 불러오지 못했습니다.');
+    const candidateRetry = screen.getByRole('button', { name: '다시 시도' });
+    await failFinding(client);
+    const save = screen.getByRole('button', { name: '저장' });
+    await user.click(candidateRetry);
+    await screen.findByText('지정할 수 있는 담당자가 없습니다.');
+    expect(save).toBeDisabled();
+    expect(vi.mocked(globalThis.fetch).mock.calls.filter(([input]) =>
+      new URL(String(input), 'http://localhost').pathname.endsWith('/owner-candidates'))).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    await waitFor(() => expect(save).not.toBeInTheDocument());
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([input, init]) =>
+      new URL(String(input), 'http://localhost').pathname === `/findings/${FINDING_ID}` &&
+      init?.method === 'PATCH')).toBe(true);
+  });
+
+  it('drops the retained Finding and its dependent reads after refusal', async () => {
+    const { client } = renderFinding();
+    await screen.findByRole('link', { name: /CLU-9001/ });
+    await failFinding(client);
+    findingQueue = [refusal, refusal];
+    await act(async () => { await client.invalidateQueries({ queryKey: ['finding', FINDING_ID], exact: true }); });
+    await waitFor(() => expect(screen.queryByText(FINDING_DTO.summary)).not.toBeInTheDocument());
+    expect(screen.queryByRole('link', { name: /CLU-9001|TREQ-401/ })).not.toBeInTheDocument();
+    vi.mocked(globalThis.fetch).mockClear();
+    await act(async () => {
+      await client.invalidateQueries({ refetchType: 'none' });
+      client.getQueryCache().onFocus();
+    });
+    const paths = vi.mocked(globalThis.fetch).mock.calls.map(([input]) => new URL(String(input), 'http://localhost').pathname);
+    expect(paths.every((path) => path === `/findings/${FINDING_ID}`)).toBe(true);
+  });
+
+  it('keeps navigable links after the Finding, requested links and highlights fail', async () => {
+    findingQueue = [{ status: 200, body: { ...FINDING_DTO, linked_task_id: linkedTask.id } }];
+    highlightsQueue = [{ status: 200, body: { items: [
+      { ...vocEvidence, finding_id: FINDING_ID, source_id: findingSourceVoc.id },
+    ] } }];
+    evidenceLinks = {
+      ...TASK_REQ_LINKS,
+      items: [{
+        id: '82000000-0000-0000-0000-000000000082',
+        source_type: 'voc',
+        source_id: findingSourceVoc.id,
+        target_type: 'finding',
+        target_id: FINDING_ID,
+        relation_type: 'evidence_of',
+        visibility: 'internal_only',
+        visibility_state: 'allowed',
+        status: 'active',
+        managed_system_id: SYSTEM_ID,
+        created_by: ACTOR_ID,
+        created_at: '2026-07-10T00:00:00.000Z',
+        updated_at: null,
+      }],
+    };
+    const { client } = renderFinding();
+    await screen.findByRole('link', { name: new RegExp(findingSourceVoc.title) });
+    await screen.findByRole('link', { name: /TASK-3301/ });
+    await screen.findByRole('link', { name: /CLU-9001/ });
+    await screen.findByTestId('evidence-source-id');
+    await screen.findByRole('link', { name: /TREQ-401/ });
+    highlightsQueue = [outage];
+    taskLinksQueue = [outage];
+    await failFinding(client);
+    await act(async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['entity-links', 'finding', FINDING_ID, 'requested_task'] }),
+        client.invalidateQueries({ queryKey: ['finding', FINDING_ID, 'evidence-highlights'] }),
+      ]);
+    });
+    expect(screen.getByRole('link', { name: /TREQ-401/ })).toHaveAttribute('href', `/tasks?view=requests&param=${TASK_REQ_ID}`);
+    expect(screen.getByRole('link', { name: /TASK-3301/ })).toHaveAttribute('href', `/tasks?view=backlog&param=${linkedTask.id}`);
+    expect(screen.getByRole('link', { name: /CLU-9001/ })).toHaveAttribute('href', `/voc-clusters/${CLUSTER_ID}`);
+    expect(screen.getByRole('link', { name: new RegExp(findingSourceVoc.title) })).toHaveAttribute(
+      'href', `/vocs?view=inbox&selected=${findingSourceVoc.id}`,
+    );
+    expect(screen.getByTestId('evidence-source-id')).toHaveAttribute('href', `/vocs?view=inbox&selected=${findingSourceVoc.id}`);
+  });
+
+  it.each(['list', 'Finding'] as const)('retries a transient Task read with the %s observer mounted last', async (last) => {
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+    const { seam } = makeSeam();
+    seam.useSearch = () => ({ param: linkedTask.id });
+    findingQueue = [{ status: 200, body: { ...FINDING_DTO, linked_task_id: linkedTask.id } }];
+    const scene = (both: boolean) => (
+      <QueryClientProvider client={client}>
+        <HostSeamProvider value={seam}>
+          {(both || last === 'Finding') && <TaskListScreen view="backlog" autoSelect={false} renderDetail={() => null} />}
+          {(both || last === 'list') && <Harness findingId={FINDING_ID} onClose={() => {}} />}
+        </HostSeamProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(scene(false));
+    const queryKey = ['task', linkedTask.id];
+    await waitFor(() => expect(client.getQueryData(queryKey)).toMatchObject({ id: linkedTask.id }));
+    rerender(scene(true));
+    await screen.findByRole('link', { name: /TASK-3301/ });
+    const refreshed = { ...linkedTask, title: 'Updated Task title' };
+    taskQueue = [outage, { status: 200, body: refreshed }];
+    await act(async () => { await client.refetchQueries({ queryKey, exact: true }); });
+    expect(await screen.findByRole('link', { name: /Updated Task title/ })).toBeInTheDocument();
+    expect(taskQueue).toHaveLength(0);
+  });
+
+  it.each(['Finding', 'Cluster'] as const)('rejects a wrong %s identity on first read and re-read', async (record) => {
+    const wrongId = 'aa000000-0000-4000-8000-000000000001';
+    const isFinding = record === 'Finding';
+    const right = isFinding ? FINDING_DTO : CLUSTER_DTO;
+    const wrong = { ...right, id: wrongId, title: 'Wrong record title' };
+    const responses = [{ status: 200, body: wrong }, { status: 200, body: right }, { status: 200, body: wrong }];
+    if (isFinding) findingQueue = responses;
+    else clusterQueue = responses;
+    const key = [isFinding ? 'finding' : 'voc-cluster', right.id];
+    const { client } = renderFinding();
+    await waitFor(() => expect(client.getQueryState(key)?.status).toBe('error'));
+    expect(client.getQueryData(key)).toBeUndefined();
+    expect(screen.queryByText(wrong.title)).not.toBeInTheDocument();
+    await act(async () => { await client.invalidateQueries({ queryKey: key, exact: true }); });
+    expect((await screen.findAllByText(right.title)).length).toBeGreaterThan(0);
+    await act(async () => { await client.invalidateQueries({ queryKey: key, exact: true }); });
+    expect(await screen.findByText(rereadMessage)).toBeInTheDocument();
+    expect(screen.queryByText(wrong.title)).not.toBeInTheDocument();
+    expect(client.getQueryData(key)).toMatchObject({ id: right.id });
+    if (isFinding) expect(screen.getByTestId('mark-not-actionable-btn')).toBeDisabled();
   });
 
   it('keeps an open Task Request draft and disables its submission while links are unconfirmed', async () => {

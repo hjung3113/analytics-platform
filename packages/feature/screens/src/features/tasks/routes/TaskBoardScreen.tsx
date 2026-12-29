@@ -5,7 +5,6 @@ import { ListStateMessage } from '../../../components/ListStateMessage';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { listMilestones } from '../../../lib/api/milestones';
-import { getTask } from '../../../lib/api/tasks';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '../../../lib/copy/enum-labels';
 import { LIST_SEARCH_EMPTY_LABEL, LIST_SEARCH_PLACEHOLDER } from '../../../lib/copy/list-search';
@@ -22,9 +21,9 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { formatCount } from '../../../lib/format/count';
 import { HostLink, useHostNavigate, useHostSeam, useHostSearch } from '../../../lib/host/host-seam';
 import { searchHref } from '../../../lib/host/search';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
-import { type TaskDetailDto, type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
+import { type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
@@ -325,12 +324,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     },
   );
   const detailQuery = useQuery({
-    queryKey: ['task', selectedId],
-    queryFn: ({ signal }) => getTask(selectedId as string, signal),
+    ...taskDetailQueryOptions(selectedId),
     enabled: selectedId !== null,
-    staleTime: 30_000,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
-    retry: false,
   });
   React.useEffect(() => {
     const detail = detailQuery.data;

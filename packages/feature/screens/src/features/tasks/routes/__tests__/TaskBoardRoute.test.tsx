@@ -916,10 +916,12 @@ describe('TaskBoardRoute', () => {
     );
     const error = await screen.findByText('Task 상세를 불러오지 못했습니다.');
     expect(error.closest('[aria-live="polite"]')).toContainElement(error);
+    expect(api.getTask).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
 
-    await waitFor(() => expect(api.getTask).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.getTask).toHaveBeenCalledTimes(4));
+    expect(await screen.findByText('Task 상세를 불러오지 못했습니다.')).toBeInTheDocument();
   });
 
   it('refreshes the selected detail after moving a task from done to released', async () => {

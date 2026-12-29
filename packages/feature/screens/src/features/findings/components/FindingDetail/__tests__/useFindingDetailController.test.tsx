@@ -142,6 +142,7 @@ function mockPermissionGate(opts: {
   } as unknown as UseQueryResult<MeResponse>);
   vi.mocked(usePermissionCheck).mockReturnValue({
     data: { state: opts.state },
+    isSuccess: true,
   } as unknown as UseQueryResult<PermissionCheckResponse>);
 }
 
@@ -237,7 +238,7 @@ describe('useFindingDetailController', () => {
     const { result } = renderController(FINDING_FROM_VOC);
     await waitFor(() => expect(result.current.linkedVocQuery.data).toMatchObject({ title: '연관 VOC' }));
     expect(result.current.linkedVocQuery.data).toHaveProperty('display_id', 'VOC-77');
-    expect(useVocDetail).toHaveBeenCalledWith(IDS.voc, { enabled: true });
+    expect(useVocDetail).toHaveBeenCalledWith(IDS.voc);
   });
 
   it('linked Cluster title/display fall through from the cluster query, id-gated (#1174b)', async () => {
@@ -254,12 +255,12 @@ describe('useFindingDetailController', () => {
     });
     await waitFor(() => expect(result.current.linkedClusterQuery.data?.title).toBe('결제 실패 클러스터'));
     expect(result.current.linkedClusterQuery.data?.display_id ?? null).toBe('CLU-9001');
-    expect(useVocClusterDetail).toHaveBeenCalledWith(IDS.cluster, { enabled: true });
+    expect(useVocClusterDetail).toHaveBeenCalledWith(IDS.cluster);
   });
 
   it('issues no cluster read for a VOC-sourced Finding and leaves cluster fields null', () => {
     const { result } = renderController(FINDING_FROM_VOC);
-    expect(useVocClusterDetail).toHaveBeenCalledWith(null, { enabled: true });
+    expect(useVocClusterDetail).toHaveBeenCalledWith(null);
     expect(result.current.linkedClusterQuery.data?.title ?? null).toBeNull();
     expect(result.current.linkedClusterQuery.data?.display_id ?? null).toBeNull();
   });

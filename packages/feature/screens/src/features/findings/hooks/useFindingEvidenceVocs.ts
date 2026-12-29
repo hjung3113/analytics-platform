@@ -51,7 +51,7 @@ export function useFindingEvidenceVocs(findingId: string) {
     behavior: withdrawOnRefusal<ListEntityLinksResponse>(),
     retry: false,
   });
-  // Keep observers for the displayed titles, but only a confirmed link can enable a read.
+  // Each VOC read checks its own access even when the links re-read fails.
   const links = linksQuery.data ?? [];
   const allowedVocIds = [
     ...new Set(
@@ -79,7 +79,6 @@ export function useFindingEvidenceVocs(findingId: string) {
         );
         return res.data;
       },
-      enabled: linksQuery.isSuccess,
       staleTime: EVIDENCE_LINKS_STALE_TIME_MS,
       behavior: withdrawOnRefusal<VocDetailResult>(),
       retry: shouldRetryDetailRead,
@@ -89,6 +88,6 @@ export function useFindingEvidenceVocs(findingId: string) {
   return {
     linksQuery,
     vocQueryById: new Map(allowedVocIds.map((vocId, index) => [vocId, vocQueries[index]])),
-    rereadQueries: [linksQuery, ...(linksQuery.isSuccess ? vocQueries : [])],
+    rereadQueries: [linksQuery, ...vocQueries],
   };
 }

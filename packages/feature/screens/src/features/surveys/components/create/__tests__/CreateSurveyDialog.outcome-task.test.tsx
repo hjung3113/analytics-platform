@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ getQueryCache: () => ({ findAll: () => [] }) }),
+  useQueryClient: () => ({ getQueryCache: () => ({ find: () => undefined, findAll: () => [] }) }),
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
     if (queryKey[0] === 'managed-systems') {
       return {

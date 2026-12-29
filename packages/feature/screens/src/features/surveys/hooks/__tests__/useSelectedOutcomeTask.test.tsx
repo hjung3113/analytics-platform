@@ -83,6 +83,29 @@ afterEach(() => {
 });
 
 describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
+  it('retires the picker cache at refusal settlement before the selection can be cleared', async () => {
+    const taskKey = ['task', OUTCOME_TASK.id];
+    const pickerKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, SYSTEM_ID, 'cached-search'];
+    const client = createFeatureQueryClient();
+    client.setQueryData(pickerKey, { items: [OUTCOME_TASK], page: { has_more: false } });
+    let refused = false;
+    vi.stubGlobal('fetch', vi.fn(async () => refused
+      ? json({ code: 'permission.denied', message: 'Forbidden' }, 403)
+      : json(OUTCOME_TASK)));
+    render(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.getQueryState(taskKey)?.status).toBe('success'));
+    refused = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: taskKey, exact: true });
+      expect(client.getQueryState(taskKey)?.status).toBe('error');
+      expect(client.getQueryData(pickerKey)).toBeUndefined();
+    });
+  });
+
   it('retires the Builder SurveySettings picker page and unobserved search pages on 403 exact read without reverting on observer unmount', async () => {
     const user = userEvent.setup();
     let refused = false;

@@ -3,7 +3,7 @@ import { ProgressNotesSection } from '../../cross-system/progress-notes/Progress
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { useMeBridge } from '../../../lib/api/me';
 import { getMilestone } from '../../../lib/api/milestones';
-import { assignTaskMilestone, assignTaskResponsibility, getTask } from '../../../lib/api/tasks';
+import { assignTaskMilestone, assignTaskResponsibility } from '../../../lib/api/tasks';
 import { isPermissionDenied } from '../../../lib/api/types';
 import {
   TASK_PRIORITY_LABELS,
@@ -19,7 +19,7 @@ import type { DetailParts, DetailPartsOptions } from '../../../lib/host/detail-p
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostSeam, useHostTitle } from '../../../lib/host/host-seam';
 import { searchHref } from '../../../lib/host/search';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { taskDetailQueryOptions } from '../../../lib/cross-system/taskDetailQueryOptions';
 import type { TaskDetailDto, TaskStatus } from '@ap/feature-shared';
 import {
   InternalTaskBadge,
@@ -188,10 +188,7 @@ export function useTaskDetailParts({
     at: number;
   } | null>(null);
   const taskQuery = useQuery({
-    queryKey: ['task', taskId] as const,
-    queryFn: ({ signal }) => getTask(taskId, signal),
-    staleTime: 30 * 1000,
-    behavior: withdrawOnRefusal<TaskDetailDto>(),
+    ...taskDetailQueryOptions(taskId),
   });
   const documentTitle =
     taskQuery.isSuccess && !taskQuery.isFetching && taskQuery.data?.id === taskId

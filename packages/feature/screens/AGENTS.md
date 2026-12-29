@@ -26,7 +26,7 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 - When the same override or hard-coded value repeats, add a shared token, variant or component instead of repeating it.
 - The root Radix rule (`@radix-ui/*` only in `@ap/ui`) is enforced here by `pnpm --filter @ap/platform-api-ops check:boundaries`.
-- Read hooks (`lib/query/use-read.ts`) return the raw result. Draw retained answers in `ReadContent` using `shown` and group the record's reads in one `ReadContentRegion` for its retry notice. Actions in the drawing callback require `confirmed`. The hook rule rejects calls inside the callback. A rendered component can still misuse `shown` for an action, so cover action availability during failed re-reads in its tests.
+- Read hooks return raw results. Draw `shown` in `ReadContent` and group reads in one `ReadContentRegion` for retry. A transient failure or 401 can keep an answer and its links and independently authorized GETs. A final refusal withdraws all three. A write and its opener require `confirmed` for each record used in the decision and a successful permission check for non-Admins. Keep open forms and drafts. Undo uses the person's own write snapshot. Keep existing selection, address and focus effect conditions. Hooks stay outside drawing callbacks. Test write availability during failed re-reads.
 
 ## Design rules
 
