@@ -8,6 +8,7 @@ import { readableActorLabel } from '../../../../lib/cross-system/actor-labels';
 import { useVocClusterDetail } from '../../../voc-cluster/hooks/useVocClusterDetail';
 import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
+import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { FINDING_DECISION_RULES_COPY } from '../../../../lib/copy/finding-decisions';
 import { useMeBridge } from '../../../../lib/api/me';
 import type { ApiError } from '../../../../lib/api/types';
@@ -26,6 +27,7 @@ import { createDecisionUndoToastAction } from '@ap/ui';
 import type { UseQueryResult } from '@tanstack/react-query';
 import * as React from 'react';
 import { useFindingStatusMutation } from '../../hooks/useFindingStatusMutation';
+import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 
 export interface FindingDetailController {
   sections: { id: string; label: string }[];
@@ -46,7 +48,9 @@ export interface FindingDetailController {
   linkedTaskQuery: UseQueryResult<TaskDetailDto>;
   canManage: boolean;
   canWrite: boolean;
+  recordReading: boolean;
   handleMarkNotActionable: () => void;
+  markNotActionableBusy: boolean;
   markNotActionableDisabled: boolean;
   notActionableHistory: string | null;
   rereadQueries: RereadQuery[];
@@ -125,54 +129,61 @@ export function useFindingDetailController(
 
   function handleMarkNotActionable(): void {
     if (!confirmed || markNotActionableDisabled) return;
-    const previousStatus = confirmed.status;
-    statusMutation.mutate(
-      { status: 'not_actionable' },
-      {
-        onSuccess: () => {
-          if (!isSessionCurrent()) return;
-          markStatusKeyConsumed();
-          setNotActionableHistory(FINDING_DECISION_RULES_COPY.markedHistory);
-          if (!notify) {
-            notifySuccess(FINDING_DECISION_RULES_COPY.markedSuccess);
-            return;
-          }
-          if (previousStatus !== 'active') {
-            notify({ tone: 'success', message: FINDING_DECISION_RULES_COPY.markedSuccess });
-            return;
-          }
-          let noticeId = '';
-          noticeId = notify({
-            tone: 'success',
-            variant: 'undo',
-            message: FINDING_DECISION_RULES_COPY.markedSuccess,
-            action: createDecisionUndoToastAction({
-              kind: 'reversible',
-              onUndo: () => {
-                dismiss?.(noticeId);
-                statusMutation.mutate(
-                  { status: previousStatus },
-                  {
-                    onSuccess: () => {
-                      if (!isSessionCurrent()) return;
-                      markStatusKeyConsumed();
-                      setNotActionableHistory(FINDING_DECISION_RULES_COPY.restoredHistory);
-                      notifySuccess(FINDING_DECISION_RULES_COPY.restoredSuccess);
-                    },
-                  },
-                );
-              },
-            }),
-          });
-        },
-      },
-    );
+    void markNotActionable(confirmed.status);
   }
 
+  async function markNotActionable(previousStatus: FindingDto['status']): Promise<void> {
+    try {
+      await statusMutation.mutateAsync({ status: 'not_actionable' }, {
+        onSuccess: () => {
+          if (isSessionCurrent()) setNotActionableHistory(FINDING_DECISION_RULES_COPY.markedHistory);
+        },
+      });
+    } catch {
+      return; // The mutation reports write failures.
+    }
+    if (!isSessionCurrent()) return;
+    markStatusKeyConsumed();
+    if (!notify) {
+      notifySuccess(FINDING_DECISION_RULES_COPY.markedSuccess);
+      return;
+    }
+    if (previousStatus !== 'active') {
+      notify({ tone: 'success', message: FINDING_DECISION_RULES_COPY.markedSuccess });
+      return;
+    }
+    const undoKey = mintIdempotencyKey();
+    let noticeId = '';
+    noticeId = notify({
+      tone: 'success',
+      variant: 'undo',
+      message: FINDING_DECISION_RULES_COPY.markedSuccess,
+      action: createDecisionUndoToastAction({
+        kind: 'reversible',
+        onUndo: async () => {
+          if (!isSessionCurrent()) return;
+          dismiss?.(noticeId);
+          try {
+            await statusMutation.mutateAsync({ status: previousStatus, writeKey: undoKey }, {
+              onSuccess: () => {
+                if (isSessionCurrent()) setNotActionableHistory(FINDING_DECISION_RULES_COPY.restoredHistory);
+              },
+            });
+          } catch {
+            return; // The mutation reports write failures.
+          }
+          if (isSessionCurrent()) notifySuccess(FINDING_DECISION_RULES_COPY.restoredSuccess);
+        },
+      }),
+    });
+  }
+
+  const recordReading = useFindingReadBusy(finding.id);
+  const markNotActionableBusy = statusMutation.isPending || recordReading;
   const markNotActionableDisabled =
     !canWrite ||
     !confirmed ||
-    statusMutation.isPending ||
+    markNotActionableBusy ||
     confirmed.status === 'not_actionable' ||
     confirmed.status === 'converted' ||
     confirmed.status === 'archived';
@@ -196,7 +207,9 @@ export function useFindingDetailController(
     linkedTaskQuery,
     canManage,
     canWrite,
+    recordReading,
     handleMarkNotActionable,
+    markNotActionableBusy,
     markNotActionableDisabled,
     notActionableHistory,
     rereadQueries: [

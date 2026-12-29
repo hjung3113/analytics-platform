@@ -1,3 +1,4 @@
+import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { ApiError } from '../../../../lib/api/types';
@@ -44,6 +45,7 @@ import {
   useAddEvidenceHighlightMutation,
   useAttachSurveyEvidenceMutation,
 } from '../../hooks/useEvidenceMutations';
+import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 import { surveyEvidenceCandidatesKey, useSurveyEvidenceCandidates } from '../../hooks/useSurveyEvidence';
 import { SurveyEvidencePicker } from './SurveyEvidencePicker';
 import { VocSourcePicker } from './VocSourcePicker';
@@ -94,8 +96,9 @@ export function AddEvidenceModal({
   const { notifyError, notifySuccess } = useHostSeam();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const queryClient = useQueryClient();
-  const surveyMutation = useAttachSurveyEvidenceMutation(findingId);
-  const [surveyPending, setSurveyPending] = useState(false);
+  const isSessionCurrent = captureApiSession();
+  const recordReading = useFindingReadBusy(findingId);
+  const surveyMutation = useAttachSurveyEvidenceMutation(findingId, () => notifySuccess(SURVEY_COPY.success));
   const [surveyId, setSurveyId] = useState<string | null>(null);
   const [approvedExcerptId, setApprovedExcerptId] = useState<string | null>(null);
   const [surveyError, setSurveyError] = useState<string | null>(null);
@@ -131,6 +134,10 @@ export function AddEvidenceModal({
   const mutation = useAddEvidenceHighlightMutation({
     findingId,
     idempotencyKey,
+    onSuccess: () => {
+      markConsumed();
+      notifySuccess('근거가 추가되었습니다.');
+    },
     onError: (err: ApiError) => {
       notifyError(errorMapper(err.envelope).message);
     },
@@ -149,12 +156,10 @@ export function AddEvidenceModal({
   }
 
   function handleSubmit(values: AddEvidenceHighlightRequest): void {
-    if (!canSubmit || mutation.isPending) return;
+    if (!canSubmit || isSubmitting) return;
     mutation.mutate(values, {
       onSuccess: () => {
-        markConsumed();
-        closeAndReset();
-        notifySuccess('근거가 추가되었습니다.');
+        if (isSessionCurrent()) closeAndReset();
       },
     });
   }
@@ -192,7 +197,7 @@ export function AddEvidenceModal({
   }
 
   async function submitSurvey(): Promise<void> {
-    if (!canSubmit || !canAttachSurveyExcerpt || approvedExcerptId === null || submitting.current) return;
+    if (!canSubmit || isSubmitting || !canAttachSurveyExcerpt || approvedExcerptId === null || submitting.current) return;
     const body = {
       approved_excerpt_id: approvedExcerptId,
       sentiment: form.getValues('sentiment') ?? null,
@@ -203,31 +208,28 @@ export function AddEvidenceModal({
       attempt.current = { signature, key: mintIdempotencyKey() };
     }
     submitting.current = true;
-    setSurveyPending(true);
     const currentSession = session.current;
     setSurveyError(null);
     try {
       await surveyMutation.mutateAsync({ body, idempotencyKey: attempt.current.key });
-      if (session.current === currentSession) {
+      if (isSessionCurrent() && session.current === currentSession) {
         closeAndReset();
-        notifySuccess(SURVEY_COPY.success);
       }
     } catch (error) {
-      if (session.current !== currentSession) return;
+      if (!isSessionCurrent() || session.current !== currentSession) return;
       if (error instanceof ApiError && [404, 422].includes(error.status)) {
         changeSelection(null);
         setSurveyError(SURVEY_COPY.revoked);
-        await queryClient.resetQueries({ queryKey: surveyEvidenceCandidatesKey(surveyId) });
+        void queryClient.resetQueries({ queryKey: surveyEvidenceCandidatesKey(surveyId) });
       } else {
         setSurveyError(SURVEY_COPY.attachError);
       }
     } finally {
       submitting.current = false;
-      setSurveyPending(false);
     }
   }
 
-  const isSubmitting = mutation.isPending || surveyPending;
+  const isSubmitting = mutation.isPending || surveyMutation.isPending || recordReading;
   useEffect(() => {
     if (!open || isSubmitting) return;
     if (surveyError) surveyErrorAlert.current?.focus();
@@ -428,6 +430,7 @@ export function AddEvidenceModal({
             ref={submitButton}
             type="submit"
             form="add-evidence-form"
+            aria-busy={isSubmitting}
             disabled={
               !canSubmit || isSubmitting ||
               (watchedSourceType === 'survey_response' && !canAttachSurveyExcerpt)

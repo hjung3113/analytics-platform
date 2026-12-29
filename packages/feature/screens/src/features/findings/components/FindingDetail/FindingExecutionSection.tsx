@@ -224,10 +224,12 @@ export function FindingExecutionRequestDraftSlot({
 export function FindingExecutionRequestActions({
   controller,
   canManage,
+  recordReading = false,
   linkedTaskId,
 }: {
   controller: FindingExecutionSectionController;
   canManage: boolean;
+  recordReading?: boolean;
   linkedTaskId: string | null;
 }): React.ReactElement | null {
   const { canLink } = useHostSeam();
@@ -267,7 +269,8 @@ export function FindingExecutionRequestActions({
         variant="primary"
         size="sm"
         onClick={() => setRequestTaskOpen(true)}
-        disabled={!canManage}
+        disabled={!canManage || recordReading}
+        aria-busy={recordReading}
         data-testid="request-task-btn"
       >
         Task 요청

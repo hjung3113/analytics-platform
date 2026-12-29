@@ -1,3 +1,4 @@
+import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import type { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
@@ -18,6 +19,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { useLinkEvidenceMutation } from '../../hooks/useEvidenceMutations';
+import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 import { VocSourcePicker } from './VocSourcePicker';
 
 // ── Link Existing Evidence modal ──────────────────────────────────────────────
@@ -39,6 +41,8 @@ export function LinkEvidenceModal({
 }: LinkEvidenceModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
+  const isSessionCurrent = captureApiSession();
+  const recordReading = useFindingReadBusy(findingId);
 
   const form = useForm<LinkEvidenceRequest>({
     resolver: zodResolver(linkEvidenceRequestSchema, { errorMap: koreanZodErrorMap }),
@@ -52,6 +56,10 @@ export function LinkEvidenceModal({
   const mutation = useLinkEvidenceMutation({
     findingId,
     idempotencyKey,
+    onSuccess: () => {
+      markConsumed();
+      notifySuccess('근거가 연결되었습니다.');
+    },
     onError: (err: ApiError) => {
       notifyError(errorMapper(err.envelope).message);
     },
@@ -64,12 +72,10 @@ export function LinkEvidenceModal({
   }
 
   function handleSubmit(values: LinkEvidenceRequest): void {
-    if (!canSubmit || mutation.isPending) return;
+    if (!canSubmit || isSubmitting) return;
     mutation.mutate(values, {
       onSuccess: () => {
-        markConsumed();
-        closeAndReset();
-        notifySuccess('근거가 연결되었습니다.');
+        if (isSessionCurrent()) closeAndReset();
       },
     });
   }
@@ -83,7 +89,7 @@ export function LinkEvidenceModal({
     }
   }
 
-  const isSubmitting = mutation.isPending;
+  const isSubmitting = mutation.isPending || recordReading;
 
   return (
     <Dialog
@@ -140,6 +146,7 @@ export function LinkEvidenceModal({
           <Button
             type="submit"
             form="link-evidence-form"
+            aria-busy={isSubmitting}
             disabled={!canSubmit || isSubmitting}
             data-testid="link-evidence-submit"
           >

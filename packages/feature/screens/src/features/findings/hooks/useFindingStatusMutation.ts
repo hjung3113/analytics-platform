@@ -4,7 +4,6 @@ import { apiRequest, captureApiSession } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
-import { useRefreshSavedReads } from '../../../lib/query/use-refresh-saved-reads';
 import { type PatchFindingResponse, type PatchFindingRequest, patchFindingResponseSchema } from '@ap/feature-shared';
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -15,33 +14,32 @@ export interface UseFindingStatusMutationArgs {
   onError?: (err: ApiError) => void;
 }
 
+type FindingStatusWrite = PatchFindingRequest & { writeKey?: string };
+
 export function useFindingStatusMutation(
   args: UseFindingStatusMutationArgs,
-): UseMutationResult<PatchFindingResponse, ApiError, PatchFindingRequest> {
+): UseMutationResult<PatchFindingResponse, ApiError, FindingStatusWrite> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
-  const refreshSavedReads = useRefreshSavedReads();
   const isSessionCurrent = captureApiSession();
 
-  return useMutation<PatchFindingResponse, ApiError, PatchFindingRequest>({
-    mutationFn: async (body) => {
+  return useMutation<PatchFindingResponse, ApiError, FindingStatusWrite>({
+    mutationFn: async ({ writeKey, ...body }) => {
       const res = await apiRequest('PATCH', apiPath`/findings/${findingId}`, patchFindingResponseSchema, {
         body,
-        idempotencyKey,
+        idempotencyKey: writeKey ?? idempotencyKey,
         isSessionCurrent,
       });
       return res.data;
     },
-    onSuccess: async (data) => {
+    onSuccess: (data) => {
       if (!isSessionCurrent()) return;
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
-      await refreshSavedReads(
-        { queryKey: ['finding', findingId] },
-        { queryKey: ['findings'] },
-        { queryKey: progressNotesQueryKey({ kind: 'finding', id: findingId }) },
-      );
-      if (isSessionCurrent()) onSuccess?.(data);
+      void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
+      void queryClient.invalidateQueries({ queryKey: ['findings'] });
+      void queryClient.invalidateQueries({ queryKey: progressNotesQueryKey({ kind: 'finding', id: findingId }) });
+      onSuccess?.(data);
     },
     onError: (error) => {
       if (isSessionCurrent()) onError?.(error);

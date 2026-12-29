@@ -1,4 +1,4 @@
-import { personFallbackLabel } from '@ap/ui';
+import { isFocusUnclaimed, personFallbackLabel } from '@ap/ui';
 import { apiPath } from '../../../../lib/api/path';
 import { resolveActors } from '../../../../lib/api/actors';
 import { apiRequest, captureApiSession } from '../../../../lib/api/client';
@@ -6,12 +6,14 @@ import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { FINDING_RESPONSIBILITY_COPY as COPY } from '../../../../lib/copy/finding-responsibility';
+import { FINDING_SAVE_COPY } from '../../../../lib/copy/finding-saves';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { shortId } from '../../../../lib/identity';
+import { useHostSeam } from '../../../../lib/host/host-seam';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
-import { useRefreshSavedReads } from '../../../../lib/query/use-refresh-saved-reads';
+import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 import {
   type FindingDto,
   findingOwnerCandidatesSchema,
@@ -121,7 +123,8 @@ export function FindingOwnerField({
   const teamId = finding.owner_team_id;
   const selectionUnavailable = actorSelectionUnavailable ||
     (value.startsWith('team:') && value !== `team:${teamId}`);
-  const refreshSavedReads = useRefreshSavedReads();
+  const recordReading = useFindingReadBusy(finding.id);
+  const { notifySuccess } = useHostSeam();
   const team = useQuery({
     queryKey: ['actors-resolve', [], teamId ? [teamId] : []],
     enabled: !!teamId,
@@ -158,21 +161,14 @@ export function FindingOwnerField({
           isSessionCurrent,
         })
       ).data,
-    onSuccess: async (_, { owner, displayName }) => {
+    onSuccess: () => {
       if (!isSessionCurrent()) return;
       markConsumed();
-      setSavedOwner(owner.owner_actor_id && displayName
-        ? { id: owner.owner_actor_id, displayName }
-        : null);
+      notifySuccess(FINDING_SAVE_COPY.owner);
       invalidateNavCounts(client);
-      await refreshSavedReads(
-        { queryKey: ['finding', finding.id] },
-        { queryKey: ['findings'] },
-        { queryKey: ['home'] },
-      );
-      if (!isSessionCurrent()) return;
-      restoreFocusRef.current = true;
-      setEditing(false);
+      void client.invalidateQueries({ queryKey: ['finding', finding.id] });
+      void client.invalidateQueries({ queryKey: ['findings'] });
+      void client.invalidateQueries({ queryKey: ['home'] });
     },
     onError: (error) => {
       if (isSessionCurrent() && isIneligibleOwnerError(error)) {
@@ -197,7 +193,8 @@ export function FindingOwnerField({
     restoreFocusRef.current = true;
     setEditing(false);
   }
-  const saveDisabled = !canSave || mutation.isPending || writeDenied || selectionUnavailable;
+  const busy = mutation.isPending || recordReading;
+  const saveDisabled = !canSave || busy || writeDenied || selectionUnavailable;
   return (
     <div data-testid="finding-owner-field">
       <FieldList>
@@ -209,7 +206,10 @@ export function FindingOwnerField({
                 ref={editButtonRef}
                 variant="secondary"
                 size="sm"
+                aria-busy={busy}
+                aria-disabled={busy}
                 onClick={() => {
+                  if (busy) return;
                   mutation.reset();
                   restoreFocusRef.current = false;
                   setValue(
@@ -289,10 +289,11 @@ export function FindingOwnerField({
           <div className="flex gap-2">
             <Button
               size="sm"
-              aria-busy={mutation.isPending}
+              aria-busy={busy}
               disabled={saveDisabled}
-              onClick={() => {
+              onClick={(event) => {
                 if (saveDisabled) return;
+                const saveButton = event.currentTarget;
                 const actorId = value.startsWith('actor:') ? value.slice(6) : null;
                 mutation.mutate({
                   owner: {
@@ -300,7 +301,19 @@ export function FindingOwnerField({
                     owner_team_id: value.startsWith('team:') ? value.slice(5) : null,
                   },
                   displayName: eligibleOwners.find(({ id }) => id === actorId)?.display_name,
-                }, { onError: recoverDeniedSave });
+                }, {
+                  onSuccess: (_, { owner, displayName }) => {
+                    if (!isSessionCurrent()) return;
+                    setSavedOwner(owner.owner_actor_id && displayName
+                      ? { id: owner.owner_actor_id, displayName }
+                      : null);
+                    restoreFocusRef.current = isFocusUnclaimed() ||
+                      document.activeElement === saveButton ||
+                      document.activeElement === selectTriggerRef.current;
+                    setEditing(false);
+                  },
+                  onError: recoverDeniedSave,
+                });
               }}
             >
               {COPY.save}

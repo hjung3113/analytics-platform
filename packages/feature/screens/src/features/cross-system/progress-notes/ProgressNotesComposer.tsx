@@ -12,6 +12,7 @@
 
 import { errorMapper } from '../../../lib/api/errorMapper';
 import type { ApiError } from '../../../lib/api/types';
+import { FINDING_SAVE_COPY } from '../../../lib/copy/finding-saves';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { isTipTapDocBlank } from '@ap/feature-shared';
 import type { TipTapEditor } from '../../../ui/index';
@@ -101,14 +102,16 @@ export function NotesToolbar({ editor }: { editor: TipTapEditor | null }) {
 export function ProgressNotesComposer({
   resource,
   canSubmit = true,
+  reading = false,
 }: {
   resource: ProgressNotesResource;
   canSubmit?: boolean;
+  reading?: boolean;
 }): React.ReactElement {
   // Copy follows the surface language: Finding panel is Korean, Task panel is
   // English (DESIGN-BRIEF-FE.md copy table).
   const copy = COMPOSER_COPY[resource.kind];
-  const { notifyError } = useHostSeam();
+  const { notifyError, notifySuccess } = useHostSeam();
   const [draftDoc, setDraftDoc] = React.useState<TipTapDoc | null>(null);
   const editorRef = React.useRef<TipTapEditor | null>(null);
   const { editorHandle, focusEditor } = useComposerEditorFocus();
@@ -120,6 +123,7 @@ export function ProgressNotesComposer({
 
   const mutation = useCreateProgressNote(resource, {
     onSuccess: () => {
+      if (resource.kind === 'finding') notifySuccess(FINDING_SAVE_COPY.progressNote);
       if (!draftRevision.isSentCurrent()) return;
       surface.markSaved();
       setDraftDoc(null); // controlled value null clears the editor (REV-3)
@@ -127,6 +131,7 @@ export function ProgressNotesComposer({
     },
     onError: (error: ApiError) => notifyError(errorMapper(error.envelope).message),
   });
+  const busy = mutation.isPending || reading;
 
   const surface = useFormSurface({
     values: { draftDoc },
@@ -144,7 +149,7 @@ export function ProgressNotesComposer({
   const resolveMentionLabel = useMentionLabelResolver();
 
   function handleSubmit() {
-    if (!canSubmit || mutation.isPending || draftDoc === null || isTipTapDocBlank(draftDoc)) return;
+    if (!canSubmit || busy || draftDoc === null || isTipTapDocBlank(draftDoc)) return;
     draftRevision.markSending({ body: draftDoc });
     mutation.mutate(draftDoc);
   }
@@ -196,7 +201,8 @@ export function ProgressNotesComposer({
           variant="primary"
           size="sm"
           onClick={handleSubmit}
-          disabled={!canSubmit || isEmpty || mutation.isPending}
+          aria-busy={busy}
+          disabled={!canSubmit || isEmpty || busy}
         >
           {copy.submit}
         </Button>

@@ -44,6 +44,7 @@ const COPY = {
 type FindingNotesProps = {
   resource: { kind: 'finding'; id: string };
   read?: ReturnType<typeof useProgressNotesList>;
+  recordReading?: boolean;
   canSubmit?: boolean;
   /** finding.manage hint — composer renders only when true; backend is authoritative. */
   canCompose: boolean;
@@ -172,7 +173,14 @@ function ProgressNotesBody({
         ))
       )}
 
-      {showComposer && <ProgressNotesComposer resource={resource} canSubmit={canSubmit} />}
+      {showComposer && (
+        <ProgressNotesComposer
+          resource={resource}
+          canSubmit={canSubmit}
+          reading={props.resource.kind === 'finding' &&
+            ((('recordReading' in props) && props.recordReading === true) || query.isFetching)}
+        />
+      )}
     </div>
   );
 }

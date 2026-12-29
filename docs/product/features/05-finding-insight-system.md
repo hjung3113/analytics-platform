@@ -188,7 +188,7 @@ Acceptance Criteria:
 - During a temporary Finding refresh failure, existing links remain usable and linked records continue to check access. A refusal removes the refused answer and navigation derived from it.
 - Opening or submitting a write requires successful reads for the records involved and a successful permission check for a non-Admin. Task linking requires the selected Task in the latest successful same-system candidate read.
 - An open draft stays through a temporary refresh failure or loss of manage permission. A refusal of the record the draft is editing removes it from view.
-- A successful write refreshes affected reads without publishing the write response as read data. The action stays in progress through the refresh. If the refresh fails, show `저장했습니다. 최신 내용을 불러오지 못했습니다.` and retry only the read. Undo uses the user's own write snapshot.
+- A Finding save ends when its write answers. A successful write issues a completion notice and refreshes affected reads. Displayed record values come only from those reads. Save controls are busy while writing or reading that record. If a re-read fails, show the existing re-read notice alongside the save notice and retry only the read. Undo uses the original Finding ID and previous status, and remains available if the drawer closes within the same session.
 - Simple VOC follow-up may bypass Finding and go directly to Task Request.
 ```
 

@@ -1,3 +1,4 @@
+import { captureApiSession } from '../../../../lib/api/client';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import { listAllTasks } from '../../../../lib/api/list-all';
 import { linkTaskToFinding } from '../../../../lib/api/tasks';
@@ -5,7 +6,7 @@ import type { ApiError } from '../../../../lib/api/types';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { invalidateRecovery } from '../../../../lib/query/recovery';
-import { useRefreshSavedReads } from '../../../../lib/query/use-refresh-saved-reads';
+import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 import type { FindingDto } from '@ap/feature-shared';
 import {
   Button,
@@ -34,7 +35,8 @@ interface LinkTaskModalProps {
 export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: LinkTaskModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const queryClient = useQueryClient();
-  const refreshSavedReads = useRefreshSavedReads();
+  const recordReading = useFindingReadBusy(finding.id);
+  const isSessionCurrent = captureApiSession();
   const [selectedTaskId, setSelectedTaskId] = React.useState('');
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const tasksQuery = useQuery({
@@ -54,20 +56,21 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
   const mutation = useMutation({
     mutationFn: (taskId: string) =>
       linkTaskToFinding(finding.id, { task_id: taskId }, idempotencyKey),
-    onSuccess: async () => {
-      void invalidateRecovery(queryClient);
+    onSuccess: () => {
+      if (!isSessionCurrent()) return;
       markConsumed();
-      await refreshSavedReads(
-        { queryKey: ['finding', finding.id] },
-        { queryKey: ['findings'] },
-        { queryKey: ['tasks'] },
-      );
+      notifySuccess('Task가 Finding에 연결되었습니다.');
+      void invalidateRecovery(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['finding', finding.id] });
+      void queryClient.invalidateQueries({ queryKey: ['findings'] });
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
     },
     onError: (err: ApiError) => {
-      notifyError(errorMapper(err.envelope).message);
+      if (isSessionCurrent()) notifyError(errorMapper(err.envelope).message);
     },
   });
-  const canLinkSelection = canSubmit && tasksQuery.isSuccess && !mutation.isPending &&
+  const busy = mutation.isPending || recordReading;
+  const canLinkSelection = canSubmit && tasksQuery.isSuccess && !busy &&
     candidates.some(task => task.id === selectedTaskId);
 
   React.useEffect(() => {
@@ -131,13 +134,12 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
               if (canLinkSelection) {
                 mutation.mutate(selectedTaskId, {
                   onSuccess: () => {
-                    notifySuccess('Task가 Finding에 연결되었습니다.');
-                    onClose();
+                    if (isSessionCurrent()) onClose();
                   },
                 });
               }
             }}
-            aria-busy={mutation.isPending}
+            aria-busy={busy}
             disabled={!canLinkSelection}
             data-testid="link-task-submit"
           >

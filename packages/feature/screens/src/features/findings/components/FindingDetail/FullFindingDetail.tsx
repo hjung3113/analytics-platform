@@ -84,7 +84,9 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
     linkedTaskQuery,
     canManage: hasManagePermission,
     canWrite: canManage,
+    recordReading,
     handleMarkNotActionable,
+    markNotActionableBusy,
     markNotActionableDisabled,
     notActionableHistory,
     rereadQueries: controllerRereadQueries,
@@ -332,6 +334,7 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
             <ProgressNotesSection
               resource={notesResource}
               read={notesQuery}
+              recordReading={recordReading}
               canCompose={hasManagePermission}
               canSubmit={canManage}
               actorNamesById={actorsById}
@@ -349,6 +352,7 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
             <FindingExecutionRequestActions
               controller={executionController}
               canManage={canManage}
+              recordReading={recordReading}
               linkedTaskId={confirmed.linked_task_id}
             />
           )}
@@ -359,7 +363,8 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
                 variant="outline"
                 size="sm"
                 onClick={() => executionController.setRequestTaskOpen(true)}
-                disabled={!canManage}
+                disabled={!canManage || recordReading}
+                aria-busy={recordReading}
                 data-testid="request-task-btn"
               >
                 Task 요청
@@ -370,7 +375,8 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
               variant="outline"
               size="sm"
               onClick={() => setAddEvidenceOpen(true)}
-              disabled={!canManage}
+              disabled={!canManage || recordReading}
+              aria-busy={recordReading}
               data-testid="add-evidence-btn"
             >
               {GLOSSARY.addEvidence}
@@ -381,7 +387,8 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
               variant="outline"
               size="sm"
               onClick={() => setLinkEvidenceOpen(true)}
-              disabled={!canManage}
+              disabled={!canManage || recordReading}
+              aria-busy={recordReading}
               data-testid="link-evidence-btn"
             >
               기존 근거 연결
@@ -391,7 +398,8 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
                 variant="outline"
                 size="sm"
                 onClick={() => setLinkTaskOpen(true)}
-                disabled={!canManage}
+                disabled={!canManage || recordReading}
+                aria-busy={recordReading}
                 data-testid="link-task-btn"
               >
                 Task 연결
@@ -402,6 +410,7 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
               size="sm"
               onClick={handleMarkNotActionable}
               disabled={markNotActionableDisabled}
+              aria-busy={markNotActionableBusy}
               data-testid="mark-not-actionable-btn"
             >
               조치 불필요 표시

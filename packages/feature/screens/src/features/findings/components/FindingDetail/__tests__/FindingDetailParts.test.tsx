@@ -59,7 +59,18 @@ vi.mock('../../../hooks/useEvidenceHighlights', () => ({
 }));
 vi.mock('../../../hooks/useFindingStatusMutation', () => ({
   useFindingStatusMutation: (args: { onError?: (error: unknown) => void }) => ({
-    mutate: (input: unknown, options?: { onSuccess?: () => void; onError?: (error: unknown) => void }) => statusMutationMock(input, options, args.onError),
+    mutateAsync: ({ writeKey: _writeKey, ...body }: { status: string; writeKey?: string }, options?: { onSuccess?: () => void }) =>
+      new Promise<void>((resolve, reject) => {
+        statusMutationMock(body, {
+          onSuccess: () => {
+            options?.onSuccess?.();
+            resolve();
+          },
+        }, (error: unknown) => {
+          args.onError?.(error);
+          reject(error);
+        });
+      }),
     isPending: false,
   }),
 }));

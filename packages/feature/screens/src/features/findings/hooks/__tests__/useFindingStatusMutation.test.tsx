@@ -136,7 +136,7 @@ it.each([true, false])('reports a 401 from a status-save detail refresh only whi
         [`/api/features/findings/${findingId}`, 'PATCH'],
         [`/api/features/findings/${findingId}`, 'GET'],
       ]);
-      expect(client.isMutating()).toBe(1);
+      expect(client.isMutating()).toBe(0);
     });
     await act(async () => {
       expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(false);

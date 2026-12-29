@@ -10,6 +10,7 @@
 // After a successful POST the list is re-fetched (not optimistically patched):
 // the refetch also surfaces concurrent status_change rows the actor just caused.
 
+import { captureApiSession } from '../../../lib/api/client';
 import { createFindingComment, listFindingComments } from '../../../lib/api/findings-comments';
 import { createTaskComment, listTaskComments } from '../../../lib/api/tasks-comments';
 import type { ApiError } from '../../../lib/api/types';
@@ -19,7 +20,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useCheckInfiniteQuery } from '../../../lib/query/use-read';
 import { withdrawAnswers } from '../../../lib/query/refused-read';
-import { useRefreshSavedReads } from '../../../lib/query/use-refresh-saved-reads';
 import { extractMentions } from '../mentions/extractMentions';
 
 export type ProgressNotesResource = { kind: 'finding'; id: string } | { kind: 'task'; id: string };
@@ -71,7 +71,7 @@ export function useCreateProgressNote(
   } = {},
 ) {
   const queryClient = useQueryClient();
-  const refreshSavedReads = useRefreshSavedReads();
+  const isSessionCurrent = captureApiSession();
 
   return useMutation({
     mutationFn: async (doc: TipTapDoc): Promise<{ comment: ProgressNoteDto }> => {
@@ -80,12 +80,11 @@ export function useCreateProgressNote(
         ? createFindingComment(resource.id, body)
         : createTaskComment(resource.id, body);
     },
-    onSuccess: async () => {
-      const read = { queryKey: progressNotesQueryKey(resource) };
-      if (resource.kind === 'finding') await refreshSavedReads(read);
-      else void queryClient.invalidateQueries(read);
+    onSuccess: () => {
+      if (!isSessionCurrent()) return;
+      void queryClient.invalidateQueries({ queryKey: progressNotesQueryKey(resource) });
       args.onSuccess?.();
     },
-    onError: (error) => args.onError?.(error as ApiError),
+    onError: (error) => { if (isSessionCurrent()) args.onError?.(error as ApiError); },
   });
 }

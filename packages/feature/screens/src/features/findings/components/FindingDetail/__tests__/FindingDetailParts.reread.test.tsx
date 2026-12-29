@@ -652,7 +652,79 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     }
   });
 
-  it('keeps owner save pending through the read and distinguishes a read failure from a write failure', async () => {
+  it('ends each of two owner saves at the write answer while the record is still being read', async () => {
+    const { client, seam } = renderFinding();
+    const user = userEvent.setup();
+    await screen.findByRole('button', { name: '담당자 변경' });
+    const request = vi.mocked(fetch);
+    const read = request.getMockImplementation();
+    if (!read) throw new Error('Expected the scripted read transport');
+    const keys: (string | null)[] = [];
+    let refresh = deferResponse();
+    request.mockImplementation((input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path !== `/findings/${FINDING_ID}`) return read(input, init);
+      if (init?.method !== 'PATCH') return refresh.promise;
+      keys.push(new Headers(init.headers).get('Idempotency-Key'));
+      return Promise.resolve(jsonResponse(200, { ...FINDING_DTO, summary: 'PATCH only' }));
+    });
+
+    for (const summary of ['첫 번째 조회 결과', '두 번째 조회 결과']) {
+      const edit = screen.getByRole('button', { name: '담당자 변경' });
+      await user.click(edit);
+      await user.click(screen.getByRole('button', { name: '저장' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument());
+      expect(client.isMutating()).toBe(0);
+      const busyEdit = screen.getByRole('button', { name: '담당자 변경' });
+      expect(busyEdit).toHaveAttribute('aria-disabled', 'true');
+      expect(busyEdit).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByTestId('mark-not-actionable-btn')).toBeDisabled();
+      expect(screen.queryByText('PATCH only')).not.toBeInTheDocument();
+      await act(async () => refresh.resolve(jsonResponse(200, { ...FINDING_DTO, summary })));
+      expect(await screen.findByText(summary)).toBeInTheDocument();
+      expect(busyEdit).toHaveAttribute('aria-disabled', 'false');
+      refresh = deferResponse();
+    }
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+    expect(seam.notifyError).not.toHaveBeenCalled();
+  });
+
+  it('offers Undo for the original Finding after its drawer closes during the write', async () => {
+    const { unmount, seam } = renderFinding();
+    const request = vi.mocked(fetch);
+    const read = request.getMockImplementation();
+    if (!read) throw new Error('Expected the scripted read transport');
+    const write = deferResponse();
+    const patches: { path: string; status: string; key: string | null }[] = [];
+    request.mockImplementation((input, init) => {
+      if (init?.method !== 'PATCH') return read(input, init);
+      patches.push({
+        path: new URL(String(input), 'http://localhost').pathname,
+        status: JSON.parse(String(init.body)).status,
+        key: new Headers(init.headers).get('Idempotency-Key'),
+      });
+      return patches.length === 1 ? write.promise : Promise.resolve(jsonResponse(200, FINDING_DTO));
+    });
+    const mark = await screen.findByTestId('mark-not-actionable-btn');
+    await waitFor(() => expect(mark).toBeEnabled());
+    await userEvent.click(mark);
+    await waitFor(() => expect(patches).toHaveLength(1));
+    unmount();
+    await act(async () => write.resolve(jsonResponse(200, { ...FINDING_DTO, status: 'not_actionable' })));
+
+    const receipt = seam.notify && vi.mocked(seam.notify).mock.lastCall?.[0];
+    expect(receipt).toMatchObject({ variant: 'undo', message: '조치 불필요로 표시했습니다.' });
+    await act(async () => { receipt?.action?.onAction(); });
+    await waitFor(() => expect(seam.notifySuccess).toHaveBeenCalledWith('Finding 상태를 되돌렸습니다.'));
+    expect(patches.map(({ path, status }) => ({ path, status }))).toEqual([
+      { path: `/findings/${FINDING_ID}`, status: 'not_actionable' },
+      { path: `/findings/${FINDING_ID}`, status: 'active' },
+    ]);
+    expect(patches[1]?.key).not.toBe(patches[0]?.key);
+  });
+
+  it('announces the owner save at its write answer and shows a later read failure in the drawer', async () => {
     const { client, seam } = renderFinding(new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } }));
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
@@ -671,14 +743,11 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     });
     await user.click(save);
     await waitFor(() => expect(refreshStarted).toHaveBeenCalled());
-    expect(save).toBeInTheDocument();
-    expect(save).toBeDisabled();
+    await waitFor(() => expect(seam.notifySuccess).toHaveBeenCalledWith('담당자를 저장했습니다.'));
+    await waitFor(() => expect(save).not.toBeInTheDocument());
+    expect(client.isMutating()).toBe(0);
     await act(async () => { refresh.resolve(jsonResponse(outage.status, outage.body)); });
-    await waitFor(() => expect(client.isMutating()).toBe(0));
-    expect(seam.notify).toHaveBeenCalledWith({
-      tone: 'warning',
-      message: '저장했습니다. 최신 내용을 불러오지 못했습니다.',
-    });
+    expect(await screen.findByText(rereadMessage)).toBeInTheDocument();
     expect(seam.notifyError).not.toHaveBeenCalled();
     expect(save).not.toBeInTheDocument();
     expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);

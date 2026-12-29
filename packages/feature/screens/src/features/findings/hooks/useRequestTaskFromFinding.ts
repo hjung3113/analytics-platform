@@ -1,9 +1,8 @@
 import { apiPath } from '../../../lib/api/path';
-import { apiClient } from '../../../lib/api/client';
+import { apiClient, captureApiSession } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { invalidateRecovery } from '../../../lib/query/recovery';
-import { useRefreshSavedReads } from '../../../lib/query/use-refresh-saved-reads';
 import type { CreateTaskRequestFromFindingRequest, TaskRequestDto } from '@ap/feature-shared';
 import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -19,27 +18,27 @@ export function useRequestTaskFromFinding(
 ): UseMutationResult<TaskRequestDto, ApiError, CreateTaskRequestFromFindingRequest> {
   const { findingId, idempotencyKey, onSuccess, onError } = args;
   const queryClient = useQueryClient();
-  const refreshSavedReads = useRefreshSavedReads();
+  const isSessionCurrent = captureApiSession();
 
   return useMutation<TaskRequestDto, ApiError, CreateTaskRequestFromFindingRequest>({
     mutationFn: async (body) => {
       const res = await apiClient<TaskRequestDto>('POST', apiPath`/findings/${findingId}/request-task`, {
         body,
         idempotencyKey,
+        isSessionCurrent,
       });
       return res.data;
     },
-    onSuccess: async (data) => {
+    onSuccess: (data) => {
+      if (!isSessionCurrent()) return;
+      onSuccess?.(data);
       void invalidateRecovery(queryClient);
       invalidateNavCounts(queryClient);
-      await refreshSavedReads(
-        { queryKey: ['finding', findingId] },
-        { queryKey: ['findings'] },
-        { queryKey: ['task-requests'] },
-        { queryKey: ['entity-links'] },
-      );
-      onSuccess?.(data);
+      void queryClient.invalidateQueries({ queryKey: ['finding', findingId] });
+      void queryClient.invalidateQueries({ queryKey: ['findings'] });
+      void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
+      void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
     },
-    ...(onError ? { onError } : {}),
+    onError: error => { if (isSessionCurrent()) onError?.(error); },
   });
 }

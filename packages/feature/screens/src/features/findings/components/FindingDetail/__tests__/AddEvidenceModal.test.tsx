@@ -1,6 +1,6 @@
 import { ApiError } from '../../../../../lib/api/types';
 import { type HostLinkProps, HostSeamProvider } from '../../../../../lib/host/host-seam';
-import type { VocListItem } from '@ap/feature-shared';
+import type { EvidenceHighlightDto, VocListItem } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -14,6 +14,7 @@ const evidenceMutation = vi.hoisted(() => ({
   mutate: vi.fn(),
   reset: vi.fn(),
   onError: vi.fn(),
+  onSuccess: vi.fn(),
   isPending: false,
 }));
 
@@ -21,6 +22,7 @@ vi.mock('../../../hooks/useEvidenceMutations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../hooks/useEvidenceMutations')>()),
   useAddEvidenceHighlightMutation: (args: UseAddEvidenceHighlightArgs) => {
     evidenceMutation.onError.mockImplementation((error) => args.onError?.(error as ApiError));
+    evidenceMutation.onSuccess.mockImplementation((data: EvidenceHighlightDto) => args.onSuccess?.(data));
     return evidenceMutation;
   },
 }));
@@ -240,8 +242,10 @@ describe('AddEvidenceModal source kind options', () => {
       notifySuccess: vi.fn(),
     };
     evidenceMutation.mutate.mockImplementationOnce((_values, options) => {
-      if (outcome === 'success') options.onSuccess();
-      else {
+      if (outcome === 'success') {
+        evidenceMutation.onSuccess();
+        options.onSuccess();
+      } else {
         evidenceMutation.onError(
           new ApiError(500, { code: 'internal.unexpected', message: 'server failed' }),
         );
