@@ -39,7 +39,12 @@ export function routedBootProblems(bundle: DeclarationBundle, factories: Connect
         if (target.dialect === 'mssql') {
           problems.push(...mssqlCallProblems(routeCall(owner, route), endpoint.paramTypes));
           if (owner.scopeCheck?.mode === 'resolve-keys') problems.push(...mssqlCallProblems(owner.scopeCheck.lookup, endpoint.paramTypes));
-        } else if ('procedure' in routeCall(owner, route) || (owner.scopeCheck?.mode === 'resolve-keys' && 'procedure' in owner.scopeCheck.lookup)) {
+          if (owner.versionCheck) problems.push(...mssqlCallProblems(owner.versionCheck.lookup, endpoint.paramTypes));
+        } else if (
+          'procedure' in routeCall(owner, route) ||
+          (owner.scopeCheck?.mode === 'resolve-keys' && 'procedure' in owner.scopeCheck.lookup) ||
+          (owner.versionCheck !== undefined && 'procedure' in owner.versionCheck.lookup)
+        ) {
           problems.push('sql procedure calls are not available for dialect postgres');
         }
       }

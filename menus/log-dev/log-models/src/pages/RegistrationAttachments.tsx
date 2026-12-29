@@ -1,7 +1,7 @@
 import type { FileAttachBatchDecision, FileAttachBatchDropZoneOptions, FileAttachBatchReceipt, FileAttachStagedBatch } from '@ap/components';
 import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type RoundLogInspectRow, type Text, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
@@ -185,7 +185,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
     restoreFocus.current = false;
     const region = upload.current;
     if (stagedCount || !region || region.closest('[hidden]')) return;
-    if (region.ownerDocument.activeElement !== region.ownerDocument.body) return;
+    if (!isFocusUnclaimed(region.ownerDocument)) return;
     const rows = region.querySelector<HTMLUListElement>('ul[tabindex="0"]');
     const chooser = region.querySelector<HTMLButtonElement>('[role="group"] button:not(:disabled):not([aria-disabled="true"])');
     (rows ?? chooser ?? stepHeading.current)?.focus();

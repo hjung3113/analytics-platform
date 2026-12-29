@@ -1,4 +1,4 @@
-import { PermissionBlockedPanel } from '@ap/ui';
+import { PermissionBlockedPanel, isFocusUnclaimed } from '@ap/ui';
 import { Component, createRef, type ReactNode, type RefObject } from 'react';
 import { RequestAccessButton } from './request-access-button';
 
@@ -52,7 +52,7 @@ export class ListDenialFocus extends Component<{
   }
 
   override componentDidUpdate(_props: Readonly<typeof this.props>, _state: unknown, previous: HTMLElement | null) {
-    if (!previous || previous.isConnected || document.activeElement !== document.body) return;
+    if (!previous || previous.isConnected || !isFocusUnclaimed()) return;
     const container = this.container.current;
     const target = container?.querySelector<HTMLElement>('a[href], button:not(:disabled)') ?? container;
     target?.focus({ preventScroll: true });

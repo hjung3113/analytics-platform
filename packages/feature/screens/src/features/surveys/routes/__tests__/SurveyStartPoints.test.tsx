@@ -755,7 +755,7 @@ it('sends one copy-source request after the search settles', async () => {
   expect(requests.filter((path) => path.includes('q=abc'))).toHaveLength(1);
 });
 
-it('preserves an uncertain attempt body/key through a rendered retry and uses a new key after editing', async () => {
+it('keeps the same key across retries and edits within one dialog opening (#4989)', async () => {
   const user = userEvent.setup();
   const requests: RequestInit[] = [];
   const created = vi.fn();
@@ -783,7 +783,7 @@ it('preserves an uncertain attempt body/key through a rendered retry and uses a 
   await user.type(screen.getByLabelText('제목'), ' 수정');
   await user.click(screen.getByTestId('survey-create-submit'));
   await waitFor(() => expect(requests).toHaveLength(3));
-  expect(key(requests[2])).not.toBe(key(requests[0]));
+  expect(key(requests[2])).toBe(key(requests[0]));
   expect(created).not.toHaveBeenCalled();
 });
 
@@ -920,7 +920,7 @@ it('latches a 403 from 더 보기 while a snapshot is shown until refresh and re
   expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
 });
 
-it('replays the pinned token and key when a background snapshot refetch changes it after a lost response', async () => {
+it('retries with the refreshed snapshot token and the opening key when a background refetch updates it after a lost response', async () => {
   const user = userEvent.setup();
   const posts: RequestInit[] = [];
   let token = 'saved-definition-v1';
@@ -966,9 +966,11 @@ it('replays the pinned token and key when a background snapshot refetch changes 
   await act(async () => {
     await client.refetchQueries({ queryKey: ['survey-copy-source'] });
   });
-  // Automatic suggestions freeze while an attempt is pinned; an unchanged retry
-  // replays the exact submitted body and key (FO ADR-0070).
-  expect(screen.getByLabelText('제목')).toHaveValue('지난 라운드 문항');
+  // After a background refetch updates the source snapshot, retry sends what the
+  // screen shows now under the same dialog-opening Idempotency-Key (#4989).
+  await waitFor(() =>
+    expect(screen.getByLabelText('제목')).toHaveValue('출처 제목이 변경된 문항'),
+  );
   await user.click(screen.getByTestId('survey-create-submit'));
   await waitFor(() => expect(posts).toHaveLength(2));
   const key = (request: RequestInit | undefined) =>
@@ -976,9 +978,8 @@ it('replays the pinned token and key when a background snapshot refetch changes 
   expect(JSON.parse(posts[1]?.body as string).starting_point).toEqual({
     kind: 'existing_survey',
     survey_id: surveyVisualFixture.id,
-    definition_token: 'saved-definition-v1',
+    definition_token: 'refetched-definition-v2',
   });
-  expect(posts[1]?.body).toBe(posts[0]?.body);
   expect(key(posts[1])).toBe(key(posts[0]));
   expect(new Set(posts.map(key)).size).toBe(1);
 });

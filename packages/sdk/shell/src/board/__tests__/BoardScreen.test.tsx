@@ -689,7 +689,7 @@ describe('narrow stacking (docs/16 §4)', () => {
       const split = screen.getByRole('separator', { name });
       split.setPointerCapture = vi.fn(); split.hasPointerCapture = () => false;
       const pointer = (type: string, at = {}) => {
-        const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: 0, clientY: 0, ...at });
+        const event = new MouseEvent(type, { bubbles: true, button: 0, buttons: 1, clientX: 0, clientY: 0, ...at });
         Object.defineProperty(event, 'pointerId', { value: 7 }); fireEvent(split, event);
       };
       pointer('pointerdown'); pointer('pointermove', to);

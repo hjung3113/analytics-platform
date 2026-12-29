@@ -6,7 +6,7 @@ import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, QueryView, StateMessage,
   column, conditional, declaredWorkspace, DeclaredWorkspace, focusChartPlot, focusPageFallback, getAnalysisSelectionFilterBadge, panelSlots, preset, resolveAnalysisSelectionFilter, split, tabs, usePanelOptions, usePinnedPanels, useWorkspacePanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type MadeChartPanel, type NextAnalysisRows, type OpenPanel, type PanelOption, type PanelOptionValues, type WorkspacePanels, type WorkspacePlacement, type WorkspaceRole,
 } from '@ap/components';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { HW_TIME_MOTION_COLORS, HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
 import { HW_TIME_EQUIPMENT_COMPARISON_MESSAGES, HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_RANGE_MESSAGES, HW_TIME_RUN_SOURCE_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { TREND_RANGE_OUTPUT } from '../../panels';
@@ -855,7 +855,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     const { source } = request;
     if (request.place !== place || brushValue !== null) return;
     if (source.isConnected && !source.matches(':disabled')) return;
-    if (![source, document.body].includes(document.activeElement as HTMLElement)) return;
+    if (!isFocusUnclaimed() && document.activeElement !== source) return;
     const slot = trendPanels[0]?.slot ?? '';
     const panel = workspaceRoot.current?.querySelector<HTMLElement>(`[data-dock-panel=${JSON.stringify(slot)}][data-dock-visible="true"]`);
     if (!panel) focusPageFallback(workspaceRoot.current);

@@ -1,0 +1,3 @@
+# §5 (7) 사이드바 하위 항목 (Candidate)
+
+사이드바 하위 항목(`navViews`, Candidate, [ADR-0081](../../adr/0081-feedbackops-operator-screens-platform-frame.md)): 메뉴가 `{ id, label, page }[]`를 선언하면 펼친 사이드바가 그 메뉴 행 아래에 들여 쓴 행을 하나씩 그리고, 각 행은 그 메뉴로 `page` 프리셋을 붙여 이동한다(carry set 키는 현재 화면 값을 따른다). Registry는 프리셋이 비어 있지 않을 것(빈 `page`는 부모 행과 같은 곳을 가리키는 중복 행), 프리셋 키가 그 메뉴의 `pageKeys`일 것, carry set 키·`focus`가 아닐 것, 메뉴 안에서 `id`가 겹치지 않을 것, ko/en 라벨이 비어 있지 않을 것, `navHidden` 메뉴에 두지 않을 것을 검증한다. 보기가 현재인 때는 프리셋 키가 모두 URL의 page 값과 같을 때이고(여럿이면 키가 가장 많은 것) 그때는 **그 보기만** `aria-current="page"`를 갖고 부모 행은 갖지 않는다. 일치하는 보기가 없으면 부모 행이 기존 규칙을 유지한다. 접으면 사이드바가 없어(레일만) 하위 항목도 없다. 보기는 팔레트 항목도 즐겨찾기·최근 방문 대상도 아니다.

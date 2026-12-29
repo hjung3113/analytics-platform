@@ -16,7 +16,6 @@ import { GROUPS, L1, baseSupport, holdableStore, menu, period, pick, prepareScre
 beforeEach(prepareScreen);
 afterEach(resetScreen);
 
-const TIMEOUT = 15_000;
 const OVERWRITE_CONFLICT = '이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다. 다시 저장하면 바뀐 저장본을 먼저 확인합니다.';
 const LIST_UNREAD = '바뀐 저장본을 읽지 못해 저장하지 않았습니다. 다시 시도하세요.';
 
@@ -154,7 +153,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(alertsAndToasts()).toContain('저장하는 중입니다');
     expect(sent()).toEqual([1]);
     await net.release('commit');
-  }, TIMEOUT);
+  });
 
   it.each(ROUTES)('row 2: N <= R and never refused -> saves at R (%s)', async route => {
     const { user, sent, stored } = await openScreen();
@@ -163,7 +162,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(question()).toBeNull();
     expect(sent()).toEqual([1]);
     expect(stored().version).toBe(2);
-  }, TIMEOUT);
+  });
 
   it.each(ROUTES)('row 3: N > R already known from list asks on first press with title, view name, diff and button «덮어쓰기», sends [N] (%s)', async route => {
     const mine = viewWith();
@@ -192,7 +191,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     await answer(user, true);
     expect(sent()).toEqual([2]);
     expect(stored().version).toBe(3);
-  }, TIMEOUT);
+  });
 
   it.each(ROUTES)('row 4: store refused R, list being read -> waits for read, then asks and sends [1, 2] (%s)', async route => {
     const mine = viewWith();
@@ -213,7 +212,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     await answer(user, true);
     expect(sent()).toEqual([1, 2]);
     expect(stored().version).toBe(3);
-  }, TIMEOUT);
+  });
 
   it.each(ROUTES)('row 4: after a conflict, a finished list does not answer for the one being read now -> one question, about V3 (%s)', async route => {
     const mine = viewWith();
@@ -233,7 +232,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(question()).toHaveTextContent('없어지는 패널: 분포.');
     await answer(user, true);
     expect(sent()).toEqual([1, 3]);
-  }, TIMEOUT);
+  });
 
   it('row 5: store refused R, list failed -> dialog says why and sends nothing; menu shows list error', async () => {
     const mine = viewWith();
@@ -252,7 +251,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(question()).toHaveTextContent('파레토');
     await answer(user, true);
     expect(sent()).toEqual([1, 2]);
-  }, TIMEOUT);
+  });
 
   it.each(ROUTES)('row 6: store refused R, list read, still N <= R -> reads once more, then says newer copy could not be read and sends nothing (%s)', async route => {
     const mine = viewWith();
@@ -274,7 +273,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(sent()).toEqual([1]);
     expect(alertsAndToasts()).toContain(LIST_UNREAD);
     store.update = origUpdate;
-  }, TIMEOUT);
+  });
 
   it.each(ROUTES)('row 6: a press that waits for a read without the newer copy also waits for the one read after it (%s)', async route => {
     const mine = viewWith();
@@ -298,7 +297,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(alertsAndToasts()).not.toContain(LIST_UNREAD);
     await answer(user, true);
     expect(sent()).toEqual([1, 2]);
-  }, TIMEOUT);
+  });
 
   it.each(ROUTES)('row 7: N is of another menu schema -> stale-schema reason, no question, sends nothing (%s)', async route => {
     const mine = viewWith();
@@ -323,7 +322,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
       expect(question()).toBeNull();
       expect(sent()).toEqual([1]);
     }
-  }, TIMEOUT);
+  });
 
   it.each(['denied', 'missing', 'not-editable'] as const)('row 8: list brings %s row -> refuses without question, shows reason, sends nothing', async kind => {
     const mine = viewWith();
@@ -351,7 +350,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(sent()).toEqual([]);
     expect(alertsAndToasts()).toMatch(kind === 'missing' ? /지금은 저장할 수 없습니다/ : /저장할 권한이 없습니다/);
     if (kind !== 'missing') expect(stored().version).toBe(1);
-  }, TIMEOUT);
+  });
 
   it('order of questions: unapplied draft asks first, then newer-copy overwrite question', async () => {
     const mine = viewWith();
@@ -373,7 +372,7 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(question()).toHaveTextContent('저장본이 바뀌었습니다');
     await answer(user, true);
     expect(sent()).toEqual([2]);
-  }, TIMEOUT);
+  });
 });
 
 describe('CHECK2 Table 2: while the question is open', () => {
@@ -409,7 +408,7 @@ describe('CHECK2 Table 2: while the question is open', () => {
     await answer(user, true);
     expect(sent()).toEqual([3]);
     expect(stored().version).toBe(4);
-  }, TIMEOUT);
+  });
 
   it.each(['tab', 'scope', 'session', 'store'] as const)('row 2: %s changes while the question is open -> question goes and sends nothing', async what => {
     const mine = viewWith();
@@ -438,7 +437,7 @@ describe('CHECK2 Table 2: while the question is open', () => {
     await settle();
     expect(question()).toBeNull();
     expect(sent()).toEqual([]);
-  }, TIMEOUT);
+  });
 
   it('row 3: another overwrite of the record starts while the question is open -> says saving and sends nothing more', async () => {
     const mine = viewWith();
@@ -465,7 +464,7 @@ describe('CHECK2 Table 2: while the question is open', () => {
     expect(alertsAndToasts()).toContain('저장하는 중입니다');
     await net.release('commit');
     await heldWrite;
-  }, TIMEOUT);
+  });
 
   it('row 2 (cancel): cancelling the question of the Save View dialog keeps the dialog and sends nothing', async () => {
     const mine = viewWith();
@@ -485,7 +484,7 @@ describe('CHECK2 Table 2: while the question is open', () => {
     await settle();
     expect(question()).toBeNull();
     expect(sent()).toEqual([]);
-  }, TIMEOUT);
+  });
 
   it('row 2 (dialog close): closing the Save View dialog takes its question along, sends nothing and leaves the next save free', async () => {
     const mine = viewWith();
@@ -509,7 +508,7 @@ describe('CHECK2 Table 2: while the question is open', () => {
     await pressSave(user, 'menu');
     await answer(user, true);
     expect(sent()).toEqual([2]);
-  }, TIMEOUT);
+  });
 });
 
 describe('CHECK2 Table 3: answer to the sent overwrite', () => {
@@ -522,7 +521,7 @@ describe('CHECK2 Table 3: answer to the sent overwrite', () => {
     expect(question()).toBeNull();
     expect(sent()).toEqual([1, 2]);
     expect(stored().version).toBe(3);
-  }, TIMEOUT);
+  });
 
   it('row 3 (refused for another reason, forbidden): record stays, next press retries at R', async () => {
     const mine = viewWith();
@@ -542,7 +541,7 @@ describe('CHECK2 Table 3: answer to the sent overwrite', () => {
     await pressSave(user, 'menu');
     expect(question()).toBeNull();
     expect(sent()).toEqual([1, 1]);
-  }, TIMEOUT);
+  });
 
   it('row 4 (no answer, stored vs not stored): rereads list; asks if newer copy came (no empty list for own content), else saves at R', async () => {
     // 4a: lost answer that WAS stored
@@ -583,7 +582,7 @@ describe('CHECK2 Table 3: answer to the sent overwrite', () => {
     await pressSave(second.user, 'menu');
     expect(question()).toBeNull();
     expect(second.sent()).toEqual([1, 1]);
-  }, TIMEOUT);
+  });
   it('row 5 (ok after surface has gone): record moves to stored copy, next press saves at V2', async () => {
     const mine = viewWith();
     const { user, net, sent, stored } = await openScreen(mine, { mainTabs: true });
@@ -604,7 +603,7 @@ describe('CHECK2 Table 3: answer to the sent overwrite', () => {
     expect(question()).toBeNull();
     expect(sent()).toEqual([1, 2]);
     expect(stored().version).toBe(3);
-  }, TIMEOUT);
+  });
 });
 
 describe('CHECK points: what the question names, hidden tab conflict, reload onlyVersion', () => {
@@ -624,7 +623,7 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
     expect(dlg).toHaveTextContent('저장하면 저장본의 다음 내용이 지금 화면의 내용으로 바뀝니다: 조건.');
     expect(dlg).not.toHaveTextContent('표 컬럼');
     expect(dlg).not.toHaveTextContent('없어지는 패널');
-  }, TIMEOUT);
+  });
 
   it('colleague changed only table columns -> names 표 컬럼 only', async () => {
     const mine = viewWith();
@@ -643,7 +642,7 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
     expect(dlg).toHaveTextContent('저장하면 저장본의 다음 내용이 지금 화면의 내용으로 바뀝니다: 표 컬럼.');
     expect(dlg).not.toHaveTextContent('조건');
     expect(dlg).not.toHaveTextContent('없어지는 패널');
-  }, TIMEOUT);
+  });
 
   it('colleague changed only the name -> states only that the stored copy changed, no empty list', async () => {
     const mine = viewWith();
@@ -661,7 +660,7 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
     expect(dlg).toHaveTextContent('이 화면을 연 뒤 «동료가 바꾼 이름»의 저장본이 바뀌었습니다.');
     expect(dlg).not.toHaveTextContent('저장하면 저장본의 다음 내용이');
     expect(dlg).not.toHaveTextContent('없어지는 패널');
-  }, TIMEOUT);
+  });
 
   it('more than three removed panels collapse to a count, and an unnamed panel counts', async () => {
     const mine = viewWith();
@@ -689,7 +688,7 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
 
     await pressSave(user, 'menu');
     expect(question()).toHaveTextContent('없어지는 패널: 1개.');
-  }, TIMEOUT);
+  });
 
   it('hidden tab gets the conflict: refused version is kept and returning to the tab asks before overwriting', async () => {
     const mine = viewWith();
@@ -714,7 +713,7 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
     await answer(user, true);
     expect(sent()).toEqual([1, 2]);
     expect(stored().version).toBe(3);
-  }, TIMEOUT);
+  });
 
   it('reload with only the version known compares what would be written with the newest stored copy and asks', async () => {
     const mine = viewWith();
@@ -741,7 +740,7 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
     expect(stored().version).toBe(3);
     reloaded.unmount();
     void net;
-  }, TIMEOUT);
+  });
 });
 
 describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
@@ -781,7 +780,7 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     expect(sent()).toEqual([1, 2, 3]);
     expect(stored().version).toBe(4);
     expect(stored().panels?.instances.map(i => i.id)).toEqual(['first']);
-  }, TIMEOUT);
+  });
 
   it.each(['failed-refresh', 'older-refresh'] as const)('C3: after V3 is observed, a %s does not let a V2 confirmation dispatch', async kind => {
     const mine = viewWith();
@@ -828,7 +827,7 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     expect(question()).toHaveTextContent('분포');
     await answer(user, true);
     expect(sent()).toEqual([3]);
-  }, TIMEOUT);
+  });
 
   it('C5: switch-save waiting on a held list owns the surface; a second menu press says saving and the switch finishes once confirmed', async () => {
     const mine = viewWith();
@@ -856,7 +855,7 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     await answer(user, true);
     expect(sent()).toEqual([1, 2]);
     await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${other.name}`));
-  }, TIMEOUT);
+  });
 
   it('C6: a newly created editable view opened via fresh lookup saves even while the picker list predates it, and a later confirmed removal still blocks', async () => {
     const mine = viewWith();
@@ -881,7 +880,7 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
     await settle();
     expect(net.updates.filter(u => u.id === created.id).map(u => u.expectedVersion)).toEqual([1]);
-  }, TIMEOUT);
+  });
 
   it('C8: question reports panel order as 패널 순서, page settings as 화면 설정 (not 조건), and ignores page form or undefined keys', async () => {
     const mine = viewWith({ panels: panelsOf('first', 'trend') });
@@ -913,7 +912,7 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     await pressSave(user, 'dialog');
     expect(question()).not.toHaveTextContent('저장하면 저장본의 다음 내용이');
     await answer(user, false);
-  }, TIMEOUT);
+  });
 
   it('names table columns only where the stored copy has that table: one that only this screen shows replaces nothing', async () => {
     const mine = viewWith({ tables: undefined });
@@ -926,7 +925,7 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     expect(question()).toHaveTextContent('없어지는 패널: 파레토.');
     expect(question()).not.toHaveTextContent('표 컬럼');
     await answer(user, false);
-  }, TIMEOUT);
+  });
 
   it('C11: an answer to a pick that was asked for before a list read does not undo what that list says', async () => {
     const mine = viewWith();
@@ -959,7 +958,7 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     expect(answered).toMatchObject({ ok: false, reason: 'forbidden' });
     expect(net.updates).toEqual([]);
     await net.release('list');
-  }, TIMEOUT);
+  });
 
   it('C13: an older copy in a list that ends after the pick does not take the place of the picked one', async () => {
     const mine = viewWith();
@@ -981,7 +980,7 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     await settle();
     expect(savedViews.selected?.view.version).toBe(2);
     expect(savedViews.state.modified).toBe(false);
-  }, TIMEOUT);
+  });
 
   it('O8: dismissing the overwrite question after editing column groups sends no write and keeps the edited groups and «수정됨»', async () => {
     const mine = viewWith();
@@ -1005,5 +1004,5 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     expect(sent()).toEqual([]);
     expect(shownTable).toEqual(edited);
     expect(screen.getByText('수정됨')).toBeVisible();
-  }, TIMEOUT);
+  });
 });

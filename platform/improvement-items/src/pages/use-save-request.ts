@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { ActionResult } from '@ap/contracts';
+import { isFocusUnclaimed } from '@ap/ui';
 
 export type SaveRequestResult<R> = Pick<ActionResult<unknown>, 'outcome'> & {
   retry?: () => Promise<R>;
@@ -49,7 +50,7 @@ export function useSaveRequest<R extends SaveRequestResult<R>>({
 
   const shouldMoveFocus = () => {
     const active = document.activeElement;
-    return !active || active === document.body || active === focusAtSend.current;
+    return isFocusUnclaimed() || active === focusAtSend.current;
   };
 
   function settle(result: R, sent: string, held: SentRequest<R> | null) {

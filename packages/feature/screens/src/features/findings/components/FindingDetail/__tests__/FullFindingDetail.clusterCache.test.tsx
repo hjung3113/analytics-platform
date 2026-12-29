@@ -162,6 +162,5 @@ describe('FullFindingDetail source Cluster identity after a denied refetch (#117
       expect(screen.queryByText('결제 실패 클러스터')).not.toBeInTheDocument();
       expect(screen.queryByText('CLU-9001')).not.toBeInTheDocument();
     },
-    15000,
   );
 });

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 import { pageTitleOf } from './pageFocus';
 
 /** Row keys per list on the page, in display order (the table row ids); null while the lists read. */
@@ -54,7 +55,7 @@ function returnKey(opened: Opened<unknown>, keys: readonly string[]): string | n
 /** Focus nobody owns: the closed detail's content is gone, or it was parked on the page container or the place of the screen `target` is in. On another screen a person put it there. */
 function focusIsParked(target: HTMLElement): boolean {
   const active = document.activeElement;
-  if (!active || active === document.body || !active.isConnected) return true;
+  if (!active?.isConnected || isFocusUnclaimed()) return true;
   if (active.matches('[data-platform-page-content]')) return (active.closest('[data-platform-page]') ?? active).contains(target);
   return active.matches('main, [data-side-screen]') && active.contains(target);
 }

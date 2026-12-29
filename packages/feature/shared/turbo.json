@@ -9,6 +9,7 @@
       "dependsOn": ["^build"],
       "outputs": ["coverage/**"],
       "inputs": [
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/ops/platform-api/tsconfig.base.json",
         "$TURBO_ROOT$/menus/log-dev/log-models/src/mock/issues.ts",

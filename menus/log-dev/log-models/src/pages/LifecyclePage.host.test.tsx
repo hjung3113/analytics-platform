@@ -14,7 +14,7 @@ import { groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId
 import type { Model, Project, RequestDetail, RoundDetail, RuleResult } from '../endpoints';
 import { actionNamed, endpointNamed, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 
-// The real Kernel host renders the whole Round workbench per test (3–5 s under CI load); the 5 s default would end a test while its first lazy read is still pending.
+// The real Kernel host renders the whole Round workbench per test (3–5 s under CI load); the 5 s default of that time would end a test while its first lazy read is still pending.
 vi.setConfig({ testTimeout: 30_000 });
 import { manifests } from '../index';
 import { setRoundSourceView } from '../round-source-slot';

@@ -57,10 +57,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); restore(); vi.unstubAllGlobals(); });
 
-/*
- * The signal's subscription is host-only (ADR-0076), so these tests read its public effect: the kernel withholds a refusal for
- * the one commit in which it signals the screen's hierarchy. The `log-explorer` case shows that the effect is visible here.
- */
+// The SDK delivers the host-only signal at acceptance. The Source view shows the refusal in its next commit.
 describe.each([
   { refusal: 'forbidden', title: '이 Scope에 접근 권한이 없습니다', response: { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'r1' } },
   { refusal: 'http_404', title: '데이터를 불러오지 못했습니다', response: { outcome: 'error', message: 'http_404', data: null, assessments: [], trust: null, correlationId: 'r2' } },
@@ -75,7 +72,8 @@ describe.each([
   it('signals first and then shows the refusal in a screen of the menu that owns the endpoint', async () => {
     const shown = await answerOn('log-explorer', response, title);
     expect(screen.getByText(title)).toBeTruthy();
-    expect(shown[0]).toBe('loading');
+    expect(shown[0]).toBe('refusal');
+    expect(shown).not.toContain('loading');
     expect(shown.at(-1)).toBe('refusal');
   });
 });

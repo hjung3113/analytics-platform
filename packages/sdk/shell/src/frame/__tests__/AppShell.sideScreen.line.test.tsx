@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useEffect, type ComponentType } from 'react';
@@ -68,16 +68,20 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage());
   vi.stubGlobal('innerWidth', 1440);
   const box = (width: number, height = 600) => ({ width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, toJSON() {} });
+  // More than one part of the shell can watch the area, and a new width reaches them all.
+  const watchers = new Set<() => void>();
+  resizeArea = width => { areaWidth = width; for (const report of [...watchers]) report(); };
   vi.stubGlobal('ResizeObserver', class {
+    private own: (() => void)[] = [];
     constructor(private callback: ResizeObserverCallback) {}
     observe(target: Element) {
       const area = target.hasAttribute('data-board-window-area');
       const report = () => { this.callback([{ target, contentRect: box(area ? areaWidth - scrollbar - 2 * AREA_PADDING : 600) } as ResizeObserverEntry], this as unknown as ResizeObserver); };
-      if (area) resizeArea = width => { areaWidth = width; report(); };
+      if (area) { watchers.add(report); this.own.push(report); }
       report();
     }
     unobserve() {}
-    disconnect() {}
+    disconnect() { for (const report of this.own) watchers.delete(report); }
   });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.hasAttribute('data-board-window-area')) return box(areaWidth);
@@ -221,15 +225,17 @@ it.each([
   areaWidth = width;
   await mount();
   await open('live');
-  expect(screen.getByRole('separator', { name: '두 화면 너비 조절' }).style.getPropertyValue('--split-left')).toBe(left);
+  expect((await screen.findByRole('separator', { name: '두 화면 너비 조절' })).style.getPropertyValue('--split-left')).toBe(left);
 });
 
 it('puts the two side by side as soon as both fit, whatever the scrollbar of the stacked area takes', async () => {
-  areaWidth = 700;
-  scrollbar = 15;
   await mount();
   await open('live');
   const split = () => screen.queryByRole('separator', { name: '두 화면 너비 조절' });
+  // The splitter waits for the tab list, so it has to be there once before its absence says anything about the width.
+  await waitFor(() => { expect(split()).not.toBeNull(); });
+  scrollbar = 15;
+  act(() => { resizeArea(700); });
   expect(split()).toBeNull();
   act(() => { resizeArea(703); });
   expect(split()).toBeNull();
@@ -245,7 +251,7 @@ it('returns to the share the person set when Escape ends a drag begun while a na
   areaWidth = 1016;
   await mount();
   await open('live');
-  const split = screen.getByRole('separator', { name: '두 화면 너비 조절' });
+  const split = await screen.findByRole('separator', { name: '두 화면 너비 조절' });
   const share = () => Number(split.getAttribute('aria-valuenow'));
   fireEvent.keyDown(split, { key: 'ArrowRight' }); fireEvent.keyDown(split, { key: 'ArrowRight' });
   expect(share()).toBe(60);
@@ -254,7 +260,7 @@ it('returns to the share the person set when Escape ends a drag begun while a na
   expect(held).toBeLessThan(60);
   split.setPointerCapture = vi.fn(); split.hasPointerCapture = () => false;
   const pointer = (type: string, clientX: number) => {
-    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX });
+    const event = new MouseEvent(type, { bubbles: true, button: 0, buttons: 1, clientX });
     Object.defineProperty(event, 'pointerId', { value: 7 }); fireEvent(split, event);
   };
   pointer('pointerdown', 400); pointer('pointermove', 360);
@@ -268,7 +274,7 @@ it('returns to the share the person set when Escape ends a drag begun while a na
 it('stacks the two screens without a splitter where a half would be too narrow', async () => {
   await mount();
   await open('live');
-  expect(screen.getByRole('separator', { name: '두 화면 너비 조절' })).toBeTruthy();
+  expect(await screen.findByRole('separator', { name: '두 화면 너비 조절' })).toBeTruthy();
   cleanup();
   areaWidth = 700;
   window.history.replaceState(null, '', address);
@@ -280,6 +286,6 @@ it('stacks the two screens without a splitter where a half would be too narrow',
 it('draws the handle in the control border colour, which the frame of a card is too light for', async () => {
   await mount();
   await open('live');
-  const { classList } = screen.getByRole('separator', { name: '두 화면 너비 조절' }).querySelector('span')!;
+  const { classList } = (await screen.findByRole('separator', { name: '두 화면 너비 조절' })).querySelector('span')!;
   expect(['bg-border-control', 'bg-border-pane'].map(name => classList.contains(name))).toEqual([true, false]);
 });

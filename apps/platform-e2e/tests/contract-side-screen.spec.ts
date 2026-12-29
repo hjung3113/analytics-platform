@@ -265,5 +265,6 @@ test('옆 화면의 안내를 연 채 창을 좁히고 넓혀도 대화가 닫�
   expect(await dialog.evaluate(node => node.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  expect(await row.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  // The dialog is gone a moment before the button has the focus.
+  await expect.poll(() => row.evaluate(node => node.contains(document.activeElement))).toBe(true);
 });

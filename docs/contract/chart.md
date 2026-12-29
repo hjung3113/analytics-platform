@@ -21,10 +21,13 @@
 | §16 (5) | 종류별 상호작용 | [16-05-interaction-by-chart-type.md](chart/16-05-interaction-by-chart-type.md) |
 |  | 종류별 상호작용 — 히트맵 밀도 선택 옵션 | [16-05-chart-type-options.md](chart/16-05-chart-type-options.md) |
 |  | 종류별 상호작용 — 생키 옵션 | [16-05-sankey-options.md](chart/16-05-sankey-options.md) |
+|  | 종류별 상호작용 — 산점도의 시간 축 | [16-05-scatter-time-axis.md](chart/16-05-scatter-time-axis.md) |
 | §16 (6) | 작은 다중 차트 `SmallMultiplesGrid` | [16-06-smallmultiplesgrid.md](chart/16-06-smallmultiplesgrid.md) |
 | §16 (7) | 범주 차트의 Top N과 기타 | [16-07-top-n-and-others.md](chart/16-07-top-n-and-others.md) |
 | §16 (8) | TopN·Lane 시간선 (Decided) | [16-08-topn-lane-timelines.md](chart/16-08-topn-lane-timelines.md) |
 | §16 (8) | 분석용 시간선의 행 묶음과 접기 (Decided) | [16-08-timeline-row-groups.md](chart/16-08-timeline-row-groups.md) |
+| §16 (8) | 분석용 시간선의 보기·픽셀 판정 (Decided) | [16-08-timeline-view-and-hits.md](chart/16-08-timeline-view-and-hits.md) |
+| §16 (8) | 시간선 계산 조각 (Decided) | [16-08-timeline-calculations.md](chart/16-08-timeline-calculations.md) |
 | §16 (9) | OrderedIntervalTrack 순서 트랙 (Decided, ADR-0121) | [16-09-orderedintervaltrack.md](chart/16-09-orderedintervaltrack.md) |
 | §16 (11) | 상태 분리 | [16-11-state-separation.md](chart/16-11-state-separation.md) |
 | §16 (12) | 분석 선택 전달 (Decided, ADR-0175) | [16-12-analysis-selection-feed.md](chart/16-12-analysis-selection-feed.md) |

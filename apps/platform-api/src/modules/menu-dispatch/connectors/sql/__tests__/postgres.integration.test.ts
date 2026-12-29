@@ -27,6 +27,7 @@ const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 const UPSTREAM_TIMEOUT_MS = 10_000;
 // The router reserves 2 s, leaving at most 8 s for the target. Allow time for cancellation too.
 const SLOW_STATEMENT_SECONDS = 15;
+// Above UPSTREAM_TIMEOUT_MS: the router's cut ends the slow cases, and the 2 s left lets the cancellation land before the runner ends the test.
 const SLOW_TEST_TIMEOUT_MS = 12_000;
 // Target statement_timeout is at most ~8 s (UPSTREAM_TIMEOUT_MS minus the 2 s router reserve).
 // Require the cancelled backend pid to stop within 4 s of request start, leaving at least a ~4 s

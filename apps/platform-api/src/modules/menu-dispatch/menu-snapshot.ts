@@ -47,6 +47,8 @@ const endpointSchema = z.strictObject({
   kinds: z.array(z.enum(ASSESSMENT_KINDS)),
   limits: z.strictObject({ maxHours: z.number().optional(), maxRows: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(), maxEquipment: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).optional(),
   mergeTimeDomain: z.boolean(),
+  chunk: z.strictObject({ maxMinutes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).optional(),
+  columns: z.strictObject({ dictionary: z.array(z.string()) }).optional(),
 });
 
 const actionSchema = z.strictObject({
@@ -201,6 +203,8 @@ const ENDPOINT_FIELDS: readonly Field<DeclaredEndpoint>[] = [
   { name: 'requiredAnyContext', bundle: (row) => row.requiredAnyContext ?? [], list: true },
   { name: 'kinds', bundle: (row) => row.kinds ?? [], list: true },
   { name: 'mergeTimeDomain', bundle: (row) => row.mergeTimeDomain },
+  { name: 'chunk', bundle: (row) => row.chunk },
+  { name: 'columns', bundle: (row) => row.columns },
 ];
 
 const ACTION_FIELDS: readonly Field<DeclaredAction>[] = [

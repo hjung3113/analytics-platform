@@ -17,19 +17,19 @@ export const TIMELINE_NO_ROW = 4294967295;
  */
 export type TimelineChunk = {
   /** Stable chunk identifier used to pair placements and paint. */
-  key: string;
+  readonly key: string;
   /** Inclusive start of this chunk's time window (epoch ms). */
-  from: number;
+  readonly from: number;
   /** Exclusive end of this chunk's time window (epoch ms). */
-  to: number;
-  /** Bar start times in non-decreasing order (epoch ms). */
-  start: Float64Array;
-  /** Bar end times (epoch ms); each value is finite and `>= start[i]`. */
-  end: Float64Array;
+  readonly to: number;
+  /** Bar start times in non-decreasing order (whole epoch ms). */
+  readonly start: Float64Array;
+  /** Bar end times (whole epoch ms); each value is finite and `>= start[i]`. */
+  readonly end: Float64Array;
   /** Number of leading bars that started before `from` and are carried into this chunk. */
-  carried: number;
+  readonly carried: number;
   /** Stable bar identifier for index `i`, independent of row grouping and preserved across re-queries. */
-  barId: (index: number) => string;
+  readonly barId: (index: number) => string;
 };
 
 /** Layer 1 (data): revision, time domain, loaded chunks, and optional missing-data gaps. */

@@ -4,7 +4,7 @@ import { Info, Pin, PinOff, X } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useReadOnlyPreviewDisclosureDismissal, useReadOnlyPreviewGestures } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { Button, cn, FocusTooltip, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
+import { Button, cn, FocusTooltip, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost, isFocusUnclaimed } from '@ap/ui';
 import type { PageFilterAppliedChip, PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import type { PageHeadFocus } from './usePageHeadFocus';
@@ -322,7 +322,7 @@ function ContextLine(props: LineProps & {
     pendingFocus.current = null;
     const active = document.activeElement;
     const lost = overflowLoss.current;
-    if (lost && !lost.from.isConnected && active === document.body) {
+    if (lost && !lost.from.isConnected && isFocusUnclaimed()) {
       // A shorter chip list drops +n or a visible chip in the commit that renders it, before any measurement can see the focus there.
       pendingFocus.current = { ...lost, expectedFit };
       return;
@@ -360,7 +360,7 @@ function ContextLine(props: LineProps & {
     // A key change can schedule the new fit during this commit's layout effects.
     if (!previous || previous.expectedFit !== measuredFit) return;
     pendingFocus.current = null;
-    if (previous.from.isConnected || document.activeElement !== document.body) return;
+    if (previous.from.isConnected || !isFocusUnclaimed()) return;
     if (previewGestures) {
       focusLineFallback();
       return;

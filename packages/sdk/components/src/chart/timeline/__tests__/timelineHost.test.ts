@@ -1,5 +1,7 @@
+import { TimelineViewStore } from '../timelineView';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { analysisGesture, type GestureOf } from '../timelineGestures';
+import type { GestureOf } from '../timelineGestures';
+import { analysisGesture } from './analysisGesture';
 import type { TimelineBrush, TimelineFrame, TimelineScene } from '../timelineHost';
 
 let color = 'rgb(1, 1, 1)';
@@ -46,6 +48,16 @@ it('leaves a plain wheel to the page and zooms with Ctrl', () => {
   const { host, wheel } = timeline(); flush();
   expect(wheel({ deltaY: -400 }).defaultPrevented).toBe(false); expect(host.view()).toEqual([0, 1000]);
   expect(wheel({ deltaY: -400, ctrlKey: true }).defaultPrevented).toBe(true); expect(host.view()[1] - host.view()[0]).toBeLessThan(1000);
+});
+
+it('C44 closes a LaneTimeline tooltip on a wheel zoom at the full range', () => {
+  const onHover = vi.fn();
+  const { host, point, wheel } = timeline(null, { onHover, hoverAt: () => ({ text: 'Bar', ofFrame: false }) }); flush();
+  point('pointermove', 300);
+  expect(onHover).toHaveBeenLastCalledWith('Bar');
+  wheel({ ctrlKey: true, deltaY: 400 }); flush();
+  expect(host.view()).toEqual([0, 1000]);
+  expect(onHover).toHaveBeenLastCalledWith(null);
 });
 
 it('takes no press or zoom between other data and its first frame', () => {
@@ -106,17 +118,19 @@ it('reads the colours again and draws once when the theme changes', () => {
 /** An analysis timeline whose gestures can be given. Its rows are 24 px at first. */
 function analysisTimeline(gestureOf: GestureOf = analysisGesture, leastSpan?: number) {
   const moves: string[] = [], ranges: unknown[] = []; let high = 24, held = 0;
+  const view = new TimelineViewStore();
+  view.onMove(({ phase }) => { moves.push(phase); });
   const canvas = document.createElement('canvas'), axis = document.createElement('canvas');
   const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis, spacer: document.createElement('div'), tooltip: document.createElement('div') }, {
     gutter: 112, gestureOf, leastSpan: () => leastSpan,
-    analysis: { onRange: range => { ranges.push(range); }, rowHeight: () => high, resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; }, onMoving: phase => { moves.push(phase); } },
+    analysis: { during: run => view.during(run), onRange: range => { ranges.push(range); }, rowHeight: () => high, resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; }, begin: kind => view.begin(kind), end: kind => view.end(kind), endKey: () => view.endKey() },
     domain: () => [0, 1000], contentHeight: () => 240, boxHeight: () => 200, ticks: () => [{ time: 0, text: '0' }], restyle: () => {},
     drawHeader: () => {}, drawRows: () => false, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {}, hoverAt: () => ({ text: null, ofFrame: false }), press: () => {}, onHover: () => {},
   }, null);
   flush();
   const point = (type: string, x: number, y: number, init: PointerEventInit = {}, on = canvas) => { on.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, button: 0, ...init })); };
   const wheel = (init: WheelEventInit) => { canvas.dispatchEvent(new WheelEvent('wheel', { cancelable: true, clientX: 300, ...init })); };
-  return { host, axis, moves, ranges, point, wheel, rowHeight: () => high, holds: () => held };
+  return { host, axis, moves, ranges, point, wheel, view, rowHeight: () => high, holds: () => held };
 }
 const span = ([from, to]: readonly [number, number]) => to - from;
 
@@ -160,12 +174,12 @@ it('keeps a plain timeline where a cancelled drag left it', () => {
 it('takes turns of the wheel that follow each other as one move, and a drag as another', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
-    const { moves, wheel, point, host } = analysisTimeline();
+    const { moves, wheel, point, view } = analysisTimeline();
     wheel({ deltaY: -100, ctrlKey: true }); vi.advanceTimersByTime(100); wheel({ deltaY: -100, ctrlKey: true }); vi.advanceTimersByTime(100); expect(moves).toEqual(['start']);
     vi.advanceTimersByTime(60); expect(moves).toEqual(['start', 'end']);
     wheel({ deltaY: 40, shiftKey: true }); point('pointerdown', 300, 50, { shiftKey: true }); point('pointermove', 260, 50); expect(moves.slice(2)).toEqual(['start', 'end', 'start']);
     point('pointerup', 260, 50); vi.advanceTimersByTime(500); expect(moves.slice(2)).toEqual(['start', 'end', 'start', 'end']);
-    host.startMoving('key'); host.startMoving('key'); host.stopMoving(); expect(moves.slice(6)).toEqual(['start', 'end']);
+    view.begin('key:Equal'); view.begin('key:Equal'); view.endKey('Equal'); expect(moves.slice(6)).toEqual(['start', 'end']);
   } finally { vi.useRealTimers(); }
 });
 

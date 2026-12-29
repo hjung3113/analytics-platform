@@ -8,11 +8,11 @@
     "test": {
       "dependsOn": ["^build"],
       "outputs": ["coverage/**"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/ops/platform-api/tsconfig.base.json", "$TURBO_ROOT$/platform/*/src/pages/**", "$TURBO_ROOT$/menus/log-dev/log-models/src/pages/**", "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs", "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs", "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs", "$TURBO_ROOT$/tooling/test-support/vm-project-setup.mjs", "$TURBO_ROOT$/tooling/test-support/vm-process-guard.mjs", "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs"]
+      "inputs": ["$TURBO_ROOT$/tooling/test-support/test-limits.mjs", "$TURBO_DEFAULT$", "$TURBO_ROOT$/ops/platform-api/tsconfig.base.json", "$TURBO_ROOT$/platform/*/src/pages/**", "$TURBO_ROOT$/menus/log-dev/log-models/src/pages/**", "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs", "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs", "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs", "$TURBO_ROOT$/tooling/test-support/vm-project-setup.mjs", "$TURBO_ROOT$/tooling/test-support/vm-process-guard.mjs", "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs"]
     },
     "typecheck": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/ops/platform-api/tsconfig.base.json", "$TURBO_ROOT$/tooling/test-support/vitest-projects.d.mts"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/ops/platform-api/tsconfig.base.json", "$TURBO_ROOT$/tooling/test-support/vitest-projects.d.mts", "$TURBO_ROOT$/tooling/test-support/test-limits.d.mts"]
     }
   }
 }

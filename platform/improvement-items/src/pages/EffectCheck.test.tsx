@@ -6,6 +6,7 @@ import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/t
 import { manifests } from '../index';
 import { MANAGE_PERMISSION, type ItemRow } from '../endpoints';
 import ImprovementDetail from './ImprovementDetail';
+import { pickEffect } from './__tests__/pickEffect';
 const done: ItemRow = { id: '13280000-0000-4000-8000-000000000003', itemNo: 3, problem: 'effect fixture', action: 'repair', actionDate: '2026-11-04', status: 'done', assignee: null, quest: null, origin: { menuId: 'analysis', context: { scopeId: 'MEM', metricId: 'cycle-time', metricVersion: 'v1', selection: ['EQ01'] } }, targets: [], effectResult: null, effectNote: null, effectCompareLink: null, dropReason: null, version: '1', createdBy: 'admin', updatedBy: 'admin', createdAt: '2026-11-05T00:00:00Z', updatedAt: '2026-11-05T00:00:00Z' };
 const analysis = { ...manifests[0]!, id: 'analysis', path: '/test/analysis', group: groupId('test'), primary: true, context: contextCapabilities({ time: 'apply' }), features: { ...manifests[0]!.features, savedView: false, compare: true }, pageKeys: [], repeatedPageKeys: [], hiddenPageKeys: [], contextResetKeys: [], pageType: 'analysis' as const };
 const registry = createRegistry({ spaces: [testSpace({ homeMenuId: 'analysis' })], menus: [...manifests, analysis], groups: [{ id: groupId('test'), label: { ko: '분석', en: 'Analysis' }, icon: manifests[0]!.icon, space: testSpace().id }, { id: groupId('improvementItems'), label: { ko: '개선 아이템', en: 'Items' }, icon: manifests[0]!.icon, space: null }], permissions: [MANAGE_PERMISSION] });
@@ -71,8 +72,7 @@ describe('effect confirmation detail', () => {
     expect(within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' }).getAttribute('data-state')).toBe('checked');
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
     expect(action).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
-    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    await pickEffect(dialog, '효과 있음');
     fireEvent.change(within(dialog).getByLabelText('판단 메모'), { target: { value: 'measured in analysis' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
     await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: { itemId: done.id, status: 'verified', effect: { result: 'effective', note: 'measured in analysis', compareLink: href } }, expectedVersion: '1' })));
@@ -95,8 +95,7 @@ describe('effect confirmation detail', () => {
     fireEvent.click(await screen.findByRole('button', { name: '효과 확인됨' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByRole('checkbox')).toBeNull();
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
-    fireEvent.click(await screen.findByRole('option', { name: '판단 보류' }));
+    await pickEffect(dialog, '판단 보류');
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
     await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: { itemId: done.id, status: 'verified', effect: { result: 'inconclusive', note: null } } })));
   });
@@ -112,8 +111,7 @@ describe('effect confirmation detail', () => {
     fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' }));
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
-    fireEvent.click(await screen.findByRole('option', { name: '효과 없음' }));
+    await pickEffect(dialog, '효과 없음');
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
     await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ input: { itemId: done.id, status: 'verified', effect: { result: 'ineffective', note: null } } })));
   });
@@ -124,8 +122,7 @@ describe('effect confirmation detail', () => {
     fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
     fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
-    fireEvent.click(await screen.findByRole('option', { name: '판단 보류' }));
+    await pickEffect(dialog, '판단 보류');
     fireEvent.change(within(dialog).getByLabelText('판단 메모'), { target: { value: 'keep draft' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
     fireEvent.click(await within(dialog).findByRole('button', { name: '최신 내용 확인' }));

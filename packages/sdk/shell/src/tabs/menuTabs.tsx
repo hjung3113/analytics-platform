@@ -9,8 +9,9 @@ import { SHELL_MESSAGES } from '../messages';
 import { useForPerson, useTabsOwner } from './forPerson';
 import type { ShownTab } from './liveTabs';
 import type { LayoutNode } from '../board/boardModel';
-import { usePickInPlace, type Arranged, type LiveTabsHandle, type MenuTabs } from './menuPick';
+import { setKeyOf, usePickInPlace, type Arranged, type LiveTabsHandle, type MenuTabs } from './menuPick';
 import { RAIL_BUTTON } from './railButton';
+import { readStoredPairArrangement } from './storedArrangement';
 import { useShownTab } from './useShownTab';
 
 // The start-up chunk carries no board code (ADR-0190): the list and its strip come with the first need of a second tab, or ahead of it.
@@ -19,8 +20,18 @@ const isReady = () => liveTabsModule.status().status === 'ready';
 /** Long enough to stay behind what the opened screen itself downloads. */
 const AHEAD_DELAY_MS = 2000;
 /** Before the list has told it of a tab. */
-const NOT_ARRANGED: Arranged = { tab: null, share: 50, dock: null };
+const NOT_ARRANGED: Arranged = { tab: null, sides: null, share: 50, dock: null };
 const STRIP_HEIGHT = 'h-10 shrink-0';
+
+/** What the tabs keep for one person between renders. Another person, or the same one back after another, starts with a new one. */
+const forOwner = (owner: string) => ({
+  owner,
+  /** The menu screens shown last. */
+  last: { current: null as ShownTab | null },
+  /** What waits for the code of the list. */
+  waiting: { current: {} as { pick?: () => void; layouts?: () => void } },
+  nextInNewTab: { current: false },
+});
 
 /** Remembers the menu screens shown last: a person with one tab has no list yet, and may ask for a second one from the board. */
 function KeepLastScreens({ last }: { last: RefObject<ShownTab | null> }) {
@@ -46,21 +57,27 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   const ready = useSyncExternalStore(liveTabsModule.subscribe, isReady);
   const [asked, setAsked] = useState(false);
   const [railHost, setRailHost] = useState<HTMLElement | null>(null);
-  const [told, setTold] = useState<{ owner: string; arranged: Arranged }>({ owner, arranged: NOT_ARRANGED });
-  const arranged = told.owner === owner ? told.arranged : NOT_ARRANGED;
+  const [told, setTold] = useState<{ owner: string; arranged: Arranged } | null>(null);
+  const fromList = told?.owner === owner ? told.arranged : null;
+  const hasList = fromList !== null;
+  const tab = main?.tab ?? null;
+  const onlySide = main?.sides.length === 1 ? main.sides[0]?.id ?? null : null;
+  /** What the list will say of a pair, where what is stored makes that certain: side by side, so nothing about the pair is still open. */
+  const foreseen = useMemo<Arranged>(() => {
+    const kind = hasList || tab === null || onlySide === null ? undefined : readStoredPairArrangement(owner, tab, onlySide)?.kind;
+    return onlySide !== null && (kind === 'pair' || kind === 'new') ? { ...NOT_ARRANGED, tab, sides: setKeyOf([onlySide]) } : NOT_ARRANGED;
+  }, [hasList, owner, tab, onlySide]);
+  const arranged = fromList ?? foreseen;
   const onArranged = useCallback((next: Arranged) => { setTold({ owner, arranged: next }); }, [owner]);
   const [gaveUp, setGaveUp] = useState(false);
   const handle = useRef<LiveTabsHandle | null>(null);
-  /** What waits for that code. */
-  const waiting = useRef<{ pick?: () => void; share?: () => void; layouts?: () => void }>({});
-  const [attached, setAttached] = useState(false);
+  const [Splitter, setSplitter] = useState<LiveTabsHandle['Splitter'] | null>(null);
   const standIn = useRef<HTMLButtonElement>(null);
-  const nextInNewTab = useRef(false);
-  const last = useRef<ShownTab | null>(null);
-  useLayoutEffect(() => () => {
-    nextInNewTab.current = false;
-    last.current = null;
-  }, [owner]);
+  // Changed as it renders, not by an effect: a host that hides the shell stops its effects, and a person can change meanwhile.
+  const [held, setHeld] = useState(() => forOwner(owner));
+  const own = held.owner === owner ? held : forOwner(owner);
+  if (own !== held) setHeld(own);
+  const { last, waiting, nextInNewTab } = own;
 
   useEffect(() => {
     if (!enabled || !downloadAhead) return;
@@ -69,15 +86,14 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   }, [enabled, downloadAhead]);
 
   const runWaiting = useCallback(() => {
-    const { pick, share: resized, layouts } = waiting.current;
+    const { pick, layouts } = waiting.current;
     waiting.current = {};
-    resized?.();
     pick?.();
     layouts?.();
-  }, []);
+  }, [waiting]);
   const attach = useCallback((next: LiveTabsHandle | null) => {
     handle.current = next;
-    setAttached(next !== null);
+    setSplitter(() => next?.Splitter ?? null);
     if (!next) return;
     // The list draws the real button in this commit, and the one that stood for it is about to go.
     if (standIn.current && standIn.current === document.activeElement) next.focusLayouts();
@@ -94,15 +110,10 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
     },
     setNextInNewTab: next => { nextInNewTab.current = next; },
     setRailHost,
-  } : null), [enabled, inPlace, forPerson]);
-  const resize = useCallback((next: number) => {
-    setTold(now => ({ owner, arranged: { ...(now.owner === owner ? now.arranged : NOT_ARRANGED), share: next } }));
-    const run = () => { handle.current?.resize(next); };
-    if (handle.current) { run(); return; }
-    waiting.current.share = forPerson(run);
-    setAsked(true);
-  }, [owner, forPerson]);
-  const arrange = useCallback((tree: LayoutNode) => { handle.current?.arrange(tree); }, []);
+  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab]);
+  // A report made as the list goes away has no list to be kept in.
+  const resize = useCallback((tab: string, side: string, next: number) => { handle.current?.resize(tab, side, next); }, []);
+  const arrange = useCallback((tab: string, tree: LayoutNode) => { handle.current?.arrange(tab, tree); }, []);
   const giveUp = useCallback(() => { setGaveUp(true); runWaiting(); }, [runWaiting]);
 
   const readPlatform = useReadHostPlatform();
@@ -116,14 +127,15 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   };
 
   const strip = (stacked: boolean, inFront: readonly string[]): ReactNode => enabled && <><KeepLastScreens key={owner} last={last} />
-    {!attached && !several && !hidden && railHost && createPortal(<button ref={standIn} type="button" aria-label={m('tabLayouts')} title={m('tabLayouts')} aria-haspopup="dialog" onClick={openLayouts}
+    {!Splitter && !several && !hidden && railHost && createPortal(<button ref={standIn} type="button" aria-label={m('tabLayouts')} title={m('tabLayouts')} aria-haspopup="dialog" onClick={openLayouts}
       className={RAIL_BUTTON}><PanelsTopLeft className="size-4" aria-hidden /></button>, railHost)}
     {(several || beside || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={giveUp} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
       {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} onArranged={onArranged} />}
     </ScreenPartBody>
   </ShellBoundary>}</>;
-  return { value, strip, arranged, resize, arrange, gaveUp };
+  /** `resize` and `Splitter` are null until there is a list to keep a width in. */
+  return { value, strip, arranged, resize: Splitter ? resize : null, Splitter, arrange, gaveUp };
 }
 
 function GiveUp({ onGiveUp }: { onGiveUp: () => void }) {

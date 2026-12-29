@@ -90,6 +90,7 @@ import {
   TableRow,
   Textarea,
   TransientOverlayScope,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageCircleQuestion, X } from 'lucide-react';
@@ -143,7 +144,7 @@ export function PermissionRequestsScreen({ tabs, ...props }: PermissionRequestsP
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
       const outgoing = document.getElementById(outgoingPanelId);
-      if (active && active !== document.body && !outgoing?.contains(active)) return;
+      if (!isFocusUnclaimed() && !outgoing?.contains(active)) return;
       document.getElementById(selectedTabId)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);

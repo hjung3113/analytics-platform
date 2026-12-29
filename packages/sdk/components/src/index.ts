@@ -10,7 +10,7 @@ export type { ChartBounds, ChartBoundLabels } from './chart/chartBounds';
 export type { ChartStatus, ChartRowGroups } from './chart';
 export { orderRows, type OrderableRow, type RowOrderOptions, type RowOrderResult, type RowOrderSort } from './chart/rowOrder';
 export type { CategoryTopN } from './chart/categoryTopN';
-export { AnalysisChart, type AnalysisChartProps, type ChartSpec, type DonutSpec, type DonutSlice, type ScatterPoint, type ScatterSpec, type BoxStats, type BoxPlotSpec, type ParetoSpec, type TopNBarSpec, type TopNBarItem, type HistogramSpec, type HistogramBin } from './chart/AnalysisChart';
+export { AnalysisChart, type AnalysisChartProps, type ChartSpec, type DonutSpec, type DonutSlice, type ScatterPoint, type ScatterSpec, type TimeScatterSpec, type BoxStats, type BoxPlotSpec, type ParetoSpec, type TopNBarSpec, type TopNBarItem, type HistogramSpec, type HistogramBin } from './chart/AnalysisChart';
 export type { HeatmapSpec, HeatmapCell, HeatmapCategory } from './chart/heatmapOption';
 export type { SankeyItem, SankeyPath, SankeyPlace, SankeySelection, SankeySpec, SankeySteppedTotal, SankeyTotal, SankeyVisit } from './chart/sankeySpec';
 export { resolveChartConfig, type ChartConfigProblem, type ChartConfigRow, type ChartFieldMeta, type ResolveChartConfigResult, type ResolvedChartFrame } from './chart/resolveChartConfig';
@@ -128,6 +128,7 @@ export { useTimelineView, type TimelineMove, type TimelineView, type TimelineVie
 export { LaneTimeline, type LaneTimelineProps, type LaneTimelineHandle, type TimelineLane, type TimelineSegment, type TimelineOverlay } from './chart/LaneTimeline';
 export { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePlacement, type TimelineRows, type TimelinePaint } from './chart/timelineTypes';
 export { placeTimelineBars, paintTimelineBars, sumTimelineRange, type TimelineColumns, type TimelineRowBasis, type TimelineRangeSums } from './chart/timelineCalc';
+export { decodeTimelineChunk, type TimelineChunkDecodeSpec, type TimelineChunkGap, type DecodedTimelineChunk } from './chart/decodeTimelineChunk';
 export { useRangeBrush, RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange, type RangeBrush, type RangeBrushOptions, type RangeBrushKey } from './chart/useRangeBrush';
 export { findSequenceMatches, findRepeatedSequences, sequenceSteps, itemsInRange, SEQUENCE_MAX_LENGTH, type SequenceLane, type SequenceMatch, type SequenceMatchOptions, type RepeatedSequence, type RepeatedSequenceOptions } from './chart/sequenceMatch';
 export { Inspector, type InspectorProps, type InspectorSection } from './inspector/Inspector';

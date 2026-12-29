@@ -1,5 +1,10 @@
+import { useMemo, useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Timeline, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows } from '@ap/components';
+import { AnalysisChart, Timeline, useTimelineView, type TimeScatterSpec, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineProps, type TimelineRows } from '@ap/components';
+import { groupId, spaceId } from '@ap/contracts';
+import { createRegistry, PlatformProvider, type PlatformLocation } from '@ap/kernel';
+import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
+import { Gauge } from 'lucide-react';
 import { guidedPage } from '../guidance';
 
 const T0 = Date.UTC(2026, 10, 16, 0, 0, 0);
@@ -66,6 +71,42 @@ function buildSynthetic() {
 
 const { data, rows, ordinaryPaint, emphasisPaint } = buildSynthetic();
 
+const HOUR = 3_600_000, START = Date.UTC(2026, 0, 1), DAY_ROWS = 40, CYCLES = 72;
+function buildDayZoom() {
+  const gap = { from: START + 12 * HOUR, to: START + 14 * HOUR };
+  const starts: number[] = [], ends: number[] = [], positions: number[] = [], colors: number[] = [];
+  for (let cycle = 0; cycle < CYCLES; cycle++) {
+    for (let row = 0; row < DAY_ROWS; row++) {
+      const start = START + cycle * DAY / CYCLES + row * 3000;
+      const end = start + (8 + (cycle + row) % 8) * 60_000;
+      if (start < gap.to && end > gap.from) continue;
+      starts.push(start);
+      ends.push(end);
+      positions.push(row);
+      colors.push((row + cycle) % 3);
+    }
+  }
+  const chunk: TimelineChunk = {
+    key: 'day', from: START, to: START + DAY, carried: 0,
+    start: Float64Array.from(starts), end: Float64Array.from(ends), barId: index => `bar-${index}`,
+  };
+  const dayData: TimelineData = { revision: 'day', domain: [START, START + DAY], chunks: [chunk], gaps: [gap] };
+  const dayRows: TimelineRows = {
+    rows: Array.from({ length: DAY_ROWS }, (_, row) => ({ id: `row-${row}`, label: `설비 ${row + 1}` })),
+    placements: new Map([[chunk.key, { row: Uint32Array.from(positions) }]]),
+  };
+  const dayPaint: TimelinePaint = {
+    palette: [
+      { colorToken: 'chart-series-1', label: '가동', emphasis: false },
+      { colorToken: 'chart-series-2', label: '대기', emphasis: false },
+      { colorToken: 'chart-series-3', label: '정지', emphasis: false },
+    ],
+    colorOf: new Map([[chunk.key, Uint8Array.from(colors)]]),
+  };
+  return { dayData, dayRows, dayPaint };
+}
+const { dayData, dayRows, dayPaint } = buildDayZoom();
+
 /** 행 수백 개와 막대 수십만 개를 4층 입력(`data`·`rows`·`paint`·`view`)으로 그리는 분석용 시간선. */
 const meta = {
   title: '데이터 시각화/Timeline',
@@ -104,4 +145,74 @@ export const Ordinary: Story = {};
 /** 강조 팔레트(`emphasis: true`): 나머지 회색 막대 위에 선언한 강조 색은 좁은 화면에서도 최소 폭을 포함해 가려지지 않는다. */
 export const EmphasisOverRemainder: Story = {
   args: { paint: emphasisPaint },
+};
+
+const zoomStory: Pick<Story, 'args' | 'render'> = {
+  args: { ariaLabel: '설비 상태 시간선', height: 480, data: dayData, rows: dayRows, paint: dayPaint },
+  render: function ZoomChart(args) {
+    const [range, setRange] = useState<TimelineProps['range']>([START + 8 * HOUR, START + 11 * HOUR]);
+    return <Timeline {...args} range={range} onRangeChange={setRange} />;
+  },
+};
+
+/** 40행·결측 2시간·초기 선택 구간(08:00–11:00)을 둔 확대·맞춤·스크롤 예시. */
+export const Day: Story = { ...zoomStory };
+
+const registry = createRegistry({
+  spaces: [testSpace({ homeMenuId: 'storybook' })],
+  groups: [{ id: groupId('overview'), label: { ko: '분석', en: 'Analysis' }, icon: Gauge, space: spaceId('mars') }],
+  menus: [testMenu({ id: 'storybook', icon: Gauge })],
+});
+const session = testSession(['platform:view'], { user: { id: 'storybook-timeline' } });
+const adapter = testAdapter({
+  session: () => session,
+  readPreferences: async () => ({
+    outcome: 'ok', data: { values: { chartKeys: { v: 1, set: 'letters' } }, importedAt: null },
+    assessments: [], trust: null, correlationId: 'timeline-story',
+  }),
+});
+const location: PlatformLocation = {
+  read: () => '/', push: () => {}, replace: () => {}, href: url => url, absoluteUrl: url => url,
+};
+
+/** 개인 설정에서 글자 키를 고른 사람의 시간선: 도움말과 단추가 그 키를 보인다. */
+export const LetterKeys: Story = {
+  ...zoomStory,
+  decorators: [Story => <PlatformProvider adapter={adapter} registry={registry} location={location} serverPreferences><Story /></PlatformProvider>],
+};
+
+const scatterPoints = Array.from({ length: 180 }, (_, i) => ({
+  id: `sample-${i + 1}`,
+  x: T0 + Math.round((i / 179) * DAY),
+  y: Math.round((40 + Math.sin(i / 9) * 18 + (i % 7) * 2.5) * 10) / 10,
+  group: i % 3 === 0 ? 'stage-b' : 'stage-a',
+  label: `Sample ${i + 1}`,
+}));
+
+function TimelineWithScatterDemo() {
+  const view = useTimelineView();
+  const scatterSpec = useMemo<TimeScatterSpec>(() => ({
+    kind: 'scatter',
+    xType: 'time',
+    xLabel: '시각',
+    yLabel: '측정값',
+    points: scatterPoints,
+    groups: [
+      { id: 'stage-a', label: '단계 A' },
+      { id: 'stage-b', label: '단계 B' },
+    ],
+    timeView: view,
+  }), [view]);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Timeline ariaLabel="모듈 시간선 24시간" data={data} rows={rows} paint={ordinaryPaint} view={view} height={180} />
+      <AnalysisChart chartId="timeline-shared-scatter" title="같은 기간의 산점도" unit="ms" height={240} spec={scatterSpec} />
+    </div>
+  );
+}
+
+/** 시간선 아래에 같은 `useTimelineView`를 공유하는 시간 산점도를 둔 예. 시간선이나 산점도 위에서 휠로 확대·이동하면 같은 기간과 가로 플롯 자리에 맞춰 따라오며, 산점도가 아직 이전 기간을 보이는 동안에는 투명도를 0.4로 낮춘다. */
+export const SharedViewWithTimeScatter: Story = {
+  render: () => <TimelineWithScatterDemo />,
 };

@@ -89,13 +89,19 @@ describe('the live tabs of a window (#4523)', () => {
     it.each([
       ['three screens', 3, 2],
       ['eight screens', 8, 3],
-    ] as const)('keeps a tab of %s across a reload, and keeps an empty side pane in a three-pane sheet', (_label, count, v) => {
+    ] as const)('keeps a tab of %s across a reload, and turns the empty side panes of a legacy three-pane sheet into remembered arrangements', (_label, count, v) => {
       const sheet = wide('w', count);
       const saved = { board: { ...list.board, v, sheets: [...list.board.sheets, sheet] }, closed: [] };
       expect(stored(saved)?.board.sheets.find(({ id }) => id === 'w')).toEqual(sheet);
       if (count === 3) {
         const onlyFirst = { ...sheet, panes: sheet.panes.map((p, i) => (i === 0 ? p : { ...p, screen: null })) };
-        expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, onlyFirst] }, closed: [] })?.board.sheets.find(({ id }) => id === 'w')).toEqual(onlyFirst);
+        expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, onlyFirst] }, closed: [] })?.board.sheets.find(({ id }) => id === 'w')).toEqual({
+          ...sheet,
+          panes: [sheet.panes[0]],
+          tree: { type: 'group', panes: ['p1'], active: 'p1' },
+          // The whole old tree is kept once, and subsets are projected from it on demand.
+          arrangements: [sheet.tree],
+        });
       }
     });
 

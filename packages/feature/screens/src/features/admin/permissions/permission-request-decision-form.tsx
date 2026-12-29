@@ -52,9 +52,18 @@ import {
 import { formatDateOnly } from '../../../lib/format/datetime';
 import { useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 
-import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
+import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
+import {
+  useWorkspaceSettings,
+  type PermissionSelfApproval,
+  type WorkspaceSettings,
+} from '../settings/use-workspace-settings.js';
 import { ReviewCapabilityName } from './declared-capability-name.js';
 import { hasPermissionDecisionActions } from './permission-decision-actions';
+import {
+  judgeSelfTargetedPermissionAction,
+  WORKSPACE_SETTINGS_QUERY_KEY,
+} from './self-targeted-permission-policy.js';
 import { useDecidePermissionRequest } from './useDecidePermissionRequest.js';
 
 const ACTION_CONFIG: Array<{
@@ -350,6 +359,10 @@ export function PermissionRequestDecisionForm({
     (candidate) => candidate.scope_kind === 'site' && candidate.scope_site === siteRequest,
   );
   const workspaceSettings = useWorkspaceSettings();
+  const confirmedSelfApproval = useConfirmedQueryValue<WorkspaceSettings, PermissionSelfApproval>(
+    WORKSPACE_SETTINGS_QUERY_KEY,
+    (settings) => settings.permission_self_approval,
+  );
   const minExpirationDate = localDateInputValue(new Date());
   const selectedAction = actions.find((candidate) => candidate.value === action) ?? null;
   // A declared capability (ADR-0157): the server's registry marks it sensitive through the selected read's risk signals.
@@ -365,10 +378,24 @@ export function PermissionRequestDecisionForm({
         declaredSensitive));
   const hasDecisionActions = hasPermissionDecisionActions(request);
   const isSelfApproval = request.administrative_authority.is_requester;
-  const selfApprovalBlockedByPolicy =
-    isSelfApproval &&
-    (request.administrative_authority.permission_self_approval === 'forbidden' ||
-      workspaceSettings.data?.permission_self_approval === 'forbidden');
+  const selfApprovalDecision = judgeSelfTargetedPermissionAction(
+    { kind: 'known', isSelf: isSelfApproval },
+    {
+      recordPolicy: request.administrative_authority.permission_self_approval,
+      currentPolicy: confirmedSelfApproval,
+    },
+  );
+  const selfApprovalBlockedByPolicy = selfApprovalDecision.verdict !== 'allowed';
+  const selfApprovalBlockReason =
+    selfApprovalDecision.verdict === 'blocked'
+      ? captureCopy.forbidden
+      : selfApprovalDecision.verdict === 'unknown'
+        ? selfApprovalDecision.cause === 'policy_pending'
+          ? captureCopy.policyPending
+          : captureCopy.policyUnavailable
+        : null;
+  const selfApprovalRetryVisible =
+    selfApprovalDecision.verdict === 'unknown' && selfApprovalDecision.retry === 'policy';
   const showSelfApprovalCapture = isSelfApproval && action === 'approve';
   const selfApprovalReady =
     !showSelfApprovalCapture ||
@@ -410,7 +437,7 @@ export function PermissionRequestDecisionForm({
   const blockers: readonly [boolean, string][] = [
     [action === 'approve' && scopeUnavailable, copy.reselectScope],
     [action === 'approve' && unresolvedGrant, missingName],
-    [selfApprovalForbidden, captureCopy.forbidden],
+    [selfApprovalForbidden, selfApprovalBlockReason ?? captureCopy.forbidden],
     [!selfApprovalReady, captureCopy.incomplete],
   ];
   const submitBlockedReason = blockers.find(([blocking]) => blocking)?.[1];
@@ -579,8 +606,22 @@ export function PermissionRequestDecisionForm({
       {batch && action === 'approve' ? <fieldset className="flex flex-col gap-2"><legend className="text-sm font-medium">{groupCopy.checklist}</legend>{batch.items.map(item => <div key={item.id} className="flex items-center gap-2"><Checkbox id={`batch-approve-${item.id}`} checked={approveIds.includes(item.id) && grantable.some(candidate => candidate.id === item.id)} disabled={mutation.isPending || !grantable.some(candidate => candidate.id === item.id)} onCheckedChange={checked => {
         setApproveIds(previous => checked ? [...previous, item.id] : previous.filter(id => id !== item.id));
       }} /><label htmlFor={`batch-approve-${item.id}`}><ReviewCapabilityName id={item.requested_capability} />{item.effective_access.decision.allow ? ` · ${groupCopy.held}` : ''}</label></div>)}<p className="text-xs text-text-secondary">{groupCopy.unchecked}</p></fieldset> : null}
-      {selfApprovalBlockedByPolicy ? (
-        <p className="text-xs text-text-danger-label">{captureCopy.forbidden}</p>
+      {selfApprovalBlockedByPolicy && selfApprovalBlockReason !== null ? (
+        selfApprovalRetryVisible ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-text-danger-label">
+            <span>{selfApprovalBlockReason}</span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void workspaceSettings.refetch()}
+            >
+              {PERMISSION_REVIEW_TEXT.retry[lang]}
+            </Button>
+          </div>
+        ) : (
+          <p className="text-xs text-text-danger-label">{selfApprovalBlockReason}</p>
+        )
       ) : null}
       <label
         className="flex flex-col gap-2 text-sm text-text-secondary"
@@ -828,8 +869,8 @@ export function PermissionRequestDecisionForm({
                 : captureCopy.required}
             </span>
           </div>
-          {selfApprovalForbidden ? (
-            <p className="text-xs text-text-danger-label">{captureCopy.forbidden}</p>
+          {selfApprovalForbidden && selfApprovalBlockReason !== null ? (
+            <p className="text-xs text-text-danger-label">{selfApprovalBlockReason}</p>
           ) : null}
           <p className="text-xs text-text-muted">
             {decisionCopy.auditFooterNote}

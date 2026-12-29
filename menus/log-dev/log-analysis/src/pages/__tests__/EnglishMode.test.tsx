@@ -135,7 +135,7 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); restoreTable(); vi.restoreAllMocks(); });
 
-describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
+describe('Log explorer English mode (#3722)', () => {
   it('renders explorer table, filters, drawers, and sample creation in English with singular counts', async () => {
     mountEn();
     expect(await screen.findByRole('button', { name: 'Evidence basket · 0' })).toBeTruthy();

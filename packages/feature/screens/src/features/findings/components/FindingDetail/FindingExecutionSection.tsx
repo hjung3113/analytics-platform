@@ -9,7 +9,7 @@ import type {
   TaskRequestStatus,
 } from '@ap/feature-shared';
 import { taskRequestStatusSchema } from '@ap/feature-shared';
-import { Button, FieldRow } from '@ap/ui';
+import { Button, FieldRow, isFocusUnclaimed } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { FindingRequestTaskDraftHost } from './FindingRequestTaskDraftHost';
@@ -92,7 +92,7 @@ export function useFindingExecutionSection(finding: FindingDto): FindingExecutio
     if (!retryHadFocusRef.current) return;
     const focusStillBelongsToRetry =
       document.activeElement === retryButtonAtActivationRef.current ||
-      document.activeElement === document.body;
+      isFocusUnclaimed();
     if (requestedTaskRequestQueryState === 'loaded' && focusStillBelongsToRetry) {
       const region = taskRequestRegionRef.current;
       const requestLink = region?.querySelector<HTMLAnchorElement>('a');

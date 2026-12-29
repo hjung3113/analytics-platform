@@ -6,6 +6,7 @@
 // `.strict()`) so additive backend fields never break older clients.
 
 import { z } from 'zod';
+import { entityLinkDtoSchema } from '../core/entity-links.js';
 import { SURVEY_QUESTION_KINDS, SURVEY_STATUSES, SURVEY_TYPES } from '../enums/surveys.js';
 import { surveyResponseStateSchema } from './results.js';
 
@@ -73,6 +74,13 @@ export const surveyDetailDtoSchema = surveyDtoSchema.extend({
   result_availability: surveyResponseStateSchema.optional().catch(undefined),
 });
 export type SurveyDetailDto = z.infer<typeof surveyDetailDtoSchema>;
+
+/** Versioned draft read and save response, with the viewer's Entity Links projection. */
+export const surveyDraftDetailDtoSchema = surveyDetailDtoSchema.extend({
+  status: z.literal('draft'),
+  outcome_task_link: entityLinkDtoSchema.nullable(),
+});
+export type SurveyDraftDetailDto = z.infer<typeof surveyDraftDetailDtoSchema>;
 
 /** GET /surveys responds with a bare array (no envelope), questions omitted. */
 export const listSurveysResponseSchema = z.array(surveyDtoSchema);

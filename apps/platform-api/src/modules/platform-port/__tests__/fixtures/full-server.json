@@ -161,6 +161,7 @@
     {"method":"POST","url":"/surveys/:id/responses","mode":"guard"},
     {"method":"POST","url":"/surveys","mode":"guard"},
     {"method":"PATCH","url":"/surveys/:id","mode":"guard"},
+    {"method":"PUT","url":"/surveys/:id/draft","mode":"guard"},
     {"method":"PATCH","url":"/surveys/:id/questions/reorder","mode":"guard"},
     {"method":"POST","url":"/surveys/:id/questions","mode":"guard"},
     {"method":"PATCH","url":"/surveys/:id/questions/:question_id","mode":"guard"},
