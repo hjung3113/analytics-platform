@@ -18,6 +18,7 @@ import { MINUTE_MS } from './chartTimeLabels';
 import { CHART_MARKS } from './chartMarks';
 import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { clearGutterName, showGutterName } from './gutterName';
 import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
@@ -35,7 +36,7 @@ import { isFocusKey } from './timeline/timelineFocus';
 import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading } from './timeline/timelineFold';
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, type TimelineBar } from './timeline/timelineLayout';
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
-import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
+import { createTimelineRenderer, NAME_GUTTER, type OverviewEnvironment, type TimelineState } from './timeline/timelineRenderer';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
@@ -130,6 +131,10 @@ export function Timeline(props: TimelineProps) {
   const plotBox = useRef<HTMLDivElement>(null);
   const [fittedHeight, setFittedHeight] = useState<number>();
   const [plotWidth, setPlotWidth] = useState<number>();
+  const [overviewTime, setOverviewTime] = useState<AxisRange>();
+  const [overviewEnvironment, setOverviewEnvironment] = useState<OverviewEnvironment>();
+  const overviewInput = useCallback(() => engine.current?.overview, []);
+  const watchOverview = useDetachFocusFallback(() => root.current?.focus({ preventScroll: true }));
   useLayoutEffect(() => {
     const box = plotBox.current;
     if (!props.fill || !box || typeof ResizeObserver === 'undefined') return;
@@ -216,6 +221,8 @@ export function Timeline(props: TimelineProps) {
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     onPlotWidth: props.overview ? setPlotWidth : undefined,
+    onOverviewTime: props.overview ? setOverviewTime : undefined,
+    onOverviewEnvironment: props.overview ? setOverviewEnvironment : undefined,
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
     describe: place => describe(place, givenAt(place)), formatTick: props.formatTick, describeTimes: timesText,
@@ -337,7 +344,7 @@ export function Timeline(props: TimelineProps) {
   const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
-    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} />
+    <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(props.overview)} />
     <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
       canGoBack={canGoBack} table={table} toggleTable={dockToolbar ? undefined : toggleTable}
       actions={{
@@ -391,8 +398,8 @@ export function Timeline(props: TimelineProps) {
           </div>
         </div>}
         {props.overview && <TimelineOverview data={data} rows={props.overview === true ? rows : props.overview} paint={paint}
-          view={view} gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan}
-          wheelGesture={event => state.gestureOf(event, 'plot')} />}
+          input={overviewInput} current={overviewTime} environment={overviewEnvironment} watchSlider={watchOverview}
+          gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan} />}
       </div>
     </div>
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}

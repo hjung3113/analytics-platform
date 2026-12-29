@@ -1,107 +1,228 @@
-import { memo, useLayoutEffect, useRef } from 'react';
-import { readColorToken, useThemeRevision } from '@ap/ui/theme';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useI18n, useMessages } from '@ap/kernel';
+import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
+import { timelineAvailability } from './timelineLayout';
 import { OverviewPixels, type OverviewChunk } from './timelineOverviewPixels';
+import type { OverviewEnvironment } from './timelineRenderer';
+import { emptyTimes } from './timelineTimes';
 
 const SLICE_MS = 4;
 const BAR_BATCH = 128;
 const PAINT_BATCH = 16;
+const MARK_WIDTH = 12;
 
+type Part = OverviewChunk & { next: number };
 type Work = {
   pixels: OverviewPixels;
   revision: string;
   rows: TimelineRows['rows'];
-  palette: TimelinePaint['palette'];
-  theme: ReturnType<typeof useThemeRevision>;
-  chunks: Map<TimelineData['chunks'][number], OverviewChunk & { next: number }>;
-  dirty: [number, number][];
+  environment: OverviewEnvironment;
+  chunks: Map<TimelineData['chunks'][number], Part>;
+  ready: Map<TimelineData['chunks'][number], NonNullable<Part['placement']>>;
+  published: TimelineRows['placements'];
+  dirty: Uint8Array;
+  dirtyFrom: number;
+  dirtyTo: number;
 };
 
-export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ data, rows, paint, width, height }: {
+const emptyPlacements: TimelineRows['placements'] = new Map();
+type Presentation = { placements: TimelineRows['placements']; phase: 'ready' | 'rebuilding' | 'unavailable' };
+const backgrounds = {
+  gap: 'surface-hatched [--surface-sunken:var(--chart-no-data)] [--border-subtle:var(--chart-no-data-pattern)]',
+  failed: 'border-dashed bg-surface-sunken before:absolute before:inset-0 before:border before:border-dashed before:border-text-muted',
+  loading: 'border-dotted bg-surface-sunken before:absolute before:inset-0 before:border before:border-dotted before:border-chart-remainder',
+} as const;
+// Short markers have separate tracks above the image. Only the exact intervals fill the lanes.
+const marker = {
+  loading: 'bottom-full bg-chart-remainder',
+  failed: 'bottom-[calc(100%+2px)] bg-text-muted',
+  gap: 'bottom-[calc(100%+4px)] bg-text-secondary',
+} as const;
+
+function dirty(work: Work, from: number, to: number) {
+  if (from >= to) return;
+  work.dirty.fill(1, from, to);
+  work.dirtyFrom = Math.min(work.dirtyFrom, from);
+  work.dirtyTo = Math.max(work.dirtyTo, to);
+}
+
+export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ data, rows, paint, width, height, environment, statusId }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
   width: number;
   height: number;
+  environment?: OverviewEnvironment;
+  statusId: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const kept = useRef<Work>(null);
-  const theme = useThemeRevision();
+  const [presentation, publish] = useState<Presentation>({ placements: emptyPlacements, phase: 'ready' });
+  const { t } = useI18n();
+  const m = useMessages(CHART_MESSAGES);
   useLayoutEffect(() => {
     const element = canvas.current;
     const [from, to] = data.domain;
-    if (!element) return;
-    if (width <= 0 || to <= from) {
-      element.width = 0;
+    if (!element || environment?.palette !== paint.palette || width <= 0 || to <= from) return;
+    const context = element.getContext('2d');
+    if (!context) {
       kept.current = null;
+      publish({ placements: emptyPlacements, phase: 'unavailable' });
       return;
     }
-    const context = element.getContext('2d');
-    if (!context) return;
+
     const incoming = new Map(data.chunks.map(chunk => [chunk, {
       chunk, placement: rows.placements.get(chunk.key), colors: paint.colorOf.get(chunk.key), next: 0,
     }]));
-    let work = kept.current;
-    const reuse = work && work.revision === data.revision && work.rows === rows.rows && work.palette === paint.palette
-      && work.theme === theme && work.pixels.width === width && work.pixels.domain[0] === from && work.pixels.domain[1] === to
-      && element.height === height && [...work.chunks].every(([chunk, previous]) => {
+    const previousWork = kept.current;
+    let work = previousWork;
+    const reuse = work && work.revision === data.revision && work.rows === rows.rows
+      && work.pixels.colorCount === Math.max(1, paint.palette.length)
+      && work.pixels.width === width && work.pixels.domain[0] === from && work.pixels.domain[1] === to
+      && [...work.chunks].every(([chunk, previous]) => {
         const next = incoming.get(chunk);
-        return next && (!previous.next || (next.placement === previous.placement && next.colors === previous.colors));
+        return next && (!(previous.next || previousWork?.published.has(chunk.key) || previousWork?.ready.has(chunk))
+          || (next.placement === previous.placement && next.colors === previous.colors));
       });
     if (!work || !reuse) {
-      element.width = width;
-      element.height = height;
       work = {
         pixels: new OverviewPixels(width, rows.rows.length, Math.max(1, paint.palette.length), [from, to]),
-        revision: data.revision, rows: rows.rows, palette: paint.palette, theme, chunks: new Map(), dirty: [],
+        revision: data.revision, rows: rows.rows, environment, chunks: new Map(), ready: new Map(),
+        published: emptyPlacements, dirty: new Uint8Array(width), dirtyFrom: width, dirtyTo: 0,
       };
       kept.current = work;
     }
-    const { pixels, dirty, chunks } = work;
-    const pending = [...incoming.values()].flatMap(part => {
-      const previous = chunks.get(part.chunk);
-      const saved = previous?.next ? previous : part;
-      chunks.set(part.chunk, saved);
-      return saved.next < (saved.placement?.row.length ?? 0) ? [saved] : [];
-    });
-    if (!pending.length && !dirty.length) return;
 
-    const colors = paint.palette.map(({ colorToken }) => readColorToken(colorToken, element));
-    const fallback = readColorToken('chart-remainder', element);
-    const pitch = height / Math.max(1, rows.rows.length);
-    const laneHeight = pitch - Math.min(1, pitch / 4);
+    const { ratio, colors, fallback } = environment;
+    const backingWidth = Math.round(width * ratio), backingHeight = Math.round(height * ratio);
+    const recolor = colors.some((color, index) => color !== work.environment.colors[index]) || fallback !== work.environment.fallback;
+    if (!reuse || recolor || element.width !== backingWidth || element.height !== backingHeight) {
+      element.width = backingWidth;
+      element.height = backingHeight;
+      for (const chunk of work.chunks.keys()) {
+        const placement = work.published.get(chunk.key);
+        if (placement) work.ready.set(chunk, placement);
+      }
+      work.published = emptyPlacements;
+      const hasPicture = [...incoming.values()].some(part => part.placement);
+      publish(previous => ({
+        placements: emptyPlacements,
+        phase: hasPicture && (previous.placements.size || previous.phase === 'rebuilding') ? 'rebuilding' : 'ready',
+      }));
+      if (reuse) dirty(work, 0, width);
+    }
+    work.environment = environment;
+
+    const picture = work;
+    const { pixels, chunks, ready } = picture;
+    const pending: Part[] = [];
+    for (const part of incoming.values()) {
+      const previous = chunks.get(part.chunk);
+      const saved = previous?.placement === part.placement && previous?.colors === part.colors ? previous ?? part : part;
+      chunks.set(part.chunk, saved);
+      if (saved.placement && !picture.published.has(saved.chunk.key) && !ready.has(saved.chunk)) pending.push(saved);
+    }
+    if (!pending.length && !ready.size && picture.dirtyFrom >= picture.dirtyTo) return;
+
+    const pitch = backingHeight / Math.max(1, rows.rows.length);
+    const laneHeight = pitch - Math.min(ratio, pitch / 4);
+    const edge = (x: number) => Math.round(x * backingWidth / width);
     let at = 0;
     let frame = requestAnimationFrame(function draw() {
       const deadline = performance.now() + SLICE_MS;
-      do {
+      // All chunks in this delivery contribute before painting their shared columns.
+      while (at < pending.length) {
         const part = pending[at];
-        if (part) {
-          const length = part.placement?.row.length ?? 0;
-          const next = Math.min(length, part.next + BAR_BATCH);
-          pixels.add(part, part.next, next);
-          part.next = next;
-          if (next === length) {
-            const left = Math.max(0, Math.floor(pixels.columnAt(part.chunk.from)));
-            const right = Math.min(width, Math.ceil(pixels.columnAt(part.chunk.to)));
-            if (left < right) dirty.push([left, right]);
-            at++;
-          }
-        } else {
-          const part = dirty[0];
-          if (!part) return;
-          const [left, right] = part;
-          const next = Math.min(right, left + PAINT_BATCH);
-          context.clearRect(left, 0, next - left, height);
-          pixels.paint(left, next, (lane, x, color) => {
-            context.fillStyle = colors[color] ?? fallback;
-            context.fillRect(x, lane * pitch, 1, laneHeight);
-          });
-          if (next === right) dirty.shift(); else part[0] = next;
+        if (!part?.placement) break;
+        const length = part.placement.row.length;
+        const next = Math.min(length, part.next + BAR_BATCH);
+        pixels.add(part, part.next, next);
+        part.next = next;
+        if (next === length) {
+          dirty(picture, ...pixels.columns(part.chunk.from, part.chunk.to));
+          ready.set(part.chunk, part.placement);
+          at++;
         }
-      } while (performance.now() < deadline);
-      frame = requestAnimationFrame(draw);
+        if (performance.now() >= deadline) {
+          frame = requestAnimationFrame(draw);
+          return;
+        }
+      }
+
+      while (picture.dirtyFrom < picture.dirtyTo) {
+        const left = picture.dirty.indexOf(1, picture.dirtyFrom);
+        const stop = Math.min(left + PAINT_BATCH, picture.dirtyTo);
+        const gap = picture.dirty.indexOf(0, left);
+        const right = gap < 0 ? stop : Math.min(stop, gap);
+        picture.dirty.fill(0, left, right);
+        picture.dirtyFrom = picture.dirty.indexOf(1, right);
+        if (picture.dirtyFrom < 0) { picture.dirtyFrom = width; picture.dirtyTo = 0; }
+        context.clearRect(edge(left), 0, edge(right) - edge(left), backingHeight);
+        pixels.paint(left, right, (lane, x, color) => {
+          const y = Math.round(lane * pitch);
+          context.fillStyle = colors[color] ?? fallback;
+          context.fillRect(edge(x), y, edge(x + 1) - edge(x), Math.max(1, Math.round(lane * pitch + laneHeight) - y));
+        });
+        if (performance.now() >= deadline) break;
+      }
+      let painted: Map<string, NonNullable<Part['placement']>> | undefined;
+      for (const [chunk, placement] of ready) {
+        const [, right] = pixels.columns(chunk.from, chunk.to);
+        if (right <= picture.dirtyFrom) {
+          painted ??= new Map(picture.published);
+          painted.set(chunk.key, placement);
+          ready.delete(chunk);
+        }
+      }
+      if (painted) {
+        const placements = painted;
+        picture.published = placements;
+        const rebuilding = ready.size > 0;
+        publish(previous => ({
+          placements, phase: rebuilding && previous.phase === 'rebuilding' ? 'rebuilding' : 'ready',
+        }));
+      }
+      if (at < pending.length || picture.dirtyFrom < picture.dirtyTo) frame = requestAnimationFrame(draw);
     });
     return () => cancelAnimationFrame(frame);
-  }, [data, rows, paint, width, height, theme]);
-  return <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 size-full" />;
+  }, [data, rows, paint, width, height, environment]);
+
+  const parts = useMemo(() => {
+    const [from, to] = data.domain;
+    const position = (time: number) => 100 * (Math.max(from, Math.min(time, to)) - from) / (to - from || 1);
+    const lanes = new Map(rows.rows.map(({ id }, index) => [id, index]));
+    const pitch = 100 / Math.max(1, rows.rows.length);
+    return emptyTimes(timelineAvailability(data, presentation.placements), data.gaps).flatMap(part => {
+      const left = position(part.from), span = position(part.to) - left;
+      if (span <= 0) return [];
+      const bands = part.rowIds?.flatMap(id => {
+        const row = lanes.get(id);
+        return row === undefined ? [] : [{ top: row * pitch, high: pitch }];
+      });
+      return [{
+        ...part, left, span,
+        bands: bands?.length ? bands : [{ top: 0, high: bands ? 100 / 12 : 100 }],
+      }];
+    });
+  }, [data, rows.rows, presentation.placements]);
+  return <>
+    <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 size-full" />
+    {parts.map(({ kind, left, span, bands }, index) => {
+      const style = { '--timeline-start': `${left}%`, '--timeline-span': `${span}%`, '--timeline-mark-width': `${MARK_WIDTH}px` } as CSSProperties;
+      return <div key={index} aria-hidden className="pointer-events-none absolute inset-0" style={style}>
+        {bands.map(({ top, high }) => <span key={top} data-timeline-status={kind}
+          className={`absolute left-(--timeline-start) top-(--timeline-status-top) h-(--timeline-status-height) w-(--timeline-span) overflow-hidden ${backgrounds[kind]}`}
+          style={{ ...style, '--timeline-status-top': `${top}%`, '--timeline-status-height': `${high}%` } as CSSProperties} />)}
+        {span * width / 100 < MARK_WIDTH && <span data-timeline-status-mark={kind}
+          className={`absolute left-(--timeline-mark-left) h-0.5 w-(--timeline-mark-width) ${marker[kind]}`}
+          style={{ '--timeline-mark-left': 'clamp(0px, calc(var(--timeline-start) + (var(--timeline-span) - var(--timeline-mark-width)) / 2), calc(100% - var(--timeline-mark-width)))' } as CSSProperties} />}
+      </div>;
+    })}
+    <span id={statusId} aria-live="polite" className="pointer-events-none absolute inset-0 grid place-items-center text-text-secondary">
+      {presentation.phase !== 'ready' && <span className="bg-surface-sunken px-2">
+        {presentation.phase === 'unavailable' ? t('chartUnavailable') : m('timelineOverviewRebuilding')}
+      </span>}
+    </span>
+  </>;
 });

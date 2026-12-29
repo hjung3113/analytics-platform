@@ -1,14 +1,23 @@
 import { actionOf, type ChartKeymap } from '../input/chartKeymap';
+import { OVERVIEW_KEYS } from '../input/chartActions';
+import { bindingLabel } from '../input/chartBinding';
 import type { OverviewGrip, TimelineGesture, TimelinePart } from './timelineGestures';
 
 /** Range adjustments at the overview's single focus stop. The chart's other bindings still bubble. */
 export function overviewArrow(event: KeyboardEvent): { direction: number; grip: OverviewGrip } | undefined {
-  if (event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229 || (event.shiftKey && event.altKey)) return;
-  if ((event.shiftKey || event.altKey) && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1
-    : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : 0;
-  if (!direction) return;
-  return { direction, grip: event.shiftKey ? 'start' : event.altKey ? 'end' : 'window' };
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229) return;
+  const key = `${event.shiftKey ? 'Shift+' : ''}${event.code}`;
+  for (const grip of ['window', 'start', 'end'] as const) {
+    const bindings: { earlier: readonly string[]; later: readonly string[] } = OVERVIEW_KEYS[grip];
+    if (bindings.earlier.includes(key)) return { grip, direction: -1 };
+    if (bindings.later.includes(key)) return { grip, direction: 1 };
+  }
+}
+
+export function overviewKeyLabels(lang: 'ko' | 'en') {
+  const label = (grip: 'start' | 'end') =>
+    [OVERVIEW_KEYS[grip].earlier[0], OVERVIEW_KEYS[grip].later[0]].map(key => bindingLabel(key, lang)).join(' / ');
+  return { start: label('start'), end: label('end') };
 }
 
 export function timelineGesture(event: WheelEvent | PointerEvent, part: TimelinePart, keymap: ChartKeymap, held: string | null): TimelineGesture | null {

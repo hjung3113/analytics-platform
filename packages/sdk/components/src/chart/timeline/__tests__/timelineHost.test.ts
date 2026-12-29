@@ -119,11 +119,21 @@ it('reads the colours again and draws once when the theme changes', () => {
 function analysisTimeline(gestureOf: GestureOf = analysisGesture, leastSpan?: number) {
   const moves: string[] = [], ranges: unknown[] = []; let high = 24, held = 0;
   const view = new TimelineViewStore();
+  const owner = view.attach({
+    apply: () => {}, read: () => view.get(), effective: state => state ?? view.get(),
+    revealBar: () => false, limits: () => ({ domain: [0, 1000], leastSpan }),
+  });
   view.onMove(({ phase }) => { moves.push(phase); });
   const canvas = document.createElement('canvas'), axis = document.createElement('canvas');
   const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis, spacer: document.createElement('div'), tooltip: document.createElement('div') }, {
     gutter: 112, gestureOf, leastSpan: () => leastSpan,
-    analysis: { during: run => view.during(run), onRange: range => { ranges.push(range); }, rowHeight: () => high, resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; }, begin: kind => view.begin(kind), end: kind => view.end(kind), endKey: () => view.endKey() },
+    analysis: {
+      during: run => view.during(run), onRange: range => { ranges.push(range); }, rowHeight: () => high,
+      resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; },
+      active: owner.active, take: (restore, release) => owner.take('drag', restore, release), cancelHold: owner.cancelHold,
+      interruptPointer: owner.interruptPointer,
+      beginWheel: () => owner.begin('wheel') ?? false, endWheel: () => owner.end('wheel'), endKey: owner.endKey,
+    },
     domain: () => [0, 1000], contentHeight: () => 240, boxHeight: () => 200, ticks: () => [{ time: 0, text: '0' }], restyle: () => {},
     drawHeader: () => {}, drawRows: () => false, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {}, hoverAt: () => ({ text: null, ofFrame: false }), press: () => {}, onHover: () => {},
   }, null);

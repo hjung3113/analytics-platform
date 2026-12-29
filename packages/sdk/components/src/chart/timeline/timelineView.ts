@@ -24,13 +24,14 @@ export type MovedBy = 'person' | 'code';
 export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood at that moment. A cancelled drag ends as it started. */ state: TimelineViewState };
 type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
 export type ViewRun = 'wheel' | 'drag' | 'overview' | 'reveal' | 'move' | 'back' | `key:${string}`;
-type InputRun = 'wheel' | 'overview' | `key:${string}`;
-type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout>; release?: () => void };
+type HoldKind = 'drag' | 'overview';
+type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout> };
+export type ViewHold = { start: () => boolean; finish: (cancel: boolean) => void };
 /** Time limits of the mounted timeline, for a paired scatter wheel to apply the same bounds. Internal to the store, not on `TimelineView`. */
 export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?: number };
 /** What a mounted timeline does for its view. */
 export type ViewTarget = {
-  apply: (next: Partial<TimelineViewState>, by: MovedBy, run: InputRun | undefined) => void;
+  apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void;
   revealBar: (barId: string, by: MovedBy) => boolean;
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
@@ -122,6 +123,7 @@ export class TimelineViewStore implements TimelineView {
   #revision: string | null = null;
   #place: { part: number; wanted: string | null } = { part: 0, wanted: null };
   #run: Run | null = null;
+  #hold: (ViewHold & { kind: HoldKind; pointer: boolean }) | null = null;
   #handHeight: number;
   readonly steps = new ViewSteps();
   readonly initial: TimelineViewState;
@@ -144,6 +146,7 @@ export class TimelineViewStore implements TimelineView {
     const cut = [this.#listeners.frame.stop(), this.#listeners.settled.stop(), this.#settledListeners.stop()];
     this.during(() => {
       if (this.#revision !== null) {
+        this.cancelHold();
         this.end(undefined, false);
         this.steps.clear();
         this.refreshSteps();
@@ -160,7 +163,9 @@ export class TimelineViewStore implements TimelineView {
     });
   }
   get(): TimelineViewState { return this.#state; }
+  get holding(): boolean { return this.#hold !== null; }
   set(next: Partial<TimelineViewState>, { by = 'code', run }: ViewSetOptions = {}): void {
+    if (run === 'wheel' && this.#hold) return;
     if (this.#target) { this.#target.apply(next, by, run); return; }
     this.during(() => {
       this.begin(run ?? 'move', by);
@@ -171,7 +176,13 @@ export class TimelineViewStore implements TimelineView {
       if (!run) this.end('move');
     });
   }
-  begin(kind: ViewRun, by: MovedBy = 'person'): void {
+  begin(kind: ViewRun, by: MovedBy = 'person'): boolean {
+    if (this.#hold && (kind === 'wheel' || kind === 'back' || kind.startsWith('key:'))) return false;
+    this.cancelHold();
+    this.#begin(kind, by);
+    return true;
+  }
+  #begin(kind: ViewRun, by: MovedBy = 'person'): void {
     this.during(() => {
       let run = this.#run;
       if (kind === 'move' || kind === 'back' || run?.kind !== kind || run.by !== by) {
@@ -201,45 +212,48 @@ export class TimelineViewStore implements TimelineView {
       }
       if (run.kind !== 'reveal') this.#notice('end', run.by, state);
       this.refreshSteps();
-      run.release?.();
     });
   }
   endKey(code?: string): void {
     const kind = this.#run?.kind;
     if (kind?.startsWith('key:') && (code === undefined || kind === `key:${code}`)) this.end(kind);
   }
-  /** An overview press owns one run, until release, cancellation, or a newer view operation. */
-  holdTime(release: () => void) {
-    const target = this.#target;
-    if (!target) return;
-    const before = target.read().time;
-    const run = this.during(() => {
-      this.end('overview');
-      this.begin('overview');
-      if (this.#run) this.#run.release = release;
-      this.refreshSteps();
-      return this.#run;
-    });
-    const owns = () => this.#run === run && this.#target === target;
-    if (!owns()) return;
-    const move = (time: TimelineViewState['time']) => {
-      if (!owns()) return;
-      const current = this.#state.time;
-      if (time?.[0] === current?.[0] && time?.[1] === current?.[1]) return;
-      this.#followOverview = true;
-      target.apply({ time }, 'person', 'overview');
-    };
-    return {
-      move,
+  /** A single attachment owns a draft until it releases it or gives back its starting view. */
+  #take(kind: HoldKind, restore: () => void, release: () => void, pointer: boolean): ViewHold | undefined {
+    if (this.#hold) return;
+    let started = false;
+    const hold = {
+      kind, pointer,
+      start: () => {
+        if (this.#hold !== hold) return false;
+        if (!started) {
+          started = true;
+          this.#begin(kind);
+        }
+        if (kind === 'overview') this.#followOverview = true;
+        return this.#hold === hold;
+      },
       finish: (cancel: boolean) => this.during(() => {
-        if (!owns()) return;
-        if (cancel) move(before);
-        this.end('overview', !cancel);
+        if (this.#hold !== hold) return;
+        this.#hold = null;
+        if (started && cancel) {
+          if (kind === 'overview') this.#followOverview = true;
+          restore();
+        }
+        release();
+        if (started) this.end(kind, !cancel);
+        else this.refreshSteps();
       }),
     };
+    this.#hold = hold;
+    this.refreshSteps();
+    return hold;
   }
-  moveTimeByKey(time: readonly [number, number], key: string) {
-    this.#target?.apply({ time }, 'person', `key:${key}`);
+  cancelHold(kind?: HoldKind): boolean {
+    const hold = this.#hold;
+    if (!hold || (kind !== undefined && hold.kind !== kind)) return false;
+    hold.finish(true);
+    return true;
   }
   /** A successful reveal reports each call, while the run keeps the first call's undo origin. */
   reveal(by: MovedBy, apply: () => void): void {
@@ -266,10 +280,11 @@ export class TimelineViewStore implements TimelineView {
   refreshSteps() {
     const run = this.#run;
     let now: TimelineViewState | undefined;
-    const differs = (saved: TimelineViewState) => run?.kind !== 'overview' && changed(this.#effective(saved), now ??= this.#effective(), true);
+    const differs = (saved: TimelineViewState) => !this.#hold && changed(this.#effective(saved), now ??= this.#effective(), true);
     this.steps.refresh(differs, run?.kind === 'reveal' && run.by === 'person' && differs(run.before));
   }
   back(): Partial<TimelineViewState> | undefined {
+    if (this.#hold) return;
     this.end();
     const now = this.#effective();
     const before = this.steps.back(saved => changed(this.#effective(saved), now, true));
@@ -315,6 +330,7 @@ export class TimelineViewStore implements TimelineView {
   /** The one way out of the store, unmounted or replaced: the gesture ends and the place is handed over. */
   #leave() {
     if (!this.#attachment) return;
+    this.cancelHold();
     const place = this.#attachment.target.leave?.();
     this.end();
     if (place) this.#place = place;
@@ -329,6 +345,15 @@ export class TimelineViewStore implements TimelineView {
       if (revision !== undefined) this.revision = revision;
     });
     return {
+      active: () => this.#attachment === attachment,
+      take: (kind: HoldKind, restore: () => void, release: () => void, pointer = true) =>
+        publish(() => this.#take(kind, restore, release, pointer)),
+      cancelHold: (kind?: HoldKind) => publish(() => this.cancelHold(kind)) ?? false,
+      interruptPointer: () => publish(() => {
+        const alreadyPressed = this.#hold?.pointer ?? false;
+        this.cancelHold();
+        return alreadyPressed;
+      }) ?? false,
       keep: (state: TimelineViewState) => publish(() => this.keep(state)),
       begin: (kind: ViewRun, by?: MovedBy) => publish(() => this.begin(kind, by)),
       end: (kind?: ViewRun, record?: boolean) => publish(() => this.end(kind, record)),
