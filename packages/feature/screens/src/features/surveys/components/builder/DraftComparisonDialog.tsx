@@ -7,6 +7,7 @@ import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle 
 import * as React from 'react';
 import type { Survey, SurveyQuestion } from '../../types';
 import { SurveyQuestionsPreview } from '../SurveyQuestionsPreview';
+import { OutcomeTaskSummaryLine } from './OutcomeTaskSummaryLine';
 import type { StoredTaskProjection } from './lib/draftState';
 
 function TaskSummary({
@@ -70,10 +71,6 @@ export function DraftComparisonDialog({
   const openerRef = React.useRef<HTMLElement | null>(null);
   const storedQuestions = storedSurvey.questions ?? [];
   const storedDescription = storedSurvey.description ?? '';
-  const storedTaskSummary =
-    storedTask.kind === 'allowed'
-      ? { display_id: storedTask.display_id, title: storedTask.title }
-      : null;
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
@@ -124,10 +121,11 @@ export function DraftComparisonDialog({
             {storedSurvey.type === 'outcome' && (
               <div>
                 <p className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskHeading}</p>
-                <TaskSummary
-                  hasTask={storedTask.kind !== 'none'}
-                  task={storedTaskSummary}
-                />
+                {storedTask.kind === 'allowed' ? (
+                  <OutcomeTaskSummaryLine label={`${storedTask.display_id} · ${storedTask.title}`} />
+                ) : (
+                  <TaskSummary hasTask={storedTask.kind !== 'none'} task={null} />
+                )}
               </div>
             )}
             <div>

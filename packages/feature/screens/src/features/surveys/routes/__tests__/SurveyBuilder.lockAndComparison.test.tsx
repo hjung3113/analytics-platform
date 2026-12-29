@@ -542,6 +542,37 @@ describe('G1-G7, G11-G14 and timeout: one Step lock, write answer never cached (
     expect(screen.getAllByText(/TSK-1 · 첫 번째 Task/).length).toBeGreaterThan(0);
   });
 
+  it('C43: the stored Task summary stays on one line after a live rename in the open comparison', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.change(titleInput, { target: { value: '제목 C' } });
+    server.survey.title = '제목 B';
+    server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: '비교하고 고르기' }));
+    const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
+    const stored = within(within(dialog).getByTestId('comparison-stored-draft'));
+    const taskSummary = stored.getByText('TSK-1 · 첫 번째 Task');
+
+    const longTitle = 'A renamed Task with a long title that would wrap across multiple lines in the stored draft column';
+    server.survey.outcome_task_link = makeTaskLink(LINK_1_ID, TASK_1_ID, 'TSK-1', longTitle);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    const fullLabel = `TSK-1 · ${longTitle}`;
+    expect(screen.getByTestId('survey-draft-comparison-dialog')).toBe(dialog);
+    expect(await stored.findByText(fullLabel)).toBe(taskSummary);
+    expect(taskSummary).toHaveClass('truncate', 'leading-5');
+    expect(taskSummary).toHaveAttribute('title', fullLabel);
+  });
+
   it('G2 (C12): comparison save with question order and lost answer stays locked and settles clean after read', async () => {
     const server = new FakeSurveyServer();
     const holdPut = deferred<undefined>();

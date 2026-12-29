@@ -6,6 +6,7 @@ import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/c
 import { Button, Combobox } from '@ap/ui';
 import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
 import { useOutcomeTaskPickerList } from '../../hooks/useSelectedOutcomeTask';
+import { OutcomeTaskSummaryLine } from './OutcomeTaskSummaryLine';
 import { buildOutcomeTaskPickerOptions } from './lib/outcomeTaskPickerOptions';
 
 export function SurveySettings({
@@ -106,13 +107,9 @@ export function SurveySettings({
           ) : outcomeTaskLoading ? (
             <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
           ) : hasOutcomeTask && outcomeTaskId === null ? (
-            <p className="truncate text-xs leading-5 text-text-muted" title={unavailableTaskLabel}>
-              {unavailableTaskLabel}
-            </p>
+            <OutcomeTaskSummaryLine label={unavailableTaskLabel} muted />
           ) : hasOutcomeTask && outcomeTaskLabel ? (
-            <p className="truncate text-sm leading-5 text-text-secondary" title={outcomeTaskLabel}>
-              {outcomeTaskLabel}
-            </p>
+            <OutcomeTaskSummaryLine label={outcomeTaskLabel} />
           ) : (
             <p className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskUnlinked}</p>
           )}
