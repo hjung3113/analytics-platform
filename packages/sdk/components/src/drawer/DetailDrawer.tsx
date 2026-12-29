@@ -188,19 +188,11 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   useEffect(() => {
     if (isInList !== false || missing || pausedNow || concealed || superseded.current || autoClosed.current) return;
     autoClosed.current = true;
-    const wasInside = focusInside.current || (panel.current?.contains(document.activeElement) ?? false);
-    const previousFocus = document.activeElement;
+    // A focus nobody has goes to the list with the drawer's own; focus that lands outside before the drawer leaves takes it back.
+    if (isFocusUnclaimed()) focusInside.current = true;
     onListLeave();
     toast?.(listClosedMessage);
-    // An expanded drawer's list is inert until the closing commit.
-    setTimeout(() => {
-      if (!isFocusUnclaimed() && (!wasInside || document.activeElement !== previousFocus)) return;
-      const target = listFocusRef?.current;
-      if (canHoldFocus(target ?? null)) {
-        target?.focus({ preventScroll: true });
-      }
-    }, 0);
-  }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, concealed, toast, superseded]);
+  }, [isInList, listClosedMessage, missing, onListLeave, pausedNow, concealed, toast, superseded]);
   // StrictMode replay and prop changes keep the same decision for this body lifetime.
   const receivedHandover = useRef<'unchecked' | 'received' | 'none'>('unchecked');
   const removed = useRef(false);
@@ -245,7 +237,15 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       if (explicitReturn && removed.current) {
         host.dispatchEvent(new CustomEvent('platform:detail-offer-focus-return', { detail: destination }));
       }
-      if (autoClosed.current && listFocusRef) return;
+      if (autoClosed.current && listFocusRef) {
+        if (!focusInside.current) return;
+        // The list of an expanded drawer is inert until this commit ends.
+        queueMicrotask(() => {
+          const list = listFocusRef.current;
+          if (isFocusUnclaimed() && canHoldFocus(list)) list.focus({ preventScroll: true });
+        });
+        return;
+      }
       // eslint-disable-next-line react-hooks/exhaustive-deps -- the cleanup asks the live panel node whether focus is inside, not a mount-time copy
       const inside = panel.current?.contains(document.activeElement) ?? false;
       // A panel that never took focus must not treat the untouched body as its own.
@@ -342,7 +342,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const fullId = displayId !== recordId ? recordId : undefined;
   return <HeldScrollContext.Provider value={owner}><div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={concealed ? undefined : `${id}-t`} aria-label={concealed ? t('loading') : undefined} aria-description={concealed ? undefined : fullId} aria-busy={concealed || undefined}
     onFocus={() => { focusInside.current = true; movingTo.current = null; }}
-    onPointerDownCapture={() => { focusInside.current = true; movingTo.current = null; }}
+    onPointerDownCapture={() => { movingTo.current = null; }}
     onBlur={e => {
       const to = e.relatedTarget as Node | null;
       if (to && !panel.current?.contains(to)) focusInside.current = false;
