@@ -488,7 +488,7 @@ const focusUnclaimed = (sources = {}) => ({
   ignores: [...TEST_ENTRY_FILES, '**/__tests__/**', ...Object.keys(sources)],
   rules: { 'ap/no-raw-focus-body': 'error' },
 });
-const OPEN_FOCUS_WORK = '#4990 is rewriting this file; it moves to isFocusUnclaimed() in the PR after that (#4971).';
+const OPEN_FOCUS_WORK = 'This file moves to isFocusUnclaimed() in the next PR of #4971.';
 
 /** @type {import('eslint').Linter.Config[]} */
 export const contracts = [
