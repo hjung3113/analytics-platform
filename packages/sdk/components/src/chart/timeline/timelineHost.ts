@@ -28,6 +28,13 @@ export type TimelineHover = { text: string | null; ofFrame: boolean | 'recheck' 
 export type TimelineScene = {
   /** Width kept for the row names. */
   gutter: number;
+  /** An optional column after the plot, measured in CSS pixels. */
+  right?: {
+    width: (available: number) => number;
+    header: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
+    rows: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
+    hover: (x: number, y: number) => TimelineHover;
+  };
   /** Which gesture an event starts. Omitted, a drag moves the time and Ctrl+wheel zooms it. */
   gestureOf?: GestureOf;
   /** What an analysis timeline has beyond that. With it, a drag that is cancelled puts back what was there before it. Omitted, only the brush picks a range. */
@@ -60,6 +67,8 @@ export type TimelineScene = {
   boxHeight: () => number | undefined;
   /** The ticks for this time over this width, from the left. One that has no room is left out. */
   ticks: (view: [number, number], plotWidth: number) => readonly AxisTick[];
+  /** Named labels must fit at their natural width. */
+  naturalTicks?: () => boolean;
   /** Drops what was made from resolved colours or the size. */
   restyle: (color: (token: ThemeColorToken) => string, ratio: number, appearanceChanged: boolean) => void;
   /** Draws in the axis band under the tick labels; null when the axis has no 2d context. */
@@ -116,6 +125,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const whole = (): [number, number] => { const [from, to] = scene.domain(); return [from, to]; };
   let view = whole();
   let width = 600; let height = 320; let raf: number | null = null; let destroyed = false;
+  let rightWidth = 0;
+  const plotWidth = () => width - gutter - rightWidth;
   let axisDirty = true; let dataDirty = true; let overlayDirty = true; let sizeKey = '';
   /** The frame on screen; null until the current rows have been painted, which closes every hit and gesture. */
   let drawn: TimelineFrame | null = null;
@@ -164,15 +175,16 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (nextHeight !== height || !sizeKey) scroll.style.height = `${nextHeight}px`;
     if (spacer.style.height !== `${contentHeight}px`) spacer.style.height = `${contentHeight}px`;
     const nextWidth = scroll.clientWidth || scroll.getBoundingClientRect().width || 600;
-    const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${contentHeight}`;
+    const nextRight = scene.right?.width(nextWidth - gutter) ?? 0;
+    const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${contentHeight}|${nextRight}`;
     if (key === sizeKey) {
       if (appearanceChanged) restyle(true);
       return;
     }
-    sizeKey = key; width = nextWidth; height = nextHeight;
+    sizeKey = key; width = nextWidth; height = nextHeight; rightWidth = nextRight;
     // Rows that fit leave nothing to scroll here: the wheel goes on to the panel or page instead of stopping at this box.
     scroll.style.overscrollBehavior = contentHeight > height ? '' : 'auto';
-    scene.onResize?.(width - gutter);
+    scene.onResize?.(plotWidth());
     restyle(appearanceChanged);
   }
   let resting: ReturnType<typeof setTimeout> | null = null;
@@ -201,7 +213,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (ground) { ctx.fillStyle = color(ground); ctx.fillRect(0, 0, width, h); } else ctx.clearRect(0, 0, width, h);
     return ctx;
   }
-  const nextFrame = (offset = scene.look?.() ?? 0): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: offset, ratio: rowsRatio() });
+  const nextFrame = (offset = scene.look?.() ?? 0): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: plotWidth(), height, scroll: offset, ratio: rowsRatio() });
+  const inRight = (x: number, frame: TimelineFrame) => frame.gutter + frame.plotWidth < frame.width && x >= frame.gutter + frame.plotWidth;
+  const hoverAt = (x: number, y: number, frame: TimelineFrame) =>
+    inRight(x, frame) && scene.right ? scene.right.hover(x, y) : scene.hoverAt(x, y);
   function discardFrame() {
     drawn = null; scene.drawnNothing();
     if (lastHover !== null) dropHover();
@@ -236,6 +251,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     axisDirty = false; const header = setup(axis, HEADER_HEIGHT, sharp());
     if (header) drawTicks(header, next);
     scene.drawHeader(header, next);
+    if (header && inRight(next.width, next)) scene.right?.header(header, next);
   }
   function drawData(next: TimelineFrame) {
     const ctx = setup(canvas, next.height, next.ratio, scene.ground);
@@ -244,6 +260,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (!ctx) { discardFrame(); return false; }
     let changed = false;
     inPlot(ctx, next, () => { changed = scene.drawRows(ctx, next, style); });
+    if (inRight(next.width, next)) scene.right?.rows(ctx, next);
     drawn = next;
     return changed;
   }
@@ -254,7 +271,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (hoverOfFrame === true || (!changed && !resized)) return;
     if (!hoverPoint || drag) { dropHover(); return; }
     const bounds = canvas.getBoundingClientRect(), x = hoverPoint.clientX - bounds.left, y = hoverPoint.clientY - bounds.top;
-    const hit = x >= gutter && x < next.width && y >= 0 && y < next.height ? scene.hoverAt(x, y) : null;
+    const hit = x >= gutter && x < next.width && y >= 0 && y < next.height ? hoverAt(x, y, next) : null;
     if (!hit || hit.text === null) { dropHover(); return; }
     hoverOfFrame = hit.ofFrame;
     const renewed = lastHover !== hit.text;
@@ -267,9 +284,12 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
     header.fillStyle = color('text-secondary'); header.textBaseline = 'middle';
     let previousEnd = gutter;
+    const naturalWidth = scene.naturalTicks?.();
     for (const { time: tick, text } of scene.ticks(next.view, plotWidth)) {
-      const textWidth = Math.min(plotWidth, header.measureText(text).width);
-      const left = Math.max(gutter, Math.min(width - textWidth, x(tick) - textWidth / 2));
+      const measured = header.measureText(text).width;
+      if (naturalWidth && measured > plotWidth) continue;
+      const textWidth = Math.min(plotWidth, measured);
+      const left = Math.max(gutter, Math.min(gutter + plotWidth - textWidth, x(tick) - textWidth / 2));
       if (left < previousEnd) continue;
       header.fillText(text, left, 14, plotWidth); previousEnd = left + textWidth + 12;
     }
@@ -317,7 +337,9 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     setView(zoomTimeRange(from, factor, anchor, scene.domain(), scene.leastSpan?.()));
   }
   const partAt = (event: MouseEvent): TimelinePart | null => {
-    const inNames = event.clientX - canvas.getBoundingClientRect().left < gutter;
+    const x = event.clientX - canvas.getBoundingClientRect().left;
+    const inNames = x < gutter;
+    if (drawn && inRight(x, drawn)) return event.type === 'wheel' ? 'names' : null;
     return event.currentTarget === axis ? inNames ? null : 'axis' : inNames ? 'names' : 'plot';
   };
   function wheel(event: WheelEvent) {
@@ -414,7 +436,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const bounds = canvas.getBoundingClientRect();
     const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
     hoverPoint = drawn && x >= gutter && x < drawn.width && y >= 0 && y < drawn.height ? { clientX: event.clientX, clientY: event.clientY } : null;
-    const { text, ofFrame } = drawn ? scene.hoverAt(x, y) : { text: null, ofFrame: false };
+    const { text, ofFrame } = drawn ? hoverAt(x, y, drawn) : { text: null, ofFrame: false };
     hoverOfFrame = ofFrame;
     if (lastHover !== text) { lastHover = text; scene.onHover(text); }
     tooltip.hidden = !text;
@@ -430,7 +452,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       // Brush mode: a drag picks a range and a click does nothing (as on OrderedIntervalTrack); a cancelled drag leaves no range.
       if (held.moved && event.type === 'pointerup') brush.onSelect(held.time, timeAt(event.clientX, held.view, held.plotWidth));
     } else if (!held.moved && held.part === 'plot' && event.type === 'pointerup') {
-      const bounds = canvas.getBoundingClientRect(); scene.press(event.clientX - bounds.left, event.clientY - bounds.top);
+      const bounds = canvas.getBoundingClientRect(); const x = event.clientX - bounds.left;
+      if (!drawn || !inRight(x, drawn)) scene.press(x, event.clientY - bounds.top);
     }
     if (held.hold) held.hold.finish(false);
     else releaseDrag(held);
@@ -501,7 +524,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   } else resize();
   return {
     color, font, schedule,
-    plotWidth: () => width - gutter,
+    plotWidth,
     /** Paint synchronously when an export needs the first frame. */
     drawNow() {
       if (raf !== null) cancelAnimationFrame(raf);

@@ -22,7 +22,7 @@ const marker = {
   gap: 'bottom-[calc(100%+4px)] bg-text-secondary',
 } as const;
 
-export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ data, rows, paint, width, height, environment, statusId, times, unavailable, onUnavailable }: {
+export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ data, rows, paint, width, height, environment, statusId, times, gapName, unavailable, onUnavailable }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
@@ -31,6 +31,7 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
   environment: OverviewEnvironment;
   statusId: string;
   times: readonly EmptyTime[];
+  gapName?: string;
   unavailable: boolean;
   onUnavailable: (unavailable: boolean) => void;
 }) {
@@ -123,7 +124,7 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
       </span>
       : <span id={statusId} className="sr-only">{(['gap', 'failed', 'loading'] as const)
         .filter(kind => times.some(time => time.kind === kind))
-        .map(kind => kind === 'gap' ? m('chartNoData') : kind === 'failed' ? m('timelineFailed') : m('timelineOverviewLoading')).join(' · ')}
+        .map(kind => kind === 'gap' ? gapName ?? m('chartNoData') : kind === 'failed' ? m('timelineFailed') : m('timelineOverviewLoading')).join(' · ')}
       </span>}
   </>;
 });

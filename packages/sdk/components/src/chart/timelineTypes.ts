@@ -14,6 +14,7 @@ export const TIMELINE_NO_ROW = 4294967295;
  * Bars in a chunk are ordered by `start`; the first `carried` bars started before `from`, including those that end exactly at `from`,
  * and the rest started in `[from, to)`. It holds every bar with `start < to` and `end >= from`: one left out here and carried by a later chunk
  * would come after bars that start later, and is not drawn everywhere. Every chunk that holds a bar gives it the same id, start and end. Every `end` is finite and not before its `start`.
+ * Coordinates use epoch ms by default. A custom axis uses the same numeric units for the domain, chunks, bars and view.
  */
 export type TimelineChunk = {
   /** Stable chunk identifier used to pair placements and paint. */
@@ -22,9 +23,9 @@ export type TimelineChunk = {
   readonly from: number;
   /** Exclusive end of this chunk's time window (epoch ms). */
   readonly to: number;
-  /** Bar start times in non-decreasing order (epoch ms, including fractions). The strip reads them once on its time grid. */
+  /** Bar start times in non-decreasing order (epoch ms, including fractions). The strip rounds them once on the domain's grid. */
   readonly start: Float64Array;
-  /** Bar end times (epoch ms, including fractions); each value is finite and `>= start[i]`. The strip treats times rounded to the same grid point as equal. */
+  /** Bar end times (epoch ms, including fractions); each value is finite and `>= start[i]`. The same grid applies, and times rounded to the same point are equal. */
   readonly end: Float64Array;
   /** Number of leading bars that started before `from` and are carried into this chunk. */
   readonly carried: number;
@@ -36,7 +37,10 @@ export type TimelineChunk = {
 export type TimelineData = {
   /** Same within one query; changing it resets the view to its initial state. */
   revision: string;
-  /** Full query time span `[from, to]` in epoch ms, including fractions. The strip rounds both ends once on the finest power-of-two ms grid for which period steps × 16,384 ≤ 2^53. */
+  /**
+   * Full query time span `[from, to]` in epoch ms, including fractions. The strip rounds both ends once on the finest power-of-two ms grid
+   * for which period steps × 16,384 ≤ 2^53. Its origin is epoch zero and halfway times round toward the later point.
+   */
   domain: [number, number];
   /** Loaded chunks in time order; earlier chunks may arrive later. Their `[from, to)` windows are not empty and do not overlap. */
   chunks: readonly TimelineChunk[];

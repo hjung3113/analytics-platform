@@ -38,7 +38,8 @@ import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, tim
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
 import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type TimelineState } from './timeline/timelineRenderer';
 import type { BarPlace } from './timeline/timelineStrip';
-import { exactTime, exactTimes, secondTimes } from './timeline/timelineTicks';
+import { exactTime, exactTimes, secondTimes, type NamedTicks } from './timeline/timelineTicks';
+import { rowValueText, type RowValues } from './timeline/timelineRowValues';
 import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView, type TimelineViewStore } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
@@ -86,6 +87,16 @@ export type TimelineProps = {
   /** Expose the accessible bar table in the toolbar. Defaults to true. */
   showBarTable?: boolean;
   formatTick?: (time: number) => string;
+  /** An optional value beside each row, including headings by `group:<id>`. Share is a fraction from 0 to 1; omit it to leave out the bar. */
+  rowValues?: RowValues;
+  /** Replaces the time span and automatic elapsed duration in text. Return an empty string to omit both. */
+  formatTimes?: (from: number, to: number) => string;
+  /** Named places along the axis. The last start before the view can label its left edge. */
+  ticks?: NamedTicks;
+  /** Name shown for `data.gaps`. */
+  gapName?: string;
+  /** Up and Down seek this bar key in the next row that has it. Return undefined for ordinary navigation. */
+  rowKey?: (barId: string) => string | undefined;
   /** The shortest time the view goes to, in ms: finer than the data there is nothing to see. A shorter one is widened around its middle. 1 ms when omitted. */
   leastSpan?: number;
   /** Further text about a bar, for the tooltip, the summary and the screen reader. */
@@ -189,11 +200,11 @@ export function Timeline(props: TimelineProps) {
   const givenRows = ({ chunk, bar }: TimelineBar) => placedRows(rows.placements.get(chunk.key), bar, rows.rows.length);
   /** The given rows a bar is on at one row of the picture: at a heading, those of its group. */
   const givenAt = (place: BarPlace) => !fold ? [place.row] : layout.rows[place.row]?.heading ? givenRows(place).filter(row => fold.shownOf[row] === place.row) : [itemAt(fold.givenOf, place.row)];
-  const emptyNames: Record<EmptyTime['kind'], string> = { loading: m('intervalLoading'), failed: m('timelineFailed'), gap: m('chartNoData') };
+  const emptyNames: Record<EmptyTime['kind'], string> = { loading: m('intervalLoading'), failed: m('timelineFailed'), gap: props.gapName ?? m('chartNoData') };
   const countOf = useCallback((heading: GroupHeading) => formatText(CHART_MESSAGES.timelineGroupCount, lang, { count: formatNumber(heading.rows.length, lang) }), [lang]);
   const nameOf = useRowNames(layout.rows, NAME_ROOM.width, NAME_ROOM.height, countOf);
   const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
-  const overlayLines = useMemo(() => overlaySummaries(overlays), [overlays]);
+  const overlayLines = useMemo(() => overlaySummaries(overlays, props.formatTimes), [overlays, props.formatTimes]);
   const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
   const [localBar, setLocalBar] = useState<string | null>(null);
   const selectedId = props.selectedBarId === undefined ? localBar : props.selectedBarId;
@@ -214,15 +225,18 @@ export function Timeline(props: TimelineProps) {
     target instanceof Node && (root.current?.contains(target) || dockToolbar?.contains(target));
 
   const timeText = (time: number) => props.formatTick?.(time) ?? exactTime(time);
-  const timesText = (from: number, to: number) => props.formatTick ? `${timeText(from)} – ${timeText(to)}` : exactTimes(from, to);
+  const timesText = (from: number, to: number) => props.formatTimes ? props.formatTimes(from, to)
+    : props.formatTick ? `${timeText(from)} – ${timeText(to)}` : exactTimes(from, to);
   // A drag ends at any millisecond, which says something only where the range is short.
-  const rangeText = ([from, to]: AxisRange) => props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : secondTimes(from, to);
-  function describe({ chunk, bar }: TimelineBar, onRows: readonly number[]) {
+  const rangeText = ([from, to]: AxisRange) => props.formatTimes || props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : secondTimes(from, to);
+  const durationText = (span: number) => props.formatTimes ? '' : formatDurationMs(span, lang);
+  function describe({ chunk, bar }: TimelineBar, onRows: readonly number[], shownRows: readonly number[]) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
     const more = describeBar?.(chunk.barId(bar), { chunk, index: bar });
-    const times = timesText(start, end), duration = formatDurationMs(end - start, lang);
-    if (props.describeBarAsName && more) return [more, times, duration].join(' · ');
-    const line = [onRows.map(row => rows.rows[row]?.label).join(', '), times, duration, paint.palette[colorAt(paint, chunk, bar)]?.label].filter(Boolean).join(' · ');
+    const times = timesText(start, end), duration = durationText(end - start);
+    const values = props.rowValues ? shownRows.map(row => rowValueText(props.rowValues, layout.rows[row]?.id ?? '')) : [];
+    if (props.describeBarAsName && more) return [more, times, duration, ...values].filter(Boolean).join(' · ');
+    const line = [onRows.map(row => rows.rows[row]?.label).join(', '), times, duration, paint.palette[colorAt(paint, chunk, bar)]?.label, ...values].filter(Boolean).join(' · ');
     return more ? `${line}\n${more}` : line;
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
@@ -237,7 +251,8 @@ export function Timeline(props: TimelineProps) {
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
-    describe: place => describe(place, givenAt(place)), formatTick: props.formatTick, describeTimes: timesText,
+    describe: place => describe(place, givenAt(place), props.rowValues ? [place.row] : []), formatTick: props.formatTick, describeTimes: timesText,
+    rowValues: props.rowValues, rowKey: props.rowKey, ticks: props.ticks, formatTimes: props.formatTimes,
     gestureOf: (event, part) => {
       const asked = props.gestureOf?.(event, part);
       return asked === undefined ? timelineGesture(event, part, keymap, heldKeys.get().held) : asked;
@@ -361,15 +376,19 @@ export function Timeline(props: TimelineProps) {
     const found: (TimelineBar | EmptyTime)[] = bars;
     return empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
   }, [table, layout, empty, fold]);
-  const columns = [{ label: m('timelineRow') }, { label: m('chartStart'), nowrap: true }, { label: m('chartEnd'), nowrap: true }, { label: m('timelineCategory') }, { label: m('intervalColLength'), numeric: true, nowrap: true }];
+  const columns = [{ label: m('timelineRow') }, ...(props.formatTimes ? [{ label: m('timelineRange') }] : [
+    { label: m('chartStart'), nowrap: true }, { label: m('chartEnd'), nowrap: true },
+  ]), { label: m('timelineCategory') }, ...(!props.formatTimes ? [{ label: m('intervalColLength'), numeric: true, nowrap: true }] : [])];
+  const tableTimes = (from: number, to: number) => props.formatTimes ? [timesText(from, to)] : [timeText(from), timeText(to)];
   const tableRows = (from: number, to: number) => lines.slice(from, to).map((line, place) => {
-    if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), timeText(line.from), timeText(line.to), emptyNames[line.kind], formatDurationMs(line.to - line.from, lang)] };
+    if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), ...tableTimes(line.from, line.to), emptyNames[line.kind], ...(!props.formatTimes ? [durationText(line.to - line.from)] : [])] };
     const { chunk, bar } = line;
     const id = chunk.barId(bar), start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
     const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id, { chunk, index: bar })].filter(Boolean).join(' · ');
-    return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), timeText(start), timeText(end), about || '—', formatDurationMs(end - start, lang)] };
+    return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), ...tableTimes(start, end), about || '—', ...(!props.formatTimes ? [durationText(end - start)] : [])] };
   });
-  const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
+  const chosenText = chosen && chosenRows && describe(chosen, chosenRows, chosen.rows), { range } = brush;
+  const rangeWords = range && [rangeText(range), durationText(range[1] - range[0])].filter(Boolean).join(' · ');
   const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
     <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} overview={Boolean(overviewRows)} />
@@ -430,13 +449,14 @@ export function Timeline(props: TimelineProps) {
         {overviewRows && overviewDisplay && <TimelineOverview data={data} rows={overviewRows} paint={paint} view={view}
           input={overviewInput} display={overviewDisplay} watchSlider={watchOverview}
           times={overviewTimes} unavailable={overviewUnavailable} onUnavailable={setOverviewUnavailable}
-          gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} leastSpan={props.leastSpan} />}
+          gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} formatTimes={props.formatTimes} named={props.ticks}
+          gapName={props.gapName} leastSpan={props.leastSpan} />}
       </div>
     </div>
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">
-        <span>{t('selectedRange')}: {wholeDays(rangeText(range))} · {formatDurationMs(range[1] - range[0], lang)}</span>
+        <span>{t('selectedRange')}{rangeWords && <>: {wholeDays(rangeWords)}</>}</span>
         <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => engine.current?.showRange(range)}><ZoomIn className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
         <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={clearRange}><X className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
       </span>}

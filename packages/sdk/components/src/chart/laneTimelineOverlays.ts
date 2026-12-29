@@ -40,11 +40,11 @@ export function validateOverlays(input: readonly TimelineOverlay[] | undefined):
 }
 
 /** Labelled overlays as screen-reader lines; the canvas itself is invisible to assistive technology. */
-export function overlaySummaries(overlays: readonly ValidOverlay[]): string[] {
+export function overlaySummaries(overlays: readonly ValidOverlay[], formatTimes?: (from: number, to: number) => string): string[] {
   const lines: string[] = [];
   for (const overlay of overlays) {
-    if (overlay.kind === 'instant' && overlay.label) lines.push(`${overlay.label} · ${utcTick(overlay.time)}`);
-    else if (overlay.kind === 'range' && overlay.label) lines.push(`${overlay.label} · ${utcTick(overlay.start)} – ${utcTick(overlay.end)}`);
+    if (overlay.kind === 'instant' && overlay.label) lines.push([overlay.label, formatTimes ? formatTimes(overlay.time, overlay.time) : utcTick(overlay.time)].filter(Boolean).join(' · '));
+    else if (overlay.kind === 'range' && overlay.label) lines.push([overlay.label, formatTimes ? formatTimes(overlay.start, overlay.end) : `${utcTick(overlay.start)} – ${utcTick(overlay.end)}`].filter(Boolean).join(' · '));
   }
   return lines;
 }
@@ -97,6 +97,7 @@ function drawItems<Mark>(ctx: CanvasRenderingContext2D, resolved: ResolvedOverla
       ctx.strokeStyle = ctx.fillStyle = frame.resolve(overlay.colorToken ?? MARK_TOKEN);
       const strokeWidth = 2;
       if (overlay.style === 'fill') ctx.globalAlpha = 0.35; else ctx.lineWidth = strokeWidth;
+      if (overlay.style === 'outline' && overlay.dash !== undefined) ctx.setLineDash(dashOf(overlay.dash));
       for (const mark of marks) for (const { x: left, y: top, width, height: high, corners } of frame.boxes(mark)) {
         if (overlay.style === 'fill') fillTimelineRect(ctx, left, top, width, high, corners);
         else strokeTimelineRect(ctx, left, top, width, high, strokeWidth / 2, corners);

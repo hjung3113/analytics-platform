@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Profiler, StrictMode, Suspense, use, useLayoutEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { Gauge } from 'lucide-react';
@@ -104,6 +105,258 @@ const summary = () => screen.getByRole('region', { name: '선택 요약' }).text
 const point = (second: number, row = 0) => ({ clientX: GUTTER + second, clientY: row * 24 + 12, pointerId: 1, button: 0 });
 const click = (second: number, row = 0) => { fireEvent.pointerDown(canvas(), point(second, row)); fireEvent.pointerUp(canvas(), point(second, row)); };
 const drag = (from: number, to: number) => { fireEvent.pointerDown(canvas(), point(from)); fireEvent.pointerMove(canvas(), point(to)); fireEvent.pointerUp(canvas(), point(to)); };
+
+describe('compared rows', () => {
+  const axisLabels = () => [...logs.values()].flatMap(ops => ops.filter(([op, , , y]) => op === 'fillText' && y === 14));
+  const plot = () => canvas() as HTMLCanvasElement;
+  const read = () => screen.getByRole('status').textContent;
+  const arrow = (key: string) => { fireEvent.keyDown(region(), { key }); flush(); };
+  const values: NonNullable<TimelineProps['rowValues']> = {
+    name: 'Score', of: new Map([
+      ['r0', { text: 'Half', share: 0.5 }], ['r1', { text: 'Absent', mark: 'none' as const }],
+      ['r2', { text: 'Unknown', mark: 'unknown' as const }],
+    ]),
+  };
+
+  it('keeps default canvas calls on mount and on time movement', () => {
+    const view = new TimelineViewStore();
+    shown({ view });
+    const record = () => [...logs.values()].map(ops => ops.slice());
+    const first = record();
+    logs.forEach(ops => { ops.length = 0; });
+    act(() => { view.set({ time: [10 * S, 410 * S] }); }); flush();
+    // The full recorded draw calls, captured before the options were added.
+    const digest = (ops: Op[][]) => createHash('sha256').update(JSON.stringify(ops)).digest('hex');
+    expect([digest(first), digest(record())]).toEqual([
+      '9a7bf83dfc8ddfe851b21916a1b5f5868d62cd98156b0b296fe500cf482dd05e',
+      '976a2bcc3f9bb2a696a224ce873f1000c6285472faab6eab22c31b1a146a6d63',
+    ]);
+  });
+
+  it('reserves a column with values, and includes the value in pointer and focus text', () => {
+    const ticks = vi.fn(() => []);
+    shown({ rowValues: values, ticks });
+    expect(ticks).toHaveBeenLastCalledWith(data.domain, 280);
+    expect(axisLabels().map(([, label]) => label)).toContain('Score');
+    const fills = logs.get(plot())?.filter(([op, x, , w]) => op === 'fillRect' && x === 456 && Number(w) > 1);
+    expect(fills).toEqual([['fillRect', 456, 0, 72, 24]]);
+    fireEvent.pointerMove(canvas(), { clientX: 560, clientY: 12 });
+    expect(screen.queryByRole('tooltip')?.textContent).toBe('Score · Half');
+    arrow('ArrowRight');
+    expect(read()).toContain('Score · Half');
+  });
+
+  it('leaves a narrow panel to the plot and retains values in focus text', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(450);
+    const ticks = vi.fn(() => []);
+    shown({ rowValues: values, ticks });
+    expect(ticks).toHaveBeenLastCalledWith(data.domain, 274);
+    expect(axisLabels()).toEqual([]);
+    arrow('ArrowRight');
+    expect(read()).toContain('Score · Half');
+  });
+
+  it('moves the same plot edge for the axis and whole-period strip as the column fits', () => {
+    let width = 600;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    const ticks = vi.fn(() => []);
+    shown({ overview: true, rowValues: values, ticks });
+    const track = screen.getByRole('slider').querySelector<HTMLElement>('[data-timeline-track]');
+    expect(track?.parentElement?.style.getPropertyValue('--timeline-plot-width')).toBe('280px');
+    width = 450;
+    fireEvent.resize(window); flush();
+    expect(track?.parentElement?.style.getPropertyValue('--timeline-plot-width')).toBe('274px');
+    expect(ticks).toHaveBeenLastCalledWith(data.domain, 274);
+    fireEvent.pointerMove(canvas(), { clientX: 449, clientY: 12 });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('follows the visible group heading through a fold and the rows through scrolling', () => {
+    const basis = {
+      ...rows, rows: [{ ...itemAt(rows.rows, 0), group: 'g' }, { ...itemAt(rows.rows, 1), group: 'g' }, itemAt(rows.rows, 2)],
+      groups: [{ id: 'g', label: 'Group' }],
+    };
+    const of = new Map(values.of).set('group:g', { text: 'Group value' });
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      shown({ view, height: HEADER_HEIGHT + 48, rows: basis, rowValues: { ...values, of } });
+      const hover = (clientY: number) => {
+        fireEvent.pointerMove(canvas(), { clientX: 545, clientY });
+        return screen.queryByRole('tooltip')?.textContent;
+      };
+      expect(hover(12)).toBe('Score · Group value');
+      expect(hover(36)).toBe('Score · Half');
+      fireEvent.click(screen.getByRole('button', { name: /Group.*접기|접기.*Group/u })); flush();
+      expect(hover(12)).toBe('Score · Group value');
+      expect(hover(36)).toBe('Score · Unknown');
+      fireEvent.click(screen.getByRole('button', { name: /Group.*펼치기|펼치기.*Group/u })); flush();
+      const scroller = canvas().closest<HTMLElement>('.overflow-y-auto')!;
+      act(() => { scroller.scrollTop = 48; fireEvent.scroll(scroller); }); flush();
+      expect(hover(12)).toBe('Score · Absent');
+      expect(hover(36)).toBe('Score · Unknown');
+    } finally { box.restore(); }
+  });
+
+  it.each([1, 2])('draws marks on every 8 px row and uses scoped tokens at DPR %s', async ratio => {
+    vi.stubGlobal('devicePixelRatio', ratio);
+    const getStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = getStyle(element, pseudo), resolve = style.getPropertyValue.bind(style);
+      const themed = element?.closest('[data-theme]')?.getAttribute('data-theme') === 'dark';
+      style.getPropertyValue = token => token === '--accent-primary-soft' ? themed ? '20 30 40' : '210 220 230'
+        : token === '--text-secondary' ? themed ? '220 225 230' : '45 50 55' : resolve(token);
+      return style;
+    });
+    const view = new TimelineViewStore({ rowHeight: 8 });
+    const app = render(<div data-theme="light">{tree({ view, rowValues: values })}</div>); flush();
+    const ops = () => logs.get(plot()) ?? [];
+    expect(plot().width).toBe(600 * ratio);
+    expect(ops()).toContainEqual(['=fillStyle', 'rgb(210,220,230)']);
+    expect(ops()).toContainEqual(['fillText', 'Half', 480, 8, 112]);
+    expect(ops().filter(([op, text]) => op === 'fillText' && (text === 'Absent' || text === 'Unknown'))).toEqual([]);
+    expect(ops()).toContainEqual(['fillRect', 464, 12, 8, 1 / ratio]);
+    expect(ops()).toContainEqual(['moveTo', 464, 22]);
+    expect(ops()).toContainEqual(['lineTo', 466, 18]);
+    await act(async () => { app.container.firstElementChild!.setAttribute('data-theme', 'dark'); }); flush();
+    expect(ops()).toContainEqual(['=fillStyle', 'rgb(20,30,40)']);
+    expect(ops()).toContainEqual(['=strokeStyle', 'rgb(220,225,230)']);
+    act(() => { view.set({ rowHeight: 24 }); }); flush();
+    expect(ops()).toContainEqual(['fillText', 'Absent', 480, 36, 112]);
+  });
+
+  it.each([false, true])('pans 50 rows in one canvas pass with no React commits (column=%s)', column => {
+    const view = new TimelineViewStore({ rowHeight: 8, time: [0, 300 * S] });
+    const many = Array.from({ length: 50 }, (_, i) => ({ id: `row-${i}`, label: `Row ${i}` }));
+    const basis = { ...rows, rows: many }, commits = vi.fn();
+    const rowValues = column ? { name: 'Score', of: new Map(many.map(({ id }) => [id, { text: id, share: 0.5 }])) } : undefined;
+    render(<Profiler id="timeline" onRender={commits}>{tree({ height: HEADER_HEIGHT + 400, view, rows: basis, rowValues })}</Profiler>); flush();
+    commits.mockClear();
+    const paintOps = logs.get(plot())!;
+    for (const offset of [5 * S, 10 * S, 15 * S]) {
+      paintOps.length = 0;
+      act(() => { view.set({ time: [offset, offset + 300 * S] }); }); flush();
+      expect(paintOps.filter(([op, x, y, w, h]) => op === 'fillRect' && x === 0 && y === 0 && w === 600 && h === 400)).toHaveLength(1);
+      expect(paintOps.filter(([op, , x]) => op === 'fillText' && x === 480)).toHaveLength(column ? 25 : 0);
+    }
+    expect(commits).not.toHaveBeenCalled();
+  });
+
+  it('fits named ticks in the plot, including a place that starts to its left', () => {
+    shown({ ticks: () => [
+      { time: -10, text: 'Earlier place' }, { time: 5 * S, text: 'No room' },
+      { time: 250 * S, text: 'Another place' }, { time: -20, text: 'Older place' },
+      { time: 500 * S, text: 'After the view' },
+    ] });
+    expect(axisLabels()).toEqual([
+      ['fillText', 'Earlier place', 176, 14, 424], ['fillText', 'Another place', 376, 14, 424],
+    ]);
+  });
+
+  it('drops a named tick wider than the plot', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(250);
+    shown({ ticks: () => [{ time: 0, text: 'Too wide' }] });
+    expect(axisLabels()).toEqual([]);
+  });
+
+  it.each(['', 'Between A and B'])('uses formatted range text (%j) in all readings', formatted => {
+    const formatTimes = vi.fn(() => formatted);
+    shown({ selectedBarId: 'a', formatTimes, range: [90 * S, 96 * S] });
+    expect(formatTimes).toHaveBeenCalledWith(10 * S, 40 * S);
+    expect(formatTimes).toHaveBeenCalledWith(90 * S, 96 * S);
+    expect(summary()).not.toMatch(/1970|30초|6초/);
+    if (formatted) expect(summary()).toContain(formatted);
+    fireEvent.pointerMove(canvas(), point(20));
+    expect(screen.queryByRole('tooltip')?.textContent).toBe(['Row 0', formatted, 'Rest'].filter(Boolean).join(' · '));
+    arrow('Home');
+    expect(read()).toBe(['Row 0', formatted, 'Rest'].filter(Boolean).join(' · '));
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const table = screen.getByRole('table');
+    expect(table.textContent).not.toMatch(/1970|30초/);
+    if (formatted) expect(within(table).getAllByText(formatted).length).toBe(3);
+  });
+
+  it.each(['Named range', ''])('uses the same named axis, gap name and custom range text in the overview (%j)', word => {
+    shown({
+      overview: true, rowValues: values, ticks: () => [{ time: 0, text: 'First' }, { time: 260 * S, text: 'Middle' }],
+      formatTimes: () => word, gapName: 'Unobserved', data: { ...data, gaps: [{ from: 100 * S, to: 120 * S }] },
+    });
+    const slider = screen.getByRole('slider', { name: word ? `전체 기간 띠 · ${word}` : '전체 기간 띠' });
+    expect(slider.getAttribute('aria-valuetext')).toBe(word || '보이는 구간');
+    expect(slider.textContent).not.toMatch(/1970|화면 /);
+    expect(within(slider).getByText('Middle')).toBeVisible();
+    expect(within(slider).getByText('Unobserved')).toBeInTheDocument();
+  });
+
+  it.each([undefined, 'Unobserved'])('names a gap in the legend, hover and table (%j)', gapName => {
+    const name = gapName ?? '데이터 없음';
+    shown({ gapName, data: { ...data, gaps: [{ from: 100 * S, to: 150 * S }] } });
+    expect(screen.getAllByText(name).length).toBeGreaterThan(0);
+    fireEvent.pointerMove(canvas(), point(120));
+    expect(screen.queryByRole('tooltip')?.textContent).toContain(name);
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    expect(within(screen.getByRole('table')).getByText(name)).toBeVisible();
+  });
+
+  it('refreshes a resting gap tooltip when its text changes', () => {
+    const pictured = { ...data, gaps: [{ from: 100 * S, to: 150 * S }] };
+    const { rerender } = shown({ data: pictured });
+    fireEvent.pointerMove(canvas(), point(120));
+    expect(screen.queryByRole('tooltip')?.textContent).toContain('데이터 없음');
+    rerender(tree({ data: pictured, gapName: 'Unobserved', formatTimes: () => '' })); flush();
+    expect(screen.queryByRole('tooltip')?.textContent).toBe('Unobserved');
+  });
+
+  it.each([[undefined], [true], [[7, 2]]] as const)('draws the requested segment outline dash (%j)', input => {
+    const dash = typeof input === 'object' ? [...input] : input;
+    shown({ overlays: [{ kind: 'segments', id: 'mark', segmentIds: ['a'], style: 'outline', dash }] });
+    const dashes = [...logs.values()].flatMap(ops => ops.filter(([op]) => op === 'setLineDash'));
+    expect(dashes).toEqual(dash === undefined ? [] : [['setLineDash', dash === true ? [4, 3] : dash]]);
+  });
+
+  it.each(['absent', 'unkeyed', 'matching'])('uses the vertical key if supplied (%s)', key => {
+    shown({ selectedBarId: 'b', rowKey: key === 'absent' ? undefined : id => key === 'matching' && id === 'b' ? 'same' : undefined });
+    arrow('ArrowDown'); expect(read()).toContain(key === 'matching' ? 'Row 2' : 'Row 1');
+    arrow('ArrowDown'); expect(read()).toContain('Row 2');
+    arrow('ArrowDown'); expect(read()).toContain('Row 2');
+    arrow('ArrowUp'); expect(read()).toContain(key === 'matching' ? 'Row 0' : 'Row 1');
+    arrow('ArrowUp'); expect(read()).toContain('Row 0');
+    arrow('ArrowUp'); expect(read()).toContain('Row 0');
+  });
+
+  it('uses the vertical key and stays ahead of intervening unmatched rows at each end', () => {
+    shown({ selectedBarId: 'c', rowKey: id => id === 'c' ? 'only' : undefined });
+    arrow('ArrowDown'); expect(read()).toContain('Row 1');
+    arrow('ArrowUp'); expect(read()).toContain('Row 1');
+  });
+
+  it('steps from a pressed bar', () => {
+    shown(); click(220, 1);
+    arrow('ArrowUp');
+    expect(read()).toContain('Row 0'); expect(read()).toContain('Late');
+  });
+
+  it('steps from the pressed copy when a bar is on multiple rows', () => {
+    shown(); click(60, 2);
+    arrow('ArrowUp');
+    expect(read()).toContain('Row 1');
+  });
+
+  it.each(['changed', 'outside', 'missing', 'folded'])('seeds navigation from the current selection (%s)', mode => {
+    const groupedRows = { ...rows, rows: rows.rows.map((row, i) => i === 1 ? { ...row, group: 'g' } : row), groups: [{ id: 'g', label: 'Group' }] };
+    const options: Partial<TimelineProps> = mode === 'outside' ? { view: new TimelineViewStore({ time: [0, 100 * S] }), selectedBarId: 'c' }
+      : mode === 'missing' ? { selectedBarId: 'unloaded' }
+        : mode === 'folded' ? { rows: groupedRows, collapsedGroups: new Set(['g']), selectedBarId: 'c' } : { selectedBarId: 'a' };
+    const { rerender } = shown(options);
+    if (mode === 'changed') {
+      arrow('Home'); expect(read()).toContain('Row 0');
+      rerender(tree({ selectedBarId: 'c' })); flush();
+    }
+    arrow('ArrowUp');
+    expect(read()).toContain('Row 0');
+    expect(read()).toContain(mode === 'missing' ? 'Rest' : 'Late');
+  });
+});
 
 describe('choosing a bar', () => {
   it('names every row the bar is on, with its time and colour', () => {
@@ -2790,6 +3043,24 @@ describe('whole-period strip', () => {
     checkGrid([from, to], 129, [{ from: seam, to, bars }, { from, to: seam, bars }]);
   });
 
+  it.each([false, true])('uses the rounded dirty-block bound when the chunk edge crosses it (reflected=%s)', reflected => {
+    const step = 2 ** -12, from = 0.4 * step, to = 2 ** 27 - 0.6 * step;
+    const boundary = 2 ** 21, seam = boundary - 0.1 * step;
+    const bars: GridBar[] = [[boundary - 0.25, boundary + 1, 0], [boundary + 0.5, boundary + 1, 3]];
+    if (reflected) {
+      const mirror = bars.map(([start, end, color]): GridBar => [-end, -start, color]).reverse();
+      checkGrid([-to, -from], 129, [{ from: -to, to: -seam, bars: mirror }, { from: -seam, to: -from, bars: mirror }]);
+    } else {
+      checkGrid([from, to], 129, [{ from: seam, to, bars }, { from, to: seam, bars }]);
+    }
+  });
+
+  it('uses epoch zero as the grid origin and rounds half a step toward the later point', () => {
+    const end = 2 ** 27, step = 2 ** -12;
+    checkGrid([0, end], 1, [{ from: 0, to: end, bars: [[0, step / 2, 0]] }]);
+    checkGrid([step / 2, end + step / 2], 1, [{ from: step / 2, to: end + step / 2, bars: [[step / 2, step, 0]] }]);
+  });
+
   it('keeps a one-unit lead in a promoted cell on the time grid', () => {
     const cell = 16_382, step = 4, period = 2 ** 41 - step;
     const at = (edge: number) => (edge * 2 ** 25 - 1) * step;
@@ -2803,13 +3074,6 @@ describe('whole-period strip', () => {
     const found = vi.fn();
     pixels.paint(16_384, (row, column, color, strength) => { if (column === cell) found(row, column, color, strength); });
     expect(found.mock.calls).toEqual([[0, cell, 0, 1]]);
-  });
-
-  it('keeps a one-step lead when the prefix overflows but its cells fit', () => {
-    const to = 2 ** 41, step = 4;
-    checkGrid([0, to], 1, [{ from: 0, to, bars: [
-      [0, to, 0], [0, to, 0], [0, to, 1], [0, to - step, 1],
-    ] }]);
   });
 
   it.each([false, true])('keeps a one-unit lead when duration exceeds the exact Number range (one cell=%s)', oneCell => {

@@ -11,7 +11,7 @@ import { moveOverviewRange, type OverviewGrip } from './timelineGestures';
 import type { AxisTick } from './timelineHost';
 import { overviewArrow, overviewKeyLabels } from './timelineKeys';
 import type { createTimelineRenderer, OverviewDisplay } from './timelineRenderer';
-import { exactTime, timelineTicks, timelineTickWidth } from './timelineTicks';
+import { exactTime, namedTicks, timelineTicks, timelineTickWidth, type NamedTicks } from './timelineTicks';
 import type { EmptyTime } from './timelineTimes';
 import type { TimelineViewStore } from './timelineView';
 import { panTimeRange, wheelTurn, wheelZoomFactor, zoomTimeRange } from './timelineWheel';
@@ -26,7 +26,7 @@ const OUTSIDE_WINDOW_OPACITY = 0.15;
 
 type OverviewInput = ReturnType<typeof createTimelineRenderer>['overview'];
 
-export function TimelineOverview({ data, rows, paint, view, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, formatTick, leastSpan }: {
+export function TimelineOverview({ data, rows, paint, view, input, display, times, unavailable, onUnavailable, watchSlider, gutter, plotWidth, formatTick, formatTimes, named, gapName, leastSpan }: {
   data: TimelineData;
   rows: TimelineRows;
   paint: TimelinePaint;
@@ -40,6 +40,9 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
   gutter: number;
   plotWidth?: number;
   formatTick?: (time: number) => string;
+  formatTimes?: (from: number, to: number) => string;
+  named?: NamedTicks;
+  gapName?: string;
   leastSpan?: number;
 }) {
   const { domain } = data, [from, to] = domain;
@@ -64,12 +67,13 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
   const span = to - from || 1;
   const minimum = Math.min(Math.max(1, leastSpan ?? 1), Math.max(0, to - from));
   const overviewTime = formatTick ?? shortTime;
-  const startText = useMemo(() => overviewTime(from), [overviewTime, from]);
-  const endText = useMemo(() => overviewTime(to), [overviewTime, to]);
+  const names = useMemo(() => named && width > 0 ? namedTicks(named([from, to], width), [from, to]) : undefined, [named, width, from, to]);
+  const startText = useMemo(() => named ? names?.find(tick => tick.time <= from)?.text ?? '' : overviewTime(from), [named, names, overviewTime, from]);
+  const endText = useMemo(() => named ? names?.find(tick => tick.time === to)?.text ?? '' : overviewTime(to), [named, names, overviewTime, to]);
   const tickWidth = plotWidth === undefined ? 0 : timelineTickWidth(plotWidth);
   const labels = useMemo(() => tickWidth && to > from
-    ? timelineTicks([from, to], tickWidth, formatTick).filter(({ time }) => time > from && time < to)
-    : [], [from, to, tickWidth, formatTick]);
+    ? (names ?? timelineTicks([from, to], tickWidth, formatTick)).filter(({ time }) => time > from && time < to)
+    : [], [from, to, tickWidth, formatTick, names]);
   const labelLine = useRef<HTMLDivElement>(null);
   const [textWidths] = useState(createTextWidths);
   const [measured, setMeasured] = useState<{ start: number; end: number; labels: readonly (AxisTick & { half: number })[] }>();
@@ -183,11 +187,12 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
   const spoken = drawn && (held?.time ?? drawn.spoken);
   const spokenFrom = spoken?.[0], spokenTo = spoken?.[1];
   const spokenTimes = useMemo(() => spokenFrom === undefined || spokenTo === undefined
-    ? undefined : `${overviewTime(spokenFrom)} – ${overviewTime(spokenTo)}`, [overviewTime, spokenFrom, spokenTo]);
+    ? undefined : formatTimes ? formatTimes(spokenFrom, spokenTo) : `${overviewTime(spokenFrom)} – ${overviewTime(spokenTo)}`, [formatTimes, overviewTime, spokenFrom, spokenTo]);
+  const domainText = formatTimes ? formatTimes(from, to) : [startText, endText].filter(Boolean).join(' – ');
   return <div ref={setSlider} role={enabled ? 'slider' : 'group'} tabIndex={enabled ? 0 : -1} aria-disabled={!enabled || undefined}
-    aria-label={`${m('timelineOverview')} · ${startText} – ${endText}`} aria-describedby={enabled ? `${hint} ${pictureStatus}` : pictureStatus}
+    aria-label={[m('timelineOverview'), domainText].filter(Boolean).join(' · ')} aria-describedby={enabled ? `${hint} ${pictureStatus}` : pictureStatus}
     aria-valuemin={spoken ? from : undefined} aria-valuemax={spoken ? Math.max(from, to - (spoken[1] - spoken[0])) : undefined} aria-valuenow={spoken?.[0]}
-    aria-valuetext={spoken && `${spokenTimes} · ${duration(spoken)}`}
+    aria-valuetext={spoken && (formatTimes ? spokenTimes || m('timelineVisibleRange') : `${spokenTimes} · ${duration(spoken)}`)}
     data-pointer-focus={pointerFocus || undefined}
     onKeyDown={keyDown} onBlur={() => setPointerFocus(false)}
     className={`group/timeline-overview relative shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus:outline-none ${TIMELINE_OVERVIEW_END_INSET}`}
@@ -205,9 +210,9 @@ export function TimelineOverview({ data, rows, paint, view, input, display, time
         style={enabled ? { '--timeline-window-left': `${left}px`,
           '--timeline-window-width': `${right - left}px`, '--timeline-outside-end': `${width - right}px` } as CSSProperties : undefined}
         onPointerDown={press}>
-        {drawn && <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{duration(drawn.time)}</div>}
+        {drawn && !formatTimes && <div aria-hidden className="pointer-events-none absolute end-full top-1/2 w-(--timeline-gutter) -translate-y-1/2 px-2 text-text-secondary">{duration(drawn.time)}</div>}
         <TimelineOverviewPicture data={data} rows={rows} paint={paint} width={Math.round(width)} height={OVERVIEW_HEIGHT} environment={environment}
-          statusId={pictureStatus} times={times} unavailable={unavailable} onUnavailable={onUnavailable} />
+          statusId={pictureStatus} times={times} gapName={gapName} unavailable={unavailable} onUnavailable={onUnavailable} />
         {enabled && <>
           <div aria-hidden className="pointer-events-none absolute inset-0 opacity-(--timeline-outside-opacity)"
             style={{ '--timeline-outside-opacity': OUTSIDE_WINDOW_OPACITY } as CSSProperties}>
