@@ -33,7 +33,7 @@ const S = 1000, GUTTER = 176, chunk: TimelineChunk = {
 };
 const data: TimelineData = { revision: 'one', domain: [0, 424 * S], chunks: [chunk] };
 const rows: TimelineRows = { rows: [{ id: 'r0', label: 'Row 0' }, { id: 'r1', label: 'Row 1' }, { id: 'r2', label: 'Row 2' }], placements: new Map([['k', { bar: Uint32Array.of(0, 1, 1, 2), row: Uint32Array.of(0, 0, 2, 1) }]]) };
-const paint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest' }, { colorToken: 'chart-series-1', label: 'Late' }], colorOf: new Map([['k', Uint8Array.of(0, 1, 0)]]) };
+const paint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest', emphasis: false }, { colorToken: 'chart-series-1', label: 'Late', emphasis: false }], colorOf: new Map([['k', Uint8Array.of(0, 1, 0)]]) };
 const tree = (extra: Partial<TimelineProps> = {}) => <I18nProvider><Timeline ariaLabel="Bars" data={data} rows={rows} paint={paint} {...extra} /></I18nProvider>;
 const shown = (extra?: Partial<TimelineProps>) => { const result = render(tree(extra)); flush(); return result; };
 const canvas = () => screen.getByRole('img'), region = () => screen.getByRole('region', { name: 'Bars' });
@@ -162,7 +162,7 @@ it('widens the view when the screen asks for a longer shortest time', () => {
 });
 
 it('gives a colour past the 255th one name and one colour everywhere', () => {
-  const palette = Array.from({ length: 256 }, (_, i) => ({ colorToken: i === 255 ? 'chart-series-1' as const : 'chart-remainder' as const, label: `c${i}` }));
+  const palette = Array.from({ length: 256 }, (_, i) => ({ colorToken: i === 255 ? 'chart-series-1' as const : 'chart-remainder' as const, label: `c${i}`, emphasis: false }));
   shown({ paint: { palette, colorOf: new Map([['k', Uint8Array.of(255, 0, 0)]]) } }); click(20);
   expect(summary()).toContain('c254'); expect(within(region()).queryByText('c255')).toBeNull();
 });

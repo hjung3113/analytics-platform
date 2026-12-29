@@ -7,7 +7,8 @@ import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { SideScreenProvider, useMainTab } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSpace } from '@ap/kernel/testing';
-import { PlatformPage, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead } from '../PlatformPage';
+import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead } from '../pageHost';
+import { PlatformPage } from '../PlatformPage';
 import { WorkspaceQueryBarRow } from '../WorkspaceQueryBar';
 
 // The browser half of #4523's narrow card is in `contract-side-screen.spec.ts`; here the line's widths are the test's own.
