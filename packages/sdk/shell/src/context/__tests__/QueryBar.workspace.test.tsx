@@ -1123,3 +1123,77 @@ it('yields delayed close autofocus when focus moves elsewhere after the workspac
     vi.useRealTimers();
   }
 });
+
+it('shows the short period chip when full does not fit, keeps full title/name and focus, and is stable across 1px borders (#5059)', async () => {
+  const fullValue = '2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)';
+  const shortValue = '09-25 09:00 ~ 09-26 09:00';
+  const fullLabel = `기간 ${fullValue}`;
+  const shortLabel = `기간 ${shortValue}`;
+  const measure = mockMeasuredLane(290, text => {
+    if (text.startsWith('+')) return 30;
+    if (text.includes('2026-')) return 260;
+    if (text.startsWith('기간 ')) return 160;
+    return 60;
+  });
+  mount();
+  const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
+  const chip = within(lane).getByRole('button', { name: fullLabel });
+  expect(chip).toHaveTextContent(fullLabel);
+  expect(chip).toHaveAttribute('title', fullLabel);
+  expect(chip).toHaveAccessibleName(fullLabel);
+
+  chip.focus();
+  const expectAt = (width: number, state: 'full' | 'short' | 'folded') => {
+    measure.resize(lane, width);
+    if (state === 'folded') {
+      expect(within(lane).queryByRole('button', { name: fullLabel })).toBeNull();
+      expect(within(lane).getByRole('button', { name: '+3' })).toBeVisible();
+    } else {
+      const current = within(lane).getByRole('button', { name: fullLabel });
+      expect(current).toHaveTextContent(state === 'full' ? fullLabel : shortLabel);
+      expect(current).toHaveAttribute('title', fullLabel);
+      expect(current).toHaveAccessibleName(fullLabel);
+    }
+  };
+
+  expectAt(289, 'short');
+  expect(within(lane).getByRole('button', { name: fullLabel })).toBe(chip);
+  expect(chip).toHaveFocus();
+  expectAt(290, 'full');
+  expect(within(lane).getByRole('button', { name: fullLabel })).toBe(chip);
+  expect(chip).toHaveFocus();
+  expectAt(289, 'short');
+  expect(within(lane).getByRole('button', { name: fullLabel })).toBe(chip);
+  expect(chip).toHaveFocus();
+
+  expectAt(190, 'short');
+  expectAt(189, 'folded');
+  await userEvent.click(within(lane).getByRole('button', { name: '+3' }));
+  const list = await screen.findByRole('dialog', { name: '나머지 조건' });
+  expect(within(list).getByRole('group', { name: fullLabel })).toHaveTextContent(fullValue);
+  await userEvent.keyboard('{Escape}');
+
+  expectAt(190, 'short');
+  expectAt(289, 'short');
+  expectAt(290, 'full');
+});
+
+it('folds another-year Apply period into +n instead of shortening it (#5059)', () => {
+  mockMeasuredLane(250, text => {
+    if (text.startsWith('+')) return 30;
+    if (text.includes('2025-')) return 260;
+    if (text.startsWith('기간 ')) return 160;
+    return 60;
+  });
+  const menu = { id: 'home', primary: true, path: '/', group: groupId('overview'), label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const, requiresScope: false, context: { ...noContext, time: 'apply' as const }, query: { mode: 'apply' as const }, pageType: 'analysis' as const, pageKeys: ['grain'], features };
+  const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), space: spaceId('mars'), label: { ko: '개요', en: 'Overview' }, icon: House }], menus: [menu] });
+  window.history.replaceState(null, '', '/?from=2025-09-25T09:00:00&to=2025-09-26T09:00:00');
+  localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'true');
+  const session = testSession(['platform:view']);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} slots={{ contextBar: <GlobalContextBar /> }}>
+    <PlatformPage layout="fill" contextExtension={<Parameters />} queryBarExtension={{ pageSummary: summary, appliedPageSummary: summary }} queryResult={done}><Workspace /></PlatformPage>
+  </PlatformProvider></I18nProvider>);
+  const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
+  expect(within(lane).queryByRole('button', { name: /^기간 / })).toBeNull();
+  expect(within(lane).getByRole('button', { name: '+2' })).toBeVisible();
+});

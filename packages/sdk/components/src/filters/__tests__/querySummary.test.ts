@@ -66,6 +66,27 @@ describe('query summary period (#913)', () => {
   it('rounds no date up, even where the old rule crossed the last wire year', () => {
     expect(formatPeriod('9999-12-31T01:00:00', '9999-12-31T09:00:00', 'ko')).toBe('9999-12-31 01:00~09:00 (8시간)');
   });
+  it.each([
+    ['ko', '2026-09-25T09:00:00', '2026-09-26T09:00:00', '09-25 09:00 ~ 09-26 09:00'],
+    ['en', '2026-09-25T09:00:00', '2026-09-26T09:00:00', '09-25 09:00 ~ 09-26 09:00'],
+    ['ko', '2026-09-19T00:00:00', '2026-09-26T00:00:00', '09-19 → 09-25'],
+  ] as const)('sets shortValue from formatPeriod(short: true) when both raw ends are in currentYear (%s %s)', (lang, from, to, shortText) => {
+    const time = querySummaryItems({ ...global, from, to }, { lang, currentYear: '2026' }).find(item => item.key === 'time');
+    expect(time?.shortValue).toBe(shortText);
+    expect(time?.shortValue).toBe(formatPeriod(from, to, lang, { short: true }));
+    expect(formatQuerySummary({ ...global, from, to }, { lang, currentYear: '2026' })).toContain(formatPeriod(from, to, lang));
+  });
+  it.each([
+    ['another year', '2025-09-25T09:00:00', '2025-09-26T09:00:00', '2026'],
+    ['ends in two years', '2026-12-26T00:00:00', '2027-01-02T00:00:00', '2026'],
+    ['raw midnight end in next year', '2026-12-31T00:00:00', '2027-01-01T00:00:00', '2026'],
+    ['no reference year', '2026-09-25T09:00:00', '2026-09-26T09:00:00', undefined],
+    ['open end (to null)', '2026-09-25T09:00:00', null, '2026'],
+    ['open end (from null)', null, '2026-09-26T09:00:00', '2026'],
+  ] as const)('omits shortValue for %s', (_case, from, to, currentYear) => {
+    const time = querySummaryItems({ ...global, from, to }, { lang: 'ko', currentYear }).find(item => item.key === 'time');
+    expect(time?.shortValue).toBeUndefined();
+  });
 });
 
 describe('query summary with a Condition preset (ADR-0083)', () => {
