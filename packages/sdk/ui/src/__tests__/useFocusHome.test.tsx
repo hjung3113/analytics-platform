@@ -696,7 +696,7 @@ it.each(['explicit blur', 'refocus', 'press'] as const)('ends a disabled control
     }
     await settle();
     expect(interaction === 'explicit blur' ? document.body : home).toHaveFocus();
-    expect(report.mock.calls).toEqual(interaction === 'explicit blur' ? [] : [[home]]);
+    expect(report.mock.calls).toEqual(interaction === 'explicit blur' ? [] : [[home, interaction === 'press']]);
   } finally { stop(); }
 });
 

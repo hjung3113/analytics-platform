@@ -17,6 +17,9 @@ type Loss = {
 };
 type LastHolder = { choose: () => HTMLElement | null };
 
+/** `held` is true when a press or key claimed the focus that a home or holder kept; false when focus arrived or is vacant. */
+type ClaimListener = (target: Element, held: boolean) => void;
+
 const docs = new WeakMap<Document, ReturnType<typeof createFocusHome>>();
 
 /** Whether the element is available for focus. Callers still check whether their focus attempt succeeded.
@@ -38,7 +41,7 @@ export function canTakeFocus<T extends Element>(element: T | null | undefined): 
 }
 
 function createFocusHome(doc: Document) {
-  const claims = new Set<(target: Element) => void>();
+  const claims = new Set<ClaimListener>();
   let watch: Watch | null = null;
   let loss: Loss | null = null;
   let lastHolder: LastHolder | null = null;
@@ -79,10 +82,10 @@ function createFocusHome(doc: Document) {
     task = undefined;
     sync();
   }
-  function claim(target: Element) {
+  function claim(target: Element, held: boolean) {
     for (const listener of [...claims]) {
       if ((active() ?? doc.body) !== target) break;
-      if (claims.has(listener)) listener(target);
+      if (claims.has(listener)) listener(target, held);
     }
   }
   function onFocusIn(event: FocusEvent) {
@@ -101,7 +104,7 @@ function createFocusHome(doc: Document) {
     queueMicrotask(() => {
       if (watch === arrival && !arrival.homes.length && !arrival.fallback) end();
     });
-    claim(target);
+    claim(target, false);
   }
   function onPress() {
     const current = watch;
@@ -112,7 +115,7 @@ function createFocusHome(doc: Document) {
         if (current.homes.length || lastHolder) watch = { target, homes: current.homes, fallback: lastHolder };
         sync();
       }
-      claim(target ?? doc.body);
+      claim(target ?? doc.body, !!target && current?.target === target);
     } else if (current && (current.departure || !current.target.isConnected) && target !== current.target) {
       end();
     }
@@ -244,8 +247,8 @@ function createFocusHome(doc: Document) {
       };
     },
     layoutSettled() { queueMicrotask(() => settle(false, true)); },
-    listen(listener: (target: Element) => void) {
-      const subscription = (target: Element) => listener(target);
+    listen(listener: ClaimListener) {
+      const subscription: ClaimListener = (target, held) => listener(target, held);
       claims.add(subscription);
       sync();
       return () => { claims.delete(subscription); sync(); };
@@ -291,8 +294,8 @@ export function isFocusUnclaimed(doc: Document = document): boolean {
 
 /**
  * Reports the active element when focus is claimed, including a press or non-modifier key during a hold.
- * Uses the document body when focus is vacant. Returns the unsubscribe function.
+ * Its second argument tells that claim of a held focus from a new arrival. Uses the document body when focus is vacant. Returns the unsubscribe function.
  */
-export function listenForFocusClaim(doc: Document, listener: (target: Element) => void): () => void {
+export function listenForFocusClaim(doc: Document, listener: (target: Element, held: boolean) => void): () => void {
   return getState(doc).listen(listener);
 }

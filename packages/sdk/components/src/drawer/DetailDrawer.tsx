@@ -287,9 +287,9 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     };
     // Focus that lands outside after a loss (a removed control, `blur`) had no `relatedTarget` to say so. A dialog the panel
     // opened sets this again in `onFocus`, which React runs after this capture; a hold is nobody's focus and leaves it. A press
-    // or key can claim a held focus where it is, without a focus event: there `insideTarget` still says whose it is.
-    const onClaim = (target: Element) => {
-      if (panel.current?.contains(target) || target === insideTarget.current) return;
+    // or key claims a held focus where it is, without a focus event: only there `insideTarget` says whose it is.
+    const onClaim = (target: Element, held: boolean) => {
+      if (panel.current?.contains(target) || (held && target === insideTarget.current)) return;
       focusInside.current = false;
       movingTo.current = null;
     };
