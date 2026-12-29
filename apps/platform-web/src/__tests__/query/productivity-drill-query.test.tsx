@@ -11,7 +11,7 @@ import { registry } from '../../menus';
 // guard (the Kernel query gate closes on a drill gap, 06 §6.4) and not an unvalidated Scope.
 const BASE = '/analytics/productivity?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&roomNames=PHOTO';
 
-// Per-test timeout must exceed the waitFor readiness cap (10s), or vitest (default 5s) ends the test before waitFor leaves its diagnosis.
+// Per-test timeout must exceed the waitFor readiness cap (10s), or the package default (15s, `tooling/test-support/test-limits.mjs`) ends the test before waitFor leaves its diagnosis.
 const DRILL_TEST_TIMEOUT_MS = 15_000;
 
 const session = testSession(['analytics:view', 'platform:view'], {

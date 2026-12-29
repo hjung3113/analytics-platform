@@ -83,7 +83,7 @@ describe('installRequestBodyTimeout (#3807 rq12 Q49)', () => {
     expect(timeoutAnswersAsked.size).toBe(asked);
     expect(exchange.bytesSent).toBeLessThan(SLOW_BYTES);
     expect(exchange.closedAfterMs).toBeLessThan(CLIENT_GIVE_UP_MS / 2);
-  }, 10_000);
+  });
 
   it('refuses a route whose budget is above the server backstop, which would cut it first', () => {
     const backstopped = Fastify({ requestTimeout: 1_000 });

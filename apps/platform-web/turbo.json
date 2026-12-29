@@ -25,6 +25,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/sdk/sdk-finalize-dist.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
+        "$TURBO_ROOT$/tooling/test-support/test-limits.d.mts",
         "$TURBO_ROOT$/packages/feature/screens/src/**",
         "$TURBO_ROOT$/packages/feature/screens/package.json",
         "$TURBO_ROOT$/packages/feature/shared/src/**",

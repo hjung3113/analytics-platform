@@ -280,7 +280,7 @@ jobs:
           node --test tooling/test-support/vm-project-setup.test.mjs
           # #4716: the wait for late 0 ms timers at the end of a jsdom test file, and which packages have it.
           node --test tooling/test-support/late-timers-setup.test.mjs
-          # #5053: every package running Vitest has an effective testTimeout >= 15 s (`tooling/test-support/test-limits.mjs`).
+          # #5053: every package running Vitest resolves a testTimeout >= 15 s in every project, on every config its scripts reach, and no package script, shell file or workflow gives Vitest a test limit on the command line (`tooling/test-support/test-limits.mjs`).
           node --test tooling/test-support/test-limits.test.mjs
       - name: Check test count ratchet
         if: ${{ env.DOCS_ONLY != 'true' }}
