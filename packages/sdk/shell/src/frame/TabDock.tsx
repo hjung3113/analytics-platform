@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
@@ -12,7 +12,7 @@ import type { ArrangementToken, PanePlaces } from '../tabs/menuPick';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
-import { GAP, MAIN_PANE, paneElementId } from './sideSplit';
+import { GAP, LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
 /** The dock's engine, without which a first drawing would have no places to tell. */
 export const ready = preloadDockEngine;
@@ -128,6 +128,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
   const canMaximize = wide && groupsOf(tree).length > 1;
   /** The pane in front of the enlarged group, by the id of the list. */
   const maximized = enlarged && (groupWith(tree, enlarged)?.active ?? null);
+  const loseFocus = useContext(LoseFocusContext);
   /** The person has ended the maximize, with Escape or the button. */
   const restored = useRef(false);
   const latest = useRef({ tree, first });
@@ -151,9 +152,8 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
     if (before === null || maximized !== null) return;
     const byPerson = restored.current;
     restored.current = false;
-    if (!byPerson && document.activeElement !== document.body) return;
-    const card = document.getElementById(paneElementId(before === first ? MAIN_PANE : before));
-    ((byPerson && canMaximize && card?.querySelector<HTMLElement>('[data-pane-maximize]')) || card)?.focus({ preventScroll: true });
+    const pane = before === first ? MAIN_PANE : before;
+    if (byPerson && canMaximize) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
   }, [maximized, canMaximize, first]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ids`, `idOf` and `tree` are new on every render, and neither call is made again once the pane is in front
   useLayoutEffect(() => {
@@ -212,11 +212,10 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
       const panelId = (el?.contains(at) ? at?.closest<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId : closing.current) ?? undefined;
       const { tree, first } = drawn.current;
       if (panelId !== undefined) queueMicrotask(() => {
-        if (!isShown() || document.activeElement !== document.body) return;
-        [panelId, ...nearestTo(tree, panelId)].map(id => document.getElementById(paneElementId(id === first ? MAIN_PANE : id))).find(card => card !== null)?.focus({ preventScroll: true });
+        if (isShown()) loseFocus(...[panelId, ...nearestTo(tree, panelId)].map(id => (id === first ? MAIN_PANE : id)));
       });
     };
-  }, [isShown]);
+  }, [isShown, loseFocus]);
 
   return <div ref={root} data-pane-dock hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
     // The floor shows between the groups, whose frames look like the cards.

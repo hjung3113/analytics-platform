@@ -1,10 +1,16 @@
-import type { RefObject } from 'react';
+import { createContext, type RefObject } from 'react';
 import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH, useElementWidth } from '../board/layout';
 
 /** The first screen among the panes of a tab. Every other pane goes by its side id, which is never empty. */
 export const MAIN_PANE = '';
 /** The element of a pane, which keeps its place in the page whatever the arrangement is. */
 export const paneElementId = (pane: string) => (pane === MAIN_PANE ? 'platform-main' : `platform-side-${pane}`);
+/**
+ * Says that the focus is lost among the screens of the shown tab, and which panes would be right for it, best first. It names no other: `usePanes` alone gives the
+ * focus, once the arrangement is final. Nothing outside the shell's own frame takes it.
+ */
+export type LoseFocus = (...prefer: string[]) => void;
+export const LoseFocusContext = createContext<LoseFocus>(() => {});
 /** Nobody has the focus. The one question of #4971, whose shared `isFocusUnclaimed` takes the place of this line. */
 export const isFocusUnclaimed = () => document.activeElement === null || document.activeElement === document.body;
 /**

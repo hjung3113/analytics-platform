@@ -648,6 +648,49 @@ test.describe('06 §21 저장된 뷰', () => {
     await expectAppliedChip(page, '집계 주');
   });
 
+  test('승인 검토나 알림을 닫으면 배치가 정해진 뒤 앞에 있는 화면이 포커스를 받는다 (#4523)', async ({ page }) => {
+    const name = 'E2E 포커스';
+    const screenOf = (menuId: string) => ({ menuId, params: {}, query: `?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}` });
+    const panes = ['cycle-time', 'productivity-overview'].map((menuId, i) => ({ id: `p${i}`, previous: null, screen: screenOf(menuId) }));
+    await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
+      JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '한 칸', panes, selectedPaneId: 'p0', tree: { type: 'group', panes: ['p1', 'p0'], active: 'p1' } }] }));
+    const first = page.locator('#platform-main'), second = page.locator('#platform-side-p1');
+    const focused = () => page.evaluate(() => document.activeElement?.closest('[id^="platform-side-"], #platform-main')?.id ?? document.activeElement?.tagName);
+    await signInAs(page, 'engineer');
+    await openCycle(page);
+    await saveShared(page, name, { official: true });
+    await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
+    await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^한 칸,.*새 탭에서 열기$/ }).click();
+    await expect(second).toBeAttached();
+    await page.locator('[data-pane-dock] [role="tab"][data-tab-panel-id="p1"]').click();
+    await second.getByRole('button', { name: '옆 화면 닫기' }).click();
+    await expect(second).toHaveCount(0);
+
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/WindowTabs-[^/]*\.js/, async route => { await gate; await route.continue(); });
+    await page.reload();
+    await expect(mainHeading(page)).toHaveText('사이클타임 상세');
+    const review = await openApprovalReview(page, name);
+    await page.goBack();
+    await expect(second).toBeAttached();
+    await review.getByRole('button', { name: /닫기/ }).press('Enter');
+    await expect(review).toHaveCount(0);
+    await page.evaluate(() => new Promise(done => { requestAnimationFrame(() => { requestAnimationFrame(done); }); }));
+    expect(await focused()).toBe('BODY');
+    release();
+    await expect(first).toBeHidden();
+    await expect(second).toBeFocused();
+
+    // A message with the first screen behind the other one.
+    await page.getByRole('tablist', { name: '열린 탭', exact: true }).getByRole('tab', { selected: false }).first().press('Delete');
+    const dismiss = page.locator('[data-toast-item]').getByRole('button', { name: /닫기/ });
+    await dismiss.press('Enter');
+    await expect(dismiss).toHaveCount(0);
+    await expect(second).toBeFocused();
+    await expect(first).toBeHidden();
+  });
+
   for (const action of ['reject', 'withdraw'] as const) {
     test(`승인 검토 #2765: ${action}`, async ({ page, context }, testInfo) => {
       const name = `E2E ${action}`;

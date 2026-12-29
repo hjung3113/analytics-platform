@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import { setKeyOf, type Arranged, type ArrangementToken, type PanePlace, type PanePlaces } from '../tabs/menuPick';
 import { ALONE, heirOf, pairPlaces, settledOf, type DockAnswer, type Target } from './settled';
-import { isFocusUnclaimed, MAIN_PANE, paneElementId } from './sideSplit';
+import { isFocusUnclaimed, MAIN_PANE, paneElementId, type LoseFocus } from './sideSplit';
 
 /** The dock and what places the cards over it. A tab of one screen, or of two side by side, never asks for it, so the start-up chunk has none of it. */
 export const tabDockModule = createScreenModule(async () => {
@@ -28,9 +28,10 @@ function targetOf(tab: string | null, ids: readonly string[], arranged: Arranged
   return gaveUp ? { kind: 'dock', dock: null } : { kind: 'unknown', several: ids.length > 1 };
 }
 
-/** Gives a focus that nobody has to the screen it belongs to. */
-function giveOn(settled: PanePlaces) {
-  if (isFocusUnclaimed()) programmaticFocus(() => document.getElementById(paneElementId(heirOf(settled)))?.focus({ preventScroll: true }));
+/** The pane whose card has the focus inside although it is not in front: a browser takes the focus out of it. */
+function hiddenWithFocus(settled: PanePlaces): string | undefined {
+  const at = document.activeElement;
+  return Object.keys(settled).find(pane => !settled[pane]?.visible && document.getElementById(paneElementId(pane))?.contains(at));
 }
 type Request = NonNullable<NonNullable<ReturnType<typeof useMainTabOptional>>['focusRequest']>;
 /** Does what `request` asks for. Whether it is done. */
@@ -101,14 +102,22 @@ export function usePanes({ mainTab, arranged, covered, gaveUp, page }: {
   // It is read here and done; nothing here ends it but that.
   const sideFocus = mainTab?.sideFocus;
   const request = mainTab?.focusRequest?.tab === tab ? mainTab.focusRequest : null;
-  /** A card has gone with the focus inside, and it is still to be given on. */
-  const focusLeft = useRef(false);
-  const onFocusLeft = useCallback(() => { focusLeft.current = true; }, []);
-  const onPersonActs = useCallback(() => { focusLeft.current = false; }, []);
+  /** The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. */
+  const lost = useRef<readonly string[] | null>(null);
+  // Who loses the focus can draw apart from the shell, as the messages do.
+  const [, wake] = useReducer((n: number) => n + 1, 0);
+  const loseFocus = useCallback<LoseFocus>((...prefer) => { lost.current = prefer; wake(); }, []);
+  const onPersonActs = useCallback(() => { lost.current = null; }, []);
+  // A host that hides the shell takes its cards away, and that is no loss to make good as it comes back. Ahead of the effect that gives.
+  useLayoutEffect(() => { lost.current = null; }, []);
+  // The one place that gives a lost focus. A review stands in the place of the first screen.
   useLayoutEffect(() => {
-    if (!focusLeft.current || !settled) return;
-    focusLeft.current = false;
-    giveOn(settled);
+    const places = covered ? ALONE : settled;
+    if (!places) return;
+    const prefer = lost.current;
+    lost.current = null;
+    const isLost = prefer ? isFocusUnclaimed() || hiddenWithFocus(places) !== undefined : !request && !covered && hiddenWithFocus(places) !== undefined;
+    if (isLost) programmaticFocus(() => document.getElementById(paneElementId(heirOf(places, prefer ?? [])))?.focus({ preventScroll: true }));
   });
   // An effect, not a layout effect: a menu or a search that closes with the choice holds the focus until the clean-up of its effects, which runs before.
   // Each render tries again, as what held the focus back before may be gone.
@@ -125,9 +134,7 @@ export function usePanes({ mainTab, arranged, covered, gaveUp, page }: {
     pair: view?.kind === 'pair' && view.tab !== null ? { tab: view.tab, side: view.side } : null,
     placeOf, inFront,
     dock: part && dock !== undefined ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, requested, onPlaces, onCorner } : null,
-    token, onDockBroke: setBroke, onFocusLeft, onPersonActs,
-    /** The screen that takes a focus nobody has. */
-    heir: settled ? heirOf(settled) : MAIN_PANE,
+    token, onDockBroke: setBroke, loseFocus, onPersonActs,
     /** Of the card of a pane that the dock places. */
     cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner,
     loading: view === null && snapshot.status !== 'failed',

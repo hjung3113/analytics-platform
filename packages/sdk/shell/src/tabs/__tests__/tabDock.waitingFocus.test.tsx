@@ -239,7 +239,7 @@ it('a screen that history brings asks for nothing', async () => {
   expect(focused()).toBe('본문으로 건너뛰기');
 });
 
-it('an approval review that closes by itself gives the first screen the focus, and the screen that was picked under it takes it once it has its place', async () => {
+it('an approval review closed while the dock is on its way gives the focus to nobody, and the screen that was picked under it takes it once it has its place', async () => {
   const { OpenApprovalReview } = await import('../../saved-view/approvalReview');
   const { REVIEW_PARTS } = await import('../../saved-view/reviewParts');
   const { testSavedView } = await import('@ap/kernel/testing');
@@ -259,7 +259,7 @@ it('an approval review that closes by itself gives the first screen the focus, a
   await shell.search('b');
   fireEvent.click(within(screen.getByRole('region', { name: '승인 검토' })).getByRole('button', { name: /닫기/ }));
   await act(async () => { await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
-  expect(document.activeElement?.id).toBe('platform-main');
+  expect(document.activeElement).toBe(document.body);
   await load();
   expect(focused()).toBe('옆 화면 메뉴 b');
 });

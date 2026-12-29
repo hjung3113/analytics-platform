@@ -23,7 +23,7 @@ function focusedPane(working: string | null): string | null {
 
 /**
  * The shell's part in the kernel's one request for the focus: it tells which pane has the focus, and ends the request where the person goes on, with a press or
- * a key. A request that follows the focus in its cell ends also with any other move of it until its screens are drawn. Else a focus event does not count: a menu,
+ * a key. Inside the screen that is only to be kept in front they go on with that, so they do not end it. A request that follows the focus in its cell ends also with any other move of it until its screens are drawn. Else a focus event does not count: a menu,
  * a dialog or a review that closes gives the focus back late, and no person did that. `usePanes` gives the focus. `drawn` is the tab whose screens are on the
  * page, null at an address without a menu: every tab has cells of its own.
  */
@@ -37,8 +37,12 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
   useLayoutEffect(() => {
     if (!sideFocus) return;
     const detach = sideFocus.attach({ focusedPane: (tab, orWorking) => (page.current.drawn === tab ? focusedPane(orWorking ? page.current.working : null) : null) });
-    const onPress = () => { sideFocus.end(); onPersonActs(); };
-    const onKey = ({ key, repeat }: KeyboardEvent) => { if (!repeat && !MODIFIERS.has(key)) onPress(); };
+    const onPress = ({ target }: Event) => {
+      onPersonActs();
+      const now = sideFocus.get();
+      if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
+    };
+    const onKey = (event: KeyboardEvent) => { if (!event.repeat && !MODIFIERS.has(event.key)) onPress(event); };
     const onFocus = () => { onPersonActs(); const now = sideFocus.get(); if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now); };
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onKey, true);

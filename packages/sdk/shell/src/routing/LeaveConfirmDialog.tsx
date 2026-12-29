@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useContext, useRef } from 'react';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatformSelector, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES } from '@ap/ui';
+import { LoseFocusContext } from '../frame/sideSplit';
 
 // Shell-owned copy, localized through the same tx port as Registry/menu text.
 const copy = {
@@ -20,6 +21,7 @@ export function LeaveConfirmDialog() {
 
 function PendingLeave({ request }: { request: LeaveRequest }) {
   const { tx } = useI18n();
+  const loseFocus = useContext(LoseFocusContext);
   const { setPaletteOpen, route } = useHostPlatformSelector(({ setPaletteOpen, route }) => ({ setPaletteOpen, route }), 'shallow');
   const { paletteSession, paletteOpen } = useOverlayState();
   const safe = useRef<HTMLButtonElement>(null);
@@ -57,10 +59,10 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
       onCloseAutoFocus={event => {
         event.preventDefault();
         if (confirmed.current) return;
-        // A starter that is gone, hidden or disabled cannot take focus back; main takes it then.
+        // A starter that is gone, hidden or disabled cannot take focus back; a screen in front takes it then.
         const starter = opener.current;
         starter?.focus({ preventScroll: true });
-        if (!starter || document.activeElement !== starter) document.getElementById('platform-main')?.focus({ preventScroll: true });
+        if (!starter || document.activeElement !== starter) loseFocus();
       }}>
       <AlertDialogHeader>
         <AlertDialogTitle>{tx(question.title)}</AlertDialogTitle>

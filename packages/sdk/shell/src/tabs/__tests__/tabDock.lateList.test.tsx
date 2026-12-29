@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /** Back to an arrangement that only the tab list knows, while its code is on the way (#4523). Each test loads the shell anew, because loaded code stays. */
@@ -27,8 +27,9 @@ const first = () => document.getElementById('platform-main')!;
 const note = () => within(first()).getByRole('textbox', { hidden: true });
 const tabs = () => [...document.querySelectorAll('[data-pane-dock] [role="tab"]')].map(tab => tab.getAttribute('aria-selected'));
 
-/** The first screen `a` alone, reloaded with the focus in it, then Back to `a` and `b` in one group with `b` in front. */
-const backBeforeTheList = async () => {
+let view: RenderResult;
+/** The first screen `a` alone, reloaded, by default with the focus in it, then Back to `a` and `b` in one group with `b` in front. `before` runs ahead of Back. */
+const backBeforeTheList = async (before: () => void | Promise<void> = () => { act(() => { note().focus(); }); }) => {
   const query = '?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00';
   const panes = ['a', 'b'].map((menuId, i) => ({ id: `p${i}`, screen: { menuId, params: {}, query }, previous: null }));
   const saved = { id: 's1', name: '한 칸', panes, selectedPaneId: 'p0', tree: { type: 'group', panes: ['p1', 'p0'], active: 'p1' } };
@@ -43,9 +44,9 @@ const backBeforeTheList = async () => {
   cleanup();
   held = new Promise(resolve => { answer = resolve; });
   await load();
-  shell.mount();
+  view = shell.mount();
   await shell.settle();
-  act(() => { note().focus(); });
+  await before();
   await shell.go(() => { window.history.back(); });
   await shell.settle();
   expect(shell.main.sides.map(({ id }) => id)).toEqual(['p1']);
@@ -67,7 +68,7 @@ it('L43: the code of the list fails, and the request ends with the pair that is 
   expect([first().hidden, document.getElementById('platform-side-p1')!.hidden, document.activeElement === note()]).toEqual([false, false, true]);
 });
 
-it('L44: a list that still says otherwise is drawn as it says, and does not take back the focus the person has by then', async () => {
+it('L44: a list that still says otherwise is drawn as it says, and the focus in a screen that this hides goes to the one in front', async () => {
   held = new Promise(resolve => { answer = resolve; });
   await load();
   await shell.start('/mars/a?v=1');
@@ -85,5 +86,145 @@ it('L44: a list that still says otherwise is drawn as it says, and does not take
   await act(async () => { answer(true); await held; });
   await waitFor(() => { expect(tabs()).toEqual(['false', 'true']); });
   await shell.settle();
-  expect([document.activeElement === note(), card.contains(document.activeElement)]).toEqual([true, false]);
+  expect([first().hidden, document.activeElement === card]).toEqual([true, true]);
+});
+
+const second = () => document.getElementById('platform-side-p1')!;
+const listComes = async () => {
+  await act(async () => { answer(true); await held; });
+  await waitFor(() => { expect(tabs()).toHaveLength(2); });
+  await shell.settle();
+};
+/** Which screen has the focus, in sight or not: jsdom leaves it in a hidden one, a browser does not. */
+const focusIn = () => {
+  const at = document.activeElement;
+  if (at === null || at === document.body) return 'nobody';
+  const name = first().contains(at) ? 'first' : second().contains(at) ? 'second' : 'elsewhere';
+  return at.closest('[hidden], [inert]') ? `${name}, hidden` : name;
+};
+const nowhere = () => { act(() => { (document.activeElement as HTMLElement).blur(); }); };
+/** A message that is closed with the focus on its button. */
+const closeMessage = async () => {
+  await act(async () => { shell.host.toast('알림'); });
+  const close = [...document.querySelectorAll<HTMLElement>('[data-toast-item] button')].at(-1)!;
+  act(() => { close.focus(); });
+  await shell.click(close);
+};
+const openReview = async () => {
+  const { OpenApprovalReview } = await import('../../saved-view/approvalReview');
+  const { REVIEW_PARTS } = await import('../../saved-view/reviewParts');
+  const { testSavedView } = await import('@ap/kernel/testing');
+  const { useContext } = await import('react');
+  let open: import('react').ContextType<typeof OpenApprovalReview>;
+  const Reviewer = () => { open = useContext(OpenApprovalReview); return null; };
+  shell.inPage.draw = name => name === 'a' && <Reviewer />;
+  view.rerender(shell.app());
+  await shell.settle();
+  const saved = testSavedView({ id: 'v1', kind: 'menu-view', menuId: 'a', page: [], chartOptions: {}, layout: null, panels: [], context: {} } as never) as never;
+  act(() => {
+    open!({
+      proposal: { view: saved, reason: '열 수 없는 뷰' }, requester: 'u9', origin: { visit: shell.host.visit, entry: shell.host.appliedUrl },
+      parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+    });
+  });
+};
+const frames = () => act(async () => { await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
+const closeReview = async () => {
+  fireEvent.click(within(screen.getByRole('region', { name: '승인 검토' })).getByRole('button', { name: /닫기/ }));
+  await frames();
+};
+
+it('P1: a message closed before the arrangement is final gives the focus to nobody, then to the screen in front', async () => {
+  await backBeforeTheList(nowhere);
+  await closeMessage();
+  expect(focusIn()).toBe('nobody');
+  await listComes();
+  expect([focusIn(), first().hidden]).toEqual(['second', true]);
+});
+
+it('P1: that wait ends as the code of the list fails', async () => {
+  await backBeforeTheList(nowhere);
+  await closeMessage();
+  await act(async () => { answer(false); await held; });
+  await waitFor(() => { expect(focusIn()).toBe('first'); });
+});
+
+it('P1: that wait ends as the person acts, and the list does not give the focus later', async () => {
+  await backBeforeTheList(nowhere);
+  await closeMessage();
+  fireEvent.pointerDown(document.body);
+  await listComes();
+  expect(focusIn()).toBe('nobody');
+});
+
+it('P2: the screen that a person types in while the list is on its way stays in front', async () => {
+  await backBeforeTheList();
+  fireEvent.pointerDown(note());
+  fireEvent.keyDown(note(), { key: 'x' });
+  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  await listComes();
+  expect([focusIn(), first().hidden, shell.main.focusRequest]).toEqual(['first', false, null]);
+});
+
+it('P2: a press on the other screen ends that', async () => {
+  await backBeforeTheList();
+  fireEvent.pointerDown(second());
+  expect(shell.main.focusRequest).toBeNull();
+});
+
+it('P3: a message closed where the first screen stands behind gives the focus to the one in front', async () => {
+  await backBeforeTheList(nowhere);
+  await listComes();
+  await closeMessage();
+  expect([focusIn(), first().hidden]).toEqual(['second', true]);
+});
+
+it('P4: so does the menu search, opened from nowhere and closed with Escape', async () => {
+  await backBeforeTheList(nowhere);
+  await listComes();
+  await act(async () => { shell.host.setPaletteOpen(true); });
+  await waitFor(() => { expect(screen.getByRole('dialog')).toBeTruthy(); });
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+  await shell.settle();
+  expect(focusIn()).toBe('second');
+});
+
+it('P5: so does «머무르기» after Back', async () => {
+  await backBeforeTheList(nowhere);
+  await listComes();
+  fireEvent.change(within(second()).getByRole('textbox'), { target: { value: '적던 글' } });
+  await shell.settle();
+  nowhere();
+  await act(async () => { window.history.forward(); });
+  await shell.click(await screen.findByRole('button', { name: '머무르기' }));
+  await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+  await shell.settle();
+  expect(focusIn()).toBe('second');
+});
+
+it('P6: a shell that is hidden with the focus in a screen and shown again gives the focus to nobody', async () => {
+  await backBeforeTheList(nowhere);
+  await listComes();
+  act(() => { within(second()).getByRole('textbox').focus(); });
+  view.rerender(shell.app(shell.session, { mode: 'hidden' }));
+  await shell.settle();
+  nowhere();
+  view.rerender(shell.app());
+  await shell.settle();
+  expect(focusIn()).toBe('nobody');
+});
+
+it('P7: an approval review closed before the arrangement is final gives the focus to nobody, then to the screen in front', async () => {
+  await backBeforeTheList(openReview);
+  await closeReview();
+  expect(focusIn()).toBe('nobody');
+  await listComes();
+  expect([focusIn(), first().hidden]).toEqual(['second', true]);
+});
+
+it('a message closed under an approval review gives the focus to the first screen, which shows what is reviewed', async () => {
+  await backBeforeTheList(openReview);
+  await closeMessage();
+  expect(focusIn()).toBe('first');
 });

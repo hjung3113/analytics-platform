@@ -1157,6 +1157,22 @@ describe('a request for the focus', () => {
     expect([seen(), document.activeElement === note('p1')]).toEqual([['', 'p1', 'p2'], true]);
   });
 
+  it('a focus that nobody has as the maximize ends by itself goes to the tab of the screen that was maximized', async () => {
+    await openLayout(THREE);
+    await click(button('p1'));
+    act(() => { (document.activeElement as HTMLElement).blur(); });
+    await narrow(500);
+    expect(document.activeElement).toBe(tabOf('p1'));
+  });
+
+  it('a focus on the tab of a screen goes to its card as the dock gives way to a plain pair', async () => {
+    await openLayout(THREE);
+    act(() => { tabOf('p2').focus(); });
+    await act(async () => { main.closeSide('p1'); });
+    await settle();
+    expect([document.querySelector('[data-pane-dock]'), document.activeElement]).toEqual([null, pane('p2')]);
+  });
+
   describe('and an approval review over the screens', () => {
     let openReview: ContextType<typeof OpenApprovalReview>;
     const Reviewer = () => { openReview = useContext(OpenApprovalReview); return null; };
