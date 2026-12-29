@@ -527,6 +527,45 @@ describe('delete and focus recovery', () => {
     expect(applyButton('B')).toBeNull();
   });
 
+  it('a delete of an earlier session does not read the list again for a later one', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter, renew } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    await act(async () => { renew(); });
+    await settle();
+    const reads = () => calls.filter(call => call.startsWith('GET')).length;
+    const before = reads();
+    expect(listState()).toMatchObject({ fetchStatus: 'idle', isInvalidated: false });
+    await act(async () => { release(); });
+    await settle();
+    expect(reads()).toBe(before);
+    expect(listState()).toMatchObject({ fetchStatus: 'idle', isInvalidated: false });
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a delete replaces a read that began before it, and shows what was deleted elsewhere', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    const early = json({ items: three() });
+    let answerRead!: () => void;
+    const held = new Promise<void>(resolve => { answerRead = resolve; });
+    vi.mocked(fetch).mockImplementationOnce(async () => { await held; return early; });
+    await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+    rows = rows.filter(view => view.id !== C);
+    await act(async () => { removeButton('B')!.click(); });
+    await settle();
+    await act(async () => { answerRead(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+    expect(applyButton('C')).toBeNull();
+  });
+
   it('a delete also shows what was deleted elsewhere since the list was read', async () => {
     rows = three();
     await mount('/flow/dashboard');

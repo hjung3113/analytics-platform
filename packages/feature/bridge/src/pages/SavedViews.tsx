@@ -6,7 +6,7 @@ import { mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isV
 import { Button, Input, useRowFocus } from '@ap/ui';
 import { deleteViewOnce, useDeletedViews } from './deleted-views';
 import { SAVED_VIEWS_MESSAGES } from './saved-views-messages';
-import { featureQueryClient } from '../feature/session';
+import { featureGeneration, featureQueryClient } from '../feature/session';
 import { isReachable } from '../feature/reachable';
 import { operatorHostLinks } from '../feature/operator-links';
 import { inboxRoute, triageRoute } from '../feature/voc-routes';
@@ -36,8 +36,13 @@ export default function SavedViews() {
     toast(mapped.message, { tone: mapped.tone === 'error' ? 'danger' : mapped.tone });
   };
 
-  /** Shows what changed elsewhere. It leaves a read under way alone, and does nothing in a cache that was emptied with its session. */
-  const readAgain = () => { void featureQueryClient.invalidateQueries({ queryKey: QUERY_KEY }, { cancelRefetch: false }); };
+  const remove = (view: SavedView) => {
+    const generation = featureGeneration();
+    deleteViewOnce(view.id, deleteSavedView, () => {
+      // Shows what changed elsewhere, in place of a read from before the delete. A later session reads for itself; an ended one has no list left.
+      if (featureGeneration() === generation) void featureQueryClient.invalidateQueries({ queryKey: QUERY_KEY });
+    }, fail);
+  };
 
   const saving = useMutation({
     mutationKey: SAVE_KEY,
@@ -82,7 +87,7 @@ export default function SavedViews() {
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm text-text-secondary hover:bg-surface-row-hover hover:text-text-primary">
         <Bookmark className="size-3.5 shrink-0" aria-hidden /><span className="block truncate">{view.name}</span>
       </button>
-      <button ref={removeFocus} type="button" aria-label={m('remove', { name: view.name })} onClick={() => deleteViewOnce(view.id, deleteSavedView, readAgain, fail)}
+      <button ref={removeFocus} type="button" aria-label={m('remove', { name: view.name })} onClick={() => remove(view)}
         className="mr-1 rounded p-1 text-text-muted opacity-0 hover:text-accent-danger group-hover:opacity-100 focus:opacity-100">
         <X className="size-3.5" aria-hidden />
       </button>

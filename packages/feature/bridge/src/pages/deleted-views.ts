@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 /**
  * Saved views the person deleted in this document. The server never gives an id a second time, so a view it confirmed as deleted is gone from every list
- * from then on: one read before the delete, one still being read, and one of a later session. No answer to a delete has to write to a list or stop a read.
+ * from then on: one read before the delete, one still being read, and one of a later session. No answer to a delete has to write to a list.
  */
 let gone: ReadonlySet<string> = new Set();
 /** Views whose delete has no answer yet. A second press sends nothing, also after the sidebar was closed and opened. */
