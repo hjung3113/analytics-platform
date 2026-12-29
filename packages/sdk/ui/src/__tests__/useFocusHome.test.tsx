@@ -902,7 +902,7 @@ it('gives nothing back to a last holder that only held the focus of a removed co
     // jsdom sends no blur for a control that goes or is disabled, and a disabled one keeps the focus.
     button.dispatchEvent(new FocusEvent('blur'));
     if (button.isConnected) { const next = button.nextSibling; button.remove(); document.body.insertBefore(button, next); }
-    await new Promise(resolve => { setTimeout(resolve, 5); });
+    await settle();
   };
   let choice = first;
   const stop = setLastFocusHolder(() => choice);
@@ -914,7 +914,7 @@ it('gives nothing back to a last holder that only held the focus of a removed co
     await lose(first, () => { first.disabled = true; });
     expect(second).toHaveFocus();
     first.disabled = false;
-    await new Promise(resolve => { setTimeout(resolve, 5); });
+    await settle();
     expect(second).toHaveFocus();
   } finally {
     stop();
