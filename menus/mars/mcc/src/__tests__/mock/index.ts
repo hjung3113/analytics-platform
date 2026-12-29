@@ -1,10 +1,6 @@
-/**
- * Mock server endpoints for `@ap/menu-mcc` (#4934).
- * Only tests use it, so it lives here. The first MCC screen moves it to `src/mock`, whose endpoints the app must register,
- * and registering them needs the Context that screen declares.
- */
+/** Boundary-event fixture endpoints for the chunk and summary regressions. */
 import { wallClockEpochMs } from '@ap/contracts';
-// eslint-disable-next-line no-restricted-imports -- the source of this menu's tests until the first screen moves it to src/mock; nothing outside __tests__ imports it.
+// eslint-disable-next-line no-restricted-imports -- the boundary-event fixture is used only by this menu's tests.
 import { MockRequestError, defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
 import { mcc, type MccBarRow, type MccSummaryRow } from '../../endpoints';
 import { baseChunkVersion, generateMccBars, generateMccSummary } from './test-support';

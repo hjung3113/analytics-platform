@@ -19,6 +19,7 @@ import { topviewMock } from '@ap/menu-topview/mock';
 import { topviewStudioMock } from '@ap/menu-topview-studio/mock';
 import { configurationMock } from '@ap/menu-configuration/mock';
 import { waferRunsMock } from '@ap/menu-wafer-runs/mock';
+import { mccMock } from '@ap/menu-mcc/mock';
 // </gen:menu-mock-imports>
 // Mock actions and write samples of generated menus (ADR-0054) — written by `pnpm gen:menu`.
 // <gen:menu-mock-action-imports>
@@ -78,6 +79,7 @@ export const MOCK_ENDPOINTS: readonly AnyMockEndpoint[] = [
   ...topviewStudioMock,
   ...configurationMock,
   ...waferRunsMock,
+  ...mccMock,
   // </gen:menu-mock-spreads>
 ];
 
