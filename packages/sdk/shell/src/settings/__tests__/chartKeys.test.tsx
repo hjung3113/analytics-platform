@@ -571,6 +571,15 @@ describe('Escape, one thing at a time', () => {
     await escape();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  it('leaves an open menu of keys alone while the key is held, and closes it with the next press', async () => {
+    await openList();
+    await menu('행 높이');
+    await down({ key: 'Escape', code: 'Escape', repeat: true });
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    await escape();
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button('모든 설정')).toBeInTheDocument();
+  });
   it('leaves the place of the keyboard alone while the focus is in the list', async () => {
     await openList();
     act(() => { timeline().focus(); });

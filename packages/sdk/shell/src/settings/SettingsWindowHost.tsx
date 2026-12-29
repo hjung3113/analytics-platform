@@ -72,6 +72,12 @@ function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement |
     document.addEventListener('focusin', onFocusIn);
     return () => document.removeEventListener('focusin', onFocusIn);
   }, [covered]);
+  useEffect(() => {
+    // An Escape that is still held did its one thing with the first press. Every open layer (a menu, a tooltip, this window) listens on `document`, so `window` stops it for all.
+    const stopHeld = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape' && event.repeat) event.stopPropagation(); };
+    window.addEventListener('keydown', stopHeld, true);
+    return () => window.removeEventListener('keydown', stopHeld, true);
+  }, []);
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContentBare ref={content} aria-describedby={undefined} className="fixed inset-0 z-50"
       onOpenAutoFocus={event => { event.preventDefault(); title.current?.focus(); }}
@@ -85,8 +91,7 @@ function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement |
       onEscapeKeyDown={event => {
         // This key is used up here: the covered screen closes its own drawer on Escape. `onKeyDown` below is too late when the window is gone by then.
         event.stopPropagation();
-        // A key that is still held did its one thing with the first press.
-        if (event.repeat || escapeFirst.current?.()) event.preventDefault();
+        if (escapeFirst.current?.()) event.preventDefault();
       }}
       onInteractOutside={event => event.preventDefault()}
       // The covered screen listens for its keys on `document` and `window`. A key pressed in this window is not meant for it.
