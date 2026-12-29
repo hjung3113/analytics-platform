@@ -5,71 +5,6 @@ import { I18nProvider } from '@ap/kernel';
 import { DAY, makeBars, makeEvenBars, MOTIONS, mulberry32, T0 } from './data';
 import './style.css';
 
-// Track every animation frame and timer scheduled by the page before React mounts so idle() and longest-frame metrics see all work.
-const frameTotals = new Map<number, number>();
-const pendingRafs = new Set<number>(), pendingTimers = new Set<number>();
-const idleWaiters: (() => void)[] = [];
-let recording = false, drawFrames = 0, lastDrawTs = -1, idleFrameScheduled = false;
-
-const origRaf = window.requestAnimationFrame.bind(window);
-const origCancelRaf = window.cancelAnimationFrame.bind(window);
-const origSetTimeout = window.setTimeout.bind(window);
-const origClearTimeout = window.clearTimeout.bind(window);
-
-const checkIdle = () => {
-  if (!idleWaiters.length || idleFrameScheduled || pendingRafs.size > 0 || pendingTimers.size > 0) return;
-  idleFrameScheduled = true;
-  origRaf(() => {
-    idleFrameScheduled = false;
-    if (pendingRafs.size === 0 && pendingTimers.size === 0) {
-      for (const resolve of idleWaiters.splice(0)) resolve();
-    } else {
-      checkIdle();
-    }
-  });
-};
-
-window.requestAnimationFrame = (cb: FrameRequestCallback) => {
-  const id = origRaf(ts => {
-    pendingRafs.delete(id);
-    if (ts !== lastDrawTs) { lastDrawTs = ts; drawFrames++; }
-    if (!recording) {
-      try { cb(ts); } finally { checkIdle(); }
-      return;
-    }
-    const t0 = performance.now();
-    try { cb(ts); } finally {
-      frameTotals.set(ts, (frameTotals.get(ts) ?? 0) + (performance.now() - t0));
-      checkIdle();
-    }
-  });
-  pendingRafs.add(id);
-  return id;
-};
-window.cancelAnimationFrame = (id: number) => {
-  pendingRafs.delete(id);
-  origCancelRaf(id);
-  checkIdle();
-};
-window.setTimeout = ((cb: TimerHandler, ms?: number, ...args: unknown[]) => {
-  const id = origSetTimeout(() => {
-    pendingTimers.delete(id);
-    try {
-      if (typeof cb === 'function') (cb as (...a: unknown[]) => void)(...args);
-      else origSetTimeout(cb, 0);
-    } finally {
-      checkIdle();
-    }
-  }, ms);
-  pendingTimers.add(id);
-  return id;
-}) as typeof window.setTimeout;
-window.clearTimeout = ((id?: number) => {
-  if (id !== undefined) pendingTimers.delete(id);
-  origClearTimeout(id);
-  checkIdle();
-}) as typeof window.clearTimeout;
-
 const query = new URLSearchParams(location.search);
 const dataset = query.get('data') === 'fab' ? 'fab' : 'even';
 const pointCount = Number(query.get('points') ?? '5000');
@@ -115,11 +50,8 @@ function App() {
     Object.assign(window, {
       timelinePair: {
         domain: [T0, T0 + DAY] as const,
-        start() { frameTotals.clear(); recording = true; return { time: view.get().time, range: rangeRef.current }; },
-        stop() { recording = false; return { frames: [...frameTotals.values()], state: { time: view.get().time, range: rangeRef.current } }; },
+        state() { return { time: view.get().time, range: rangeRef.current }; },
         setView(time: [number, number] | null) { view.set({ time }); },
-        waitFrame() { return new Promise<number>(resolve => { origRaf(() => resolve(drawFrames)); }); },
-        idle() { return new Promise<void>(resolve => { idleWaiters.push(resolve); checkIdle(); }); },
       },
     });
   }, [view]);
