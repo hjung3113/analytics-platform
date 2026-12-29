@@ -276,14 +276,14 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
     const measured = await task();
     const response = await save(await get(survey.id), {
       ...draftBody, outcome_task_id: measured.id,
-      questions: [{ ...moved, kind: 'text', prompt: 'Original question' }, question(changed.id), added],
+      questions: [{ ...question(moved.id), prompt: 'Original question' }, question(changed.id), added],
     });
     expect(response.statusCode, response.body).toBe(200);
     const saved = response.json<DraftDetail>();
     const linkId = defined(saved.outcome_task_link, 'saved outcome link').id;
     const cleared = await save(saved, {
       ...draftBody, outcome_task_id: null,
-      questions: [{ ...moved, kind: 'text', prompt: 'Original question' }, question(changed.id), added],
+      questions: [{ ...question(moved.id), prompt: 'Original question' }, question(changed.id), added],
     });
     expect(cleared.statusCode, cleared.body).toBe(200);
     expect(cleared.json<DraftDetail>().outcome_task_link).toBeNull();
