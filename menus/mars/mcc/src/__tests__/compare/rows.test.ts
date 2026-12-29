@@ -1,20 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { alignCompareRows } from '../../compare/lanes';
 import {
-  alignCompareRows,
-  barIdAtPlace,
-  buildCompareRow,
-  buildCompareRows,
-  chooseBar,
-  compareValueOfRow,
+  buildCompareRow as buildRow,
   placeKey,
-  removeFromCompare,
-  sortCompareRows,
-  summarizeCompare,
+  readComparePlace,
   type CompareBarInput,
   type CompareNotKnownInterval,
   type ComparePlace,
+  type CompareRow,
   type CompareWaferInput,
-} from '../../compare';
+} from '../../compare/rows';
+import { compareValueOfRow, sortCompareRows, summarizeCompare } from '../../compare/values';
 
 const MODULE_TYPES: Record<string, string> = {
   LL1: 'LL',
@@ -37,26 +33,34 @@ function bar(
   return { id, start, end, moduleId, motion, fromId, toId };
 }
 
+type Fixture = CompareWaferInput & { readonly notKnown: readonly CompareNotKnownInterval[] };
+const buildCompareRow = ({ notKnown, ...input }: Fixture) => buildRow(input, notKnown, MODULE_TYPES);
+const buildCompareRows = (inputs: readonly Fixture[]) => inputs.map(buildCompareRow);
+const barIdAtPlace = (row: CompareRow, place: ComparePlace) => {
+  const result = readComparePlace(row, place);
+  return result.kind === 'value' ? result.bar.id : null;
+};
+
 function wafer(
   visitId: string,
   bars: readonly CompareBarInput[],
-  opts: Partial<Omit<CompareWaferInput, 'visitId' | 'bars'>> = {},
-): CompareWaferInput {
+  opts: Partial<Omit<Fixture, 'visitId' | 'bars'>> = {},
+): Fixture {
   return {
     visitId,
-    lotId: opts.lotId ?? 'LOT-A',
+    lotId: opts.lotId === undefined ? 'LOT-A' : opts.lotId,
     enteredAt: opts.enteredAt === undefined ? (bars[0]?.start ?? null) : opts.enteredAt,
     enteredState: opts.enteredState ?? 'known',
     leftAt: opts.leftAt === undefined ? (bars[bars.length - 1]?.end ?? null) : opts.leftAt,
     leftState: opts.leftState ?? 'known',
     bars,
     notKnown: opts.notKnown ?? [],
-    moduleTypeOf: opts.moduleTypeOf ?? MODULE_TYPES,
+    holes: opts.holes ?? [],
   };
 }
 
 describe('compare core — named examples for rules 1-10', () => {
-  it('Rule 1: elapsed time runs from first start to last end; overlapping Motions never add up; origin is first bar even when entry is unknown', () => {
+  it('Rule 1: unknown entry falls back to first Motion and overlap leaves the elapsed positions intact', () => {
     const row = buildCompareRow(
       wafer(
         'V1',
@@ -71,13 +75,11 @@ describe('compare core — named examples for rules 1-10', () => {
 
     expect(row.originMs).toBe(1000);
     expect(row.elapsedMs).toBe(130);
-    // Union of [1000,1040], [1020,1060] = 60, plus [1100,1130] = 30 -> 90 (not 40+40+30 = 110)
-    expect(row.busyMs).toBe(90);
-    expect(row.subLaneCount).toBe(2);
-    expect(row.bars.map(b => [b.id, b.elapsedStartMs, b.elapsedEndMs, b.subLane])).toEqual([
-      ['b1', 0, 40, 0],
-      ['b2', 20, 60, 1],
-      ['b3', 100, 130, 0],
+    expect(row.originIsEntry).toBe(false);
+    expect(row.bars.map(b => [b.id, b.elapsedStartMs, b.elapsedEndMs])).toEqual([
+      ['b1', 0, 40],
+      ['b2', 20, 60],
+      ['b3', 100, 130],
     ]);
   });
 
@@ -95,7 +97,7 @@ describe('compare core — named examples for rules 1-10', () => {
       ]),
     );
 
-    expect(row.hasRouteBreak).toBe(false);
+    expect(row.whole).toBe(true);
     expect(row.bars.map(b => [b.id, b.place])).toEqual([
       ['t1', { moduleType: 'VTM', visit: 1, motion: 'Transfer', occurrence: 1 }],
       ['p1', { moduleType: 'PM', visit: 1, motion: 'Process', occurrence: 1 }],
@@ -151,7 +153,7 @@ describe('compare core — named examples for rules 1-10', () => {
           bar('p1', 10, 50, 'PM3', 'Process'),
           bar('t2', 50, 60, 'VTM1', 'Transfer', 'PM3', 'LL1'),
         ],
-        { notKnown: [{ from: 25, to: 35, moduleId: 'PM3' }] },
+        { notKnown: [{ kind: 'gap', from: 25, to: 35, moduleId: 'PM3' }] },
       ),
     );
     const brokenRoute = buildCompareRow(
@@ -171,7 +173,7 @@ describe('compare core — named examples for rules 1-10', () => {
     expect(compareValueOfRow(skipped, pm1Purge, 'same-place')).toEqual({ kind: 'none' });
     expect(compareValueOfRow(hiddenInStay, pm1Purge, 'same-place')).toEqual({ kind: 'unknown' });
     // After a break, no visit number is guessed
-    expect(brokenRoute.hasRouteBreak).toBe(true);
+    expect(brokenRoute.whole).toBe(false);
     expect(brokenRoute.bars.find(b => b.id === 'p1')?.place).toEqual({
       moduleType: 'PM',
       visit: 1,
@@ -180,8 +182,8 @@ describe('compare core — named examples for rules 1-10', () => {
     });
     expect(brokenRoute.bars.find(b => b.id === 't2')?.place).toBeNull();
     expect(brokenRoute.bars.find(b => b.id === 'l2')?.place).toBeNull();
-    // Before the break, PM visit 1 is known and has no notKnown, so missing Purge in PM visit 1 is none
-    expect(compareValueOfRow(brokenRoute, pm1Purge, 'same-place')).toEqual({ kind: 'none' });
+    // The last stay is still open when the route breaks.
+    expect(compareValueOfRow(brokenRoute, pm1Purge, 'same-place')).toEqual({ kind: 'unknown' });
     // After the break, visit 2 cannot be ruled out -> unknown
     expect(compareValueOfRow(brokenRoute, pm2Process, 'same-place')).toEqual({ kind: 'unknown' });
     expect(compareValueOfRow(brokenRoute, ll2Vent, 'same-place')).toEqual({ kind: 'unknown' });
@@ -204,7 +206,7 @@ describe('compare core — named examples for rules 1-10', () => {
           bar('t1', 0, 10, 'VTM1', 'Transfer', 'LL1', 'PM3'),
           bar('p1', 10, 30, 'PM3', 'Purge'),
         ],
-        { notKnown: [{ from: 15, to: 20, moduleId: null }] },
+        { notKnown: [{ kind: 'gap', from: 15, to: 20, moduleId: null }] },
       ),
     );
 
@@ -213,18 +215,16 @@ describe('compare core — named examples for rules 1-10', () => {
       kind: 'value',
       ms: 20,
       count: 1,
-      barIds: ['p1'],
     });
     expect(compareValueOfRow(clean, place, 'all-occurrences')).toEqual({
       kind: 'value',
       ms: 45,
       count: 3,
-      barIds: ['p1', 'p2', 'p3'],
     });
     expect(compareValueOfRow(withGap, place, 'all-occurrences')).toEqual({ kind: 'unknown' });
   });
 
-  it('Rule 6: median per Lot and overall, min/max across all shown rows with ties marking all and <2 or all-equal marking none', () => {
+  it('Rule 6: median per Lot, min/max across all shown rows with ties marking all and <2 or all-equal marking none', () => {
     const place: ComparePlace = { moduleType: 'PM', visit: 1, motion: 'Process', occurrence: 1 };
     const rows = buildCompareRows([
       wafer('A1', [bar('a1', 0, 10, 'PM3', 'Process')], { lotId: 'LOT-A' }),
@@ -236,8 +236,6 @@ describe('compare core — named examples for rules 1-10', () => {
     ]);
 
     const summary = summarizeCompare(rows, place, 'same-place');
-    expect(summary.valueCount).toBe(5);
-    expect(summary.medianMs).toBe(20);
     expect(summary.lotMedians).toEqual([
       { lotId: 'LOT-A', rowCount: 3, valueCount: 3, medianMs: 10 },
       { lotId: 'LOT-B', rowCount: 3, valueCount: 2, medianMs: 25 },
@@ -265,8 +263,7 @@ describe('compare core — named examples for rules 1-10', () => {
       wafer('O2', [bar('o2', 0, 10, 'PM3', 'Purge')]),
     ]);
     const oneSummary = summarizeCompare(oneValueRows, place, 'same-place');
-    expect(oneSummary.valueCount).toBe(1);
-    expect(oneSummary.medianMs).toBe(10);
+    expect(oneSummary.lotMedians[0]).toMatchObject({ valueCount: 1, medianMs: 10 });
     expect(oneSummary.minMs).toBeNull();
     expect(oneSummary.maxMs).toBeNull();
   });
@@ -287,22 +284,22 @@ describe('compare core — named examples for rules 1-10', () => {
     const aligned = alignCompareRows(rows);
     expect(aligned.lanes.map(l => [l.place.motion, l.startMs, l.widthMs])).toEqual([
       ['Pump', 0, 20],
-      ['Purge', 20, 10],
-      ['Process', 30, 25],
+      ['Purge', 21.1, 10],
+      ['Process', 32.2, 25],
     ]);
-    expect(aligned.totalWidthMs).toBe(55);
+    expect(aligned.totalWidthMs).toBe(57.2);
 
     const r1 = aligned.rows.find(r => r.visitId === 'W1')!;
     const r2 = aligned.rows.find(r => r.visitId === 'W2')!;
-    // W1 lacks Purge, so lane 1 is empty; its Process starts at lane 2 (30)
+    // W1 lacks Purge, so lane 1 is empty; its Process starts at lane 2 (32.2)
     expect(r1.bars.map(b => [b.barId, b.laneIndex, b.startMs, b.endMs])).toEqual([
       ['w1-a', 0, 0, 10],
-      ['w1-b', 2, 30, 55],
+      ['w1-b', 2, 32.2, 57.2],
     ]);
     expect(r2.bars.map(b => [b.barId, b.laneIndex, b.startMs, b.endMs])).toEqual([
       ['w2-a', 0, 0, 20],
-      ['w2-x', 1, 20, 30],
-      ['w2-b', 2, 30, 45],
+      ['w2-x', 1, 21.1, 31.1],
+      ['w2-b', 2, 32.2, 47.2],
     ]);
   });
 
@@ -315,59 +312,43 @@ describe('compare core — named examples for rules 1-10', () => {
       wafer('W-LONG', [bar('l1', 200, 260, 'PM7', 'Process')], { enteredAt: 200 }),
     ]);
 
-    expect(sortCompareRows(rows, 'entry').map(r => r.visitId)).toEqual(['W-SHORT', 'W-A', 'W-B', 'W-LONG']);
-    expect(sortCompareRows(rows, 'route').map(r => r.visitId)).toEqual(['W-SHORT', 'W-A', 'W-B', 'W-LONG']);
-    expect(sortCompareRows(rows, 'total').map(r => r.visitId)).toEqual(['W-LONG', 'W-A', 'W-B', 'W-SHORT']);
+    expect(sortCompareRows(rows, 'entry').map(r => r.input.visitId)).toEqual(['W-SHORT', 'W-A', 'W-B', 'W-LONG']);
+    expect(sortCompareRows(rows, 'route').map(r => r.input.visitId)).toEqual(['W-SHORT', 'W-A', 'W-B', 'W-LONG']);
+    expect(sortCompareRows(rows, 'total').map(r => r.input.visitId)).toEqual(['W-LONG', 'W-A', 'W-B', 'W-SHORT']);
 
     const summary = summarizeCompare(rows, place, 'same-place');
-    expect(sortCompareRows(rows, 'value', summary).map(r => r.visitId)).toEqual(['W-LONG', 'W-A', 'W-B', 'W-SHORT']);
+    expect(sortCompareRows(rows, 'value', summary).map(r => r.input.visitId)).toEqual(['W-LONG', 'W-A', 'W-B', 'W-SHORT']);
+
+    const mixedRoutes = buildCompareRows([
+      wafer('early-pm', [bar('p', 0, 3, 'PM3', 'Process')]),
+      wafer('late-ll', [bar('l', 10, 13, 'LL1', 'Pumping')]),
+    ]);
+    expect(sortCompareRows(mixedRoutes, 'entry').map(r => r.input.visitId)).toEqual(['early-pm', 'late-ll']);
+    expect(sortCompareRows(mixedRoutes, 'route').map(r => r.input.visitId)).toEqual(['late-ll', 'early-pm']);
   });
 
-  it('Rule 9 & 10: removing a wafer or Lot keeps the chosen place, moves to the next row that has it, or keeps place with null owner when none has it; barIdAtPlace returns exact bar id', () => {
+  it('Rule 10: the row and exact bar id determine the current place, including shared bars', () => {
     const rows = buildCompareRows([
-      wafer('A1', [bar('a1-p', 0, 10, 'PM3', 'Process')], { lotId: 'LOT-A' }),
-      wafer('A2', [bar('a2-q', 0, 10, 'PM3', 'Purge')], { lotId: 'LOT-A' }),
-      wafer('B1', [bar('b1-p', 0, 20, 'PM3', 'Process')], { lotId: 'LOT-B' }),
+      wafer('A1', [bar('shared', 10, 20, 'PM3', 'Process')], { enteredAt: 0 }),
+      wafer('A2', [bar('other', 0, 10, 'PM3', 'Purge')]),
+      wafer('B1', [bar('shared', 10, 20, 'PM3', 'Process')], { enteredAt: 5, lotId: 'LOT-B' }),
     ]);
-
-    const sel = chooseBar(rows, 'A1', 'a1-p');
-    expect(sel).toEqual({
-      place: { moduleType: 'PM', visit: 1, motion: 'Process', occurrence: 1 },
-      visitId: 'A1',
-      barId: 'a1-p',
-    });
-
-    // Rule 10: exact bar id for any place of any row
-    expect(barIdAtPlace(rows[0]!, sel!.place)).toBe('a1-p');
-    expect(barIdAtPlace(rows[1]!, sel!.place)).toBeNull();
-    expect(barIdAtPlace(rows[2]!, sel!.place)).toBe('b1-p');
-
-    // Removing A1 moves chosen bar to B1 (skipping A2 which lacks Process)
-    const afterA1 = removeFromCompare(rows, sel, { visitIds: ['A1'] });
-    expect(afterA1.rows.map(r => r.visitId)).toEqual(['A2', 'B1']);
-    expect(afterA1.selection).toEqual({
-      place: sel!.place,
-      visitId: 'B1',
-      barId: 'b1-p',
-    });
-
-    // Removing LOT-B leaves only A2 (which lacks Process): place stays chosen, visitId/barId are null
-    const afterLotB = removeFromCompare(afterA1.rows, afterA1.selection, { lotId: 'LOT-B' });
-    expect(afterLotB.rows.map(r => r.visitId)).toEqual(['A2']);
-    expect(afterLotB.selection).toEqual({
-      place: sel!.place,
-      visitId: null,
-      barId: null,
-    });
-    const summary = summarizeCompare(afterLotB.rows, afterLotB.selection!.place, 'same-place');
-    expect(summary.values.get('A2')).toEqual({ kind: 'none' });
-    expect(placeKey(sel!.place)).toBe('PM\u00001\u0000Process\u00001');
+    const chosen = { visitId: 'A1', barId: 'shared' };
+    const row = rows.find(r => r.input.visitId === chosen.visitId)!;
+    const place = row.bars.find(b => b.id === chosen.barId)!.place!;
+    expect(barIdAtPlace(row, place)).toBe('shared');
+    expect(barIdAtPlace(rows[1]!, place)).toBeNull();
+    expect(barIdAtPlace(rows[2]!, place)).toBe('shared');
+    expect([row.bars[0]?.elapsedStartMs, rows[2]?.bars[0]?.elapsedStartMs]).toEqual([10, 5]);
+    expect(placeKey(place)).toBe('PM\u00001\u0000Process\u00001');
+    const refreshed = buildCompareRow(wafer('A1', [bar('new', 0, 5, 'PM3', 'Process'), ...row.input.bars]));
+    expect(refreshed.bars.find(b => b.id === chosen.barId)?.place?.occurrence).toBe(2);
   });
 
   it('notKnown outside a wafer stay does not mark that stay unknown', () => {
     const notKnown: CompareNotKnownInterval[] = [
-      { from: 0, to: 10, moduleId: 'PM3' }, // before PM3 stay [10, 50]
-      { from: 20, to: 30, moduleId: 'PM7' }, // different module
+      { kind: 'gap', from: 0, to: 10, moduleId: 'PM3' }, // before PM3 stay [10, 50]
+      { kind: 'gap', from: 20, to: 30, moduleId: 'PM7' }, // different module
     ];
     const row = buildCompareRow(
       wafer(
@@ -384,19 +365,19 @@ describe('compare core — named examples for rules 1-10', () => {
     expect(compareValueOfRow(row, pm1Purge, 'same-place')).toEqual({ kind: 'none' });
   });
 
-  it('Rule 4 & 5 edge cases: chamber module jump without transfer breaks the route; all-occurrences returns unknown on route break and none when absent', () => {
+  it('Rule 4 & 5 edge cases: chamber module jump without transfer breaks the route; all-occurrences uses linked bars when no not-known row can hide the Motion', () => {
     const broken = buildCompareRow(
       wafer('W-JUMP', [
         bar('p1', 0, 20, 'PM3', 'Process'),
         bar('p2', 30, 50, 'PM7', 'Process'), // no transfer from PM3 to PM7
       ]),
     );
-    expect(broken.hasRouteBreak).toBe(true);
+    expect(broken.whole).toBe(false);
     expect(broken.bars[0]?.place).toEqual({ moduleType: 'PM', visit: 1, motion: 'Process', occurrence: 1 });
     expect(broken.bars[1]?.place).toBeNull();
     expect(
       compareValueOfRow(broken, { moduleType: 'PM', visit: 1, motion: 'Process', occurrence: 1 }, 'all-occurrences'),
-    ).toEqual({ kind: 'unknown' });
+    ).toEqual({ kind: 'value', ms: 40, count: 2 });
 
     const clean = buildCompareRow(wafer('W-CLEAN', [bar('p1', 0, 20, 'PM3', 'Process')]));
     expect(
@@ -404,7 +385,7 @@ describe('compare core — named examples for rules 1-10', () => {
     ).toEqual({ kind: 'none' });
   });
 
-  it('Rule 7 edge cases: disagreeing rows align deterministically; zero-length bars in adjacent lanes do not cover each other', () => {
+  it('Rule 7 edge cases: disagreeing rows align deterministically; zero-length bars retain distinct lane identities', () => {
     const rows = buildCompareRows([
       wafer('W1', [
         bar('a1', 0, 10, 'PM3', 'A'),
@@ -417,7 +398,7 @@ describe('compare core — named examples for rules 1-10', () => {
     ]);
     const aligned = alignCompareRows(rows);
     expect(aligned.lanes.map(l => l.place.motion)).toEqual(['A', 'B']);
-    expect(aligned.totalWidthMs).toBe(20);
+    expect(aligned.totalWidthMs).toBeCloseTo(20.4);
 
     const zeroRows = buildCompareRows([
       wafer('Z1', [
@@ -426,25 +407,210 @@ describe('compare core — named examples for rules 1-10', () => {
       ]),
     ]);
     const alignedZero = alignCompareRows(zeroRows);
-    expect(alignedZero.rows[0]?.subLaneCount).toBe(2);
-    expect(alignedZero.rows[0]?.bars.map(b => b.subLane)).toEqual([0, 1]);
+    expect(alignedZero.rows[0]?.bars.map(b => [b.barId, b.laneIndex])).toEqual([['z1', 0], ['z2', 1]]);
   });
 
-  it('Rule 9 edge cases: removing an unrelated wafer keeps owner; removing the last owner wraps to the first row with the place', () => {
-    const rows = buildCompareRows([
-      wafer('W1', [bar('b1', 0, 10, 'PM3', 'Process')]),
-      wafer('W2', [bar('b2', 0, 15, 'PM3', 'Purge')]),
-      wafer('W3', [bar('b3', 0, 20, 'PM3', 'Process')]),
-    ]);
-    const sel = chooseBar(rows, 'W3', 'b3')!;
-    const afterUnrelated = removeFromCompare(rows, sel, { visitIds: ['W2'] });
-    expect(afterUnrelated.selection).toEqual(sel);
 
-    const afterLast = removeFromCompare(afterUnrelated.rows, afterUnrelated.selection, { visitIds: ['W3'] });
-    expect(afterLast.selection).toEqual({
-      place: sel.place,
-      visitId: 'W1',
-      barId: 'b1',
-    });
+});
+
+describe('comparison certainty and alignment corrections', () => {
+  const process = { moduleType: 'PM', visit: 1, motion: 'Process', occurrence: 1 };
+  const purge = { ...process, motion: 'Purge' };
+
+  it.each(['outside', 'unknown'] as const)('a %s exit cannot rule out another visit', leftState => {
+    const row = buildCompareRow(wafer('open', [bar('p', 10, 20, 'PM3', 'Process')], { leftState, leftAt: null }));
+    expect(compareValueOfRow(row, { ...process, visit: 2 }, 'same-place')).toEqual({ kind: 'unknown' });
+  });
+
+  it('losing the first transfer and declaring its hole hides Pumping and the return Get number', () => {
+    const row = buildCompareRow(wafer('late', [
+      bar('process', 10, 30, 'PM3', 'Process'),
+      bar('get', 30, 40, 'VTM1', 'Get', 'PM3', 'LL1'),
+    ], { enteredAt: 0, holes: [{ from: 0, to: 10 }] }));
+    expect(row.bars.find(b => b.id === 'get')?.place).toBeNull();
+    expect(compareValueOfRow(row, { ...process, moduleType: 'LL', motion: 'Pumping' }, 'same-place')).toEqual({ kind: 'unknown' });
+  });
+
+  it('a PM gap keeps the earlier Purge number and stops later occurrence and visit counts', () => {
+    const row = buildCompareRow(wafer('gap', [
+      bar('first', 10, 20, 'PM3', 'Purge'),
+      bar('later', 30, 40, 'PM3', 'Purge'),
+      bar('move', 40, 50, 'VTM1', 'Get', 'PM3', 'PM7'),
+      bar('next', 50, 60, 'PM7', 'Purge'),
+    ], { notKnown: [{ kind: 'gap', from: 20, to: 30, moduleId: 'PM3' }] }));
+    expect(barIdAtPlace(row, purge)).toBe('first');
+    expect(row.bars.slice(1).map(b => b.place)).toEqual([null, null, null]);
+  });
+
+  it('an unlinked Purge hides only Purge, beginning with the next Purge count', () => {
+    const row = buildCompareRow(wafer('unlinked', [
+      bar('first', 10, 20, 'PM3', 'Purge'),
+      bar('process', 25, 30, 'PM3', 'Process'),
+      bar('later', 30, 40, 'PM3', 'Purge'),
+    ], { notKnown: [{ kind: 'unlinked', from: 20, to: 25, moduleId: 'PM3', motion: 'Purge', fromId: null, toId: null }] }));
+    expect(barIdAtPlace(row, purge)).toBe('first');
+    expect(barIdAtPlace(row, { ...purge, occurrence: 2 })).toBeNull();
+    expect(barIdAtPlace(row, process)).toBe('process');
+    expect(compareValueOfRow(row, purge, 'all-occurrences')).toEqual({ kind: 'unknown' });
+    expect(compareValueOfRow(row, process, 'all-occurrences')).toMatchObject({ kind: 'value', ms: 5, count: 1 });
+    const beforeFirst = buildCompareRow(wafer('first-hidden', [
+      bar('seen', 20, 30, 'PM3', 'Purge'),
+    ], { enteredAt: 0, notKnown: [
+      { kind: 'unlinked', from: 10, to: 20, moduleId: 'PM3', motion: 'Purge', fromId: null, toId: null },
+    ] }));
+    expect(compareValueOfRow(beforeFirst, purge, 'same-place')).toEqual({ kind: 'unknown' });
+  });
+
+  it.each([
+    bar('edge', 5, 6, 'VTM1', 'Idle'),
+    bar('edge', 10, 11, 'LL1', 'Pumping'),
+    bar('edge', 10, 12, 'VTM1', 'Put', 'LL1', 'PM3'),
+  ])('keeps later places with a transfer-edge $motion', edge => {
+    const row = buildCompareRow(wafer('edge', [
+      bar('get', 0, 10, 'VTM1', 'Get', 'LL1', 'PM3'),
+      edge,
+      bar('process', 12, 20, 'PM3', 'Process'),
+      bar('return', 20, 30, 'VTM1', 'Get', 'PM3', 'LL1'),
+    ]));
+    expect(barIdAtPlace(row, process)).toBe('process');
+    expect(row.bars.find(b => b.id === 'edge')?.place?.visit).toBe(1);
+    expect(row.bars.find(b => b.id === 'return')?.place?.visit).toBe(2);
+  });
+
+  it('known entry supplies zero, including waiting and negative elapsed starts', () => {
+    const row = buildCompareRow(wafer('wait', [
+      bar('early', 980, 990, 'PM3', 'Purge'),
+      bar('process', 2020, 2150, 'PM3', 'Process'),
+    ], { enteredAt: 1000, leftAt: 2200 }));
+    expect(row.originMs).toBe(1000);
+    expect(row.bars.map(b => b.elapsedStartMs)).toEqual([-20, 1020]);
+    expect(row.elapsedMs).toBe(1200);
+  });
+
+  it('total order puts unknown entry and outside or unknown exit last', () => {
+    const input = (visitId: string, opts: Partial<CompareWaferInput> = {}) =>
+      buildCompareRow(wafer(visitId, [bar('p', 0, 900, 'PM3', 'Process')], opts));
+    const rows = [
+      input('no-entry', { enteredState: 'unknown', enteredAt: null }),
+      input('outside', { leftState: 'outside', leftAt: null }),
+      input('unknown', { leftState: 'unknown', leftAt: null }),
+      buildCompareRow(wafer('closed', [bar('p', 50, 51, 'PM3', 'Process')])),
+    ];
+    expect(sortCompareRows(rows, 'total').map(r => r.input.visitId)).toEqual(['closed', 'no-entry', 'outside', 'unknown']);
+  });
+
+  it('chooses the least-disruptive next lane and leaves D after B', () => {
+    const orders = ['D', 'ABD', 'BA'];
+    const rows = buildCompareRows(orders.map((order, r) => wafer(String(r),
+      [...order].map((motion, i) => bar(motion, r * 100 + i * 10, r * 100 + i * 10 + 10, 'PM3', motion)),
+    )));
+    const alignment = alignCompareRows(rows);
+    expect(alignment.lanes.map(l => l.place.motion)).toEqual(['A', 'B', 'D']);
+    expect(alignment.outOfOrderVisitIds).toEqual(['2']);
+  });
+
+  it('aligns by majority after entry-order ties and ignores reversed overlapping bars', () => {
+    const orders = ['BAC', 'ABC', 'ABC', 'BA'];
+    const rows = buildCompareRows(orders.map((order, r) => wafer(String(r),
+      [...order].map((motion, i) => bar(motion, r * 100 + i * 10,
+        r * 100 + i * 10 + (r === 3 ? 15 : 10), 'PM3', motion)),
+    )));
+    const result = alignCompareRows(rows);
+    expect(result.lanes.map(lane => lane.place.motion)).toEqual(['A', 'B', 'C']);
+    expect(result.outOfOrderVisitIds).toEqual(['0']);
+    expect(alignCompareRows([...rows].reverse())).toEqual(result);
+  });
+
+  it('caps total alignment gaps at eight percent of the displayed width', () => {
+    const row = buildCompareRow(wafer('long', Array.from({ length: 40 }, (_, i) =>
+      bar(String(i), i * 100, i * 100 + 10, 'PM3', 'Process'),
+    )));
+    const aligned = alignCompareRows([row]);
+    expect((aligned.totalWidthMs - 400) / aligned.totalWidthMs).toBeCloseTo(0.08);
+  });
+
+  it('reentering the same Module makes a new stay and carried duplicate transfers count once', () => {
+    const get = bar('get', 0, 10, 'VTM1', 'Get', 'LL1', 'PM3');
+    const put = bar('put', 30, 40, 'VTM1', 'Put', 'PM3', 'LL1');
+    const second = bar('get-again', 50, 60, 'VTM1', 'Get', 'LL1', 'PM3');
+    const row = buildCompareRow(wafer('return', [put, second, get, get], { enteredAt: 0, leftAt: 100 }));
+    expect(row.bars.map(b => b.id)).toEqual(['get', 'put', 'get-again']);
+    expect(row.stays.filter(s => s.moduleType === 'PM').map(s => [s.moduleId, s.visit, s.from, s.to, s.complete]))
+      .toEqual([['PM3', 1, 10, 30, true], ['PM3', 2, 60, 100, true]]);
+    const sameStart = buildCompareRow(wafer('simultaneous', [
+      bar('a-destination', 0, 4, 'PM3', 'Process'),
+      bar('z-transfer', 0, 0, 'VTM1', 'Get', 'LL1', 'PM3'),
+    ]));
+    expect(sameStart.bars.map(b => b.id)).toEqual(['z-transfer', 'a-destination']);
+    expect(barIdAtPlace(sameStart, process)).toBe('a-destination');
+  });
+
+  it('only ordered unlinked departures and returns can break a chamber stay', () => {
+    const input = wafer('pair', [
+      bar('first', 0, 10, 'PM3', 'Process'),
+      bar('later', 60, 70, 'PM3', 'Process'),
+      bar('get', 70, 80, 'VTM1', 'Get', 'PM3', 'LL1'),
+    ]);
+    const out = { kind: 'unlinked', from: 10, to: 20, moduleId: 'VTM1', motion: 'Get', fromId: 'PM3', toId: 'LL1' } as const;
+    const back = { ...out, from: 35, to: 45, fromId: 'LL1', toId: 'PM3' };
+    for (const notKnown of [[out], [back], [out, { ...back, from: 2, to: 8 }],
+      [{ ...out, fromId: 'PM7' }, { ...back, toId: 'PM7' }]]) {
+      const row = buildCompareRow({ ...input, notKnown });
+      expect(barIdAtPlace(row, { ...process, occurrence: 2 })).toBe('later');
+    }
+    const broken = buildCompareRow({ ...input, notKnown: [back, out] });
+    expect(broken.bars.map(b => b.place?.occurrence ?? null)).toEqual([1, null, null]);
+    expect(compareValueOfRow(broken, process, 'all-occurrences')).toEqual({ kind: 'value', ms: 20, count: 2 });
+  });
+
+  it('an unknown same-route transfer part hides the next robot occurrence', () => {
+    const row = buildCompareRow(wafer('get-put', [
+      bar('pumping', 0, 5, 'LL1', 'Pumping'),
+      bar('linked-get', 15, 20, 'VTM1', 'Get', 'LL1', 'PM3'),
+      bar('process', 20, 30, 'PM3', 'Process'),
+    ], { notKnown: [{ kind: 'unlinked', from: 5, to: 15, moduleId: 'VTM1', motion: 'Get', fromId: 'LL1', toId: 'PM3' }] }));
+    expect(row.bars.find(b => b.id === 'linked-get')?.place).toBeNull();
+    expect(barIdAtPlace(row, process)).toBe('process');
+  });
+
+  it('a disconnected or overlapping transfer leaves the last chamber stay open', () => {
+    const get = bar('get', 0, 10, 'VTM1', 'Get', 'LL1', 'PM3');
+    for (const bad of [
+      bar('disconnected', 20, 30, 'VTM1', 'Put', 'PM7', 'LL1'),
+      bar('overlapping', 5, 15, 'VTM1', 'Put', 'PM3', 'LL1'),
+    ]) {
+      const row = buildCompareRow(wafer(bad.id, [get, bad], { enteredAt: 0, leftAt: 40 }));
+      expect(row.stays.find(s => s.moduleId === 'PM3')?.complete).toBeFalsy();
+      expect(row.bars[1]?.place).toBeNull();
+      expect(compareValueOfRow(row, process, 'same-place')).toEqual({ kind: 'unknown' });
+    }
+  });
+
+  it('distinguishes empty, unlinked-only and open-ended rows without inventing a stay', () => {
+    const input = wafer('empty', [], { enteredAt: 0, leftAt: 30 });
+    const empty = buildCompareRow(input);
+    expect(empty.stays).toEqual([]);
+    expect(compareValueOfRow(empty, process, 'same-place')).toEqual({ kind: 'none' });
+    const onlyUnlinked = buildCompareRow({ ...input, notKnown: [
+      { kind: 'unlinked', from: 10, to: 20, moduleId: 'PM3', motion: 'Process', fromId: null, toId: null },
+    ] });
+    expect(compareValueOfRow(onlyUnlinked, process, 'same-place')).toEqual({ kind: 'unknown' });
+    expect(compareValueOfRow(onlyUnlinked, process, 'all-occurrences')).toEqual({ kind: 'unknown' });
+    const open = buildCompareRow(wafer('carried', [
+      bar('get', 0, 10, 'VTM1', 'Get', 'LL1', 'PM3'),
+    ], { enteredState: 'outside', enteredAt: null, leftState: 'outside', leftAt: null }));
+    expect(open.totalMs).toBeNull();
+    expect(compareValueOfRow(open, process, 'same-place')).toEqual({ kind: 'unknown' });
+  });
+
+  it('an unlinked terminal move can hide its place even when exit time is known', () => {
+    const row = buildCompareRow(wafer('terminal', [
+      bar('process', 0, 10, 'PM3', 'Process'),
+    ], { leftAt: 20, notKnown: [
+      { kind: 'unlinked', from: 10, to: 20, moduleId: 'VTM1', motion: 'Get', fromId: 'PM3', toId: 'LL1' },
+    ] }));
+    expect(barIdAtPlace(row, process)).toBe('process');
+    expect(compareValueOfRow(row, { ...process, moduleType: 'VTM', motion: 'Get' }, 'same-place'))
+      .toEqual({ kind: 'unknown' });
   });
 });

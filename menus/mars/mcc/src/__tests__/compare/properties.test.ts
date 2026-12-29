@@ -1,18 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { alignCompareRows } from '../../compare/lanes';
 import {
-  alignCompareRows,
-  barIdAtPlace,
-  buildCompareRow,
-  buildCompareRows,
-  chooseBar,
-  compareValueOfRow,
+  buildCompareRow as buildRow,
   placeKey,
-  removeFromCompare,
-  summarizeCompare,
+  readComparePlace,
   type CompareBarInput,
   type CompareNotKnownInterval,
   type CompareWaferInput,
-} from '../../compare';
+} from '../../compare/rows';
+import { compareValueOfRow, sortCompareRows, summarizeCompare } from '../../compare/values';
 
 /** Deterministic xorshift32 PRNG for reproducible property tests. */
 function makeRng(seed: number): () => number {
@@ -50,6 +46,10 @@ const MODULE_TYPES: Record<string, string> = {
   PM3: 'PM',
 };
 
+type Fixture = CompareWaferInput & { readonly notKnown: readonly CompareNotKnownInterval[] };
+const buildCompareRow = ({ notKnown, ...input }: Fixture) => buildRow(input, notKnown, MODULE_TYPES);
+const buildCompareRows = (inputs: readonly Fixture[]) => inputs.map(buildCompareRow);
+
 const CHAMBER_MOTIONS = ['Process', 'Purge', 'Chuck', 'Dechuck', 'Clean'] as const;
 const LOCK_MOTIONS = ['Pumping', 'Vent'] as const;
 
@@ -59,7 +59,7 @@ function generateValidWafer(
   lotId: string,
   baseStart: number,
   opts: { allowOverlap?: boolean; extraRepeats?: boolean; stepCount?: number } = {},
-): CompareWaferInput {
+): Fixture {
   const allowOverlap = opts.allowOverlap ?? true;
   const stepCount = opts.stepCount ?? randInt(rng, 2, 5);
   const lock = rng() < 0.5 ? 'LL1' : 'LL2';
@@ -121,36 +121,28 @@ function generateValidWafer(
     leftState: 'known',
     bars,
     notKnown: [],
-    moduleTypeOf: MODULE_TYPES,
+    holes: [],
   };
 }
 
 describe('compare core — property tests (seeded)', () => {
-  it('Property 1: overlap never adds time (busyMs <= elapsedMs and adding an overlapping bar inside [firstStart, lastEnd] never increases elapsedMs or adds overlapped ms twice)', () => {
+  it('Property 1: an overlapping occurrence adds to count without adding covered time', () => {
     const rng = makeRng(101);
     for (let trial = 0; trial < 80; trial++) {
       const input = generateValidWafer(rng, `V${trial}`, 'L1', randInt(rng, 0, 10_000), { allowOverlap: true });
       const row = buildCompareRow(input);
-      expect(row.busyMs).toBeLessThanOrEqual(row.elapsedMs);
-      const sumOfBars = row.bars.reduce((acc, b) => acc + b.durationMs, 0);
-      expect(row.busyMs).toBeLessThanOrEqual(sumOfBars);
-
-      // Add a bar completely covered by an existing bar: neither elapsedMs nor busyMs may grow
-      const existing = input.bars[randInt(rng, 0, input.bars.length - 1)]!;
-      const innerStart = existing.start;
-      const innerEnd = existing.end;
-      const covered: CompareBarInput = {
-        id: `${existing.id}-inner`,
-        start: innerStart,
-        end: innerEnd,
-        moduleId: existing.moduleId,
-        motion: 'OverlapTest',
-        fromId: null,
-        toId: null,
-      };
-      const withCovered = buildCompareRow({ ...input, bars: [...input.bars, covered] });
-      expect(withCovered.elapsedMs).toBe(row.elapsedMs);
-      expect(withCovered.busyMs).toBe(row.busyMs);
+      const target = row.bars[randInt(rng, 0, row.bars.length - 1)]!;
+      const before = compareValueOfRow(row, target.place!, 'all-occurrences');
+      const covered = { ...target, id: `${target.id}-inner` };
+      const augmented = buildCompareRow({ ...input, bars: [...input.bars, covered] });
+      expect(augmented.elapsedMs).toBe(row.elapsedMs);
+      expect(before.kind).toBe('value');
+      if (before.kind === 'value') {
+        expect(before.ms).toBeLessThanOrEqual(row.elapsedMs);
+        expect(before.ms).toBeLessThanOrEqual(row.bars.filter(b => b.motion === target.motion)
+          .reduce((sum, b) => sum + b.durationMs, 0));
+        expect(compareValueOfRow(augmented, target.place!, 'all-occurrences')).toEqual({ ...before, count: before.count + 1 });
+      }
     }
   });
 
@@ -187,9 +179,9 @@ describe('compare core — property tests (seeded)', () => {
     for (let trial = 0; trial < 60; trial++) {
       const input = generateValidWafer(rng, `V${trial}`, 'L1', 5000);
       const notKnown: CompareNotKnownInterval[] = [
-        { from: 5010, to: 5040, moduleId: 'PM1' },
-        { from: 5030, to: 5060, moduleId: 'PM1' },
-        { from: 5100, to: 5120, moduleId: null },
+        { kind: 'gap', from: 5010, to: 5040, moduleId: 'PM1' },
+        { kind: 'gap', from: 5030, to: 5060, moduleId: 'PM1' },
+        { kind: 'gap', from: 5100, to: 5120, moduleId: null },
       ];
       const canonical = buildCompareRow({ ...input, notKnown });
 
@@ -200,10 +192,9 @@ describe('compare core — property tests (seeded)', () => {
       const fromShuffled = buildCompareRow({ ...input, bars: shuffledBars, notKnown: shuffledNotKnown });
 
       expect(fromShuffled.elapsedMs).toBe(canonical.elapsedMs);
-      expect(fromShuffled.busyMs).toBe(canonical.busyMs);
       expect(fromShuffled.originMs).toBe(canonical.originMs);
-      expect(fromShuffled.hasRouteBreak).toBe(canonical.hasRouteBreak);
-      expect(fromShuffled.routeSignature).toEqual(canonical.routeSignature);
+      expect(fromShuffled.whole).toBe(canonical.whole);
+      expect(fromShuffled.stays).toEqual(canonical.stays);
       expect(fromShuffled.bars).toEqual(canonical.bars);
     }
   });
@@ -223,7 +214,7 @@ describe('compare core — property tests (seeded)', () => {
           leftState: 'known',
           bars: [{ id: `p-${i}`, start: i * 100, end: i * 100 + randInt(rng, 5, 500), moduleId: 'PM1', motion: 'Process', fromId: null, toId: null }],
           notKnown: [],
-          moduleTypeOf: MODULE_TYPES,
+          holes: [],
         }),
       );
       const missing = Array.from({ length: missingCount }, (_, i) =>
@@ -235,8 +226,8 @@ describe('compare core — property tests (seeded)', () => {
           leftAt: (presentCount + i) * 100 + 50,
           leftState: 'known',
           bars: [{ id: `m-${i}`, start: i * 100, end: i * 100 + 20, moduleId: 'PM1', motion: 'Purge', fromId: null, toId: null }],
-          notKnown: i % 2 === 0 ? [] : [{ from: i * 100, to: i * 100 + 20, moduleId: 'PM1' }],
-          moduleTypeOf: MODULE_TYPES,
+          notKnown: i % 2 === 0 ? [] : [{ kind: 'gap', from: i * 100, to: i * 100 + 20, moduleId: 'PM1' }],
+          holes: [],
         }),
       );
 
@@ -244,8 +235,10 @@ describe('compare core — property tests (seeded)', () => {
       const onlyPresent = summarizeCompare(present, place, 'same-place');
       const mixed = summarizeCompare(shuffle(rng, [...present, ...missing]), place, 'same-place');
 
-      expect(mixed.valueCount).toBe(onlyPresent.valueCount);
-      expect(mixed.medianMs).toBe(onlyPresent.medianMs);
+      expect(mixed.lotMedians[0]).toMatchObject({
+        medianMs: onlyPresent.lotMedians[0]?.medianMs,
+        valueCount: onlyPresent.lotMedians[0]?.valueCount,
+      });
       expect(mixed.minMs).toBe(onlyPresent.minMs);
       expect(mixed.maxMs).toBe(onlyPresent.maxMs);
     }
@@ -257,46 +250,17 @@ describe('compare core — property tests (seeded)', () => {
     for (let trial = 0; trial < 50; trial++) {
       const baseInput = generateValidWafer(rng, `V${trial}`, 'L1', 1000, { stepCount: 3 });
       const cleanRow = buildCompareRow(baseInput);
-      const pm1Stay = cleanRow.stays.find(s => !s.isTransfer && s.moduleType === 'PM' && s.visit === 1);
+      const pm1Stay = cleanRow.stays.find(s => s.moduleType === 'PM' && s.visit === 1);
       if (!pm1Stay || pm1Stay.from === null || pm1Stay.to === null || pm1Stay.to <= pm1Stay.from) continue;
 
       const mid = Math.floor((pm1Stay.from + pm1Stay.to) / 2);
       const gapRow = buildCompareRow({
         ...baseInput,
-        notKnown: [{ from: mid, to: mid + 1, moduleId: pm1Stay.moduleId }],
+        notKnown: [{ kind: 'gap', from: mid, to: mid + 1, moduleId: pm1Stay.moduleId }],
       });
 
       expect(compareValueOfRow(cleanRow, missingPlace, 'same-place')).toEqual({ kind: 'none' });
       expect(compareValueOfRow(gapRow, missingPlace, 'same-place')).toEqual({ kind: 'unknown' });
-    }
-  });
-
-  it('Property 6: removing any subset of rows keeps the chosen place', () => {
-    const rng = makeRng(606);
-    for (let trial = 0; trial < 50; trial++) {
-      const rows = buildCompareRows(
-        Array.from({ length: randInt(rng, 3, 12) }, (_, i) =>
-          generateValidWafer(rng, `V${i}`, i % 2 === 0 ? 'LOT-A' : 'LOT-B', i * 500),
-        ),
-      );
-      const pickRow = rows[randInt(rng, 0, rows.length - 1)]!;
-      const pickBar = pickRow.bars.find(b => b.place !== null);
-      if (!pickBar) continue;
-      const sel = chooseBar(rows, pickRow.visitId, pickBar.id)!;
-
-      const toRemove = rows.filter(() => rng() < 0.5).map(r => r.visitId);
-      const next = removeFromCompare(rows, sel, { visitIds: toRemove });
-      expect(next.selection?.place).toEqual(sel.place);
-
-      const remainingWithPlace = next.rows.filter(r => barIdAtPlace(r, sel.place) !== null);
-      if (remainingWithPlace.length === 0) {
-        expect(next.selection?.visitId).toBeNull();
-        expect(next.selection?.barId).toBeNull();
-      } else {
-        expect(next.selection?.visitId).not.toBeNull();
-        const owner = next.rows.find(r => r.visitId === next.selection!.visitId)!;
-        expect(barIdAtPlace(owner, sel.place)).toBe(next.selection!.barId);
-      }
     }
   });
 
@@ -333,12 +297,17 @@ describe('compare core — property tests (seeded)', () => {
             leftState: bars.length > 0 ? 'known' : 'unknown',
             bars,
             notKnown: [],
-            moduleTypeOf: MODULE_TYPES,
+            holes: [],
           };
         }),
       );
 
       const aligned = alignCompareRows(rows);
+      expect(aligned.outOfOrderVisitIds).toEqual([]);
+      for (const order of ['entry', 'route', 'total', 'value'] as const) {
+        expect(alignCompareRows(sortCompareRows(rows, order))).toEqual(aligned);
+      }
+      expect(alignCompareRows(shuffle(rng, rows))).toEqual(aligned);
       const laneIndexByKey = new Map(aligned.lanes.map((l, idx) => [l.key, idx]));
 
       // Every bar in lane L starts at L.startMs and fits inside L.widthMs
@@ -346,7 +315,7 @@ describe('compare core — property tests (seeded)', () => {
         for (const aBar of aRow.bars) {
           const lane = aligned.lanes[aBar.laneIndex]!;
           expect(aBar.startMs).toBe(lane.startMs);
-          expect(aBar.endMs - aBar.startMs).toBeLessThanOrEqual(lane.widthMs);
+          expect(aBar.endMs).toBeLessThanOrEqual(lane.startMs + lane.widthMs);
         }
       }
 
@@ -367,16 +336,45 @@ describe('compare core — property tests (seeded)', () => {
     const rng = makeRng(808);
     for (let trial = 0; trial < 80; trial++) {
       const row = buildCompareRow(generateValidWafer(rng, `V${trial}`, 'L1', 0, { allowOverlap: true, extraRepeats: true }));
-      expect(row.hasRouteBreak).toBe(false);
+      expect(row.whole).toBe(true);
       const seenPlaces = new Set<string>();
       for (const b of row.bars) {
         expect(b.place).not.toBeNull();
         const key = placeKey(b.place!);
         expect(seenPlaces.has(key)).toBe(false);
         seenPlaces.add(key);
-        expect(barIdAtPlace(row, b.place!)).toBe(b.id);
+        expect(readComparePlace(row, b.place!)).toEqual({ kind: 'value', bar: b });
       }
       expect(seenPlaces.size).toBe(row.bars.length);
+    }
+  });
+
+  it('hiding a random bar preserves a value or makes it unknown in either mode', () => {
+    const rng = makeRng(909);
+    for (let trial = 0; trial < 110; trial++) {
+      const input = generateValidWafer(rng, `V${trial}`, 'L1', 0, { extraRepeats: true });
+      const row = buildCompareRow(input);
+      const removed = row.bars[randInt(rng, 0, row.bars.length - 1)]!;
+      const { start: from, end: to, moduleId, motion, fromId, toId } = removed;
+      const hidden = buildCompareRow({
+        ...input, bars: input.bars.filter(bar => bar.id !== removed.id),
+        notKnown: [{ kind: 'unlinked', from, to, moduleId, motion, fromId, toId }],
+      });
+      for (const bar of row.bars) {
+        expect(bar.place).not.toBeNull();
+        for (const mode of ['same-place', 'all-occurrences'] as const) {
+          const after = compareValueOfRow(hidden, bar.place!, mode);
+          if (mode === 'all-occurrences' && bar.motion === removed.motion || bar.id === removed.id) {
+            expect(after, `${trial}: hiding ${removed.id}, reading ${bar.id} in ${mode}`).toEqual({ kind: 'unknown' });
+          } else if (after.kind !== 'unknown') {
+            expect(after, `${trial}: hiding ${removed.id}, reading ${bar.id} in ${mode}`)
+              .toEqual(compareValueOfRow(row, bar.place!, mode));
+          }
+        }
+        if (bar.id === removed.id || bar.start <= from || bar.place?.motion !== removed.place?.motion ||
+            bar.place?.moduleType !== removed.place?.moduleType || bar.place?.visit !== removed.place?.visit) continue;
+        expect(hidden.bars.find(b => b.id === bar.id)?.place).toBeNull();
+      }
     }
   });
 });
