@@ -1,7 +1,7 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { CustomSeriesOption, ScatterSeriesOption } from 'echarts/charts';
 import type { XAXisComponentOption, YAXisComponentOption } from 'echarts';
-import type { ScatterPoint, ScatterSpec } from './AnalysisChart';
+import type { ScatterPoint, ScatterSpec, TimeScatterSpec } from './AnalysisChart';
 import { legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import { chartGroupFont } from './chartMarks';
 import { referenceText } from './chartNumbers';
@@ -38,7 +38,7 @@ function jitterOffset(id: string, width: number) {
   for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), FNV_PRIME);
   return ((hash >>> 0) / UINT32_MAX - HALF_CELL) * width;
 }
-function categoryCells(spec: ScatterSpec) {
+function categoryCells(spec: ScatterSpec | TimeScatterSpec) {
   const categories = spec.xCategories;
   if (!categories) return undefined;
   const order = [...new Set(categories.order)];
@@ -102,7 +102,7 @@ function categoryGroups(groups: ChartRowGroups, order: readonly string[], takenS
 }
 
 /** Opt-in decorator: reuse legacy validation, group colours, symbols, selection keys and reference lines. */
-export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, project: (plain: ScatterSpec) => KindProjection): KindProjection {
+export function scatterExtras(spec: ScatterSpec | TimeScatterSpec, lang: Lang, unit: string, project: (plain: ScatterSpec | TimeScatterSpec) => KindProjection): KindProjection {
   const quiet = spec.density === 'quiet';
   const cells = categoryCells(spec);
   const categories = spec.xCategories;
@@ -208,8 +208,8 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     seriesKeys: [...base.seriesKeys, ...statusOutlines.map(() => []), ...(groups ? [[]] : []), ...(separateBoundLines ? [[]] : [])],
     // Categories on the x axis have no unit.
     unitAxes: () => (base.unitAxes?.() ?? []).slice(0, cells ? 1 : undefined),
-    option: (active, fittedSplit, axisNames) => {
-      const original = base.option(active, fittedSplit, axisNames);
+    option: (active, fittedSplit, axisNames, plotWidth) => {
+      const original = base.option(active, fittedSplit, axisNames, plotWidth);
       const chosen = new Set(active);
       const theme = chartTheme();
       const series = (original.series as ScatterSeriesOption[]).map((series, s) => ({ ...series,
