@@ -196,6 +196,22 @@ describe('the personal settings window (#4648)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('keeps the rest of the press that closed it from the screen below, which gets the next press', async () => {
+    start(OPEN);
+    await loaded();
+    const below = vi.fn();
+    document.addEventListener('keydown', below);
+    try {
+      await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape', repeat: true }); });
+      expect(below).not.toHaveBeenCalled();
+      await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+      await settle(() => { fireEvent.keyDown(document.activeElement!, { key: 'Escape', repeat: true }); });
+      expect(below).toHaveBeenCalledTimes(2);
+    } finally { document.removeEventListener('keydown', below); }
+  });
+
   it('stops that Escape before it reaches the focused title', async () => {
     start(OPEN);
     await loaded();

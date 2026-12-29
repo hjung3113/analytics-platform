@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, ServerCrash } from 'lucide-react';
 import { StateMessage } from '@ap/components';
 import { useI18n } from '@ap/kernel';
@@ -41,6 +41,18 @@ export function SettingsWindowFallback({ children }: { children: ReactNode }) {
 export function SettingsWindowHost({ children }: { children: ReactNode }) {
   const { settingsOpen, setSettingsOpen } = useHostPlatformSelector(({ settingsOpen, setSettingsOpen }) => ({ settingsOpen, setSettingsOpen }), 'shallow');
   const covered = useRef<HTMLDivElement>(null);
+  const pressedHere = useRef(false);
+  useEffect(() => {
+    // An Escape pressed in the window does one thing, however long it is held, also when that thing closed the window. Every open layer (a menu,
+    // a tooltip, the window, the screen below) listens on `document`, so `window` stops the repeats for all.
+    const stopHeld = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (!event.repeat) pressedHere.current = settingsOpen;
+      else if (pressedHere.current || settingsOpen) event.stopPropagation();
+    };
+    window.addEventListener('keydown', stopHeld, true);
+    return () => window.removeEventListener('keydown', stopHeld, true);
+  }, [settingsOpen]);
   return <HostAbove value>
     <div ref={covered} className={settingsOpen ? 'contents *:isolate' : 'contents'}><TransientOverlayScope active={!settingsOpen} keepModals>{children}</TransientOverlayScope></div>
     {settingsOpen && <WindowFrame covered={covered} onClose={() => setSettingsOpen(false)} />}
@@ -48,7 +60,7 @@ export function SettingsWindowHost({ children }: { children: ReactNode }) {
 }
 
 /** Radix learns from a listener on `document` that an arrow key is down, and selects the radio button it moves to only then. */
-const movesInRadioGroup = ({ key, target }: KeyboardEvent) => key.startsWith('Arrow') && target instanceof Element && target.closest('[role="radiogroup"]') !== null;
+const movesInRadioGroup = ({ key, target }: ReactKeyboardEvent) => key.startsWith('Arrow') && target instanceof Element && target.closest('[role="radiogroup"]') !== null;
 
 /** The frame is here and not in the lazy part, so the window takes the focus at once and a failed download still has its way back. */
 function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement | null>; onClose: () => void }) {
@@ -72,12 +84,6 @@ function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement |
     document.addEventListener('focusin', onFocusIn);
     return () => document.removeEventListener('focusin', onFocusIn);
   }, [covered]);
-  useEffect(() => {
-    // An Escape that is still held did its one thing with the first press. Every open layer (a menu, a tooltip, this window) listens on `document`, so `window` stops it for all.
-    const stopHeld = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape' && event.repeat) event.stopPropagation(); };
-    window.addEventListener('keydown', stopHeld, true);
-    return () => window.removeEventListener('keydown', stopHeld, true);
-  }, []);
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContentBare ref={content} aria-describedby={undefined} className="fixed inset-0 z-50"
       onOpenAutoFocus={event => { event.preventDefault(); title.current?.focus(); }}
