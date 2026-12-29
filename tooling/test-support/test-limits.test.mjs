@@ -76,8 +76,16 @@ async function packageViolations(dir, scripts) {
   return violations;
 }
 
-/** Lines of a file that give a test limit on a command line. Comment lines and Node's own runner, which has the same flag, do not count. */
-const limitLines = (text) => text.split('\n').flatMap((line, i) => (CLI_LIMIT.test(line) && !/^\s*#|\bnode\b.*\s--test\s/.test(line) ? [i + 1] : []));
+/** The first line of each command in a file that gives a test limit. Lines joined by a backslash are one command. Comments and Node's own runner, which has the same flag, do not count. */
+function limitLines(text) {
+  const hits = [];
+  let line = 1;
+  for (const command of text.split(/(?<!\\)\n/)) {
+    if (CLI_LIMIT.test(command) && !/^\s*#|\bnode\b.*\s--test\s/.test(command)) hits.push(line);
+    line += command.split('\n').length;
+  }
+  return hits;
+}
 
 /** Workspace members: the directories the `packages:` globs of `pnpm-workspace.yaml` name (`*` is one directory) that hold a package. */
 function workspacePackages() {
@@ -211,7 +219,8 @@ test('a script with the command-line limit is named by its line; the config chec
       script,
     );
   }
-  assert.deepEqual(limitLines('vitest run\n  --test-timeout=1\n'), [2]);
+  assert.deepEqual(limitLines('a \\\n  b\nvitest run \\\n  --test-timeout=1 \\\n  c.test.ts\nvitest --testTimeout 1\n'), [3, 6]);
+  assert.deepEqual(limitLines('step node --test \\\n  --test-timeout=60000 \\\n  a.test.mjs\n'), []);
   assert.deepEqual(limitLines('node --test --test-timeout=1 a.test.mjs\n# vitest --test-timeout 5000\n'), []);
 });
 
