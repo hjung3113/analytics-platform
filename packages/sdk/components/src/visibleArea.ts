@@ -304,8 +304,9 @@ export function revealFocused(element: HTMLElement, options?: {
 }
 
 /**
- * Reveals the dock group containing `element` inside its horizontally scrolling split (`[data-dock-scrolls]`), if any.
- * Shows the whole group when it fits in the view, or its left edge when wider than the view.
+ * Reveals `element` and its dock group inside the horizontally scrolling split (`[data-dock-scrolls]`) around them, if any. A control that shows
+ * stays where it is; a tab stands for its group. Shows the whole group when it fits in the view, else from its left edge, unless that would hide
+ * `element`: then only `element` counts.
  */
 export function revealDockGroup(element: HTMLElement): void {
   const group = element.closest<HTMLElement>('[data-dock-group]');
@@ -318,9 +319,12 @@ export function revealDockGroup(element: HTMLElement): void {
   const viewRight = viewLeft + viewWidth;
   const rect = group.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return;
-  const fits = rect.width <= viewWidth;
-  if (fits ? rect.left >= viewLeft - 1 && rect.right <= viewRight + 1 : Math.abs(rect.left - viewLeft) <= 1) return;
-  const delta = !fits || rect.left < viewLeft ? rect.left - viewLeft : rect.right - viewRight;
+  const shows = (box: DOMRect) => box.width <= viewWidth ? box.left >= viewLeft - 1 && box.right <= viewRight + 1 : Math.abs(box.left - viewLeft) <= 1;
+  const own = element.getBoundingClientRect();
+  if (!element.closest('[role="tab"]') && shows(own)) return;
+  const target = rect.width <= viewWidth || own.right - rect.left <= viewWidth ? rect : own;
+  if (shows(target)) return;
+  const delta = target.width > viewWidth || target.left < viewLeft ? target.left - viewLeft : target.right - viewRight;
   if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
 }
 

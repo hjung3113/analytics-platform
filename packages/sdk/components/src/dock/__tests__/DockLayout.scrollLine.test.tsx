@@ -212,6 +212,33 @@ describe('maximize exit reveal', () => {
 });
 
 describe('revealDockGroup horizontal reveal', () => {
+  it.each([
+    { name: 'a hidden button at the end of a wide pane', pane: 500, button: 465, from: 0, to: 200 },
+    { name: 'a hidden button before the view', pane: 500, button: 300, from: 340, to: 300 },
+    { name: 'a hidden button that shows from the left edge too', pane: 500, button: 40, from: 340, to: 0 },
+    { name: 'a visible button of a wide pane', pane: 500, button: 465, from: 340, to: 340 },
+    { name: 'a visible button of a pane that fits', pane: 280, button: 200, from: 120, to: 120 },
+    { name: 'a hidden button of a pane that fits', pane: 280, button: 20, from: 120, to: 0 },
+    { name: 'a visible tab, which brings its wide pane', pane: 500, button: 90, from: 60, to: 0, role: 'tab' },
+    { name: 'a tab past the first view of a wide strip', pane: 500, button: 400, from: 0, to: 135, role: 'tab' },
+  ])('keeps the control in view: $name', ({ pane, button, from, to, role }) => {
+    document.body.innerHTML = `<div data-dock-layout><div data-dock-scrolls><div data-dock-group><button${role ? ` role="${role}"` : ''}></button></div></div></div>`;
+    const line = document.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    const control = document.querySelector('button')!;
+    Object.defineProperties(line, { clientWidth: { value: 300 }, scrollWidth: { value: 780 } });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === line) return new DOMRect(0, 0, 300, 300);
+      return this === control ? new DOMRect(button - line.scrollLeft, 0, 35, 24) : new DOMRect(-line.scrollLeft, 0, pane, 300);
+    });
+    line.scrollLeft = from;
+    revealDockGroup(control);
+    expect(line.scrollLeft).toBe(to);
+    // The key going down and the key coming up both ask.
+    revealDockGroup(control);
+    expect(line.scrollLeft).toBe(to);
+    document.body.replaceChildren();
+  });
+
   it('reveals the whole group when cut, aligns left edge when wider than view, and leaves page scroll untouched', () => {
     const page = document.createElement('div');
     page.style.overflowY = 'auto';
@@ -295,6 +322,8 @@ describe('revealDockGroup horizontal reveal', () => {
     vi.spyOn(lastGroup, 'getBoundingClientRect').mockReturnValue({
       left: 228, right: 448, top: 0, bottom: 400, width: 220, height: 400, x: 228, y: 0, toJSON: () => ({}),
     });
+    // The field runs past the right edge of the line, as its group does.
+    vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(new DOMRect(236, 40, 204, 24));
 
     // Pointer focus or clicking a text field inside the group must not move scrollLeft.
     scroller.scrollLeft = 0;

@@ -1,0 +1,45 @@
+import type { CSSProperties } from 'react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { PanelWorkspace, type PanelWorkspacePreset } from '@ap/components';
+import { Button } from '@ap/ui';
+import { guidedPage } from '../guidance';
+import { workspacePage } from './workspace';
+
+type Args = { area: number; line: number; pane: number; standalone: boolean };
+
+const one = (id: string) => ({ type: 'group' as const, panels: [id] });
+const PRESETS: PanelWorkspacePreset[] = [{ id: 'row', label: { ko: '나란히', en: 'Side by side' }, layout: { type: 'branch', dir: 'row', sizes: [50, 50], children: [one('wide'), one('next')] } }];
+const buttons = (names: string[]) => () => <div className="flex items-start justify-between p-2">
+  {names.map(name => <Button key={name} size="sm" variant="secondary">{name}</Button>)}
+</div>;
+
+function Sample({ area, line, pane, standalone }: Args) {
+  const workspace = <div className="flex h-[300px] w-(--line) shrink-0 flex-col">
+    <PanelWorkspace panels={[
+      { id: 'wide', title: { ko: '넓은 칸', en: 'Wide pane' }, minWidth: pane, render: buttons(['처음', '중간', '끝']) },
+      { id: 'next', title: { ko: '옆 칸', en: 'Next pane' }, minWidth: 160, render: buttons(['옆']) },
+    ]} presets={PRESETS} initialPreset="row" persistKey="storybook.dock-reveal" label={{ ko: '카드 안 배치', en: 'Layout in a card' }} initialMode="fit" compactBelow={200} />
+  </div>;
+  // The area copies the scroll box of the shell's panes, which Storybook cannot mount.
+  return <div style={{ '--area': `${area}px`, '--line': `${line}px` } as CSSProperties}>
+    {standalone ? workspace : <div data-sample-area data-dock-reveal-x="" className="flex w-(--area) overflow-x-auto scroll-px-15">
+      {workspace}<div aria-hidden className="h-[300px] w-[2000px] shrink-0" />
+    </div>}
+  </div>;
+}
+
+/** 가로로 스크롤되는 영역 안의 작업 영역. 칸이 줄보다 넓어도 키로 옮긴 포커스가 줄과 영역에서 모두 보인다. */
+const meta = {
+  title: '페이지·작업 영역/DockReveal',
+  decorators: [workspacePage],
+  parameters: { docs: {
+    subtitle: '@ap/components · packages/sdk/components/src/visibleArea.ts',
+    page: guidedPage([['docs/contract/layout.md', '이미 보이는 컨트롤은 그대로 두고']]),
+  } },
+  args: { area: 760, line: 340, pane: 1320, standalone: false },
+  render: args => <Sample {...args} />,
+} satisfies Meta<Args>;
+export default meta;
+
+/** 카드 안 작업 영역과 그 바깥 영역이 각각 가로로 스크롤된다. */
+export const InArea: StoryObj<typeof meta> = {};
