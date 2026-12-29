@@ -191,7 +191,7 @@ export function useFormSurface<T>({
     if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
     const composing = ime.isComposingEnter(event);
     event.preventDefault();
-    if (composing) return;
+    if (event.repeat || composing) return;
     const formElement = event.currentTarget;
     const submitter = Array.from(formElement.elements).find((element): element is HTMLButtonElement =>
       element instanceof HTMLButtonElement && element.type === 'submit' && !element.matches(':disabled'),

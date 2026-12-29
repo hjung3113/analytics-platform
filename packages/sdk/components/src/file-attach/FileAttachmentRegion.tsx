@@ -61,7 +61,7 @@ function AttachmentRegion<T extends AttachmentFileRow>({
   const { t, tx } = useI18n();
   const reading = useDetailReading();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const removal = useRowRemoval(headingRef);
+  const removal = useRowRemoval(headingRef, draftOwnerKey);
   const [drafts, setDrafts] = useState(() => emptyDrafts(draftOwnerKey));
   // The attachment read can still be pending after its containing detail is revealed.
   const waitingForFiles = attachmentQueryPending

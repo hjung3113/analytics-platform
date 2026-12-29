@@ -3,6 +3,7 @@ import { Activity, StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '../components/shadcn/dialog';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from '../components/shadcn/alert-dialog';
+import { SurfacePauseScope } from '../SurfacePauseScope';
 import { isFocusUnclaimed } from '../focusHome';
 import { useFocusHome } from '../useFocusHome';
 import { useRowRemoval } from '../useRowRemoval';
@@ -361,7 +362,7 @@ it.each(['Enter', ' '])('14 held %j cannot press confirmation, neighbour, or fal
   expect(focus()).toBe('c');
   expect(key(value, true)).toBe(false);
   release(value);
-  expect(key(value, true)).toBe(true);
+  expect(key(value, true)).toBe(false);
   view.change({ rows: [c] });
   at('c').focus();
   pressKey(value);
@@ -370,7 +371,7 @@ it.each(['Enter', ' '])('14 held %j cannot press confirmation, neighbour, or fal
   expect(key(value, true)).toBe(false);
   expect(key('Tab', true)).toBe(true);
   expect(key(value)).toBe(true);
-  expect(key(value, true)).toBe(true);
+  expect(key(value, true)).toBe(false);
   await ticks();
 });
 
@@ -559,13 +560,12 @@ it('works for a list inside a Radix focus trap, including late-mounted portal co
   expect(focus()).toBe('c');
 });
 
-it.each(['settle', 'elsewhere', 'hide', 'unmount'])('document and window listeners balance after %s in Strict Mode', end => {
+it.each(['settle', 'elsewhere', 'hide', 'unmount'])('document listeners balance after %s in Strict Mode', end => {
   const names = new Set(['click', 'focusin', 'keydown', 'keyup', 'mousedown', 'pointerdown']);
   const docAdd = vi.spyOn(document, 'addEventListener');
   const docRemove = vi.spyOn(document, 'removeEventListener');
-  const winAdd = vi.spyOn(window, 'addEventListener');
-  const winRemove = vi.spyOn(window, 'removeEventListener');
-  const active = () => [[docAdd, docRemove], [winAdd, winRemove]].flatMap(([add, remove]) => {
+  const active = () => {
+    const [add, remove] = [docAdd, docRemove];
     const calls = [
       ...add!.mock.calls.map((args, index) => ({ args, adding: true, at: add!.mock.invocationCallOrder[index]! })),
       ...remove!.mock.calls.map((args, index) => ({ args, adding: false, at: remove!.mock.invocationCallOrder[index]! })),
@@ -577,7 +577,7 @@ it.each(['settle', 'elsewhere', 'hide', 'unmount'])('document and window listene
       if (adding) listeners.push([name, listener, capture]);
     }
     return listeners;
-  });
+  };
   const draw = (mode: 'visible' | 'hidden', rows: typeof all) => <StrictMode><Activity mode={mode}><List rows={rows} /></Activity></StrictMode>;
   try {
     const view = render(draw('visible', all));
@@ -597,8 +597,6 @@ it.each(['settle', 'elsewhere', 'hide', 'unmount'])('document and window listene
     cleanup();
     docAdd.mockRestore();
     docRemove.mockRestore();
-    winAdd.mockRestore();
-    winRemove.mockRestore();
   }
 });
 
@@ -802,17 +800,6 @@ it.each(['Enter', ' '])('guards a fresh %s held on vacant focus through the hand
   await ticks();
 });
 
-it('keeps a held Enter from pressing what else took the focus as the row left', () => {
-  const view = list();
-  at('b').focus();
-  pressKey('Enter');
-  view.change({ rows: [a, c], notice: true });
-  expect(at('notice')).toHaveFocus();
-  expect(key('Enter', true)).toBe(false);
-  release('Enter');
-  expect(key('Enter')).toBe(true);
-});
-
 it.each(['remove focused', 'close', 'hidden', 'inert'] as const)('settles after a child-only commit: %s', async change => {
   let removeRow!: () => void;
   let setClosed!: (closed: boolean) => void;
@@ -834,8 +821,6 @@ it.each(['remove focused', 'close', 'hidden', 'inert'] as const)('settles after 
   }
   const add = vi.spyOn(document, 'addEventListener');
   const remove = vi.spyOn(document, 'removeEventListener');
-  const addKey = vi.spyOn(window, 'addEventListener');
-  const removeKey = vi.spyOn(window, 'removeEventListener');
   try {
     render(<Page />);
     await ticks();
@@ -845,7 +830,6 @@ it.each(['remove focused', 'close', 'hidden', 'inert'] as const)('settles after 
       blur();
     }
     const ownerListener = add.mock.calls.find(([name, , capture]) => name === 'pointerdown' && capture === true);
-    const keyListener = addKey.mock.calls.find(([name, , capture]) => name === 'keydown' && capture === true);
     act(() => { if (change === 'remove focused') removeRow(); else setClosed(true); });
     await ticks();
     if (change === 'remove focused') {
@@ -859,10 +843,7 @@ it.each(['remove focused', 'close', 'hidden', 'inert'] as const)('settles after 
     }
     expect(ownerListener).toBeDefined();
     expect(remove.mock.calls).toContainEqual(ownerListener);
-    expect(keyListener).toBeDefined();
-    expect(removeKey.mock.calls).not.toContainEqual(keyListener);
     release('Enter');
-    expect(removeKey.mock.calls).toContainEqual(keyListener);
     if (change === 'close') act(removeRow);
     act(() => setClosed(false));
     await ticks();
@@ -870,7 +851,67 @@ it.each(['remove focused', 'close', 'hidden', 'inert'] as const)('settles after 
   } finally {
     add.mockRestore();
     remove.mockRestore();
-    addKey.mockRestore();
-    removeKey.mockRestore();
   }
+});
+
+it('blocks repeats on registered buttons without a prior removal', () => {
+  list({ asking: b });
+  for (const name of ['b', 'yes', 'add']) {
+    at(name).focus();
+    for (const activation of ['Enter', ' ']) {
+      expect(key(activation, true)).toBe(false);
+      expect(key(activation)).toBe(true);
+    }
+  }
+});
+
+it('lets confirmation and fallback fields type while suppressing implicit submission', () => {
+  function Fields() {
+    const fallback = useRef<HTMLInputElement>(null);
+    const removal = useRowRemoval(fallback);
+    return <>
+      <form ref={removal.confirmation('row')}>
+        <textarea aria-label="multiline" />
+        <input aria-label="single line" />
+      </form>
+      <input ref={fallback} aria-label="fallback field" />
+    </>;
+  }
+  render(<Fields />);
+  at('multiline').focus();
+  expect(key(' ', true)).toBe(true);
+  expect(key('Enter', true)).toBe(true);
+  at('single line').focus();
+  expect(key(' ', true)).toBe(true);
+  expect(key('Enter', true)).toBe(false);
+  at('fallback field').focus();
+  expect(key(' ', true)).toBe(true);
+});
+
+it('releasing a held Space leaves repeats of a held Enter blocked after handover', () => {
+  const remove = vi.fn();
+  const view = list({ onRemove: remove });
+  at('b').focus();
+  pressKey('Enter');
+  release('Enter');
+  blur();
+  key(' ');
+  key('Enter');
+  view.change({ rows: [a, c] });
+  expect(at('c')).toHaveFocus();
+  release(' ');
+  pressKey('Enter', true);
+  expect(remove.mock.calls).toEqual([[b]]);
+});
+
+it('a surface pause ends ownership even when it resumes before the answer', async () => {
+  const draw = (paused: boolean, rows = all) =>
+    <SurfacePauseScope paused={paused}><List rows={rows} /></SurfacePauseScope>;
+  const view = render(draw(false));
+  click('b');
+  view.rerender(draw(true));
+  view.rerender(draw(false));
+  view.rerender(draw(false, [a, c]));
+  await ticks();
+  expect(document.body).toHaveFocus();
 });

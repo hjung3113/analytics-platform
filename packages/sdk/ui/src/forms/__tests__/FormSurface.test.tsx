@@ -79,6 +79,16 @@ describe('FormSurface', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('value');
   });
 
+  it('consumes a held submit shortcut without submitting', () => {
+    const { onSubmit } = mount();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'value' } });
+    const note = screen.getByRole('textbox', { name: 'Note' });
+    expect(fireEvent.keyDown(note, { key: 'Enter', ctrlKey: true, repeat: true })).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(note, { key: 'Enter', ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('value');
+  });
+
   it('preserves native single-line submission', async () => {
     const { onSubmit } = mount();
     await userEvent.setup().type(screen.getByRole('textbox', { name: 'Name' }), 'value{Enter}');

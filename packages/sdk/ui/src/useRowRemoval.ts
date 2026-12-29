@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type RefCallback, type RefObject } from 'react';
 import { isFocusUnclaimed } from './focusHome';
+import { useSurfacePaused } from './SurfacePauseScope';
 
 type Row = {
   control: HTMLElement | null;
@@ -20,17 +21,41 @@ const contains = (element: HTMLElement | null, target: EventTarget | null) => {
 const canTakeFocus = (element: HTMLElement | null | undefined): element is HTMLElement =>
   !!element?.isConnected && !element.matches(':disabled') && !element.closest('[inert], [hidden]');
 
+const textInput = 'input:is(:not([type]), [type="text"], [type="search"], [type="email"], [type="url"], [type="tel"], [type="password"], [type="number"])';
+
+function blockRepeat(event: KeyboardEvent) {
+  if (!event.repeat || !activates(event.key)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+function blockConfirmationRepeat(event: KeyboardEvent) {
+  const target = event.target as HTMLElement;
+  // Enter can implicitly submit a single-line input. Other typing stays native.
+  if (target.closest('button, [role="button"], input:is([type="button"], [type="submit"], [type="reset"], [type="image"])')
+    || (event.key === 'Enter' && target.matches(textInput))) blockRepeat(event);
+}
+
+function blockFallbackRepeat(event: KeyboardEvent) {
+  const target = event.target as HTMLElement;
+  if (target.isContentEditable || target.matches('textarea')) return;
+  if (event.key === ' ' && target.matches(textInput)) return;
+  blockRepeat(event);
+}
+
 function createRowRemoval() {
-  const rows = new Map<unknown, Row[]>();
+  const rows = new Map<unknown, Row>();
   let owner: Row | null = null;
   let ownerDocument: Document | null = null;
   let detached: { row: Row; element: HTMLElement } | null = null;
   let mounted = false;
   let queued = false;
   let fallback: RefObject<HTMLElement | null> | undefined;
-  let guard: Window | null = null;
+  let add: HTMLElement | null = null;
+  let paused = false;
+  let generation: unknown;
 
-  const controlsInOrder = () => [...rows.values()].flat()
+  const controlsInOrder = () => [...rows.values()]
     .filter((row): row is Row & { control: HTMLElement } => row.control !== null)
     .sort((a, b) => a.control.compareDocumentPosition(b.control) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
 
@@ -38,32 +63,6 @@ function createRowRemoval() {
     const order = controlsInOrder();
     for (const row of order) row.order = order;
     return order;
-  }
-
-  const guardListeners = { keydown: guardKey, keyup: releaseKey, pointerdown: stopGuard, mousedown: stopGuard } as const;
-
-  function stopGuard() {
-    for (const [type, listener] of Object.entries(guardListeners)) guard?.removeEventListener(type, listener as EventListener, true);
-    guard = null;
-  }
-
-  function guardKey(event: KeyboardEvent) {
-    if (!event.repeat) stopGuard();
-    else if (activates(event.key)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  }
-
-  function releaseKey(event: KeyboardEvent) {
-    if (activates(event.key)) stopGuard();
-  }
-
-  function arm(doc: Document) {
-    if (guard === doc.defaultView) return;
-    stopGuard();
-    guard = doc.defaultView;
-    for (const [type, listener] of Object.entries(guardListeners)) guard?.addEventListener(type, listener as EventListener, true);
   }
 
   function endAct() {
@@ -92,7 +91,7 @@ function createRowRemoval() {
   }
 
   function actOn(row: Row, element: HTMLElement, event: Event) {
-    if (!mounted || acted.has(event)) return;
+    if (!mounted || paused || acted.has(event)) return;
     acted.add(event);
     const doc = element.ownerDocument;
     if (ownerDocument !== doc) {
@@ -104,7 +103,6 @@ function createRowRemoval() {
       doc.addEventListener('keydown', outsideKey, true);
     }
     owner = row;
-    arm(doc);
   }
 
   function scheduleSettle() {
@@ -123,18 +121,16 @@ function createRowRemoval() {
     if (left && left === owner) endAct();
     const previous = left?.order ?? [];
     const order = recordOrder();
-    for (const [id, group] of rows) {
-      const remaining = group.filter(row => {
-        if (!gone(row)) return true;
-        row.order = [];
-        return false;
-      });
-      if (remaining.length === 0) rows.delete(id);
-      else if (remaining.length !== group.length) rows.set(id, remaining);
-    }
-    if (!left) return;
+    for (const [id, row] of rows) if (gone(row)) rows.delete(id);
 
-    const add = fallback?.current;
+    const nextAdd = fallback?.current ?? null;
+    if (add !== nextAdd) {
+      add?.removeEventListener('keydown', blockFallbackRepeat, true);
+      add = nextAdd;
+      add?.addEventListener('keydown', blockFallbackRepeat, true);
+    }
+    if (!left || paused) return;
+
     const doc = order[0]?.control?.ownerDocument ?? add?.ownerDocument;
     if (!doc) return;
     const active = doc.activeElement;
@@ -148,33 +144,28 @@ function createRowRemoval() {
     const at = above ? order.indexOf(above) + 1 : 0;
     const neighbours = [...order.slice(at), ...order.slice(0, at).reverse()];
     const target = canHandOver && (neighbours.map(row => row.control).find(canTakeFocus) ?? (canTakeFocus(add) ? add : null));
-    if (target) {
-      arm(doc);
-      target.focus();
-    }
+    if (target) target.focus();
   }
 
   const register = (id: unknown, slot: 'control' | 'confirmation'): RefCallback<HTMLElement> => element => {
     if (!element) return;
-    const group = rows.get(id) ?? [];
-    let registered = group.find(row => !row[slot]);
-    if (!registered) {
-      registered = { control: null, confirmation: null, order: [] };
-      group.push(registered);
-      rows.set(id, group);
-    }
-    const row = registered;
+    const row = rows.get(id) ?? { control: null, confirmation: null, order: [] };
+    rows.set(id, row);
     row[slot] = element;
     const onAct = (event: Event) => { actOn(row, element, event); };
     element.addEventListener('click', onAct);
+    const onKey = slot === 'confirmation' ? blockConfirmationRepeat : blockRepeat;
+    element.addEventListener('keydown', onKey, true);
     if (slot === 'confirmation') element.addEventListener('submit', onAct);
     scheduleSettle();
     return () => {
       element.removeEventListener('click', onAct);
+      element.removeEventListener('keydown', onKey, true);
       if (slot === 'confirmation') element.removeEventListener('submit', onAct);
+      const focused = mounted && element.contains(element.ownerDocument.activeElement);
       // A newly attached portal can lose a control before its first settle.
-      if (mounted && !row.order.length) recordOrder();
-      if (mounted && element.contains(element.ownerDocument.activeElement)) detached = { row, element };
+      if (mounted && (row === owner || focused) && !row.order.length) recordOrder();
+      if (focused) detached = { row, element };
       row[slot] = null;
       scheduleSettle();
     };
@@ -190,27 +181,33 @@ function createRowRemoval() {
       return () => {
         mounted = false;
         endAct();
-        stopGuard();
+        add?.removeEventListener('keydown', blockFallbackRepeat, true);
+        add = null;
         detached = null;
         rows.clear();
         queued = false;
       };
     },
-    layout(nextFallback: RefObject<HTMLElement | null> | undefined) {
+    layout(nextFallback: RefObject<HTMLElement | null> | undefined, nextPaused: boolean, nextGeneration: unknown) {
       fallback = nextFallback;
+      paused = nextPaused;
+      if (paused || generation !== nextGeneration) endAct();
+      generation = nextGeneration;
       settle();
     },
   };
 }
 
 /**
- * Registers a row's removal control and optional confirmation under the same stable ID.
+ * Registers a row's removal control and optional confirmation under the same unique, stable ID.
  * When the last acted-on row and its confirmation leave, hands focus to a neighbour or the fallback.
  * A row that leaves with focus can also hand it on without an act.
+ * A new `generation` (the same rows under another owner) or a paused surface ends the wait.
  */
-export function useRowRemoval(fallback?: RefObject<HTMLElement | null>) {
+export function useRowRemoval(fallback?: RefObject<HTMLElement | null>, generation?: unknown) {
   const [removal] = useState(createRowRemoval);
+  const paused = useSurfacePaused();
   useLayoutEffect(() => removal.mount(), [removal]);
-  useLayoutEffect(() => { removal.layout(fallback); });
+  useLayoutEffect(() => { removal.layout(fallback, paused, generation); });
   return removal.api;
 }

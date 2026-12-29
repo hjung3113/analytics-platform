@@ -41,16 +41,20 @@ describe('MatrixEmphasisBar row focus (#5063)', () => {
   });
 });
 
-it.each([0, 1])('focuses the surviving chip after removing occurrence %s of the same rule', async removed => {
-  const rule: MatrixEmphasisRule = { row: 'a', match: { kind: 'values', values: ['1'] } };
-  function RepeatedRules() {
-    const [rules, setRules] = useState([rule, rule]);
+it('focuses the next chip after removing the first of two distinct rules for one row', async () => {
+  function InterleavedRules() {
+    const [rules, setRules] = useState<MatrixEmphasisRule[]>([
+      { row: 'a', match: { kind: 'values', values: ['1'] } },
+      { row: 'b', match: { kind: 'values', values: ['2'] } },
+      { row: 'a', match: { kind: 'values', values: ['3'] } },
+    ]);
     return <I18nProvider><MatrixEmphasisBar emphasis={rules} onEmphasisChange={setRules}
       onlyMatchingColumns={false} onOnlyMatchingColumnsChange={() => {}} rowLabel={id => id.toUpperCase()} /></I18nProvider>;
   }
-  render(<RepeatedRules />);
-  const target = screen.getAllByRole('button', { name: 'A 강조 지우기' })[removed]!;
-  target.focus();
-  await act(async () => { fireEvent.click(target); });
-  expect(screen.getByRole('button', { name: 'A 강조 지우기' })).toHaveFocus();
+  render(<InterleavedRules />);
+  const [first] = screen.getAllByRole('button', { name: 'A 강조 지우기' });
+  first!.focus();
+  await act(async () => { fireEvent.click(first!); });
+  expect(screen.getByRole('button', { name: 'B 강조 지우기' })).toHaveFocus();
+  expect(screen.getAllByRole('button', { name: 'A 강조 지우기' })).toHaveLength(1);
 });
