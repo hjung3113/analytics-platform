@@ -249,8 +249,11 @@ describe('StatusMove server field refusals (#4889)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
     fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
+    const result = within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' });
+    fireEvent.click(result);
     fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    // The list gives focus back to its box one task after it closed. Pressed before that, the refusal reads it as a move of the person.
+    await waitFor(() => expect(document.activeElement === result).toBe(true));
     const note = within(dialog).getByLabelText('판단 메모');
     const compare = within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' });
     const confirm = within(dialog).getByRole('button', { name: '상태 변경 확인' });
