@@ -124,11 +124,12 @@ it('leaves a key that something in the card took, and one in what the card opene
   expect(at()).toBe('a2');
 });
 
+function Nested() {
+  return <DockLayout label="inner" separatorLabel={() => 'size'} panels={['x', 'y'].map(id => ({ id, title: id, render: () => <button type="button">{`in ${id}`}</button> }))}
+    layout={row([50, 50], group(['x']), group(['y']))} onLayoutChange={() => {}} />;
+}
+
 it('takes the step out of a dock inside a card to the next tab', async () => {
-  function Nested() {
-    return <DockLayout label="inner" separatorLabel={() => 'size'} panels={['x', 'y'].map(id => ({ id, title: id, render: () => <button type="button">{`in ${id}`}</button> }))}
-      layout={row([50, 50], group(['x']), group(['y']))} onLayoutChange={() => {}} />;
-  }
   before();
   drawCards(['b', 'a'], id => (id === 'a' ? '<div id="nested"></div>' : '<button>b1</button>'));
   render(<I18nProvider><Nested /></I18nProvider>, { container: document.getElementById('nested')! });
@@ -202,4 +203,38 @@ it.each([
   expect(at()).toBe(to);
   expect(area.scrollLeft).toBe(40);
   expect(area.scrollTop).toBe(0);
+});
+
+it.each([
+  { name: 'Tab to the next group', from: () => from('in x'), shiftKey: false, to: 'tab y', line: 0, moved: 380 },
+  { name: 'Shift+Tab to the group before', from: () => { act(() => { tab('y').focus(); }); }, shiftKey: true, to: 'in x', line: 380, moved: 0 },
+])('moves the line of a dock inside a card before the area around it: $name', async ({ from: start, shiftKey, to, line: at0, moved }) => {
+  drawCards(['a', 'b'], id => (id === 'a' ? '<div id="nested"></div>' : '<button>b1</button>'));
+  render(<I18nProvider><Nested /></I18nProvider>, { container: document.getElementById('nested')! });
+  await mount(row([50, 50], group(['a']), group(['b'])), { ids: ['a', 'b'] });
+  await screen.findByText('in y');
+  const area = document.createElement('div');
+  area.dataset.dockRevealX = '';
+  document.body.append(area);
+  area.append(document.querySelector('[data-dock-layout]:not(#nested *)')!.parentElement!, document.getElementById('cards')!);
+  const line = document.querySelector<HTMLElement>('#nested [data-dock-split]')!;
+  line.dataset.dockScrolls = '';
+  Object.defineProperties(area, { clientWidth: { value: 600 }, scrollWidth: { value: 1200 } });
+  Object.defineProperties(line, { clientWidth: { value: 300 }, scrollWidth: { value: 680 } });
+  // The line stands at 100 to 400 px in the area. Its groups are 280 px wide, 400 px apart.
+  const groups = [tab('x'), tab('y')].map(one => one.closest('[data-dock-group]')!);
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this === area) return new DOMRect(0, 0, 600, 300);
+    if (this === line) return new DOMRect(100 - area.scrollLeft, 0, 300, 300);
+    const second = groups[1]!.contains(this) || this.textContent === 'in y';
+    return new DOMRect(100 + (second ? 400 : 0) - line.scrollLeft - area.scrollLeft, 0, 280, 300);
+  });
+  start();
+  line.scrollLeft = at0;
+  area.scrollLeft = 50;
+  const pressed = document.activeElement!;
+  fireEvent.keyDown(pressed, { key: 'Tab', shiftKey });
+  expect(at()).toBe(to);
+  fireEvent.keyUp(document.activeElement!, { key: 'Tab', shiftKey });
+  expect([line.scrollLeft, area.scrollLeft]).toEqual([moved, 50]);
 });

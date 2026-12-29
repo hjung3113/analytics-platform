@@ -323,13 +323,19 @@ export function revealDockGroup(element: HTMLElement): void {
   if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
 }
 
-/** Reveals what a key of the dock has focused in the scrolling area that holds the whole dock (`data-dock-reveal-x`), sideways only: what is above or below stays put. */
+/**
+ * Reveals what a key of a dock has focused, sideways only: what is above or below stays put. The line of its own dock moves first and the area that
+ * holds the whole dock (`data-dock-reveal-x`) after it, since the first move changes what the second has to show.
+ */
 export function revealDockKeyFocus(): void {
   const element = document.activeElement;
-  if (element instanceof HTMLElement) revealHorizontally(element, undefined, element.closest<HTMLElement>('[data-dock-reveal-x]'));
+  const area = element?.closest<HTMLElement>('[data-dock-reveal-x]');
+  if (!area || !(element instanceof HTMLElement)) return;
+  revealDockGroup(element);
+  revealHorizontally(element, undefined, area);
 }
 
-/** Reveals an element within its opted-in horizontal strip only. */
+/** Reveals an element sideways in `container` only: the strip around it that opts in with `data-reveal-x`, or the area that the caller names. */
 export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOMRect, 'left' | 'right'> = () => element.getBoundingClientRect(),
   container = element.closest<HTMLElement>('[data-reveal-x]')): void {
   // Only a strip that opts in (`data-reveal-x`, the compact chart toolbar) scrolls sideways: a page or panel scroller whose

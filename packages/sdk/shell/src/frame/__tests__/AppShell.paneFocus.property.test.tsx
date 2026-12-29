@@ -172,6 +172,32 @@ function nativeFocus(target: HTMLElement) {
   target.focus({ preventScroll: true });
 }
 
+/**
+ * Where Tab goes by the contract (07 «포커스 순서»): the tab of a pane, the screen it shows, the next pane, and back with Shift. `to` is null where the
+ * step leaves the panes. The browser takes the steps inside a screen, the dock all others. Undefined outside the panes. Cards tell the reading order by
+ * their places.
+ */
+function tabStep(from: Element | null, area: HTMLElement, shiftKey: boolean): { to: HTMLElement | null; by: 'dock' | 'browser' } | undefined {
+  const root = dock();
+  if (!from || !root || root.hidden || !area.contains(from)) return undefined;
+  const left = (card: HTMLElement) => card.getBoundingClientRect().left;
+  const cards = [...area.querySelectorAll<HTMLElement>(cardSelector)].filter(visible).sort((a, b) => left(a) - left(b));
+  const tabOf = (card: HTMLElement) => root.querySelector<HTMLElement>(`[role="tab"][aria-controls="${card.id}"]`);
+  const stopsIn = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>('a[href], button:enabled, input:enabled, [tabindex="0"]')].filter(visible);
+  const onTab = cards.findIndex(card => tabOf(card) === from);
+  const at = onTab === -1 ? cards.findIndex(card => card.contains(from)) : onTab;
+  const card = cards[at];
+  if (!card) return undefined;
+  const before = cards[at - 1];
+  const after = cards[at + 1];
+  const stops = stopsIn(card);
+  const dockTo = (to: HTMLElement | null | undefined) => ({ to: to ?? null, by: 'dock' as const });
+  if (from === tabOf(card)) return dockTo(shiftKey ? before && stopsIn(before).at(-1) : stops[0]);
+  if (from === card) return dockTo(shiftKey ? tabOf(card) : stops[0]);
+  const next = stops[stops.indexOf(from as HTMLElement) + (shiftKey ? -1 : 1)];
+  return next ? { to: next, by: 'browser' } : dockTo(shiftKey ? tabOf(card) : after && tabOf(after));
+}
+
 function click(target: HTMLElement, withFocus: boolean) {
   pointer(target, 'pointerdown');
   if (withFocus) nativeFocus(target);
@@ -252,8 +278,8 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
       let focusRequest = shell.main.sideFocus.get();
       const unsubscribe = shell.main.sideFocus.subscribe(() => {
         const next = shell.main.sideFocus.get();
-        // A press or a key that ends the request gives nothing.
-        const ended = window.event?.type === 'pointerdown' || window.event?.type === 'keydown';
+        // A press, a key or a step in the history that ends the request gives nothing.
+        const ended = ['pointerdown', 'keydown', 'popstate'].includes(window.event?.type ?? '');
         if (!next && !ended && focusRequest?.focus === 'give') {
           const card = focusRequest.pane === '' ? first() : side(focusRequest.pane);
           if (card?.contains(document.activeElement)) givenCard = card;
@@ -375,9 +401,18 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               const to = from < 0 ? (shiftKey ? stops.length - 1 : 0) : (from + (shiftKey ? -1 : 1) + stops.length) % stops.length;
               focusIntent = stops[to];
               // The dock moves the focus itself where the page order is not the reading order. Else the browser does, and shows it.
+              const step = tabStep(before.active, area, shiftKey);
               dockMovedFocus = !fireEvent.keyDown(before.active ?? document.body, { key: 'Tab', shiftKey });
-              if (dockMovedFocus) focusIntent = document.activeElement as HTMLElement;
-              else nativeFocus(focusIntent);
+              if (step?.to) {
+                focusIntent = step.to;
+                expect(dockMovedFocus, `Tab was taken by the wrong side: ${trace.join(' → ')}`).toBe(step.by === 'dock');
+              }
+              if (!dockMovedFocus) nativeFocus(focusIntent);
+              else if (step?.to) expect(document.activeElement, `Tab went to the wrong place: ${trace.join(' → ')}`).toBe(step.to);
+              else {
+                expect(area.contains(document.activeElement), `Tab stayed in the panes: ${trace.join(' → ')}`).toBe(false);
+                focusIntent = document.activeElement as HTMLElement;
+              }
               detail = `${focusIntent.closest(cardSelector)?.id ?? 'outside'}${shiftKey ? ' backwards' : ''}`;
               break;
             }
@@ -587,13 +622,17 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
       if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
       else Reflect.deleteProperty(document, 'elementFromPoint');
     }
-  }), { seed: randomSeed, numRuns: runs + 2, path: replay, endOnFailure: replay !== undefined, examples: [
+  }), { seed: randomSeed, numRuns: runs + 3, path: replay, endOnFailure: replay !== undefined, examples: [
     [{ width: 1060, lateCode: false, withHistory: true, steps: [
       { action: 'press', choice: 4 }, { action: 'drag divider', choice: 0 }, { action: 'Escape', choice: 0 },
       { action: 'resize', choice: 1 }, { action: 'release', choice: 0 },
     ] }],
     [{ width: 810, lateCode: false, withHistory: false, steps: [
       { action: 'Tab', choice: 1 }, { action: 'Tab', choice: 1 },
+    ] }],
+    // The whole way through the panes and back. Random steps seldom stand where the dock has to move the focus.
+    [{ width: 1060, lateCode: false, withHistory: false, steps: [
+      ...Array.from({ length: 16 }, () => ({ action: 'Tab' as const, choice: 0 })), ...Array.from({ length: 16 }, () => ({ action: 'Tab' as const, choice: 1 })),
     ] }],
   ] });
 }, Math.max(120_000, runs * 1_000));
