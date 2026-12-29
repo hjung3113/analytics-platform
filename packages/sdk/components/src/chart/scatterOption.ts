@@ -17,8 +17,10 @@ import { referenceBandData, referenceLineOption, referenceValues, scatterReferen
 import { centredAxisName, centredUnitAxis, columnHeader, labelledAxisName, LEAST_LABEL, valueWithUnit, withUnit, type UnitColumn } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
 import { exactTime } from './timeline/timelineTicks';
+import { storeOf } from './timeline/timelineView';
 
 const GRID_LEFT = 48;
+export const SCATTER_DEFAULT_GRID = { top: 32, bottom: 56, left: GRID_LEFT, right: 40, containLabel: true } as const;
 /** The name is centred on the axis: from there it has the margin and the gap before the numbers on its left, and as much on its right. */
 const AXIS_NAME_ROOM = 2 * (GRID_LEFT + 8);
 const shapes = ['circle', 'rect', 'triangle', 'diamond'] as const;
@@ -89,6 +91,13 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
   const seriesKeys = plotted.map(g => g.map(p => rowKey('scatter', p.id)));
   const axisRange = (axis: 'x' | 'y') => ({ scale: true, min: (extent: { min: number; max: number }) => bounds(axis, extent).min, max: (extent: { min: number; max: number }) => bounds(axis, extent).max });
   const drawnTimes = writtenOnce(() => [...plotted.flatMap(group => group.flatMap(({ x }) => x ?? [])), ...referenceValues(marks, 'x')]);
+  const fixedY = writtenOnce(() => {
+    let min = Infinity, max = -Infinity;
+    for (const group of plotted) for (const { y } of group) if (y !== null) { min = Math.min(min, y); max = Math.max(max, y); }
+    return min <= max ? bounds('y', { min, max }) : undefined;
+  });
+  const plottedCount = plotted.reduce((sum, group) => sum + group.length, 0);
+  const timeView = isTimeScatter(spec) ? spec.timeView : undefined;
   return {
     rows, total: 0, empty: !plotted.some(g => g.length),
     summary: formatText(CHART_MESSAGES.chartScatterSummary, lang, {
@@ -102,19 +111,21 @@ export function scatterData(spec: ScatterSpec | TimeScatterSpec, lang: Lang, uni
     csvHeaders: headers, headers, columns, rowTexts, legend,
     get tableValues() { return tableValues(); },
     seriesKeys,
+    timeScatter: timed ? { times: drawnTimes, count: plottedCount } : undefined,
     unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM - LEAST_LABEL }, centredUnitAxis(spec.xLabel, spec.xUnit)],
     option: (active, _split, [yName = spec.yLabel, xName] = [], plotWidth = undefined) => {
-      const theme = chartTheme(), time = timed ? scatterTimeAxis(drawnTimes(), plotWidth) : undefined;
+      const theme = chartTheme(), time = timed ? scatterTimeAxis(drawnTimes(), plotWidth, timeView ? storeOf(timeView).settledTime : undefined) : undefined;
       const chosen = new Set(active);
       const bands = referenceBandData(theme, marks);
+      const yRange = timed ? { scale: true, ...fixedY() } : axisRange('y');
       return {
         tooltip: kindItemTooltip<{ seriesIndex: number; dataIndex: number }>(p => {
           const point = plotted[p.seriesIndex]?.[p.dataIndex];
           return point && [point.label ?? point.id, `${itemAt(groups, p.seriesIndex).label}: ${spec.xLabel} ${xText(point.x)}`, `${spec.yLabel} ${yText(point.y)}`];
         }),
-        grid: { top: 32, bottom: 56, left: GRID_LEFT, right: 40, containLabel: true },
+        grid: { ...SCATTER_DEFAULT_GRID },
         xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false, ...time?.axisLabel }, splitLine: theme.splitLine, ...(time && { min: time.min, max: time.max, axisTick: time.axisTick }) },
-        yAxis: { type: 'value', ...axisRange('y'), ...labelledAxisName(spec.yLabel, unit, yName), axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
+        yAxis: { type: 'value', ...yRange, ...labelledAxisName(spec.yLabel, unit, yName), axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
         ...brushOptions(),
         series: plotted.map((group, i) => ({ type: 'scatter', symbol: itemAt(legend, i).symbol, emphasis: { focus: 'none' },
           ...(spec.density === 'quiet' ? { symbolSize: QUIET_SCATTER.normalSize } : {}),

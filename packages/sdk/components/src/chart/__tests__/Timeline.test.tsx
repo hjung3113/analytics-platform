@@ -1,4 +1,5 @@
 import { Profiler, StrictMode, Suspense, use, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { Gauge } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePreferenceController } from '@ap/kernel';
@@ -266,6 +267,85 @@ describe('the end of a drag', () => {
 });
 
 describe('what stays', () => {
+  it.each(['wheel', 'drag', 'held key'] as const)('ends the %s on replacement with a step to go back (C11)', gesture => {
+    const before = [100 * S, 200 * S] as const;
+    const view = new TimelineViewStore({ time: before });
+    const first = shown({ view });
+    const oldCanvas = canvas(), oldRegion = region();
+    const moves: { phase: string; time: readonly [number, number] | null; domain: readonly [number, number] | undefined }[] = [];
+    view.onMove(({ phase, state }) => { moves.push({ phase, time: state.time, domain: view.limits?.domain }); });
+    const dragPoint = (x: number) => ({ ...point(x), shiftKey: true, buttons: 1 });
+    if (gesture === 'wheel') view.set({ time: [120 * S, 180 * S] }, { by: 'person', run: 'wheel' });
+    if (gesture === 'drag') {
+      fireEvent.pointerDown(oldCanvas, dragPoint(212));
+      fireEvent.pointerMove(oldCanvas, dragPoint(170));
+    }
+    if (gesture === 'held key') fireEvent.keyDown(oldRegion, { key: '-', code: 'Minus' });
+    const time = view.get().time;
+    expect(time).not.toEqual(before);
+    expect(moves.map(move => move.phase)).toEqual(['start']);
+
+    const domain: TimelineData['domain'] = [0, 400 * S];
+    const next = shown({ view, ariaLabel: 'Replacement', data: { ...data, domain } });
+    expect(moves).toEqual([{ phase: 'start', time: before, domain: data.domain }, { phase: 'end', time, domain }]);
+    expect(view.get().time).toEqual(time);
+    expect(view.steps.canGoBack()).toBe(true);
+    fireEvent.pointerUp(oldCanvas, dragPoint(170));
+    fireEvent.keyUp(oldRegion, { key: '-', code: 'Minus' });
+    first.unmount();
+    expect(moves.map(move => move.phase)).toEqual(['start', 'end']);
+
+    fireEvent.click(within(next.getByRole('region', { name: 'Replacement' })).getByRole('button', { name: '보기 되돌리기' }));
+    flush();
+    expect(view.get().time).toEqual(before);
+  });
+
+  it('keeps drawing its own new data after another timeline took the view over', () => {
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    const first = shown({ view }), old = canvas();
+    shown({ view, ariaLabel: 'Replacement' });
+    const drawnBefore = itemAt([...logs.entries()].filter(([at]) => at === old), 0)[1].length, period = view.get().time;
+    first.rerender(tree({ view, data: { ...data, revision: 'next' } })); flush();
+    expect(itemAt([...logs.entries()].filter(([at]) => at === old), 0)[1].length).toBeGreaterThan(drawnBefore);
+    expect(view.get().time).toEqual(period);
+  });
+
+  it.each(['detaches', 'changes revision'])('settles the right period when a frame subscriber %s (C10)', action => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), { rerender, unmount } = shown({ view });
+      const drawn = [100 * S, 200 * S] as const;
+      const kept = [120 * S, 180 * S] as const;
+      const revised: TimelineData['domain'] = [0, 300 * S];
+      const publicSettled = vi.fn(), internalSettled = vi.fn();
+      view.subscribe(publicSettled, { when: 'settled' });
+      view.subscribeSettled(internalSettled);
+      view.subscribe(({ time }) => {
+        if (time?.[0] !== drawn[0]) return;
+        if (action === 'detaches') {
+          view.set({ time: kept });
+          flushSync(unmount);
+        } else {
+          flushSync(() => { rerender(tree({ view, data: { ...data, revision: 'two', domain: revised } })); });
+        }
+      }, { when: 'frame' });
+      view.set({ time: drawn });
+      act(() => {
+        const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); });
+      });
+      vi.advanceTimersByTime(200);
+      const detached = action === 'detaches';
+      expect(publicSettled.mock.calls.map(([state]) => state.time)).toEqual(detached ? [drawn] : []);
+      expect(internalSettled.mock.calls.map(([state]) => state.time)).toEqual([detached ? kept : revised]);
+      expect(view.settledTime).toEqual(detached ? kept : revised);
+      if (!detached) {
+        flush();
+        vi.advanceTimersByTime(200);
+        expect(publicSettled.mock.calls.map(([state]) => state.time)).toEqual([revised]);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it('a view set just before the timeline goes away', () => {
     const view = new TimelineViewStore(), { unmount } = shown({ view }); view.set({ time: [100 * S, 200 * S] }); unmount();
     expect(view.get().time).toEqual([100 * S, 200 * S]);

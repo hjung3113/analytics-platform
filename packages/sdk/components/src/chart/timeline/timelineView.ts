@@ -25,15 +25,32 @@ export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood
 type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
 export type ViewRun = 'wheel' | 'drag' | 'reveal' | 'move' | 'back' | `key:${string}`;
 type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout> };
+/** Time limits of the mounted timeline, for a paired scatter wheel to apply the same bounds. Internal to the store, not on `TimelineView`. */
+export type TimelineTimeLimits = { domain: readonly [number, number]; leastSpan?: number };
 /** What a mounted timeline does for its view. */
-export type ViewTarget = { apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void; revealBar: (barId: string, by: MovedBy) => boolean;
+export type ViewTarget = {
+  apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void;
+  revealBar: (barId: string, by: MovedBy) => boolean;
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
+  limits: () => TimelineTimeLimits;
+  /** Ends the gesture under way, asked while this timeline may still publish. */
+  retire?: () => void;
+};
+/** Where a mounted timeline sits on screen, for a scatter that shares its view to line up with it. Internal to the store, not on `TimelineView`. */
+export type TimelinePlotBox = {
+  /** The timeline's outer plot box on screen (before its vertical scrollbar), matched against the scatter's box. */
+  boxLeft: number;
+  boxWidth: number;
+  /** The timeline's drawing area on screen (after its name gutter, without its vertical scrollbar). */
+  plotLeft: number;
+  plotWidth: number;
 };
 type Listener = (state: TimelineViewState) => void;
+type PlotListener = (plot: TimelinePlotBox | null) => void;
 
 /** How long a view must rest to be settled. */
-const SETTLED_MS = 150;
+export const SETTLED_MS = 150;
 
 /**
  * Tells the listeners of one channel. A newer notice, or `stop()`, ends the one under way; with `replace` false each one is told to the end.
@@ -87,12 +104,17 @@ export type TimelineView = {
 };
 /** The view and what its timeline alone uses. */
 export class TimelineViewStore implements TimelineView {
-  #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #target: ViewTarget | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
+  #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
+  #settleId = 0;
+  get #target(): ViewTarget | null { return this.#attachment?.target ?? null; }
   readonly #listeners = { frame: new ViewNotice<TimelineViewState>(), settled: new ViewNotice<TimelineViewState>() };
+  readonly #settledListeners = new ViewNotice<TimelineViewState>();
   readonly #moves = new ViewNotice<TimelineMove>(false);
   readonly #pendingMoves: TimelineMove[] = [];
   #changing = 0;
   #telling = false;
+  #plot: TimelinePlotBox | null = null;
+  readonly #plotListeners = new ViewNotice<TimelinePlotBox | null>();
   #revision: string | null = null;
   #place: { part: number; wanted: string | null } = { part: 0, wanted: null };
   #run: Run | null = null;
@@ -101,8 +123,13 @@ export class TimelineViewStore implements TimelineView {
   readonly initial: TimelineViewState;
   constructor(initial: Partial<TimelineViewState> = {}) {
     this.initial = { time: null, topRowId: null, rowHeight: DEFAULT_ROW, ...initial };
-    this.#state = this.#reported = this.initial;
+    this.#state = this.#reported = this.#settled = this.initial;
     this.#handHeight = this.initial.rowHeight === 'all' ? DEFAULT_ROW : this.initial.rowHeight;
+  }
+  #commitSettled(state: TimelineViewState): void {
+    this.#settleId++;
+    this.#settled = state;
+    this.#settledListeners.send(state);
   }
   /** The query this place belongs to; another one starts again from the initial view. */
   get revision(): string | null { return this.#revision; }
@@ -110,16 +137,19 @@ export class TimelineViewStore implements TimelineView {
   set revision(next: string | null) {
     if (next === this.#revision) return;
     // Whoever has not heard of the last frame or rest hears of the next one instead, also when it stands at the same place.
-    const cut = [this.#listeners.frame.stop(), this.#listeners.settled.stop()];
+    const cut = [this.#listeners.frame.stop(), this.#listeners.settled.stop(), this.#settledListeners.stop()];
     this.during(() => {
       if (this.#revision !== null) {
         this.end(undefined, false);
         this.steps.clear();
         this.refreshSteps();
+        this.#state = this.initial;
         this.#handHeight = this.initial.rowHeight === 'all' ? DEFAULT_ROW : this.initial.rowHeight;
+        this.#settled = this.initial;
       }
       this.#revision = next;
       this.#place = { part: 0, wanted: null };
+      this.#settleId++;
       if (this.#timer !== null || cut.includes(true)) this.#reported = null;
       if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
     });
@@ -242,10 +272,71 @@ export class TimelineViewStore implements TimelineView {
   subscribe(listener: Listener, { when }: { when: 'frame' | 'settled' }): () => void {
     return this.#listeners[when].subscribe(listener);
   }
-  /** The mounted timeline. Returns the way to leave, which does nothing once another one took its place. */
-  attach(target: ViewTarget): () => void {
-    this.#target = target;
-    return () => { if (this.#target === target) this.#target = null; };
+  /** Only the latest attachment can publish. When it leaves, the view stands alone until an explicit attachment. */
+  attach(target: ViewTarget, revision?: string) {
+    const attachment = { target };
+    const publish = <T>(run: () => T) => this.#attachment === attachment ? run() : undefined;
+    this.during(() => {
+      if (this.#attachment) {
+        this.#attachment.target.retire?.();
+        this.end();
+      }
+      this.#attachment = attachment;
+      if (revision !== undefined) this.revision = revision;
+    });
+    return {
+      keep: (state: TimelineViewState) => publish(() => this.keep(state)),
+      begin: (kind: ViewRun, by?: MovedBy) => publish(() => this.begin(kind, by)),
+      end: (kind?: ViewRun, record?: boolean) => publish(() => this.end(kind, record)),
+      endKey: (code?: string) => publish(() => this.endKey(code)),
+      reveal: (by: MovedBy, apply: () => void) => publish(() => this.reveal(by, apply)),
+      back: () => publish(() => this.back()),
+      report: (state: TimelineViewState) => publish(() => this.report(state)),
+      reportPlot: (plot: TimelinePlotBox | null) => publish(() => this.#reportPlot(plot)),
+      settle: (state: TimelineViewState, plot?: TimelinePlotBox | null) => publish(() => this.#settle(state, plot)),
+      revise: (next: string) => publish(() => { this.revision = next; }),
+      detach: (place?: { part: number; wanted: string | null }) => publish(() => this.during(() => {
+        target.retire?.();
+        this.end();
+        if (place) this.place = place;
+        this.#attachment = null;
+        this.#plot = null;
+        this.#commitSettled(this.#state);
+        this.#notifyPlot(null);
+      })),
+    };
+  }
+  /** The settled time range: `null` with a mounted timeline means its whole domain; without one, `null` (padded points). */
+  get settledTime(): readonly [number, number] | null { return this.#settled.time ?? this.#target?.limits().domain ?? null; }
+  /** The moving time range: `null` with a mounted timeline means its whole domain; without one, `null` (padded points). */
+  get movingTime(): readonly [number, number] | null { return this.#state.time ?? this.#target?.limits().domain ?? null; }
+  /** Subscribes to the store's settled period (rest end, timeline attach/detach, revision reset). Internal to the store. */
+  subscribeSettled(listener: Listener): () => void {
+    return this.#settledListeners.subscribe(listener);
+  }
+  /** Commits a lifecycle state (timeline attach or revision reset) as both moving and settled, optionally with its plot box. */
+  #settle(state: TimelineViewState, plot?: TimelinePlotBox | null): void {
+    this.keep(state);
+    if (plot !== undefined) this.#plot = plot;
+    this.#commitSettled(state);
+    if (plot !== undefined) this.#notifyPlot(plot);
+  }
+  /** The mounted timeline's domain and `leastSpan`, or `null` when none is mounted. */
+  get limits(): TimelineTimeLimits | null { return this.#target?.limits() ?? null; }
+  /** The mounted timeline's drawing area on screen, or `null` when none is mounted. */
+  get plot(): TimelinePlotBox | null { return this.#plot; }
+  #reportPlot(next: TimelinePlotBox | null): void {
+    const last = this.#plot;
+    if (last === null && next === null) return;
+    if (last && next && last.boxLeft === next.boxLeft && last.boxWidth === next.boxWidth && last.plotLeft === next.plotLeft && last.plotWidth === next.plotWidth) return;
+    this.#plot = next;
+    this.#notifyPlot(next);
+  }
+  #notifyPlot(plot: TimelinePlotBox | null): void {
+    if (this.#plot === plot) this.#plotListeners.send(plot);
+  }
+  subscribePlot(listener: PlotListener): () => void {
+    return this.#plotListeners.subscribe(listener);
   }
   /** What the last frame showed. */
   report(state: TimelineViewState): void {
@@ -253,9 +344,16 @@ export class TimelineViewStore implements TimelineView {
     if (last && last.time?.[0] === state.time?.[0] && last.time?.[1] === state.time?.[1] && last.topRowId === state.topRowId && last.rowHeight === state.rowHeight) return;
     this.#reported = state;
     this.#listeners.settled.stop();
+    this.#settledListeners.stop();
     // Set before anyone hears of it: a listener that moves the view again starts its own wait, and this older one must not take its place.
     if (this.#timer !== null) clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => { this.#timer = null; this.#listeners.settled.send(state); }, SETTLED_MS);
+    const owner = this.#attachment;
+    const settleId = ++this.#settleId;
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      this.#listeners.settled.send(state);
+      if (this.#settleId === settleId && this.#attachment === owner) this.#commitSettled(state);
+    }, SETTLED_MS);
     this.#listeners.frame.send(state);
   }
 }
