@@ -316,7 +316,7 @@ describe('the end of a drag', () => {
 });
 
 describe('what stays', () => {
-  it.each(['wheel', 'drag', 'held key'] as const)('ends the %s on replacement and cancels a drag (C11)', gesture => {
+  it.each(['wheel', 'drag', 'held key'] as const)('finishes the %s on replacement (C11)', gesture => {
     const before = [100 * S, 200 * S] as const;
     const view = new TimelineViewStore({ time: before });
     const first = shown({ view });
@@ -336,10 +336,9 @@ describe('what stays', () => {
 
     const domain: TimelineData['domain'] = [0, 400 * S];
     const next = shown({ view, ariaLabel: 'Replacement', data: { ...data, domain } });
-    const handedOver = gesture === 'drag' ? before : time;
-    expect(moves).toEqual([{ phase: 'start', time: before, domain: data.domain }, { phase: 'end', time: handedOver, domain }]);
-    expect(view.get().time).toEqual(handedOver);
-    expect(view.steps.canGoBack()).toBe(gesture !== 'drag');
+    expect(moves).toEqual([{ phase: 'start', time: before, domain: data.domain }, { phase: 'end', time, domain }]);
+    expect(view.get().time).toEqual(time);
+    expect(view.steps.canGoBack()).toBe(true);
     fireEvent.pointerUp(oldCanvas, dragPoint(170));
     fireEvent.keyUp(oldRegion, { key: '-', code: 'Minus' });
     first.unmount();
@@ -701,8 +700,8 @@ describe('undoing the view', () => {
       act(() => { vi.advanceTimersByTime(150); });
       expect(moves.mock.calls.map(([move]) => [move.phase, move.by, move.state.time])).toEqual([
         ['start', 'person', data.domain],
-        ['end', 'person', data.domain],
-        ['start', 'code', data.domain],
+        ['end', 'person', outgoing.time],
+        ['start', 'code', outgoing.time],
         ['end', 'code', listenerTime],
       ]);
     } finally { vi.useRealTimers(); }
@@ -2827,18 +2826,120 @@ describe('whole-period strip', () => {
     expect(view.steps.canGoBack()).toBe(true);
   });
 
-  it('detaches before reporting that an unmounted strip cancelled its hold', () => {
-    const { view, unmount, down, move, time } = setup();
+  function takeView(surface: 'plot' | 'strip pointer' | 'strip key', ui: ReturnType<typeof setup>) {
+    const right = { key: 'ArrowRight', code: 'ArrowRight' };
+    if (surface === 'strip key') {
+      act(() => { ui.strip.focus(); });
+      fireEvent.keyDown(ui.strip, right);
+      return () => fireEvent.keyUp(ui.strip, right);
+    }
+    if (surface === 'strip pointer') {
+      ui.down(300); ui.move(320);
+      return () => ui.up(320);
+    }
+    const plot = canvas();
+    const drag = (x: number) => ({ ...point(x), shiftKey: true, buttons: 1 });
+    fireEvent.pointerDown(plot, drag(212));
+    fireEvent.pointerMove(plot, drag(170));
+    return () => fireEvent.pointerUp(plot, { ...drag(170), buttons: 0 });
+  }
+
+  it.each(['plot', 'strip pointer', 'strip key'] as const)('keeps undo available and ignores attempts during a %s hold', surface => {
+    const ui = setup(), { view, time } = ui;
+    const earlier = [75 * S, 85 * S] as const;
+    act(() => { view.set({ time: earlier }); view.set({ time }, { by: 'person' }); });
+    flush();
+    const undo = screen.getByRole('button', { name: '보기 되돌리기' });
+    expect(undo).toHaveAttribute('aria-disabled', 'false');
+    const release = takeView(surface, ui);
+    const draft = view.get();
+    expect(draft.time).not.toEqual(time);
+    expect(undo).toHaveAttribute('aria-disabled', 'false');
+    fireEvent.click(undo);
+    expect(view.get()).toEqual(draft);
+    expect(fireEvent.keyDown(surface === 'strip key' ? ui.strip : region(), { key: 'z', code: 'KeyZ', ctrlKey: true })).toBe(true);
+    expect(view.get()).toEqual(draft);
+    expect(view.back()).toBeUndefined();
+    expect(view.get()).toEqual(draft);
+    expect(undo).toHaveAttribute('aria-disabled', 'false');
+    release();
+    fireEvent.click(undo);
+    expect(view.get().time).toEqual(time);
+    fireEvent.click(undo);
+    expect(view.get().time).toEqual(earlier);
+    expect(undo).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps undo available when a plot press follows a wheel run that is still open', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { view, time } = setup();
+      const plot = canvas();
+      const undo = screen.getByRole('button', { name: '보기 되돌리기' });
+      fireEvent.wheel(plot, { ctrlKey: true, deltaY: -100, clientX: GUTTER });
+      flush();
+      const wheeled = view.get().time;
+      expect(wheeled).not.toEqual(time);
+      expect(undo).toHaveAttribute('aria-disabled', 'false');
+      fireEvent.pointerDown(plot, { ...point(212), shiftKey: true, buttons: 1 });
+      expect(undo).toHaveAttribute('aria-disabled', 'false');
+      fireEvent.click(undo);
+      expect(view.get().time).toEqual(wheeled);
+      fireEvent.pointerUp(plot, point(212));
+      fireEvent.click(undo);
+      expect(view.get().time).toEqual(time);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('continues a plot drag when the time bounds change within the same query', () => {
+    const ui = setup();
+    const release = takeView('plot', ui);
+    const draft = ui.view.get().time;
+    expect(draft).not.toEqual(ui.time);
+    ui.rerender(tree({ view: ui.view, overview: true, leastSpan: 2 * S, data: { ...data, domain: [0, 500 * S] } }));
+    flush();
+    expect(ui.view.get().time).toEqual(draft);
+    expect(ui.view.steps.canGoBack()).toBe(false);
+    release();
+    expect(ui.view.get().time).toEqual(draft);
+    expect(ui.view.steps.canGoBack()).toBe(true);
+  });
+
+  it.each([
+    ['plot', 'leave'], ['plot', 'replace'],
+    ['strip pointer', 'leave'], ['strip pointer', 'replace'],
+    ['strip key', 'leave'], ['strip key', 'replace'],
+    ['plot', 'new query'], ['strip pointer', 'new query'], ['strip key', 'new query'],
+  ] as const)('hands over a %s hold on %s according to the query', (surface, action) => {
+    const ui = setup(), { view, time } = ui;
+    const queryChanged = action === 'new query';
+    if (queryChanged) {
+      act(() => { view.set({ time: [75 * S, 85 * S] }); view.set({ time }, { by: 'person' }); });
+      expect(view.steps.canGoBack()).toBe(true);
+    }
     const ended = vi.fn();
     view.onMove(({ phase, state }) => {
       if (phase === 'end') ended(state.time, view.limits);
     });
-    down(300); move(320);
-    expect(view.get().time).not.toEqual(time);
-    unmount();
-    expect(ended).toHaveBeenCalledExactlyOnceWith(time, null);
+    const release = takeView(surface, ui);
+    const draft = view.get().time;
+    expect(draft).not.toEqual(time);
+    const domain: TimelineData['domain'] = [0, 500 * S];
+    if (action === 'leave') ui.unmount();
+    else shown({ view, ariaLabel: 'Replacement', overview: true, data: { ...data, domain, revision: queryChanged ? 'next' : data.revision } });
+    expect(ended).toHaveBeenCalledExactlyOnceWith(
+      queryChanged ? time : draft, action === 'leave' ? null : { domain, leastSpan: undefined },
+    );
+    expect(view.get().time).toEqual(queryChanged ? time : draft);
+    release();
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(view.get().time).toEqual(queryChanged ? time : draft);
+    if (action === 'leave') shown({ view, ariaLabel: 'Replacement', overview: true });
+    const undo = within(screen.getByRole('region', { name: 'Replacement' })).getByRole('button', { name: '보기 되돌리기' });
+    expect(undo).toHaveAttribute('aria-disabled', String(queryChanged));
+    fireEvent.click(undo);
     expect(view.get().time).toEqual(time);
-    expect(view.steps.canGoBack()).toBe(false);
+    expect(undo).toHaveAttribute('aria-disabled', 'true');
   });
 
   it.each(['code', 'reveal'] as const)('cancels a held strip draft before %s moves and ignores undo during the hold', by => {
@@ -2975,11 +3076,8 @@ describe('whole-period strip', () => {
     const { view, strip, down, move, up, time } = setup();
     const undo = screen.getByRole('button', { name: '보기 되돌리기' });
     expect(undo).toHaveAttribute('aria-disabled', 'true');
+    expect(undo).toHaveAccessibleDescription('되돌릴 확대나 이동이 없습니다');
     if (input === 'pointer') {
-      // A previous step is held while the pointer owns the view.
-      act(() => { view.set({ time: [95 * S, 105 * S] }); });
-      act(() => { view.set({ time }, { by: 'person' }); }); flush();
-      expect(undo).toHaveAttribute('aria-disabled', 'false');
       down(105, strip.querySelector<HTMLElement>('[data-timeline-window]')!);
       expect(undo).toHaveAttribute('aria-disabled', 'true');
       move(127);

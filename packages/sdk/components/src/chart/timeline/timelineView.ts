@@ -247,7 +247,6 @@ export class TimelineViewStore implements TimelineView {
       }),
     };
     this.#hold = hold;
-    this.refreshSteps();
     return hold;
   }
   cancelHold(kind?: HoldKind): boolean {
@@ -287,8 +286,8 @@ export class TimelineViewStore implements TimelineView {
     const run = this.#run;
     let now: TimelineViewState | undefined;
     const current = () => now ??= this.#effective();
-    // Undo finishes an open run before taking its step. What a hold moves cannot be undone yet.
-    const provisional = run !== null && !this.#hold && this.#isUndoable(run, current);
+    // Undo can finish an open run first. A draft supplies its own step only when it is committed.
+    const provisional = run !== null && run.kind !== 'drag' && run.kind !== 'overview' && this.#isUndoable(run, current);
     this.steps.refresh(saved => changed(this.#effective(saved), current(), true), provisional);
   }
   back(): Partial<TimelineViewState> | undefined {
@@ -336,9 +335,9 @@ export class TimelineViewStore implements TimelineView {
     return this.#listeners[when].subscribe(listener);
   }
   /** The one way out of the store, unmounted or replaced: the gesture ends and the place is handed over. */
-  #leave() {
+  #leave(queryChanged = false) {
     if (!this.#attachment) return;
-    this.cancelHold();
+    this.#hold?.finish(queryChanged);
     const place = this.#attachment.target.leave?.();
     this.end();
     if (place) this.#place = place;
@@ -349,7 +348,7 @@ export class TimelineViewStore implements TimelineView {
     const publish = <T>(run: () => T) => this.#attachment === attachment ? run() : undefined;
     this.during(() => {
       const outgoing = this.#target;
-      this.#leave();
+      this.#leave(revision !== undefined && this.#revision !== null && revision !== this.#revision);
       const copy = outgoing?.continueOn && new TimelineViewStore(this.initial);
       if (copy) {
         copy.#state = copy.#reported = copy.#settled = this.#state;

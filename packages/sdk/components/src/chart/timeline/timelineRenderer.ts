@@ -729,7 +729,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const rowsChanged = next.layout.rows !== last.layout.rows, heightChanged = plotHeight(next.height) !== plotHeight(last.height);
     const revised = next.data.revision !== last.data.revision;
     const timeBoundsChanged = next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1] || next.leastSpan !== last.leastSpan;
-    if (timeBoundsChanged && !revised) owner?.cancelHold();
+    if (timeBoundsChanged && !revised) owner?.cancelHold('overview');
     if (!next.onOverviewDisplay && last.onOverviewDisplay) owner?.cancelHold('overview');
     if (revised) {
       // End the old gesture without recording a step or giving its range to the new query.
