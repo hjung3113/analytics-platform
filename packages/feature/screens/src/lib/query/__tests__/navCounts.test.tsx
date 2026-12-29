@@ -1,3 +1,4 @@
+import { useTriageOwnWrites } from '../../../features/voc/hooks/useTriageOwnWrites';
 import { QueryClient, QueryClientProvider, type UseMutationResult } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { FormEvent, PropsWithChildren } from 'react';
@@ -231,7 +232,7 @@ describe('nav count mutation invalidation', () => {
       const queryClient = createQueryClient();
       const { result } = renderHook(
         () =>
-          useTriageCommand({
+          useTriageCommand({ ownWrites: useTriageOwnWrites(),
             voc: {
               id: '10000000-0000-4000-8000-000000000001',
               severity: 'high',

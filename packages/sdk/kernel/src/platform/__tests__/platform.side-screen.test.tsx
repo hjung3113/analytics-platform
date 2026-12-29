@@ -1,12 +1,13 @@
-import { useState, type ComponentProps } from 'react';
+import { useContext, useState, type ComponentProps } from 'react';
 import { flushSync } from 'react-dom';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressStateId, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
-import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
+import { cellOf, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { MainTabContext, type MainTabs } from '../contexts';
 import { useMainMetadata, useScreenMetadata } from '../subscriptions';
 
 const features = { export: false, savedView: false, annotate: false, compare: false };
@@ -179,6 +180,19 @@ describe('the screen beside the first one (#4523)', () => {
     expect([here(), right().route?.menu.id]).toEqual(['/mars/first?v=1', 'third']);
   });
 
+  it('tells a link whether the host left for a destination that no pane can show', () => {
+    open();
+    const answers: boolean[] = [];
+    onLeave.mockImplementation((href: string) => left().navigate(href));
+    const skip = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+    act(() => { answers.push(right().navigate('/mars/plain')); });
+    skip.mockRestore();
+    expect([answers, left().route?.menu.id]).toEqual([[false], 'first']);
+    act(() => { answers.push(right().navigate('/mars/plain')); });
+    expect([answers, left().route?.menu.id]).toEqual([[false, true], 'plain']);
+    onLeave.mockReset();
+  });
+
   it('is not beside the board, and is back beside the menu it was opened with', async () => {
     open();
     act(() => { left().navigate('/board'); });
@@ -191,7 +205,7 @@ describe('the screen beside the first one (#4523)', () => {
   const written = { v: 1, owner, tab: 'a', side: [{ menuId: 'third', params: {}, query: '?v=1&q=y' }] };
   it('writes the entry shape the previous version reads', () => {
     open('/mars/first?v=1', { ...third, query: '?v=1&q=y' });
-    expect((window.history.state as { apTab: unknown }).apTab).toEqual({ ...written, step: expect.any(String) });
+    expect((window.history.state as { apTab: unknown }).apTab).toEqual({ ...written, side: [{ ...written.side[0], id: tabs.sides[0]!.id }], step: expect.any(String) });
   });
 
   it('opens an entry that carries a side screen in a host that draws none, and keeps it', async () => {
@@ -221,12 +235,13 @@ describe('unsaved input in the side screen (#4523)', () => {
 
   it.each(ways)('asks before %s, and staying keeps the screen and its input', async (_name, move) => {
     open();
+    const id = tabs.sides[0]!.id;
     dirty('right');
     await settle(move);
     expect(leave).not.toBeNull();
     expect(right().route?.menu.id).toBe('third');
     act(() => leave!.cancel());
-    expect([leave, right().route?.menu.id, stamped()]).toEqual([null, 'third', [third]]);
+    expect([leave, right().route?.menu.id, stamped()]).toEqual([null, 'third', [{ ...third, id }]]);
     expect([shown.right!.draft, discarded.mock.calls]).toEqual(['typed right', []]);
   });
 
@@ -342,6 +357,230 @@ describe('unsaved input in the side screen (#4523)', () => {
     act(() => { confirm(); confirm(); });
     expect([leave, tabs.side, window.history.length, tabs.sideOpenings]).toEqual([null, again, length + 1, sideOpenings + 1]);
     expect([discarded.mock.calls, onWritten.mock.calls.length, shown.left!.draft]).toEqual([[['right']], 1, 'typed left']);
+  });
+
+  describe('the one request for the focus, beside the accepted address', () => {
+    const ids = () => tabs.sides.map(({ id }) => id);
+    const asked = () => tabs.focusRequest && [tabs.focusRequest.tab === tabs.tab, tabs.focusRequest.pane, tabs.focusRequest.follows];
+    /** The pane that has the focus, as a shell tells it. */
+    let focused: string | null;
+    let leaveShell: () => void;
+    const attach = () => { act(() => { leaveShell = tabs.sideFocus.attach({ focusedPane: () => focused }); }); };
+    const start = () => { focused = null; window.history.replaceState(null, '', '/mars/first?v=1'); load(); attach(); };
+    const opened = (screen: PaneScreen) => { act(() => { tabs.setSide(screen); }); return ids()[0]!; };
+    const done = () => { act(() => { tabs.sideFocus.end(); }); };
+
+    it('S1: an opening asks for its screen by the exact id, also for a new range of the same menu', () => {
+      start();
+      const first = opened(third);
+      expect([asked(), cellOf(first)]).toEqual([[true, first, false], 'side']);
+      const next = opened(second);
+      expect([asked(), next === first, cellOf(next)]).toEqual([[true, next, false], false, 'side']);
+      done();
+      expect([opened({ ...second, query: '?v=1&q=one' }), asked()]).toEqual([next, [true, next, false]]);
+    });
+
+    it('S1: also where the discard has put another screen in the cell it was opened over', async () => {
+      window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?v=1');
+      guardOptions = { onDiscard: () => { flushSync(() => shown.right!.setDraft('')); tabs.setSide(second, { replace: true }); } };
+      load();
+      dirty('right');
+      act(() => { tabs.setSide({ menuId: 'hiding', params: {}, query: '' }); });
+      expect(asked()).toBeNull();
+      await settle(() => leave!.confirm());
+      expect([asked(), tabs.sides.map(({ screen }) => screen.menuId)]).toEqual([[true, ids()[1], false], ['second', 'hiding']]);
+    });
+
+    it('S2: Back, Forward and a correction ask for the screen that comes to the cell with the focus, and only there', async () => {
+      start();
+      const first = opened(third), next = opened(second);
+      done();
+      await go(-1);
+      expect(asked()).toBeNull();
+      focused = first;
+      await go(1);
+      expect(asked()).toEqual([true, next, true]);
+      focused = next;
+      await go(-1);
+      expect(asked()).toEqual([true, first, true]);
+      focused = first;
+      act(() => { tabs.setSide(second, { replace: true }); });
+      expect(asked()).toEqual([true, ids()[0], true]);
+    });
+
+    it('S4: a screen that stays in the cell with the focus is to be shown, without the focus being given, where the screens beside it change', async () => {
+      start();
+      act(() => { left().navigate('/mars/first?v=1&q=x'); });
+      opened(third);
+      done();
+      focused = '';
+      await go(-1);
+      expect([ids(), tabs.focusRequest]).toEqual([[], { tab: tabs.tab, pane: '', follows: true, focus: 'keep' }]);
+      await go(1);
+      expect(tabs.focusRequest).toEqual({ tab: tabs.tab, pane: '', follows: true, focus: 'keep' });
+      // The screens are the same ones, so nothing is asked.
+      await go(-1);
+      await go(-1);
+      expect([ids(), tabs.focusRequest]).toEqual([[], null]);
+    });
+
+    it('S4: with nothing focused there is no screen to keep in sight', async () => {
+      focused = null;
+      window.history.replaceState(null, '', '/mars/first?v=1');
+      load();
+      act(() => { leaveShell = tabs.sideFocus.attach({ focusedPane: (_tab, orWorking) => (orWorking ? '' : null) }); });
+      opened(third);
+      done();
+      await go(-1);
+      expect([ids(), tabs.focusRequest]).toEqual([[], null]);
+    });
+
+    it('S3: `ask` is for a screen that is there, and for the first one', () => {
+      start();
+      const first = opened(third);
+      act(() => { tabs.sideFocus.ask(''); });
+      expect(asked()).toEqual([true, '', false]);
+      act(() => { tabs.sideFocus.ask('gone'); });
+      expect(asked()).toEqual([true, '', false]);
+      act(() => { tabs.sideFocus.ask(first); });
+      expect(asked()).toEqual([true, first, false]);
+    });
+
+    it('E1: a closed screen and another tab end it, and an edit in the page does not', () => {
+      start();
+      const first = opened(third);
+      act(() => { left().setPage({ q: 'x' }); });
+      expect(asked()).toEqual([true, first, false]);
+      act(() => { tabs.closeSide(first); });
+      expect(asked()).toBeNull();
+      opened(third);
+      act(() => { tabs.activate('b', '/mars/second?v=1'); });
+      expect(tabs.focusRequest).toBeNull();
+    });
+
+    it('E2: Back and Forward that ask for nothing end it, also where the screen stays', async () => {
+      start();
+      act(() => { left().navigate('/mars/first?v=1&q=x'); });
+      const first = opened(third);
+      act(() => { left().setPage({ q: 'y' }); });
+      act(() => { tabs.sideFocus.ask(first); });
+      await go(-1);
+      expect([ids(), asked()]).toEqual([[first], null]);
+    });
+
+    it('a write that is refused, dropped by the browser or waits for an answer leaves it, and the answer sets it', async () => {
+      start();
+      opened(third);
+      done();
+      act(() => { tabs.closeSide('gone'); });
+      const push = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+      act(() => { tabs.setSide(second); });
+      push.mockRestore();
+      expect([asked(), tabs.side]).toEqual([null, third]);
+      dirty('right');
+      act(() => { tabs.setSide(second); });
+      expect([asked(), leave === null]).toEqual([null, false]);
+      await settle(() => leave!.confirm());
+      expect(asked()).toEqual([true, ids()[0], false]);
+    });
+
+    it('E3, L21: Back after another person is reported asks for no screen of the one before', async () => {
+      let now = session;
+      focused = null;
+      window.history.replaceState(null, '', '/mars/first?v=1');
+      load({ adapter: testAdapter({ session: () => now }) });
+      attach();
+      const first = opened(third);
+      focused = opened(second);
+      done();
+      now = { ...session, user: { ...session.user, id: 'another-person' } };
+      const popped = new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); });
+      window.history.go(-1);
+      await popped;
+      expect([first === focused, tabs.sideFocus.get()]).toEqual([false, null]);
+    });
+
+    it('E7: a request ends as the shell is hidden, and nothing is asked until it is back', async () => {
+      start();
+      opened(third);
+      await settle(() => { leaveShell(); });
+      expect(asked()).toBeNull();
+      opened(second);
+      expect(asked()).toBeNull();
+      attach();
+      expect(asked()).toBeNull();
+      expect(opened(third)).toBe(tabs.focusRequest?.pane);
+    });
+
+    it('L23: an opening before the first shell listens waits for it, stays as StrictMode repeats its effects, and ends as it is hidden', async () => {
+      focused = null;
+      window.history.replaceState(null, '', '/mars/first?v=1');
+      load();
+      const first = opened(third);
+      attach();
+      await settle(() => { leaveShell(); leaveShell = tabs.sideFocus.attach({ focusedPane: () => focused }); });
+      expect(asked()).toEqual([true, first, false]);
+      await settle(() => { leaveShell(); });
+      expect(asked()).toBeNull();
+    });
+
+    it('E7: what is opened while StrictMode repeats the effects stays', async () => {
+      start();
+      await settle(() => { leaveShell(); tabs.setSide(third); leaveShell = tabs.sideFocus.attach({ focusedPane: () => focused }); });
+      expect(asked()).toEqual([true, ids()[0], false]);
+    });
+
+    it('L24: an address without a menu has no first screen, so a request for it ends there and none is made', () => {
+      start();
+      act(() => { tabs.sideFocus.ask(''); });
+      expect(asked()).toEqual([true, '', false]);
+      act(() => { left().navigate('/board'); });
+      expect(window.location.pathname).toBe('/board');
+      expect(tabs.sideFocus.get()).toBeNull();
+      act(() => { tabs.sideFocus.ask(''); });
+      expect(tabs.sideFocus.get()).toBeNull();
+    });
+
+    it('L25: a confirmed Back ends it also where the browser refuses the replay', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      open('/mars/selecting?v=1&q=A');
+      attach();
+      act(() => { tabs.setSide(second); });
+      dirty('right');
+      await go(-1);
+      act(() => { tabs.sideFocus.ask(''); });
+      expect(asked()).toEqual([true, '', false]);
+      vi.spyOn(window.history, 'go').mockImplementationOnce(() => { throw new DOMException('rate', 'SecurityError'); });
+      act(() => leave!.confirm());
+      expect([new URL(window.location.href).searchParams.get('q'), leave, asked()]).toEqual(['A', null, null]);
+    });
+
+    it('E8: only the very request that was given ends with it', () => {
+      start();
+      opened(third);
+      const given = tabs.focusRequest!;
+      const next = opened(second);
+      act(() => { tabs.sideFocus.end(given); });
+      expect(asked()).toEqual([true, next, false]);
+    });
+  });
+
+  it('`onShown` runs for an accepted write and for the address that is shown already, and for no other', () => {
+    open('/mars/first?v=1');
+    const onShown = vi.fn();
+    const ask = (href: string, options: object = {}) => { onShown.mockClear(); let moved: boolean | undefined; act(() => { moved = left().navigate(href, { ...options, onShown }); }); return [moved, onShown.mock.calls.length]; };
+    expect(ask('/mars/first?v=1&q=one')).toEqual([true, 1]);
+    expect(ask('/mars/first?v=1&q=one')).toEqual([false, 1]);
+    expect(ask('/mars/first?v=1&q=two', { run: () => false })).toEqual([false, 0]);
+    vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {});
+    expect(ask('/mars/first?v=1&q=two')).toEqual([false, 0]);
+    dirty('left');
+    expect(ask('/mars/second?v=1')).toEqual([false, 0]);
+    act(() => leave!.cancel());
+    expect(onShown).not.toHaveBeenCalled();
+    expect(ask('/mars/second?v=1')).toEqual([false, 0]);
+    act(() => leave!.confirm());
+    expect([onShown.mock.calls.length, here()]).toEqual([1, '/mars/second?v=1']);
   });
 
   it('does not ask when `setSide` gives the address already there, nothing is typed, or it is a `replace`', () => {
@@ -824,4 +1063,288 @@ it('arrives at the first screen again when Back leaves its tab, though both entr
   expect(before).not.toBeNull();
   await go(-1);
   expect([tabs.screenKey, here(), tabs.side, arrived === before]).toEqual(['', '/mars/first?v=1', null, false]);
+});
+
+it('keeps the neighbour side screen when a discard handler closes the first one while a confirmed setSide waits (2.1)', async () => {
+  const hiding: PaneScreen = { menuId: 'hiding', params: {}, query: '' };
+  window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third, { ...second, id: 'b' }] } }, '', '/mars/first?v=1');
+  guardOptions = { onDiscard: () => { flushSync(() => shown.right!.setDraft('')); tabs.setSide(null); } };
+  load();
+  expect(tabs.side).toEqual(third);
+  dirty('right');
+  act(() => { tabs.setSide(hiding); });
+  expect(leave).not.toBeNull();
+  await settle(() => leave!.confirm());
+  expect(leave).toBeNull();
+  expect(tabs.side).toEqual(second);
+  const saved = stamped() as (PaneScreen & { id?: string })[];
+  expect(saved).toHaveLength(2);
+  expect(saved[0]).toEqual({ ...second, id: 'b' });
+  expect(saved[1]).toEqual({ ...hiding, id: expect.any(String) });
+  expect(saved[1]?.id).not.toBe('b');
+});
+
+describe('multiple side screens by id (round B, #4523)', () => {
+  const hiding: PaneScreen = { menuId: 'hiding', params: {}, query: '' };
+  type MultiProbe = { platform: ReturnType<typeof useHostPlatform>; draft: string; setDraft: (v: string) => void; note: string; setNote: (v: string) => void };
+
+  function mountMulti(initialSides: (PaneScreen & { id?: string })[], extra?: { adapter?: ReturnType<typeof testAdapter>; pin?: readonly string[] }) {
+    window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: initialSides } }, '', '/mars/first?v=1');
+    const probes: Record<string, MultiProbe> = {};
+    const renders: Record<string, number> = {};
+    let mainTabsApi!: MainTabs;
+    let hostTabs!: ReturnType<typeof useMainTab>;
+    let req: LeaveRequest | null = null;
+    let guardOpts: Record<string, UnsavedGuardOptions> = {};
+    const disc = vi.fn();
+
+    function Slot({ slotId }: { slotId: string }) {
+      renders[slotId] = (renders[slotId] ?? 0) + 1;
+      const [draft, setDraft] = useState('');
+      const [note, setNote] = useState('');
+      const opts = guardOpts[slotId] ?? {};
+      useUnsavedGuard(draft !== '', { ...opts, onDiscard: () => { opts.onDiscard?.(); disc(slotId); } });
+      probes[slotId] = { platform: useHostPlatform(), draft, setDraft, note, setNote };
+      return null;
+    }
+
+    function Observer() {
+      mainTabsApi = useContext(MainTabContext)!;
+      hostTabs = useMainTab();
+      req = useLeaveRequest();
+      return null;
+    }
+
+    function Host({ tick = 0 }: { tick?: number }) {
+      void tick;
+      const ids = extra?.pin ?? initialSides.map((s, i) => s.id ?? (i === 0 ? 'side' : `side-${i + 1}`));
+      return <>
+        <Observer />
+        <Slot slotId="main" />
+        {ids.map(id => (
+          <SideScreenProvider key={id} side={id} onLeave={onLeave}><Slot slotId={id} /></SideScreenProvider>
+        ))}
+      </>;
+    }
+
+    const adapter = extra?.adapter ?? testAdapter({ session: () => session });
+    const tree = (tick = 0) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs><Host tick={tick} /></PlatformProvider></I18nProvider>;
+    const view = render(tree(0));
+    return {
+      view,
+      rerender: (tick: number) => view.rerender(tree(tick)),
+      probes,
+      renders,
+      tabs: () => hostTabs,
+      mainTabs: () => mainTabsApi,
+      leave: () => req,
+      discarded: disc,
+      setGuardOptions: (id: string, opts: UnsavedGuardOptions) => { guardOpts = { ...guardOpts, [id]: opts }; },
+      closeId: (id: string) => mainTabsApi.writeSide(hostTabs.screenKey, { do: 'close', id }, { kind: 'navigate' }),
+    };
+  }
+
+  it('keeps untouched side screen objects and render counts across an edit of the 2nd and Back (2.5)', async () => {
+    const m = mountMulti([third, { ...second, id: 'b' }, { ...hiding, id: 'c' }]);
+    const before = m.tabs().sides;
+    expect(before.map(s => s.id)).toEqual(['side', 'b', 'c']);
+    const rSide = m.renders.side!, rC = m.renders.c!;
+
+    act(() => { m.probes.b!.platform.setPage({ q: 'edited' }); });
+    const afterEdit = m.tabs().sides;
+    expect(afterEdit[0]).toBe(before[0]);
+    expect(afterEdit[2]).toBe(before[2]);
+    expect(afterEdit[1]).not.toBe(before[1]);
+    expect(m.renders.side).toBe(rSide);
+    expect(m.renders.c).toBe(rC);
+
+    await go(-1);
+    const afterBack = m.tabs().sides;
+    expect(afterBack[0]).toBe(before[0]);
+    expect(afterBack[2]).toBe(before[2]);
+    expect(m.renders.side).toBe(rSide);
+    expect(m.renders.c).toBe(rC);
+  });
+
+  it('guards only the dirty side id: closing the 1st does not ask, closing or Back dropping the 2nd asks once, unrelated render keeps the question, reorder does not ask', async () => {
+    const m = mountMulti([third, { ...second, id: 'b' }]);
+    act(() => { m.probes.b!.setDraft('dirty-b'); });
+
+    // Closing the 1st does not ask.
+    act(() => { expect(m.closeId('side')).toBe(true); });
+    expect([m.leave(), m.tabs().sides.map(s => s.id)]).toEqual([null, ['b']]);
+
+    // Closing the 2nd asks once.
+    act(() => { expect(m.closeId('b')).toBe(false); });
+    const firstQuestion = m.leave();
+    expect(firstQuestion).not.toBeNull();
+
+    // Unrelated render keeps the open question.
+    act(() => { m.rerender(1); });
+    expect(m.leave()).toBe(firstQuestion);
+    act(() => firstQuestion!.cancel());
+    expect(m.leave()).toBeNull();
+
+    // Back that drops the 2nd asks once.
+    const m2 = (() => {
+      cleanup();
+      const inst = mountMulti([third]);
+      act(() => {
+        inst.mainTabs().writeSide(inst.tabs().screenKey, { do: 'open', over: null, screen: second }, { kind: 'navigate', opens: true });
+      });
+      return inst;
+    })();
+    const secondId = m2.tabs().sides[1]!.id;
+    // Mount a provider for the newly opened id by using a fresh render with pin.
+    expect(secondId).not.toBe('side');
+
+    cleanup();
+    window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?v=1');
+    window.history.pushState({ apIdx: 1, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third, { ...second, id: 'b' }] } }, '', '/mars/first?v=1');
+    const m3 = (() => {
+      const probes: Record<string, MultiProbe> = {};
+      let req: LeaveRequest | null = null;
+      function Slot({ slotId }: { slotId: string }) {
+        const [draft, setDraft] = useState('');
+        const [note, setNote] = useState('');
+        useUnsavedGuard(draft !== '');
+        probes[slotId] = { platform: useHostPlatform(), draft, setDraft, note, setNote };
+        return null;
+      }
+      function Host() {
+        req = useLeaveRequest();
+        return <><Slot slotId="main" /><SideScreenProvider side="side" onLeave={onLeave}><Slot slotId="side" /></SideScreenProvider><SideScreenProvider side="b" onLeave={onLeave}><Slot slotId="b" /></SideScreenProvider></>;
+      }
+      render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Host /></PlatformProvider></I18nProvider>);
+      return { probes, leave: () => req };
+    })();
+    act(() => { m3.probes.b!.setDraft('dirty-b'); });
+    await go(-1);
+    expect(m3.leave()).not.toBeNull();
+    act(() => m3.leave()!.cancel());
+    expect(m3.leave()).toBeNull();
+
+    // Back to a reorder of the same ids does not ask.
+    cleanup();
+    window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [{ ...second, id: 'b' }, { ...third, id: 'side' }] } }, '', '/mars/first?v=1');
+    window.history.pushState({ apIdx: 1, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third, { ...second, id: 'b' }] } }, '', '/mars/first?v=1');
+    const m4 = (() => {
+      const probes: Record<string, MultiProbe> = {};
+      let req: LeaveRequest | null = null;
+      let hostTabs!: ReturnType<typeof useMainTab>;
+      function Slot({ slotId }: { slotId: string }) {
+        const [draft, setDraft] = useState('');
+        const [note, setNote] = useState('');
+        useUnsavedGuard(draft !== '');
+        probes[slotId] = { platform: useHostPlatform(), draft, setDraft, note, setNote };
+        return null;
+      }
+      function Host() {
+        hostTabs = useMainTab();
+        req = useLeaveRequest();
+        return <><Slot slotId="main" /><SideScreenProvider side="side" onLeave={onLeave}><Slot slotId="side" /></SideScreenProvider><SideScreenProvider side="b" onLeave={onLeave}><Slot slotId="b" /></SideScreenProvider></>;
+      }
+      render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Host /></PlatformProvider></I18nProvider>);
+      return { probes, leave: () => req, tabs: () => hostTabs };
+    })();
+    act(() => { m4.probes.b!.setDraft('dirty-b'); });
+    await go(-1);
+    expect(m4.leave()).toBeNull();
+    expect(m4.tabs().sides.map(s => s.id)).toEqual(['b', 'side']);
+  });
+
+  it('2.3 (a): closing the 1st while a question about the 2nd is open drops the question and keeps the 2nd and its input', () => {
+    const m = mountMulti([third, { ...second, id: 'b' }]);
+    act(() => { m.probes.b!.setDraft('dirty-b'); });
+    act(() => { m.probes.b!.platform.navigate('/mars/hiding'); });
+    expect(m.leave()).not.toBeNull();
+    act(() => { expect(m.closeId('side')).toBe(true); });
+    expect(m.leave()).toBeNull();
+    expect(m.tabs().sides.map(s => [s.id, s.screen.menuId])).toEqual([['b', 'second']]);
+    expect(m.probes.b!.draft).toBe('dirty-b');
+  });
+
+  it('2.3 (b): discard handler of the 2nd closes the 1st; navigate of the 2nd lands under its own id and the 1st stays closed in the written entry', () => {
+    const m = mountMulti([third, { ...second, id: 'b' }]);
+    m.setGuardOptions('b', { onDiscard: () => { flushSync(() => m.probes.b!.setDraft('')); m.closeId('side'); } });
+    act(() => { m.probes.b!.setDraft('dirty-b'); });
+    act(() => { m.probes.b!.platform.navigate('/mars/hiding'); });
+    expect(m.leave()).not.toBeNull();
+    act(() => { m.leave()!.confirm(); });
+    expect(m.leave()).toBeNull();
+    expect(m.tabs().sides.map(s => [s.id, s.screen.menuId])).toEqual([['b', 'hiding']]);
+    const saved = stamped() as (PaneScreen & { id?: string })[];
+    expect(saved).toEqual([{ ...hiding, id: 'b' }]);
+  });
+
+  it('2.3 (c): discard handler of the 2nd closes the 1st; an amending write of the 2nd is refused with NavMovedUnderWrite', () => {
+    const reported = vi.fn();
+    const adapter = testAdapter({ session: () => session, reportClientError: reported });
+    const m = mountMulti([third, { ...second, id: 'b' }], { adapter });
+    m.setGuardOptions('b', { leaves: 'address', onDiscard: () => { flushSync(() => m.probes.b!.setDraft('')); m.closeId('side'); } });
+    act(() => { m.probes.b!.setDraft('dirty-b'); });
+    act(() => { m.probes.b!.platform.setPage({ q: 'amend' }); });
+    expect(m.leave()).not.toBeNull();
+    act(() => { m.leave()!.confirm(); });
+    expect(m.leave()).toBeNull();
+    expect(m.tabs().sides.map(s => [s.id, s.screen.query])).toEqual([['b', '']]);
+    expect(reported.mock.calls.map(([e]) => (e as { name: string }).name)).toEqual(['NavMovedUnderWrite']);
+  });
+
+  it('2.3 (d): host run closes a neighbour; the write is refused with NavMovedUnderWrite', () => {
+    const reported = vi.fn();
+    const adapter = testAdapter({ session: () => session, reportClientError: reported });
+    const m = mountMulti([third, { ...second, id: 'b' }], { adapter });
+    let written: boolean | undefined;
+    act(() => {
+      written = m.probes.b!.platform.navigate('/mars/hiding', { run: () => { m.closeId('side'); return true; } });
+    });
+    expect(written).toBe(false);
+    expect(m.tabs().sides.map(s => [s.id, s.screen.menuId])).toEqual([['b', 'second']]);
+    expect(reported.mock.calls.map(([e]) => (e as { name: string }).name)).toEqual(['NavMovedUnderWrite']);
+  });
+
+  it('keeps component state separate for two side screens with the same menu when the first closes, uses id in paneId, and refuses late writes of closed or replaced ids (2.12)', () => {
+    // Un-pinned SideScreenProvider shows the first; when 'side' closes and 'b' (same menu) moves up, React key changes so state does not leak.
+    window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third, { ...third, id: 'b' }] } }, '', '/mars/first?v=1');
+    let unpinned!: { note: string; setNote: (v: string) => void; paneId: string | null };
+    let hostTabs!: ReturnType<typeof useMainTab>;
+    function StateProbe() {
+      const [note, setNote] = useState('');
+      const { paneId } = useHostPlatform();
+      unpinned = { note, setNote, paneId };
+      return null;
+    }
+    function UnpinnedHost() {
+      hostTabs = useMainTab();
+      return <SideScreenProvider onLeave={onLeave}><StateProbe /></SideScreenProvider>;
+    }
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><UnpinnedHost /></PlatformProvider></I18nProvider>);
+    expect(unpinned.paneId).toBe('side:');
+    act(() => { unpinned.setNote('state-of-first'); });
+    expect(unpinned.note).toBe('state-of-first');
+    act(() => { hostTabs.setSide(null); });
+    expect(unpinned.paneId).toBe('side::b');
+    expect(unpinned.note).toBe('');
+
+    // Two pinned providers: late write of closed id and of same id with another menu are refused.
+    cleanup();
+    const m = mountMulti([third, { ...third, id: 'b' }]);
+    expect(m.probes.side!.platform.paneId).toBe('side:');
+    expect(m.probes.b!.platform.paneId).toBe('side::b');
+    const staleClosed = m.probes.side!.platform;
+    act(() => { m.closeId('side'); });
+    const onWrittenClosed = vi.fn();
+    act(() => { staleClosed.setPage({ q: 'late' }, { onWritten: onWrittenClosed }); });
+    expect(onWrittenClosed).not.toHaveBeenCalled();
+    expect(m.tabs().sides).toEqual([{ id: 'b', screen: third }]);
+
+    const staleReplaced = m.probes.b!.platform;
+    act(() => { m.probes.b!.platform.navigate('/mars/second'); });
+    expect(m.tabs().sides).toEqual([{ id: 'b', screen: second }]);
+    const onWrittenReplaced = vi.fn();
+    act(() => { staleReplaced.setPage({ q: 'late' }, { onWritten: onWrittenReplaced }); });
+    expect(onWrittenReplaced).not.toHaveBeenCalled();
+    expect(m.tabs().sides).toEqual([{ id: 'b', screen: second }]);
+  });
 });

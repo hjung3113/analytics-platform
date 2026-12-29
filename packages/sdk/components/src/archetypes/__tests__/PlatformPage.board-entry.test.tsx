@@ -6,7 +6,8 @@ import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { PaneScreenProvider } from '@ap/kernel/host';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from '@ap/ui';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { PlatformPage, PlatformPageTitleLead, useHeaderOverflowDialog } from '../PlatformPage';
+import { PlatformPageTitleLead, useHeaderOverflowDialog } from '../pageHost';
+import { PlatformPage } from '../PlatformPage';
 import { groupId, spaceId } from '@ap/contracts';
 
 const features = { export: false, savedView: false, annotate: false, compare: false };

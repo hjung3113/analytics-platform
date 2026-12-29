@@ -41,6 +41,8 @@ export function menuSnapshotFor(bundle: unknown): MenuDeclarationSnapshot {
     mergeTimeDomain: row.mergeTimeDomain === true,
     // The one limit a menu declares; the others are deployment-owned.
     ...(typeof (row.limits as Row | undefined)?.maxEquipment === 'number' ? { limits: { maxEquipment: (row.limits as Row).maxEquipment as number } } : {}),
+    ...(row.chunk !== undefined && row.chunk !== null && typeof row.chunk === 'object' ? { chunk: row.chunk as NonNullable<MenuDeclarationSnapshot['endpoints'][number]['chunk']> } : {}),
+    ...(row.columns !== undefined && row.columns !== null && typeof row.columns === 'object' ? { columns: row.columns as NonNullable<MenuDeclarationSnapshot['endpoints'][number]['columns']> } : {}),
   })));
   const actions = firstById(rows(source.actions).filter((row) => typeof row.id === 'string' && typeof row.menuId === 'string').map((row) => ({
     id: row.id as string,

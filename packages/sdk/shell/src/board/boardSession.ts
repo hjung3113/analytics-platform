@@ -18,14 +18,20 @@ export type StoredDocument<D> = {
   save: (storage: KeyValueStore, userId: string, board: D) => 'saved' | 'newer' | 'failed';
   /**
    * The stored document with what the live one shows, for a value that other windows write too. Absent, the session alone writes it: what it
-   * holds is the newest, so it stays as long as the page, also when storage can no longer be read.
+   * holds is the newest, so it stays as long as the page, also when storage can no longer be read. `before`: the stored one ahead of a change to it; a
+   * window that showed the same selection follows the change.
    */
-  keepingLive?: (stored: D, live: D) => D;
+  keepingLive?: (stored: D, live: D, before?: D) => D;
+  /**
+   * What is written for `next`, which a change made of `before`, the document on screen: this window shows a selection of its own, and the stored one may
+   * be another window's, so it is replaced only by a selection the change made.
+   */
+  keepingStored?: (next: D, before: D, stored: D) => D;
 };
 export type DocumentUpdate<D> = (change: (board: D) => D, options?: { save?: boolean }) => void;
 export type BoardUpdate = DocumentUpdate<Board>;
 
-export function createDocumentSessions<D>({ storage, key, load, save, keepingLive }: StoredDocument<D>) {
+export function createDocumentSessions<D>({ storage, key, load, save, keepingLive, keepingStored }: StoredDocument<D>) {
   /** `raw`: the stored text this session last read or wrote (`undefined` when storage could not be read), so a save can tell that another tab wrote since. */
   type Session = { board: D; notice: StorageNotice | null; readOnly: boolean; unsaved: boolean; raw: string | null | undefined };
 
@@ -52,6 +58,13 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
     let session = sessions.get(userId);
     if (!session) { session = { ...loadSession(userId, prefix), unsaved: false }; sessions.set(userId, session); }
     return session;
+  };
+  /** Stores `next`, which a change made of `before`, the document on screen. */
+  const write = (userId: string, prefix: string, next: D, before: D): 'saved' | 'newer' | 'failed' => {
+    if (!keepingStored) return save(storage, userId, next);
+    const { board, raw, notice, readOnly, unavailable } = read(userId, prefix, stored => stored);
+    // With nothing stored that can be read, there is no selection to keep.
+    return save(storage, userId, unavailable || readOnly || raw === null || notice ? next : keepingStored(next, before, board));
   };
   /** Has another tab written the stored board since this session last read or wrote it? Unknown (storage unreadable) counts as no. */
   const storedChanged = (userId: string, session: Session) => {
@@ -124,7 +137,7 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
     if (!saves) session = { ...previous, board: next, unsaved: true };
     // A newer build may have written since the load: that refusal latches this session read-only, with the notice.
     else if (!previous.readOnly) {
-      const outcome = save(storage, userId, next);
+      const outcome = write(userId, prefix, next, previous.board);
       session = outcome === 'saved'
         ? { ...previous, board: next, notice: previous.notice === 'failed' ? null : previous.notice, unsaved: false, raw: readRaw(userId) }
         : { ...previous, board: next, notice: outcome, readOnly: outcome === 'newer', unsaved: outcome === 'failed' };
@@ -135,11 +148,43 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
     return session;
   }
 
-  /** The person's document, shared by every caller; a new user is read in the same render the user changes. `storageNotice` says why a stored value was not used. */
-  function useSession(userId: string, prefix: string): { board: D; update: DocumentUpdate<D>; storageNotice: StorageNotice | null } {
+  /**
+   * `change` stored, or not made at all: unlike `apply`, a refused write leaves no trace in memory, so no later save writes it. `change` is given what is
+   * stored now, with the moves this session still holds; when another window wrote over those, neither side can be kept, and nothing is written. It is
+   * given the stored selection, not the one on screen here, which stays as it is where it can.
+   */
+  function commit(userId: string, prefix: string, change: (board: D) => D): 'saved' | 'unchanged' | 'newer' | 'failed' {
+    const live = open(userId, prefix);
+    const outcome = (() => {
+      if (live.readOnly) return 'newer';
+      const { unavailable, ...stored } = read(userId, prefix, board => board);
+      if (unavailable) return 'failed';
+      const moved = stored.raw !== live.raw;
+      if (moved && live.unsaved) return 'failed';
+      if (stored.readOnly) return 'newer';
+      const usable = stored.raw !== null && stored.notice === null;
+      // The stored document, selection included. The moves this session still holds come with it; where nothing usable is stored, the session is all there is.
+      const base = live.unsaved ? { ...live, board: usable && keepingLive ? keepingLive(live.board, stored.board) : live.board } : moved || usable ? stored : live;
+      const next = change(base.board);
+      if (next === base.board) return 'unchanged';
+      const written = save(storage, userId, next);
+      const notice = moved ? stored.notice : live.notice;
+      if (written === 'saved') sessions.set(userId, { board: keepingLive ? keepingLive(next, live.board, base.board) : next, readOnly: false, notice: notice === 'failed' ? null : notice, unsaved: false, raw: readRaw(userId) });
+      return written;
+    })();
+    dropIfAlone(userId);
+    if (outcome === 'saved') emit(userId);
+    return outcome;
+  }
+
+  /**
+   * The person's document, shared by every caller; a new user is read in the same render the user changes. `storageNotice` says why a stored value was not
+   * used. `unreadable`: storage could not be read at all, so an empty document says nothing about what is stored.
+   */
+  function useSession(userId: string, prefix: string): { board: D; update: DocumentUpdate<D>; storageNotice: StorageNotice | null; unreadable: boolean } {
     const session = useSyncExternalStore(useCallback((listener: () => void) => subscribe(userId, prefix, listener), [userId, prefix]), () => open(userId, prefix));
     const update = useCallback<DocumentUpdate<D>>((change, { save: saves = true } = {}) => { apply(userId, prefix, change, saves); }, [userId, prefix]);
-    return { board: session.board, update, storageNotice: session.notice };
+    return { board: session.board, update, storageNotice: session.notice, unreadable: session.raw === undefined };
   }
 
   /** For code outside a render: the person's document and whether this session may write it. */
@@ -170,19 +215,36 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
   };
   const dropIdle = (): void => { for (const userId of Array.from(sessions.keys())) if (!subscribers.has(userId)) sessions.delete(userId); };
 
-  return { useSession, readSession, apply, reload, reset, dropIdle };
+  return { useSession, readSession, apply, commit, reload, reset, dropIdle };
 }
 
 /** The stored board with the live board's selected panes and active sheet kept where their ids are still there; the first-entry reset is for a new session only. */
-const keepingLive = (stored: Board, live: Board): Board => {
+const keepingLive = (stored: Board, live: Board, before: Board = stored): Board => {
   const sheets = stored.sheets.map(sheet => {
     const was = live.sheets.find(s => s.id === sheet.id);
     return was && was.selectedPaneId !== sheet.selectedPaneId && sheet.panes.some(p => p.id === was.selectedPaneId) ? { ...sheet, selectedPaneId: was.selectedPaneId } : sheet;
   });
-  return { ...stored, activeSheetId: stored.sheets.some(s => s.id === live.activeSheetId) ? live.activeSheetId : stored.activeSheetId, sheets };
+  return { ...stored, activeSheetId: (live.activeSheetId !== before.activeSheetId || stored.activeSheetId === before.activeSheetId) && stored.sheets.some(s => s.id === live.activeSheetId) ? live.activeSheetId : stored.activeSheetId, sheets };
 };
 
-const boards = createDocumentSessions<Board>({ storage: browserStorage, key: boardStorageKey, load: loadBoard, save: saveBoardOutcome, keepingLive });
+/**
+ * `next` with the active sheet and the selected panes that are stored, except where the change from `before` selected another one. A stored one that fell
+ * away gives way to its neighbour, as when the sheet that is shown is deleted.
+ */
+const keepingStored = (next: Board, before: Board, stored: Board): Board => {
+  const sheets = next.sheets.map(sheet => {
+    const [was, held] = [before, stored].map(board => board.sheets.find(s => s.id === sheet.id)?.selectedPaneId);
+    const chose = sheet.selectedPaneId !== was && sheet.panes.some(p => p.id === was);
+    return chose || !held || held === sheet.selectedPaneId || !sheet.panes.some(p => p.id === held) ? sheet : { ...sheet, selectedPaneId: held };
+  });
+  const has = (id: string) => sheets.some(s => s.id === id);
+  if (next.activeSheetId !== before.activeSheetId && has(before.activeSheetId)) return { ...next, sheets };
+  const at = stored.sheets.findIndex(s => s.id === stored.activeSheetId);
+  const heir = [...stored.sheets.slice(at), ...stored.sheets.slice(0, at).reverse()].find(s => has(s.id));
+  return { ...next, activeSheetId: heir?.id ?? next.activeSheetId, sheets };
+};
+
+const boards = createDocumentSessions<Board>({ storage: browserStorage, key: boardStorageKey, load: loadBoard, save: saveBoardOutcome, keepingLive, keepingStored });
 
 /** The signed-in user's board, shared by every caller. */
 export const useBoardSession = boards.useSession;
@@ -191,6 +253,8 @@ export const readBoardSession = boards.readSession;
 /** Runs `change` against the one session and returns it afterwards (`readOnly` true: nothing was written). */
 export const updateBoardSession = (userId: string, prefix: string, change: (board: Board) => Board, { save = true }: { save?: boolean } = {}): { board: Board; readOnly: boolean; notice: StorageNotice | null } =>
   boards.apply(userId, prefix, change, save);
+/** Runs `change` on the board as it is stored now, and keeps it only if it could be written. */
+export const commitBoardSession = boards.commit;
 export const reloadBoardSession = boards.reload;
 export const resetBoardSessionsForTests = boards.reset;
 /** Drops the sessions nobody subscribes to now, instead of waiting for the tick: a test that cleans up and mounts again in one tick starts from its stored value. */

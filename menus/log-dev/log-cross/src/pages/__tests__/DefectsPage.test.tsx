@@ -267,6 +267,19 @@ async function selectOption(ariaLabel: string, optionText: string) {
   click(option);
 }
 
+/** Chooses an option with the keyboard only: the focus is in the option list, outside the page, when the answer takes the select away. */
+async function selectByKeyboard(ariaLabel: string, optionText: string) {
+  const press = (node: HTMLElement, key: string) => act(() => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+  const trigger = element(`[role="combobox"][aria-label="${ariaLabel}"]`);
+  act(() => trigger.focus());
+  press(trigger, 'Enter');
+  await waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.trim() === optionText);
+  if (!option) throw new Error(`Missing option ${optionText}`);
+  act(() => option.focus());
+  press(option, 'Enter');
+}
+
 describe('DefectsPage', () => {
   it('names the screen and the table group after the menu label in the session language (#3690)', async () => {
     const storage = memoryStorage();
@@ -982,4 +995,93 @@ it.each(['', ACTOR_1, 'synthetic-actor-id'])('normalizes the defect verifier and
   })));
   await waitFor(() => expect(document.body.textContent).toContain('VF-004'));
   expect(document.body.textContent?.match(/이름 확인 불가/g)).toHaveLength(2);
+});
+
+describe('focus after a select in the toolbar starts a new read (#4819)', () => {
+  const queue = () => element('[data-testid="vf-defects-frame"]');
+  const slowSecondRead = (answer: () => ApiResponse<never>) => {
+    let release: () => void = () => undefined;
+    let reads = 0;
+    const host = mount(() => {
+      reads += 1;
+      if (reads === 1) return ok(makeResponse({ rows: [makeDefect()] }));
+      return new Promise<ApiResponse<never>>(resolve => { release = () => resolve(answer()); });
+    });
+    return { host, release: () => act(async () => { release(); }) };
+  };
+
+  it.each([{ label: '모델', option: 'MODEL-B · 2건' }, { label: '확인 기간', option: '최근 7일' }, { label: '정렬', option: '확인 시각 오래된 순' }])('$label by keyboard and by mouse: the list holds the focus while it reads and after the answer', async ({ label, option }) => {
+    for (const choose of [selectByKeyboard, selectOption]) {
+      const read = slowSecondRead(() => ok(makeResponse({ rows: [makeDefect()] })));
+      await waitFor(() => expect(document.querySelector(`[role="combobox"][aria-label="${label}"]`)).not.toBeNull());
+      await choose(label, option);
+      await waitFor(() => expect(document.querySelector('[role="combobox"]')).toBeNull());
+      expect(document.activeElement === queue()).toBe(true);
+      await read.release();
+      await waitFor(() => expect(document.querySelector(`[role="combobox"][aria-label="${label}"]`)).not.toBeNull());
+      expect(document.activeElement === queue()).toBe(true);
+      act(() => root.unmount());
+      root = createRoot(container);
+    }
+  });
+
+  it('keeps the focus in the page when the new read is refused', async () => {
+    const read = slowSecondRead(() => forbidden);
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    await selectByKeyboard('정렬', '확인 시각 오래된 순');
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).toBeNull());
+    await read.release();
+    await waitFor(() => expect(document.querySelector('[role="status"]')?.textContent ?? '').not.toContain('불러오는'));
+    expect(document.activeElement === queue()).toBe(true);
+  });
+
+  it('leaves the focus where the person moved it during the read', async () => {
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    const read = slowSecondRead(() => ok(makeResponse({ rows: [makeDefect()] })));
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    await selectByKeyboard('정렬', '확인 시각 오래된 순');
+    act(() => outside.focus());
+    await read.release();
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    expect(document.activeElement === outside).toBe(true);
+    outside.remove();
+  });
+});
+
+describe('focus after a button of the list starts a new read (#4971)', () => {
+  const frame = () => element('[data-testid="vf-defects-frame"]');
+  /** Presses by keyboard, and checks the focus while the list reads and after its answer. */
+  async function press(name: string, scope: string, answered: () => void) {
+    const pressed = button(name, element(scope));
+    act(() => pressed.focus());
+    expect(document.activeElement === pressed).toBe(true);
+    click(pressed);
+    expect(pressed.isConnected).toBe(false);
+    await act(async () => {});
+    expect(document.activeElement === frame()).toBe(true);
+    await waitFor(answered);
+    expect(document.activeElement === frame()).toBe(true);
+  }
+  const shows = (id: string) => () => expect(document.body.textContent).toContain(id);
+
+  it('«다음» and «이전» of either table: the list area holds it', async () => {
+    mount(q => ok(makeResponse({
+      rows: [makeDefect({ itemId: q.params.cursor ? 'VF-012' : 'VF-011' })], total: 2, nextCursor: q.params.cursor ? null : 'page-2',
+      reconfirm: { rows: [makeReconfirm({ itemId: q.params.reconfirmCursor ? 'VF-022' : 'VF-021' })], total: 2, nextCursor: q.params.reconfirmCursor ? null : 'again-2', closedTotal: 0 },
+    })));
+    await waitFor(shows('VF-011'));
+    await press('다음', '[data-testid="vf-defects-table"]', shows('VF-012'));
+    await press('이전', '[data-testid="vf-defects-table"]', shows('VF-011'));
+    await press('다음', '[data-testid="vf-defects-reconfirm"]', shows('VF-022'));
+    await press('이전', '[data-testid="vf-defects-reconfirm"]', shows('VF-021'));
+  });
+
+  it('«필터 초기화» of the empty list: the list area holds it', async () => {
+    mount(q => ok(q.params.period === 'all' ? makeResponse({ rows: [makeDefect({ itemId: 'VF-011' })] }) : makeResponse({ rows: [], total: 0 })));
+    await waitFor(shows('VF-011'));
+    await selectOption('확인 기간', '최근 7일');
+    await waitFor(shows('필터 초기화'));
+    await press('필터 초기화', '[data-testid="vf-defects-frame"]', shows('VF-011'));
+  });
 });

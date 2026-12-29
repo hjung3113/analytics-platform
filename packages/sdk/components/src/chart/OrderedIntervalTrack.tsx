@@ -18,7 +18,7 @@ import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, cn } 
 import { isThemeColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { useRangeBrush } from './useRangeBrush';
 import { LoadingBlock, StateMessage } from '../StateView';
@@ -64,7 +64,7 @@ export function OrderedIntervalTrack(props: OrderedIntervalTrackProps) {
 function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const { t, lang } = useI18n();
   useThemeRevision(); // legend swatches read token colours while rendering (#2723)
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const section = useContext(AnalysisSectionContext);
   const domainValid = validOrderDomain(props.domain);
   const domainFrom = domainValid ? props.domain[0] : 0;

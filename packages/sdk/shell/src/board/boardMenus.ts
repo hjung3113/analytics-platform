@@ -2,14 +2,10 @@ import { pathFor, routeParamNames, withPagePreset, type MenuEntry, type MenuSucc
 import { hasDotSegment, type PaneScreen } from '@ap/kernel/host';
 import type { Board } from './boardTypes';
 
-/**
- * Whether a saved pane screen may be mounted (docs/16 §7, PaneScreenProvider's preconditions): the menu is registered, declares
- * board support, and its params build a path that matches the same menu and params again. Never throws.
- * A registered board menu the user cannot open is admitted: the pane shows the permission state itself.
- */
-export function admitPaneScreen(registry: Registry, screen: PaneScreen): boolean {
+/** Whether a stored screen still has an address: its menu is registered, and its params build a path that matches the same menu and params again. Never throws. */
+export function hasAddress(registry: Registry, screen: PaneScreen): boolean {
   const menu = registry.menus.find(m => m.id === screen.menuId);
-  if (!menu || menu.features.board !== true) return false;
+  if (!menu) return false;
   if (!routeParamNames(menu.path).every(name => typeof screen.params[name] === 'string' && screen.params[name] !== '')) return false;
   let path: string;
   try { path = pathFor(menu, screen.params); } catch { return false; }
@@ -19,6 +15,14 @@ export function admitPaneScreen(registry: Registry, screen: PaneScreen): boolean
   const names = routeParamNames(menu.path);
   const extra = Object.keys(screen.params).some(key => !names.includes(key));
   return !extra && names.every(name => matched.params[name] === screen.params[name]);
+}
+
+/**
+ * Whether a saved pane screen may be mounted (docs/16 §7, PaneScreenProvider's preconditions): it has an address and its menu declares
+ * board support. Never throws. A registered board menu the user cannot open is admitted: the pane shows the permission state itself.
+ */
+export function admitPaneScreen(registry: Registry, screen: PaneScreen): boolean {
+  return hasAddress(registry, screen) && registry.menuById(screen.menuId).features.board === true;
 }
 
 /**

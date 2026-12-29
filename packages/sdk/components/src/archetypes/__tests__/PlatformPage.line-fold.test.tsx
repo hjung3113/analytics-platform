@@ -7,7 +7,8 @@ import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { SideScreenProvider, useMainTab } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSpace } from '@ap/kernel/testing';
-import { PlatformPage, PlatformPageOneLineHead, PlatformPageTitleLead } from '../PlatformPage';
+import { PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead } from '../pageHost';
+import { PlatformPage } from '../PlatformPage';
 import { WorkspaceQueryBarRow } from '../WorkspaceQueryBar';
 
 // The browser half of #4523's narrow card is in `contract-side-screen.spec.ts`; here the line's widths are the test's own.
@@ -279,4 +280,48 @@ it('forgets saved widths when the root font size changes from 16 px to 20 px and
   reportSizes();
   reportSizes();
   expect(onLine()).toEqual(['안내 1', '페이지 조건']);
+});
+
+it.each([false, true])('has the control of its host beside the head, not in the part of it that scrolls (side screen: %s)', async side => {
+  function Page() {
+    tabs = useMainTab();
+    const page = <PlatformPageHeadCorner.Provider value={<button type="button">크게</button>}><PlatformPageTitleLead.Provider value={<button type="button">범위</button>}><PlatformPageOneLineHead.Provider value={true}>
+      <PlatformPage primaryAction={<button type="button">주 동작</button>}><p>본문</p></PlatformPage>
+    </PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider></PlatformPageHeadCorner.Provider>;
+    return side ? <SideScreenProvider onLeave={vi.fn()}>{page}</SideScreenProvider> : page;
+  }
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({})} mainTabs><Page /></PlatformProvider></I18nProvider>);
+  if (side) act(() => { tabs.setSide({ menuId: 'home', params: {}, query: '?v=1' }); });
+  await screen.findByText('본문');
+  const control = screen.getByRole('button', { name: '크게' });
+  expect([control.closest('header'), control.closest('[aria-hidden]'), control.parentElement?.previousElementSibling?.tagName]).toEqual([null, null, 'HEADER']);
+});
+
+it('narrows the part before the conditions ahead of the title, which keeps its width first', async () => {
+  await mount(ALL, <button type="button">범위</button>);
+  const lead = row().querySelector('[data-title-lead]')!;
+  const title = row().querySelector('[data-platform-page-title]')!;
+  expect([lead.classList.contains('shrink-[99]'), title.classList.contains('shrink-[99]')]).toEqual([true, false]);
+});
+
+it.each([['the conditions line', true], ['the title row', false]])('keeps the elements of %s when the control of its host comes and goes', async (_, oneLine) => {
+  let place: (control: ReactNode) => void = () => {};
+  function Page() {
+    const [control, setControl] = useState<ReactNode>(null);
+    place = setControl;
+    return <PlatformPageHeadCorner.Provider value={control}><PlatformPageOneLineHead.Provider value={oneLine}>
+      <PlatformPage queryBarExtension={{ appliedPageSummary: [] }}><p>본문</p></PlatformPage>
+    </PlatformPageOneLineHead.Provider></PlatformPageHeadCorner.Provider>;
+  }
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({})} mainTabs slots={{ contextBar: <Bar /> }}><Page /></PlatformProvider></I18nProvider>);
+  await screen.findByText('본문');
+  // What measures the row watches these elements, so new ones in their place would never be measured again.
+  const parts = () => [screen.getByRole('heading', { level: 1 }), document.querySelector('[data-context-chip-lane]')];
+  const before = parts();
+  expect(before[1]).not.toBeNull();
+  act(() => { place(<button type="button">크게</button>); });
+  expect(screen.getByRole('button', { name: '크게' })).toBeInTheDocument();
+  expect(parts().map((part, index) => part === before[index])).toEqual([true, true]);
+  act(() => { place(null); });
+  expect(parts().map((part, index) => part === before[index])).toEqual([true, true]);
 });

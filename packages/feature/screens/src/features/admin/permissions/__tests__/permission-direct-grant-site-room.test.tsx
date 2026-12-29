@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { permissionGrantOptionsKey } from '../../../../lib/api/permission-admin';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { PermissionDirectGrantForm } from '../permission-direct-grant-form';
 
@@ -57,6 +58,25 @@ it('keeps the Site modes as they were when no declared right is granted per Site
   expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   expect(urls.filter(url => url.startsWith(CANDIDATES))).toEqual([CANDIDATES]);
   expect(urls).not.toContain(DECLARED);
+});
+
+it('describes the options read before the missing room for a selected declared permission', async () => {
+  const { user, pick, client } = await openForm([read, candidate(EDIT, kinds)]);
+  await pick('범위 종류', 'Site·공정');
+  await user.click(await screen.findByRole('radio', { name: /샘플 편집/ }));
+  await pick('Site', 'S1');
+  const submit = screen.getByRole('button', { name: '권한 부여' });
+  const missingRoom = '샘플 편집 (ext.sample.edit) · 공정을 선택하세요.';
+  expect(submit).toHaveAccessibleDescription(missingRoom);
+
+  const queryKey = permissionGrantOptionsKey(ACTOR);
+  await act(async () => { await client.invalidateQueries({ queryKey, refetchType: 'none' }); });
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAccessibleDescription('서버에서 허용한 권한 범위를 불러오는 중입니다.');
+  expect(screen.getByTestId('direct-grant-selected')).toHaveTextContent(missingRoom);
+
+  await act(async () => { await client.refetchQueries({ queryKey }); });
+  expect(submit).toHaveAccessibleDescription(missingRoom);
 });
 
 it.each([

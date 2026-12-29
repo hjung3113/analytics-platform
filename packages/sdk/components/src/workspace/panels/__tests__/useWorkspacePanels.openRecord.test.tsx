@@ -59,7 +59,7 @@ function Frame({ depth, drawsPanels }: { depth: number; drawsPanels: boolean }) 
   views = useSavedViews();
   tabs = useMainTab();
   leave = useLeaveRequest();
-  return platform.route?.menu.id === 'demo' && drawsPanels && !pageAway ? <Panels key={tabs.screenKey} depth={depth} /> : null;
+  return platform.route?.menu.id === 'demo' && drawsPanels && !pageAway ? <Panels key={`${tabs.screenKey}|${platform.revision}`} depth={depth} /> : null;
 }
 
 const settle = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(done => setTimeout(done, 0)); });
@@ -158,7 +158,7 @@ describe('a slow overwrite that lands after something else happened', () => {
     ...row('another Scope', ALL, 'conflict', 'another Scope ends the record'),
     ...row('the same Scope checked again', ALL, 'saved', 'a check ends nothing'),
     ...row('the session renewed', ['none', 'unchanged'], 'conflict', 'the renewal began a new record that the old answer does not raise'),
-    ...row('the session renewed', ['made'], 'conflict', 'the renewed screen has not the chart that was sent'),
+    ...row('the session renewed', ['made'], 'saved', 'the renewed screen kept the panels and the overwrite record'),
     ...row('another menu in the same tab, and back', ['none', 'unchanged'], 'saved', 'the same panels came back'),
     ...row('another menu in the same tab, and back', ['made'], 'conflict', 'the made chart was lost on leaving'),
     ...row('the tab closed, and opened again after the answer', ALL, 'saved', 'the answer raised the version kept for the tab'),
@@ -172,6 +172,7 @@ describe('a slow overwrite that lands after something else happened', () => {
     const [between, after] = WAYS[way];
     const land = await slowSave(store);
     await between();
+    if (way === 'the session renewed' && made) expect(shownIds()).toEqual(['held', 'new']);
     await land();
     await after();
     const saved = kind === 'none' ? [] : made ? ['held', 'new'] : ['held'];
@@ -941,8 +942,22 @@ describe('a view that arrives by itself on panels nobody saved', () => {
     expect([shownIds(), views.selected?.view.name, views.unsavedPanels, storedIds(store)]).toEqual([['new'], 'Mine', null, ['held']]);
   });
 
+  it.each(ARRIVALS)('after %s, a new view of panels nobody made is refused until the view has put its charts there, and then holds them (#4868)', async (_name, arrive) => {
+    const store = await mount([viewOf(HELD)]);
+    const read = await arrive(store);
+    const sent: unknown[] = [];
+    const { save } = store;
+    store.save = async (...args) => { sent.push(args[0]); return save.apply(store, args); };
+    await step(async () => { expect(await views.saveAs({ name: 'Mine', kind: 'menu-view' })).toMatchObject({ ok: false, code: 'blocked' }); });
+    expect([sent, shownIds()]).toEqual([[], []]);
+    await read();
+    expect([shownIds(), views.selected?.view.id, views.unsavedPanels]).toEqual([['held'], 'view', null]);
+    await step(async () => { expect(await views.saveAs({ name: 'Mine', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+    const { id } = views.selected!.view;
+    expect([id === 'view', storedIds(store, id), storedIds(store)]).toEqual([false, ['held'], ['held']]);
+  });
+
   it.each([
-    ['the view arrived and put its charts there', async () => {}, ['held']],
     ['the person opened the view again', () => open('view'), ['held']],
     ['the conditions changed', () => edit('2'), ['new']],
   ] as const)('a new view whose answer comes after %s takes nothing on the screen', async (_name, happen, shown) => {
@@ -955,7 +970,7 @@ describe('a view that arrives by itself on panels nobody saved', () => {
     let saved!: ReturnType<SavedViews['saveAs']>;
     const send = () => step(() => { saved = views.saveAs({ name: 'Mine', kind: 'menu-view' }); });
     if (_name === 'the person opened the view again') { await read(); await send(); await happen(); }
-    else if (shown[0] === 'held') { await send(); await read(); await happen(); } else { await make(chart('new')); await send(); await happen(); await read(); }
+    else { await make(chart('new')); await send(); await happen(); await read(); }
     const before = [shownIds(), views.selected?.view.id ?? null, views.unsavedPanels];
     expect(before[0]).toEqual(shown);
     await step(async () => { answer(); expect(await saved).toMatchObject({ ok: true }); });

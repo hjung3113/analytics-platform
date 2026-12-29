@@ -42,6 +42,37 @@ test('release folds legacy and fragment rows, sorts numerically, dry-runs and re
   assert.equal(releaseChangelog(root, '1.2.3'), preview);
   assert.match(preview, /\| old \| kernel \| previous/);
 }));
+test('check accepts <issue>-<name>.md and rejects malformed filenames', () => fixture(root => {
+  writeFileSync(join(root, 'changes/4934-strip.md'), row(4934, 'strip') + '\n');
+  writeFileSync(join(root, 'changes/4934-panel-2.md'), row(4934, 'panel') + '\n');
+  const rows = checkFragments(root);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(r => [r.issue, r.file]), [[4934, '4934-panel-2.md'], [4934, '4934-strip.md']]);
+  rmSync(join(root, 'changes/4934-strip.md'));
+  rmSync(join(root, 'changes/4934-panel-2.md'));
+  for (const bad of ['04934.md', '4934-.md', '4934_x.md', '4934-Strip.md', 'strip.md', '4934--a.md', '4934-a-.md']) {
+    writeFileSync(join(root, 'changes', bad), row(4934) + '\n');
+    assert.throws(() => checkFragments(root), new RegExp(bad.replace('.', '\\.')), bad);
+    rmSync(join(root, 'changes', bad));
+  }
+}));
+
+test('release folds several files of one issue in stable order and deletes all of them', () => fixture(root => {
+  writeFileSync(join(root, 'changes/4934-strip.md'), row(4934, 'strip') + '\n');
+  writeFileSync(join(root, 'changes/4934-panel.md'), row(4934, 'panel') + '\n');
+  writeFileSync(join(root, 'changes/4934.md'), row(4934, 'base') + '\n');
+  const output = releaseChangelog(root, '1.2.3');
+  const tag = '[`sdk-v1.2.3`](https://github.com/hjung3113/analytics-platform/releases/tag/sdk-v1.2.3)';
+  const released = output.split('\n').filter(line => line.startsWith(`| ${tag}`));
+  assert.deepEqual(released, [
+    `| ${tag} (#20) | kernel | change | 없음 |`,
+    `| ${tag} (#4934) | kernel | panel | 없음 |`,
+    `| ${tag} (#4934) | kernel | strip | 없음 |`,
+    `| ${tag} (#4934) | kernel | base | 없음 |`,
+  ]);
+  assert.deepEqual(readdirSync(join(root, 'changes')), ['README.md']);
+}));
+
 test('legacy multi-issue labels and duplicate rows are retained once', () => fixture(root => {
   writeFileSync(join(root, 'CHANGELOG.md'), header + row('20, #21') + '\n' + row(3) + '\n');
   writeFileSync(join(root, 'changes/3.md'), row(3));

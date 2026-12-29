@@ -100,7 +100,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
     // syncs the audit table (to nothing) on boot.
     ...(bundle.capabilities === undefined ? {} : { capabilities }),
     ...(bundle.unimplementedEndpoints === undefined ? {} : { unimplementedEndpoints: bundle.unimplementedEndpoints, unimplementedMustStayAbsent: true as const }),
-    endpoints: bundle.endpoints.map(({ limits, requiredContext, requiredAnyContext, ...spec }) => {
+    endpoints: bundle.endpoints.map(({ limits, requiredContext, requiredAnyContext, chunk, columns, ...spec }) => {
       const path = bundle.endpointOwners[spec.id];
       if (path === undefined) throw new DeclarationBundleError([`endpoint ${spec.id}: no owner-table row`]);
       const routed = typeof path !== 'string';
@@ -109,6 +109,8 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
           ...spec,
           ...(requiredContext === undefined ? {} : { requiredContext }),
           ...(requiredAnyContext === undefined ? {} : { requiredAnyContext }),
+          ...(chunk === undefined ? {} : { chunk }),
+          ...(columns === undefined ? {} : { columns }),
           ...(limits === undefined ? {} : { limits: { ...legacyLimits(limits), ...(routed && limits.maxRows !== undefined ? { maxRows: limits.maxRows } : {}) } }),
         },
         ...(routed ? { upstreamTimeoutMs: timeoutMs } : {}),
@@ -116,10 +118,17 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
         // Step 2: routed calls judge typed values here; legacy envelope values stay upstream-owned.
         validate: (params) => routed ? validateParamValues(spec.paramTypes ?? {}, params) : { ok: true },
         handle: (args) => {
-          if (typeof path !== 'string') return handleRouted({ ...spec, ...(limits ? { limits } : {}) }, path, bundle, { connectorFactories, timeoutMs, ...(forwarder ? { forwarder } : {}), ...(targetSecrets ? { targetSecrets } : {}), ...(log ? { log } : {}) }, args);
+          if (typeof path !== 'string') return handleRouted({ ...spec, ...(limits ? { limits } : {}), ...(chunk === undefined ? {} : { chunk }), ...(columns === undefined ? {} : { columns }) }, path, bundle, { connectorFactories, timeoutMs, ...(forwarder ? { forwarder } : {}), ...(targetSecrets ? { targetSecrets } : {}), ...(log ? { log } : {}) }, args);
           if (!forwarder) throw new DeclarationBundleError(['declared endpoints require a forwarder']);
           const maxEquipment = limits?.maxEquipment;
-          return forwarder.forward({ endpointId: spec.id, path, args, ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }) });
+          return forwarder.forward({
+            endpointId: spec.id,
+            path,
+            args,
+            ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }),
+            ...(columns === undefined ? {} : { columns }),
+            ...(chunk === undefined ? {} : { chunk: true }),
+          });
         },
       };
     }),

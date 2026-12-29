@@ -40,6 +40,7 @@ export function menuDeclarationSnapshot() {
       const { mockOnlyMenuIds } = await registryModule();
       if (path === registry) return registryModule();
       const { endpoints, actions } = collectDeclarations([await loadModule(path)]);
+      // A real Registry may keep a planned entry for a menu whose reads are mock-only.
       const real = [...endpoints, ...actions].filter(spec => !mockOnlyMenuIds.has(spec.menuId));
       // Index keys preserve distinct declarations that share an id so the emitter still rejects duplicates.
       return Object.fromEntries(real.entries());

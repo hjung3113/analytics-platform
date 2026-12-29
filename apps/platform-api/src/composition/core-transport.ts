@@ -28,7 +28,7 @@ import { registerHttpErrorHandler } from '../lib/http-error-handler.js';
 import { errLogSerializer, reqLogSerializer } from '../lib/logger.js';
 import { createRateLimitActorCache } from '../lib/rate-limit-actor-cache.js';
 import { createPgRateLimitStore } from '../lib/rate-limit-pg-store.js';
-import { buildRateLimitTiers } from '../lib/rate-limit-tiers.js';
+import { SESSION_MENU_QUERY_MAX, buildRateLimitTiers } from '../lib/rate-limit-tiers.js';
 import { installRequestBodyTimeout } from '../lib/request-body-timeout.js';
 import { installCrossSiteGuard } from '../middleware/cross-site-guard.js';
 import { SESSION_COOKIE_NAME } from '../middleware/require-session.js';
@@ -45,6 +45,7 @@ import type { SessionService } from '../modules/auth/session-service.js';
 import { DATA_FILE_BODY_TIMEOUT_MS } from '../modules/platform-port/index.js';
 
 export const TOKEN_MUTATION_SUFFIX = ':mutation';
+export const SESSION_MENU_QUERY_SUFFIX = ':menu-query';
 
 export type CoreFastifyInstance = FastifyInstance<
   RawServerDefault,
@@ -68,6 +69,7 @@ export interface CoreRequestGatesOptions {
     FastifyBaseLogger
   > | CoreFastifyInstance;
   pool: pg.Pool;
+  workspaceId: string;
   apiTokenService: Pick<ApiTokenService, 'authenticate'>;
   sessionService: Pick<SessionService, 'lookupActorIdByToken'>;
 }
@@ -209,7 +211,7 @@ export async function createCoreFastifyApp(opts: CoreFastifyAppOptions): Promise
  * route-auth declaration guard and root FO ADR-0012 error handler.
  */
 export async function installCoreRequestGates(opts: CoreRequestGatesOptions): Promise<void> {
-  const { pool, apiTokenService, sessionService } = opts;
+  const { pool, workspaceId, apiTokenService, sessionService } = opts;
   const app = opts.app as FastifyInstance;
 
   // Adversarial review API-C-2: `@fastify/rate-limit` runs as an
@@ -244,20 +246,25 @@ export async function installCoreRequestGates(opts: CoreRequestGatesOptions): Pr
     return sessionActorKey(req);
   };
 
+  function identityKey(req: FastifyRequest, identity: { workspace_id: string; actor_id: string }): string {
+    const base = `${identity.workspace_id}:${identity.actor_id}`;
+    return identity.workspace_id === workspaceId && req.routeOptions?.config?.sessionMenuQuery === true
+      ? `${base}${SESSION_MENU_QUERY_SUFFIX}`
+      : base;
+  }
+
   async function sessionActorKey(req: FastifyRequest): Promise<string> {
     const raw = req.cookies?.[SESSION_COOKIE_NAME];
     const token = typeof raw === 'string' ? raw : undefined;
     if (token) {
       const cachedIdentity = rateLimitActorCache.get(token);
-      if (cachedIdentity) {
-        return `${cachedIdentity.workspace_id}:${cachedIdentity.actor_id}`;
-      }
+      if (cachedIdentity) return identityKey(req, cachedIdentity);
 
       try {
         const identity = await sessionService.lookupActorIdByToken(token);
         if (identity) {
           rateLimitActorCache.set(token, identity);
-          return `${identity.workspace_id}:${identity.actor_id}`;
+          return identityKey(req, identity);
         }
       } catch (err) {
         req.log?.warn?.({ err }, 'rate-limit actor lookup failed; falling back to ip');
@@ -269,7 +276,13 @@ export async function installCoreRequestGates(opts: CoreRequestGatesOptions): Pr
   await app.register(rateLimit, {
     global: true,
     max: (req, key) =>
-      key === req.ip ? 50 : key.endsWith(TOKEN_MUTATION_SUFFIX) ? tokenMutationMax : 100,
+      key === req.ip
+        ? 50
+        : key.endsWith(TOKEN_MUTATION_SUFFIX)
+          ? tokenMutationMax
+          : key.endsWith(SESSION_MENU_QUERY_SUFFIX)
+            ? SESSION_MENU_QUERY_MAX
+            : 100,
     timeWindow: '1 minute',
     allowList: (req) =>
       req.url === '/health' || req.url === '/health/live' || req.url === '/health/ready',

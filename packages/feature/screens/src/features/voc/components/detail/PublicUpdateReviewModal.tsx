@@ -66,15 +66,16 @@ export function PublicUpdateReviewModal({
     setDismissalReason('');
   };
 
+  const items = candidates.data?.items;
+  const chosenIsListed = open && items?.some((item) => item.id === candidateId) === true;
+  // The draft belongs to this opening and the chosen candidate. A re-read that still lists the candidate keeps it.
   useEffect(() => {
-    setCandidateId('');
+    if (chosenIsListed) return;
+    setCandidateId(open ? (items?.[0]?.id ?? '') : '');
     setStatus('');
     setMessage('');
     setDismissalReason('');
-    if (open) {
-      setCandidateId(candidates.data?.items[0]?.id ?? '');
-    }
-  }, [open, candidates.data?.items]);
+  }, [open, items, chosenIsListed]);
 
   const close = () => {
     if (!resolve.isPending) {
@@ -175,7 +176,7 @@ export function PublicUpdateReviewModal({
         ) : reviewCandidates.length === 0 ? (
           <p className="text-sm text-text-muted">검토할 후보가 없습니다.</p>
         ) : (
-          <div className="grid gap-3">
+          <fieldset disabled={resolve.isPending} className="grid min-w-0 gap-3">
             <div className="text-sm">
               <label htmlFor="public-update-candidate">후보</label>
               <Select value={candidateId} onValueChange={setCandidateId}>
@@ -238,7 +239,7 @@ export function PublicUpdateReviewModal({
                 />
               )}
             </FormField>
-          </div>
+          </fieldset>
         )}
         <DialogFooter>
           <Button

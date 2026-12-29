@@ -2,7 +2,7 @@ import { FileLink } from '@ap/components';
 import { assertSubject, evaluateSubject, sharedText, useSubject, WriteError, type SubjectHandle, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { RoundWorkspace } from '@ap/contracts';
 import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, isFocusUnclaimed, useFocusHome, useFormSurface } from '@ap/ui';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actionNamed, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, ROUND_MANAGE } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
@@ -142,6 +142,7 @@ export function WorkspaceMaterialUpload({ projectId, subject }: { projectId: str
     setSession({ generation: nextGeneration, pendingBatch: null, attachResult: null });
     setAttachSlot(null);
   };
+  const home = useFocusHome<HTMLDivElement>();
   const notice = attachResult ? (
     <WriteError result={attachResult} retryDisabled={busy || decision !== 'send'}
       onRetry={() => {
@@ -157,7 +158,7 @@ export function WorkspaceMaterialUpload({ projectId, subject }: { projectId: str
     </div>
   ) : null;
 
-  return <>
+  return <div className="grid min-w-0 gap-2 outline-hidden" data-testid="material-upload" {...home}>
     {canManage && <MaterialAttachSlot key={grantGeneration} onAction={onAttachAction} />}
     <WorkspaceUpload generation={grantGeneration} profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
       hint={text.materialHint} reason={canManage ? undefined : tx(text.noPermission)} pending={busy || decision !== 'send'}
@@ -177,7 +178,7 @@ export function WorkspaceMaterialUpload({ projectId, subject }: { projectId: str
           setDiscardNotice(live.current.canManage ? 'access' : 'permission');
         }
       }} />
-  </>;
+  </div>;
 }
 
 type MaterialSelection = { projectId: string; fileId: string };
@@ -205,7 +206,7 @@ export function WorkspaceMaterials({ projectId, rows }: { projectId: string; row
     const claim = focus.current;
     if (!claim?.restore || !list.current) return;
     const doc = list.current.ownerDocument;
-    if (doc.activeElement !== doc.body) {
+    if (!isFocusUnclaimed(doc)) {
       focus.current = null;
       return;
     }

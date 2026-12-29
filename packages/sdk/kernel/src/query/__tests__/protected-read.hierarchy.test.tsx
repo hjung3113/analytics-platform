@@ -39,6 +39,7 @@ const refusals = [
   { refusal: 'a missing resource', response: { outcome: 'error', message: 'http_404', data: null, assessments: [], trust: null, correlationId: 'r2' } },
 ] satisfies { refusal: string; response: Reply }[];
 const homeSignal = [[{ reason: 'screen-refusal', menuId: 'home' }]];
+const otherSignal = [[{ reason: 'screen-refusal', menuId: 'other' }]];
 
 /** Mounts one reader on the `home` screen, answers it, and returns the signals and what each commit after the answer showed. */
 async function answer(useRead: (reply: () => Promise<Reply>) => Reply | null, response: Reply) {
@@ -85,9 +86,9 @@ describe.each(refusals)('hierarchy signal of a protected read answered with $ref
   it.each([
     { reader: '`useProtectedRead`', useRead: read('other') },
     { reader: '`useProtectedPlatformQuery`', useRead: query({ endpointMenuId: 'other' }) },
-  ])('$reader of another menu makes no signal and shows the refusal at once', async ({ useRead }) => {
+  ])('$reader of another menu signals that menu and shows the refusal at once', async ({ useRead }) => {
     const { signals, shown } = await answer(useRead, response);
-    expect.soft(signals).toEqual([]);
+    expect.soft(signals).toEqual(otherSignal);
     expect(shown.length).toBeGreaterThan(0);
     expect(shown).toEqual(shown.map(() => response.outcome));
   });
@@ -140,7 +141,7 @@ async function mountSwitching(first: Owner) {
 
 describe.each(refusals)('`endpointMenuId` changing around one request answered with $refusal', ({ response }) => {
   it.each<{ from: Owner; to: Owner; expected: unknown[] }>([
-    { from: 'other', to: 'home', expected: [] },
+    { from: 'other', to: 'home', expected: otherSignal },
     { from: 'home', to: 'other', expected: homeSignal },
     { from: undefined, to: 'other', expected: homeSignal },
   ])('counts for the menu it was sent for when $from becomes $to while pending', async ({ from, to, expected }) => {
@@ -153,19 +154,20 @@ describe.each(refusals)('`endpointMenuId` changing around one request answered w
     expect(reader.run).toHaveBeenCalledTimes(1);
   });
 
-  it('makes no signal when a shown refusal of another menu is followed by the screen menu', async () => {
+  it('does not repeat the signal when a shown refusal is followed by a different endpoint menu', async () => {
     const reader = await mountSwitching('other');
     await reader.resolve(response);
     expect(reader.shown()).toBe(response.outcome);
+    expect(reader.signals.mock.calls).toEqual(otherSignal);
     await reader.switchTo('home');
-    expect(reader.signals.mock.calls).toEqual([]);
+    expect(reader.signals.mock.calls).toEqual(otherSignal);
     expect(reader.shown()).toBe(response.outcome);
     expect(reader.run).toHaveBeenCalledTimes(1);
   });
 });
 
 it.each<{ from: Owner; to: Owner; expected: unknown[] }>([
-  { from: 'other', to: 'home', expected: [] },
+  { from: 'other', to: 'home', expected: otherSignal },
   { from: 'home', to: 'other', expected: homeSignal },
 ])('a rejected read with http_404 counts for the menu it was sent for when $from becomes $to while pending', async ({ from, to, expected }) => {
   const reader = await mountSwitching(from);

@@ -12,12 +12,14 @@ import noHandBuiltUrl from './hand-built-url.js';
 import noRelativePackageEscape from './relative-escape.js';
 import restrictedImportSource from './import-source.js';
 import { noMenuMockImport } from './menu-boundaries.js';
+import noDirectPaneFocus from './no-direct-pane-focus.js';
 import noShellIdLiteralComparison from './no-shell-id-literal-comparison.js';
 import noLangCopyTernary from './no-lang-copy-ternary.js';
 import noColorVarShorthand from './no-color-var-shorthand.js';
 import noBrowserRandomUuid from './no-browser-random-uuid.js';
 import imeEnterGuard from './ime-enter-guard.js';
 import formFieldAction from './form-field-action.js';
+import noRawFocusBody from './no-raw-focus-body.js';
 import noDirectLocaleFormat from './no-direct-locale-format.js';
 import requireApiPath from './require-api-path.js';
 import { featureServer, featureShared, featureUi, featureScreenPaths } from './feature.js';
@@ -52,6 +54,9 @@ const DOCK_ENTRY_MESSAGE = `${PACKAGE_PREFIX}components/dock is a host-only entr
 // ADR-0076: the full platform value and the shell-only Providers live on a host-only kernel entry; menus use usePlatform() from the root.
 const HOST_ENTRY_SUBPATH = 'kernel/host';
 const HOST_ENTRY_MESSAGE = `${PACKAGE_PREFIX}kernel/host is the shell, components and app surface; menus use usePlatform() from ${PACKAGE_PREFIX}kernel (ADR-0076).`;
+
+// #4934: the chart engine and the chart action list. In the shell only the personal settings read it.
+const COMPONENTS_HOST_ENTRY_SUBPATH = 'components/host';
 
 const MENU_ALLOW = ['contracts', 'kernel', 'components', 'ui'];
 // #153 (ADR-0009): the production graph carries no mock. src/main.tsx gets its adapter from `#platform-assembly`
@@ -350,11 +355,13 @@ function layerConfig({ restriction, extraRules = {} }) {
           'no-hand-built-url': noHandBuiltUrl,
           'no-menu-mock-import': noMenuMockImport,
           'no-shell-id-literal-comparison': noShellIdLiteralComparison,
+          'no-direct-pane-focus': noDirectPaneFocus,
           'no-lang-copy-ternary': noLangCopyTernary,
           'no-color-var-shorthand': noColorVarShorthand,
           'ime-enter-guard': imeEnterGuard,
           'form-field-action': formFieldAction,
           'no-direct-locale-format': noDirectLocaleFormat,
+          'no-raw-focus-body': noRawFocusBody,
         },
       },
     },
@@ -478,6 +485,15 @@ const directLocaleFormat = (sources = {}) => ({
   rules: { 'ap/no-direct-locale-format': 'error' },
 });
 
+// #4971: `isFocusUnclaimed()` of the ui package is the one definition of «nobody holds the focus» (rule source: no-raw-focus-body.js).
+// On in every preset that draws UI and may import the ui package; tests are exempt. `sources` is the file allow-list of the
+// preset's package, path → why the file may compare directly.
+const focusUnclaimed = (sources = {}) => ({
+  files: ['**/*.{ts,tsx}'],
+  ignores: [...TEST_ENTRY_FILES, '**/__tests__/**', ...Object.keys(sources)],
+  rules: { 'ap/no-raw-focus-body': 'error' },
+});
+
 /** @type {import('eslint').Linter.Config[]} */
 export const contracts = [
   BUILD_OUTPUT,
@@ -556,6 +572,7 @@ export const ui = [
   },
   designSystem({ componentSource: true }),
   IME_ENTER_GUARD,
+  focusUnclaimed({ 'src/focusHome.ts': 'the definition itself.' }),
   directLocaleFormat(),  NON_NULL,
   switchExhaustiveness,
 ];
@@ -581,6 +598,8 @@ const COMPONENTS_RESTRICTION = { allow: ['contracts', 'kernel', 'ui'], denyReact
 const ABOVE_COMPONENTS_TEST_ENTRIES = [TEST_ENTRY_SUBPATH, COMPONENTS_TEST_ENTRY_SUBPATH, COMPONENTS_ENGINES_TEST_ENTRY_SUBPATH];
 const SHELL_RESTRICTION = { allow: ['contracts', 'kernel', 'ui', 'components'], denyReact: false, denyQueryEngine: true, mockAllowed: false, allowSubpaths: [...UI_THEME_SUBPATHS, DOCK_ENTRY_SUBPATH, HOST_ENTRY_SUBPATH] };
 
+const SHELL_SETTINGS_RESTRICTION = { ...SHELL_RESTRICTION, allowSubpaths: [...SHELL_RESTRICTION.allowSubpaths, COMPONENTS_HOST_ENTRY_SUBPATH] };
+
 /** @param {string[]} files @param {object[]} extra */
 function dockImportBoundary(files, extra) {
   const [, restrictions] = importRestrictions(COMPONENTS_RESTRICTION);
@@ -598,9 +617,9 @@ export const components = [
   dockImportBoundary(['src/workspace/PanelWorkspace.tsx'], [
     { regex: '^\\./state/(?!commands$|read$|rows$|scope$|storage$|store$|types$)', allowTypeImports: true, message: 'Use the workspace reader, scope transition, commands, store or storage.' },
     { regex: '^\\./state/commands$', allowImportNames: ['applyCommand'], allowTypeImports: true, message: 'Use applyCommand.' },
-    { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace', 'readWorkspace', 'restoreWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
-    { regex: '^\\./state/rows$', allowImportNames: ['layoutWithRowPx', 'layoutForDisplay', 'openingRowCaps', 'carryRowCaps'], allowTypeImports: true, message: 'Use the workspace row selector.' },
-    { regex: '^\\./state/scope$', allowImportNames: ['applyWorkspaceCommands', 'openScope', 'reconcileWorkspaceDeclaration', 'settleOpeningRows'], allowTypeImports: true, message: 'Use the scope transition.' },
+    { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
+    { regex: '^\\./state/rows$', allowImportNames: ['layoutForDisplay'], allowTypeImports: true, message: 'Use the workspace row selector.' },
+    { regex: '^\\./state/scope$', allowImportNames: ['applyWorkspaceCommands', 'openScope', 'reconcileWorkspaceDeclaration', 'settleWaitingRows'], allowTypeImports: true, message: 'Use the scope transition.' },
     { regex: '^\\./state/store$', allowImportNames: ['readWorkspaceRecord'], allowTypeImports: true, message: 'Use the workspace store.' },
     { regex: '^\\./state/types$', allowTypeImports: true, message: 'Workspace state types are type-only.' },
   ]),
@@ -612,6 +631,7 @@ export const components = [
   ]),
   LANG_COPY,
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   // Shared components are assembled from ui primitives (06 §13) and may not restyle them; their own markup is not a
   // design-system component here (relative imports never match componentImports), so it styles freely with tokens.
   designSystem(),
@@ -626,11 +646,17 @@ export const shell = [
   BUILD_OUTPUT,
   layerConfig({
     restriction: SHELL_RESTRICTION,
-    extraRules: { 'ap/no-shell-id-literal-comparison': 'error' },
+    extraRules: { 'ap/no-shell-id-literal-comparison': 'error', 'ap/no-direct-pane-focus': 'error' },
   }),
+  // The one place that gives the focus to a screen of the tab, and tests, which move it as a person does.
+  { files: ['src/frame/usePanes.ts', '**/__tests__/**'], rules: { 'ap/no-direct-pane-focus': 'off' } },
   testEntryOverride(SHELL_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
+  testEntryOverride(SHELL_SETTINGS_RESTRICTION, [], ['src/settings/**/*.{ts,tsx}']),
+  // Both patterns of a pair have to match.
+  testEntryOverride(SHELL_SETTINGS_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES, TEST_ENTRY_FILES.map(pattern => ['src/settings/**', pattern])),
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,
@@ -647,6 +673,7 @@ export const appHost = [
   layerConfig({ restriction: APP_HOST_RESTRICTION }),
   testEntryOverride(APP_HOST_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),
+  focusUnclaimed(),
   NON_NULL,
   switchExhaustiveness,
 ];
@@ -733,6 +760,7 @@ export const eqvUi = [
   layerConfig({ restriction: EQV_UI_RESTRICTION }),
   designSystem({ eqvComponents: true }),
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   switchExhaustiveness,
 ];
 
@@ -759,6 +787,7 @@ const menuPreset = (restriction) => [
   LANG_COPY,
   designSystem(),
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   directLocaleFormat(),
   MENU_NON_NULL,
 ];
@@ -812,6 +841,7 @@ export const featureBridgePreset = [
     },
   },
   designSystem(),
+  focusUnclaimed(),
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,
@@ -857,6 +887,7 @@ export const app = [
   LANG_COPY,
   designSystem(),
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   NON_NULL,
   switchExhaustiveness,
 ];
@@ -877,6 +908,7 @@ export const storybook = [
   }),
   designSystem(),
   IME_ENTER_GUARD,
+  focusUnclaimed(),
   switchExhaustiveness,
 ];
 
@@ -892,8 +924,8 @@ const eqvBanOnlyFor = (allowEqvPackages = []) => ({
   files: ['**/*.{ts,tsx,js,mjs}'],
   // One `ap` plugin per preset array: flat config rejects a second definition of the same plugin name. The screens-only
   // `no-browser-random-uuid`, `require-api-path` and `ime-enter-guard` are registered here (dormant in every other feature preset)
-  // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` likewise for the screens and shared presets.
-  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'form-field-action': formFieldAction } } },
+  // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` and `no-raw-focus-body` likewise.
+  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'no-raw-focus-body': noRawFocusBody, 'form-field-action': formFieldAction } } },
   rules: {
     'no-restricted-imports': ['error', { patterns: [{ regex: eqvRegex([], allowEqvPackages), message: EQV_MESSAGE }] }],
     'ap/restricted-import-source': ['error', { eqvOnly: true, eqvMessage: EQV_MESSAGE, allowEqvPackages }],
@@ -942,7 +974,7 @@ export const featureScreensPreset = [...featureUi({
   rules: {
     'ap/no-browser-random-uuid': ['error'],
   },
-}, IME_ENTER_GUARD, directLocaleFormat({
+}, IME_ENTER_GUARD, focusUnclaimed(), directLocaleFormat({
   'src/lib/format/datetime.ts': "the screens' own Asia/Seoul formatter for hosts without the Kernel notation (standalone fallback).",
 }), {
   // #2211: src/ui is where the feature primitives are defined (the former feature-ui package): they style themselves, so restyle and

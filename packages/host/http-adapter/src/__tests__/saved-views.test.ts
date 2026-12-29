@@ -65,6 +65,7 @@ const cases: Case[] = [
   { op: 'list', run: (s) => s.list(key), body: { key: { menuId: 'home' } }, reply: [entry, { id: 'd', denied: true, reason: 'r' }] },
   { op: 'get', run: (s) => s.get('v1'), body: { id: 'v1' }, reply: null },
   { op: 'save', run: (s) => s.save(menuDraft as never), body: { draft: menuDraft }, reply: ok(entry) },
+  { op: 'save', run: (s) => s.save(menuDraft as never, { idempotencyKey: deleteKey }), body: { draft: menuDraft, idempotencyKey: deleteKey }, reply: ok(entry) },
   { op: 'update', run: (s) => s.update('v1', { name: 'n' }, v1), body: { id: 'v1', patch: { name: 'n' }, expectedVersion: 1 }, reply: ok(entry) },
   {
     op: 'remove', run: (s) => s.remove('v1', { idempotencyKey: deleteKey }), body: { id: 'v1', idempotencyKey: deleteKey }, reply: ok({ id: 'v1', version: 2 }),
@@ -185,6 +186,69 @@ describe('HTTP saved-view store (#1105)', () => {
     expect(sent()).toHaveLength(1);
   });
 
+  const legacySave = { version: 1, op: 'save', draft: menuDraft };
+
+  it('sends a keyless save without adding an idempotencyKey and does not retry a 422', async () => {
+    const { store, sent } = await open(() => json(schemaRejection, { status: 422 }));
+    expect(await store.save(menuDraft as never)).toEqual({ ok: false, reason: 'invalid', detail: 'malformed' });
+    expect(sent().map(call => call.body)).toEqual([legacySave]);
+  });
+
+  it('falls back once to a keyless save on a pre-write schema rejection', async () => {
+    const { store, sent } = await open(call =>
+      !('idempotencyKey' in (call.body as object))
+        ? json(ok(entry))
+        : json(schemaRejection, { status: 422 }),
+    );
+    expect(await store.save(menuDraft as never, { idempotencyKey: deleteKey })).toEqual(ok(entry));
+    expect(sent().map(call => call.body)).toEqual([
+      { ...legacySave, idempotencyKey: deleteKey }, legacySave,
+    ]);
+  });
+
+  it('stops after the single legacy save retry when the second reply is also 422', async () => {
+    const { store, sent } = await open(() => json(schemaRejection, { status: 422 }));
+    expect(await store.save(menuDraft as never, { idempotencyKey: deleteKey })).toEqual({ ok: false, reason: 'invalid', detail: 'malformed' });
+    expect(sent().map(call => call.body)).toEqual([
+      { ...legacySave, idempotencyKey: deleteKey }, legacySave,
+    ]);
+  });
+
+  it.each([
+    ['an unrelated 422', () => json({ ...schemaRejection, message: 'malformed request' }, { status: 422 }), { ok: false, reason: 'unavailable' }],
+    ['a 400 carrying the schema rejection body', () => json(schemaRejection, { status: 400 }), { ok: false, reason: 'unavailable' }],
+    ['a 503 carrying the schema rejection body', () => json(schemaRejection, { status: 503 }), { ok: false, reason: 'unavailable' }],
+    ['an unreadable 200 reply', () => new Response('{not json', { status: 200, headers: { 'Content-Type': 'application/json' } }), { ok: false, reason: 'unavailable' }],
+    ['a network failure', () => Promise.reject(new TypeError('offline')), { ok: false, reason: 'unavailable' }],
+  ] as const)('does not retry keyed save on %s', async (_case, reply, expected) => {
+    const { store, sent } = await open(() => reply());
+    expect(await store.save(menuDraft as never, { idempotencyKey: deleteKey })).toEqual(expected);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('does not send the legacy save retry when the session changed in between', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let boots = 0;
+    const s = server(async (c) => {
+      if (c.path === '/api/v1/platform/bootstrap') {
+        boots += 1;
+        return json(bootstrapBody(boots === 1 ? 'v1' : 'v2'));
+      }
+      if ((c.body as { op: string }).op === 'getDefaultId') return new Response('', { status: 401 });
+      await gate;
+      return json(schemaRejection, { status: 422 });
+    });
+    const r = await bootstrapHttpAdapter({ fetch: s.fetch });
+    if (r.kind !== 'ready') throw new Error('not ready');
+    const saved = r.store.save(menuDraft as never, { idempotencyKey: deleteKey });
+    await r.store.getDefaultId(key).catch(() => null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
+    expect(s.sent().filter((c) => c.path === PATH && (c.body as { op?: string })?.op === 'save')).toHaveLength(1);
+  });
+
   it('does not send a My Menus request for another actor', async () => {
     const { store, sent } = await open(() => json([myMenuEntry]));
     expect(await store.listMyMenus?.('u2')).toEqual([]);
@@ -269,7 +333,7 @@ describe('HTTP saved-view store (#1105)', () => {
     const unavailable = { status: 'fulfilled', value: { ok: false, reason: 'unavailable' } };
     const expiredReplies = [
       { status: 'rejected', reason: expect.objectContaining({ code: 'session_expired' }) },
-      unavailable,
+      event === 'revision change' || event === 'CSRF rotation' ? { status: 'fulfilled', value: ok(entry) } : unavailable,
       unavailable,
     ];
 
@@ -309,6 +373,55 @@ describe('HTTP saved-view store (#1105)', () => {
     const body = bootstrapBody('v2');
     return json({ ...body, session: { ...body.session, user: { ...body.session.user, id: 'u2' } } });
   };
+
+  it.each(['save', 'update'] as const)('discards a successful %s while identity is being rechecked', async op => {
+    const remote = gated(() => json(ok(entry)), () => json(bootstrapBody('v2')));
+    const saved = op === 'save' ? remote.store.save(menuDraft as never) : remote.store.update('v1', { name: 'n' }, v1);
+    const rechecked = remote.sessionStore.recheck();
+    try {
+      remote.releaseCommand();
+      expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
+    } finally {
+      remote.releaseBootstrap();
+      await rechecked;
+    }
+  });
+
+  it.each(['another person', 'another person and back', 'confirmed loss', 'recheck retry due'] as const)(
+    'discards a successful update after %s', async event => {
+      let returned = false;
+      const remote = gated(() => json(ok(entry)), () => {
+        if (returned) return json(bootstrapBody('v3'));
+        if (event === 'confirmed loss') return new Response(null, { status: 401 });
+        if (event === 'recheck retry due') return new Response(null, { status: 503 });
+        return actorChange();
+      });
+      const saved = remote.store.update('v1', { name: 'n' }, v1);
+      remote.releaseBootstrap();
+      await remote.sessionStore.recheck();
+      if (event === 'another person and back') {
+        returned = true;
+        const reopened = await bootstrapHttpAdapter({ fetch: remote.fetch });
+        expect(reopened.kind === 'ready' && reopened.adapter.session().user.id).toBe('u1');
+        await remote.sessionStore.recheck();
+        expect(remote.calls.filter(call => call.path === BOOTSTRAP_PATH)).toHaveLength(2);
+      }
+      remote.releaseCommand();
+      expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
+    },
+  );
+
+  it.each(['remove', 'setDefault', 'refused save'] as const)('discards %s after a same-person renewal', async op => {
+    const response = op === 'remove' ? ok({ id: 'v1', version: 2 }) : op === 'setDefault' ? ok(null) : { ok: false, reason: 'forbidden' };
+    const remote = gated(() => json(response), () => json(bootstrapBody('v2')));
+    const pending = op === 'remove' ? remote.store.remove('v1')
+      : op === 'setDefault' ? remote.store.setDefault(key, 'v1') : remote.store.save(menuDraft as never);
+    expect(remote.sent()).toEqual([expect.objectContaining({ body: expect.objectContaining({ op: op === 'refused save' ? 'save' : op }) })]);
+    remote.releaseBootstrap();
+    await remote.sessionStore.recheck();
+    remote.releaseCommand();
+    expect(await pending).toEqual({ ok: false, reason: 'unavailable' });
+  });
 
   // Round 1 checked the generation inside the command helper, so a bootstrap that committed while the public
   // promise was still resolving returned the previous actor's list. This tick count hits that window.

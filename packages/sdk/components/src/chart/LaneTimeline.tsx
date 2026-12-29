@@ -6,7 +6,7 @@ import { BrushIcon, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, cn, InfoTip } from '@ap/ui';
 import { useI18n, useMessages } from '@ap/kernel';
 import { isThemeColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { useSameValue } from './chartDrawing';
 import { CHART_MARKS, rowAxisFont } from './chartMarks';
 import { fitRowNames } from './chartTextFit';
@@ -16,7 +16,7 @@ import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartS
 import { itemAt } from '../itemAt';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisChartFrameParts';
-import { createLaneRenderer, type RendererState } from './laneTimelineRenderer';
+import { createLaneRenderer, look as lookLaneScroll, type RendererState } from './laneTimelineRenderer';
 import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, type ChartExportActionsPolicy } from './ChartImageCopyButton';
@@ -94,7 +94,7 @@ function StateSwatch({ kind, colorToken }: { kind: 'rect' | 'dense-bin'; colorTo
 /** A standalone wall-clock interval chart. Pan, zoom and scroll never enter React state. */
 export function LaneTimeline(props: LaneTimelineProps) {
   const { lang, t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const section = useContext(AnalysisSectionContext);
   const root = useRef<HTMLElement>(null); const scroll = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null); const overlay = useRef<HTMLCanvasElement>(null); const axis = useRef<HTMLCanvasElement>(null);
@@ -211,7 +211,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
     }
     return rows;
   });
-  const capture = () => laneImageBlob({ axis: axis.current, plot: canvas.current, overlay: overlay.current, labels: spacer.current, names: laneNames, scroll: scroll.current });
+  const capture = () => laneImageBlob({ axis: axis.current, plot: canvas.current, overlay: overlay.current, labels: spacer.current, names: laneNames, frame: engine.current?.frameForCapture() });
   function summary(item: typeof focused) {
     if (!item) return '';
     return segmentText(model, item, props.formatTooltip, lang);
@@ -280,7 +280,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
             onPointerLeave={() => clearGutterName(canvas.current)}
             onPointerMove={event => {
               const { left, top } = event.currentTarget.getBoundingClientRect();
-              const row = Math.floor((event.clientY - top + (scroll.current?.scrollTop ?? 0)) / ROW_HEIGHT);
+              const row = Math.floor((event.clientY - top + lookLaneScroll(scroll.current)) / ROW_HEIGHT);
               showGutterName(event.currentTarget, event.clientX - left < GUTTER ? labels[row] : undefined, laneNames[row]);
             }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
           <div ref={spacer} className="pointer-events-none relative">

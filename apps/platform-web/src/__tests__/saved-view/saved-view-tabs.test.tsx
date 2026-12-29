@@ -4,6 +4,7 @@ import type { startAppHost } from '@ap/app-host';
 import { preloadWorkspaceEngines } from '@ap/components';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { useHostPlatform, useSavedViews } from '@ap/kernel/host';
+import type { SavedViewListItem } from '@ap/contracts';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSavedView } from '@ap/kernel/testing';
 import { AppShell, GlobalContextBar, RouteOutlet } from '@ap/shell';
 import { createAssembly, type Assembly } from '#platform-assembly';
@@ -119,6 +120,8 @@ beforeAll(async () => {
 }, 30_000);
 beforeEach(async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  // The screen has a width, as in a browser: a workspace brings a panel to the front only once it knows its own (#4754).
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1440, 900));
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   HTMLElement.prototype.scrollIntoView ??= vi.fn();
   HTMLElement.prototype.scrollTo ??= vi.fn() as never;
@@ -683,6 +686,49 @@ it('another Scope and back, then a renewed session before the list is read: the 
   expect(await seen()).toEqual(OPEN);
 });
 
+it('C8: after a Scope round trip and renewal, closing the made chart clears the loading reason and allows a new empty view while overwrite stays not-reopened', async () => {
+  const read = await roundTrip();
+  // While the return list is still held, saving a new view is refused with the loading reason.
+  expect(views.readSaveBlocks()).not.toEqual([]);
+  await act(async () => { expect(await views.saveAs({ name: 'Early', kind: 'menu-view' })).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' }); });
+  expect(store.rows.has('Early')).toBe(false);
+
+  await renew();
+  await makeChart(false);
+  await read();
+  expect([chartsOnScreen(), views.unsavedPanels, views.awaitsReopening()]).toEqual([1, 'costly', true]);
+
+  // Close the chart made since renewal via its panel menu («삭제»).
+  const panel = document.querySelector<HTMLElement>('[data-dock-panel^="saved-instance-chart-"]');
+  expect(panel).not.toBeNull();
+  const tabId = panel!.getAttribute('aria-labelledby');
+  const tab = tabId ? document.getElementById(tabId) : null;
+  const chartTitle = tab?.textContent?.trim() ?? '';
+  expect(chartTitle).not.toBe('');
+  fireEvent.keyDown(control('button', `${chartTitle} 동작`), { key: 'Enter' });
+  await click(await waitFor(() => control('[role=menuitem]', '삭제')));
+  await waitFor(() => { expect(chartsOnScreen()).toBe(0); });
+
+  // No loading reason remains, overwrite is still refused as not-reopened, and a new empty view is accepted.
+  expect(views.saveBlocked).toEqual([]);
+  expect(views.readSaveBlocks()).toEqual([]);
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'not-reopened' }); });
+  expect(store.rows.get('Chart')!.version).toBe(1);
+
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const newViewItem = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(newViewItem.getAttribute('aria-disabled')).not.toBe('true');
+  await click(newViewItem);
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.change(dialog.getByLabelText('뷰 이름'), { target: { value: 'EmptyCopy' } });
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  const created = [...store.rows.values()].find(v => v.name === 'EmptyCopy');
+  expect(created).toBeDefined();
+  expect(created?.kind === 'menu-view' ? created.panels : 'wrong').toBeNull();
+  expect(store.rows.get('Chart')!.version).toBe(1);
+});
+
 it('a renewed session in the same Scope opens the chart of the view again, and a save asks nothing', async () => {
   const read = holdList();
   await renew();
@@ -715,4 +761,340 @@ it('a chart sent as a new view while the first list is read belongs to that view
   await settle();
   await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
   expect([chartsOnScreen(), views.selected?.view.name, views.unsavedPanels, chartIds()]).toEqual([1, 'Mine', null, [['chart-1', 'bar']]]);
+});
+
+const reloadAsks = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+const removeChart = async () => { await act(async () => { expect(await views.remove('Chart')).toMatchObject({ ok: true }); }); await settle(); };
+
+it('a deleted view leaves its saved chart unsaved on the screen, and a reload asks', async () => {
+  await makeChart();
+  await saveOver(true);
+  expect([chartsOnScreen(), views.unsavedPanels, reloadAsks()]).toEqual([2, null, false]);
+  await removeChart();
+  expect([chartsOnScreen(), views.selected, views.unsavedPanels, reloadAsks()]).toEqual([2, null, 'costly', true]);
+});
+
+it('a view deleted in another tab leaves the saved chart of the hidden tab unsaved, and a reload asks before and after the tab comes back', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  expect(reloadAsks()).toBe(false);
+  await removeChart();
+  const hidden = reloadAsks();
+  await click(cards()[0]!);
+  expect([hidden, chartsOnScreen(), views.selected, views.unsavedPanels, reloadAsks()]).toEqual([true, 2, null, 'costly', true]);
+});
+
+it('the saved chart of a hidden tab stays saved when another view is deleted or the delete fails', async () => {
+  store.rows.set('Other', { ...chartView(), id: 'Other', name: 'Other' });
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  await act(async () => { expect(await views.remove('Other')).toMatchObject({ ok: true }); });
+  await settle();
+  const { remove } = store;
+  store.remove = async () => ({ ok: false, reason: 'unavailable' });
+  await act(async () => { expect(await views.remove('Chart')).toMatchObject({ ok: false }); });
+  store.remove = remove;
+  await settle();
+  const hidden = reloadAsks();
+  await click(cards()[0]!);
+  expect([hidden, chartsOnScreen(), views.selected?.view.id, views.unsavedPanels, reloadAsks()]).toEqual([false, 2, 'Chart', null, false]);
+});
+
+it('a delete answered after its tab was left makes the chart in that tab unsaved', async () => {
+  await makeChart();
+  await saveOver(true);
+  const { remove } = store;
+  let answer = () => {};
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.remove = async (...args) => { await waits; return remove(...args); };
+  let removed!: Promise<unknown>;
+  act(() => { removed = views.remove('Chart'); });
+  await newTab();
+  expect(reloadAsks()).toBe(false);
+  await act(async () => { answer(); expect(await removed).toMatchObject({ ok: true }); });
+  expect(reloadAsks()).toBe(true);
+});
+
+it('an undone delete leaves the chart of the hidden tab saved, and a second delete makes it unsaved again', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  const row = store.rows.get('Chart')!;
+  let version = row.version;
+  const { remove } = store;
+  store.remove = async (...args) => { await remove(...args); return { ok: true, value: { id: 'Chart', version: ++version } }; };
+  store.restore = async () => { const back = { ...row, version: ++version }; store.rows.set('Chart', back); return { ok: true, value: { id: 'Chart', version, notRestored: 0 } }; };
+  await removeChart();
+  expect(reloadAsks()).toBe(true);
+  await act(async () => { expect(await views.restore('Chart', { expectedVersion: version, idempotencyKey: 'undo' })).toMatchObject({ ok: true }); });
+  await settle();
+  expect(reloadAsks()).toBe(false);
+  await removeChart();
+  expect(reloadAsks()).toBe(true);
+});
+
+// The list also leaves out a view whose sharing ended, and can be older than the view. The tab finds out when it comes back.
+it.each(['is left out of', 'is denied in'])('the chart of a hidden tab stays saved when its view %s the list', async how => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  const { list } = store;
+  store.list = async key => (await list(key)).flatMap((item): SavedViewListItem[] => (item.denied || item.view.id !== 'Chart' ? [item]
+    : how === 'is denied in' ? [{ id: 'Chart', denied: true, reason: 'no-access' }] : []));
+  await act(async () => { views.refresh(); });
+  await settle();
+  expect(reloadAsks()).toBe(false);
+});
+
+/** Deletes and brings back «Chart» with the versions a server gives: each write one above the last. */
+const undoable = () => {
+  const row = store.rows.get('Chart')!;
+  let version = row.version;
+  const { remove } = store;
+  store.remove = async (...args) => { await remove(...args); return { ok: true, value: { id: 'Chart', version: ++version } }; };
+  store.restore = async () => { store.rows.set('Chart', { ...row, version: ++version }); return { ok: true, value: { id: 'Chart', version, notRestored: 0 } }; };
+  return () => views.restore('Chart', { expectedVersion: version, idempotencyKey: 'undo' });
+};
+
+it('an undone delete leaves the question about the unsaved chart of another tab open', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  act(() => { host.navigate('/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all'); });
+  await settle();
+  act(() => { host.navigate(HW.replace('view=overview&', '')); });
+  await settle();
+  await makeChart(false);
+  await newTab();
+  const undo = undoable();
+  await removeChart();
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await act(async () => { expect(await undo()).toMatchObject({ ok: true }); });
+  await settle();
+  expect([questions().length, reloadAsks()]).toEqual([1, true]);
+  await answer('머무르기');
+  expect([questions(), reloadAsks()]).toEqual([[], true]);
+});
+
+it('a reload asks for the chart of a deleted view as soon as its tab is back, before the list answers', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  await removeChart();
+  const { list } = store;
+  let answerList = () => {};
+  const waits = new Promise<void>(resolve => { answerList = resolve; });
+  store.list = async key => { await waits; return list(key); };
+  await click(cards()[0]!);
+  expect([chartsOnScreen(), views.unsavedPanels, reloadAsks()]).toEqual([2, 'costly', true]);
+  await act(async () => { answerList(); });
+  await settle();
+  expect([chartsOnScreen(), views.selected, views.unsavedPanels, reloadAsks()]).toEqual([2, null, 'costly', true]);
+});
+
+it('the charts of a deleted view can be saved as a new view as soon as their tab is back, before the list answers (#4854, #4868)', async () => {
+  await makeChart();
+  await saveOver(true);
+  const beforeDelete = store.rows.get('Chart');
+  const chartPanels = beforeDelete?.kind === 'menu-view' ? structuredClone(beforeDelete.panels) : null;
+  expect(chartPanels?.instances.length).toBe(2);
+  await newTab();
+  await removeChart();
+  const { list } = store;
+  let answerList = () => {};
+  const waits = new Promise<void>(resolve => { answerList = resolve; });
+  store.list = async key => { await waits; return list(key); };
+  await click(cards()[0]!);
+  // Their view is gone and the list is still read, but the panels are here: nothing is on its way that a new view would miss.
+  expect([chartsOnScreen(), views.unsavedPanels, views.readSaveBlocks()]).toEqual([2, 'costly', []]);
+  await act(async () => { expect(await views.saveAs({ name: 'Kept', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+  const kept = [...store.rows.values()].find(({ name }) => name === 'Kept');
+  expect(kept?.kind === 'menu-view' ? kept.panels : null).toEqual(chartPanels);
+  await act(async () => { answerList(); });
+  await settle();
+  expect([chartsOnScreen(), views.selected?.view.name, views.unsavedPanels, reloadAsks()]).toEqual([2, 'Kept', null, false]);
+});
+
+it('a question about the chart of a deleted view stays when that view is deleted again, and goes when it is brought back', async () => {
+  act(() => { host.navigate('/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all'); });
+  await settle();
+  act(() => { host.navigate(HW.replace('view=overview&', '')); });
+  await settle();
+  await inBar(/^저장된 뷰: /, button => { fireEvent.click(button); });
+  await click(await waitFor(() => { const row = document.querySelector<HTMLElement>('[data-view-row]'); expect(row).not.toBeNull(); return row!; }));
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  const undo = undoable();
+  await removeChart();
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await removeChart();
+  expect(questions()).toHaveLength(1);
+  await act(async () => { expect(await undo()).toMatchObject({ ok: true }); });
+  await settle();
+  expect([questions(), reloadAsks(), cards()[1]!.getAttribute('aria-selected')]).toEqual([[], false, 'true']);
+});
+
+it('a delete undone while its tab is back and the list is read leaves the charts in their view, and a new period keeps them', async () => {
+  store.rows.set('Set', testSavedView<'condition-set'>({ id: 'Set', name: 'Set', kind: 'condition-set', savedScopeId: 'MEM', context: chartView().context }));
+  await makeChart(false);
+  await saveOver(true);
+  await act(async () => { expect(await views.select('Set')).toMatchObject({ ok: true }); });
+  await settle();
+  expect([chartsOnScreen(), views.selected?.view.id, views.unsavedPanels]).toEqual([2, 'Set', null]);
+  await newTab();
+  const undo = undoable();
+  await removeChart();
+  const { list } = store;
+  let answerList = () => {};
+  const waits = new Promise<void>(resolve => { answerList = resolve; });
+  store.list = async key => { await waits; return list(key); };
+  await click(cards()[0]!);
+  expect([views.unsavedPanels, reloadAsks()]).toEqual(['costly', true]);
+  await act(async () => { expect(await undo()).toMatchObject({ ok: true }); });
+  await act(async () => { answerList(); });
+  await settle();
+  expect([chartsOnScreen(), views.selected?.view.id, views.unsavedPanels, reloadAsks()]).toEqual([2, 'Set', null, false]);
+  act(() => { host.setGlobal({ from: '2026-09-18T09:00:00' }); });
+  await settle();
+  expect([chartsOnScreen(), reloadAsks()]).toEqual([2, false]);
+});
+
+it('My Menu pick from another menu while HW Time has a view selected: «새 뷰로 저장» is disabled with loading reason while read is held, then saves the picked view panels (#4880)', async () => {
+  const otherPanels = {
+    version: 1 as const,
+    instances: [
+      { id: 'chart-other-1', inputs: [], outputs: [], source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'bar' as const, x: { field: 'equipment', type: 'category' as const }, measures: [{ field: 'moduleSeconds' }] } } },
+      { id: 'chart-other-2', inputs: [], outputs: [], source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'line' as const, x: { field: 'equipment', type: 'category' as const }, measures: [{ field: 'moduleSeconds' }] } } },
+    ],
+  };
+  const other = testSavedView<'menu-view'>({
+    ...chartView('Other'),
+    id: 'Other',
+    name: 'Other',
+    kind: 'menu-view',
+    ownerId: host.user.id,
+    myMenu: true,
+    panels: otherPanels,
+  });
+  store.rows.set('Other', other);
+  await act(async () => { await views.update('Other', { name: 'Other' }, { expectedVersion: 1 }); });
+  await settle();
+
+  // Navigate to another menu while Chart stays selected in HW Time.
+  act(() => { host.navigate('/mars/configuration?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&status=all'); });
+  await settle();
+
+  // Hold the by-ID read of Other, then click its row in «내 메뉴».
+  let releaseOther!: () => void;
+  store.getHold.set('Other', new Promise(resolve => { releaseOther = resolve; }));
+  const saveSpy = vi.spyOn(store, 'save');
+  expect(document.querySelector('[data-my-menus]')).not.toBeNull();
+  const otherRow = await waitFor(() => {
+    const link = document.querySelector<HTMLElement>('[data-my-menus] a[aria-label^="Other"]');
+    expect(link).not.toBeNull();
+    return link!;
+  });
+  fireEvent.click(otherRow);
+  await settle();
+
+  // Back on HW Time with Other's read still held: Chart is still selected, «새 뷰로 저장» is disabled with the loading reason, and no store.save is sent.
+  expect(views.selected?.view.id).toBe('Chart');
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const newViewItem = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(newViewItem.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByRole('menu').textContent).toContain('뷰의 패널을 다시 불러오는 중입니다. 끝난 뒤 저장하세요.');
+  fireEvent.click(newViewItem);
+  await settle();
+  expect(saveSpy).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  // Release Other's read: Other opens, then «새 뷰로 저장» creates a copy with Other's panels.
+  await act(async () => { releaseOther(); });
+  await settle();
+  await waitFor(() => { expect(views.selected?.view.id).toBe('Other'); });
+
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const enabledNewView = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(enabledNewView.getAttribute('aria-disabled')).not.toBe('true');
+  await click(enabledNewView);
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.change(dialog.getByLabelText('뷰 이름'), { target: { value: 'OtherCopy' } });
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  const copy = [...store.rows.values()].find(v => v.name === 'OtherCopy');
+  expect(copy?.kind === 'menu-view' ? copy.panels : null).toEqual(otherPanels);
+});
+
+it('My Menu pick into another sidebar tab (no X): «새 뷰로 저장» is disabled with loading reason while read is held, then saves the picked view panels (#4880)', async () => {
+  const otherPanels = {
+    version: 1 as const,
+    instances: [
+      { id: 'chart-other-1', inputs: [], outputs: [], source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'bar' as const, x: { field: 'equipment', type: 'category' as const }, measures: [{ field: 'moduleSeconds' }] } } },
+      { id: 'chart-other-2', inputs: [], outputs: [], source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'line' as const, x: { field: 'equipment', type: 'category' as const }, measures: [{ field: 'moduleSeconds' }] } } },
+    ],
+  };
+  const other = testSavedView<'menu-view'>({
+    ...chartView('Other'),
+    id: 'Other',
+    name: 'Other',
+    kind: 'menu-view',
+    ownerId: host.user.id,
+    myMenu: true,
+    panels: otherPanels,
+  });
+  store.rows.set('Other', other);
+  await act(async () => { await views.update('Other', { name: 'Other' }, { expectedVersion: 1 }); });
+  await settle();
+
+  // Open Configuration by its name in the sidebar: with mainTabs on, it opens a tab of its own with no HW Time selection.
+  await click(control('a, button', 'Configuration'));
+  await waitFor(() => { expect(cards()).toHaveLength(2); });
+
+  // Hold the by-ID read of Other, then click its row in «내 메뉴».
+  let releaseOther!: () => void;
+  store.getHold.set('Other', new Promise(resolve => { releaseOther = resolve; }));
+  const saveSpy = vi.spyOn(store, 'save');
+  const otherRow = await waitFor(() => {
+    const link = document.querySelector<HTMLElement>('[data-my-menus] a[aria-label^="Other"]');
+    expect(link).not.toBeNull();
+    return link!;
+  });
+  fireEvent.click(otherRow);
+  await settle();
+
+  // Arrived on HW Time in the second tab (no X selected) while Other's read is held: «새 뷰로 저장» is disabled with the loading reason, no store.save.
+  expect(views.selected).toBeNull();
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const newViewItem = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(newViewItem.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByRole('menu').textContent).toContain('뷰의 패널을 다시 불러오는 중입니다. 끝난 뒤 저장하세요.');
+  fireEvent.click(newViewItem);
+  await settle();
+  expect(saveSpy).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  // Release Other's read: enabled, and the copy holds Other's panels.
+  await act(async () => { releaseOther(); });
+  await settle();
+  await waitFor(() => { expect(views.selected?.view.id).toBe('Other'); });
+
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const enabledNewView = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(enabledNewView.getAttribute('aria-disabled')).not.toBe('true');
+  await click(enabledNewView);
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.change(dialog.getByLabelText('뷰 이름'), { target: { value: 'OtherTabCopy' } });
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  const copy = [...store.rows.values()].find(v => v.name === 'OtherTabCopy');
+  expect(copy?.kind === 'menu-view' ? copy.panels : null).toEqual(otherPanels);
 });

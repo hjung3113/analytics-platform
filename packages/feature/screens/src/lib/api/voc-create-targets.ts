@@ -1,5 +1,5 @@
-import { vocCreateTargetsSchema } from '@ap/feature-shared';
 import { apiRequest } from './client';
+import { startParser } from './start-parsers';
 
 /** Query key of the targets; the bridge's `availability()` reads the same cache entry. */
 export const VOC_CREATE_TARGETS_QUERY_KEY = ['vocs', 'create-targets'] as const;
@@ -15,7 +15,7 @@ export async function fetchVocCreateTargets(signal?: AbortSignal) {
   const response = await apiRequest(
     'GET',
     '/vocs/create-targets',
-    vocCreateTargetsSchema,
+    startParser((schemas) => schemas.vocCreateTargetsSchema),
     signal ? { signal } : {},
   );
   return response.data.items;

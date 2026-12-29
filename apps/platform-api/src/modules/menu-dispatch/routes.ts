@@ -66,7 +66,7 @@ export const menuQueryDispatchRoutes: FastifyPluginAsync<MenuDispatchRoutesOptio
   // `holdsPlatformPermission` → `checkCapability`, which applies the token scopes.
   // authInHandler (#1972): the disconnect listener is attached before the session lookup, so a preHandler would miss a
   // client that leaves while the session loads.
-  app.post('/', { config: { tokenCallable: true, authInHandler: true } }, async (req, reply) => {
+  app.post('/', { config: { tokenCallable: true, authInHandler: true, sessionMenuQuery: true } }, async (req, reply) => {
     // The client going away cancels the read: handlers that call a slow Source take this signal into the port. Tracked before the
     // authentication await, so a disconnect while the session loads is not missed.
     const abandoned = new AbortController();

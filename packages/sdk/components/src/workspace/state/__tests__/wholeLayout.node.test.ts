@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
+import { readWorkspace } from '../read';
 import type { Command, Ctx, WorkspaceState } from '../types';
 import { carryRaised, carryView, withPlacesOf } from '../wholeLayout';
 import { box, column, draw, frontOf, group, layoutOf, panelsOf, reload, row, stage, visit } from './steps.inputs';
@@ -330,7 +331,7 @@ describe('a row that a preferred height raised', () => {
     });
 
     it('has that height at every step when the first measurement raised it', () => {
-      const opened = reload(begin(), { ...earlier, viewport: null });
+      const opened = readWorkspace(JSON.parse(JSON.stringify(begin())), earlier.spec, { ...earlier, viewport: null });
       expect(height(opened.layout, 'a')).toBe(238);
       const measured = applyCommand(opened, { type: 'restoreRows' }, earlier);
       expect([measured, stage(measured, last)].map(({ layout }) => height(layout, 'a'))).toEqual([430, 430]);
@@ -398,8 +399,9 @@ describe('a row that a preferred height raised', () => {
 
   it('never lowers a row of the whole', () => {
     const [low, high, whole] = [238, 430, 500].map(px => rows([group('p'), 250], [group('a', 'b'), px]));
-    const state = { ...high!, wholeLayout: whole!.layout };
-    expect(carryRaised(low!.layout, state, at(['p', 'a', 'b']).spec)).toBe(state);
+    // The raise is answered, and the whole is taller already.
+    const state = { ...high!, wholeLayout: whole!.layout, preferredSeen: { b: 430 } };
+    expect(carryRaised(low!, state, at(['p', 'a', 'b']))).toBe(state);
   });
 
   it('carries two raised rows, each to the row that holds its panels', () => {

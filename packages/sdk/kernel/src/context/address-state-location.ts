@@ -2,10 +2,12 @@ import {
   addressStateId, ADDRESS_STATE_ID_PATTERN, ADDRESS_STATE_KEY, ADDRESS_STATE_TTL_MS, isAddressStateHref, isRecord, SHARE_SNAPSHOT_HREF_MAX_BYTES,
   type AddressStateStore,
 } from '@ap/contracts';
+import { addressPath, addressStateReference } from './address-state-reference';
 import { createAddressStateCache, type AddressCacheLimits, type AddressCacheRow } from './address-state-cache';
 import { hasPersonalSettings, withPersonalSettings } from '../links/detail-expansion';
 import { isAppPath, type PlatformLocation } from './location';
 import { isBoardPath, isSharePath } from '../registry/registry';
+import { isDropped } from '../platform/main-address-plan';
 
 const COALESCE_MS = 75;
 const INITIAL_RETRY_MS = 1000;
@@ -29,21 +31,8 @@ export function retireAddressStateSession(store: AddressStateStore, userId: stri
   }
 }
 
-export const addressPath = (href: string) => href.split('?')[0] ?? '';
-
 /** Who a history entry's state belongs to: this person on this deployment. */
 export const historyOwner = (deployment: string, userId: string) => JSON.stringify([deployment, userId]);
-
-export function addressStateReference(href: string): { path: string; id: string } | null {
-  const q = href.indexOf('?');
-  if (q < 0) return null;
-  const path = href.slice(0, q);
-  if (isBoardPath(path) || isSharePath(path)) return null;
-  const params = new URLSearchParams(href.slice(q + 1));
-  if (!params.has(ADDRESS_STATE_KEY)) return null;
-  const ids = params.getAll(ADDRESS_STATE_KEY);
-  return { path, id: ids.length === 1 && params.size === 1 ? ids[0] ?? '' : '' };
-}
 
 export type AddressStatePolicy = {
   userId: string;
@@ -324,7 +313,7 @@ export function createAddressStateLocation(options: Options) {
     schedule(0);
   }
 
-  function write(kind: 'push' | 'replace', asked: string, options?: { keepFragment?: boolean; state?: unknown }) {
+  function write(kind: 'push' | 'replace', asked: string, options?: { keepFragment?: boolean; state?: unknown }, deferCommit = false) {
     const policy = livePolicy();
     if (!policy || !allowsWrite(policy, asked)) return;
     const explicit = explicitWindowHref(asked);
@@ -338,12 +327,20 @@ export function createAddressStateLocation(options: Options) {
     }
     const id = addressStateId(href);
     const visible = path + '?' + ADDRESS_STATE_KEY + '=' + id;
-    const sameVisible = base.read() === visible;
+    const before = { url: base.read(), state: base.readState?.() };
     const stamped = { ...(isRecord(state) ? state : {}), apAddr: { v: 1, href, ...(href !== asked && { shown: asked }) }, apAddrOwner: owner };
     if (kind === 'push') base.push(visible, stamped, options);
     else base.replace(visible, { ...options, state: stamped });
     // The same visible address may be restamped when bootstrapping guarded history.
-    if (sameVisible || !admits(policy, href)) return;
+    if (before.url === visible) return;
+    const publish = () => commit(policy, kind, id, href);
+    // Planned writes use the main address's readback, including the resolved logical address.
+    if (deferCommit) return publish;
+    if (!isDropped(kind, before, { url: visible, state: stamped }, { url: base.read(), state: base.readState?.() })) publish();
+  }
+
+  function commit(policy: AddressStatePolicy, kind: 'push' | 'replace', id: string, href: string) {
+    if (!admits(policy, href)) return;
 
     if (replacement && replacement.readyAt <= Date.now()) replacement = undefined;
     if (kind === 'replace' && replacement && replacement.id !== id && !inFlight.has(replacement.id)) {
@@ -359,8 +356,8 @@ export function createAddressStateLocation(options: Options) {
 
   const location: PlatformLocation = {
     read: () => read(livePolicy()),
-    push: (href, state, options) => write('push', href, { ...options, state }),
-    replace: (href, options) => write('replace', href, options),
+    push: (href, state, options) => { write('push', href, { ...options, state }); },
+    replace: (href, options) => { write('replace', href, options); },
     ...(base.readState && { readState: () => base.readState?.() }),
     ...(base.go && { go: (delta: number) => base.go?.(delta) }),
     href: url => base.href(url),
@@ -396,7 +393,14 @@ export function createAddressStateLocation(options: Options) {
   }
 
   return {
-    location, store, observe, read, readReference, sameAddress, isCurrent, allowsWrite, readVisible: () => base.read(), clearCache: cache.clear,
+    location, store, observe, read, readReference, sameAddress, isCurrent, allowsWrite,
+    writeWithDeferredStore: (kind: 'push' | 'replace', href: string, options: { keepFragment?: boolean; state?: unknown }) => write(kind, href, options, true),
+    /** Gives the shown entry another state at the address the browser shows. */
+    restamp(state: unknown) {
+      const raw = base.read();
+      if (raw !== null) base.replace(raw, { keepFragment: true, state });
+    },
+    readVisible: () => base.read(), clearCache: cache.clear,
     /** What is stored for the long address the browser shows of the screen at `url`; the settings window's key stays in it. */
     legacyHref(url: string): { href: string; isVisible: boolean } | undefined {
       const policy = livePolicy();
@@ -414,7 +418,10 @@ export function createAddressStateLocation(options: Options) {
       if (raw === null || !active || !policy) throw new Error('No current state address');
       const fragment = base.readFragment?.() ?? '';
       const sameAddress = () => base.read() === raw && (base.readFragment?.() ?? '') === fragment;
-      const current = resolved(raw, policy);
+      // The browser can keep a long address that should have become short; its copy is short all the same.
+      const long = explicitV1Href(raw);
+      const shown = resolved(raw, policy);
+      const current = shown ?? (isAddressStateHref(long) && admits(policy, long) ? { id: addressStateId(long), href: long } : undefined);
       if (!current) {
         if (isOversizedV1(raw) && admits(policy, raw)) return base.absoluteUrl(withPersonalSettings(raw, false)) + fragment;
         throw new Error('No current state address');
@@ -424,7 +431,7 @@ export function createAddressStateLocation(options: Options) {
       const entry = href === current.href ? current : { id: addressStateId(href), href };
       if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(policy, entry, sameAddress);
       if (!active || !admits(policy, entry.href) || !sameAddress()) throw new Error('Address changed while storing');
-      return base.absoluteUrl(entry === current ? raw : addressPath(raw) + '?' + ADDRESS_STATE_KEY + '=' + entry.id) + fragment;
+      return base.absoluteUrl(entry === shown ? raw : addressPath(raw) + '?' + ADDRESS_STATE_KEY + '=' + entry.id) + fragment;
     },
     start() {
       if (retired) return stop;

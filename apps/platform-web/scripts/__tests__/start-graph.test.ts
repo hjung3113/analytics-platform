@@ -93,9 +93,26 @@ describe('findStartOffenders (#4380)', () => {
     ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],
+    // #4924: response schemas load beside the read that needs them.
+    ['zod', '/repo/node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js'],
     // #4648: the words only the table and the upload code read load with that code.
-    ['table and upload words', '/repo/packages/sdk/components/src/table/messages.ts'],
-    ['table and upload words', 'C:\\repo\\packages\\sdk\\components\\src\\file-attach\\messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/table/messages.ts'],
+    ['component words', 'C:\\repo\\packages\\sdk\\components\\src\\file-attach\\messages.ts'],
+    // #4900: the words of the parts a screen loads with its own code.
+    ['component words', '/repo/packages/sdk/components/src/chart/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/chart/nextAnalysisMessages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/filters/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/drawer/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/activity/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/action-outcome/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/status-change/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/people/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/dock/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/state/statCardMessages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/workspace/panels/messages.ts'],
+    // The page frame loads with the first page; the shell reads only the contexts of `pageHost.ts`.
+    ['page frame', '/repo/packages/sdk/components/src/archetypes/PlatformPage.tsx'],
+    ['page frame', 'C:\\repo\\packages\\sdk\\components\\src\\archetypes\\DrillLayout.tsx'],
     // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
     ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
     ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],
@@ -111,6 +128,8 @@ describe('findStartOffenders (#4380)', () => {
     expect(findStartOffenders({ ...entry, modules: [
       { id: '/repo/packages/sdk/components/src/chart/EChart.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/messages.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/archetypes/pageHost.ts', renderedBytes: 1 },
+      { id: '/repo/packages/sdk/components/src/archetypes/HeaderOverflowItem.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/LazyGlobalContextBar.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/board/start-text.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/context/ScopeSelector.tsx', renderedBytes: 1 },

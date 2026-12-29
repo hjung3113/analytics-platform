@@ -30,6 +30,8 @@
   "contract-task-detail-badges.spec.ts": 1.5,
   "detail-drawer-tab-loop.spec.ts": 4.2,
   "dock-resize-retention.spec.ts": 2.6,
+  "dialog-focus.spec.ts": 5.0,
+  "drawer-focus.spec.ts": 5.0,
   "eqv-onboarding.spec.ts": 4.8,
   "eqv-studio.spec.ts": 3.5,
   "eqv.spec.ts": 2.2,
@@ -60,6 +62,7 @@
   "permission-grants-toolbar.spec.ts": 3.6,
   "popup-search-layout.spec.ts": 4.6,
   "rcc-chart-head.spec.ts": 3.3,
+  "screen-focus.spec.ts": 2.0,
   "sdk-held-surfaces-geometry.spec.ts": 1.0,
   "sdk-held-table-geometry.spec.ts": 1.9
  }

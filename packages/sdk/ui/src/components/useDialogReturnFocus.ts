@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useScopedAutofocus } from './TransientOverlayScope';
+import { isFocusUnclaimed } from '../focusHome';
 
 type FocusEventHandler = (event: Event) => void;
 
@@ -23,7 +24,7 @@ export function useDialogReturnFocus(props: {
   const { onOpenAutoFocus: consumerOpen, onCloseAutoFocus: consumerClose } = props;
   const onOpenAutoFocus = (event: Event) => {
     const active = document.activeElement;
-    if (event.target && active instanceof HTMLElement && active !== document.body) {
+    if (event.target && active instanceof HTMLElement && !isFocusUnclaimed()) {
       openers.current.set(event.target, active);
     }
     consumerOpen?.(event);
@@ -35,8 +36,7 @@ export function useDialogReturnFocus(props: {
     if (event.defaultPrevented || !opener) return;
     // Radix's own default (trigger focus) runs after this handler; check once it has finished.
     queueMicrotask(() => {
-      const active = document.activeElement;
-      if (opener.isConnected && (active === null || active === document.body)) opener.focus();
+      if (opener.isConnected && isFocusUnclaimed()) opener.focus();
     });
   }, 'modal');
   return { onOpenAutoFocus, onCloseAutoFocus };

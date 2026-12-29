@@ -3,7 +3,7 @@ import { isValidElement, useCallback, useContext, useEffect, useId, useLayoutEff
 import { createPortal } from 'react-dom';
 import { formatInstant, type ApiResponse } from '@ap/contracts';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, StatusBadge, TransientOverlayScope } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, StatusBadge, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { PanelFrame } from '../archetypes/Panel';
 import { useGroupedFailureNotice, useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { DockChartPaneId, useDockPendingChart } from '../dock/DockChartHead';
@@ -16,6 +16,7 @@ import { DataTrustIndicatorContent, isQueryTrustNotice } from './DataTrustIndica
 import { emptyCauses, emptyOutcomeText } from './emptyCause';
 import { useOutcomeRecovery } from './OutcomeActions';
 import { useElementSize } from './useElementSize';
+import { ELAPSED_SECONDS, SLOW_SECONDS, usePanelSeconds } from './usePanelSeconds';
 import { classifyOutcome, outcomeDiagnostic, outcomePresentation, outcomeTone } from './outcomePresentation';
 import { chartTrustText, trustCoverageText, trustInstantText, type ChartTrust } from './trustFormat';
 
@@ -39,9 +40,6 @@ export type QueryPanelOptions<T> = {
   | { kind: 'kpi'; columns: readonly string[] }
 );
 
-const ELAPSED_SECONDS = 3;
-const SLOW_SECONDS = 10;
-const SECOND_MS = 1000;
 const KPI_GRID = 'query-kpi-grid grid grid-flow-col auto-cols-fr divide-x divide-border-subtle';
 const PAGE_FLOW_FILL_COLUMN = 'flex flex-auto flex-col';
 const BARS = ['h-1/5', 'h-2/5', 'h-1/3', 'h-1/2', 'h-2/5', 'h-1/5'] as const;
@@ -80,22 +78,6 @@ function PanelPlaceholder<T>({ panel, loading }: { panel: QueryPanelOptions<T>; 
       <SkeletonRows appearance="panel" count={3} size="compact" />
     </div>}
   </div>;
-}
-
-function usePanelSeconds(visible: boolean, cancel?: () => void) {
-  const [elapsed, setElapsed] = useState({ visible, cancel, seconds: 0 });
-  if (elapsed.visible !== visible || elapsed.cancel !== cancel) setElapsed({ visible, cancel, seconds: 0 });
-  useEffect(() => {
-    if (!visible) return;
-    const start = Date.now();
-    const timer = setInterval(() => {
-      const seconds = Math.floor((Date.now() - start) / SECOND_MS);
-      setElapsed({ visible, cancel, seconds });
-      if (seconds >= SLOW_SECONDS) clearInterval(timer);
-    }, SECOND_MS);
-    return () => clearInterval(timer);
-  }, [visible, cancel]);
-  return elapsed.seconds;
 }
 
 function PanelOutcomeDetails({ response, grouped, priorLabel, label, isRefusal, iconOnly, inlineRecovery, onRetry }: {
@@ -201,7 +183,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     const active = previous.ownerDocument.activeElement;
     if (previous.isConnected && !previous.closest('[inert], :disabled')) return;
     lastFocused.current = null;
-    if (active === previous || active === previous.ownerDocument.body) focus();
+    if (active === previous || isFocusUnclaimed(previous.ownerDocument)) focus();
   });
   const [menuOpen, setMenuOpen] = useState(false);
   const handledMenuAction = useRef(false);

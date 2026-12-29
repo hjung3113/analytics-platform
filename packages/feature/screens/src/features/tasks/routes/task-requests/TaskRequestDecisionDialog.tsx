@@ -13,6 +13,7 @@ import {
   Textarea,
   useFormSurface,
   useValidatedSubmit,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { Loader2 } from 'lucide-react';
 import * as React from 'react';
@@ -191,9 +192,10 @@ export function TaskRequestDecisionDialog({
     if (!isBlocked) return;
     const active = document.activeElement;
     if (
-      !active ||
-      active === document.body ||
+      isFocusUnclaimed() ||
       active === submitRef.current ||
+      // The dialog holds the focus of a field that was off while the decision was sent (#4968).
+      active === submitRef.current?.closest('[role="dialog"]') ||
       (active instanceof HTMLButtonElement && active.disabled)
     ) {
       cancelRef.current?.focus();

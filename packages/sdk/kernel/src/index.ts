@@ -12,7 +12,7 @@ export type { CarryProof } from './platform/return-origin';
 export { RETURN_CONTEXT_LABELS, PlatformLink, PlatformProvider, usePlatform, usePlatformOptional, useRecentLinks, useRecentVisits, useScopeValidationId, useUnsavedGuard, type MenuPlatform, type AccessRequestSlot, type AccessRequestState, type AnalysisActionsProps, type AnalysisActionsSlot, type DroppedSelection, type FeatureEntry, type FeatureSlot, type HomeTodoSlot, type ObjectLink, type ObjectLinkOptions, type ObjectSelectionLink, type ObjectSelectionLinkOptions, type LinkOptions, type LinkResolution, type SelectionLinkResolution, type NavCountsSlot, type NotificationsSlot, type PlannedSpace, type PlatformSlots, type Recent, type ReturnContextKey, type ReturnOrigin, type ScopeControlSlot, type SpaceNavSectionSlot, type ScopeState, type Toast, type ToastAction, type ToastOptions, type UndeclaredMenu, type UndeclaredMenusSlot, type VocComposeContext, type VocComposeContextItem, type VocAvailability, type VocComposeProps, type VocComposeSlot } from './platform/platform';
 export type { UnsavedGuardOptions } from './platform/navigationGuard';
 export { useSavedViewSupport, diagnoseSavedView } from './saved-view';
-export { useTabWork, type PlaceDestination, type TabWork, type WorkLoses } from './platform/useTabWork';
+export { useTabWork, type PlaceDestination, type TabWork, type WorkFacts, type WorkLoses } from './platform/useTabWork';
 export { useSavedViewPanels, type SavedViewPanelsOutcome, type UnsavedPanels } from './saved-view/useSavedViewPanels';
 export { useSavedViewOpened } from './saved-view/useSavedViewOpened';
 export { followInput, followInstead, freePanelId, holdInput, holdsSelection, namesInstance, resolveHeldInputs } from './saved-view/panel-graph';
@@ -26,6 +26,7 @@ export { useEndpointRefreshEpoch, useEntityAudit, useEntityQuery, useMenuFetch, 
 export { useProtectedPlatformQuery, type ProtectedPlatformQueryOptions } from './query/protected-query';
 export { useProtectedRead, type ProtectedRead, type ProtectedReadOptions } from './query/protected-read';
 export { useProtectedCursorList, type ProtectedCursorList, type ProtectedCursorListOptions } from './query/cursor-paging';
+export { useProtectedChunks, type ProtectedChunkDescriptor, type ProtectedChunkPart, type ProtectedChunks, type ProtectedChunksOptions } from './query/chunks';
 export { CONTEXT_LABELS } from './context/contextLabels';
 export {
   CUSTOM_GROUP_LABELS, createRegistry, isBoardPath, PAGE_TYPE_LABELS, pathFor, routeParamNames, RegistryError,

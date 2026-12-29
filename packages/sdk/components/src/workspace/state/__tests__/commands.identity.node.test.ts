@@ -221,7 +221,9 @@ it.each(cases)('reset and the preset in use keep the default arrangement as it i
     const settled = applyCommand(initial, command, ctx);
     expect(settled.layout, command.type).toEqual(initial.layout);
     expect(applyCommand(settled, command, ctx), command.type).toBe(settled);
-    expect(settled, `${command.type} of the opened state`).toBe(initial);
+    // With steps, a reset also says so for the other steps (#4748).
+    if (command.type === 'reset' && ctx.spec.awayIds) expect(settled).toStrictEqual({ ...initial, declared: initial.preset });
+    else expect(settled, `${command.type} of the opened state`).toBe(initial);
   }
 });
 
@@ -244,7 +246,7 @@ it.each([
 
 it('reset clears a remembered shared row, and a Stack reset records a preference not seen before', () => {
   expect(applyCommand({ ...initial, sharedRows: { row: { height: 500 } } }, { type: 'reset' }, ctx)).toStrictEqual(initial);
-  const stack: Ctx = { ...ctx, spec: { ...ctx.spec, initialMode: 'stack', preferredHeights: new Map([['a', 420]]) } };
+  const stack: Ctx = { ...ctx, spec: { ...ctx.spec, initialMode: 'stack', preferredHeights: new Map([['a', 420]]), rowPreferred: node => node.type === 'group' && node.panels.includes('a') ? 420 : undefined } };
   const { preferredSeen, ...unseen } = initializedWorkspace(stack);
   expect(preferredSeen).toEqual({ a: 420 });
   expect(applyCommand(unseen, { type: 'reset' }, stack).preferredSeen).toEqual({ a: 420 });

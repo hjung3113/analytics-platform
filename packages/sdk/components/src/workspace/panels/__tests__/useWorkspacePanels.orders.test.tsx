@@ -57,8 +57,8 @@ function Panels() {
   const depth = depthOf(platform.pageParam);
   panels = useWorkspacePanels(RULES, { depth, depthOf });
   const [table, setTable] = useState(tableKept);
-  useSavedViewTableState('rows', { value: table, ready: true, apply: value => { tableKept = value; setTable(value); } });
-  regroup = value => { tableKept = value; setTable(value); };
+  const rowsTable = useSavedViewTableState('rows', { personal: table, personalReady: true });
+  regroup = value => { if (!rowsTable.edit(value)) { tableKept = value; setTable(value); } };
   return null;
 }
 function Frame() {

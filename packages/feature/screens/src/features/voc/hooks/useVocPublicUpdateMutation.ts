@@ -18,16 +18,19 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 //
 // On 201: hook refreshes source/recovery queries; caller clears its draft.
 
-import { apiClient } from '../../../lib/api/client';
+import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
+import { parseConversationReceipt } from './parseConversationReceipt';
+import { useVocConversationMutation } from './useVocConversationMutation';
 import type {
   ReporterFacingStatusEnum,
   VocDetailEnvelope,
   VocSummaryEnvelope,
 } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
-import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -46,6 +49,8 @@ export interface PublicUpdateVars {
   vocId: string;
   /** voc.updated_at for If-Match concurrency guard */
   ifMatch: string;
+  /** Draft-content idempotency key supplied by the composer (#4858). */
+  idempotencyKey?: string;
   body: PublicUpdateBody;
 }
 
@@ -81,24 +86,30 @@ export function useVocPublicUpdateMutation(
   args: UseVocPublicUpdateMutationArgs = {},
 ): VocPublicUpdateMutationResult {
   const { onSuccess, onError } = args;
-  const queryClient = useQueryClient();
 
-  return useMutation<PublicUpdateSuccess, ApiError, PublicUpdateVars>({
-    mutationFn: async ({ vocId, ifMatch, body }) => {
-      const res = await apiClient<PublicUpdateSuccess>('POST', apiPath`/vocs/${vocId}/public-updates`, {
-        body,
-        ifMatch,
-        // Idempotency-Key is auto-minted by apiClient for POST/PATCH/DELETE
-      });
+  return useVocConversationMutation<PublicUpdateSuccess, PublicUpdateVars>({
+    mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
+      const res = await apiRequest(
+        'POST',
+        apiPath`/vocs/${vocId}/public-updates`,
+        parseConversationReceipt('public_update', vocId),
+        {
+          body,
+          ifMatch,
+          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+        },
+      );
       return res.data;
     },
-    onSuccess: (data, variables) => {
+    afterApply: (queryClient, data, variables, applied) => {
       void invalidateRecovery(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['voc', variables.vocId] });
+      void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(variables.vocId) });
       void queryClient.invalidateQueries({ queryKey: ['vocs'] });
-      invalidateNavCounts(queryClient);
-      onSuccess?.(data, variables);
+      if (!applied || (data?.voc !== undefined && 'title' in data.voc)) {
+        invalidateNavCounts(queryClient);
+      }
     },
+    ...(onSuccess ? { onSuccess } : {}),
     ...(onError ? { onError } : {}),
   });
 }

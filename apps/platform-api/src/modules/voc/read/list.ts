@@ -150,7 +150,7 @@ export function createVocListReaders(deps: VocReadServiceDeps) {
     assertTabForView(view, tab);
 
     // ── 2b. pin_voc_id cross-view validation (#383) ──────────────────────────
-    const pinVocId = query.pin_voc_id;
+    const pinVocId = query.pin_voc_id?.toLowerCase();
     if (pinVocId !== undefined && view !== 'triage') {
       throw new HttpError('validation.failed', 'pin_voc_id is only valid for view=triage', {
         fields: [{ path: ['pin_voc_id'], code: 'invalid_for_view' }],

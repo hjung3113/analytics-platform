@@ -1,7 +1,7 @@
 import { useCallback, type ReactNode } from 'react';
 import type { GroupMember, PeopleSearch } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { PEOPLE_MESSAGES } from './messages';
 import { NamedEntityPicker, type EntityPickerProps } from './EntityPicker';
 import { readablePersonText } from './readablePersonText';
 
@@ -30,7 +30,7 @@ const asEntity = (person: GroupMember) => ({
 });
 
 export function PersonPicker({ value, onChange, search, initialOptions, ...props }: PersonPickerProps) {
-  const message = useMessages(COMPONENTS_MESSAGES);
+  const message = useMessages(PEOPLE_MESSAGES);
   const searchEntities = useCallback(async (query: string, signal: AbortSignal) =>
     (await search(query, signal)).map(asEntity), [search]);
   return <NamedEntityPicker {...props} value={value ? asEntity(value) : null}

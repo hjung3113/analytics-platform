@@ -1,14 +1,15 @@
 import { itemAt } from '../../itemAt';
 import { activate, flattenOf, insert, removePanels, type Share } from '../../dock/engine/edit';
 import { CAP, FULL, rebase, sumWeights } from '../../dock/engine/shares';
+import { sizeOf } from '../../dock/engine/rowLimit';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, type FreeBranch, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { namesOf } from './lending';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
-import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, sharedDeclaration, unsizeSharedRows } from './rows';
-import { alreadyShown, carryRaised, carryWhole, project, wholeOf, withWhole, without } from './wholeLayout';
+import { allocateStackRows, applyRowMinimums, automaticRows, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, presetEnteringWeights, restoreSharedRowHeights, samePanels, sharedDeclaration } from './rows';
+import { alreadyShown, carryRaised, carryWhole, heldBy, keepLimits, notLowered, project, wholeOf, withWhole, without } from './wholeLayout';
 import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
 const half: Share = { ofTarget: FULL / 2 };
@@ -34,7 +35,7 @@ function sharedNode(ids: string[], widths: Record<string, number> | undefined): 
   };
 }
 
-function indexAfter(rows: ReturnType<typeof layoutRows>, ids: ReadonlySet<string>, spec: WorkspaceSpec): number {
+function indexAfter(rows: StackRow[], ids: ReadonlySet<string>, spec: WorkspaceSpec): number {
   const lastPredecessor = rows.reduce((last, { node }, index) =>
     panelOrder(node).some((id) => ids.has(id) || spec.below?.includes(id)) ? index : last, -1);
   return lastPredecessor < 0 ? rows.length : lastPredecessor + 1;
@@ -45,10 +46,11 @@ function applySharedArrival(
   declaration: SharedRow,
   arrivals: string[],
   state: WorkspaceState,
-  spec: WorkspaceSpec,
+  ctx: Ctx,
   order: readonly SharedRow[],
   protectedIds: ReadonlySet<string>,
 ): { layout: Layout; reserved: boolean } {
+  const { spec } = ctx;
   const rows = layoutRows(layout);
   const matching = rows.findIndex(({ node }) => sharedDeclaration(node, [declaration])?.id === declaration.id
     && !panelOrder(node).some((id) => protectedIds.has(id) || state.memory?.marked?.includes(id)));
@@ -66,15 +68,15 @@ function applySharedArrival(
   const without = old ? removePanels(layout, new Set(existing)).layout : layout;
   // The saved layout can hold nothing but this row's members, and the arriving primary must still be placed.
   if (!without) return { layout: layout.mode === 'fit' ? { mode: 'fit', root: node }
-    : { mode: 'stack', rows: [{ node, ...(old?.px !== undefined && { px: old.px }) }] }, reserved };
+    : { mode: 'stack', rows: [{ node, ...sizeOf(old ?? {}) }] }, reserved };
   const index = order.indexOf(declaration);
   const predecessorIds = new Set(order.slice(0, index).flatMap(({ panels }) => [...panels]));
   const beforeOrdinary = spec.below?.length || index > 0;
   const at = beforeOrdinary
     ? indexAfter(layoutRows(without), predecessorIds, spec)
     : matching >= 0 ? matching : layoutRows(without).length;
-  const px = reserved ? NEW_ROW_HEIGHT : old?.px;
-  return { layout: insert(without, node, { rowAt: at, px }, memory?.share ? { exact: memory.share } : half).layout, reserved };
+  const size = sizeOf((reserved ? answerRow({ node: singleGroup(spec.primaryId) }, NEW_ROW_HEIGHT, ctx) : old) ?? {});
+  return { layout: insert(without, node, { rowAt: at, ...size }, memory?.share ? { exact: memory.share } : half).layout, reserved };
 }
 
 /**
@@ -288,9 +290,12 @@ function canonicalPlacementMemory(memory: PlacementMemory | undefined): Placemen
     ? memory : canonical;
 }
 
+/** `edited`: a command changed the layout, and this stage ends it. */
+export type Staging = { origin?: RowHeightOrigin; edited?: boolean };
+
 /** Resolve the current panel set before applying final constraints. */
 export function reconcileStage(
-  state: WorkspaceState, ctx: Ctx, known = new Set(ctx.spec.panelIds), origin: RowHeightOrigin = 'live',
+  state: WorkspaceState, ctx: Ctx, known = new Set(ctx.spec.panelIds), { origin = 'live', edited = false }: Staging = {},
 ): WorkspaceState {
   const { spec } = ctx;
   const removal = removeDeparted(state, spec, known);
@@ -366,7 +371,7 @@ export function reconcileStage(
     awaiting.delete(id);
   }
   let fittedSharedArrival = false;
-  const arrivedShared = new Set<string>();
+  const reservedShared = new Set<string>();
   const placed = new Set(opened.whole ? layoutPanelOrder(opened.whole) : []);
   const sharedRows = spec.sharedRows ?? [];
   for (const declaration of sharedRows) {
@@ -379,8 +384,8 @@ export function reconcileStage(
       for (const id of newMembers) awaiting.delete(id);
       continue;
     }
-    const { layout: arranged, reserved } = applySharedArrival(layout, declaration, newMembers, state, spec, sharedRows, restored);
-    if (!reserved) for (const id of newMembers) arrivedShared.add(id);
+    const { layout: arranged, reserved } = applySharedArrival(layout, declaration, newMembers, state, ctx, sharedRows, restored);
+    if (reserved) for (const id of newMembers) reservedShared.add(id);
     fittedSharedArrival ||= arranged !== layout && arranged.mode === 'fit';
     layout = arranged;
     for (const id of newMembers) awaiting.delete(id);
@@ -417,21 +422,20 @@ export function reconcileStage(
   }
   // With steps, the screen of another step says nothing about the height of a row nobody placed.
   layout = carryRows(spec.awayIds ? opened.layout : state.layout, layout, spec);
-  let departed = false;
-  // With steps, the rows left have their heights from the whole layout.
-  if (!spec.awayIds && !ordinary.length && layout.mode === 'stack' && state.layout.mode === 'stack') {
-    const current = new Set([...layoutPanelOrder(layout), ...awaiting]);
-    departed = removal.before.some((id) => !current.has(id));
-  }
-  if (departed || arrivedShared.size) {
-    layout = unsizeSharedRows(layout, state, spec, ({ node }) => departed || panelOrder(node).some(id => arrivedShared.has(id)));
-  }
-  const sized = allocateStackRows({ ...state, layout }, ctx, { origin });
-  const whole = spec.awayIds && opened.whole ? carryRaised(layout, { ...sized, wholeLayout: opened.whole }, spec).wholeLayout : undefined;
-  layout = sized.layout;
+  // A raise counts from what the screen drew. The whole layout can hold the same height with a limit of another moment.
+  if (spec.awayIds) layout = keepLimits(layout, state.layout, ctx);
+  // A height is the answer of the row as it will be, so the split panels are in it first.
   for (const [id, split] of splits) {
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
   }
+  const divided = layout;
+  const { layout: arranged, heights } = restoreSharedRowHeights(layout, state, ctx, reservedShared, restored, spec.awayIds ? opened.whole : null, origin);
+  layout = arranged;
+  const priorWaits = state.layout.mode === 'stack' ? state.layout.rows.filter(({ px }) => px === undefined) : [];
+  const shares = !edited && priorWaits.length && !automaticRows({ ...state, layout }, spec) ? presetEnteringWeights({ ...state, layout }, spec) : undefined;
+  const waits = ({ node }: StackRow) => shares !== undefined && priorWaits.some(old => samePanels(old.node, node));
+  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits, arrivingTabs: new Set(ordinary), restoring: heights });
+  layout = sized.layout;
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.
     // With steps, only an older version wrote them, and the screen of one step does not say that a place is gone.
@@ -460,7 +464,12 @@ export function reconcileStage(
   const memory = canonicalPlacementMemory(departures === oldRecords && keptMarks === marked && receivers === oldReceivers
     ? oldMemory : { marked: keptMarks, departures, receivers });
 
-  const staged = applyRowMinimums({ ...sized, layout }, spec);
+  const raised = applyRowMinimums({ ...sized, layout }, ctx);
+  // Without steps, a part of a row that this stage divided can take the remembered height too. That does not lower the part either.
+  const onScreen = keepLimits(raised.layout, state.layout, ctx);
+  const kept = spec.awayIds ? onScreen : notLowered(onScreen, divided, ctx);
+  const staged = kept === raised.layout ? raised : { ...raised, layout: kept };
+  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout: arranged }, { ...staged, wholeLayout: opened.whole }, ctx, waits).wholeLayout : undefined;
   // A panel nobody placed is opened again at every stage. When that gives the arrangement on screen, the screen stays, with its front tabs.
   const final = spec.awayIds && staged.layout !== state.layout && alreadyShown(staged.layout, state.layout) ? { ...staged, layout: state.layout } : staged;
   const { memory: _memory, wholeLayout: _whole, ...base } = final;
@@ -468,7 +477,7 @@ export function reconcileStage(
   // A step is no edit, so the whole keeps every place. Only an arrival whose own record or mark says where it was enters it.
   const recorded = arrivals.some(id => restored.has(id) || marked?.includes(id));
   const next = !whole ? shown
-    : recorded ? carryWhole(shown, shown, spec) : withWhole(shown, whole);
+    : recorded ? carryWhole(shown, shown, spec, undefined, undefined, heldBy(state)) : withWhole(shown, whole);
   return final.layout === state.layout && final.preferredSeen === state.preferredSeen && memory === oldMemory && next.wholeLayout === state.wholeLayout
     ? state : next;
 }

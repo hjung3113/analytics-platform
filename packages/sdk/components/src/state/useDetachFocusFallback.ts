@@ -1,4 +1,5 @@
 import { useCallback, useInsertionEffect, useLayoutEffect, useRef } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 
 /**
  * Keeps keyboard focus from dropping to `document.body` when a conditionally rendered control (or a portaled layer it opened)
@@ -6,6 +7,11 @@ import { useCallback, useInsertionEffect, useLayoutEffect, useRef } from 'react'
  *
  * Reads `document.activeElement` at the moment React detaches the watched ref (before DOM removal) and, if the focused node is
  * actually disconnected and nothing else claimed focus in the same commit, moves focus via `onFallback` in a layout effect.
+ *
+ * For a named neighbour that takes the focus of one control. For an area that stays and takes whatever focus is lost inside it, use
+ * `useFocusHome` of `@ap/ui`.
+ *
+ * Call it in a component that outlives the watched node and renders in the commit that removes it: the layout effect runs only then.
  */
 export function useDetachFocusFallback(
   onFallback: () => void,
@@ -43,7 +49,7 @@ export function useDetachFocusFallback(
     const entry = lost.current;
     lost.current = null;
     if (!entry) return;
-    if (entry.active.isConnected || document.activeElement !== document.body) return;
+    if (entry.active.isConnected || !isFocusUnclaimed()) return;
     fallbackRef.current();
   });
 

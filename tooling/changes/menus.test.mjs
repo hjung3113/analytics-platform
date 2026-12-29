@@ -35,6 +35,13 @@ test('invalid menu fragments name the file', () => withRepo((root) => {
     ['10.md', 'bump: patch\nnote\n', /bullet/],
     ['notes.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
     ['0.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
+    ['04934.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
+    ['4934-.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
+    ['4934_x.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
+    ['4934-Strip.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
+    ['strip.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
+    ['4934--a.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
+    ['4934-a-.md', 'bump: patch\n- 설명\n', /expected <issue>\.md/],
   ]) {
     writeFileSync(join(dir, 'changes', file), text);
     assert.throws(() => checkMenuFragments(root), pattern, file);
@@ -81,6 +88,20 @@ test('release applies the highest bump once and prepends issue lines in order', 
   assert.match(readFileSync(join(other, 'package.json'), 'utf8'), /"version": "0\.3\.10"/);
   assert.equal(readdirSync(join(dir, 'changes')).length, 0);
   assert.equal(releaseMenuChangelogs(root, '2026-11-27').length, 0);
+}));
+
+test('several <issue>-<name>.md files for one issue fold in stable order with highest bump and delete all', () => withRepo((root) => {
+  const dir = writeMenu(root);
+  mkdirSync(join(dir, 'changes'));
+  writeFileSync(join(dir, 'changes/4934-strip.md'), fragment('patch', '스트립'));
+  writeFileSync(join(dir, 'changes/4934-panel.md'), fragment('minor', '패널'));
+  writeFileSync(join(dir, 'changes/4934.md'), fragment('patch', '기본'));
+  assert.equal(checkMenuFragments(root).length, 3);
+  releaseMenuChangelogs(root, '2026-12-29');
+  assert.match(readFileSync(join(dir, 'package.json'), 'utf8'), /"version": "0\.12\.0"/);
+  const log = readFileSync(join(dir, 'CHANGELOG.md'), 'utf8');
+  assert.ok(log.includes('## 0.12.0 — 2026-12-29\n\n- (#4934) 패널\n- (#4934) 스트립\n- (#4934) 기본\n\n## 0.11.34 — 2026-11-26'), log);
+  assert.equal(readdirSync(join(dir, 'changes')).length, 0);
 }));
 
 test('platform/<feature> packages follow the same fold', () => withRepo((root) => {

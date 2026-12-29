@@ -2368,6 +2368,15 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
   const bound = (page: Page, index: number, name: 'aria-valuemin' | 'aria-valuemax') => rowSeparators(page).nth(index).getAttribute(name).then(Number);
   const stored = async (page: Page) => (await page.evaluate(pattern => Object.entries(localStorage).filter(([key]) => new RegExp(pattern).test(key)), STORE.source)) // O-1 owner decision
     .map(([key, value]) => storedPercent({ getItem: () => value }, key)!); // O-1 owner decision
+  /**
+   * The stored row heights inside each separator's range. A height the person did not drag is stored whole and drawn no higher than the
+   * visible area (06 §12.8, #3660), so the stored number can be higher than the drawn one.
+   */
+  const storedInRange = async (page: Page) => {
+    const ranges = await rowSeparators(page).evaluateAll(items => items.map(item => [Number(item.getAttribute('aria-valuemin')), Number(item.getAttribute('aria-valuemax'))] as const));
+    const rows: number[] | undefined = (await stored(page))[0]?.rows;
+    return rows?.map((px, index) => Math.max(ranges[index]![0], Math.min(px, ranges[index]![1])));
+  };
   const cycleRequests = (page: Page) => page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query')
     .filter(entry => /^analytics\.cycle\.(kpi|trend|dist|slow)$/.test(String((entry as PerformanceMark).detail?.endpoint))).length);
   const near = (actual: number, expected: number, tolerance = ROUNDING) => Math.abs(actual - expected) <= tolerance;
@@ -2641,7 +2650,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     await expect(group.getByRole('tab')).toHaveCount(2);
     const rows = await rowPx(page);
     // Let the 300 ms layout save flush first, so the snapshot holds the stack state rather than the value before it.
-    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows }]);
+    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack' }]);
+    await expect.poll(() => storedInRange(page)).toEqual(rows);
     const snapshot = JSON.stringify(await stored(page));
     await startMouseDrag(page, group.locator('.dv-void-container'));
     await expect(dropStrip(page)).toHaveCount(0);
@@ -2773,9 +2783,20 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     // that still has a range, or on the first one when none does.
     const ranges = await rowSeparators(page).evaluateAll(items => items.map(item => Number(item.getAttribute('aria-valuemax')) - Number(item.getAttribute('aria-valuemin'))));
     const movable = Math.max(0, ranges.findIndex(range => range > 0));
+    // Nobody moved anything yet, so nothing is stored.
+    expect(await stored(page)).toEqual([]);
     await rowSeparators(page).nth(movable).focus();
     await page.keyboard.press(ranges[movable]! > 0 ? 'ArrowUp' : 'ArrowDown');
-    await expect.poll(async () => (await stored(page))[0]?.rows).toEqual(await rowPx(page));
+    // The moved row is stored as drawn; the others keep their exact declared height (preferredHeight + 40px strip: trend 460, summary/distribution 480, slow 460).
+    const declaredRows = [460, 480, 460];
+    await expect.poll(async () => (await stored(page))[0]?.rows?.[movable]).toBe((await rowPx(page))[movable]);
+    // This pane is too short for the heights the other rows ask for: they keep their exact declared height in storage while drawn lower.
+    const drawn = await rowPx(page);
+    const expectedStored = declaredRows.map((px, index) => (index === movable ? drawn[index]! : px));
+    expect((await stored(page))[0]?.rows).toEqual(expectedStored);
+    const lowered = expectedStored.map((px, index) => index !== movable && px > drawn[index]!);
+    expect(lowered).toEqual(drawn.map((_, index) => index !== movable));
+    expect(await storedInRange(page)).toEqual(await rowPx(page));
     expect(await boardTabLabels()).toEqual(labels);
     expect(await boardKey()).toBe(board);
     // The board's own boundaries keep their percent contract: same values, never a px range.
@@ -3105,6 +3126,25 @@ test.describe('분석 보드 최소화·복원 (#893 893c)', () => {
     await expect(chip(page)).toHaveCount(0);
   });
 
+  test('넓은 보드를 최소화했다 되돌리면 한 묶음으로 모이지 않고 원래 두 칸으로 바로 나온다 (#4978)', async ({ page }) => {
+    await openSeededBoard(page);
+    await page.getByRole('button', { name: '최소화' }).click();
+    await expect(chip(page)).toBeVisible();
+    await page.evaluate(() => {
+      const strips: number[] = [];
+      Object.assign(window, { strips });
+      const look = () => {
+        const dock = document.querySelector('[data-dock-layout]');
+        if (dock && dock.getClientRects().length > 0) strips.push(dock.querySelectorAll('[role="tablist"]').length);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await chip(page).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { strips: number[] }).strips.length)).toBeGreaterThan(5);
+    expect(new Set(await page.evaluate(() => (window as unknown as { strips: number[] }).strips))).toEqual(new Set([2]));
+  });
+
   test('반복 왕복은 history 항목을 늘리지 않고, 명시적 최소화는 칩으로, 자동 최소화는 목적지로 포커스를 준다', async ({ page }) => {
     await openSeededBoard(page);
     const length = () => page.evaluate(() => history.length);
@@ -3329,7 +3369,7 @@ test.describe('분석 보드 창 (#893 893d)', () => {
     await page.getByRole('menuitem', { name: '왼쪽 위' }).click();
     const before = await box(windowFrame(page));
     // The window stops under the ordinary screen's page header and never covers it (UX-3).
-    const head = await box(page.locator('[data-page-sticky-header] > header'));
+    const head = await box(page.locator('[data-page-sticky-header] header'));
     expect(before.y).toBeGreaterThanOrEqual(Math.round(head.y + head.height));
     await expect(mainHeading(page)).toBeVisible();
     await page.getByRole('button', { name: '최대화', exact: true }).click();

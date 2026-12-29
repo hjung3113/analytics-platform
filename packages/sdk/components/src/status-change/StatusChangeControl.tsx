@@ -3,9 +3,10 @@ import { useI18n, useMessages } from '@ap/kernel';
 import {
   Button, DecisionReasonField, FormSurfaceHost, FormSurfaceSubmit, useFormSurface, FormField, Input, Label, RadioGroup, RadioGroupItem, StatusBadge,
   requiredDecisionReasonError, type Tone,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { useDetailReading } from '../drawer/DetailRegions';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { STATUS_CHANGE_MESSAGES } from './messages';
 
 export interface StatusChangeFields {
   values: Readonly<Record<string, string>>;
@@ -129,8 +130,8 @@ const CLOSED: State = { panel: null, locked: false, focus: null };
 const INVALID_CONTROL = '[aria-invalid="true"]:not(:disabled)';
 
 function isParkedFocus(control: HTMLElement): boolean {
-  const { activeElement, body } = control.ownerDocument;
-  return activeElement === body || activeElement === control.closest('[role="dialog"]');
+  const { activeElement } = control.ownerDocument;
+  return isFocusUnclaimed(control.ownerDocument) || activeElement === control.closest('[role="dialog"]');
 }
 
 /** Values belong to the selection (choosing another target clears them), so a chosen target is the panel's input. */
@@ -246,7 +247,7 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
   const { current, disabled, disabledReason, targets, triggerLabel, onSubmit, messages, confirmDiscard = true, allowDeferred } = props;
   const reading = useDetailReading();
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(STATUS_CHANGE_MESSAGES);
   const id = useId();
   const triggerId = `${id}-trigger`;
   const panelId = `${id}-panel`;
@@ -345,8 +346,8 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
       return;
     }
 
-    const { activeElement, body } = control.ownerDocument;
-    const dropped = activeElement === body;
+    const { activeElement } = control.ownerDocument;
+    const dropped = isFocusUnclaimed(control.ownerDocument);
     if (!dropped && !control.contains(activeElement)) return;
     if (!form) (triggerRef.current ?? statusRef.current)?.focus();
     else if (settledFeedback.target !== undefined || invalid) invalidTarget?.focus();

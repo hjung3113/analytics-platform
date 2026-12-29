@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import { standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
+import { LIMIT } from '../../../dock/engine/rowLimit';
+import { layoutForDisplay, layoutRows } from '../rows';
+import { serializePreference, standaloneWorkspaceKeys, type PanelWorkspaceStorage } from '../storage';
 import { holdWorkspace, readWorkspaceRecord } from '../store';
 import type { WorkspaceState } from '../types';
 import { initializedWorkspace } from '../read';
@@ -114,7 +116,7 @@ it('tolerates denial of access to the browser storage object itself', () => {
   }
 });
 
-it.each([{ type: 'reset' }, { type: 'preset', id: 'base' }] as const)('writes nothing, marks no edit and keeps the view for a $type that changes nothing while no row height is capped (#3580)', command => {
+it.each([{ type: 'reset' }, { type: 'preset', id: 'base' }] as const)('writes nothing, marks no edit and keeps the view for a $type that changes nothing while no row height is limited (#3580)', command => {
   vi.useFakeTimers();
   const setItem = vi.fn();
   const onView = vi.fn();
@@ -147,7 +149,7 @@ it.each([
   { command: { type: 'preset', id: 'base' }, held: 'stored' },
   { command: { type: 'reset' }, held: 'in memory' },
   { command: { type: 'preset', id: 'base' }, held: 'in memory' },
-] as const)('shows a $command.type that only removes the row height caps without a write or an edit ($held)', ({ command, held }) => {
+] as const)('shows a $command.type that only gives the rows other limits without a write or an edit ($held)', ({ command, held }) => {
   vi.useFakeTimers();
   const setItem = vi.fn();
   const onView = vi.fn();
@@ -155,14 +157,21 @@ it.each([
   const handle = holdWorkspace(paneKeys, { getItem: () => null, setItem }, onView);
   try {
     const env = testEnv(paneKeys);
-    const spec = { ...env.spec, initialMode: 'stack' as const };
-    const opened = initializedWorkspace({ spec, viewport: null });
-    handle.present({ ...testView(opened, null, null), caps: { visible: 400, capped: new Set([0]) } }, { ...env, spec });
-    handle.dispatch([command], () => null);
+    const spec = { ...env.spec, initialMode: 'stack' as const, rowPreferred: () => 600, preferredHeights: new Map(env.spec.panelIds.map(id => [id, 600])) };
+    const viewport = { visible: 900, fitBaseline: 860, oneRow: 300 };
+    const opened = initializedWorkspace({ spec, viewport });
+    // The preferences gave the rows 600, drawn up to 400 since an opening there. The command comes at 900, so it gives the rows no limit.
+    const limited: WorkspaceState = { ...opened, layout: { mode: 'stack', rows: layoutRows(opened.layout).map(row => ({ ...row, [LIMIT]: 400 })) } };
+    const drawn = (state: WorkspaceState | undefined) => state && layoutRows(layoutForDisplay(state, { spec, viewport }, 900)).map(({ px }) => px);
+    expect(drawn(limited)).toEqual(layoutRows(opened.layout).map(() => 400));
+    handle.present(testView(limited, null, null), { ...env, spec });
+    handle.dispatch([command], () => viewport);
     vi.runAllTimers();
     expect(onView).toHaveBeenCalledOnce();
-    expect(handle.newest()).toMatchObject({ caps: null, edit: null });
-    expect(handle.newest()?.state).toBe(opened);
+    expect(handle.newest()?.edit).toBeNull();
+    expect(handle.newest()?.state).toStrictEqual(opened);
+    expect(drawn(handle.newest()?.state)).toEqual(layoutRows(opened.layout).map(() => 600));
+    expect(serializePreference(limited)).toBe(serializePreference(opened));
     expect(setItem).not.toHaveBeenCalled();
   } finally {
     handle.release();

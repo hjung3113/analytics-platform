@@ -1,5 +1,5 @@
 # Dependency update bot (#1982). Owner decision 2026-11-13: once a week, one grouped PR per ecosystem.
-# Handling rule: .agents/conductor/PROFILE.md §Flow «Bot PRs».
+# Handling rule: .agents/conductor/lead.md §Lead duties.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -26,6 +26,10 @@ updates:
       - dependency-name: "@tanstack/react-query"
         update-types: ["version-update:semver-minor", "version-update:semver-patch"]
       - dependency-name: "@tanstack/react-virtual"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "@formkit/auto-animate"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "echarts"
         update-types: ["version-update:semver-minor", "version-update:semver-patch"]
     groups:
       npm-minor-patch:

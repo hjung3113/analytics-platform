@@ -6,9 +6,12 @@ import { useMeBridge } from '../../../../lib/api/me';
 import { useManagedSystem } from '../../../../lib/cross-system/useManagedSystem';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
-import { ManagedSystemPill, OutlineBadge, ReporterStatusBadge } from '../../../../ui/index';
+import { ReporterStatusBadge } from '../../../../ui/index';
 import { PanelTitleBlock, personFallbackLabel } from '@ap/ui';
 import type * as React from 'react';
+
+import { managedSystemText } from '../../../../lib/copy/voc';
+import { Fact, FactLine } from '../FactLine';
 
 // ── Source context labels ────────────────────────────────────────────────────
 
@@ -75,8 +78,8 @@ export function IdentitySection({
 }
 
 // ── Metadata strip ───────────────────────────────────────────────────────────
-// Compact chip array (managed-system / source-context). Severity stays in the
-// row badge and Triage block; Analytics Area stays in Triage details.
+// Managed System and source context as text. Severity stays in the
+// row and Triage block; Analytics Area stays in Triage details.
 export interface IdentityMetadataStripProps {
   voc: VocDetailEnvelope;
 }
@@ -87,11 +90,9 @@ export function IdentityMetadataStrip({ voc }: IdentityMetadataStripProps): Reac
   const sourceContextLabel = SOURCE_CONTEXT_LABELS[voc.source_context] ?? voc.source_context;
 
   return (
-    <div className="flex flex-wrap gap-2 mt-3 text-xs">
-      {managedSystem !== null && (
-        <ManagedSystemPill name={managedSystem.name} mark={managedSystem.mark} />
-      )}
-      <OutlineBadge>{sourceContextLabel}</OutlineBadge>
-    </div>
+    <FactLine className="mt-3 text-xs text-text-secondary">
+      {managedSystem !== null && <Fact>{managedSystemText(managedSystem)}</Fact>}
+      <Fact>{sourceContextLabel}</Fact>
+    </FactLine>
   );
 }

@@ -324,7 +324,7 @@ const commandUnion = z.union([
   command('list', { key }),
   command('listMyMenus', {}),
   command('get', { id }),
-  command('save', { draft: savedViewDraftSchema }),
+  command('save', { draft: savedViewDraftSchema, idempotencyKey: z.uuidv4().optional() }),
   command('update', { id, patch: savedViewPatchSchema, ...expected }),
   command('remove', { id, expectedVersion: version.optional(), idempotencyKey: z.uuidv4().optional() }),
   command('restore', { id, ...expected, idempotencyKey: z.uuidv4() }),

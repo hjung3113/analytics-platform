@@ -5,7 +5,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, us
 import { AppWindow, HardDrive, Minus, X } from 'lucide-react';
 import { UNDO_WINDOW_MS, useI18n, type MenuEntry } from '@ap/kernel';
 import { paneHref, useArrivalFocus, useHostPlatform, type PaneScreen } from '@ap/kernel/host';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, cn, DetailPanelFullscreenContext, Popover, PopoverContent, PopoverTrigger, SurfacePauseScope, ToggleGroup, ToggleGroupItem, TransientOverlayScope } from '@ap/ui';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, cn, DetailPanelFullscreenContext, Popover, PopoverContent, PopoverTrigger, SurfacePauseScope, ToggleGroup, ToggleGroupItem, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { BoardContextBar } from './BoardContextBar';
 import { BoardDock, type DockPaneProps } from './BoardDock';
 import { BoardPane } from './BoardPane';
@@ -22,7 +22,8 @@ import { boardWithSuccessors, canMountPaneScreen } from './boardMenus';
 import { defaultQuery, firstEmptyPane, outcomeNotice, paneActionOff, paneGlobal, paneSignals, planPaneAction, type PaneAction, type PaneActionAttempt, type PaneActionOutcome, type ReadPaneCopySource } from './paneActions';
 import { recallFocus, rememberFocus, rememberSheet } from './boardPresentation';
 import { useBoardSession } from './boardSession';
-import { GRID_GAP, PANE_HEADER_HEIGHT, PANE_BODY_MIN_HEIGHT, STACKED_PANE_MIN_HEIGHT, drawnColumns, effectiveTracks, useElementWidth, useGridHeight } from './layout';
+import { GRID_GAP, PANE_HEADER_HEIGHT, PANE_BODY_MIN_HEIGHT, STACKED_PANE_MIN_HEIGHT, drawnColumns, useElementWidth } from './layout';
+import { effectiveTracks, useGridHeight } from './gridTracks';
 import { PanePicker } from './PanePicker';
 import { PaneSplitter } from './PaneSplitter';
 import { boardText, type BoardText } from './text';
@@ -140,7 +141,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   const sheetId = sheet.id;
   const layout = layoutOf(sheet);
   const paneScreens = screens(sheet);
-  const onLeave = (href: string) => { navigate(href, { focus: 'page', via: 'board' }); };
+  const onLeave = (href: string) => navigate(href, { focus: 'page', via: 'board' });
   const copySources = useRef(new Map<string, CopySource>());
   // The menus read the sources while rendering, so a pane that becomes verified has to render them again.
   const [, setSourcesVersion] = useState(0);
@@ -372,7 +373,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   const allEmpty = paneScreens.every(screen => screen === null);
   // A hidden board measures 0: that is not a narrow window, so neither measurement is taken until it is visible again.
   const height = useGridHeight(panel, guidance, allEmpty, visible);
-  const width = useElementWidth(grid, visible);
+  const width = useElementWidth(grid, visible && !dock) ?? 0;
   const drawn = drawnColumns(columns, width);
   const stacked = drawn !== columns;
   const arrangement = getArrangement(sheet);
@@ -484,7 +485,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     if (dock) return;
     const previous = focusPresentation.current;
     const stackingRestore = stacked && previous?.owner === owner && previous.trigger === lastGridFocus.current
-      && document.activeElement === document.body;
+      && isFocusUnclaimed();
     const index = maximized ?? (previous !== null && (previous.identity === identity || stackingRestore) ? previous.index : null);
     if (index !== null) {
       const trigger = grid.current?.querySelector<HTMLElement>(`[data-pane-index="${index}"] [data-pane-maximize]`);
@@ -607,7 +608,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
         <div className="absolute inset-0">
           <BoardDock key={dockKey} sheet={sheet} update={update} paneProps={paneProps} onSelect={select} onClear={clearPane} onClosePane={closeEmptyPane}
             maximizedPaneId={dockMaximized} onMaximizedChange={maximizeDock} newPane={newPane?.dock === dockKey ? newPane : null} onNewPaneHandled={() => { setNewPane(null); }} heading={heading}
-            onAddInGroup={openGroupAdd} groupAddOff={!canGrow} covered={covered} />
+            onAddInGroup={openGroupAdd} groupAddOff={!canGrow} covered={covered} visible={visible} />
         </div>
       </div> : <div ref={grid} onFocusCapture={event => { lastGridFocus.current = event.target; }}
         onBlurCapture={event => { if (event.relatedTarget) lastGridFocus.current = event.relatedTarget; }} data-board-grid data-columns={drawn} data-rows={rows} style={{ '--board-height': `${gridHeight}px` } as CSSProperties} className="relative h-(--board-height)">

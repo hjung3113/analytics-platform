@@ -3,22 +3,23 @@ import { flushSync } from 'react-dom';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { Panel } from '../archetypes/Panel';
 import { canStartPointerPress } from '../workspace/pointerOwner';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
 import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
-import { stackedTree, visiblePanelIds } from './displayModel';
+import { projectDockLayout } from './dockProjection';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
+import { revealDockGroup } from '../visibleArea';
+import { outsideContentAround, skipForOneStep, useOutsideDock } from './outsideContent';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
 import { dockGroups } from './schema';
-import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
-import { movableDockTab, type MoveEdit } from './dockMoveGeometry';
+import { dockTabById, dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
 import type { DockMovePress } from './useDockMove';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
@@ -134,7 +135,7 @@ function returnToTab(trigger: HTMLElement, tab: HTMLElement, root: HTMLElement, 
       if (focus === trigger) {
         const target = tab.isConnected ? tab : Array.from(root.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]')).find(item => item.dataset.tabPanelId === tab.dataset.tabPanelId && tabOf(item, root));
         if (target) programmaticFocus(() => { focusRevealing(target, root, rowMode); }, 'recovery');
-      } else if ((focus === document.body || focus === null || focus.closest('[role="menu"]')) && attempt < 10) {
+      } else if ((isFocusUnclaimed() || focus?.closest('[role="menu"]')) && attempt < 10) {
         pending.later(() => { settle(attempt + 1); }, 30);
       }
     };
@@ -148,15 +149,17 @@ function returnToTab(trigger: HTMLElement, tab: HTMLElement, root: HTMLElement, 
 /**
  * Takes Tab out of the layout: the first focusable after `root` (forward) or the last one before it (backward) in document order, ignoring what is
  * inside the layout. The engine keeps panels in tree order, which is not the reading order, so the browser's own step would run back into the layout.
- * Returns false when the page has nothing there (the browser's step stays).
+ * Returns false when the page has nothing there (the browser's step stays). `own` is content of this layout that stands outside it. A layout inside
+ * such content of another one stays in it, and hands the step past its end to that layout.
  */
-function leave(root: HTMLElement, backward: boolean, rowMode: boolean): boolean {
-  const outside = tabbablesIn(document.body).filter(element => !root.contains(element) && !element.contains(root));
+function leave(root: HTMLElement, backward: boolean, rowMode: boolean, own: (element: HTMLElement) => boolean = () => false): boolean {
+  const around = outsideContentAround(root);
+  const outside = tabbablesIn(around?.content ?? document.body).filter(element => !root.contains(element) && !element.contains(root) && !own(element));
   const position = (element: HTMLElement) => root.compareDocumentPosition(element);
   const target = backward
     ? outside.filter(element => position(element) & Node.DOCUMENT_POSITION_PRECEDING).pop()
     : outside.find(element => position(element) & Node.DOCUMENT_POSITION_FOLLOWING);
-  if (!target) return false;
+  if (!target) return around?.leave(backward) ?? false;
   focusRevealing(target, root, rowMode);
   return true;
 }
@@ -189,11 +192,11 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   onEdit: (edit: DockEdit) => void;
   onTabActivate?: (id: string) => void;
   layoutScope?: string;
+  scrollScope?: object;
   gestureScope?: object;
   rows?: DockRows;
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
-  narrow?: boolean;
   pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; stored?: object };
 };
 
@@ -212,9 +215,9 @@ function drawingFor(layout: Layout, rows?: DockRows): Layout {
   return { mode: 'stack', rows: measured };
 }
 
-/** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
+/** Internal workspace capabilities: rows, reveal and floating. */
 export function DockLayoutBase(props: WorkspaceDockProps) {
-  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, stackBelow, label, currentPanelId, tabA11y, canDropAt } = props;
+  const { rows, reveal, panels, layout: addressLayout, onEdit, maximizedPanelId = null, onMaximizedChange, onPanelDelete, renderTab, renderGroupActions, renderGroupTabsEnd, separatorLabel, narrow = false, label, currentPanelId, tabA11y, canDropAt, outside } = props;
   const layout = useMemo(() => dockRoot(addressLayout), [addressLayout]);
   const { t } = useI18n();
   const instanceId = useId();
@@ -228,16 +231,6 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const minHeight = props.minPanelSize?.height ?? DEFAULT_MIN_PANEL_SIZE.height;
   const minPanelSize = useMemo(() => ({ width: minWidth, height: minHeight }), [minWidth, minHeight]);
 
-  // Only the side of `stackBelow` is state: a resize that stays on one side re-renders nothing (#823).
-  const [belowStack, setBelowStack] = useState(false);
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element || stackBelow === undefined) return;
-    const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) setBelowStack(entry.contentRect.width < stackBelow); });
-    observer.observe(element);
-    return () => { observer.disconnect(); };
-  }, [stackBelow]);
-  const narrow = props.narrow ?? (stackBelow !== undefined && belowStack);
   /** Row mode is on screen (D8): programmatic focus then also reveals the element in the page's scroll container. */
   const rowMode = rows !== undefined && !narrow;
 
@@ -254,25 +247,17 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   }
   // The host's current panel wins over the display-only choice: it is the panel the host works on, so it is the one shown.
   const shown = currentPanelId !== undefined && known.has(currentPanelId) ? currentPanelId : stackedChoice;
-  const projection = useMemo<Layout>(() => narrow
-    ? { mode: 'fit', root: stackedTree(layout, shown, panels.map(panel => panel.id)) } : addressLayout,
-  [narrow, layout, shown, panels, addressLayout]);
-  const displayedLayout = useMemo(() => {
-    let displayed = projection;
-    if (!previewTabs) return displayed;
-    for (const group of dockGroups(dockRoot(projection))) {
-      const first = group.panels[0];
-      if (first === undefined) continue;
-      const selected = previewSelection.get(first);
-      if (selected && group.active !== selected && group.panels.includes(selected)) displayed = activateGroup(displayed, selected);
-    }
-    return displayed;
-  }, [projection, previewTabs, previewSelection]);
-  const display = useMemo(() => dockRoot(displayedLayout), [displayedLayout]);
-  const maximized = !narrow && maximizedPanelId !== null && known.has(maximizedPanelId) ? maximizedPanelId : null;
+  const stackedPanel = narrow ? shown : undefined;
+  const stackedPanels = narrow ? panels : undefined;
+  const selection = previewTabs ? previewSelection : undefined;
+  const projection = useMemo(() => projectDockLayout(addressLayout, {
+    narrow, panelIds: stackedPanels?.map(panel => panel.id),
+    currentPanelId: stackedPanel, maximizedPanelId, selection,
+  }), [addressLayout, narrow, stackedPanels, stackedPanel, maximizedPanelId, selection]);
+  const { layout: displayedLayout, tree: display, maximized } = projection;
   // Workspace edges have their own breakpoint; a compact dock can still host a peek above that edge breakpoint.
   const floating = props.floating;
-  const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
+  const visible = useMemo(() => new Set([...projection.visible, ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [projection.visible, floating]);
 
   const drawingRows = rowMode ? rows : undefined;
   const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
@@ -306,37 +291,52 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   }, [editDock, onTabActivate, narrow, previewTabs, display, onEdit]);
 
   const focusTab = useCallback((panelId: string, kind: ProgrammaticFocusKind) => {
-    const tab = Array.from(container.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []).find(item => item.dataset.tabPanelId === panelId && tabOf(item, container.current));
-    if (tab) programmaticFocus(() => { focusRevealing(tab, container.current, rowMode); }, kind);
+    const root = container.current;
+    const tab = root && dockTabById(root, panelId);
+    if (tab) programmaticFocus(() => { focusRevealing(tab, root, rowMode); }, kind);
+    return tab;
   }, [rowMode]);
   useLayoutEffect(() => {
     const root = container.current;
     if (!previewTabs || failed || !root) return;
     previewTabs.set(root, (target, key) => {
-      const id = tabOf(target, root)?.dataset.tabPanelId;
+      const id = (key === undefined ? dockTabChoice(target, root) : tabOf(target, root))?.dataset.tabPanelId;
       if (!id || (key !== undefined && !NAVIGATION_KEYS.has(key))) return false;
       const group = groupOf(display, id);
       if (!group) return false;
       const first = group.panels[0];
       const choice = group.panels[previewTabIndex(key, group.panels.indexOf(id), group.panels.length)];
       if (first === undefined || choice === undefined) return false;
-      if (choice !== group.active) setPreviewSelection(previous => new Map(previous).set(first, choice));
-      focusTab(choice, 'interaction');
+      // The reveal reads the line as the chosen tab draws it.
+      if (choice !== group.active) flushSync(() => { setPreviewSelection(previous => new Map(previous).set(first, choice)); });
+      const tab = focusTab(choice, 'interaction');
+      if (tab && (key === undefined || choice !== id)) revealDockGroup(tab);
       return true;
     });
-    return () => { previewTabs.delete(root); };
+    // The preview fieldset stops keyup before it reaches the dock's handler.
+    const onTabUp = ({ key, target }: globalThis.KeyboardEvent) => {
+      if (key === 'Tab' && target instanceof HTMLElement && target.closest('[data-dock-layout]') === root) revealDockGroup(target);
+    };
+    root.ownerDocument.addEventListener('keyup', onTabUp, true);
+    return () => {
+      previewTabs.delete(root);
+      root.ownerDocument.removeEventListener('keyup', onTabUp, true);
+    };
   }, [display, failed, focusTab, previewTabs]);
   // Keyboard menu gestures leave timers and an observer running; cancel what is left when the layout goes (#3074).
   const [menuWork] = useState(pendingWork);
   useEffect(() => () => { menuWork.cancel(); }, [menuWork]);
-  // After a maximize ends the restored panel's tab takes focus (when focus is not elsewhere on the page); the board composes its own contract on top.
-  const wasMaximized = useRef<string | null>(null);
-  useEffect(() => {
-    const previous = wasMaximized.current;
-    wasMaximized.current = maximized;
+  // Recover focus in the restore commit. Horizontal reveal may still need the measured line.
+  const { layoutScope, scrollScope } = props;
+  const transition = useRef({ maximized, reveal, layoutScope, scrollScope });
+  useLayoutEffect(() => {
+    const previous = transition.current;
+    transition.current = { maximized, reveal, layoutScope, scrollScope };
+    if (!previous.maximized || maximized || previous.layoutScope !== layoutScope || previous.scrollScope !== scrollScope) return;
+    if (reveal && (reveal.seq !== previous.reveal?.seq || reveal.panelId !== previous.reveal.panelId)) return;
     const focus = document.activeElement;
-    if (previous && !maximized && (focus === document.body || focus === null || container.current?.contains(focus))) focusTab(previous, 'recovery');
-  }, [maximized, focusTab]);
+    if (isFocusUnclaimed() || focus?.closest('[data-dock-layout]') === container.current) focusTab(previous.maximized, 'recovery');
+  }, [maximized, reveal, layoutScope, scrollScope, focusTab]);
 
   /**
    * Tab order of a group: its active tab, the buttons of its header slots (`renderGroupTabsEnd` after the tabs, then `renderGroupActions`), then its visible panel's content; then the
@@ -349,15 +349,25 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     readingOrder(display).forEach((group, index) => { group.panels.forEach(id => { order.set(id, index); }); });
     return order;
   }, [display]);
-  const moveTabStop = (target: EventTarget | null, backward: boolean): boolean => {
+  const outsideElement = (id: string) => (outside ? document.getElementById(outside.elementId(id)) : null);
+  const outsideAround = (element: Element) => (outside ? panels.map(({ id }) => outsideElement(id)).find(content => content?.contains(element)) ?? null : null);
+  const leaveLayout = (root: HTMLElement, backward: boolean) => {
+    if (leave(root, backward, rowMode, element => outsideAround(element) !== null)) return true;
+    // Nothing follows in the page. The browser's own step would run into content that stands later in the page than the last panel's.
+    if (!backward) skipForOneStep(panels.flatMap(({ id }) => outsideElement(id) ?? []));
+    return false;
+  };
+  /** `past`: Tab goes on from the end, or the start, of this content. */
+  const moveTabStop = (target: EventTarget | null, backward: boolean, past?: HTMLElement): boolean => {
     const root = container.current;
     if (!root || !(target instanceof HTMLElement)) return false;
+    const landingOf = (panel: HTMLElement) => (outside ? panel : focusTargetOf(panel));
     const stops = Array.from(root.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id][aria-selected="true"]'))
       .filter(tab => tabOf(tab, root) !== null && (typeof tab.checkVisibility !== 'function' || tab.checkVisibility({ visibilityProperty: true })))
       .map(tab => {
         const id = tab.dataset.tabPanelId ?? '';
         const group = tab.closest('.dv-groupview');
-        const panel = Array.from(root.querySelectorAll<HTMLElement>('[data-dock-panel]')).find(item => item.dataset.dockPanel === id && item.dataset.dockVisible === 'true' && item.closest('[data-dock-layout]') === root) ?? null;
+        const panel = outside ? (visible.has(id) ? outsideElement(id) : null) : Array.from(root.querySelectorAll<HTMLElement>('[data-dock-panel]')).find(item => item.dataset.dockPanel === id && item.dataset.dockVisible === 'true' && item.closest('[data-dock-layout]') === root) ?? null;
         const header = group?.querySelector(':scope > .dv-tabs-and-actions-container');
         const slots = Array.from(header?.querySelectorAll<HTMLElement>(SLOT) ?? []);
         return { tab, panel, group, slots, order: reading.get(id) ?? 0 };
@@ -370,14 +380,14 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     const enter = (stop: Stop, last: boolean) => {
       const content = contentItems(stop);
       const slotStops = slotItems(stop);
-      focusRevealing(last ? (content[content.length - 1] ?? (stop.panel ? focusTargetOf(stop.panel) : undefined) ?? slotStops[slotStops.length - 1] ?? stop.tab) : stop.tab, root, rowMode);
+      focusRevealing(last ? (content[content.length - 1] ?? (stop.panel ? landingOf(stop.panel) : undefined) ?? slotStops[slotStops.length - 1] ?? stop.tab) : stop.tab, root, rowMode);
     };
-    const focusContentStart = (stop: Stop) => { const first = contentItems(stop)[0] ?? (stop.panel ? focusTargetOf(stop.panel) : undefined); if (first) focusRevealing(first, root, rowMode); };
+    const focusContentStart = (stop: Stop) => { const first = contentItems(stop)[0] ?? (stop.panel ? landingOf(stop.panel) : undefined); if (first) focusRevealing(first, root, rowMode); };
     /** Past a group's last stop: the next group's tab; after the last group, the first focusable after the layout (whatever the engine's DOM order is). */
     const after = (at: number): boolean => {
       const next = stops[at + 1];
       if (next) { focusRevealing(next.tab, root, rowMode); return true; }
-      return leave(root, false, rowMode);
+      return leaveLayout(root, false);
     };
     const tab = tabOf(target, root);
     if (tab) {
@@ -391,7 +401,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         focusContentStart(stop);
         return true;
       }
-      if (at === 0) return leave(root, true, rowMode);
+      if (at === 0) return leaveLayout(root, true);
       const previous = stops[at - 1];
       if (!previous) return false;
       enter(previous, true);
@@ -413,23 +423,32 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       focusContentStart(stop);
       return true;
     }
-    const panel = target.closest<HTMLElement>('[data-dock-panel]');
-    if (!panel || panel.closest('[data-dock-layout]') !== root) return false;
+    const panel = outside ? past ?? outsideAround(target) : target.closest<HTMLElement>('[data-dock-panel]');
+    if (!panel || (!outside && panel.closest('[data-dock-layout]') !== root)) return false;
     const at = stops.findIndex(stop => stop.panel === panel);
     const stop = stops[at];
     if (!stop) return false;
     const items = tabbablesIn(panel);
-    const fallback = focusTargetOf(panel);
+    const fallback = landingOf(panel);
     if (backward) {
       // The first stop of the content: the panel itself, its focus target, or the first control (a roving wrapper in front of it does not count).
-      if (target !== panel && target !== fallback && !startsAt(items, target)) return false;
+      if (!past && target !== panel && target !== fallback && !startsAt(items, target)) return false;
       const inSlot = slotItems(stop);
       focusRevealing(inSlot[inSlot.length - 1] ?? stop.tab, root, rowMode);
       return true;
     }
-    if (target !== panel && target !== (items[items.length - 1] ?? fallback)) return false;
+    // Focus on the panel itself (content outside the layout that holds it, or a control in it went away) goes on to what the panel holds now.
+    if (!past && target === panel && items[0]) { focusRevealing(items[0], root, rowMode); return true; }
+    if (!past && target !== panel && target !== (items[items.length - 1] ?? fallback)) return false;
     return after(at);
   };
+
+  useOutsideDock(outside !== undefined, { contentAround: outsideAround, leave: (content, backward) => moveTabStop(content, backward, content) }, (event, content) => {
+    if (event.key === 'Escape' && maximized !== null && content === outsideElement(maximized)) {
+      event.preventDefault();
+      onMaximizedChange?.(null);
+    } else if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey && moveTabStop(event.target, event.shiftKey)) event.preventDefault();
+  });
 
   /** The menu of a tab's group, for that tab: a background tab becomes the active (and the host's current) one first, as a click on it would. */
   const openTabMenu = (tab: HTMLElement): boolean => {
@@ -479,8 +498,13 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (!id) return;
       event.preventDefault();
       event.stopPropagation();
-      activate(id);
-      if (selected !== tab) programmaticFocus(() => { focusRevealing(selected, container.current, rowMode); }, 'interaction');
+      // Focus goes first: a consumer that answers the choice may move it on in the commit. The reveal reads the line as the chosen tab draws it.
+      flushSync(() => {
+        activate(id);
+        if (selected !== tab) focusTab(id, 'interaction');
+      });
+      const chosen = selected !== tab && container.current && dockTabById(container.current, id);
+      if (chosen) revealDockGroup(chosen);
     }
   };
 
@@ -503,9 +527,12 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (tab && openTabMenu(tab)) event.preventDefault();
     }}
     onClickCapture={event => {
+      const root = event.currentTarget;
+      const tab = dockTabChoice(event.target, root);
+      if (tab) revealDockGroup(tab);
       if (!pointerMove || event.detail === 0) return;
       const { pointerType } = event.nativeEvent as PointerEvent;
-      if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, container.current)?.focus({ preventScroll: true });
+      if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, root)?.focus({ preventScroll: true });
     }}
     onDragStartCapture={event => {
       cancelActivation();
@@ -513,7 +540,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }}
     onPointerDownCapture={event => {
       const root = event.currentTarget;
-      const tab = tabOf(event.target, root);
+      const tab = dockTabChoice(event.target, root);
       const id = tab?.dataset.tabPanelId;
       if (!id || !canStartPointerPress(event, root)) return;
       const mouse = event.pointerType === 'mouse';
@@ -550,8 +577,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
-          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
-          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} gestureScope={props.gestureScope} />
+          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={outside}
+          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} scrollScope={props.scrollScope} gestureScope={props.gestureScope} reveal={reveal} />
       </Suspense>
     </ChunkLoadBoundary>
   </div>;

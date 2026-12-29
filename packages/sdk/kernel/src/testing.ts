@@ -57,6 +57,10 @@ const refused: ApiResponse<never> = { outcome: 'forbidden', data: null, assessme
 const refusedAction: ActionResponse<never> = { outcome: 'error', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'test', message: 'refused' };
 const empty: ApiResponse<never> = { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' };
 
+/** `resolveSelection` of a host whose session may see every equipment asked for. A panel that holds equipment draws nothing without such an answer (#4746). */
+export const resolvesEveryEquipment: PlatformAdapter['resolveSelection'] = async ({ ids }) =>
+  ({ items: [...new Set(ids)].map(id => ({ id, status: 'ok' as const, summary: { equipmentId: id, room: 'R1', axes: {} } })) });
+
 /** Adapter fixture: every method denied/empty and `subscribe` a no-op. Pass only the methods the test means. */
 export function testAdapter(over: Partial<PlatformAdapter> = {}): PlatformAdapter {
   // session() is a store snapshot (adapter.ts): one default session per adapter, not per read.

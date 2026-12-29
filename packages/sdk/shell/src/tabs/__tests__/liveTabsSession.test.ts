@@ -75,15 +75,44 @@ describe('the live tabs of a window (#4523)', () => {
 
   describe('a stored list that no write of ours leaves', () => {
     const stored = (value: object) => { sessionStorage.setItem(liveTabsKey(OWNER), JSON.stringify({ v: 1, ...value })); return reload().result.current.tabs; };
-    /** A tab with one more screen than a tab can have. */
-    const wide = (id: string) => {
-      const panes = ['p1', 'p2', 'p3'].map(pane => ({ id: pane, screen: screen(pane), previous: null }));
-      return { id, name: '', panes, selectedPaneId: 'p1', tree: { type: 'group', panes: ['p1', 'p2', 'p3'], active: 'p1' } };
+    /** A tab with one more screen than a tab can have (nine panes). */
+    const wide = (id: string, count = 9) => {
+      const panes = Array.from({ length: count }, (_, i) => ({ id: `p${i + 1}`, screen: screen(`p${i + 1}`), previous: null }));
+      return { id, name: '', panes, selectedPaneId: 'p1', tree: { type: 'group' as const, panes: panes.map(p => p.id), active: 'p1' } };
     };
     const row = (id: string) => ({ ...closeTab(showTab(two(), { tab: id, screens: [screen(id)] }), id)!.tabs.closed[0] });
 
-    it.each([2, 3])('is none when a tab shows more than two screens (board version %s)', v => {
-      expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, wide('w')] }, closed: [] })).toBeNull();
+    it.each([2, 3])('is none when a tab shows more than eight screens (board version %s)', v => {
+      expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, wide('w', 9)] }, closed: [] })).toBeNull();
+    });
+
+    it.each([
+      ['three screens', 3, 2],
+      ['eight screens', 8, 3],
+    ] as const)('keeps a tab of %s across a reload, and turns the empty side panes of a legacy three-pane sheet into remembered arrangements', (_label, count, v) => {
+      const sheet = wide('w', count);
+      const saved = { board: { ...list.board, v, sheets: [...list.board.sheets, sheet] }, closed: [] };
+      expect(stored(saved)?.board.sheets.find(({ id }) => id === 'w')).toEqual(sheet);
+      if (count === 3) {
+        const onlyFirst = { ...sheet, panes: sheet.panes.map((p, i) => (i === 0 ? p : { ...p, screen: null })) };
+        expect(stored({ board: { ...list.board, v, sheets: [...list.board.sheets, onlyFirst] }, closed: [] })?.board.sheets.find(({ id }) => id === 'w')).toEqual({
+          ...sheet,
+          panes: [sheet.panes[0]],
+          tree: { type: 'group', panes: ['p1'], active: 'p1' },
+          // The whole old tree is kept once, and subsets are projected from it on demand.
+          arrangements: [sheet.tree],
+        });
+      }
+    });
+
+    it('reads a layout link with a tree for three and eight screens, and without one for two', () => {
+      const three = wide('w3', 3);
+      const eight = wide('w8', 8);
+      const link2 = { tab: 'b', sheet: 'x2', seen: { screens: [screen('b'), screen('trend')], share: 50 } };
+      const link3 = { tab: 'w3', sheet: 'x3', seen: { screens: three.panes.map(p => p.screen!), share: 50, tree: { type: 'group', panes: [0, 1, 2] } } };
+      const link8 = { tab: 'w8', sheet: 'x8', seen: { screens: eight.panes.map(p => p.screen!), share: 50, tree: { type: 'group', panes: [0, 1, 2, 3, 4, 5, 6, 7] } } };
+      const back = stored({ board: { ...list.board, v: 3, sheets: [...list.board.sheets, three, eight] }, closed: [], links: [link2, link3, link8] });
+      expect(back?.links).toEqual([link2, link3, link8]);
     });
 
     it.each([0, 1])('is none when a tab of two screens has lost one (pane %s), and drops such a closed tab', pane => {
@@ -95,7 +124,7 @@ describe('the live tabs of a window (#4523)', () => {
 
     it('keeps of the closed tabs the newest of each that is not open, up to the limit', () => {
       const names = Array.from({ length: MAX_CLOSED + 3 }, (_, i) => `t${i}`);
-      const closed = [row('t0'), { sheet: wide('w'), index: 0 }, { ...row('a'), index: 0 }, { ...row('t0'), index: 7 }, ...names.slice(1).map(row)];
+      const closed = [row('t0'), { sheet: wide('w', 9), index: 0 }, { ...row('a'), index: 0 }, { ...row('t0'), index: 7 }, ...names.slice(1).map(row)];
       expect(stored({ board: list.board, closed })).toEqual({ board: list.board, closed: expect.any(Array) });
       const kept = reload().result.current.tabs!.closed;
       expect(kept.map(({ sheet, index }) => [sheet.id, index])).toEqual(names.slice(0, MAX_CLOSED).map(name => [name, 2]));
@@ -143,4 +172,17 @@ describe('the live tabs of a window (#4523)', () => {
     act(() => { again.result.current.update(doc => doc && showTab(doc, { tab: 'a', screens: [screen('a')] })); });
     expect(again.result.current.tabs!.board.sheets.map(sheet => sheet.id)).toEqual(['a', 'b']);
   });
+});
+
+it('reads a tab list from a development build without restoring its record pointers', () => {
+  const hosted = { ...side, home: { tab: 'origin-list', side: null } };
+  const current = startTabs(null, { tab: 'host-list', screens: [screen('host-list'), hosted] });
+  const sheet = current.board.sheets[0]!;
+  const panes = sheet.panes.map((pane, i) => i === 1 ? { ...pane, previous: hosted } : pane);
+  const { result } = renderHook(() => useLiveTabs(OWNER));
+  act(() => { result.current.update(() => ({ ...current, board: { ...current.board, sheets: [{ ...sheet, panes }] } })); });
+  const restored = reload().result.current.tabs?.board.sheets[0]?.panes[1];
+  expect(restored).toMatchObject({ screen: side, previous: side });
+  expect(restored?.screen).not.toHaveProperty('home');
+  expect(restored?.previous).not.toHaveProperty('home');
 });

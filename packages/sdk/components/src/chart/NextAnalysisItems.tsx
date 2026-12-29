@@ -4,7 +4,7 @@ import { DATE_SELECTION_DIMENSION, formatExactPeriod, periodFromDayRange, period
 import { useDrill, useI18n, useMessages, usePlatform, usePlatformOptional, type DrillNavigationOptions } from '@ap/kernel';
 import { useAnalysisSelectionChannelName, useOpenBeside } from '@ap/kernel/host';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { NEXT_ANALYSIS_MESSAGES } from './nextAnalysisMessages';
 import { analysisSelectionLabel } from '../filters/analysisSelectionLabel';
 import { AnalysisPanelAddContext, hasCategorizedPanels, type AnalysisPanelDestinations, type AnalysisPanelDraft, type PanelAddItem } from '../workspace/PanelAdd';
 import { PanelListRows } from '../workspace/PanelListRows';
@@ -12,7 +12,7 @@ import { PanelPickerContent, type PanelPickerRow } from '../workspace/PanelPicke
 import { drillBasisChoices, useDrillBasisChoice } from './ChartDrillBasisMenu';
 import { usePublishNextAnalysis } from './NextAnalysisBridge';
 import { keepFocusAfterPanelAdd } from '../dock/focusTab';
-import { capturePageFocusReturn } from '../state/pageFocus';
+import { capturePageFocusReturn, keepMovedFocus } from '../state/pageFocus';
 
 export type NextAnalysisPointDrill = { level: string; value: string | null; options?: (value: string) => DrillNavigationOptions | undefined };
 
@@ -58,12 +58,13 @@ function useBesideAction(range: Range | null, dayAxis: boolean): GroupAction | n
   const beside = useOpenBeside();
   const global = usePlatformOptional()?.global;
   const { tx, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   if (!beside?.menus.length || !range || !global) return null;
   const period = (dayAxis ? periodFromDayRange : periodFromTimeRange)(range, global);
   if (!period) return null;
-  return { label: m('chartNextBeside'), icon: Columns2, choices: beside.menus.map(({ menu, usesPeriod }) => ({
+  return { label: m('chartNextBeside'), icon: Columns2, choices: beside.menus.map(({ menu, usesPeriod, full }) => ({
     id: menu.id, label: tx(menu.label),
+    reason: full ? m('chartNextBesideFull', { max: String(beside.maxScreens ?? 8) }) : undefined,
     note: usesPeriod ? m('chartNextBesideApplies', { range: formatExactPeriod(period.from, period.to, lang) }) : m('chartNextBesideNotApplied'),
     onSelect: () => beside.open(menu.id, period),
   })) };
@@ -77,7 +78,7 @@ export function OpenBesideMenu({ range, dayAxis }: { range: Range; dayAxis: bool
 
 function usePanelChoices() {
   const { tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   return (workspace: AnalysisPanelDestinations, item: PanelAddItem & { placed: boolean }, draft: Omit<AnalysisPanelDraft, 'mode'>, reason?: string): Choice[] => {
     const add = (input: AnalysisPanelDraft): unknown => {
       const opened: unknown = workspace.onAdd(input);
@@ -107,7 +108,7 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
   const { depth, levels, enter, invalid, trail } = useDrill();
   const basisMemory = useDrillBasisChoice(platform, trail);
   const { tx, t, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   const panelChoices = usePanelChoices();
   const menu = platform.route?.menu;
   const panels = menu ? platform.registry.panels(menu.id) : [];
@@ -255,14 +256,14 @@ function ActionMenu({ action, focusKey }: { action: GroupAction; focusKey?: stri
   </Popover>;
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
-    <DropdownMenuContent align="start"><ChoiceRows choices={choices} /></DropdownMenuContent>
+    <DropdownMenuContent align="start" onCloseAutoFocus={keepMovedFocus}><ChoiceRows choices={choices} /></DropdownMenuContent>
   </DropdownMenu>;
 }
 
 /** A workspace can use the same choices and focus behavior with explicit inputs instead of a chart selection. */
 export function ToolbarAnalysisPanelAdd({ workspace }: { workspace: AnalysisPanelDestinations }) {
   const { tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   const panelChoices = usePanelChoices();
   const focusKey = useId();
   const choices = workspace.items.flatMap(item => {

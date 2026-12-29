@@ -7,9 +7,10 @@ import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
 import { buildShareLink, useHostPlatformSelectorOptional, useScreenPlace } from '@ap/kernel/host';
-import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn } from '@ap/ui';
+import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn, isFocusUnclaimed } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { DRAWER_MESSAGES } from './messages';
 import { StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
 import { DetailPartsContext, DrawerRegions, usePageHold, type DetailDrawerRegions } from './DetailRegions';
@@ -142,7 +143,8 @@ function useCloseOnPaneChange(onClose: () => void) {
 
 function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id: recordId, title, titleLines = 1, fullPageHref, copyPage, missing, subtitle, headerActions, context, footer, tabs = [], onClose, tab, onTabChange, onTabRecover, returnFocusRef, returnFocus, isInList, listFocusRef, onListLeave = onClose, opener: firstOpener }: DetailDrawerProps & { concealed: boolean; host: HTMLElement; superseded: MutableRefObject<boolean>; opener: MutableRefObject<HTMLElement | null | undefined> }) {
   const { lang, t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DRAWER_MESSAGES);
+  const common = useMessages(COMPONENTS_MESSAGES);
   const onKeyDown = useDetailPanelEscape(onClose);
   const close = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -154,7 +156,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const concealedRef = useRef(concealed);
   useInsertionEffect(() => { concealedRef.current = concealed; });
   // #353: whether focus lives inside the panel. Unmount blur has no relatedTarget, so it must not
-  // clear this; only a real move to an outside element or an outside pointerdown does (06 §13, §26).
+  // clear this; only focus landing on an outside element or an outside pointerdown does (06 §13, §26).
   const focusInside = useRef(false);
   // #3991: where a focus move was heading when the control that had focus blurred (its relatedTarget); cleared when focus lands.
   const movingTo = useRef<HTMLElement | null>(null);
@@ -186,12 +188,13 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   useEffect(() => {
     if (isInList !== false || missing || pausedNow || concealed || superseded.current || autoClosed.current) return;
     autoClosed.current = true;
+    const wasInside = focusInside.current || (panel.current?.contains(document.activeElement) ?? false);
     const previousFocus = document.activeElement;
     onListLeave();
     toast?.(listClosedMessage);
     // An expanded drawer's list is inert until the closing commit.
     setTimeout(() => {
-      if (document.activeElement !== previousFocus && document.activeElement !== document.body) return;
+      if (!isFocusUnclaimed() && (!wasInside || document.activeElement !== previousFocus)) return;
       const target = listFocusRef?.current;
       if (canHoldFocus(target ?? null)) {
         target?.focus({ preventScroll: true });
@@ -247,10 +250,10 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       const inside = panel.current?.contains(document.activeElement) ?? false;
       // A panel that never took focus must not treat the untouched body as its own.
       // `focusInside` follows React's tree, so a dialog the panel opened (portaled to body, e.g. a discard confirm) counts: closing through it still returns focus.
-      const restore = inside || focusInside.current || (claim && (document.activeElement === document.body || explicitReturn));
+      const restore = inside || focusInside.current || (claim && (isFocusUnclaimed() || explicitReturn));
       if (!restore) return;
       const restoreIfUnclaimed = () => {
-        const unclaimed = document.activeElement === document.body || document.activeElement === null;
+        const unclaimed = isFocusUnclaimed();
         if (unclaimed && ownsFocusReturn()) restoreFocus();
       };
       // A modal dialog the panel opened (a discard confirm) hides everything else with aria-hidden until it unmounts, which is after this cleanup;
@@ -281,8 +284,19 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       focusInside.current = false;
       movingTo.current = null;
     };
+    // Focus that lands outside after a loss (a removed control, `blur`) had no `relatedTarget` to say so. A dialog the panel
+    // opened sets this again in `onFocus`, which React runs after this capture; a hold is nobody's focus and leaves it.
+    const onFocusIn = (e: FocusEvent) => {
+      if (panel.current?.contains(e.target as Node) || isFocusUnclaimed()) return;
+      focusInside.current = false;
+      movingTo.current = null;
+    };
     document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
   }, []);
   useLayoutEffect(() => {
     // The focused control can disappear in any commit: history Back rewrites the controlled tab while
@@ -290,7 +304,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     // change — no [tab] effect runs on that later commit. Watch the panel subtree for its lifetime
     // instead; the callback only checks the #353 condition (06 §13, §26).
     const restore = () => {
-      if (concealedRef.current || !focusInside.current || document.activeElement !== document.body) return;
+      if (concealedRef.current || !focusInside.current || !isFocusUnclaimed()) return;
       // #3991: the outgoing control named where the browser is taking focus (Tab, Shift+Tab, a click) and that
       // destination can still hold it, so a child dropped on blur (an inline tooltip, the control itself as an editor
       // closing) is no loss to recover from; acting here would cancel the move and loop Tab. A destination that
@@ -318,7 +332,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     : null, (a, b) => a === b || (a !== null && b !== null && (a.ok && b.ok ? a.href === b.href : !a.ok && !b.ok && a.reason === b.reason)));
   const copyError = shared && !shared.ok
     ? m(shared.reason === 'too-long' ? 'drawerShareTooLong' : 'drawerShareInvalid')
-    : m('copyLinkFailed');
+    : common('copyLinkFailed');
   const copyAction = shared && toast && <DetailPanelHeaderActions copyUrl={shared.ok ? shared.href : null}
     notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }}
     messages={{ copy: m('drawerCopyLink'), success: m('drawerLinkCopied'), error: copyError }} />;
@@ -357,7 +371,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     {/* One tab draws no tab row (06 §13, #886 UX-8); the content stays a focusable, named scroll region like a tabpanel. */}
     <Fragment key={parent === null ? identity : `${typeof identity}:${identity}`}>
     {tabs.length > 0 && (invalidTab && tab !== undefined
-      ? <div role="alert" hidden={concealed || undefined} inert={concealed || undefined} className="grid gap-2 px-5 py-3"><p>{invalidValueSentence(lang, 'value', COMPONENTS_MESSAGES.drawerDetailTabField, tab)}</p><RecoverButton onRecover={onTabRecover ?? (() => onTabChange?.(itemAt(tabs, 0).id))} label={m('drawerClearTabValue')} /></div>
+      ? <div role="alert" hidden={concealed || undefined} inert={concealed || undefined} className="grid gap-2 px-5 py-3"><p>{invalidValueSentence(lang, 'value', DRAWER_MESSAGES.drawerDetailTabField, tab)}</p><RecoverButton onRecover={onTabRecover ?? (() => onTabChange?.(itemAt(tabs, 0).id))} label={m('drawerClearTabValue')} /></div>
       : onlyTab !== undefined
       ? onlyTab.regions !== undefined ? <DrawerRegions regions={onlyTab.regions} concealed={concealed} /> : <div role="region" tabIndex={0} aria-labelledby={`${id}-t`} hidden={concealed || undefined} inert={concealed || undefined} className="min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0"><DetailPanelReadingColumn>{onlyTab.content}</DetailPanelReadingColumn></div>
       : <Tabs value={tab} defaultValue={tab ? undefined : itemAt(tabs, 0).id} onValueChange={onTabChange} hidden={concealed || undefined} inert={concealed || undefined} className="flex min-h-0 flex-1 flex-col">

@@ -394,6 +394,21 @@ describe.each(LOST)('a lost answer (%s) of any job read withdraws the plan', (_n
     expect(button('다음 단계')).toBeNull();
   });
 
+  it('from an export whose button has the focus: the step heading gets it (#4819)', async () => {
+    await toStep2();
+    await screen.findByText('Model 1', {}, slow);
+    const held = pending();
+    detail = req => (req.pageSize === WHOLE_PAGE ? held.promise : null);
+    await exportCsv();
+    const trigger = screen.getByRole('button', { name: /^내보내기/ });
+    act(() => trigger.focus());
+    expect(document.activeElement === trigger).toBe(true);
+    await held.release(failure);
+    expect(await screen.findByText(title, {}, slow)).toBeTruthy();
+    expect(trigger.isConnected).toBe(false);
+    expect(document.activeElement?.tagName).toBe('H3');
+  });
+
   it('before a cancel: keeps the list and the job', async () => {
     await toStep2();
     await press('다시 붙여넣기');

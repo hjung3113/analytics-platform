@@ -6,7 +6,7 @@ import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, QueryView, StateMessage,
   column, conditional, declaredWorkspace, DeclaredWorkspace, focusChartPlot, focusPageFallback, getAnalysisSelectionFilterBadge, panelSlots, preset, resolveAnalysisSelectionFilter, split, tabs, usePanelOptions, usePinnedPanels, useWorkspacePanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type MadeChartPanel, type NextAnalysisRows, type OpenPanel, type PanelOption, type PanelOptionValues, type WorkspacePanels, type WorkspacePlacement, type WorkspaceRole,
 } from '@ap/components';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { HW_TIME_MOTION_COLORS, HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
 import { HW_TIME_EQUIPMENT_COMPARISON_MESSAGES, HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_RANGE_MESSAGES, HW_TIME_RUN_SOURCE_MESSAGES, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
 import { TREND_RANGE_OUTPUT } from '../../panels';
@@ -21,7 +21,7 @@ import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, resolveTrendTarget, typeCheck, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { describeRecentScreen } from '../../shared/recentScreen';
-import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
+import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, isTrendTarget, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
 import { TableRowDetailDrawer, type TableRowDetail } from '../table/TableRowDetailDrawer';
 import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
@@ -523,10 +523,7 @@ export function AnalysisWorkspace() {
     { key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: raw => HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'verdict', label: N.verdict, valid: raw => verdictCodec.decode(raw) !== null },
     { key: 'date', label: N.date, valid: raw => validPanelDate(raw, context.from, context.to) },
-    { key: 'trend', label: S.trend, valid: raw => {
-      const parts = raw.split('/');
-      return parts.length === 2 && parts.every(isHierarchyId);
-    } },
+    { key: 'trend', label: S.trend, valid: isTrendTarget },
     { key: MOTION_EQUIPMENT_KEY, label: S.selectionEquipment, repeated: true, valid: raw => !selectionRejected && HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'row', label: HW_TIME_WORKSPACE_MESSAGES.activeRow, valid: raw => {
       if (HW_TIME_EQUIPMENT_ID_PATTERN.test(raw)) return true;
@@ -858,7 +855,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     const { source } = request;
     if (request.place !== place || brushValue !== null) return;
     if (source.isConnected && !source.matches(':disabled')) return;
-    if (![source, document.body].includes(document.activeElement as HTMLElement)) return;
+    if (!isFocusUnclaimed() && document.activeElement !== source) return;
     const slot = trendPanels[0]?.slot ?? '';
     const panel = workspaceRoot.current?.querySelector<HTMLElement>(`[data-dock-panel=${JSON.stringify(slot)}][data-dock-visible="true"]`);
     if (!panel) focusPageFallback(workspaceRoot.current);
@@ -952,6 +949,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const badges = [first && getAnalysisSelectionFilterBadge(first.filter, firstLevel, data => data.rows.length),
     second && getAnalysisSelectionFilterBadge(second.filter, secondLevel, data => data.rows.length)];
   const heldBadge = ({ held, problem }: OpenPanel) => {
+    if (problem === 'checking' || problem === 'unconfirmed' || problem === 'checkFailed') return undefined;
     const unread = problem !== null, selection = held[MOTION_EQUIPMENT_KEY]?.selection;
     const count = !unread && selection?.shape === 'set' ? selection.values.length : 0;
     const text = unread ? HW_TIME_WORKSPACE_MESSAGES.heldRejected : HW_TIME_WORKSPACE_MESSAGES.heldPanel;
@@ -1227,6 +1225,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     panels, away: panels.open.filter(isAway).map(({ slot }) => slot),
     bodies: Object.fromEntries(catalog.map(item => [item.id, (open: OpenPanel) => freshBody(catalogBody(item, open))])) as Record<CatalogId, (open: OpenPanel) => WorkspaceRole>,
     reason: (open: OpenPanel, sentence: string) => {
+      if (open.problem === 'checking' || open.problem === 'unconfirmed' || open.problem === 'checkFailed') return undefined;
       const item = itemOf(open);
       if (item && open.problem !== 'overflow') return fresh(drawCatalogPanel(item, open));
       const own = open.problem === 'overflow' ? workspaceText('samePanelMax', { max: SAME_PANEL_MAX }) : open.panel !== null && workspaceText('missingPanel', { id: open.panel });

@@ -12,11 +12,13 @@ import { classifyActorDirectory } from '../../../../lib/cross-system/actorDirect
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostNavigate, useHostSeam, useHostSearch } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
+import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import {
   isVocTabAllowedForView,
   taskStatusSchema,
   type CreateTaskRequestRequest,
   type EntityLinkDto,
+  type TaskDetailDto,
   type VocDetailEnvelope,
 } from '@ap/feature-shared';
 import { useQuery } from '@tanstack/react-query';
@@ -95,6 +97,7 @@ export function useVocDetailPanelController({
     queryFn: ({ signal }) => getTask(linkedTaskId as string, signal),
     enabled: linkedTaskId !== null && canRenderAllowedTask,
     staleTime: 30 * 1000,
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
   const inheritedTask = canRenderAllowedTask
     ? voc.linked_execution.trails

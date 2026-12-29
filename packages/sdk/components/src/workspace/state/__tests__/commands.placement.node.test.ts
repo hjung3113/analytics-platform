@@ -145,7 +145,7 @@ it('uses a remembered shared height instead of automatic halves after restoratio
     sharedRows: { monitor: { height: 425 } },
   };
   expect(layoutWithRowPx(state, ctx)).toEqual({
-    mode: 'stack', rows: [{ node: a, px: 360 }, { node: b, px: 425 }],
+    mode: 'stack', rows: [{ node: a, px: 450 }, { node: b, px: 425 }],
   });
 });
 

@@ -34,6 +34,12 @@ export type PreferenceController = {
   /** Table keys (`columns:h1_<sha256>`) are derived asynchronously; `null` if hashing fails. */
   readonly tableKey: (rawKey: string) => Promise<string | null>;
   readonly setTable: (rawKey: string, value: JsonValue) => void;
+  /**
+   * Ordered table edit, applied to the confirmed value at dispatch. `apply` must be idempotent since a save whose
+   * answer was lost can be replayed. The optional receipt resolves to the key once `get(key)` includes this edit or a
+   * later absolute write or removal of the same key (`setTable`, `set`, `remove`) supersedes it. Show the value from `get(key)`.
+   */
+  readonly updateTable?: (rawKey: string, apply: (current: JsonValue | undefined) => JsonValue) => Promise<string> | void;
   readonly start: () => void;
   readonly stop: () => void;
   /** Retry the failed step (read, import or write). */
@@ -55,9 +61,8 @@ export type UpdatingPreferenceController = PreferenceController & {
   /** Like `update`, but only the PATCH waits: `get` shows the edit at once, a later `hold` of the same key replaces it, and after `delayMs` it goes through `update`. An `update` of the key (or `stop`) moves it on first; a later `set`/`remove` of the key cancels it. */
   readonly hold: (key: string, apply: PreferenceUpdate['apply'], delayMs: number) => void;
   /**
-   * Re-reads the server values once (another tab of the account may have written since this tab's snapshot, #2033), so the next `update`
-   * applies on top of them. Only a ready controller with no edit pending, held, queued or in flight reads; one read at a time. A read that a
-   * write answer overtook, or that fails, changes nothing.
+   * Marks the table base old and requests a re-read after eligible ordinary writes. Only a successful read started after
+   * the mark, and not overtaken by a write, makes the table base usable again.
    */
   readonly refresh: () => void;
   /** The value the server confirmed last, without what is still waiting or being saved; `undefined` when absent or not loaded yet. */
@@ -123,13 +128,18 @@ type SendResult = { status: 'ok'; snapshot: PreferencesSnapshot; stamp: number }
  * At most ONE controller of an adapter + account runs at a time (the host mounts one provider per adapter, and React stops the old controller before it starts
  * the next); two side by side are not supported. `drain` lets the running one apply the relative edits that waited for a save another generation sent.
  */
-type Lane = { seq: number; clock: number; applied: Map<string, number>; parked: Batch; flying: Batch; active: ((batch: Batch) => void) | null; receive: ((values: Record<string, JsonValue>, stamp: number) => void) | null; reverted: ((given: Given) => void) | null; chain: Promise<unknown>; writes: number; rawTable: Map<string, { value: JsonValue; seq: number }>; queued: PreferenceUpdate[]; poke: (() => void) | null; drain: (() => void) | null };
+type TableEdit = { apply: PreferenceUpdate['apply']; seq: number; accept: (key: string) => void };
+type TableAttempt = { value: JsonValue; edits: TableEdit[] };
+type AbsoluteTable = { value: JsonValue; seq: number };
+type RawTableEntry = { absolute?: AbsoluteTable; edits: TableEdit[]; superseded?: TableEdit[]; seq: number };
+type LaneWake = 'table edit' | 'settled write';
+type Lane = { seq: number; clock: number; tableEpoch: number; dispatches: number; tableEdits: Map<string, TableEdit[]>; tableAttempts: Map<string, TableAttempt>; tableHashes: Map<string, Promise<void>>; applied: Map<string, number>; setApplied: Map<string, number>; parked: Batch; flying: Batch; active: ((batch: Batch) => void) | null; receive: ((values: Record<string, JsonValue>, stamp: number) => void) | null; reverted: ((given: Given) => void) | null; chain: Promise<unknown>; writes: number; rawTable: Map<string, RawTableEntry>; queued: PreferenceUpdate[]; poke: ((wake?: LaneWake) => void) | null; drain: (() => void) | null };
 const lanes = new WeakMap<PlatformAdapter, Map<string, Lane>>();
 function laneOf(adapter: PlatformAdapter, userId: string): Lane {
   let byUser = lanes.get(adapter);
   if (!byUser) { byUser = new Map(); lanes.set(adapter, byUser); }
   let lane = byUser.get(userId);
-  if (!lane) { lane = { seq: 0, clock: 0, applied: new Map(), parked: new Map(), flying: new Map(), active: null, receive: null, reverted: null, chain: Promise.resolve(), writes: 0, rawTable: new Map(), queued: [], poke: null, drain: null }; byUser.set(userId, lane); }
+  if (!lane) { lane = { seq: 0, clock: 0, tableEpoch: 0, dispatches: 0, tableEdits: new Map(), tableAttempts: new Map(), tableHashes: new Map(), applied: new Map(), setApplied: new Map(), parked: new Map(), flying: new Map(), active: null, receive: null, reverted: null, chain: Promise.resolve(), writes: 0, rawTable: new Map(), queued: [], poke: null, drain: null }; byUser.set(userId, lane); }
   return lane;
 }
 const newer = (existing: Intent | undefined, incoming: Intent) => existing === undefined || existing.seq < incoming.seq;
@@ -159,7 +169,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   let partialImport = false;
   const reverts: Given[] = [];
   // What the last failed save left waiting; a value chosen after it is not a failure yet.
-  let stuck = new Set<Intent>();
+  const stuck = new Set<Intent>();
   type ToldEntry = { value: JsonValue; name: Text; phase: 'shown' | 'handed' | 'toasted' };
   const toldEntries = new Map<string, ToldEntry>();
   let server: Record<string, JsonValue> = {};
@@ -179,6 +189,32 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   // Set by stop(), cleared by start(): the controller is gone (or replaying), so a late write cannot use the queue.
   let released = false;
   const lane = laneOf(adapter, userId);
+  let readEpoch = -1;
+  let refreshRequested = false;
+  const freshTableBase = () => readEpoch === lane.tableEpoch;
+  const foldTable = (value: JsonValue | undefined, edits: readonly TableEdit[]) =>
+    edits.reduce<JsonValue | undefined>((base, edit) => edit.apply(base), value);
+  const retireTableEdits = (key: string, edits: TableEdit[]) => {
+    const last = edits.at(-1);
+    if (last) lane.applied.set(key, Math.max(lane.applied.get(key) ?? 0, last.seq));
+    const remaining = lane.tableEdits.get(key)?.filter(edit => !edits.includes(edit));
+    if (remaining?.length) lane.tableEdits.set(key, remaining);
+    else lane.tableEdits.delete(key);
+    lane.tableAttempts.delete(key);
+  };
+  const acceptRead = (values: Record<string, JsonValue>, epoch: number) => {
+    server = values;
+    serverStamp = ++lane.clock;
+    readEpoch = epoch;
+    if (!freshTableBase()) return;
+    const hadTableAttempts = lane.tableAttempts.size > 0;
+    for (const [key, { value, edits }] of lane.tableAttempts) {
+      if (jsonEqual(values[key], value)) retireTableEdits(key, edits);
+    }
+    lane.tableAttempts.clear();
+    if (hadTableAttempts && failure === 'write' && lane.tableEdits.size === 0 &&
+      lane.rawTable.size === 0 && stuck.size === 0) failure = null;
+  };
   // Edits whose PATCH waits (see `hold`): one per key, shown by `get` after the queued edits.
   const held = new Map<string, { apply: PreferenceUpdate['apply']; timer: ReturnType<typeof setTimeout> }>();
   // The adapter sends under ITS current session: only the account this controller was made for may be written.
@@ -191,24 +227,48 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     return { ...(Object.keys(set).length ? { set } : {}), ...(remove.length ? { remove } : {}) };
   };
   /** One write of this account at a time, whichever generation sends it. Superseded intent is dropped; another account's session never sends. */
-  const send = (batch: Batch): Promise<SendResult> => {
+  const send = (batch: Batch, withTables = false): Promise<SendResult> => {
     for (const [key, intent] of batch) if (newer(lane.flying.get(key), intent)) lane.flying.set(key, intent);
     lane.writes++;
     const slot = lane.chain.then(async (): Promise<SendResult> => {
       try {
         const live: Batch = new Map();
         for (const [key, intent] of batch) if ((lane.applied.get(key) ?? 0) <= intent.seq) live.set(key, intent);
-        if (live.size === 0) return { status: 'skipped' };
+        const sentEdits = new Map<string, TableAttempt>();
         if (!sessionMatches()) return { status: 'failed', sent: new Map() };
+        // Check at dispatch, including when a return happened after this slot was queued.
+        if (withTables && freshTableBase()) {
+          for (const [key, edits] of lane.tableEdits) {
+            const absolute = live.get(key);
+            const last = edits.at(-1);
+            if (!last || absolute?.revert) continue;
+            const base = absolute ? absolute.value : server[key];
+            const value = foldTable(base, edits) as JsonValue;
+            live.set(key, { remove: false, value, seq: last.seq });
+            sentEdits.set(key, { edits, value });
+          }
+        }
+        if (live.size === 0) return { status: 'skipped' };
+        const failed = (): SendResult => {
+          if (sentEdits.size > 0) lane.tableEpoch++;
+          for (const [key, attempt] of sentEdits) {
+            // An absolute write may have superseded some or all of this attempt while it was in flight.
+            const first = attempt.edits[0];
+            if (first && (lane.setApplied.get(key) ?? 0) < first.seq) lane.tableAttempts.set(key, attempt);
+          }
+          return { status: 'failed', sent: new Map([...batch].filter(([key]) => live.has(key))) };
+        };
         try {
+          lane.dispatches++;
           const snapshot = okSnapshot(await adapter.patchPreferences(toBody(live)));
-          if (!snapshot) return { status: 'failed', sent: live };
+          if (!snapshot) return failed();
+          for (const [key, { edits }] of sentEdits) retireTableEdits(key, edits);
           // The confirmed answer goes to whichever controller runs now, not only to the one that sent it. A stopped sender keeps it too: a waiting edit may apply on it.
           const stamp = ++lane.clock;
           receive(snapshot.values, stamp);
           lane.receive?.(snapshot.values, stamp);
           return { status: 'ok', snapshot, stamp };
-        } catch { return { status: 'failed', sent: live }; }
+        } catch { return failed(); }
       } finally {
         for (const [key, intent] of batch) if (lane.flying.get(key) === intent) lane.flying.delete(key);
         lane.writes--;
@@ -258,6 +318,8 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
         else if (again) releaseIntent(mine);
       } else for (const [key, intent] of sentBatch) if (lane.parked.get(key) === intent) lane.parked.delete(key);
       drainSettled(sentBatch);
+      if (lane.poke) lane.poke('settled write');
+      else if (lane.tableEdits.size > 0) sendDetachedTable();
     });
   };
   /** Late intent for the running controller: the newest intent per key wins, then it is sent as soon as this controller is ready. */
@@ -267,12 +329,12 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       if ((lane.applied.get(key) ?? 0) > intent.seq) continue;
       if (lane.flying.get(key) === intent) continue;
       if (!newer(pending.get(key) ?? sending.get(key), intent)) continue;
-      pending.set(key, intent);
+      replacePending(key, intent);
       changed = true;
     }
     if (!changed) return;
     emit();
-    void flush(generation);
+    schedule(generation);
   };
 
   const emit = () => {
@@ -307,31 +369,81 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     const flying = lane.flying.get(key);
     return own && flying && flying.seq > own.seq ? flying : own ?? flying;
   };
+  const replacePending = (key: string, intent: Intent) => {
+    const earlier = pending.get(key);
+    if (earlier) stuck.delete(earlier);
+    pending.set(key, intent);
+  };
   const effective = (key: string): JsonValue | undefined => {
     const intent = intentOf(key);
     if (intent) return intent.remove ? undefined : intent.value;
     return server[key];
   };
 
-  const flush = async (gen: number) => {
-    if (writing || !current(gen) || status !== 'ready' || pending.size === 0) return;
+  type Wake = LaneWake | 'ordinary edit' | 'return' | 'overtaken read' | 'retry';
+  const request = (gen: number, wake?: Wake) => {
+    const edited = wake === 'ordinary edit' || wake === 'table edit';
+    const retrying = wake === 'retry' && status !== 'loading';
+    if (status === 'failed' && (retrying || (edited && failure !== 'import_too_large'))) {
+      drainRaw();
+      generation++;
+      setHealth('loading', null);
+      void run(generation);
+      return;
+    }
+    if (retrying) drainRaw();
+    if (edited || retrying) stuck.clear();
+    const tablesWaiting = lane.tableEdits.size > 0;
+    const tableBaseFresh = freshTableBase();
+    // An ordinary-only failure keeps its existing retry and notice behavior.
+    const readOnReturn = wake === 'return' && (tablesWaiting || writing || stuck.size === 0);
+    if (readOnReturn || wake === 'overtaken read' || (tablesWaiting && !tableBaseFresh && !refreshing &&
+      (wake === 'table edit' || retrying || wake === 'settled write'))) {
+      refreshRequested = true;
+    }
+    if (status !== 'ready') return;
+    if (edited || wake === 'settled write') drain();
+    if (writing) return;
+
+    const batch: Batch = new Map();
+    for (const [key, intent] of pending) {
+      if (!stuck.has(intent)) batch.set(key, intent);
+    }
+    const withTables = tablesWaiting && tableBaseFresh && lane.writes === 0;
+    if (batch.size > 0 || withTables) {
+      void flush(gen, batch, withTables);
+    } else if (refreshRequested && lane.writes === 0 && !refreshing) {
+      void readRefresh();
+    }
+  };
+  const schedule = (gen: number, wake?: Wake) => {
+    if (!current(gen)) return;
+    request(gen, wake);
+    if (current(gen) && status === 'ready' && !writing && !refreshing && lane.writes === 0 &&
+      !refreshRequested && failure !== 'write' &&
+      (lane.tableEdits.size > 0 || lane.rawTable.size > 0)) setHealth(status, 'write');
+  };
+
+  const flush = async (gen: number, batch: Batch, withTables: boolean) => {
     writing = true;
-    const batch = pending;
-    pending = new Map();
+    for (const key of batch.keys()) pending.delete(key);
     sending = batch;
-    const result = await send(batch);
+    const result = await send(batch, withTables);
     writing = false;
     if (sending === batch) sending = new Map();
     if (!current(gen)) {
       // The controller was stopped (or replayed) while the patch was in flight: the patch settled in order, a failure goes on to the account's next owner.
       if (result.status === 'failed') { const { kept, again } = keptAfterFailure(batch, result.sent); releaseIntent(kept, again); }
       drainSettled(batch);
-      if (started) void flush(generation);
+      if (started) schedule(generation, 'settled write');
+      else if (lane.poke) lane.poke('settled write');
+      else if (lane.tableEdits.size > 0) sendDetachedTable();
       return;
     }
     if (result.status !== 'failed') {
       if (result.status === 'ok') receive(result.snapshot.values, result.stamp);
-      if (failure === 'write') failure = null;
+      if (failure === 'write' && lane.rawTable.size === 0 && stuck.size === 0 &&
+        (lane.tableEdits.size === 0 || freshTableBase())) failure = null;
       if (failure === null) {
         for (const [key, entry] of [...toldEntries]) {
           if (entry.phase === 'toasted' || batch.has(key) || jsonEqual(server[key], entry.value)) toldEntries.delete(key);
@@ -339,17 +451,24 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       }
       emit();
       drainSettled(batch);
-      void flush(gen);
+      schedule(gen, 'settled write');
     } else {
       // Keep the intent for a retry; anything the user changed since wins over the failed batch.
       const { kept, again } = keptAfterFailure(batch, result.sent);
       const revertible = result.sent.size > 0 && [...pending.values()].some(intent => intent.revert);
-      for (const [key, intent] of kept) if (!pending.has(key)) pending.set(key, intent);
+      for (const [key, intent] of kept) {
+        if (pending.has(key)) continue;
+        pending.set(key, intent);
+        // A refused batch gets one more attempt when a revertible value was given up.
+        if (!again && !revertible) stuck.add(intent);
+      }
+      if (!again && !revertible) {
+        if (lane.tableEdits.size === 0) for (const intent of pending.values()) stuck.add(intent);
+        if (batch.size > 0) setHealth('ready', 'write');
+      }
       drainSettled(batch);
-      // The server refuses a batch as a whole, so the rest gets its own save without the value just given up; a `revertOnFailure` value chosen
-      // meanwhile gets its answer too. Every such round saves or gives up at least one of them, so it ends.
-      if (again || revertible) void flush(gen);
-      else { stuck = new Set(pending.values()); setHealth('ready', 'write'); }
+      // Giving up a revertible value earns the rest of this batch one more attempt.
+      schedule(gen, !withTables || again || revertible ? 'settled write' : undefined);
     }
   };
 
@@ -374,19 +493,20 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   const run = async (gen: number) => {
     if (!current(gen)) return;
     abort = new AbortController();
-    if (!loaded) {
+    if (!loaded || (!freshTableBase() && (lane.tableEdits.size > 0 || lane.rawTable.size > 0))) {
       // A read is dispatched only after the account's earlier writes settled: its snapshot is then newer than every write that was in flight, and no arrival clock has to guess.
       while (lane.writes > 0) await lane.chain;
       if (!current(gen)) return;
+      const epoch = lane.tableEpoch;
       let snapshot: PreferencesSnapshot | null = null;
       try { snapshot = okSnapshot(await adapter.readPreferences(abort.signal)); } catch { snapshot = null; }
       if (!current(gen)) return;
       // A failed first read keeps every local record and assumes nothing about the server.
       if (!snapshot) { setHealth('failed', 'read'); return; }
-      server = snapshot.values;
-      serverStamp = ++lane.clock;
+      acceptRead(snapshot.values, epoch);
       importedAt = snapshot.importedAt;
       loaded = true;
+      if (freshTableBase()) refreshRequested = false;
     }
     if (importedAt === null) {
       const legacy = await convertLegacy();
@@ -413,7 +533,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     drainQueued();
     setHealth('ready', null);
     drainRaw();
-    void flush(gen);
+    schedule(gen);
   };
 
   /** Table intent whose hash failed is kept raw (with its original sequence) on the lane; this derives the key again and hands it on. */
@@ -424,12 +544,14 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
         const key = await ensureHash(rawKey);
         if (key === null || lane.rawTable.get(rawKey) !== entry) return;
         lane.rawTable.delete(rawKey);
-        write(key, { remove: false, value: entry.value, seq: entry.seq });
+        if (entry.absolute) writeRawTable(key, entry.absolute);
+        if (entry.edits.length) acceptTableEdits(key, entry.edits);
+        for (const edit of entry.superseded ?? []) edit.accept(key);
       });
     }
   };
 
-  const write = (key: string, intent: Intent) => {
+  const write = (key: string, intent: Intent, wake?: 'ordinary edit') => {
     // A delayed older intent (a slow hash) never overrides a newer edit of the same key, in any generation.
     if ((lane.applied.get(key) ?? 0) > intent.seq) return;
     lane.applied.set(key, intent.seq);
@@ -437,11 +559,9 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     // A toast told the failure before this write; one of this write is news again, the same value too.
     if (prevTold?.phase === 'toasted' || (prevTold?.phase === 'handed' && (intent.remove || !jsonEqual(prevTold.value, intent.value)))) toldEntries.delete(key);
     if (released) { releaseIntent(new Map([[key, intent]])); return; }
-    pending.set(key, intent);
+    replacePending(key, intent);
     emit();
-    // A deliberate edit after a failed read/import tries the failed step again (a permanent too-large import never loops).
-    if (started && status === 'failed' && failure !== 'import_too_large') retryNow();
-    else void flush(generation);
+    schedule(generation, wake);
   };
 
   /** A relative edit has no base yet while the `revertOnFailure` value under it can still be given up. */
@@ -457,17 +577,10 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   };
   // A visibility refresh in flight holds relative edits: they apply on the value it brings, then drain (`refresh`).
   const drain = () => { if (status === 'ready' && !refreshing && sessionMatches()) drainQueued(); };
-  const poke = () => {
+  const poke = (wake?: LaneWake | 'ordinary edit') => {
     if (!started || !sessionMatches()) return;
-    if (status === 'ready') drain();
-    else if (status === 'failed' && failure !== 'import_too_large') retryNow();
-  };
-
-  const retryNow = () => {
-    if (!started || status === 'loading' || !sessionMatches()) return;
-    drainRaw();
-    if (status === 'failed') { generation++; setHealth('loading', null); void run(generation); return; }
-    void flush(generation);
+    if (wake === 'table edit') emit();
+    schedule(generation, wake);
   };
 
   /** Moves the held edit of `key` on to `update`, ahead of whatever is queued after it. */
@@ -480,37 +593,83 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     return true;
   };
   /** A newer absolute `set`/`remove` supersedes earlier relative edits of this key; draining relative edits never calls this. */
-  const dropEdits = (key: string) => {
+  const dropEdits = (key: string, seq = Infinity) => {
     lane.queued = lane.queued.filter(edit => edit.key !== key);
+    lane.tableAttempts.delete(key);
+    const later = lane.tableEdits.get(key)?.filter(edit => edit.seq > seq);
+    if (later?.length) lane.tableEdits.set(key, later);
+    else lane.tableEdits.delete(key);
     const edit = held.get(key);
     if (!edit) return;
     clearTimeout(edit.timer);
     held.delete(key);
   };
   let refreshing: AbortController | null = null;
-  const idle = () => pending.size === 0 && sending.size === 0 && !writing && held.size === 0 && lane.queued.length === 0 && lane.writes === 0 && lane.flying.size === 0 && lane.parked.size === 0 && lane.rawTable.size === 0;
-  const refresh = async () => {
-    if (refreshing || !started || status !== 'ready' || !loaded || !idle() || !sessionMatches()) return;
+  const readRefresh = async () => {
     const gen = generation;
-    const clock = lane.clock;
+    const epoch = lane.tableEpoch;
+    const dispatches = lane.dispatches;
     const own = new AbortController();
     refreshing = own;
+    refreshRequested = false;
     let snapshot: PreferencesSnapshot | null = null;
-    try { snapshot = okSnapshot(await adapter.readPreferences(own.signal)); } catch { snapshot = null; } finally { if (refreshing === own) refreshing = null; }
-    // A newer server answer (a patch confirmed meanwhile) or a write still on its way outranks this read; a local edit made meanwhile is still shown over it by `effective`.
-    // Edits queued while the read was in flight apply on the folded value, or on the last known one when the read failed or was outranked; the health never changes here.
-    if (snapshot && !own.signal.aborted && current(gen) && lane.clock === clock && lane.writes === 0) {
-      server = snapshot.values;
-      serverStamp = ++lane.clock;
+    try { snapshot = okSnapshot(await adapter.readPreferences(own.signal)); } catch { snapshot = null; }
+    if (refreshing !== own || !current(gen)) return;
+    refreshing = null;
+    if (epoch !== lane.tableEpoch || dispatches !== lane.dispatches || lane.writes > 0) {
+      schedule(gen, 'overtaken read');
+      return;
+    }
+    if (snapshot) {
+      acceptRead(snapshot.values, epoch);
       emit();
     }
-    if (!own.signal.aborted && current(gen) && status === 'ready') drainQueued();
+    drainQueued();
+    schedule(gen);
+  };
+
+  const refresh = () => {
+    if (!started || !sessionMatches()) return;
+    lane.tableEpoch++;
+    schedule(generation, 'return');
+  };
+
+  const writeRawTable = (key: string, entry: AbsoluteTable) => {
+    if ((lane.applied.get(key) ?? 0) <= entry.seq) {
+      dropEdits(key, entry.seq);
+      lane.setApplied.set(key, entry.seq);
+    }
+    write(key, { remove: false, value: entry.value, seq: entry.seq }, 'ordinary edit');
+  };
+
+  const sendDetachedTable = () => {
+    if (canSendDetached() && freshTableBase() && lane.writes === 0 && !lane.active) {
+      void send(new Map(), true).then(() => lane.poke?.('settled write'));
+    }
+  };
+
+  const acceptTableEdits = (key: string, edits: TableEdit[]) => {
+    const setSeq = lane.setApplied.get(key) ?? 0;
+    const eligible = edits.filter(edit => edit.seq > setSeq);
+    if (eligible.length) {
+      const ordered = [...(lane.tableEdits.get(key) ?? []), ...eligible].sort((a, b) => a.seq - b.seq);
+      lane.tableEdits.set(key, ordered);
+    }
+    for (const edit of edits) edit.accept(key);
+    if (started) poke('table edit');
+    else if (lane.poke) lane.poke('table edit');
+    else sendDetachedTable();
   };
 
   const notifyQueued = () => {
     if (!started) { if (lane.poke) lane.poke(); return; }
     emit();
-    poke();
+    poke('ordinary edit');
+  };
+  const updateKey = (key: string, apply: PreferenceUpdate['apply']) => {
+    takeHeld(key);
+    lane.queued.push({ key, apply });
+    notifyQueued();
   };
 
   // The item tells the very value it handed over, so the same key changed elsewhere is not taken for it.
@@ -559,7 +718,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     untold: () => {
       // `recents` stays silent while an item tells a failure, or a toasted failure still has its own write pending.
       const recentsCovered = [...toldEntries].some(([key, entry]) => entry.phase !== 'toasted' || pending.has(key));
-      return lane.rawTable.size > 0
+      return lane.rawTable.size > 0 || (lane.tableEdits.size > 0 && failure !== null)
         // A failed read or import holds back every edit, and is news of its own while there is none.
         || (status === 'failed' && (pending.size === 0 || lane.queued.length > 0))
         || [...pending].some(([key, intent]) => (status === 'failed' || stuck.has(intent)) && !(key === 'recents' && recentsCovered) && !isTold(key, intent.value));
@@ -570,7 +729,8 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     get: key => {
       const queued = lane.queued.reduce<JsonValue | undefined>((value, u) => (u.key === key ? u.apply(value) : value), effective(key));
       const edit = held.get(key);
-      return edit ? edit.apply(queued) : queued;
+      const table = foldTable(queued, lane.tableEdits.get(key) ?? []);
+      return edit ? edit.apply(table) : table;
     },
     hold(key, apply, delayMs) {
       const earlier = held.get(key);
@@ -580,28 +740,56 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       held.set(key, { apply, timer });
       emit();
     },
-    update(key, apply) {
-      takeHeld(key);
-      lane.queued.push({ key, apply });
-      notifyQueued();
-    },
-    set: (key, value, options) => { dropEdits(key); write(key, { remove: false, value, seq: ++lane.seq, ...(options?.revertOnFailure && { revert: true }) }); },
-    remove: key => { dropEdits(key); write(key, { remove: true, seq: ++lane.seq }); },
+    update: updateKey,
+    set: (key, value, options) => { const seq = ++lane.seq; dropEdits(key); lane.setApplied.set(key, seq); write(key, { remove: false, value, seq, ...(options?.revertOnFailure && { revert: true }) }, 'ordinary edit'); },
+    remove: key => { const seq = ++lane.seq; dropEdits(key); lane.setApplied.set(key, seq); write(key, { remove: true, seq }, 'ordinary edit'); },
     tableKey: ensureHash,
     setTable(rawKey, value) {
       const seq = ++lane.seq;
       tableChain = tableChain.then(async () => {
         const key = await ensureHash(rawKey);
-        // A hash that finishes after stop() still reaches write(), which parks or sends it for its own account.
         const kept = lane.rawTable.get(rawKey);
         if (key === null) {
-          // Kept raw under its own sequence until hashing works; a newer edit of the same table replaces it.
-          if (!kept || kept.seq < seq) lane.rawTable.set(rawKey, { value, seq });
-          if (!released) setHealth(status, 'write');
+          if (!kept || kept.seq < seq) lane.rawTable.set(rawKey, {
+            absolute: { value, seq }, edits: [], superseded: [...(kept?.superseded ?? []), ...(kept?.edits ?? [])], seq,
+          });
+          lane.poke?.();
           return;
         }
         if (kept && kept.seq <= seq) lane.rawTable.delete(rawKey);
-        write(key, { remove: false, value, seq });
+        writeRawTable(key, { value, seq });
+        for (const edit of [...(kept?.superseded ?? []), ...(kept?.edits ?? [])]) {
+          if (edit.seq < seq) edit.accept(key);
+        }
+      });
+    },
+    updateTable(rawKey, apply) {
+      const seq = ++lane.seq;
+      return new Promise<string>(accept => {
+        const edit = { apply, seq, accept };
+        // Across controller generations, a later relative edit cannot pass an earlier unresolved edit of its table.
+        const queued = Promise.all([tableChain, lane.tableHashes.get(rawKey)]).then(async () => {
+          const key = await ensureHash(rawKey);
+          const kept = lane.rawTable.get(rawKey);
+          if (key === null) {
+            if (!kept || kept.seq < seq) lane.rawTable.set(rawKey, {
+              ...kept, edits: [...(kept?.edits ?? []), edit], seq,
+            });
+            lane.poke?.();
+            return;
+          }
+          if (kept && kept.seq <= seq) {
+            lane.rawTable.delete(rawKey);
+            if (kept.absolute) writeRawTable(key, kept.absolute);
+            acceptTableEdits(key, [...kept.edits, edit]);
+            for (const superseded of kept.superseded ?? []) superseded.accept(key);
+          } else acceptTableEdits(key, [edit]);
+        });
+        tableChain = queued;
+        lane.tableHashes.set(rawKey, queued);
+        void queued.then(() => {
+          if (lane.tableHashes.get(rawKey) === queued) lane.tableHashes.delete(rawKey);
+        });
       });
     },
     start() {
@@ -649,10 +837,12 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       // A batch already sent settles in order and reports to the next owner itself (flush); the unsent queue is handed on now.
       const leftover = pending;
       pending = new Map();
+      stuck.clear();
       releaseIntent(leftover);
+      if (lane.tableEdits.size > 0) sendDetachedTable();
     },
-    retry: retryNow,
-    refresh: () => { void refresh(); },
+    retry: () => schedule(generation, 'retry'),
+    refresh,
     confirmed: key => server[key],
   };
 }

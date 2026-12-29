@@ -36,10 +36,11 @@ export function useTaskRequestPanelController({
         ? link.result
         : null;
   const convertedTaskLink = useTaskRequestConvertedTaskLink(item.id, item.status === 'converted');
-  // Once the canonical read has answered (null included), a later refetch error must not bring
-  // back the immediate mutation result.
-  const taskForOutcome =
-    convertedTaskLink.data !== undefined ? convertedTaskLink.data : resultingTask;
+  // The conversion or link result is a hand-over until the canonical read has answered for this request: a value, null or
+  // a refusal retires it, and a later passing failure does not bring it back. A first read that only failed in passing is
+  // no answer, so the hand-over stays.
+  const answered = convertedTaskLink.dataUpdatedAt > 0;
+  const taskForOutcome = answered ? (convertedTaskLink.data ?? null) : resultingTask;
 
   return { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome };
 }

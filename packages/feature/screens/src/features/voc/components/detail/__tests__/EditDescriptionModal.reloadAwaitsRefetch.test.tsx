@@ -145,8 +145,9 @@ describe('<EditDescriptionModal> reload awaits refetch (REV-3 Cluster W)', () =>
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
 
-    // Seed the cache with V1 first.
-    qc.setQueryData(['voc', VOC_V1.id], VOC_V1);
+    // Seed the cache with V1 first (canonical lowercase key, R4).
+    const canonicalKey = ['voc', VOC_V1.id.toLowerCase()];
+    qc.setQueryData(canonicalKey, VOC_V1);
 
     // Spy on refetchQueries.
     let refetchResolve: () => void = () => {};
@@ -158,7 +159,7 @@ describe('<EditDescriptionModal> reload awaits refetch (REV-3 Cluster W)', () =>
       // The test asserts the action explicitly awaits this; resolve only
       // when the test releases it.
       await refetchPromise;
-      qc.setQueryData(['voc', VOC_V1.id], VOC_V2_FRESH);
+      qc.setQueryData(canonicalKey, VOC_V2_FRESH);
       return [] as unknown as Awaited<ReturnType<typeof qc.refetchQueries>>;
     });
 
@@ -210,7 +211,7 @@ describe('<EditDescriptionModal> reload awaits refetch (REV-3 Cluster W)', () =>
     const refetchCall = refetchSpy.mock.calls[0]?.[0] as
       | { queryKey?: readonly unknown[] }
       | undefined;
-    expect(refetchCall?.queryKey).toEqual(['voc', VOC_V1.id]);
+    expect(refetchCall?.queryKey).toEqual(canonicalKey);
 
     // The form should NOT have been reset to V2 yet — the refetch hasn't
     // resolved.

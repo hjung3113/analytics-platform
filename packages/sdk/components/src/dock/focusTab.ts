@@ -1,17 +1,18 @@
+import { isFocusUnclaimed } from '@ap/ui';
 import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 
-/** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome (`revealInScrollContainer`). */
+/** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome. */
 export function focusRevealing(element: HTMLElement, layout: HTMLElement | null | undefined, rowMode: boolean, placement?: RowPlacement): void {
   element.focus({ preventScroll: true });
   if (rowMode && layout) revealInScrollContainer(element, layout, placement);
 }
 
 /** The workspace's own dock, not a standalone dock its toolbar actions may render first. */
-const workspaceDock = (root: HTMLElement | null | undefined): Element | null | undefined =>
+export const workspaceDock = (root: HTMLElement | null | undefined): Element | null | undefined =>
   (root?.querySelector('[data-workspace-dock]') ?? root)?.querySelector('[data-dock-layout]');
 
-const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HTMLElement | undefined => {
+export const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HTMLElement | undefined => {
   const layout = workspaceDock(root);
   return Array.from(layout?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? [])
     .find(item => item.dataset.tabPanelId === panelId && item.closest('[data-dock-layout]') === layout);
@@ -42,7 +43,7 @@ function focusWhenDrawn(
     done?.(outcome);
   };
   function onFocus(event: FocusEvent) {
-    if (!isRecoveryFocus() && !ignoreFocus?.(event.target)) finish('interrupted');
+    if (!isRecoveryFocus() && !isFocusUnclaimed() && !ignoreFocus?.(event.target)) finish('interrupted');
   }
   const attempt = () => {
     if (finished) return;
@@ -89,6 +90,14 @@ export function focusGroupAfterLeave(root: () => HTMLElement | null | undefined,
       return left ? groupTabs(left).find(tab => tab.getAttribute('aria-selected') === 'true') : workspaceTab(root(), primaryId());
     });
   };
+}
+
+/** Focuses the tab of the first of `panelIds` that shows, without scrolling: what held focus went away and nobody asked to go there. */
+export function focusTabInPlace(root: () => HTMLElement | null | undefined, panelIds: () => readonly string[]): () => void {
+  return focusSoon(
+    () => panelIds().map(id => workspaceTab(root(), id)).find(tab => tab && !tab.closest('[inert], [hidden]')),
+    undefined, () => root()?.isConnected === true, undefined, { preventScroll: true },
+  );
 }
 
 /** Focuses the element `find` returns once it is rendered and visible, like `focusTabSoon` (a chip appears after the layout change). */
@@ -168,10 +177,7 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
   };
   // The new panel's tab is the fallback only once the trigger's panel is out of sight, or the watch ends without finding the trigger.
   const covered = () => source === undefined || !hosts().some(host => shown(host));
-  const lost = () => {
-    const active = document.activeElement;
-    return active === null || active === document.body || !shown(active);
-  };
+  const lost = () => isFocusUnclaimed() || !shown(document.activeElement);
   let tries = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
@@ -182,6 +188,7 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
   };
   // Focus inside the closing menu or on the trigger (Radix returning it) is the hand-off itself; anywhere else is the user's move.
   function onFocus(event: FocusEvent) {
+    if (isFocusUnclaimed()) return;
     const target = event.target;
     if (target instanceof Element && (isTrigger(target) || target.closest('[role="menu"]'))) return;
     stop();
@@ -236,7 +243,7 @@ export function returnToGroupMenu(trigger: HTMLElement, layout: Element, panelId
   // The engine's own recovery focus moves and focus on this group's (new) menu keep the claim.
   const onFocus = (event: FocusEvent) => {
     const target = event.target;
-    if (isRecoveryFocus()) return;
+    if (isRecoveryFocus() || isFocusUnclaimed()) return;
     if (target instanceof HTMLElement && target.matches('[data-dock-group-menu]') && target.closest('[data-dock-group-actions]')?.getAttribute('data-dock-active') === panelId) return;
     release();
   };

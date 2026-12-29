@@ -46,10 +46,24 @@ function updateSectionSet(previous: CollapseState, key: string, id: string, { co
   return { ...previous, sections };
 }
 
+function preferenceKey(storageKey: string, userId: string | undefined) {
+  const [, kind = '', ...rest] = storageKey.split(':');
+  return { key: browserPreferenceKey(kind, userId, rest.join(':')), kind };
+}
+
+/** The stored choice for a caller that owns what is shown; collapsed until the person chose. */
+export function readCollapsed(storageKey: string, userId: string): boolean {
+  const { key, kind } = preferenceKey(storageKey, userId);
+  return loadBooleanPreference(key, storageKey, kind, { persist: true, defaultCollapsed: true }) !== false;
+}
+
+export function writeCollapsed(storageKey: string, userId: string, collapsed: boolean) {
+  writeLocalStorage(preferenceKey(storageKey, userId).key, JSON.stringify(collapsed));
+}
+
 export function useCollapsePreference(storageKey: string, summaryText: string, { defaultCollapsed = false, expandOnMount = false, sections, persist = true }: CollapsePreferenceOptions = {}): CollapsePreference {
   const userId = usePlatformOptional()?.session.user.id;
-  const [, kind = '', ...rest] = storageKey.split(':');
-  const key = browserPreferenceKey(kind, userId, rest.join(':'));
+  const { key, kind } = preferenceKey(storageKey, userId);
   const load = () => {
     if (sections) {
       const ids = readBrowserPreference<string[]>(key, {
@@ -71,9 +85,22 @@ export function useCollapsePreference(storageKey: string, summaryText: string, {
     setState(previous => updateSectionSet(previous, key, id, { collapsed: nextCollapsed }));
     writeLocalStorage(`${key}:${id}`, JSON.stringify(nextCollapsed));
   };
-  const pendingFocus = useRef<{ key: string; target: 'expand' | 'collapse' } | null>(null);
   const expandRef = useRef<HTMLButtonElement>(null);
   const collapseRef = useRef<HTMLButtonElement>(null);
+  const { focusAfter, liveText } = useCollapseControls(key, collapsed, summaryText, expandRef, collapseRef);
+
+  const toggle = useCallback((nextCollapsed: boolean) => {
+    focusAfter(nextCollapsed);
+    choose(nextCollapsed);
+    if (persist) writeLocalStorage(key, JSON.stringify(nextCollapsed)); // preference stays in memory when storage refuses
+  }, [key, choose, persist, focusAfter]);
+
+  return { collapsed, choice: state.choice, choose, collapsedSections: state.sections, toggleSection, toggle, expandRef, collapseRef, liveText };
+}
+
+/** The two toggles of a collapsible area and its announcement; `collapsed` is what is shown. `focusAfter` queues focus on the opposite toggle (after the layout commit). */
+export function useCollapseControls(key: string, collapsed: boolean, summaryText: string, expandRef: RefObject<HTMLButtonElement | null>, collapseRef: RefObject<HTMLButtonElement | null>) {
+  const pendingFocus = useRef<{ key: string; target: 'expand' | 'collapse' } | null>(null);
 
   useLayoutEffect(() => {
     if (pendingFocus.current?.key === key && pendingFocus.current.target === 'expand') expandRef.current?.focus();
@@ -81,11 +108,9 @@ export function useCollapsePreference(storageKey: string, summaryText: string, {
     pendingFocus.current = null;
   });
 
-  const toggle = useCallback((nextCollapsed: boolean) => {
+  const focusAfter = useCallback((nextCollapsed: boolean) => {
     pendingFocus.current = { key, target: nextCollapsed ? 'expand' : 'collapse' };
-    choose(nextCollapsed);
-    if (persist) writeLocalStorage(key, JSON.stringify(nextCollapsed)); // preference stays in memory when storage refuses
-  }, [key, choose, persist]);
+  }, [key]);
 
   const [announcement, setAnnouncement] = useState({ key, text: '' });
   const announcedSummary = useRef<{ key: string; text: string } | null>(null);
@@ -108,5 +133,5 @@ export function useCollapsePreference(storageKey: string, summaryText: string, {
     }
   }, [key, collapsed, summaryText]);
 
-  return { collapsed, choice: state.choice, choose, collapsedSections: state.sections, toggleSection, toggle, expandRef, collapseRef, liveText: announcement.key === key ? announcement.text : '' };
+  return { focusAfter, liveText: announcement.key === key ? announcement.text : '' };
 }

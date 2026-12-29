@@ -1,11 +1,12 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillNavigationOptions, type DrillTrailStep } from '@ap/kernel';
-import { useHasRecentScreens, useHostPlatformSelector, useKeepsRecentScreens, useRecentScreens, type RecentScreenRow } from '@ap/kernel/host';
+import { drillStepText, useHasRecentScreens, useHostPlatformSelector, useKeepsRecentScreens, useRecentScreens, type RecentScreenRow } from '@ap/kernel/host';
 import { formatPeriod } from '@ap/contracts';
 import {
   Button, cn,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { drillDestinationOf, drillScopeOf, focusPageFallback, requestReturnFocus } from '../state/pageFocus';
@@ -20,7 +21,7 @@ export type DrillSiblings = Readonly<Record<string, readonly DrillSibling[]>>;
 
 /** What the menu says of a screen the person saw: the words of its own domain, and whether its current data still has it. */
 export type DrillRecentScreen = {
-  /** Name of the view of the step (`drill.viewKeys`), after the steps. */
+  /** @deprecated Declare `drill.viewLabel` on the menu, which a tab reads too and which wins over this. */
   view?: string;
   /** What was selected in it. */
   selection?: string;
@@ -197,7 +198,7 @@ function RecentScreenItems({ describe, stepValue, opening }: RecentScreensProps 
   const { t, lang } = useI18n();
   const rows = recent.screens.map(screen => {
     const { period = formatPeriod(screen.global.from, screen.global.to, lang), ...words } = describe(screen);
-    return { ...words, screen, period };
+    return { ...words, view: screen.view ?? words.view, screen, period };
   });
   const currentRow = rows.find(({ screen }) => screen.current);
   return rows.map(({ screen, view, selection, period: ownPeriod, target }) => {
@@ -281,7 +282,7 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
   useLayoutEffect(() => {
     const lost = lostChip.current;
     lostChip.current = null;
-    if (!lost || lost.active.isConnected || document.activeElement !== document.body) return;
+    if (!lost || lost.active.isConnected || !isFocusUnclaimed()) return;
     if (lost.portal && (lost.portal.isConnected || lost.trigger?.isConnected)) return;
     const source = nav.current?.isConnected ? nav.current : lost.scope;
     if (source?.isConnected) focusDrillDestination(source);
@@ -297,12 +298,7 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
   const hidden = collapsed ? drill.trail.slice(0, drill.trail.length - 2) : [];
   const visible = collapsed ? drill.trail.slice(drill.trail.length - 2) : drill.trail;
 
-  const stepValue = (step: DrillTrailStep) => {
-    const value = step.valueLabel ?? step.value;
-    const basis = route?.menu.drill?.levels.find(level => level.key === step.key)?.bases?.find(basis => basis.id === step.basis);
-    if (!basis) return value;
-    return `${value} · ${typeof basis.label === 'function' ? basis.label(lang) : basis.label}`;
-  };
+  const stepValue = (step: DrillTrailStep) => drillStepText(route?.menu.drill?.levels.find(level => level.key === step.key), step, lang);
 
   const goTo = (depth: number) => drill.goTo(depth, stepOptions?.(drill.trail.slice(0, depth)));
 

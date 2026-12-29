@@ -83,9 +83,10 @@ it('records rounded preferred heights when initializing a stale workspace', () =
   const spec: Ctx['spec'] = {
     panelIds: ['a'], primaryId: 'a', initialPreset: 'base', presets: [],
     preferredHeights: new Map([['a', 432.6]]),
+    rowPreferred: () => 432.6,
   };
-  expect(readWorkspace(null, spec, { spec, viewport: null })).toEqual({
-    ...base, layout: { mode: 'stack', rows: [{ node: a }] }, preferredSeen: { a: 433 },
+  expect(readWorkspace(null, spec, { spec, viewport: { visible: 600, fitBaseline: 600, oneRow: 600 } })).toEqual({
+    ...base, layout: { mode: 'stack', rows: [{ node: a, px: 433 }] }, preferredSeen: { a: 433 },
   });
 });
 

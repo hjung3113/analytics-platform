@@ -1,6 +1,6 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import { chartPrecision, percentOf, referenceText, roundingShows, shareNumber, sharePrecision, valueWriter } from './chartNumbers';
 import type { ParetoSpec } from './AnalysisChart';
@@ -63,18 +63,18 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const tableValues = writtenOnce(() => rows.map((row, i) => rowTexts(row, i, 'cells')));
   // Both counts are source items, so «상위 n개» never exceeds the item count; a grouped chart also names its shown rows (#2720).
   const itemCount = grouped
-    ? formatText(COMPONENTS_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
-    : formatText(COMPONENTS_MESSAGES.chartParetoItems, lang, { count: items.length });
-  const valueHeader = formatText(COMPONENTS_MESSAGES.chartHeaderValue, lang);
-  const cumulativeLabel = formatText(COMPONENTS_MESSAGES.chartCumulativePct, lang);
-  const headers = [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), withUnit(valueHeader, unit), cumulativeLabel];
+    ? formatText(CHART_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
+    : formatText(CHART_MESSAGES.chartParetoItems, lang, { count: items.length });
+  const valueHeader = formatText(CHART_MESSAGES.chartHeaderValue, lang);
+  const cumulativeLabel = formatText(CHART_MESSAGES.chartCumulativePct, lang);
+  const headers = [formatText(CHART_MESSAGES.chartHeaderName, lang), withUnit(valueHeader, unit), cumulativeLabel];
   return {
     rows, total, empty: total === 0,
     // A menu format's digits are unknown here, so only the chart's own digits can be checked.
     tableRounds: !spec.valueFormat && !omits && roundingShows(values, total, precision, { madeBy: 'chart' }),
     summary: total
-      ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: valueWithUnit(text(total), unit), reached, pct: targetText })
-      : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: valueWithUnit(text(total), unit) }),
+      ? formatText(CHART_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: valueWithUnit(text(total), unit), reached, pct: targetText })
+      : formatText(CHART_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: valueWithUnit(text(total), unit) }),
     headers,
     get tableValues() { return tableValues(); },
     csvHeaders: headers,

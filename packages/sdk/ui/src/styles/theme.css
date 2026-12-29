@@ -51,6 +51,7 @@
   --color-surface-card: rgb(var(--surface-card));
   --color-surface-card-elevated: rgb(var(--surface-card-elevated));
   --color-surface-band: rgb(var(--surface-band));
+  --color-surface-pane-floor: rgb(var(--surface-pane-floor));
   /* `--surface-sunken` is a platform token (platform-tokens.css); the separate imports fall back to the same color (#4669). */
   --color-surface-sunken: rgb(var(--surface-sunken, var(--color-deep-slate)));
 
@@ -81,6 +82,7 @@
   --color-border-card: rgb(var(--border-card));
   --color-border-chrome: rgb(var(--border-chrome));
   --color-border-row: rgb(var(--border-row));
+  --color-border-pane: rgb(var(--border-pane));
 
   /* --- Focus tokens --- */
   --color-focus-ring: rgb(var(--focus-ring));

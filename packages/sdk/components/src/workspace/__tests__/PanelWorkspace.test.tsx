@@ -748,11 +748,12 @@ describe('PanelWorkspace: local preference', () => {
   });
 
   it('keeps the height declaration of a hidden panel and prunes a departed one on a scoped write (#3001)', async () => {
-    save({ layout: group(['trend', 'selector', 'kpi', 'detail']), commands: [{ type: 'hide', panelId: 'detail' }] }, {
+    save({ mode: 'stack', layout: group(['trend', 'selector', 'kpi', 'detail']), commands: [{ type: 'hide', panelId: 'detail' }] }, {
       scope: 'A',
       spec: {
         ...baseSpec, panelIds: [...baseSpec.panelIds, 'departed'],
         preferredHeights: new Map([['departed', 500], ['detail', 420]]),
+        rowPreferred: () => 500,
       },
     });
     mountWorkspace({
@@ -1468,7 +1469,7 @@ describe('PanelWorkspace: height mode (#686)', () => {
       await chooseFromMenu('상세 동작', '숨기기');
       expect(rowHeights()).toEqual([300, 600, 360]);
       await sleep(400);
-      expect(lastStored()).toMatchObject({ rows: [300, 600, 360], sharedRowSizes: [{ id: 'shared', height: 600 }] });
+      expect(lastStored()).toMatchObject({ rows: [300, 840, 360], sharedRowSizes: [{ id: 'shared', height: 840 }] });
     } finally {
       vi.unstubAllGlobals();
     }
@@ -3433,7 +3434,7 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     await chooseFromMenu('선택기 동작', '위로 접기');
     expect(edge('selector')).toBeInTheDocument();
     const css = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8');
-    expect(css).toMatch(/\[data-workspace-edge="top"\] > \[data-workspace-edge-panel\]:focus-visible \{[^}]*outline-offset: -2px;/);
+    expect(css).toMatch(/\[data-workspace-edge\] > \[data-workspace-edge-panel\]:focus-visible \{[^}]*outline-offset: -2px;/);
   });
   it('top chips keep their icon, accessible name and focus when the strip narrows and widens', async () => {
     const realRect = HTMLElement.prototype.getBoundingClientRect;

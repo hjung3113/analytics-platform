@@ -578,7 +578,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       await blocker.query('rollback');
       blocker.release();
     }
-  }, 10_000);
+  });
 
   it('locks the project and smaller attachment UUID before waiting for the larger UUID', async () => {
     const projectId = await freshProject();
@@ -600,7 +600,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       blocker.release();
       await expect(opened).resolves.toMatchObject({ outcome: 'ok' });
     }
-  }, 10_000);
+  });
 
   it('serializes concurrent opens by key and replays even after the archive is linked', async () => {
     const id = await freshProject();
@@ -632,7 +632,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect(retry).toMatchObject({ outcome: 'ok', replayed: true, data: defined(first, 'first open').data });
     expect(await openWithKey(id, [file], key, 'different')).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse' });
     expect((await sql('select id from log_lifecycle.validation_round where project_id = $1', [id])).rows).toHaveLength(1);
-  }, 10_000);
+  });
 
   it('judges expiry after the attachment lock wait using the wall clock', async () => {
     const id = await freshProject();
@@ -653,7 +653,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       blocker.release();
       await expect(opened).resolves.toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'not_found' }] });
     }
-  }, 12_000);
+  });
 
   it('leaves no writes for a competing project when its shared archive is linked', async () => {
     const winnerId = await freshProject();
@@ -685,7 +685,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect(winner).toMatchObject({ outcome: 'ok' });
     expect(loser).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'not_unlinked' }] });
     await expectNoOpen(loserId, [unique], key);
-  }, 10_000);
+  });
 
   it.each(['event', 'audit'] as const)('rolls back the Round, links, files and replay if the %s insert fails', async kind => {
     const projectId = await freshProject();
@@ -770,7 +770,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     const id = await freshProject();
     expect(await open(id, ...over)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'log_total_too_large' }] });
     expect(await open(id, ...ids)).toMatchObject({ outcome: 'ok' });
-  }, 15_000);
+  });
 
   describe.each(['compressed', 'inflated'] as const)('%s Round byte budget', budget => {
     const mib = 1024 * 1024;
@@ -1151,10 +1151,11 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
 
     it.each(['session preview', 'worker read'] as const)('releases the %s slot at its deadline while the archive is locked', async kind => {
       await withClaim(async ({ file, roundId, requestId, claim, worker }) => {
-        const poolLockMs = 5_000;
+        // No database limit may end the lock wait within this test: only the deadline can.
+        const beyondTestMs = 60_000;
         const contendedDb = createDb(appUrl, { budgets: {
-          poolMax: 5, acquireTimeoutMs: 5_000, statementTimeoutMs: 15_000,
-          lockTimeoutMs: poolLockMs, idleInTransactionTimeoutMs: 15_000,
+          poolMax: 5, acquireTimeoutMs: 5_000, statementTimeoutMs: beyondTestMs,
+          lockTimeoutMs: beyondTestMs, idleInTransactionTimeoutMs: beyondTestMs,
         } });
         const blocker = await migrate.pool.connect();
         let releaseStorage!: () => void;
@@ -1162,6 +1163,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         const holdStorage = new Promise<void>(resolve => { releaseStorage = resolve; });
         const holdProbes = new Promise<void>(resolve => { finishProbes = resolve; });
         const requests: Promise<LightMyRequestResponse>[] = [];
+        const deadline = new AbortController();
         let server: FastifyInstance | undefined;
         const openObject = storage.get.bind(storage);
         const storageRead = vi.spyOn(storage, 'get');
@@ -1189,9 +1191,11 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           requests.push(otherPreview(), otherPreview());
           await vi.waitFor(() => expect(otherOpens).toBe(2), { timeout: CONDITION_WAIT_MS });
 
-          const timer = vi.spyOn(AbortSignal, 'timeout');
+          // The test stops the clock and ends the budget itself, so no assertion depends on how fast the machine runs.
+          // At a whole number, because the service rounds the rest of the budget up.
+          const clock = vi.spyOn(performance, 'now').mockReturnValue(Math.round(performance.now()));
+          const timer = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
           let result: LightMyRequestResponse | undefined;
-          let started: number;
           try {
             const pending = kind === 'session preview'
               ? preview(roundId, `${file}#decoy.log`)
@@ -1200,21 +1204,19 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
                 headers: { authorization: `Bearer ${worker}` },
               });
             requests.push(pending.then(response => { result = response; return response; }));
-            await vi.waitFor(() => expect(timer).toHaveBeenCalledWith(expect.any(Number)), { timeout: CONDITION_WAIT_MS });
-            started = performance.now();
+            await vi.waitFor(() => expect(timer).toHaveBeenCalledOnce(), { timeout: CONDITION_WAIT_MS });
+            expect(timer).toHaveBeenCalledWith(10_000);
           } finally {
             timer.mockRestore();
+            clock.mockRestore();
           }
 
-          // Leave about two seconds of the service deadline when the queued request obtains its slot.
-          const remainingAtReleaseMs = 2_000;
-          await delay(PREVIEW_BUDGET_MS - remainingAtReleaseMs);
+          // The deadline set before the queue also covers the lock wait after it.
           releaseStorage();
           await waitForBlock(blocker);
-          const schedulingToleranceMs = 500;
-          await vi.waitFor(() => expect(result).toBeDefined(), {
-            timeout: Math.max(1, started + PREVIEW_BUDGET_MS + schedulingToleranceMs - performance.now()),
-          });
+          expect(result).toBeUndefined();
+          deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+          await vi.waitFor(() => expect(result).toBeDefined(), { timeout: CONDITION_WAIT_MS });
           const response = defined(result);
           if (kind === 'session preview') {
             expect(response.statusCode).toBe(200);
@@ -1227,12 +1229,14 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           expect((await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows).toEqual([]);
 
           requests.push(otherPreview(), otherPreview());
-          // Keep the 1 s default so a target that returns on time yet releases its slot late fails here.
-          await vi.waitFor(() => expect(otherOpens).toBe(4));
+          // The archive is still locked, so both probes open only if the target gave its slot back.
+          await vi.waitFor(() => expect(otherOpens).toBe(4), { timeout: CONDITION_WAIT_MS });
           finishProbes();
           for (const probe of await Promise.all(requests.slice(-2))) expect(probe.json()).toMatchObject({ outcome: 'ok' });
         } finally {
           try {
+            // A test that failed before the deadline leaves its request waiting: end it, or the cleanup never does.
+            deadline.abort();
             releaseStorage();
             finishProbes();
             await blocker.query('rollback');
@@ -1821,7 +1825,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         .toEqual([{ after: { roundId, attachmentId: file, eventId } }]);
       expect((await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'lifecycle.round.log_file_deleted'", [roundId])).rows)
         .toEqual([{ detail: { attachmentId: file, eventId } }]);
-    }, 10_000);
+    });
 
     it.each([
       { scenario: 'a same-key replay after losing Round access', replay: true },

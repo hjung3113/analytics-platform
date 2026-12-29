@@ -161,7 +161,7 @@ export function useDockSash(settings: Settings) {
     record.phase = 'Closed';
     if (slotRef.current === record) slotRef.current = null;
     if (!edit) return;
-    flushSync(() => { live.current.onEdit(edit); });
+    flushSync(() => { record.report(edit); });
   }, [canCommit, clearTimer, revoke]);
 
   useLayoutEffect(() => { live.current = settings; });
@@ -261,6 +261,7 @@ export function useDockSash(settings: Settings) {
       generation: kind === 'split' ? current.generation : current.rowGeneration,
       ownerRev,
       revision: getRevision(kind),
+      report: current.onEdit,
     });
     slotRef.current = record;
 
@@ -289,6 +290,7 @@ export function useDockSash(settings: Settings) {
     }
     record.descriptor = resolved;
 
+    const line = source.closest<HTMLElement>('[data-dock-split][data-dock-scrolls]');
     const adapter = resolved.kind === 'split'
       ? bindSplitGesture({
         root,
@@ -296,6 +298,7 @@ export function useDockSash(settings: Settings) {
         descriptor: resolved,
         origin: press,
         dimensions: postFocus.size.current ?? root.getBoundingClientRect(),
+        scrollbarHeight: line && root.contains(line) ? line.offsetHeight - line.clientHeight : undefined,
         geometry: postFocus.geometry,
         generation: postFocus.generation,
         revision: splitRevRef.current,

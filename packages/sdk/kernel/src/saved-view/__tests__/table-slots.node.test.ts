@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { deliverPanels, receiptOf } from '../panel-receipt';
-import { createViewSlotStore } from '../table-slots';
+import { createViewSlotStore, slotScreenKey } from '../table-slots';
 
 it('collects the latest registration, applies to all, and never reapplies a consumed key on remount', () => {
   const screen = createViewSlotStore().screen('home');
@@ -81,4 +81,17 @@ it('takeSave returns null only when no registration matches, and false when a ma
   const receipt = receiptOf({ source: 'screen', graph: null, read: { value: null, lifetime, isCurrent: () => true } })!;
   expect(deliverPanels(receipt, { viewId: 'v', opens: false }, { slots: screen, work, unmovedHost: () => true })).toBe(false);
   expect(work).not.toHaveBeenCalled();
+});
+it('drops the slots of a tab that nothing opens again, unless a table, a panel or a reader is still on them', () => {
+  const store = createViewSlotStore();
+  const place = (tab: string, field?: string) => store.screen(slotScreenKey('plain', 'S1', tab, field));
+  const home = place(''), open = place('b'), gone = place('c'), panels = place('c', 'panels'), drawn = place('d'), read = place('e');
+  const leave = drawn.register('tables', 'raw', { value: {}, apply: vi.fn() });
+  const stop = read.subscribe(vi.fn());
+  store.dropTabs(tab => tab !== '' && tab !== 'b');
+  expect([place('') === home, place('b') === open, place('c') === gone, place('c', 'panels') === panels, place('d') === drawn, place('e') === read])
+    .toEqual([true, true, false, false, true, true]);
+  leave(); stop();
+  store.dropTabs(tab => tab !== 'b');
+  expect([place('') === home, place('b') === open, place('d') === drawn, place('e') === read]).toEqual([false, true, false, false]);
 });

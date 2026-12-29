@@ -176,7 +176,7 @@ describe('PageConditionTree', () => {
     expect(list).toHaveBeenCalledTimes(2);
     await expand('Item 1'); await screen.findByRole('treeitem', { name: 'Item 126' });
     expect(list).toHaveBeenCalledTimes(3);
-  }, 15000);
+  });
   it('aborts on identity change and ignores a late response even when the source ignores cancellation', async () => {
     let signal: AbortSignal | undefined;
     let finish!: (value: { nodes: HierarchyNode[] }) => void;

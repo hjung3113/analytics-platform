@@ -1,4 +1,5 @@
 import type { PageNavigation, useScreenPlace } from '@ap/kernel/host';
+import { isFocusUnclaimed } from '@ap/ui';
 
 export const PANE_ROOT_SELECTOR = '[data-pane-id]';
 
@@ -34,8 +35,10 @@ export function detailFocusFallback(
   if (available(opener)) return opener;
   const main = document.getElementById('platform-main');
   if (place === 'side') {
-    // The shell draws one side screen at a time.
-    const card = document.querySelector<HTMLElement>('[data-side-screen][tabindex]');
+    // Kernel ends the pane id of a side screen with the id of its card, and leaves it out for the one called `side`.
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-side-screen][tabindex]'));
+    const card = cards.find(({ dataset }) => dataset.sideScreen && paneId?.endsWith(`:${dataset.sideScreen}`))
+      ?? cards.find(({ dataset }) => dataset.sideScreen === 'side') ?? cards[0] ?? null;
     if (available(card)) return card;
   }
   if (paneId === null || place === 'side') return available(main) ? main : null;
@@ -74,10 +77,15 @@ export function capturePageFocusReturn(opener: HTMLElement, source: HTMLElement 
     return doc.activeElement === target;
   };
   return (replacement?: () => boolean) => {
-    if (doc.activeElement !== doc.body) return;
+    if (!isFocusUnclaimed(doc)) return;
     if (focus(opener) || replacement?.()) return;
     focus(fallback);
   };
+}
+
+/** For the `onCloseAutoFocus` of a menu whose items may open a screen: the menu gives the focus back only when nothing else has taken it. */
+export function keepMovedFocus(event: Event) {
+  if (!isFocusUnclaimed()) event.preventDefault();
 }
 
 // ReturnLink calls this after its synchronous Kernel navigation, before the destination commits.

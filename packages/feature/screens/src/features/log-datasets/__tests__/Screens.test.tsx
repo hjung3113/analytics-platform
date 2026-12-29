@@ -289,3 +289,16 @@ it.each(['name', 'blank', 'uuid'] as const)('normalizes dataset owner in list an
   expect(screen.getByText(label)).toBeVisible();
   expect(screen.getAllByText(text => text.includes(label) && text !== label).length).toBeGreaterThan(0);
 });
+
+it('hands focus to the approval panel when the same approval succeeds and its button leaves (#4819)', async () => {
+  const done: WriteResult = { outcome: 'ok', data: {}, version: '5', fieldErrors: [] };
+  const p = props({ baselines: { rows: [baseline] }, baselineDetail: baseline }, { outcome: 'unknown', data: null, version: null, fieldErrors: [], retry: () => Promise.resolve(done) });
+  render(<BaselinePanel {...p} dataset={dataset} revisionId="rev" />);
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText('승인 사유'), '검토 완료');
+  await user.click(screen.getByRole('button', { name: '초안 b2 승인' }));
+  (await screen.findByRole('button', { name: '같은 요청 다시 확인' })).focus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('Baseline을 승인했습니다.')).toBeVisible();
+  expect(document.activeElement === screen.getByRole('region', { name: 'Baseline b2 승인 · 세션 전용' })).toBe(true);
+});

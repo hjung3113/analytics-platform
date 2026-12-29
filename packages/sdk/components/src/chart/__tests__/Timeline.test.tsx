@@ -1,0 +1,1962 @@
+import { Profiler, StrictMode, Suspense, use, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
+import { Gauge } from 'lucide-react';
+import { groupId, spaceId } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, usePreferenceController } from '@ap/kernel';
+import { useHostPlatform, useMainTabOptional } from '@ap/kernel/host';
+import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { itemAt } from '../../itemAt';
+import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
+import { Timeline, type TimelineProps } from '../Timeline';
+import { setChartTextMeasurer } from '../chartTextMeasure';
+import { HEADER_HEIGHT } from '../laneTimelineGeometry';
+import { TimelineViewStore, useTimelineView } from '../timeline/timelineView';
+import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows } from '../timelineTypes';
+import { recordingContext, type Op } from './laneTimelineLod.helpers';
+import { installTimelineScrollBox } from './timelineScrollBox.helpers';
+
+const logs = new Map<HTMLCanvasElement, Op[]>();
+let queue: Map<number, FrameRequestCallback>; let counter: number;
+function flush() { act(() => { for (let turn = 0; queue.size && turn < 5; turn++) { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); }); } }); }
+beforeEach(() => {
+  logs.clear(); counter = 0; queue = new Map();
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
+  vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; } });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ImageData', class { data: Uint8ClampedArray; constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); } });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    if (!logs.has(this)) logs.set(this, []);
+    return new Proxy(recordingContext(itemAt([...logs.entries()].filter(([canvas]) => canvas === this), 0)[1]) as object, {
+      get: (target, key) => key === 'putImageData' || key === 'drawImage' ? () => {} : key === 'getImageData' ? () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) }) : Reflect.get(target, key) as unknown,
+      set: (target, key, value) => Reflect.set(target, key, value),
+    }) as never;
+  } as never);
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+// The plot is 424 px wide (600 less the names) and the whole of it is 424 seconds, so a second is a pixel.
+const S = 1000, GUTTER = 176, chunk: TimelineChunk = {
+  key: 'k', from: 0, to: 424 * S, carried: 0, start: Float64Array.of(10 * S, 50 * S, 200 * S), end: Float64Array.of(40 * S, 90 * S, 300 * S), barId: i => itemAt(['a', 'b', 'c'], i),
+};
+const data: TimelineData = { revision: 'one', domain: [0, 424 * S], chunks: [chunk] };
+const rows: TimelineRows = { rows: [{ id: 'r0', label: 'Row 0' }, { id: 'r1', label: 'Row 1' }, { id: 'r2', label: 'Row 2' }], placements: new Map([['k', { bar: Uint32Array.of(0, 1, 1, 2), row: Uint32Array.of(0, 0, 2, 1) }]]) };
+const paint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest', emphasis: false }, { colorToken: 'chart-series-1', label: 'Late', emphasis: false }], colorOf: new Map([['k', Uint8Array.of(0, 1, 0)]]) };
+const tree = (extra: Partial<TimelineProps> = {}) => <I18nProvider><Timeline ariaLabel="Bars" data={data} rows={rows} paint={paint} {...extra} /></I18nProvider>;
+const shown = (extra?: Partial<TimelineProps>) => { const result = render(tree(extra)); flush(); return result; };
+const canvas = () => screen.getByRole('img'), region = () => screen.getByRole('region', { name: 'Bars' });
+const summary = () => screen.getByRole('region', { name: '선택 요약' }).textContent;
+const point = (second: number, row = 0) => ({ clientX: GUTTER + second, clientY: row * 24 + 12, pointerId: 1, button: 0 });
+const click = (second: number, row = 0) => { fireEvent.pointerDown(canvas(), point(second, row)); fireEvent.pointerUp(canvas(), point(second, row)); };
+const drag = (from: number, to: number) => { fireEvent.pointerDown(canvas(), point(from)); fireEvent.pointerMove(canvas(), point(to)); fireEvent.pointerUp(canvas(), point(to)); };
+
+describe('choosing a bar', () => {
+  it('names every row the bar is on, with its time and colour', () => {
+    const onSelectBar = vi.fn(); shown({ onSelectBar, describeBar: id => `about ${id}` });
+    click(60);
+    expect(onSelectBar).toHaveBeenCalledWith('b');
+    expect(summary()).toContain('Row 0, Row 2 · '); expect(summary()).toContain(' · 40초 · Late'); expect(summary()).toContain('about b');
+    click(120);
+    expect(onSelectBar).toHaveBeenLastCalledWith(null); expect(summary()).toBe('선택 없음');
+  });
+  it('leaves the choice to a screen that holds it', () => {
+    const onSelectBar = vi.fn(); shown({ selectedBarId: 'c', onSelectBar });
+    click(60);
+    expect(onSelectBar).toHaveBeenCalledWith('b'); expect(summary()).toContain('Row 1 · ');
+  });
+  it('goes by keyboard: arrows move, Enter chooses, Escape clears', () => {
+    const onSelectBar = vi.fn(); shown({ onSelectBar }); const status = () => screen.getByRole('status').textContent;
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); expect(status()).toContain('Row 0 · '); expect(status()).toContain('Rest');
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); expect(status()).toContain('Late');
+    fireEvent.keyDown(region(), { key: 'Enter' }); expect(onSelectBar).toHaveBeenLastCalledWith('b');
+    fireEvent.keyDown(region(), { key: 'Escape' }); expect(onSelectBar).toHaveBeenLastCalledWith(null); expect(status()).toBe('');
+  });
+});
+
+describe('the time range', () => {
+  it('keeps picking a range after the screen sets the visible time during the drag', () => {
+    const view = new TimelineViewStore(), onRangeChange = vi.fn();
+    shown({ view, onRangeChange });
+
+    fireEvent.pointerDown(canvas(), point(100));
+    fireEvent.pointerMove(canvas(), point(200));
+    expect(onRangeChange).toHaveBeenLastCalledWith([100 * S, 200 * S]);
+    const time = [50 * S, 350 * S] as const;
+    act(() => { view.set({ time }); });
+    flush();
+    expect(view.get().time).toEqual(time);
+
+    fireEvent.pointerMove(canvas(), point(250));
+    fireEvent.pointerUp(canvas(), point(300));
+    expect(onRangeChange).toHaveBeenLastCalledWith([100 * S, 300 * S]);
+  });
+
+  it('follows the drag, can be zoomed to and cleared', () => {
+    const onRangeChange = vi.fn(), view = new TimelineViewStore(); shown({ onRangeChange, view });
+    drag(100, 300);
+    expect(onRangeChange).toHaveBeenLastCalledWith([100 * S, 300 * S]); expect(summary()).toContain('3분 20초');
+    fireEvent.click(screen.getByRole('button', { name: '선택 구간 확대' })); flush();
+    expect(view.get().time).toEqual([90 * S, 310 * S]);
+    fireEvent.click(screen.getByRole('button', { name: '구간 지우기' }));
+    expect(onRangeChange).toHaveBeenLastCalledWith(null); expect(summary()).toBe('선택 없음');
+  });
+  it('is left alone by Escape once it is finished, and given back when Escape ends the drag', () => {
+    const onRangeChange = vi.fn(); shown({ onRangeChange });
+    drag(100, 300);
+    fireEvent.pointerDown(canvas(), point(20)); fireEvent.pointerMove(canvas(), point(60));
+    expect(onRangeChange).toHaveBeenLastCalledWith([20 * S, 60 * S]);
+    fireEvent.keyDown(region(), { key: 'Escape' });
+    expect(onRangeChange).toHaveBeenLastCalledWith([100 * S, 300 * S]);
+    const calls = onRangeChange.mock.calls.length, outside = vi.fn(); document.addEventListener('keydown', outside);
+    fireEvent.keyDown(region(), { key: 'Escape' }); document.removeEventListener('keydown', outside);
+    expect(onRangeChange).toHaveBeenCalledTimes(calls); expect(summary()).toContain('3분 20초');
+    expect(outside).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the menu of a bar', () => {
+  it('opens for the bar under the pointer, and nowhere else', () => {
+    const onBarMenu = vi.fn(); shown({ onBarMenu });
+    expect(fireEvent.contextMenu(canvas(), point(60))).toBe(false);
+    expect(onBarMenu).toHaveBeenCalledWith('b', { x: GUTTER + 60, y: 12 });
+    expect(fireEvent.contextMenu(canvas(), point(120))).toBe(true); expect(onBarMenu).toHaveBeenCalledTimes(1);
+  });
+  it('opens with the menu key at the bar the keyboard is at', () => {
+    const onBarMenu = vi.fn(); shown({ onBarMenu });
+    expect(fireEvent.contextMenu(region())).toBe(true); expect(onBarMenu).not.toHaveBeenCalled();
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); flush();
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenCalledWith('a', { x: GUTTER + 10 + 4, y: 12 });
+  });
+  it('ends a drag that is under way', () => {
+    const onRangeChange = vi.fn(); shown({ onRangeChange });
+    fireEvent.pointerDown(canvas(), point(20)); fireEvent.pointerMove(canvas(), point(60)); fireEvent.contextMenu(canvas(), point(60));
+    expect(onRangeChange).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('the view', () => {
+  it('goes to all rows and back to the height made by hand', () => {
+    const view = new TimelineViewStore(); shown({ view }); const all = screen.getByRole('button', { name: '모든 행 보기' });
+    fireEvent.keyDown(region(), { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true }); flush();
+    const byHand = view.get().rowHeight; expect(byHand).toBeLessThan(24);
+    fireEvent.click(all); flush(); expect(all.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(all); flush(); expect(all.getAttribute('aria-pressed')).toBe('false'); expect(view.get().rowHeight).toBe(byHand);
+  });
+  it('stays when rows, colours or chunks change, and starts again with another query', () => {
+    const view = new TimelineViewStore(), { rerender } = shown({ view });
+    view.set({ time: [100 * S, 200 * S] }); flush();
+    rerender(tree({ view, rows: { ...rows, rows: [...rows.rows].reverse() }, paint: { ...paint }, data: { ...data } })); flush();
+    expect(view.get().time).toEqual([100 * S, 200 * S]);
+    rerender(tree({ view, data: { ...data, revision: 'two' } })); flush();
+    expect(view.get().time).toEqual([0, 424 * S]);
+  });
+  it('says who moved it, from where to where: a held key is one move, a scroll or another place of the keyboard none', () => {
+    const view = new TimelineViewStore(), moves: string[] = [], { rerender } = shown({ view });
+    view.onMove(({ phase, by, state: { time, rowHeight } }) => { moves.push(`${phase} ${by} ${time ? Math.round((time[1] - time[0]) / S) : 'all'} ${rowHeight === 'all' ? rowHeight : Math.round(rowHeight)}`); });
+    const said = () => moves.splice(0);
+    fireEvent.click(screen.getByRole('button', { name: '확대' })); expect(said()).toEqual(['start person 424 24', 'end person 339 24']); flush();
+    view.set({ time: [0, 100 * S] }); expect(said()).toEqual(['start code 339 24', 'end code 100 24']); flush();
+    view.set({ rowHeight: 12 }, { by: 'person' }); expect(said()).toEqual(['start person 100 24', 'end person 100 12']); flush();
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(region(), { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true }); expect(said()).toEqual(['start person 100 12']);
+    fireEvent.keyUp(region(), { key: 'ArrowUp', code: 'ArrowUp' }); expect(said()).toEqual(['end person 100 18']); flush();
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); flush(); drag(20, 60); expect(said()).toEqual([]);
+    rerender(tree({ view, data: { ...data, revision: 'two' } })); expect(said()).toEqual([]); expect(view.get()).toMatchObject({ time: [0, 424 * S], rowHeight: 24 });
+  });
+  it('moves to another holder of the view', () => {
+    const first = new TimelineViewStore(), second = new TimelineViewStore({ time: [100 * S, 200 * S] }), { rerender } = shown({ view: first });
+    rerender(tree({ view: second })); flush();
+    expect(first.revealBar('a')).toBe(false); expect(second.revealBar('a')).toBe(true); expect(second.get().time?.[1]).not.toBe(424 * S);
+  });
+});
+
+it('takes a held key as one move, whatever other key is let go meanwhile', () => {
+  const view = new TimelineViewStore(), moves: string[] = []; shown({ view }); view.onMove(({ phase }) => { moves.push(phase); });
+  fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); fireEvent.keyDown(region(), { key: 'a', code: 'KeyA' }); fireEvent.keyUp(region(), { key: 'a', code: 'KeyA' });
+  fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); expect(moves).toEqual(['start']);
+  fireEvent.keyUp(region(), { key: '-', code: 'Minus' }); expect(moves).toEqual(['start', 'end']);
+  fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); fireEvent.blur(region()); expect(moves).toEqual(['start', 'end', 'start', 'end']);
+  // Another key that moves the view is another move, and the first one, let go later, does not end it.
+  moves.length = 0; fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); fireEvent.keyDown(region(), { key: '=', code: 'Equal' }); expect(moves).toEqual(['start', 'end', 'start']);
+  fireEvent.keyUp(region(), { key: '-', code: 'Minus' }); expect(moves).toHaveLength(3); fireEvent.keyUp(region(), { key: '=', code: 'Equal' }); expect(moves).toEqual(['start', 'end', 'start', 'end']);
+});
+
+it('widens the view when the screen asks for a longer shortest time', () => {
+  const view = new TimelineViewStore({ time: [100 * S, 110 * S] }), { rerender } = shown({ view, leastSpan: 1 });
+  rerender(tree({ view, leastSpan: 50 * S })); flush(); expect(view.get().time).toEqual([80 * S, 130 * S]);
+});
+
+it('gives a colour past the 255th one name and one colour everywhere', () => {
+  const palette = Array.from({ length: 256 }, (_, i) => ({ colorToken: i === 255 ? 'chart-series-1' as const : 'chart-remainder' as const, label: `c${i}`, emphasis: false }));
+  shown({ paint: { palette, colorOf: new Map([['k', Uint8Array.of(255, 0, 0)]]) } }); click(20);
+  expect(summary()).toContain('c254'); expect(within(region()).queryByText('c255')).toBeNull();
+});
+
+describe('gestures the screen gives', () => {
+  const axis = () => { const found = region().querySelector('canvas[aria-hidden]'); if (!(found instanceof HTMLCanvasElement)) throw new Error('no axis'); return found; };
+  const pull = (on: HTMLElement, from: { clientX: number; clientY: number }, byX: number, byY: number) => {
+    fireEvent.pointerDown(on, { ...from, pointerId: 1, button: 0 }); fireEvent.pointerMove(on, { clientX: from.clientX + byX, clientY: from.clientY + byY, pointerId: 1 }); fireEvent.pointerUp(on, { clientX: from.clientX + byX, clientY: from.clientY + byY, pointerId: 1 }); flush();
+  };
+  it('zooms by the axis and by the names, and keeps its own where the screen says nothing', () => {
+    const view = new TimelineViewStore(), onRangeChange = vi.fn(), gestureOf: TimelineProps['gestureOf'] = (event, part) => event.type === 'wheel' || part === 'plot' ? undefined : part === 'axis' ? 'time.zoom' : 'rows.zoom';
+    shown({ view, onRangeChange, gestureOf });
+    pull(axis(), { clientX: GUTTER + 100, clientY: 5 }, 50, 0); expect(view.get().time?.[1]).toBeLessThan(424 * S); expect(view.get().rowHeight).toBe(24);
+    const { time } = view.get(); pull(canvas(), { clientX: 20, clientY: 12 }, 0, 40); expect(view.get().rowHeight).toBeCloseTo(24 * Math.exp(0.4)); expect(view.get().time).toEqual(time);
+    expect(onRangeChange).not.toHaveBeenCalled(); drag(100, 300); expect(onRangeChange).toHaveBeenCalled();
+  });
+  it('zooms by the wheel over the names as over the bars, unless the screen gives it back', () => {
+    const view = new TimelineViewStore(), { rerender } = shown({ view }), turn = () => fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: -80, clientX: 20, clientY: 12 });
+    expect(turn()).toBe(false); flush(); const { time } = view.get(); expect(time?.[1]).toBeLessThan(424 * S);
+    rerender(tree({ view, gestureOf: () => null })); expect(turn()).toBe(true); flush(); expect(view.get().time).toEqual(time);
+  });
+  it('leaves a drag from a button over the names with the button', () => {
+    const view = new TimelineViewStore(), moves = vi.fn(), gestureOf = vi.fn();
+    shown({ view, gestureOf });
+    view.onMove(moves);
+    const before = view.get();
+    const label = within(region()).getByText('Row 0');
+    const button = document.createElement('button');
+    button.style.pointerEvents = 'auto';
+    label.append(button);
+
+    const down = { ...point(20 - GUTTER), buttons: 1 };
+    fireEvent.pointerDown(button, down);
+    fireEvent.pointerMove(button, { ...down, clientY: 90 });
+    fireEvent.pointerUp(button, { ...down, clientY: 90, buttons: 0 });
+    flush();
+
+    expect(view.get()).toEqual(before);
+    expect(gestureOf).not.toHaveBeenCalled();
+    expect(moves).not.toHaveBeenCalled();
+  });
+  it('zooms by default on the axis and the names, and leaves an event the screen gives back to the page', () => {
+    const view = new TimelineViewStore(), onRangeChange = vi.fn(), { rerender } = shown({ view, onRangeChange }), before = view.get();
+    pull(axis(), { clientX: GUTTER + 100, clientY: 5 }, 50, 0); pull(canvas(), { clientX: 20, clientY: 12 }, 0, 40); expect(view.get().time).not.toEqual(before.time); expect(view.get().rowHeight).toBeGreaterThan(24);
+    rerender(tree({ view, onRangeChange, gestureOf: () => null })); drag(100, 300); expect(onRangeChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('the end of a drag', () => {
+  it('does not give the range of one query to the next', () => {
+    const first = vi.fn(), second = vi.fn(), view = new TimelineViewStore(), moves = vi.fn(), { rerender } = shown({ view, range: [100 * S, 200 * S], onRangeChange: first });
+    view.onMove(moves);
+    fireEvent.pointerDown(canvas(), point(20)); fireEvent.pointerMove(canvas(), point(60)); first.mockClear();
+    rerender(tree({ view, data: { ...data, revision: 'two' }, range: null, onRangeChange: second })); flush();
+    fireEvent.pointerMove(canvas(), point(90)); fireEvent.pointerUp(canvas(), point(90));
+    expect(first).not.toHaveBeenCalled(); expect(second).not.toHaveBeenCalled(); expect(moves).not.toHaveBeenCalled();
+  });
+  it('says nothing when the timeline goes away, and ends a move where it stood', () => {
+    const onRangeChange = vi.fn(), view = new TimelineViewStore(), moves: string[] = [], { unmount } = shown({ view, onRangeChange });
+    fireEvent.pointerDown(canvas(), point(20)); fireEvent.pointerMove(canvas(), point(60)); onRangeChange.mockClear(); unmount(); expect(onRangeChange).not.toHaveBeenCalled();
+    view.onMove(({ phase, state }) => { moves.push(`${phase} ${state.time?.map(Math.round).join('-') ?? ''}`); });
+    const again = shown({ view, onRangeChange }); fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: -80, clientX: GUTTER }); again.unmount();
+    expect(moves).toHaveLength(2); expect(moves[1]).toMatch(/^end 0-/); expect(moves[1]).not.toBe(moves[0]?.replace('start', 'end'));
+  });
+  it.each([['range', false], ['view', true]])('comes with another button, which gives the %s back', (_, shiftKey) => {
+    const onRangeChange = vi.fn(), view = new TimelineViewStore({ time: [100 * S, 200 * S] }); shown({ view, range: [120 * S, 140 * S], onRangeChange });
+    fireEvent.pointerDown(canvas(), { ...point(100), buttons: 1, shiftKey }); fireEvent.pointerMove(canvas(), { ...point(160), buttons: 1, shiftKey }); fireEvent.pointerMove(canvas(), { ...point(170), buttons: 5, shiftKey }); flush();
+    expect(view.get().time).toEqual([100 * S, 200 * S]); if (!shiftKey) expect(onRangeChange).toHaveBeenLastCalledWith([120 * S, 140 * S]);
+    const calls = onRangeChange.mock.calls.length; fireEvent.pointerMove(canvas(), { ...point(300), buttons: 5, shiftKey }); fireEvent.pointerUp(canvas(), { ...point(300), shiftKey }); flush();
+    expect(onRangeChange).toHaveBeenCalledTimes(calls); expect(view.get().time).toEqual([100 * S, 200 * S]);
+  });
+  it('is not the key let go before the button', () => {
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] }), moves: string[] = []; shown({ view }); view.onMove(({ phase, state }) => { moves.push(`${phase} ${Math.round((state.time?.[0] ?? 0) / S)}`); });
+    fireEvent.pointerDown(canvas(), { ...point(212), shiftKey: true }); fireEvent.pointerMove(canvas(), { ...point(170), shiftKey: true }); fireEvent.keyUp(region(), { key: 'Shift' });
+    expect(moves).toEqual(['start 100']);
+    fireEvent.pointerMove(canvas(), point(0)); fireEvent.pointerUp(canvas(), point(0)); expect(moves).toEqual(['start 100', 'end 150']);
+  });
+});
+
+describe('what stays', () => {
+  it.each(['wheel', 'drag', 'held key'] as const)('ends the %s on replacement with a step to go back (C11)', gesture => {
+    const before = [100 * S, 200 * S] as const;
+    const view = new TimelineViewStore({ time: before });
+    const first = shown({ view });
+    const oldCanvas = canvas(), oldRegion = region();
+    const moves: { phase: string; time: readonly [number, number] | null; domain: readonly [number, number] | undefined }[] = [];
+    view.onMove(({ phase, state }) => { moves.push({ phase, time: state.time, domain: view.limits?.domain }); });
+    const dragPoint = (x: number) => ({ ...point(x), shiftKey: true, buttons: 1 });
+    if (gesture === 'wheel') view.set({ time: [120 * S, 180 * S] }, { by: 'person', run: 'wheel' });
+    if (gesture === 'drag') {
+      fireEvent.pointerDown(oldCanvas, dragPoint(212));
+      fireEvent.pointerMove(oldCanvas, dragPoint(170));
+    }
+    if (gesture === 'held key') fireEvent.keyDown(oldRegion, { key: '-', code: 'Minus' });
+    const time = view.get().time;
+    expect(time).not.toEqual(before);
+    expect(moves.map(move => move.phase)).toEqual(['start']);
+
+    const domain: TimelineData['domain'] = [0, 400 * S];
+    const next = shown({ view, ariaLabel: 'Replacement', data: { ...data, domain } });
+    expect(moves).toEqual([{ phase: 'start', time: before, domain: data.domain }, { phase: 'end', time, domain }]);
+    expect(view.get().time).toEqual(time);
+    expect(view.steps.canGoBack()).toBe(true);
+    fireEvent.pointerUp(oldCanvas, dragPoint(170));
+    fireEvent.keyUp(oldRegion, { key: '-', code: 'Minus' });
+    first.unmount();
+    expect(moves.map(move => move.phase)).toEqual(['start', 'end']);
+
+    fireEvent.click(within(next.getByRole('region', { name: 'Replacement' })).getByRole('button', { name: '보기 되돌리기' }));
+    flush();
+    expect(view.get().time).toEqual(before);
+  });
+
+  it('keeps drawing its own new data after another timeline took the view over', () => {
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    const first = shown({ view }), old = canvas();
+    shown({ view, ariaLabel: 'Replacement' });
+    const drawnBefore = itemAt([...logs.entries()].filter(([at]) => at === old), 0)[1].length, period = view.get().time;
+    first.rerender(tree({ view, data: { ...data, revision: 'next' } })); flush();
+    expect(itemAt([...logs.entries()].filter(([at]) => at === old), 0)[1].length).toBeGreaterThan(drawnBefore);
+    expect(view.get().time).toEqual(period);
+  });
+
+  it.each(['detaches', 'changes revision'])('settles the right period when a frame subscriber %s (C10)', action => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), { rerender, unmount } = shown({ view });
+      const drawn = [100 * S, 200 * S] as const;
+      const kept = [120 * S, 180 * S] as const;
+      const revised: TimelineData['domain'] = [0, 300 * S];
+      const publicSettled = vi.fn(), internalSettled = vi.fn();
+      view.subscribe(publicSettled, { when: 'settled' });
+      view.subscribeSettled(internalSettled);
+      view.subscribe(({ time }) => {
+        if (time?.[0] !== drawn[0]) return;
+        if (action === 'detaches') {
+          view.set({ time: kept });
+          flushSync(unmount);
+        } else {
+          flushSync(() => { rerender(tree({ view, data: { ...data, revision: 'two', domain: revised } })); });
+        }
+      }, { when: 'frame' });
+      view.set({ time: drawn });
+      act(() => {
+        const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); });
+      });
+      vi.advanceTimersByTime(200);
+      const detached = action === 'detaches';
+      expect(publicSettled.mock.calls.map(([state]) => state.time)).toEqual(detached ? [drawn] : []);
+      expect(internalSettled.mock.calls.map(([state]) => state.time)).toEqual([detached ? kept : revised]);
+      expect(view.settledTime).toEqual(detached ? kept : revised);
+      if (!detached) {
+        flush();
+        vi.advanceTimersByTime(200);
+        expect(publicSettled.mock.calls.map(([state]) => state.time)).toEqual([revised]);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a view set just before the timeline goes away', () => {
+    const view = new TimelineViewStore(), { unmount } = shown({ view }); view.set({ time: [100 * S, 200 * S] }); unmount();
+    expect(view.get().time).toEqual([100 * S, 200 * S]);
+    const frames = vi.fn(); view.subscribe(frames, { when: 'frame' }); shown({ view }); expect(view.get().time).toEqual([100 * S, 200 * S]); expect(frames).toHaveBeenCalledTimes(1);
+  });
+  it('the place of the keyboard, by the ids of its bar and its row', () => {
+    const { rerender } = shown(), status = () => screen.getByRole('status').textContent;
+    fireEvent.keyDown(region(), { key: 'End' }); fireEvent.keyDown(region(), { key: 'End' }); expect(status()).toContain('Row 0 · '); expect(status()).toContain('Late');
+    // Bar b is on the first and the last row, which change places.
+    const [r0, r1, r2] = rows.rows; if (!r0 || !r1 || !r2) throw new Error('rows'); const placed = (...row: number[]) => new Map([['k', { bar: Uint32Array.of(0, 1, 1, 2), row: Uint32Array.from(row) }]]), log = () => itemAt([...logs.entries()].filter(([of]) => of === region().querySelector('canvas.pointer-events-none')), 0)[1];
+    log().length = 0; rerender(tree({ rows: { rows: [r2, r1, r0], placements: placed(2, 2, 0, 1) } })); flush();
+    expect(status()).toContain('Row 0 · '); const outlined = log().filter(op => op[0] === 'strokeRect').map(op => Number(op[2])); // Its row is the last one now, and still the top one in sight.
+    expect(outlined).toEqual([2]); expect(region().querySelector('.overflow-y-auto')?.scrollTop).toBe(48);
+    rerender(tree({ rows: { rows: [r2, r1, { ...r0, label: 'Renamed' }], placements: placed(2, 2, 0, 1) } })); flush(); expect(status()).toContain('Renamed · ');
+    rerender(tree({ rows: { rows: [r2, r1, r0], placements: placed(2, TIMELINE_NO_ROW, TIMELINE_NO_ROW, 1) } })); flush(); expect(status()).toBe('');
+  });
+  it('the row at the top, when the timeline goes away before the frame that would show it', () => {
+    const many: TimelineRows = { rows: Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, label: `Row ${i}` })), placements: new Map([['k', { row: Uint32Array.of(0, 1, 2) }]]) };
+    const view = new TimelineViewStore(), { unmount } = shown({ view, rows: many });
+    fireEvent.wheel(canvas(), { ctrlKey: true, shiftKey: true, deltaY: -100, clientX: GUTTER + 100, clientY: 200 });
+    const box = region().querySelector('.overflow-y-auto'), top = Math.floor((box?.scrollTop ?? 0) / (24 * 1.15)); expect(top).toBeGreaterThan(0);
+    unmount(); expect(view.get().topRowId).toBe(`n${top}`);
+    const again = shown({ view, rows: many }), scrolled = region().querySelector('.overflow-y-auto'); if (scrolled) scrolled.scrollTop = 20 * 24 * 1.15 + 1;
+    again.unmount(); expect(view.get().topRowId).toBe('n20');
+  });
+  it.each([['on screen', false], ['away', true]])('no settled view of a query that another one replaced while the timeline was %s', (_, away) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), settled: unknown[] = []; view.subscribe(({ time }) => { settled.push(time); }, { when: 'settled' });
+      const { rerender, unmount } = shown({ view }), next = { view, data: { ...data, revision: 'two', domain: [0, 300 * S] as [number, number] } }; vi.advanceTimersByTime(140);
+      if (away) { unmount(); render(tree(next)); } else rerender(tree(next));
+      vi.advanceTimersByTime(20); expect(settled).toEqual([]); flush(); vi.advanceTimersByTime(200); expect(settled).toEqual([[0, 300 * S]]);
+    } finally { vi.useRealTimers(); }
+  });
+  it('the news of the first view of another query, also when it is the same view', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), told: string[] = []; view.subscribe(() => { told.push('frame'); }, { when: 'frame' }); view.subscribe(() => { told.push('settled'); }, { when: 'settled' });
+      const { rerender } = shown({ view }), before = view.get(); vi.advanceTimersByTime(140); told.length = 0;
+      rerender(tree({ view, data: { ...data, revision: 'two' } })); vi.advanceTimersByTime(20); expect(told).toEqual([]);
+      flush(); expect(told).toEqual(['frame']); vi.advanceTimersByTime(200); expect(told).toEqual(['frame', 'settled']); expect(view.get()).toEqual(before);
+    } finally { vi.useRealTimers(); }
+  });
+  it('the settled view, when another one was set and never drawn', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), frame: unknown[] = [], settled: unknown[] = []; view.subscribe(({ time }) => { frame.push(time); }, { when: 'frame' }); view.subscribe(({ time }) => { settled.push(time); }, { when: 'settled' });
+      const { unmount } = shown({ view }); vi.advanceTimersByTime(100); view.set({ time: [100 * S, 200 * S] }); unmount(); vi.advanceTimersByTime(500);
+      expect(settled).toEqual(frame); expect(settled).toHaveLength(1);
+      shown({ view }); vi.advanceTimersByTime(500); expect(settled.at(-1)).toEqual([100 * S, 200 * S]);
+    } finally { vi.useRealTimers(); }
+  });
+  it('the focus, on the timeline, when the button that clears the range goes with it', () => {
+    shown(); drag(100, 300); const clear = screen.getByRole('button', { name: '구간 지우기' }); clear.focus(); fireEvent.click(clear);
+    expect(document.activeElement).toBe(region());
+  });
+});
+
+describe('time without bars', () => {
+  const part: TimelineChunk = { ...chunk, to: 100 * S, start: Float64Array.of(10 * S, 50 * S), end: Float64Array.of(40 * S, 90 * S) };
+  const partial: TimelineData = { ...data, chunks: [part], failed: [{ from: 200 * S, to: 300 * S }], gaps: [{ from: 92 * S, to: 98 * S }] };
+  const placed: TimelineRows = { ...rows, placements: new Map([['k', { row: Uint32Array.of(0, 0) }]]) };
+  it('says on hover which of the four it is', () => {
+    shown({ data: partial, rows: placed });
+    const over = (second: number) => { fireEvent.pointerMove(canvas(), point(second)); return screen.queryByRole('tooltip')?.textContent ?? ''; };
+    expect(over(45)).toBe(''); expect(over(95)).toContain('데이터 없음 · '); expect(over(150)).toContain('불러오는 중 · '); expect(over(250)).toContain('읽지 못함 · ');
+  });
+  it('says and shows the later of two at one place: no data over a time still loading', () => {
+    shown({ data: { ...partial, gaps: [{ from: 120 * S, to: 140 * S }] }, rows: placed });
+    const over = (second: number) => { fireEvent.pointerMove(canvas(), point(second)); return screen.queryByRole('tooltip')?.textContent ?? ''; };
+    expect(over(130)).toContain('데이터 없음 · '); expect(over(150)).toContain('불러오는 중 · ');
+  });
+  // Each alone, so no look stands in for another.
+  const whole = { from: 100 * S, to: 424 * S }, filled: TimelineChunk = { ...part, key: 'l', from: 100 * S, to: 424 * S, start: new Float64Array(), end: new Float64Array() };
+  const both: TimelineRows = { ...rows, placements: new Map([...placed.placements, ['l', { row: new Uint32Array() }]]) };
+  it.each([
+    ['불러오는 중', { ...data, chunks: [part] }, { dots: true, lines: false, frame: false }],
+    ['읽지 못함', { ...data, chunks: [part], failed: [whole] }, { dots: false, lines: false, frame: true }],
+    ['데이터 없음', { ...data, chunks: [part, filled], gaps: [whole] }, { dots: false, lines: true, frame: false }],
+  ])('draws «%s» in its own way without its colour, and names it in the legend', (name, of, look) => {
+    shown({ data: of, rows: both });
+    const drawn = itemAt([...logs.entries()].filter(([on]) => on === canvas()), 0)[1], sheets = [...logs.entries()].filter(([on]) => !on.isConnected).map(([, ops]) => ops);
+    const has = (ops: Op[], what: string, least: number) => ops.filter(op => op[0] === what).length > least;
+    expect({ dots: sheets.some(ops => has(ops, 'rect', 100)), lines: sheets.some(ops => has(ops, 'moveTo', 10)), frame: has(drawn, 'setLineDash', 0) }).toEqual(look);
+    const names = ['불러오는 중', '읽지 못함', '데이터 없음'];
+    expect(names.filter(each => within(region()).queryAllByText(each).length > 0)).toEqual([name]);
+  });
+  it('writes its name only where nothing is drawn over it', () => {
+    const texts = (gaps: TimelineData['gaps']) => { logs.clear(); shown({ data: { ...data, chunks: [part], ...(gaps && { gaps }) }, rows: placed }); const found = itemAt([...logs.entries()].filter(([on]) => on === canvas()), 0)[1].filter(op => op[0] === 'fillText' && op[1] === '불러오는 중').map(op => Number(op[2])); cleanup(); return found; };
+    // The time that loads is 100 to 424 and its middle 262.
+    const [free] = texts([]); expect(free).toBeGreaterThan(GUTTER + 200);
+    const [beside] = texts([{ from: 240 * S, to: 290 * S }]); expect(beside).toBeDefined(); expect(Math.abs((beside ?? 0) - (free ?? 0))).toBeGreaterThan(50);
+    expect(texts([{ from: 105 * S, to: 420 * S }])).toEqual([]);
+    // The first of two leaves the right side the wider one, and the second takes it.
+    const [left] = texts([{ from: 230 * S, to: 240 * S }, { from: 240 * S, to: 424 * S }]); expect(left).toBeDefined(); expect(left).toBeLessThan(GUTTER + 230);
+  });
+  // The lowest plot there is, 24 px, and the default one.
+  it.each([[64, 24], [360, 320]])('shows a dot in every place it can be, however narrow, at a height of %i', (height, plot) => {
+    shown({ data: { ...data, chunks: [part] }, rows: both, height }); const dots = [...logs.entries()].filter(([on]) => !on.isConnected).flatMap(([, ops]) => ops.filter(op => op[0] === 'rect' && Number(op[2]) + Number(op[4]) <= plot));
+    const empty = Array.from({ length: 400 }, (_, x) => x / 2).filter(x => !dots.some(([, left, , width]) => Number(left) <= x && Number(left) + Number(width) >= x + 0.5));
+    expect(dots.length).toBeGreaterThan(100); expect(empty).toEqual([]);
+  });
+  it('is in the table with the bars, by start', () => {
+    shown({ data: { ...partial, gaps: [{ from: 92 * S, to: 98 * S, rowIds: ['r1', 'r2'] }] }, rows: placed });
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const lines = within(screen.getByRole('table')).getAllByRole('row').slice(1).map(row => row.textContent ?? '');
+    expect(lines.map(line => /Rest|Late|데이터 없음|불러오는 중|읽지 못함/.exec(line)?.[0])).toEqual(['Rest', 'Late', '데이터 없음', '불러오는 중', '읽지 못함', '불러오는 중']);
+    expect(lines[2]).toContain('Row 1, Row 2'); expect(lines[3]).toContain('모든 행');
+  });
+  it('is not called no data where it could not be read', () => {
+    shown({ data: { ...data, chunks: [], failed: [{ from: 0, to: 424 * S }] }, rows: { rows: [], placements: new Map() } });
+    expect(region().textContent).toContain('읽지 못함'); expect(region().textContent).not.toContain('데이터 없음');
+  });
+});
+
+it('lists each bar once as a table, however many rows it is on', () => {
+  shown(); fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const lines = within(screen.getByRole('table')).getAllByRole('row').slice(1).map(row => row.textContent);
+  expect(lines).toHaveLength(3); expect(lines[1]).toContain('Row 0, Row 2');
+});
+
+it('tells two bars of one second apart, and gives a long range without the milliseconds a drag ends at', () => {
+  const near: TimelineChunk = { ...chunk, start: Float64Array.of(10 * S + 5, 10 * S + 250, 200 * S), end: Float64Array.of(10 * S + 200, 10 * S + 900, 300 * S) };
+  shown({ data: { ...data, chunks: [near] }, range: [100 * S + 123, 300 * S + 456] });
+  expect(summary()).not.toContain('.123'); cleanup();
+  shown({ data: { ...data, chunks: [near] }, range: [100 * S + 123, 101 * S] }); expect(summary()).toContain('.123');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const table = screen.getByRole('table').textContent; expect(table).toContain('10.005'); expect(table).toContain('10.250');
+});
+
+it('gives the whole name of a row to a screen reader', () => {
+  shown(); expect(region().textContent).toContain('Row 0');
+});
+it('keeps its frame where a canvas cannot be drawn on', () => {
+  vi.stubGlobal('ResizeObserver', undefined); vi.spyOn(console, 'error').mockImplementation(() => {});
+  render(tree()); expect(region().textContent).toContain('차트를 그릴 수 없습니다');
+});
+
+it('draws the lines over missing data anew in another theme', async () => {
+  shown({ data: { ...data, gaps: [{ from: 100 * S, to: 150 * S }] } }); const before = logs.size;
+  act(() => { fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: -80, clientX: GUTTER + 120 }); }); flush(); expect(logs.size).toBe(before);
+  document.documentElement.dataset.theme = 'violet'; await act(async () => { await Promise.resolve(); }); flush();
+  delete document.documentElement.dataset.theme;
+  expect(logs.size).toBe(before + 1);
+});
+
+it('reads the colours anew when a part of the theme is scoped', async () => {
+  shown({ data: { ...data, gaps: [{ from: 100 * S, to: 150 * S }] } }); const before = logs.size;
+  document.documentElement.dataset.themeScope = 'charts'; await act(async () => { await Promise.resolve(); }); flush();
+  delete document.documentElement.dataset.themeScope;
+  expect(logs.size).toBe(before + 1);
+});
+
+it('writes the axis anew, and not the rows, when the screen writes its ticks in another way', () => {
+  const { rerender } = shown({ formatTick: () => 'before' }), axis = region().querySelector('canvas[aria-hidden]');
+  const ops = (on: Element | null) => itemAt([...logs.entries()].filter(([of]) => of === on), 0)[1];
+  ops(axis).length = 0; ops(canvas()).length = 0;
+  rerender(tree({ formatTick: () => 'after' })); flush();
+  expect(ops(axis).some(op => op[0] === 'fillText' && op[1] === 'after')).toBe(true); expect(ops(canvas())).toHaveLength(0);
+});
+
+it('shows the colours of the bars in the legend', () => {
+  shown(); const samples = [...region().querySelectorAll('[data-legend-sample="rect"]')].map(sample => sample.getAttribute('style'));
+  expect(samples).toHaveLength(2); expect(samples[1]).toContain('var(--chart-series-1)');
+});
+it('says the day of a bar and of the range once, and never breaks a day over two lines', () => {
+  shown({ selectedBarId: 'b', range: [100 * S, 300 * S] }); expect(summary()).toContain('1970-01-01 00:01:40 – 00:05:00'); expect(summary()).toContain('1970-01-01 00:00:50 – 00:01:30');
+  fireEvent.pointerMove(canvas(), point(60)); const days = [...screen.getByRole('tooltip').querySelectorAll('.whitespace-nowrap')].map(day => day.textContent);
+  expect(screen.getByRole('tooltip').textContent).toContain('1970-01-01 00:00:50 – 00:01:30'); expect(days).toEqual(['1970-01-01']);
+});
+it('gives a long range to the second it is in, also before 1970, and keeps a long year whole', () => {
+  shown({ range: [-0.25, 60_000] }); expect(summary()).toContain('1970-01-01 00:00:00 – 00:01:00'); cleanup();
+  const far = Date.UTC(10_000, 0, 1); shown({ range: [far, far + 90_000] });
+  expect(summary()).toContain('+010000-01-01 00:00:00 – 00:01:30'); expect(screen.getByRole('region', { name: '선택 요약' }).querySelector('.whitespace-nowrap')?.textContent).toBe('+010000-01-01');
+});
+
+describe('undoing the view', () => {
+  const tool = (name: string) => screen.getByRole('button', { name });
+  const back = () => fireEvent.click(tool('보기 되돌리기'));
+  const zoom = () => fireEvent.click(tool('확대'));
+  const wheel = () => fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: -100, clientX: 350, clientY: 12 });
+
+  it('undoes a whole wheel run even while it is open', () => {
+    const view = new TimelineViewStore(); shown({ view });
+    const before = view.get(); wheel(); wheel(); flush();
+    expect(view.get().time).not.toEqual(before.time);
+    back();
+    expect(view.get()).toEqual(before);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('joins wheel turns from the screen and the timeline in one move and one step', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn();
+      shown({ view });
+      view.onMove(moves);
+      const before = view.get();
+      const set = (time: [number, number]) => view.set({ time }, { by: 'person', run: 'wheel' });
+      set([50 * S, 350 * S]);
+      vi.advanceTimersByTime(100);
+      wheel();
+      expect(view.get().time).not.toEqual([50 * S, 350 * S]);
+      vi.advanceTimersByTime(100);
+      set([100 * S, 300 * S]);
+      vi.advanceTimersByTime(149);
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start']);
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(moves.mock.calls.map(([move]) => move)).toEqual([
+        { phase: 'start', by: 'person', state: before },
+        { phase: 'end', by: 'person', state: view.get() },
+      ]);
+      back();
+      expect(view.get()).toEqual(before);
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reads three accumulated clamped wheel turns from the screen before the next frame', () => {
+    const view = new TimelineViewStore({ time: [0, 150 * S] }), frame = vi.fn();
+    shown({ view });
+    view.subscribe(frame, { when: 'frame' });
+    const turn = () => {
+      const [from, to] = view.get().time ?? data.domain;
+      view.set({ time: [from - 30 * S, to - 50 * S], rowHeight: 60 }, { by: 'person', run: 'wheel' });
+    };
+    turn(); turn(); turn();
+    expect(view.get()).toMatchObject({ time: [0, 90 * S], rowHeight: 48 });
+    expect(frame).not.toHaveBeenCalled();
+    flush();
+    expect(frame).toHaveBeenCalledExactlyOnceWith(view.get());
+  });
+
+  it.each(['undo', 'another move', 'another revision', 'unmount'] as const)('ends a screen wheel run once on %s', end => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn(), { rerender, unmount } = shown({ view });
+      view.onMove(moves);
+      const before = view.get();
+      view.set({ time: [100 * S, 200 * S] }, { by: 'person', run: 'wheel' });
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start']);
+      if (end === 'undo') back();
+      if (end === 'another move') zoom();
+      if (end === 'another revision') rerender(tree({ view, data: { ...data, revision: 'two' } }));
+      if (end === 'unmount') unmount();
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(
+        end === 'undo' || end === 'another move' ? ['start', 'end', 'start', 'end'] : ['start', 'end'],
+      );
+      if (end === 'undo' || end === 'another revision') {
+        expect(view.get()).toEqual(before);
+        expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('detaches before an unmount end listener starts a new wheel run', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn(), { unmount } = shown({ view });
+      const listenerTime = [110 * S, 190 * S] as const, latestTime = [120 * S, 180 * S] as const;
+      view.onMove(move => {
+        moves(move);
+        if (move.phase === 'end' && move.by === 'person') view.set({ time: listenerTime }, { run: 'wheel' });
+      });
+      wheel();
+      const outgoing = view.get();
+      unmount();
+      const afterUnmount = view.get();
+      view.set({ time: latestTime });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(view.get().time).toEqual(latestTime);
+      expect(afterUnmount.time).toEqual(listenerTime);
+      expect(moves.mock.calls.map(([move]) => [move.phase, move.by, move.state.time])).toEqual([
+        ['start', 'person', data.domain],
+        ['end', 'person', outgoing.time],
+        ['start', 'code', outgoing.time],
+        ['end', 'code', listenerTime],
+        ['start', 'code', listenerTime],
+        ['end', 'code', latestTime],
+      ]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('retires a held drag before its end listener starts a detached wheel', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn(), { unmount } = shown({ view });
+      const listenerTime = [120 * S, 280 * S] as const;
+      view.onMove(move => {
+        moves(move);
+        if (move.phase === 'end' && move.by === 'person') view.set({ time: listenerTime }, { run: 'wheel' });
+      });
+      const axis = region().querySelector('canvas');
+      if (!axis) throw new Error('Missing time axis');
+      fireEvent.pointerDown(axis, { ...point(0), buttons: 1 });
+      fireEvent.pointerMove(axis, { ...point(60), buttons: 1 });
+      const outgoing = view.get();
+      expect(outgoing.time).not.toEqual(data.domain);
+      unmount();
+      expect(view.get().time).toEqual(listenerTime);
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(moves.mock.calls.map(([move]) => [move.phase, move.by, move.state.time])).toEqual([
+        ['start', 'person', data.domain],
+        ['end', 'person', outgoing.time],
+        ['start', 'code', outgoing.time],
+        ['end', 'code', listenerTime],
+      ]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([false, true])('takes the view again after a fallback stood in its place (StrictMode %s)', async strict => {
+    const view = new TimelineViewStore();
+    let ready = () => {};
+    const later = new Promise<void>(resolve => { ready = resolve; });
+    const Late = () => { use(later); return null; };
+    const page = (late: boolean) => {
+      const part = <Suspense fallback={<p>loading</p>}>{tree({ view })}{late && <Late />}</Suspense>;
+      return strict ? <StrictMode>{part}</StrictMode> : part;
+    };
+    const { rerender } = render(page(false)); flush();
+    act(() => { view.set({ time: [20 * S, 200 * S] }); }); flush();
+    fireEvent.pointerMove(canvas(), point(30));
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    await act(async () => { rerender(page(true)); await Promise.resolve(); });
+    expect(screen.getByText('loading')).toBeInTheDocument();
+    act(() => { view.set({ time: [100 * S, 300 * S] }); });
+    await act(async () => { ready(); await later; }); flush();
+    expect(screen.queryByText('loading')).toBeNull();
+    expect(view.get().time).toEqual([100 * S, 300 * S]);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    let revealed = false;
+    act(() => { revealed = view.revealBar('a'); }); flush();
+    expect(revealed).toBe(true);
+    expect(view.get().time).toEqual([0, 200 * S]);
+  });
+
+  it('leaves a native wheel run intact when a bar cannot be revealed', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn();
+      shown({ view });
+      view.onMove(moves);
+      const before = view.get();
+      wheel();
+      vi.advanceTimersByTime(100);
+      expect(view.revealBar('missing')).toBe(false);
+      wheel();
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(moves.mock.calls.map(([move]) => move)).toEqual([
+        { phase: 'start', by: 'person', state: before },
+        { phase: 'end', by: 'person', state: view.get() },
+      ]);
+      back();
+      expect(view.get()).toEqual(before);
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('chooses a repeated bar placement after restoring the cancelled row drag', () => {
+    const view = new TimelineViewStore({ topRowId: 'r1' });
+    shown({ view, height: 24 });
+    const before = view.get();
+    const name = { ...point(0), clientX: 12, buttons: 1 };
+    fireEvent.pointerDown(canvas(), name);
+    fireEvent.pointerMove(canvas(), { ...name, clientY: 52 });
+    flush();
+    expect(view.get().rowHeight).toBeGreaterThan(24);
+    act(() => { expect(view.revealBar('b')).toBe(true); });
+    expect(view.get()).toEqual({ ...before, topRowId: 'r0' });
+  });
+
+  it('lets a drag start listener set the view after the first pointer move', () => {
+    const view = new TimelineViewStore({ time: [0, 100 * S] }), moves = vi.fn();
+    shown({ view });
+    const before = view.get(), time = [50 * S, 250 * S] as const;
+    const axis = document.querySelector('canvas');
+    if (!axis) throw new Error('Missing axis');
+    view.onMove(move => {
+      moves(move);
+      if (move.phase === 'start' && move.by === 'person') view.set({ time });
+    });
+    fireEvent.pointerDown(axis, { ...point(50), buttons: 1 });
+    fireEvent.pointerMove(axis, { ...point(100), buttons: 1 });
+    expect(view.get().time).toEqual(time);
+    fireEvent.pointerUp(axis, point(100));
+    flush();
+    const after = { ...before, time };
+    expect(view.get()).toEqual(after);
+    expect(moves.mock.calls.map(([move]) => move)).toEqual([
+      { phase: 'start', by: 'person', state: before },
+      { phase: 'end', by: 'person', state: before },
+      { phase: 'start', by: 'code', state: before },
+      { phase: 'end', by: 'code', state: after },
+    ]);
+  });
+
+  it.each(['mounted', 'detached'] as const)('groups code wheel turns with no undo step while %s', where => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn();
+      if (where === 'mounted') shown({ view });
+      const before = view.get();
+      view.onMove(moves);
+      view.set({ time: [50 * S, 350 * S] }, { by: 'code', run: 'wheel' });
+      vi.advanceTimersByTime(100);
+      view.set({ time: [100 * S, 200 * S] }, { by: 'code', run: 'wheel' });
+      vi.advanceTimersByTime(149);
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start']);
+      vi.advanceTimersByTime(1);
+      expect(moves.mock.calls.map(([move]) => move)).toEqual([
+        { phase: 'start', by: 'code', state: before },
+        { phase: 'end', by: 'code', state: view.get() },
+      ]);
+      expect(view.steps.canGoBack()).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('ends a detached person wheel run once when the timeline mounts and keeps its undo step', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), moves = vi.fn();
+      view.onMove(moves);
+      view.set({ time: [50 * S, 350 * S] }, { by: 'person', run: 'wheel' });
+      vi.advanceTimersByTime(100);
+      view.set({ time: [100 * S, 200 * S] }, { by: 'person', run: 'wheel' });
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start']);
+      shown({ view });
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start', 'end']);
+      expect(view.get().time).toEqual([100 * S, 200 * S]);
+      back();
+      expect(view.get().time).toEqual(data.domain);
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    ['full time before rest', null, 100],
+    ['full time after rest', null, 150],
+    ['out-of-bounds time after rest', [-S, 425 * S], 150],
+  ] as const)('discards a detached step for %s when the displayed time is unchanged', (_case, time, elapsed) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore();
+      shown({ view }).unmount();
+      view.set({ time }, { by: 'person', run: 'wheel' });
+      vi.advanceTimersByTime(elapsed);
+      shown({ view });
+      expect(view.get().time).toEqual(data.domain);
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('collapses adjacent detached steps that clamp to the same time', () => {
+    const view = new TimelineViewStore();
+    shown({ view }).unmount();
+    for (const time of [null, [-S, 425 * S], [100 * S, 200 * S]] as const) {
+      view.set({ time }, { by: 'person' });
+    }
+    shown({ view });
+    back();
+    expect(view.get().time).toEqual(data.domain);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  /** jsdom has no layout: clamps the timeline scroll box with its spacer and viewport heights. */
+  function clampScroll() {
+    const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')?.set;
+    if (!scrollTop) throw new Error('Missing scrollTop setter');
+    vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (this: Element, top: number) {
+      const height = this instanceof HTMLElement ? parseFloat(this.style.height) : NaN;
+      const spacer = this.lastElementChild;
+      const content = spacer instanceof HTMLElement ? parseFloat(spacer.style.height) : NaN;
+      scrollTop.call(this, Number.isFinite(height + content) ? Math.min(top, Math.max(0, content - height)) : top);
+    });
+  }
+
+  it('ends a detached wheel without a step when only the saved row changed', () => {
+    clampScroll();
+    const view = new TimelineViewStore({ topRowId: 'r2' }), moves = vi.fn();
+    shown({ view, height: 24 }).unmount();
+    expect(view.get().topRowId).toBe('r2');
+    view.set({ time: null }, { by: 'person', run: 'wheel' });
+    shown({ view, height: 120 });
+    expect(view.get()).toEqual({ time: data.domain, topRowId: 'r0', rowHeight: 24 });
+    view.onMove(moves);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    back();
+    expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['end']);
+  });
+
+  it('ends a run of reveals at unmount and counts its step toward thirty', () => {
+    clampScroll();
+    const view = new TimelineViewStore({ topRowId: 'r2' }), first = shown({ view, height: 24 });
+    for (let step = 1; step <= 30; step++) act(() => { view.set({ time: [step * S, 424 * S] }, { by: 'person' }); });
+    act(() => { view.set({ time: null }); });
+    act(() => { expect(view.revealBar('a', { by: 'person' })).toBe(true); });
+    first.unmount();
+    shown({ view, height: 120 });
+    act(() => { expect(view.revealBar('a', { by: 'person' })).toBe(true); });
+    for (let step = 29; step >= 1; step--) { back(); expect(view.get().time).toEqual([step * S, 424 * S]); }
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('completes a reveal before the end listener of the wheel run it interrupts', () => {
+    const view = new TimelineViewStore({ topRowId: 'r0' }), moves: string[] = [];
+    shown({ view, height: 24 });
+    view.onMove(({ phase, by, state }) => {
+      moves.push(`${phase} ${by} ${state.topRowId ?? ''}`);
+      if (phase === 'end' && by === 'person') view.set({ topRowId: 'r2' });
+    });
+    wheel();
+    act(() => { expect(view.revealBar('b')).toBe(true); });
+    expect(moves).toEqual(['start person r0', 'end person r0', 'start code r0', 'end code r0', 'start code r0', 'end code r2']);
+    expect(view.get().topRowId).toBe('r2');
+  });
+
+  it('tells every listener all moves although one of them throws', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const view = new TimelineViewStore(), moves = vi.fn();
+    let failed = false;
+    view.onMove(() => {
+      if (failed) return;
+      failed = true; view.set({ time: [30, 40] }); throw new Error('listener');
+    });
+    view.onMove(({ phase, by }) => { moves(`${phase} ${by}`); });
+    try {
+      view.set({ time: [10, 20] }, { by: 'person' });
+      expect(moves.mock.calls.flat()).toEqual(['start person', 'end person', 'start code', 'end code']);
+      expect(view.get().time).toEqual([30, 40]);
+      expect(() => { vi.runOnlyPendingTimers(); }).toThrow('listener');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['person', 'code'] as const)('ignores a screen wheel turn by %s during a range drag', by => {
+    const view = new TimelineViewStore(), onRangeChange = vi.fn(), moves = vi.fn();
+    shown({ view, onRangeChange });
+    view.onMove(moves);
+    const before = view.get();
+    fireEvent.pointerDown(canvas(), point(100));
+    fireEvent.pointerMove(canvas(), point(200));
+    view.set({ time: [50 * S, 350 * S], rowHeight: 12 }, { by, run: 'wheel' });
+    flush();
+    expect(view.get()).toEqual(before);
+    expect(moves).not.toHaveBeenCalled();
+    fireEvent.pointerMove(canvas(), point(250));
+    fireEvent.pointerUp(canvas(), point(300));
+    expect(onRangeChange).toHaveBeenLastCalledWith([100 * S, 300 * S]);
+  });
+
+  it.each(['key', 'wheel'] as const)('FIX10 ends a limited %s run before bar navigation', input => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore({ time: [15 * S, 25 * S] }), moves = vi.fn();
+      shown({ view, leastSpan: 10 * S });
+      fireEvent.keyDown(region(), { key: 'ArrowRight' });
+      const before = view.get(), key = { key: '=', code: 'Equal' };
+      view.onMove(moves);
+      if (input === 'key') fireEvent.keyDown(region(), key); else wheel();
+      fireEvent.keyDown(region(), { key: 'End' });
+      if (input === 'key') fireEvent.keyUp(region(), key); else act(() => { vi.advanceTimersByTime(150); });
+      flush();
+      expect(view.get().time).toEqual([65 * S, 75 * S]);
+      expect.soft(moves.mock.calls.map(([move]) => move)).toEqual([
+        { phase: 'start', by: 'person', state: before },
+        { phase: 'end', by: 'person', state: before },
+      ]);
+      expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('FIX10 ends a reveal run when a hidden mount opens during the next reveal', () => {
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore({ time: [0, 45 * S] });
+      const firstMount = shown({ view }), before = view.get();
+      act(() => { expect(view.revealBar('b', { by: 'person' })).toBe(true); }); flush();
+      const first = view.get();
+      expect(first.time).not.toEqual(before.time);
+      firstMount.unmount();
+      const app = render(<div hidden>{tree({ view })}</div>);
+      flush();
+      app.rerender(<div>{tree({ view })}</div>);
+      act(() => { expect(view.revealBar('c', { by: 'person' })).toBe(true); }); flush();
+      back(); expect(view.get()).toEqual(first);
+      back(); expect(view.get()).toEqual(before);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('keeps separate steps for buttons and a single step for key repeats', () => {
+    const view = new TimelineViewStore(); shown({ view });
+    const before = view.get(); zoom();
+    const first = view.get(); zoom();
+    const second = view.get();
+    const key = { key: '=', code: 'Equal' };
+    fireEvent.keyDown(tool('확대'), key);
+    fireEvent.keyDown(tool('확대'), { ...key, repeat: true });
+    fireEvent.keyUp(tool('확대'), key);
+    back(); expect(view.get()).toEqual(second);
+    back(); expect(view.get()).toEqual(first);
+    back(); expect(view.get()).toEqual(before);
+  });
+
+  it.each(['escape', 'blur', 'second button'])('cancels an axis drag by %s with no step', end => {
+    const view = new TimelineViewStore(); shown({ view });
+    const before = view.get();
+    const axis = document.querySelector('canvas');
+    if (!axis) throw new Error('Missing axis');
+    fireEvent.pointerDown(axis, { ...point(100), buttons: 1 });
+    fireEvent.pointerMove(axis, { ...point(150), buttons: 1 });
+    flush(); expect(view.get().time).not.toEqual(before.time);
+    if (end === 'escape') fireEvent.keyDown(region(), { key: 'Escape' });
+    else if (end === 'blur') fireEvent.blur(window);
+    else fireEvent.pointerMove(axis, { ...point(150), buttons: 3 });
+    flush(); expect(view.get()).toEqual(before);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it.each([
+    ['set', 'escape', [50 * S, 250 * S]],
+    ['set', 'release', [50 * S, 250 * S]],
+    ['reveal', 'escape', [200 * S, 300 * S]],
+    ['reveal', 'release', [200 * S, 300 * S]],
+  ] as const)('cancels the view drag before code %s and leaves the later %s alone', (action, end, time) => {
+    const view = new TimelineViewStore({ time: [0, 100 * S] }), moves = vi.fn();
+    shown({ view });
+    view.onMove(moves);
+    const before = view.get(), axis = document.querySelector('canvas');
+    if (!axis) throw new Error('Missing axis');
+    fireEvent.pointerDown(axis, { ...point(100), buttons: 1 });
+    fireEvent.pointerMove(axis, { ...point(150), buttons: 1 });
+    flush();
+    expect(view.get().time).not.toEqual(before.time);
+    act(() => {
+      if (action === 'set') view.set({ time });
+      else expect(view.revealBar('c')).toBe(true);
+    });
+    if (end === 'escape') fireEvent.keyDown(region(), { key: 'Escape' });
+    else fireEvent.pointerMove(axis, { ...point(170), buttons: 1 });
+    fireEvent.pointerUp(axis, point(170));
+    flush();
+    const after = { ...before, time };
+    expect(view.get()).toEqual(after);
+    expect(moves.mock.calls.map(([move]) => move)).toEqual([
+      { phase: 'start', by: 'person', state: before },
+      { phase: 'end', by: 'person', state: before },
+      { phase: 'start', by: 'code', state: before },
+      { phase: 'end', by: 'code', state: after },
+    ]);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('stores a walking run as one step', () => {
+    const view = new TimelineViewStore({ time: [0, 45 * S] }); shown({ view });
+    const before = view.get();
+    act(() => { expect(view.revealBar('b', { by: 'person' })).toBe(true); });
+    act(() => { expect(view.revealBar('c', { by: 'person' })).toBe(true); });
+    expect(view.get().time).not.toEqual(before.time);
+    back(); expect(view.get()).toEqual(before);
+  });
+
+  it('separates person reveals on either side of bar navigation', () => {
+    const view = new TimelineViewStore({ time: [20 * S, 30 * S] });
+    shown({ view });
+    fireEvent.keyDown(region(), { key: 'ArrowRight' });
+    act(() => { expect(view.revealBar('c', { by: 'person' })).toBe(true); });
+    expect(view.get().time).toEqual([245 * S, 255 * S]);
+    fireEvent.keyDown(region(), { key: 'End' });
+    expect(view.get().time).toEqual([65 * S, 75 * S]);
+    act(() => { expect(view.revealBar('a', { by: 'person' })).toBe(true); });
+    expect(view.get().time).toEqual([20 * S, 30 * S]);
+    back(); expect(view.get().time).toEqual([65 * S, 75 * S]);
+  });
+
+  it.each([{ ctrlKey: true }, { metaKey: true }])('undoes with physical Z and %o', modifier => {
+    const view = new TimelineViewStore();
+    shown({ view });
+    const before = view.get();
+    zoom();
+    expect(fireEvent.keyDown(region(), { code: 'KeyZ', key: 'ㅋ', ...modifier })).toBe(false);
+    expect(view.get()).toEqual(before);
+    expect(fireEvent.keyDown(region(), { code: 'KeyZ', key: 'z', ...modifier })).toBe(true);
+  });
+
+  it.each([
+    { shiftKey: true }, { altKey: true }, { repeat: true }, { isComposing: true }, { keyCode: 229 }, { metaKey: true },
+  ])('leaves Ctrl+Z with %o alone', extra => {
+    const view = new TimelineViewStore();
+    shown({ view }); zoom();
+    const after = view.get();
+    expect(fireEvent.keyDown(region(), { ctrlKey: true, code: 'KeyZ', key: 'z', ...extra })).toBe(true);
+    expect(view.get()).toEqual(after);
+  });
+
+  it('leaves Ctrl+Z to an input', () => {
+    const view = new TimelineViewStore();
+    shown({ view, description: <input aria-label="Edit caption" /> });
+    zoom();
+    const after = view.get(), key = { ctrlKey: true, code: 'KeyZ', key: 'z' };
+    const input = screen.getByRole('textbox', { name: 'Edit caption' });
+    input.focus();
+    expect(fireEvent.keyDown(input, key)).toBe(true);
+    expect(view.get()).toEqual(after);
+  });
+
+  it.each(['dialog', 'alertdialog', 'menu', 'listbox', 'toolbar'] as const)('scopes Ctrl+Z when focus is in the %s', owner => {
+    const view = new TimelineViewStore(), inToolbar = owner === 'toolbar';
+    shown({
+      view,
+      description: inToolbar ? undefined : (
+        <span role={owner} data-state="open"><button type="button">Overlay action</button></span>
+      ),
+    });
+    const before = view.get();
+    zoom();
+    const after = view.get();
+    const target = inToolbar ? tool('보기 되돌리기') : screen.getByRole('button', { name: 'Overlay action' });
+    target.focus();
+    expect(fireEvent.keyDown(target, { ctrlKey: true, code: 'KeyZ', key: 'z' })).toBe(!inToolbar);
+    expect(view.get()).toEqual(inToolbar ? before : after);
+  });
+
+  it('handles Ctrl+Z from the toolbar when a dialog contains the timeline', () => {
+    const view = new TimelineViewStore();
+    render(<div role="dialog" aria-label="Timeline details">{tree({ view })}</div>);
+    flush();
+    const before = view.get();
+    zoom();
+    const target = tool('보기 되돌리기');
+    target.focus();
+    expect(fireEvent.keyDown(target, { ctrlKey: true, code: 'KeyZ', key: 'z' })).toBe(false);
+    expect(view.get()).toEqual(before);
+  });
+
+  it('leaves Ctrl+Z alone during a drag', () => {
+    const view = new TimelineViewStore();
+    shown({ view }); zoom();
+    const after = view.get(), key = { ctrlKey: true, code: 'KeyZ', key: 'z' };
+    fireEvent.pointerDown(canvas(), { ...point(100), buttons: 1 });
+    expect(fireEvent.keyDown(region(), key)).toBe(true);
+    expect(view.get()).toEqual(after);
+  });
+
+  it('undoes the view before a later analysis selection can receive Ctrl+Z', () => {
+    const view = new TimelineViewStore(), selectBack = vi.fn();
+    shown({ view });
+    const before = view.get();
+    zoom();
+    const onWindow = (event: KeyboardEvent) => {
+      if (!event.defaultPrevented && !event.repeat && !event.isComposing && !event.shiftKey && !event.altKey
+        && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') selectBack();
+    };
+    window.addEventListener('keydown', onWindow);
+    try {
+      const key = { ctrlKey: true, code: 'KeyZ', key: 'z' };
+      expect(fireEvent.keyDown(region(), key)).toBe(false);
+      expect(view.get()).toEqual(before);
+      expect(selectBack).not.toHaveBeenCalled();
+      expect(fireEvent.keyDown(region(), key)).toBe(true);
+      expect(selectBack).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener('keydown', onWindow);
+    }
+  });
+
+  it('undoes a reveal run to its first visible bar before an intervening scroll', () => {
+    const view = new TimelineViewStore();
+    const oneRowPerBar = { ...rows, placements: new Map([['k', { bar: Uint32Array.of(0, 1, 2), row: Uint32Array.of(0, 2, 1) }]]) };
+    shown({ view, rows: oneRowPerBar, height: 24 });
+    const before = view.get(), scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    act(() => { expect(view.revealBar('a', { by: 'person' })).toBe(true); });
+    expect(view.get()).toEqual(before);
+    scroll.scrollTop = 24; fireEvent.scroll(scroll); flush();
+    act(() => { expect(view.revealBar('b', { by: 'person' })).toBe(true); });
+    expect(view.get().topRowId).toBe('r2');
+    back();
+    expect(view.get()).toEqual(before);
+  });
+
+  it('withdraws a reveal step on return and restores it when the run moves away again', () => {
+    const view = new TimelineViewStore();
+    shown({ view, height: 24 });
+    const before = view.get();
+    const reveal = (id: string) => act(() => { expect(view.revealBar(id, { by: 'person' })).toBe(true); });
+    reveal('c');
+    expect(view.get().topRowId).toBe('r1');
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+    reveal('a');
+    expect(view.get()).toEqual(before);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+    reveal('c');
+    back();
+    expect(view.get()).toEqual(before);
+  });
+
+  it('keeps all thirty earlier steps when an open reveal run returns to its origin', () => {
+    const view = new TimelineViewStore();
+    shown({ view, height: 24 });
+    const before = Array.from({ length: 30 }, (_, index) => {
+      const state = view.get();
+      act(() => { view.set({ time: [0, (index % 2 === 0 ? 400 : 424) * S] }, { by: 'person' }); });
+      return state;
+    });
+    const origin = view.get();
+    act(() => { expect(view.revealBar('c', { by: 'person' })).toBe(true); });
+    expect(view.get().topRowId).toBe('r1');
+    act(() => { expect(view.revealBar('a', { by: 'person' })).toBe(true); });
+    expect(view.get()).toEqual(origin);
+    for (const state of before.reverse()) {
+      back();
+      expect(view.get()).toEqual(state);
+    }
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('tells both listeners the same move order when the first sets the view on start', () => {
+    const view = new TimelineViewStore(), first = vi.fn(), second = vi.fn();
+    shown({ view });
+    const before = view.get(), time = [50 * S, 250 * S] as const;
+    let currentAtStart: ReturnType<typeof view.get> | undefined;
+    view.onMove(move => {
+      first(move);
+      if (move.phase === 'start' && move.by === 'person') {
+        currentAtStart = view.get();
+        view.set({ time });
+      }
+    });
+    view.onMove(second);
+    zoom();
+    const [start, end, codeStart, codeEnd] = second.mock.calls.map(([move]) => move);
+    expect(first.mock.calls).toEqual(second.mock.calls);
+    expect(second).toHaveBeenCalledTimes(4);
+    expect(start).toEqual({ phase: 'start', by: 'person', state: before });
+    expect(end).toMatchObject({ phase: 'end', by: 'person' });
+    expect(end.state.time[1] - end.state.time[0]).toBeCloseTo(339200);
+    expect(currentAtStart).toEqual(end.state);
+    expect(codeStart).toEqual({ phase: 'start', by: 'code', state: end.state });
+    expect(codeEnd).toEqual({ phase: 'end', by: 'code', state: { ...before, time } });
+    expect(view.get()).toEqual(codeEnd.state);
+  });
+
+  it('keeps the partial top row on time-only undo', () => {
+    const view = new TimelineViewStore(); shown({ view, height: 65 });
+    const scroll = canvas().parentElement?.parentElement;
+    if (!scroll) throw new Error('Missing scroll box');
+    scroll.scrollTop = 7; fireEvent.scroll(scroll); flush();
+    zoom(); back();
+    expect(scroll.scrollTop).toBe(7);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps an empty undo button focused and makes no step at a limit', () => {
+    const view = new TimelineViewStore(), moves = vi.fn();
+    shown({ view }); fireEvent.click(tool('축소'));
+    const undo = tool('보기 되돌리기');
+    expect(undo).toHaveAttribute('aria-disabled', 'true');
+    expect(undo).toHaveAttribute('title', expect.stringContaining('되돌릴 확대나 이동이 없습니다'));
+    act(() => { undo.focus(); });
+    view.onMove(moves);
+    expect(fireEvent.keyDown(undo, { key: 'Z', code: 'KeyZ', shiftKey: true })).toBe(true);
+    expect(moves).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(undo);
+  });
+
+  it('starts a new step after undo and clears it on another revision', () => {
+    const view = new TimelineViewStore(), { rerender } = shown({ view });
+    const before = view.get();
+    zoom(); back(); zoom();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+    back();
+    expect(view.get()).toEqual(before);
+    zoom();
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
+    rerender(tree({ view, data: { ...data, revision: 'two' } }));
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('leaves a handled undo key with a descendant control and honors it on the toolbar', () => {
+    const view = new TimelineViewStore(), handled = vi.fn();
+    shown({ view, description: <button type="button" onKeyDown={event => { event.preventDefault(); handled(); }}>Own shortcut</button> });
+    const before = view.get(), key = { key: 'z', code: 'KeyZ', ctrlKey: true };
+    zoom();
+    const zoomed = view.get();
+    const control = tool('Own shortcut');
+    act(() => { control.focus(); });
+    fireEvent.keyDown(control, key);
+    expect(handled).toHaveBeenCalledOnce();
+    expect(view.get()).toEqual(zoomed);
+    const undo = tool('보기 되돌리기');
+    act(() => { undo.focus(); });
+    expect(fireEvent.keyDown(undo, key)).toBe(false);
+    expect(view.get()).toEqual(before);
+  });
+
+  it('fits the bar on double click and undoes the fit', () => {
+    const view = new TimelineViewStore(); shown({ view });
+    const before = view.get();
+    fireEvent.doubleClick(canvas(), point(20));
+    expect(view.get().time).toEqual([8500, 41500]);
+    back(); expect(view.get()).toEqual(before);
+  });
+});
+
+const zoomTool = (name: string) => screen.getByRole('button', { name });
+const undo = () => fireEvent.click(zoomTool('보기 되돌리기'));
+
+it('lets a click-only plot override pass the wheel through while keeping bar selection', () => {
+  const view = new TimelineViewStore(), onSelectBar = vi.fn(), moves = vi.fn();
+  shown({ view, onSelectBar, gestureOf: (_, part) => part === 'plot' ? 'press' : undefined });
+  view.onMove(moves);
+  const before = view.get();
+  expect(fireEvent.wheel(canvas(), { deltaY: 100, ...point(20) })).toBe(true);
+  expect(moves).not.toHaveBeenCalled();
+  expect(view.get()).toEqual(before);
+  click(20);
+  expect(onSelectBar).toHaveBeenCalledExactlyOnceWith('a');
+});
+
+it.each([
+  ['확대', '확대 (+)'],
+  ['축소', '축소 (−)'],
+  ['전체 시간', '전체 시간'],
+  ['행 높게', '행 높게 (Shift+↑)'],
+  ['행 낮게', '행 낮게 (Shift+↓)'],
+  ['모든 행 보기', '모든 행 보기'],
+  ['보기 되돌리기', '보기 되돌리기 (Ctrl+Z)'],
+  ['표로 보기', '표로 보기'],
+])('shows the name and assigned key in the %s toolbar tooltip', (name, tooltip) => {
+  shown();
+  fireEvent.click(zoomTool('확대'));
+  const button = zoomTool(name);
+  expect(button).toHaveAttribute('title', tooltip);
+  if (name !== '표로 보기') {
+    act(() => { button.focus(); });
+    expect(screen.getByRole('tooltip')).toHaveTextContent(tooltip);
+  }
+});
+
+it.each([
+  ['ko', '조작 방법', [
+    'Ctrl+휠: 시간 확대·축소', 'Ctrl+Shift+휠: 행 높이',
+    '시간 축 끌기: 시간 확대·축소', '행 이름 끌기: 행 높이',
+    'Shift+←→: 구간 끝 이동', 'Esc: 끌기 취소 또는 막대 선택 해제',
+  ]],
+  ['en', 'How to interact', [
+    'Ctrl+Wheel: Zoom time', 'Ctrl+Shift+Wheel: Row height',
+    'Drag time axis: Zoom time', 'Drag row names: Row height',
+    'Shift+←→: Move range end', 'Esc: Cancel drag or clear bar selection',
+  ]],
+] as const)('gives the longer help bindings separate lines in %s on Windows', (lang, label, lines) => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  const previous = localStorage.getItem('platform:lang');
+  localStorage.setItem('platform:lang', lang);
+  try {
+    shown();
+    fireEvent.click(zoomTool(label));
+    const content = document.querySelector('[data-fill-tip]');
+    if (!content) throw new Error('Missing help tooltip');
+    expect([...content.querySelectorAll('p')].map(line => line.textContent)).toEqual(expect.arrayContaining([...lines]));
+  } finally {
+    if (previous === null) localStorage.removeItem('platform:lang');
+    else localStorage.setItem('platform:lang', previous);
+  }
+});
+
+it.each(['plot', 'axis', 'names'])('makes one view step when releasing a drag on %s', part => {
+  const view = new TimelineViewStore({ time: [20 * S, 300 * S] }); shown({ view });
+  const before = view.get();
+  const surface = part === 'axis' ? document.querySelector('canvas') : canvas();
+  if (!surface) throw new Error('Missing axis');
+  const down = { ...point(100), ...(part === 'names' && { clientX: 40 }), shiftKey: part === 'plot', buttons: 1 };
+  const move = { ...down, clientX: down.clientX + 30, clientY: down.clientY + 25 };
+  fireEvent.pointerDown(surface, down);
+  fireEvent.pointerMove(surface, move);
+  fireEvent.pointerMove(surface, { ...move, clientX: move.clientX + 10 });
+  flush(); expect(view.get()).not.toEqual(before);
+  expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.pointerUp(surface, { ...move, buttons: 0 });
+  undo(); expect(view.get()).toEqual(before);
+  expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('restores the top row of a step after a plain scroll, with no extra step from the scroll', () => {
+  const view = new TimelineViewStore(); shown({ view, height: 65 });
+  const scroll = canvas().parentElement?.parentElement;
+  if (!scroll) throw new Error('Missing scroll box');
+  scroll.scrollTop = 24; fireEvent.scroll(scroll); flush();
+  fireEvent.click(zoomTool('확대'));
+  scroll.scrollTop = 0; fireEvent.scroll(scroll); flush();
+  undo(); expect(view.get().topRowId).toBe('r1');
+  expect(scroll.scrollTop).toBe(24);
+  expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('keeps history through regrouping and leaves scroll where it is if the old row is gone', () => {
+  const view = new TimelineViewStore({ topRowId: 'r1' }); const { rerender } = shown({ view, height: 65 });
+  fireEvent.click(zoomTool('확대'));
+  rerender(tree({ view, height: 65, rows: { ...rows, rows: [{ id: 'r0', label: 'Row 0' }, { id: 'new', label: 'New' }, { id: 'r2', label: 'Row 2' }] } }));
+  const scroll = canvas().parentElement?.parentElement;
+  if (!scroll) throw new Error('Missing scroll box');
+  scroll.scrollTop = 30; fireEvent.scroll(scroll); flush();
+  undo(); expect(scroll.scrollTop).toBe(30);
+  expect(view.get().time).toEqual([0, 424 * S]);
+});
+
+it.each(['선택 구간 확대', '전체 시간', '모든 행 보기'])('records %s as one move', name => {
+  const view = new TimelineViewStore({ time: [0, 100 * S] });
+  shown({ view, range: [10 * S, 40 * S], height: 80 });
+  const before = view.get();
+  fireEvent.click(zoomTool(name));
+  expect(view.get()).not.toEqual(before);
+  undo(); expect(view.get()).toEqual(before);
+  expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('fits a selected bar on the second Enter', () => {
+  const view = new TimelineViewStore(); shown({ view });
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  fireEvent.keyDown(region(), { key: 'Enter' });
+  expect(view.get().time).toEqual([0, 424 * S]);
+  fireEvent.keyDown(region(), { key: 'Enter' });
+  expect(view.get().time).toEqual([8500, 41500]);
+});
+
+it('commits no React renders during moved wheel frames with undo already available', () => {
+  const commits = vi.fn(), view = new TimelineViewStore();
+  render(<Profiler id="timeline" onRender={commits}>{tree({ view })}</Profiler>); flush();
+  fireEvent.click(zoomTool('확대')); flush();
+  commits.mockClear();
+  for (let turn = 0; turn < 4; turn++) {
+    fireEvent.wheel(canvas(), { ctrlKey: true, deltaY: -100, clientX: 350, clientY: 12 }); flush();
+  }
+  expect(commits).not.toHaveBeenCalled();
+});
+
+const registry = createRegistry({
+  spaces: [testSpace({ homeMenuId: 'first' })],
+  groups: [{ id: groupId('overview'), label: { ko: '분석', en: 'Analysis' }, icon: Gauge, space: spaceId('mars') }],
+  menus: [testMenu({ id: 'first', path: '/mars/first' }), testMenu({ id: 'second', path: '/mars/second', primary: false })],
+});
+const session = testSession(['platform:view']);
+const settleHost = (run = () => {}) => act(async () => {
+  run();
+  for (let i = 0; i < 6; i++) await new Promise(done => setTimeout(done, 0));
+});
+
+describe('hosted timeline', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', memoryStorage());
+    vi.stubGlobal('sessionStorage', memoryStorage());
+    sessionStorage.setItem(`platform:tab:${session.user.id}`, 'a');
+    window.history.replaceState(null, '', '/mars/first?v=1');
+  });
+  afterEach(() => { window.history.replaceState(null, '', '/'); });
+
+  it('restores the view and undo steps after switching away from the main tab', async () => {
+    let activate: ((id: string, path: string) => void) | undefined;
+    let mounted: ReturnType<typeof useTimelineView> | undefined;
+    function Chart() {
+      const view = useTimelineView({ tabKey: 'bars' });
+      useLayoutEffect(() => { mounted = view; }, [view]);
+      return <Timeline ariaLabel="Bars" data={data} rows={rows} paint={paint} view={view} />;
+    }
+    function Host() {
+      const tabs = useMainTabOptional(), { route } = useHostPlatform();
+      useLayoutEffect(() => {
+        activate = tabs ? (id, path) => { tabs.activate(id, path, []); } : undefined;
+      }, [tabs]);
+      return route?.menu.id === 'first' ? <Chart /> : null;
+    }
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Host /></PlatformProvider></I18nProvider>);
+    await settleHost(); flush();
+    const before = mounted?.get();
+    fireEvent.click(zoomTool('확대')); flush();
+    const zoomed = mounted?.get();
+    await settleHost(() => activate?.('b', '/mars/second?v=1'));
+    expect(screen.queryByRole('region', { name: 'Bars' })).toBeNull();
+    await settleHost(() => activate?.('a', '/mars/first?v=1')); flush();
+    expect(mounted?.get()).toEqual(zoomed);
+    undo(); expect(mounted?.get()).toEqual(before);
+  });
+
+  it('still clicks and never draws a range when plain drag is disabled by a live preference', async () => {
+    const onSelectBar = vi.fn(), onRangeChange = vi.fn();
+    function Host() {
+      const controller = usePreferenceController();
+      return <>
+        <button type="button" onClick={() => controller?.set('chartKeys', { v: 1, set: 'letters', own: { 'range.pick': null } })}>Letter keys</button>
+        <Timeline ariaLabel="Bars" data={data} rows={rows} paint={paint} onSelectBar={onSelectBar} onRangeChange={onRangeChange} />
+      </>;
+    }
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} serverPreferences><Host /></PlatformProvider></I18nProvider>);
+    await settleHost(); flush();
+    const mounted = canvas();
+    fireEvent.click(zoomTool('Letter keys')); await settleHost(); flush();
+    expect(canvas()).toBe(mounted);
+    expect(region()).toHaveAccessibleDescription(expect.stringContaining('X 누른 채 휠'));
+    drag(20, 25); expect(onRangeChange).not.toHaveBeenCalled();
+    expect(onSelectBar).not.toHaveBeenCalled();
+    click(20); expect(onSelectBar).toHaveBeenCalledExactlyOnceWith('a');
+  });
+});
+
+it('runs only one of a key and a wheel that share a held letter', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  window.history.replaceState(null, '', '/mars/first?v=1');
+  const view = new TimelineViewStore();
+  const values = { chartKeys: { v: 1, set: 'letters', own: { 'view.all': 'KeyZ' } } };
+  const adapter = testAdapter({
+    session: () => session,
+    readPreferences: async () => ({ outcome: 'ok', data: { values, importedAt: '2026-11-01T00:00:00Z' }, assessments: [], trust: null, correlationId: 'c' }),
+  });
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} serverPreferences><Timeline ariaLabel="Bars" data={data} rows={rows} paint={paint} view={view} /></PlatformProvider></I18nProvider>);
+  await settleHost(); flush();
+  const whole = view.get();
+  fireEvent.click(zoomTool('확대')); flush();
+  act(() => { region().focus(); });
+  fireEvent.keyDown(region(), { key: 'z', code: 'KeyZ' }); flush();
+  expect(view.get()).toEqual(whole);
+  fireEvent.wheel(canvas(), { deltaY: -100, clientX: 350, clientY: 12 }); flush();
+  expect(view.get()).toEqual(whole);
+  window.history.replaceState(null, '', '/');
+});
+
+describe('Escape asked for by the host', () => {
+  it('gives a drag back wherever the focus is, and says that it did', () => {
+    const view = new TimelineViewStore(), onRangeChange = vi.fn(); shown({ view, onRangeChange });
+    expect(view.escape()).toBe(false);
+    fireEvent.pointerDown(canvas(), point(20)); fireEvent.pointerMove(canvas(), point(60));
+    let ended = false; act(() => { ended = view.escape(); });
+    expect(ended).toBe(true); expect(onRangeChange).toHaveBeenLastCalledWith(null);
+    expect(view.escape()).toBe(false);
+  });
+  it('clears the chosen bar and the keyboard place only while the timeline has the focus', () => {
+    const view = new TimelineViewStore(), onSelectBar = vi.fn(); shown({ view, onSelectBar }); click(60); act(() => { region().blur(); });
+    expect(view.escape()).toBe(false); expect(summary()).toContain('Row 0, Row 2');
+    act(() => { region().focus(); });
+    let ended = false; act(() => { ended = view.escape(); });
+    expect(ended).toBe(true); expect(onSelectBar).toHaveBeenLastCalledWith(null);
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); expect(screen.getByRole('status').textContent).not.toBe('');
+    act(() => { ended = view.escape(); }); expect(ended).toBe(true); expect(screen.getByRole('status').textContent).toBe('');
+  });
+  it('has nothing to end once the timeline is gone', () => {
+    const view = new TimelineViewStore(), { unmount } = shown({ view }); click(60); act(() => { region().focus(); });
+    unmount(); expect(view.escape()).toBe(false);
+  });
+  it('counts the focus on a control inside the timeline, whose own key handling stays as it is', () => {
+    const view = new TimelineViewStore(); shown({ view });
+    fireEvent.keyDown(region(), { key: 'ArrowRight' });
+    act(() => { zoomTool('확대').focus(); });
+    fireEvent.keyDown(zoomTool('확대'), { key: 'Escape' }); expect(screen.getByRole('status').textContent).not.toBe('');
+    let ended = false; act(() => { ended = view.escape(); });
+    expect(ended).toBe(true); expect(screen.getByRole('status').textContent).toBe('');
+  });
+  describe('of two timelines on one view', () => {
+    const both = (view: TimelineViewStore, names: string[]) => <>{names.map(name => <div key={name}>{tree({ view, ariaLabel: name })}</div>)}</>;
+    const named = (name: string) => screen.getByRole('region', { name });
+    const place = (name: string) => within(named(name)).getByRole('status').textContent;
+    const ask = (view: TimelineViewStore) => { let ended = false; act(() => { ended = view.escape(); }); return ended; };
+    it('ends the drag first, then the place of the one with the focus, one a time', () => {
+      const view = new TimelineViewStore(), { rerender } = render(both(view, ['A'])); flush();
+      act(() => { named('A').focus(); }); fireEvent.keyDown(named('A'), { key: 'ArrowRight' });
+      rerender(both(view, ['A', 'B'])); flush();
+      fireEvent.keyDown(named('B'), { key: 'ArrowRight' });
+      const plot = within(named('B')).getByRole('img');
+      fireEvent.pointerDown(plot, point(20)); fireEvent.pointerMove(plot, point(60));
+      expect(within(named('B')).queryByRole('button', { name: '구간 지우기' })).not.toBeNull();
+      act(() => { named('A').focus(); });
+      expect(ask(view)).toBe(true);
+      expect(within(named('B')).queryByRole('button', { name: '구간 지우기' })).toBeNull(); expect(place('A')).not.toBe('');
+      expect(ask(view)).toBe(true);
+      expect(place('A')).toBe(''); expect(place('B')).not.toBe('');
+      expect(ask(view)).toBe(false);
+    });
+    it.each([['A', 'B'], ['B', 'A']])('still asks the other one when %s goes away', (_, left) => {
+      const view = new TimelineViewStore(), { rerender } = render(both(view, ['A', 'B'])); flush();
+      act(() => { named(left).focus(); }); fireEvent.keyDown(named(left), { key: 'ArrowRight' });
+      rerender(both(view, [left])); flush();
+      expect(ask(view)).toBe(true); expect(place(left)).toBe('');
+    });
+  });
+});
+
+it('shows the wheel action only after the focused timeline has a held combination for 200 ms', () => {
+  vi.useFakeTimers();
+  try {
+    shown();
+    act(() => { region().focus(); });
+    fireEvent.keyDown(window, { code: 'ControlLeft', ctrlKey: true });
+    act(() => { vi.advanceTimersByTime(199); });
+    expect(screen.queryByText('시간 확대·축소')).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(screen.getByText('시간 확대·축소')).toHaveAttribute('aria-hidden', 'true');
+    fireEvent.keyUp(window, { code: 'ControlLeft' });
+    expect(screen.queryByText('시간 확대·축소')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps code moves out of the undo history', () => {
+  const view = new TimelineViewStore(); shown({ view });
+  act(() => { view.set({ time: [5 * S, 75 * S] }); }); flush();
+  expect(zoomTool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(zoomTool('확대'));
+  const zoomed = view.get();
+  act(() => { view.revealBar('c'); });
+  expect(view.get()).not.toEqual(zoomed);
+  undo();
+  expect(view.get().time).toEqual([5 * S, 75 * S]);
+});
+
+it('can fill the panel, put a control at the row names and show the full time without a bar-table action', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+  shown({
+    fill: true,
+    rowHeader: <button type="button">Row basis</button>,
+    overview: true,
+    showBarTable: false,
+  });
+  expect(region().classList.contains('flex-1')).toBe(true);
+  expect(screen.getByRole<HTMLCanvasElement>('img', { name: 'Bars' }).height).toBe(600 - HEADER_HEIGHT);
+  expect(screen.getByRole('button', { name: 'Row basis' }).compareDocumentPosition(screen.getByRole('img', { name: 'Bars' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole('img', { name: /1970-01-01 00:00 – 1970-01-01 00:07:04/u })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '표로 보기' }) === null).toBe(true);
+});
+
+it('passes the original chunk and bar index to the keyboard detail', () => {
+  const detail = vi.fn(() => 'Transfer from LL1 to PM1');
+  shown({ describeBar: detail });
+  fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  expect(detail).toHaveBeenCalledWith('a', { chunk, index: 0 });
+  expect(screen.getByRole('status').textContent).toContain('Transfer from LL1 to PM1');
+});
+
+it('shows the visible duration in the overview and keeps only nonzero endpoint seconds', () => {
+  const view = new TimelineViewStore({ time: [0, 120 * S] });
+  shown({ view, overview: true });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  expect(overview.textContent).toContain('화면 2분');
+  expect(overview.textContent).toContain('1970-01-01 00:00');
+  expect(overview.textContent).not.toContain('1970-01-01 00:00:00');
+  expect(overview.textContent).toContain('1970-01-01 00:07:04');
+  fireEvent.click(zoomTool('확대'));
+  flush();
+  expect(overview.textContent).toContain('화면 1분 36초');
+});
+
+it('uses the same measured width as the plot after a scrollbar appears or goes away', () => {
+  const { rerender } = shown({ overview: true });
+  const plot = screen.getByRole('img', { name: 'Bars' });
+  const scroller = plot.closest<HTMLElement>('.overflow-y-auto');
+  const spacer = scroller?.lastElementChild;
+  if (!scroller || !(spacer instanceof HTMLElement)) throw new Error('Missing timeline scroller');
+  Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () =>
+    Number.parseFloat(spacer.style.height) > Number.parseFloat(scroller.style.height) ? 589 : 600 });
+  const band = screen.getByRole('img', { name: /^전체 기간/u }).querySelector<HTMLElement>('.bg-surface-sunken');
+  for (const [height, width] of [[360, 600], [100, 589], [360, 600]] as const) {
+    rerender(tree({ overview: true, height }));
+    flush();
+    expect(plot).toHaveStyle({ width: `${width}px` });
+    expect(band?.parentElement?.style.getPropertyValue('--timeline-plot-width')).toBe(`${width - GUTTER}px`);
+  }
+});
+
+it.each([
+  [24, ['06:00', '12:00', '18:00']],
+  [48, ['12:00', '01-02 00:00']],
+] as const)('labels shared intermediate ticks in a %i-hour overview', (hours, marks) => {
+  const resize = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  shown({ overview: true, data: { ...data, domain: [0, hours * 3_600_000], chunks: [] } });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const labels = [...overview.querySelectorAll('span')].map(label => label.textContent);
+  for (const mark of marks) expect(labels).toContain(mark);
+  resize.mockRestore();
+});
+
+it('uses the consumer time formatter for visible and accessible overview times', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  shown({ overview: true, formatTick: time => `T+${time / S}s`, view: new TimelineViewStore({ time: [10 * S, 90 * S] }) });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  expect(overview.textContent).toContain('T+0s');
+  expect(overview.textContent).toContain('T+424s');
+  expect(overview.textContent).toContain('T+120s');
+  expect(overview).toHaveAccessibleName(expect.stringContaining('T+0s – T+424s · T+10s – T+90s'));
+});
+
+it('leaves out an intermediate overview label that would touch the endpoints', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(676);
+  const formatTick = (time: number) => time === 0 ? 'Start' : time === 424 * S ? 'End' : 'A very long intermediate label';
+  setChartTextMeasurer(text => text.length * 20);
+  try {
+    shown({ overview: true, formatTick });
+    const overview = screen.getByRole('img', { name: /^전체 기간/u });
+    expect(overview.textContent).toContain('StartEnd');
+    expect(overview.textContent).not.toContain('A very long intermediate label');
+  } finally {
+    setChartTextMeasurer(undefined);
+  }
+});
+
+it.each([undefined, false])('reserves the dock table slot only when the table is enabled (%s)', showBarTable => {
+  function Docked() {
+    const { ref } = useDockChartSlot('bars', 'toolbar');
+    return <><div data-testid="toolbar" ref={ref} /><DockChartPaneId.Provider value="bars">
+      <Timeline ariaLabel="Bars" data={data} rows={rows} paint={paint} showBarTable={showBarTable} />
+    </DockChartPaneId.Provider></>;
+  }
+  render(<I18nProvider><DockChartHeadProvider><Docked /></DockChartHeadProvider></I18nProvider>);
+  flush();
+  const slot = screen.getByTestId('toolbar').querySelector('[data-dock-chart-table-slot]');
+  expect(slot !== null).toBe(showBarTable !== false);
+});
+
+it('marks a gap with no displayed row on the time axis without hatching a plot row', () => {
+  const { rerender } = shown();
+  const header = region().querySelector('canvas[aria-hidden]');
+  const rowCanvas = canvas();
+  if (!(header instanceof HTMLCanvasElement) || !(rowCanvas instanceof HTMLCanvasElement)) throw new Error('Missing timeline canvases');
+  const axisOps = logs.get(header)!, rowOps = logs.get(rowCanvas)!;
+  axisOps.length = 0;
+  rowOps.length = 0;
+  rerender(tree({ data: { ...data, gaps: [{ from: 100 * S, to: 120 * S, rowIds: ['missing'] }] } }));
+  flush();
+  expect(axisOps).toContainEqual(['rect', GUTTER + 100, HEADER_HEIGHT - 4, 20, 4]);
+  expect(rowOps.some(([op, x]) => op === 'rect' && x === GUTTER + 100)).toBe(false);
+});
+
+it('joins adjacent overview coverage bands and preserves empty, loading, failed and missing time', () => {
+  const windows = [[0, 50], [50, 100], [200, 250], [250, 300], [300, 350], [350, 400]] as const;
+  const chunks = windows.map(([from, to]) => ({
+    key: String(from), from: from * S, to: to * S, carried: 0,
+    start: from === 250 ? new Float64Array() : Float64Array.of(from * S),
+    end: from === 250 ? new Float64Array() : Float64Array.of((from + 1) * S),
+    barId: () => String(from),
+  }));
+  shown({
+    overview: true,
+    data: {
+      revision: data.revision, domain: [0, 400 * S], chunks,
+      failed: [{ from: 100 * S, to: 150 * S }],
+      gaps: [{ from: 260 * S, to: 280 * S }],
+    },
+    rows: { ...rows, placements: new Map(chunks.map(chunk => [chunk.key, { row: Uint32Array.from(chunk.start, () => 0) }])) },
+  });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const bands = (name: string) => [...overview.querySelectorAll<HTMLElement>(name)].map(({ style }) => [
+    style.getPropertyValue('--timeline-start'), style.getPropertyValue('--timeline-span'),
+  ]);
+  expect(bands('.bg-chart-remainder')).toEqual([['0%', '25%'], ['50%', '12.5%'], ['75%', '25%']]);
+  expect(bands('.border-dashed')).toEqual([['25%', '12.5%']]);
+  expect(bands('.border-dotted')).toEqual([['37.5%', '12.5%']]);
+  expect(bands('.surface-hatched')).toEqual([['65%', '5%']]);
+});
+
+it('gives six-minute overview statuses a visible width across a full day', () => {
+  const minute = 60 * S, day = 1440 * minute;
+  const covered = { ...chunk, from: 6 * minute, to: day - 6 * minute, start: Float64Array.of(10 * minute), end: Float64Array.of(11 * minute) };
+  shown({
+    overview: true,
+    data: {
+      revision: data.revision, domain: [0, day], chunks: [covered],
+      failed: [{ from: 0, to: 6 * minute }],
+      gaps: [{ from: 960 * minute, to: 966 * minute, rowIds: ['r0'] }],
+    },
+    rows: { ...rows, placements: new Map([[covered.key, { row: Uint32Array.of(0) }]]) },
+  });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const statuses = ['.border-dashed', '.surface-hatched', '.border-dotted'].map(
+    selector => overview.querySelector<HTMLElement>(selector)?.style,
+  );
+  expect(statuses.map(style => style?.getPropertyValue('--timeline-band-width'))).toEqual(Array(3).fill('min(100%, max(12px, var(--timeline-span)))'));
+  expect(statuses.map(style => style?.getPropertyValue('--timeline-band-left'))).toEqual(Array(3).fill('max(0px, min(var(--timeline-start), calc(100% - 12px)))'));
+  expect(statuses.map(style => Number.parseFloat(style?.getPropertyValue('--timeline-start') ?? '')))
+    .toEqual([0, 100 * 960 / 1440, 100 * 1434 / 1440]);
+
+  const plot = screen.getByRole<HTMLCanvasElement>('img', { name: 'Bars' });
+  const plotWidth = plot.width - GUTTER;
+  const clip = logs.get(plot)?.find(([op, x, y, , height]) =>
+    op === 'rect' && Number(x) > GUTTER + plotWidth / 2 && y === 0 && height === 24);
+  expect(clip?.[3]).toBeCloseTo(plotWidth * 6 / 1440);
+  const sheets = [...logs].filter(([sheet]) => !sheet.isConnected).map(([, ops]) => ops);
+  expect(sheets.some(ops => ops.some(([op, , y]) => op === 'lineTo' && Number(y) > 0))).toBe(true);
+});
+
+describe('timeline replacement place handover', () => {
+  const manyRows: TimelineRows = {
+    rows: Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, label: `Row ${i}` })),
+    placements: new Map([['k', { bar: Uint32Array.of(0, 1, 2), row: Uint32Array.of(8, 1, 2) }]]),
+  };
+  const scrollerOf = (label: string) => {
+    const el = screen.getByRole('region', { name: label, hidden: true }).querySelector<HTMLElement>('.overflow-y-auto');
+    if (!el) throw new Error(`Missing scroll container for ${label}`);
+    return el;
+  };
+  function installResizeTrigger() {
+    const callbacks = new Set<() => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(readonly run: () => void) {}
+      observe() { callbacks.add(this.run); }
+      disconnect() { callbacks.delete(this.run); }
+    });
+    return () => {
+      act(() => { for (const run of [...callbacks]) run(); });
+      flush();
+    };
+  }
+  const renderPair = (view: TimelineViewStore, first: 'off' | 'hidden' | 'on', second: boolean, third = false, secondData: TimelineData = data) => (
+    <I18nProvider>
+      {first !== 'off' && <div hidden={first === 'hidden'}><Timeline ariaLabel="First" data={data} rows={manyRows} paint={paint} height={124} view={view} /></div>}
+      {second && <Timeline ariaLabel="Second" data={secondData} rows={manyRows} paint={paint} height={124} view={view} />}
+      {third && <Timeline ariaLabel="Third" data={data} rows={manyRows} paint={paint} height={124} view={view} />}
+    </I18nProvider>
+  );
+
+  it.each(['replace', 'leave first'] as const)('hands over a pending bar reveal from a hidden timeline (%s) (A4)', how => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      if (how === 'leave first') app.rerender(renderPair(view, 'off', false));
+      app.rerender(renderPair(view, how === 'replace' ? 'hidden' : 'off', true));
+      flush();
+      const top = scrollerOf('Second').scrollTop;
+      const height = Number.parseFloat(scrollerOf('Second').style.height);
+      expect(top).toBeLessThanOrEqual(8 * 24);
+      expect(top + height).toBeGreaterThanOrEqual(9 * 24);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('keeps the 79 px row offset when a hidden timeline is replaced without a pending reveal (A4)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      app.rerender(renderPair(view, 'hidden', true));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(79);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('keeps the 79 px row offset when hidden and replaced in one commit without observer or frame (C3)', () => {
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', true));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(79);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('does not revive an earlier hidden place on a later visible replacement (A5)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      app.rerender(renderPair(view, 'off', false));
+      app.rerender(renderPair(view, 'off', true));
+      flush();
+      act(() => {
+        const el = scrollerOf('Second');
+        el.scrollTop = 0;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'off', true, true));
+      flush();
+      expect(scrollerOf('Third').scrollTop).toBe(0);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('starts at the top when replaced by a timeline with a different revision (A6)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      app.rerender(renderPair(view, 'hidden', true, false, { ...data, revision: 'two' }));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(0);
+    } finally {
+      box.restore();
+    }
+  });
+
+  // `changed` + `remounted` is skipped: unmounting removes the first timeline and its hidden wrapper
+  // instead of toggling visibility in place (and React runs child layout cleanup before updating a parent's hidden attribute).
+  const leaveCases = [
+    { before: 'shown', commit: 'same', observed: 'observed', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'same', observed: 'unobserved', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'changed', observed: 'observed', how: 'replaced', expected: 79 },
+    { before: 'shown', commit: 'changed', observed: 'unobserved', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'observed', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'unobserved', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'changed', observed: 'observed', how: 'replaced', expected: 72 },
+    { before: 'hidden', commit: 'changed', observed: 'unobserved', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'same', observed: 'observed', how: 'remounted', expected: 72 },
+    // Under the one-line rule, unmount runs `notePlace()` (`openBox(false)`, which leaves `boxOpen` false when never restored)
+    // in layout cleanup and `leave()` in passive cleanup after disconnect (`scroll.isConnected` is false), so `host.boxOpen()` stays false -> 79.
+    { before: 'shown', commit: 'same', observed: 'unobserved', how: 'remounted', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'observed', how: 'remounted', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'unobserved', how: 'remounted', expected: 79 },
+  ] as const;
+
+  it.each(leaveCases)(
+    'hands over $expected px when $before before, $commit in leaving commit, $observed, $how (C3)',
+    ({ before, commit, observed, how, expected }) => {
+      const fireResize = installResizeTrigger();
+      const box = installTimelineScrollBox();
+      try {
+        const view = new TimelineViewStore();
+        const app = render(renderPair(view, 'on', false));
+        flush();
+        act(() => {
+          const el = scrollerOf('First');
+          el.scrollTop = 79;
+          fireEvent.scroll(el);
+        });
+        flush();
+
+        if (before === 'hidden') {
+          app.rerender(renderPair(view, 'hidden', false));
+          if (observed === 'observed') { flush(); fireResize(); }
+        } else if (observed === 'unobserved') {
+          // Observe hidden first so host.boxOpen() is false, then show again without observing.
+          app.rerender(renderPair(view, 'hidden', false));
+          flush();
+          fireResize();
+          app.rerender(renderPair(view, 'on', false));
+        }
+
+        if (how === 'replaced') {
+          const leavingFirst = commit === 'same'
+            ? (before === 'shown' ? 'on' : 'hidden')
+            : (before === 'shown' ? 'hidden' : 'on');
+          app.rerender(renderPair(view, leavingFirst, true));
+        } else {
+          app.rerender(renderPair(view, 'off', false));
+          app.rerender(renderPair(view, 'off', true));
+        }
+        flush();
+        expect(scrollerOf('Second').scrollTop).toBe(expected);
+      } finally {
+        box.restore();
+      }
+    },
+  );
+});

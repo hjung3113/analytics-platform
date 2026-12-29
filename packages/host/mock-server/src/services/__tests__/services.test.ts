@@ -27,6 +27,12 @@ describe('preferences', () => {
     expect((await readPreferences(undefined, as('engineer'))).data?.values).toEqual({ theme });
   });
 
+  it('keep chartKeys with unknown future action ids intact', async () => {
+    const chartKeys = { v: 1, set: 'ctrl', own: { 'view.all': 'Shift+KeyB', 'future.action': 'KeyQ' } };
+    await patchPreferences({ set: { chartKeys } }, undefined, as('engineer'));
+    expect((await readPreferences(undefined, as('engineer'))).data?.values).toEqual({ chartKeys });
+  });
+
   it('are isolated per session user: another role neither reads nor overwrites them', async () => {
     await patchPreferences({ set: { lang: 'ko' } }, undefined, as('engineer'));
     expect((await readPreferences(undefined, as('admin'))).data?.values).toEqual({});

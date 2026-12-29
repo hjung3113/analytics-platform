@@ -2,12 +2,13 @@ import { use, useSyncExternalStore } from 'react';
 import { pageConditionKeys, RETURN_TO_KEY, type GlobalContext, type Pair, type Session } from '@ap/contracts';
 import { useI18n } from '../i18n';
 import { LentPanelPlatformContext } from '../platform/contexts';
+import type { Place } from '../platform/tab-stamp';
 import { useScreenMetadata } from '../platform/subscriptions';
 import { activeConditionPreset } from '../query/condition-preset';
 import { canonicalHistoryQuery } from '../query/query-history';
 import type { MenuEntry } from '../registry/registry';
 import { drillGap, drillLevelKeys } from './drillReset';
-import { drillValueLabel } from './drillValueLabel';
+import { drillValueLabel, drillViewLabel } from './drillValueLabel';
 import type { DrillTrailStep } from './drill';
 
 /** The most rows of «최근 본 화면», with the shown screen. */
@@ -55,18 +56,28 @@ export function createRecentScreens() {
 }
 export type RecentScreensStore = ReturnType<typeof createRecentScreens>;
 
-/** One record per place of a live tab, kept while it is not shown. `platform/tab-memory.ts` says when one ends; `forget` empties it. */
+/** One record per place of a live tab, kept while it is not shown. `platform/tab-memory.ts` says when one ends. */
 export function createRecentPlaces() {
-  const places = new Map<string, RecentScreensStore>();
-  const keyOf = (place: 'main' | 'side', tab: string) => `${place}:${tab}`;
+  const byTab = new Map<string, Map<Place, RecentScreensStore>>();
+  const drop = (ends: (at: { tab: string; place: Place }) => boolean) => {
+    for (const [tab, places] of byTab) {
+      for (const [place, store] of places) {
+        if (!ends({ tab, place })) continue;
+        store.clear();
+        places.delete(place);
+      }
+      if (places.size === 0) byTab.delete(tab);
+    }
+  };
   return {
-    of(place: 'main' | 'side', tab: string): RecentScreensStore {
-      const key = keyOf(place, tab);
-      const held = places.get(key) ?? createRecentScreens();
-      places.set(key, held);
+    of(place: Place, tab: string): RecentScreensStore {
+      let places = byTab.get(tab);
+      if (!places) { places = new Map(); byTab.set(tab, places); }
+      let held = places.get(place);
+      if (!held) { held = createRecentScreens(); places.set(place, held); }
       return held;
     },
-    forget(place: 'main' | 'side', tab: string) { places.get(keyOf(place, tab))?.clear(); },
+    drop,
   };
 }
 
@@ -102,8 +113,8 @@ export type ScreenRecent = {
   open: RecentScreens['open'];
 };
 
-/** `older`: seen under other conditions than the applied ones. `basisRejected`: its basis may not be used now. Neither opens. */
-export type RecentScreenRow = Pick<RecentScreen, 'id' | 'global' | 'page'> & { trail: DrillTrailStep[]; current: boolean; older: boolean; basisRejected: boolean };
+/** `view`: the name `drill.viewLabel` gives it. `older`: seen under other conditions than the applied ones. `basisRejected`: its basis may not be used now. An `older` or `basisRejected` row does not open. */
+export type RecentScreenRow = Pick<RecentScreen, 'id' | 'global' | 'page'> & { trail: DrillTrailStep[]; view?: string; current: boolean; older: boolean; basisRejected: boolean };
 export type RecentScreens = {
   /** The shown screen first, then the ones the person left by a drill, a path step or another view, newest first. */
   screens: RecentScreenRow[];
@@ -141,6 +152,7 @@ export function useRecentScreens(): RecentScreens {
     screens: offeredScreens(shown, left).map((screen): RecentScreenRow => ({
       id: screen.id, global: screen.global, page: screen.page, current: screen === shown, older: screen.conditions !== shown.conditions,
       basisRejected: screen !== shown && recent.basisRejected(screen),
+      view: drillViewLabel(drill ?? undefined, screen.page, lang),
       trail: (drill?.levels ?? []).flatMap(level => {
         const [value, basis] = valuesOf(screen.page, drillLevelKeys(level)).map(([first]) => first);
         return value === undefined ? [] : [{ key: level.key, label: level.label, value, ...drillValueLabel(level, value, lang), ...(basis === undefined ? {} : { basis }) }];

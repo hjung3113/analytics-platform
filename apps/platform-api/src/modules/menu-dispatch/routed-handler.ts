@@ -10,7 +10,7 @@ import type { SelectedLeg } from './routing.js';
 import { mergeRows, pagePlan } from './merge.js';
 import { allowedRooms, effectiveValueMap, mapValue, selectRoutes } from './routing.js';
 import { enforceRowScope, pointerValue, rowInScope } from './scope-check.js';
-import { MenuUpstreamError, type MenuForwarder } from './forwarder.js';
+import { chunkVersionChanged, MenuUpstreamError, type MenuForwarder } from './forwarder.js';
 import type { EndpointHandlerArgs, UntypedEndpointResult } from './types.js';
 
 export interface RoutedDependencies {
@@ -20,7 +20,8 @@ export interface RoutedDependencies {
   timeoutMs: number;
   log?: (entry: RoutingLog) => void;
 }
-const noData = (outcome: 'error' | 'empty' | 'forbidden' | 'timeout'): UntypedEndpointResult => ({ outcome, data: null, assessments: [], trust: null });
+const noData = (outcome: 'error' | 'forbidden' | 'timeout'): UntypedEndpointResult => ({ outcome, data: null, assessments: [], trust: null });
+const coreUnknownAssessments = (kinds: DeclaredEndpoint['kinds']) => (kinds ?? []).map((kind) => ({ kind, state: 'unknown' as const, reason: 'source_unavailable' as const }));
 
 /** Final contract projection. Driver-specific precision/time handling belongs in the connector. */
 export function projectRow(row: unknown, call: Call): unknown {
@@ -46,6 +47,15 @@ export function projectRow(row: unknown, call: Call): unknown {
         const date = new Date(`${wall}Z`);
         if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== wall) throw new MenuUpstreamError('unavailable');
         value = wall;
+      } else if (field.type === 'wallclockMs') {
+        const match = typeof source === 'string' ? /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?$/.exec(source) : null;
+        if (!match) throw new MenuUpstreamError('unavailable');
+        const wall = `${match[1]}T${match[2]}`;
+        const date = new Date(`${wall}Z`);
+        if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== wall) throw new MenuUpstreamError('unavailable');
+        const fraction = match[3] ?? '';
+        const ms = fraction === '' ? 0 : Number(fraction.slice(0, 3).padEnd(3, '0'));
+        value = date.getTime() + ms;
       }
     }
     return [name, value];
@@ -98,7 +108,10 @@ export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, b
   const rooms = allowedRooms(endpoint.context.roomNames === 'apply', args);
   const selected = selectRoutes(owner, site, rooms);
   if (!selected.ok) return noData('error');
-  if (selected.legs.length === 0) return noData('empty');
+  if (selected.legs.length === 0) {
+    if (endpoint.chunk !== undefined) return noData('error');
+    return { outcome: 'empty', data: null, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
+  }
   const partial = owner.merge?.partial === 'coverage';
   const paged = endpoint.paramKeys.includes('page');
   if (selected.legs.length === 1 && (!partial && !paged || selected.legs.some((leg) => isEnvelope(routeCall(owner, leg.route))))) {
@@ -157,9 +170,14 @@ export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, b
     const rows = mergeRows(legs, page?.sort ?? owner.merge?.sort);
     if (page) {
       const sliced = rows.slice(page.page * page.pageSize, (page.page + 1) * page.pageSize);
-      return { outcome: sliced.length ? 'ok' : 'empty', data: { rows: sliced, total: rows.length }, assessments: results[0]?.assessments ?? [], trust: null };
+      return { outcome: sliced.length ? 'ok' : 'empty', data: { rows: sliced, total: rows.length }, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
     }
-    return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead: rows.length, assessments: partial ? (endpoint.kinds ?? []).map((kind) => kind === 'coverage' ? { kind, state: missing ? 'confirmed' : 'clear', statusSource: 'upstream-routing', observedAt: new Date().toISOString(), ...(missing ? { detail: String(missing) } : {}) } : { kind, state: 'unknown', reason: 'source_unavailable' }) : results[0]?.assessments ?? [], trust: null };
+    const assessments = partial
+      ? coreUnknownAssessments(endpoint.kinds).map((assessment) => assessment.kind === 'coverage'
+        ? { kind: assessment.kind, state: missing ? 'confirmed' : 'clear', statusSource: 'upstream-routing', observedAt: new Date().toISOString(), ...(missing ? { detail: String(missing) } : {}) }
+        : assessment)
+      : coreUnknownAssessments(endpoint.kinds);
+    return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead: rows.length, assessments, trust: null };
   } finally {
     clearTimeout(timer);
     cancelSiblings();
@@ -173,7 +191,15 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
   if (target?.kind === 'http' && 'mode' in call && call.mode === 'envelope') {
     if (!deps.forwarder) throw new MenuUpstreamError('unavailable');
     const maxEquipment = endpoint.limits?.maxEquipment;
-    return deps.forwarder.forward({ endpointId: endpoint.id, path: '', args, routed: { baseUrl: target.baseUrl, ...(target.aud ? { aud: target.aud } : {}), site, rooms: chosen.rooms }, ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }) });
+    return deps.forwarder.forward({
+      endpointId: endpoint.id,
+      path: '',
+      args,
+      routed: { baseUrl: target.baseUrl, ...(target.aud ? { aud: target.aud } : {}), site, rooms: chosen.rooms },
+      ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }),
+      ...(endpoint.columns === undefined ? {} : { columns: endpoint.columns }),
+      ...(endpoint.chunk === undefined ? {} : { chunk: true }),
+    });
   }
   const factory = target && deps.connectorFactories[target.kind];
   if (!target || !factory) throw new MenuUpstreamError('unavailable');
@@ -193,6 +219,19 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
     deps.log?.({ actorId: args.actor.actor_id, correlationId: args.correlationId, endpointId: endpoint.id, targetId: chosen.targetId });
     const connector = factory(target, deps.targetSecrets?.[chosen.targetId]);
     const leg = (legCall: Call, override?: Parameters<typeof resolveBindings>[4]): ConnectorLeg => ({ targetId: chosen.targetId, call: legCall, site: mappedSite, rooms: outgoingRooms, bindings: resolveBindings(legCall, args, mappedSite, outgoingRooms, override) });
+    const checkVersion = async (): Promise<boolean> => {
+      if (!owner.versionCheck) return true;
+      const resolved: unknown[] = [];
+      await readRows(connector, leg(owner.versionCheck.lookup), signal, deadlineAt, 2, (row) => resolved.push(row));
+      if (resolved.length !== 1) return false;
+      const raw = pointerValue(resolved[0], owner.versionCheck.field);
+      if (typeof raw !== 'string') {
+        throw new MenuUpstreamError('unavailable');
+      }
+      return raw === args.params.version;
+    };
+    // Read the version before resolving keys and give a Scope refusal precedence over the lookup result.
+    const [initialVersion] = owner.versionCheck ? await Promise.allSettled([checkVersion()]) : [];
     if (owner.scopeCheck?.mode === 'resolve-keys') {
       const check = owner.scopeCheck;
       const keys = bindingValue(check.keys, args, mappedSite, outgoingRooms);
@@ -208,6 +247,8 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
         }
       }
     }
+    if (initialVersion?.status === 'rejected') throw initialVersion.reason;
+    if (initialVersion?.value === false) return chunkVersionChanged();
     let rowsRead = 0;
     const rows: unknown[] = [];
     await readRows(connector, leg(call), signal, deadlineAt, rowCap, (row) => {
@@ -220,7 +261,8 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
       if (allowed) rows.push(projectRow(row, call));
       if (rowsRead === rowCap) onOverflow?.();
     });
-    return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead, assessments: (endpoint.kinds ?? []).filter((kind) => kind !== 'coverage' || endpoint.paramKeys.includes('page')).map((kind) => ({ kind, state: 'unknown', reason: 'source_unavailable' })), trust: null };
+    if (owner.versionCheck && !(await checkVersion())) return chunkVersionChanged();
+    return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
   } catch (error) {
     if (error instanceof ScopeFailure) throw error;
     if (error instanceof InvalidHttpPath) return noData('error');

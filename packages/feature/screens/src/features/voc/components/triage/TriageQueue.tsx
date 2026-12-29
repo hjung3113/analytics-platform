@@ -17,6 +17,7 @@ import { TriageRow } from './TriageRow';
 export interface TriageQueueProps {
   vocs: VocListItem[];
   children?: React.ReactNode;
+  hasMore?: boolean;
   selectedId: string | null;
   activeTab?: string;
   animationContext?: string;
@@ -35,6 +36,7 @@ export interface TriageQueueProps {
 export function TriageQueue({
   vocs,
   children,
+  hasMore,
   selectedId,
   activeTab,
   animationContext,
@@ -111,7 +113,7 @@ export function TriageQueue({
             />
           </div>
         ) : vocs.length === 0 ? (
-          <TriageEmpty {...(tabScopedEmpty ? { tabScoped: true } : {})} />
+          hasMore === true ? null : <TriageEmpty {...(tabScopedEmpty ? { tabScoped: true } : {})} />
         ) : (
           vocs.map((voc) => (
             <TriageRow

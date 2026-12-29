@@ -7,7 +7,7 @@ import { formatQuerySummary, summaryPreset } from '../filters/querySummary';
 import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExtension } from '../filters/QueryBarExtension';
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
-import { focusQueryRowFallback, LeavePageMenuContext, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
+import { focusQueryBarFallback, focusQueryRowFallback, LeavePageMenuContext, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { isInlineEditor, usePageExtension, type PageExtensionSurface } from './usePageExtension';
 import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
 import { createPortal } from 'react-dom';
@@ -18,7 +18,7 @@ import { createContext, isValidElement, useCallback, useContext, useId, useLayou
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { type HostPlatform, useAfterPress, useArrivalFocus, useHostPlatformSelector, useScreenIdentity, useScreenPlace } from '@ap/kernel/host';
-import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
+import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
 import { type HeaderYield, HeaderTrustYieldContext, nextHeaderYield, openHeaderYield, trustFoldOrder } from './headerYield';
@@ -28,21 +28,7 @@ import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../StateView';
 import { ObjectLinkItems } from './ObjectLinkItems';
-
-/** What `HeaderOverflow` hands a dialog it hosts: `close`, and the `onCloseAutoFocus` that returns focus to `더보기` unless the user navigated. */
-export type HeaderOverflowDialogControl = { close: () => void; onCloseAutoFocus: (event: Event) => void };
-type ShowHeaderDialog = (render: (control: HeaderOverflowDialogControl) => ReactNode) => void;
-const HeaderOverflowDialogContext = createContext<ShowHeaderDialog | null>(null);
-
-/**
- * For an item inside the `⋯` menu that opens a dialog: the menu closes on any click inside and unmounts its items, so the dialog is
- * handed to the header, which keeps it mounted outside the menu. Null outside a page header's `⋯` menu.
- */
-export function useHeaderOverflowDialog(): ShowHeaderDialog | null {
-  return useContext(HeaderOverflowDialogContext);
-}
-
-export { HeaderOverflowItem } from './HeaderOverflowItem';
+import { HeaderOverflowDialogContext, PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, type HeaderOverflowDialogControl, type ShowHeaderDialog } from './pageHost';
 
 function HeaderOverflowGroup({ title, children }: { title: ReactNode; children: ReactNode }) {
   const headingId = useId();
@@ -175,15 +161,6 @@ export function PlatformPage(props: PlatformPageProps) {
   </NextAnalysisBridge>;
 }
 
-/** Host wrapper for the mounted content body, leaving the page chrome outside its error boundary. */
-export const PlatformPageBodyBoundary = createContext<((body: ReactNode) => ReactNode) | null>(null);
-/** Host control drawn first in a main screen's title row, before the breadcrumb: the shell's analytics Scope chip (#2727). A pane has no title row. */
-export const PlatformPageTitleLead = createContext<ReactNode>(null);
-/** Host decision while two screens stand side by side: a page with a conditions line puts its name, Scope and menus on that line and drops the title row. */
-export const PlatformPageOneLineHead = createContext(false);
-/** Whether the page did so. The shell's query bar then sticks to the top of the screen, not under a title row. */
-export const PlatformPageHeadInLine = createContext(false);
-
 const emptyCrumbs: NonNullable<PlatformPageProps['crumbs']> = [];
 
 function samePageMetadata<T>(a: T, b: T): boolean {
@@ -251,6 +228,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const headerMenu = useRef<HTMLButtonElement>(null);
   const yieldFocus = useRef<HTMLElement | null>(null);
   const beside = useContext(PlatformPageOneLineHead);
+  const hostCorner = useContext(PlatformPageHeadCorner);
   const titleLeadElement = useRef<HTMLDivElement>(null);
   const breadcrumb = useRef<HTMLElement>(null);
   const descriptionText = useRef<HTMLDivElement>(null);
@@ -319,7 +297,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         restoreDescriptionFocus.current = trigger != null && document.activeElement === trigger;
       }
       const active = document.activeElement;
-      yieldFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      yieldFocus.current = active instanceof HTMLElement && !isFocusUnclaimed() ? active : null;
       setHeaderYield(next.yielded);
     };
     measureRef.current = measure;
@@ -351,7 +329,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   useLayoutEffect(() => {
     const from = yieldFocus.current;
     yieldFocus.current = null;
-    if (from && !from.isConnected && document.activeElement === document.body) headerMenu.current?.focus({ preventScroll: true });
+    if (from && !from.isConnected && isFocusUnclaimed()) headerMenu.current?.focus({ preventScroll: true });
   }, [headerYield]);
   // Remeasure after stages change so overflow can close the next stage before paint.
   useLayoutEffect(() => {
@@ -376,6 +354,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   };
   // If contextExtension unmounts while focus is inside its portaled controls, keep focus in the query row or page fallback (#3684).
   const watchExtensionContent = useDetachFocusFallback(() => focusQueryRowFallback(root.current));
+  // The whole conditions line can leave with focus on one of its chips or in their `+n` list (#4819).
+  const chipList = useRef<HTMLDivElement>(null);
+  const watchChips = useDetachFocusFallback(() => focusQueryBarFallback(root.current), () => [chipList.current]);
   // If the favorite button disappears while focused, keep focus on the adjacent heading without opening its tooltip (#3684).
   const watchFavoriteButton = useDetachFocusFallback(() => {
     const target = heading.current;
@@ -465,7 +446,13 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   }
   const extensionKey = useScreenIdentity();
   const renderExtension = headVisible && contextExtension != null && typeof contextExtension !== 'boolean';
-  const pageExtension = usePageExtension(extensionSurface, extensionKey, renderExtension, workspacePage);
+  const pageExtension = usePageExtension({
+    surface: extensionSurface, pageKey: extensionKey, enabled: renderExtension, workspacePage, menuId: menu.id,
+    issues: queryBarExtension?.issues?.map(({ key }) => key),
+    titleMenu: headerMenu,
+  });
+  const { controls: headControls, watch: headWatch, isMoving: headIsMoving } = pageExtension.focus;
+  const headFocus = useMemo(() => ({ controls: headControls, watch: headWatch, isMoving: headIsMoving }), [headControls, headWatch, headIsMoving]);
   const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
   const failedKey = queryResult?.failed && errorGuidance(queryResult.message).blocked ? 'sharedOutcomeBlocked' : 'stateError';
@@ -503,10 +490,11 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const legacyFolded = shownBarStatus?.folded === true;
   const queryRow = useMemo(() => ({
     status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded,
+    focus: headFocus, chips: { watch: watchChips, list: chipList },
     line: { active: workspaceActive, extension, notes,
       noticeStatus: completion ? <p className="mb-2 t-caption text-text-secondary">{completion}</p> : workspaceStatus,
       summary, pending: pendingText, issues, registerToolbar },
-  }), [workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
+  }), [headFocus, watchChips, workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
     extension, notes, completion, summary, pendingText, issues, registerToolbar]);
   // Scope the live line bridge to the host slot. Workspace toolbars, declared triggers and KPI tiles still belong to the page.
   const liveRow = useMemo(() => ({
@@ -523,7 +511,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   }}><TooltipTrigger asChild>
     <Heading ref={heading} data-platform-page-title tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? ['t-card-title max-w-40', squeeze ? 'min-w-0 shrink' : short ? 'min-w-12 shrink' : 'shrink-0'] : ['t-section-title shrink', short ? 'min-w-12' : ['min-w-28', headerYield.stages && 'max-w-0']])}>{titleResolved}</Heading>
   </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>;
-  const withCorner = (header: ReactNode) => place === 'side' ? <div className="flex">{header}{corner('border-border-subtle bg-surface-canvas')}</div> : header;
+  const cornered = !inPane && (place === 'side' || hostCorner !== null);
+  // The wrapper is there without a corner too: the head must keep its elements, which hold focus and are being measured, when a corner comes or goes.
+  const withCorner = (header: ReactNode) => <div className={cornered ? 'flex' : 'contents'}>{header}{corner('border-border-subtle bg-surface-canvas')}</div>;
   // The line, and a title row at its narrowest, have no room for a button with a text, so there the page's own action leads the `⋯`.
   const primaryFolded = headInLine || tight;
   const primaryInMenu = primaryFolded ? primaryAction : null;
@@ -534,9 +524,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     {!gate && !primaryFolded && primaryAction}
   </>;
   // The host draws the side screen's close button over the end of the head. Its room stands beside the scrolling row, so nothing can slide under it.
-  const corner = (className: string) => place === 'side' && <span ref={headerCorner} aria-hidden data-page-head-corner className={cn('w-9 shrink-0 border-b', className)} />;
+  const corner = (className: string) => cornered && <span ref={headerCorner} aria-hidden={hostCorner === null ? true : undefined} data-page-head-corner className={cn('flex shrink-0 items-center border-b', place === 'side' ? hostCorner === null ? 'w-9' : 'pr-10' : 'pr-2', className)}>{hostCorner}</span>;
   const lineHead = !oneLine ? null : {
-    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{headingNode(short, squeeze)}{titleLead !== null && <div data-title-lead className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20')}>{titleLead}</div>}</>,
+    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{headingNode(short, squeeze)}{titleLead !== null && <div data-title-lead className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20 shrink-[99]')}>{titleLead}</div>}</>,
     // On the line only what the person works with stays: the Trust summary goes into `⋯` with the tools.
     tail: (menuButton: RefObject<HTMLButtonElement | null>, tools: ReactNode) => headInLine && headActions(<>{!gate && dataTrustSummary}{tools}</>, menuButton),
     corner: corner('border-border-chrome'),
@@ -555,7 +545,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         // scrollLeft is whole pixels; round away from the edge so a fractional rect lands fully inside.
         if (targetRect.left < left) header.scrollLeft += Math.floor(targetRect.left - left);
         else if (targetRect.right > right) header.scrollLeft += Math.ceil(targetRect.right - right);
-      }} className={cn('flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4', place === 'side' && 'min-w-0 flex-1')}>
+      }} className={cn('flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4', cornered && 'min-w-0 flex-1')}>
         {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem, less for a shorter title (`fitTitleFloor`), + star 1.5rem + yielded description
             icon 1.5rem + gaps 0.5rem). The automatic minimum would be the nowrap text's min-content (min-w-0 does not lower
             that contribution), so an un-yielded header overflowed; a fixed 7rem let the shrink-0 controls spill
@@ -611,7 +601,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     </section>}
     {!gate && conditionTrigger && <PageConditionTriggerSlot>{conditionTrigger}</PageConditionTriggerSlot>}
     {!contextLineReady && headVisible && (layout === 'fill'
-      ? <PageContextHead key={menu.id} menuId={menu.id} notes={notes} extension={pageExtension}
+      ? <PageContextHead key={menu.id} notes={notes} extension={pageExtension}
           summary={headSummary}
           pendingChanges={pending} issueCount={issueCount} />
       : <div className={cn(pageInsetX(density === 'compact'), 'pt-3')}><PageHeadBody notes={notes} extension={renderExtension && <div ref={pageExtension.adopt} />} /></div>)}

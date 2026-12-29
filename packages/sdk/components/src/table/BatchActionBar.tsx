@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactN
 import { createPortal } from 'react-dom';
 import type { Result } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
-import { Button, FieldLabel, FormField, Input, useFormSurface } from '@ap/ui';
+import { Button, FieldLabel, FormField, Input, useFormSurface, isFocusUnclaimed } from '@ap/ui';
 import { X } from 'lucide-react';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
@@ -287,8 +287,8 @@ export function BatchActionBar<Row, Request>({
     if (!origin || !summary) return;
     if (!pending) runFocusOrigin.current = null;
     const progress = progressRef.current;
-    const { activeElement, body } = summary.ownerDocument;
-    if (activeElement !== origin && activeElement !== progress && activeElement !== summary && activeElement !== body) return;
+    const { activeElement } = summary.ownerDocument;
+    if (activeElement !== origin && activeElement !== progress && activeElement !== summary && !isFocusUnclaimed(summary.ownerDocument)) return;
     const next = [retryRef.current, confirmUnknownRef.current, undoRef.current].find(button => button && !button.disabled);
     if (!pending && next) next.focus();
     else (progress ?? summary).focus();
@@ -297,9 +297,8 @@ export function BatchActionBar<Row, Request>({
     if (undoing || !focusAfterUndo.current) return;
     focusAfterUndo.current = false;
     const summary = summaryRef.current;
-    const active = summary?.ownerDocument.activeElement;
     // Focus the user moved elsewhere meanwhile stays there.
-    if (active === summary?.ownerDocument.body || active === undoRef.current) (undoRef.current ?? summary)?.focus();
+    if (!summary || isFocusUnclaimed(summary.ownerDocument) || summary.ownerDocument.activeElement === undoRef.current) (undoRef.current ?? summary)?.focus();
   }, [undoing]);
 
   function readReasonRule(target: BatchAction<Row, Request>): BatchAction<Row, Request>['reason'] | undefined {

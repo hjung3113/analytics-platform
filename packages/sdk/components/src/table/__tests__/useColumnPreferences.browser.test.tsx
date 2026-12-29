@@ -101,3 +101,42 @@ it.each(['width', 'visibility'] as const)('keeps a %s edit with its owner when a
   expect(result.current.preferences.sizing).toEqual({});
   expect(result.current.preferences.visibility).toEqual({});
 });
+
+it.each(['none', 'read', 'write'] as const)('row 26 and browser row: merges another window’s fields after %s refusal', refusal => {
+  const key = 'platform:columns:v1:alice:table';
+  const a = renderHook(() => useColumnPreferences('table'));
+  const b = renderHook(() => useColumnPreferences('table'));
+  act(() => b.result.current.onColumnVisibilityChange({ b: false }));
+  const method = refusal === 'read' ? 'getItem' : 'setItem';
+  const failure = refusal === 'none' ? undefined : vi.spyOn(localStorage, method).mockImplementationOnce(() => { throw new Error('refused'); });
+  act(() => a.result.current.onColumnSizingChange({ a: 170 }));
+  act(() => vi.advanceTimersByTime(300));
+  if (failure) {
+    failure.mockRestore();
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ sizing: {}, visibility: { b: false } });
+    act(() => a.result.current.onColumnVisibilityChange({ c: false }));
+  }
+  expect(a.result.current.preferences).toMatchObject({ sizing: { a: 170 }, visibility: refusal === 'none' ? {} : { c: false } });
+  const visibility = refusal === 'none' ? { b: false } : { b: false, c: false };
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ sizing: { a: 170 }, visibility });
+  expect(renderHook(() => useColumnPreferences('table')).result.current.preferences).toMatchObject({ sizing: { a: 170 }, visibility });
+});
+
+it('C4: a successful resize persists the legacy fields held after a refused migration', () => {
+  const owned = 'platform:columns:v1:alice:table';
+  localStorage.setItem('table', JSON.stringify({ visibility: { a: false }, sizing: { a: 130 } }));
+  const refuse = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('refused'); });
+  const table = renderHook(() => useColumnPreferences('table'));
+  expect(localStorage.getItem('table')).toBeNull();
+  expect(localStorage.getItem(owned)).toBeNull();
+  expect(table.result.current.preferences).toMatchObject({ sizing: { a: 130 }, visibility: { a: false } });
+  refuse.mockRestore();
+
+  act(() => table.result.current.onColumnSizingChange(previous => ({ ...previous, b: 170 })));
+  act(() => vi.advanceTimersByTime(300));
+  table.unmount();
+
+  const expected = { sizing: { a: 130, b: 170 }, visibility: { a: false } };
+  expect(JSON.parse(localStorage.getItem(owned)!)).toMatchObject(expected);
+  expect(renderHook(() => useColumnPreferences('table')).result.current.preferences).toMatchObject(expected);
+});

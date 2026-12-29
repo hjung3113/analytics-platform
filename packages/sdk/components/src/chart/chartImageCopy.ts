@@ -1,12 +1,13 @@
 import type { ECharts } from 'echarts/core';
 import { formatText, type Lang } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { downloadBlob } from '../table/download';
 import { chartAxisTextStyle, rowAxisFont } from './chartMarks';
 import { wrapText } from './chartTextFit';
 import { chartTextLineHeight } from './chartTextMeasure';
 import { chartTheme } from './EChart';
+import type { TimelineFrame } from './timeline/timelineHost';
 
 export type ImageCopyOutcome = 'copied' | 'downloaded' | 'failed';
 
@@ -36,10 +37,10 @@ const IMAGE_COPY_KEY = {
   copied: 'chartImageCopied',
   downloaded: 'chartImageDownloaded',
   failed: 'chartImageFailed',
-} as const satisfies Record<ImageCopyOutcome, keyof typeof COMPONENTS_MESSAGES>;
+} as const satisfies Record<ImageCopyOutcome, keyof typeof CHART_MESSAGES>;
 
 export function imageCopyText(outcome: ImageCopyOutcome, lang: Lang): string {
-  return formatText(COMPONENTS_MESSAGES[IMAGE_COPY_KEY[outcome]], lang);
+  return formatText(CHART_MESSAGES[IMAGE_COPY_KEY[outcome]], lang);
 }
 
 const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
@@ -53,7 +54,7 @@ const PRINT_GUARD_MS = 60_000;
 let printBusyUntil = 0;
 
 export function imagePrintFailedText(lang: Lang): string {
-  return formatText(COMPONENTS_MESSAGES.chartPrintFailed, lang);
+  return formatText(CHART_MESSAGES.chartPrintFailed, lang);
 }
 
 /**
@@ -148,13 +149,16 @@ function withUnitLine(plot: HTMLCanvasElement, text: string, backgroundColor: st
 const canvasBlob = (canvas: HTMLCanvasElement) => new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('empty canvas'))), 'image/png'));
 
 /**
- * LaneTimeline: the axis canvas over the data canvas and the overlay canvas (the visible range, backing-store pixels) on the surface colour. The lane names are DOM,
- * not canvas, so they are drawn into the left gutter at the scrolled positions of their cells. `names` are
- * the words on screen, already fitted to the gutter: a cell holds the whole name.
+ * Layer the visible canvases on the surface colour, then paint the fitted names in the gutter.
+ * `frame` is the one that painted the bars, so each name stands beside its own row.
  */
-export function laneImageBlob(parts: { axis: HTMLCanvasElement | null; plot: HTMLCanvasElement | null; overlay?: HTMLCanvasElement | null; labels: HTMLElement | null; names: readonly string[]; scroll: HTMLElement | null }): Promise<Blob> {
-  const { axis, plot, overlay, labels, names, scroll } = parts;
-  if (!axis || !plot) return Promise.reject(new Error('timeline is not ready'));
+export function laneImageBlob(parts: {
+  axis: HTMLCanvasElement | null; plot: HTMLCanvasElement | null; overlay?: HTMLCanvasElement | null;
+  labels: HTMLElement | null; names: readonly string[];
+  frame: Pick<TimelineFrame, 'scroll' | 'height' | 'ratio'> | undefined;
+}): Promise<Blob> {
+  const { axis, plot, overlay, labels, names, frame } = parts;
+  if (!axis || !plot || !frame) return Promise.reject(new Error('timeline is not ready'));
   const out = document.createElement('canvas');
   out.width = Math.max(axis.width, plot.width); out.height = axis.height + plot.height;
   const ctx = out.getContext('2d');
@@ -162,15 +166,15 @@ export function laneImageBlob(parts: { axis: HTMLCanvasElement | null; plot: HTM
   ctx.fillStyle = readColorToken('surface-card'); ctx.fillRect(0, 0, out.width, out.height);
   ctx.drawImage(axis, 0, 0); ctx.drawImage(plot, 0, axis.height);
   if (overlay) ctx.drawImage(overlay, 0, axis.height); // selection layer; transient hover is never drawn on a canvas
-  if (labels && scroll) {
-    const ratio = plot.clientWidth ? plot.width / plot.clientWidth : 1;
+  if (labels) {
+    const { scroll: offset, height, ratio } = frame;
     const style = getComputedStyle(labels);
     // The scroller clips a partly visible row on screen; the copy must not spill it into the axis strip.
-    ctx.save(); ctx.beginPath(); ctx.rect(0, axis.height, out.width, Math.min(plot.height, scroll.clientHeight * ratio)); ctx.clip();
+    ctx.save(); ctx.beginPath(); ctx.rect(0, axis.height, out.width, Math.min(plot.height, height * ratio)); ctx.clip();
     ctx.fillStyle = chartTheme().axisLabel.color; ctx.font = `${12 * ratio}px ${style.fontFamily}`; ctx.textBaseline = 'middle';
     for (const [row, cell] of (Array.from(labels.children) as HTMLElement[]).entries()) {
-      const top = cell.offsetTop - scroll.scrollTop;
-      if (top + cell.offsetHeight < 0 || top > scroll.clientHeight) continue;
+      const top = cell.offsetTop - offset;
+      if (top + cell.offsetHeight < 0 || top > height) continue;
       ctx.fillText(names[row] ?? '', 8 * ratio, axis.height + (top + cell.offsetHeight / 2) * ratio);
     }
     ctx.restore();

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button } from '@ap/ui';
 import { ChartNoAxesCombined, TriangleAlert } from 'lucide-react';
 import { pageConditionKeys, readChartPanel, type ChartPermissionCheck, type MenuMeta, type PanelInstance, type Text } from '@ap/contracts';
 import { AnalysisSelectionInstances, HeldAnalysisSelections, holdsSelection, RETURN_CONTEXT_LABELS, useDrill, useI18n, useMessages, usePlatform, usePlatformSelector, useQueryContext, useSavedViewOpened, type RegisteredPanel } from '@ap/kernel';
@@ -15,6 +16,8 @@ import { PanelOptions, usePanelOptions, type PanelOption, type PanelOptionValues
 import { PanelWorkspace } from '../PanelWorkspace';
 import { DeclaredPanelSettings } from './DeclaredPanelSettings';
 import { PanelReason, type MadeChartPanel } from './MadeChartFrame';
+import { PanelChecking } from './PanelChecking';
+import { HELD_PANEL_MESSAGES } from './messages';
 import type { PanelRules, PanelSlotRules } from './model';
 import { readsPage, type OpenPanel } from './projection';
 import { useWorkspacePanels, type WorkspacePanels, type WorkspacePanelsStepOptions } from './useWorkspacePanels';
@@ -195,6 +198,7 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   const { rules } = panels;
   const { tx } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
+  const heldText = useMessages(HELD_PANEL_MESSAGES);
   const platform = usePlatform();
   const { can, route, registry } = platform;
   const selectionLabel = useAnalysisSelectionLabels(platform);
@@ -216,12 +220,24 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   };
   /** Why the SDK does not draw a declared panel, named `title` on screen. */
   const problemSentence = ({ panel, problem, followable, instance: { inputs } }: OpenPanel, title: string) => {
+    if (problem === 'checking') return heldText('workspacePanelHeldChecking');
+    if (problem === 'unconfirmed') return heldText('workspacePanelHeldUnconfirmed');
+    if (problem === 'checkFailed') return heldText('workspacePanelHeldCheckFailed');
     if (problem === 'overflow') return m('workspacePanelPairFull', { max: rules.panels.find(({ key }) => key === panel)?.room ?? 1 });
     if (problem !== 'unreadable') return m('svReasonStalePageKey', { key: title });
     // One panel that cannot be read has no mode to change; the stand-in of a graph nobody could read does.
     if (followable) return m('workspacePanelsUnreadable');
     const label = inputs.length === 1 && inputs[0] ? selectionLabel(inputs[0].key) : undefined;
     return m('svReasonInvalidSelection', { key: label ? tx(label) : title });
+  };
+  const problemAction = ({ slot, confirmAction }: OpenPanel): ReactNode => {
+    if (confirmAction === 'retry') {
+      return <Button type="button" variant="secondary" size="sm" onClick={() => panels.retryConfirm()}>{heldText('workspacePanelRetryConfirm')}</Button>;
+    }
+    if (confirmAction === 'keepConfirmed') {
+      return <Button type="button" variant="secondary" size="sm" onClick={() => panels.keepConfirmed(slot)}>{heldText('workspacePanelKeepConfirmed')}</Button>;
+    }
+    return undefined;
   };
   const roleOf = (panel: OpenPanel): WorkspaceAddedRole<OptionsRender> => {
     const { slot, instance, pin, problem } = panel;
@@ -239,18 +255,21 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
       pin: pin ? { pinned: pin.pinned, onToggle: () => panels.pin(slot, !pin.pinned) } : undefined,
       onOpenSettings: declaredSettings && problem !== 'overflow' ? openSettings(slot) : undefined,
     };
-    const unable = (sentence: string) => { const own = reason?.(panel, sentence); return own === undefined ? <PanelReason title={sentence} /> : own; };
+    const unable = (sentence: string, action?: ReactNode) => { const own = reason?.(panel, sentence); return own !== undefined ? own : problem === 'checking' ? <PanelChecking /> : <PanelReason title={sentence} action={action} />; };
     if (source.kind === 'chart') {
       const read = readChartPanel(charts && fields, instance, granted);
+      const chartTitle = read.status === 'ok' ? read.title : asText(panel.panel ?? instance.id);
       return {
-        ...shared, title: read.status === 'ok' ? read.title : asText(panel.panel ?? instance.id), icon: ChartNoAxesCombined, minWidth: 200, height: charts?.height, onOpenSettings: charts && openSettings(slot),
-        render: options => read.status === 'ok' && charts && fields ? charts.body({ ...read, instance, config: source.config, fields }, options)
-          : unable(read.status === 'problem' ? tx(read.problem.reason) : instance.id),
+        ...shared, title: chartTitle, icon: ChartNoAxesCombined, minWidth: 200, height: charts?.height, onOpenSettings: charts && openSettings(slot),
+        render: options => problem
+          ? <HeldAnalysisSelections held={panel.held}>{unable(problemSentence(panel, tx(chartTitle)), problemAction(panel))}</HeldAnalysisSelections>
+          : read.status === 'ok' && charts && fields ? charts.body({ ...read, instance, config: source.config, fields }, options)
+            : unable(read.status === 'problem' ? tx(read.problem.reason) : instance.id),
       };
     }
     const title = body?.title ?? asText(panel.panel ?? instance.id);
     // It is kept as it was saved until the user deletes it.
-    if (!body || problem) return { ...(look ?? { float: false, collapse: false }), ...shared, title, render: () => <HeldAnalysisSelections held={panel.held}>{unable(problemSentence(panel, tx(title)))}</HeldAnalysisSelections> };
+    if (!body || problem) return { ...(look ?? { float: false, collapse: false }), ...shared, title, render: () => <HeldAnalysisSelections held={panel.held}>{unable(problemSentence(panel, tx(title)), problemAction(panel))}</HeldAnalysisSelections> };
     return { ...body, declarationId: body.declarationId ?? source.panel, ...shared, render: options => <HeldAnalysisSelections held={panel.held}>{body.render(options, panel)}</HeldAnalysisSelections> };
   };
   // A panel its depth draws takes the place of the closed role that names its slot, as any added role does.

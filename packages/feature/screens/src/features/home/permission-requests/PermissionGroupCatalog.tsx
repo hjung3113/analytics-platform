@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { Button, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
+import { Button, Label, RadioGroup, RadioGroupItem, isFocusUnclaimed } from '@ap/ui';
 import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
 import { type PermissionGroupItem } from '@ap/feature-shared';
 import { fetchPermissionGroup, usePermissionGroups } from '../../../lib/api/permission-groups';
@@ -90,7 +90,7 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
       // Returning focus there on close would activate that tab and change the address.
       if (!opener?.isConnected || opener.getAttribute('aria-selected') !== 'false') return;
       event.preventDefault();
-      if (document.activeElement === document.body) createButton.current?.focus({ preventScroll: true });
+      if (isFocusUnclaimed()) createButton.current?.focus({ preventScroll: true });
     },
   };
   return <section className="flex flex-col gap-2 break-keep" aria-label={COPY.catalog}>
