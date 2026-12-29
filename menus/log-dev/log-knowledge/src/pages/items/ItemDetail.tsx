@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useState, type Dispatch, type ReactNode, ty
 import { isLostRead, type ApiResponse } from '@ap/contracts';
 import { formatSummaryTime, PeopleNamesScope, PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useQueryContext, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { ActorName, DetailDrawer, DetailRegions, FileAttachmentRegion, OutcomeView, PageKeyWarning, PlatformPage, QueryView, ReturnLink, StateMessage, useFileAttachments, usePageKeyRules, type FileCitationDraft } from '@ap/components';
-import { Button, Callout } from '@ap/ui';
+import { Button, Callout, useFocusHome } from '@ap/ui';
 import { isUuid, ITEM_PUBLISH_PERMISSION, itemAttachFiles, itemAttachmentPreviewEndpoint, itemComment, itemDeleteFile, itemDetailEndpoint, type ItemDetail as ItemDetailData, type ItemDetailParams } from '../../endpoints';
 import { ArchiveAction } from './ArchiveAction';
 import { useAssessChoices, type AssessChoices } from './AssessFields';
@@ -54,7 +54,9 @@ function Body({ detail, attachments, preview }: { detail: ItemDetailData; attach
   const { item, revision } = detail;
   const viewing = revision.revisionNo;
   const old = viewing !== item.latestRevisionNo;
-  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 *:min-w-0">
+  // The attachment section leaves with its last file for a person who cannot attach (#5063).
+  const home = useFocusHome<HTMLDivElement>();
+  return <div data-testid="knowledge-item-body" className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 outline-hidden *:min-w-0" {...home}>
     <Header detail={detail} viewing={viewing} />
     {item.publicationState === 'archived' && <div role="status" className="rounded-md bg-surface-sunken px-3 py-2 text-sm text-text-secondary">{tx(itemMessages.archivedItem)}</div>}
     {old && <div role="status" className="flex flex-wrap items-center gap-3 rounded-md bg-accent-warn-soft px-3 py-2 text-sm text-text-warning-label">
