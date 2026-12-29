@@ -414,3 +414,32 @@ it.each(['width', 'height', 'both', 'height with fitted rows'])('moves on a visi
     vi.useRealTimers();
   }
 });
+
+it.each(['pointer move', 'leave', 'press', 'drag', 'zoom', 'pan', 'scroll'])('ends a deferred hover on %s', action => {
+  let exact = true, changed = false, scroll = 0;
+  const onHover = vi.fn();
+  const hoverAt = vi.fn((x: number) => ({ text: x === 300 ? 'Bar' : null, ofFrame: 'recheck' as const }));
+  const { host, point } = timeline(null, {
+    onHover, hoverAt, exactHits: () => exact, drawRows: () => changed, look: () => scroll,
+  });
+  mountedHosts.push(host.destroy);
+  host.setView([100, 900]); flush();
+  point('pointermove', 300);
+  expect(onHover).toHaveBeenLastCalledWith('Bar');
+  exact = false; changed = true;
+  host.schedule(); flush();
+  expect(onHover).toHaveBeenLastCalledWith(null);
+  expect(hoverAt).toHaveBeenCalledTimes(1);
+  if (action === 'pointer move') point('pointermove', 350);
+  if (action === 'leave') point('pointerleave', 300);
+  if (action === 'press' || action === 'drag') point('pointerdown', 300);
+  if (action === 'drag') point('pointermove', 350);
+  if (action === 'zoom') host.zoom(0.8);
+  if (action === 'pan') host.setView([150, 950]);
+  if (action === 'scroll') scroll = 10;
+  hoverAt.mockClear();
+  exact = true;
+  host.schedule(); flush();
+  expect(hoverAt).not.toHaveBeenCalled();
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});

@@ -10,7 +10,7 @@ import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
 
 /** Palette-order painter for Rule 5, with the same minimum span at both edges. */
 function oldDrawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame): Strip {
-  const width = Math.round(frame.width * frame.dpr), lines: StripLine[] = [];
+  const width = frame.columns, lines: StripLine[] = [];
   const colors = layout.chunks.map(({ chunk }) => paint.colorOf.get(chunk.key));
   const first = Math.max(0, Math.floor(frame.scroll / frame.rowHeight)), last = Math.min(layout.rows.length, Math.ceil((frame.scroll + frame.height) / frame.rowHeight));
   let pixels = new Uint8Array((last - first) * width);
@@ -70,7 +70,9 @@ function timeline(...bars: Bar[]) {
   const paint: TimelinePaint = { palette: [], colorOf: new Map([['k', Uint8Array.from(bars, b => b[3] ?? 0)]]) };
   return { layout, paint };
 }
-const frame = (more: Partial<StripFrame> = {}): StripFrame => ({ view: [0, 100], width: 100, height: 48, scroll: 0, rowHeight: 24, dpr: 1, ...more });
+type FixtureFrame = Partial<Omit<StripFrame, 'columns'>> & { width?: number };
+const frame = ({ width = 100, dpr = 1, ...more }: FixtureFrame = {}): StripFrame =>
+  ({ view: [0, 100], columns: Math.round(width * dpr), height: 48, scroll: 0, rowHeight: 24, dpr, ...more });
 /** The lines of a row, top to bottom, as text: a digit is a palette number, a dot nothing. */
 function picture({ layout, paint }: ReturnType<typeof timeline>, at = frame(), row = 0) {
   const { lines, pixels, width } = drawStrip(layout, paint, at);
@@ -284,7 +286,7 @@ describe('bars that share a pixel', () => {
       ],
       colorOf: new Map([['k', Uint8Array.from(colors)]]),
     } as TimelinePaint;
-    const strip = drawStrip(layout, paint, { view: [0, DAY], width: 1229, height: 24, scroll: 0, rowHeight: 12, dpr: 2 });
+    const strip = drawStrip(layout, paint, { view: [0, DAY], columns: 2458, height: 24, scroll: 0, rowHeight: 12, dpr: 2 });
     let processPx = 0, purgePx = 0, nonEmpty = 0;
     for (let x = 0; x < strip.width; x++) {
       const v = strip.pixels[x] ?? 0;
@@ -460,7 +462,7 @@ describe('bars that share a pixel', () => {
       ),
       1,
     );
-    const steps: Partial<StripFrame>[] = [
+    const steps: FixtureFrame[] = [
       { dpr, rowHeight: 4 }, { dpr, rowHeight: 4, scroll: 4, height: 4 }, { dpr, rowHeight: 4 },
       { dpr, rowHeight: 24 }, { dpr, rowHeight: 24, scroll: 24, height: 24 }, { dpr, rowHeight: 24 },
     ];
@@ -576,7 +578,7 @@ describe('bars that share a pixel', () => {
         palette: Array.from({ length: 5 }, (_, i) => ({ colorToken: 'chart-series-1' as const, label: `c${i}`, emphasis: i > 0 })),
         colorOf: new Map([['k', Uint8Array.from(raw, b => b.color)]]),
       };
-      const at: StripFrame = { view, width, height, scroll: cfg.scroll, rowHeight: cfg.rowHeight, dpr: cfg.dpr };
+      const at = frame({ view, width, height, scroll: cfg.scroll, rowHeight: cfg.rowHeight, dpr: cfg.dpr });
       const actual = drawStrip(layout, paint, at);
       const ref = oldDrawStrip(layout, paint, at);
       const size = ref.width * ref.lines.length;
@@ -687,7 +689,7 @@ describe('bars that share a pixel', () => {
         palette: Array.from({ length: 5 }, (_, i) => ({ colorToken: 'chart-series-1' as const, label: `c${i}`, emphasis: i === 4 })),
         colorOf: new Map([['k', Uint8Array.from(raw, b => b.color)]]),
       };
-      const at: StripFrame = { view, width, height, scroll: cfg.scroll, rowHeight: cfg.rowHeight, dpr: cfg.dpr };
+      const at = frame({ view, width, height, scroll: cfg.scroll, rowHeight: cfg.rowHeight, dpr: cfg.dpr });
       const strip = drawStrip(layout, paint, at);
       const plotH = Math.round(height * cfg.dpr);
       const painted = new Map<number, Uint8Array>();
@@ -733,7 +735,7 @@ describe('the part of the time that is shown', () => {
   });
   it('draws every frame of a series as if it were the first', () => {
     const many = timeline(...Array.from({ length: 60 }, (_, i): Bar => [`b${i}`, i % 20 * 5, i % 20 * 5 + (i % 7) + 1, i % 4, i % 2])), other = timeline(['z', 3, 90, 2, 1]);
-    const steps: [typeof many, Partial<StripFrame>][] = [
+    const steps: [typeof many, FixtureFrame][] = [
       [many, {}], [many, { scroll: 24, height: 24 }], [many, { scroll: 13 }], [many, {}], [many, { view: [10, 60] }], [many, { view: [10, 61] }], [many, { view: [9, 61] }],
       [many, { rowHeight: 7 }], [many, { rowHeight: 30, scroll: 5 }], [many, {}], [many, { width: 50, dpr: 2 }], [many, {}], [many, { width: 80 }], [other, { width: 80 }], [{ ...many, paint: other.paint }, { width: 80 }], [many, { width: 80 }],
     ];

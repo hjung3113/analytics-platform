@@ -11,7 +11,7 @@ import { RESTING_LEVEL, WINDOW_STEPS, windowsIn, windowTime } from '../timelineW
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
 
 const domain: [number, number] = [0, 4096];
-const base: StripFrame = { view: domain, width: 3072, height: 24, scroll: 0, rowHeight: 24, dpr: 1 };
+const base: StripFrame = { view: domain, columns: 3072, height: 24, scroll: 0, rowHeight: 24, dpr: 1 };
 const rows = Array.from({ length: 3 }, (_, i) => ({ id: String(i), label: String(i) }));
 
 function fixture(perRow: number, rowCount = rows.length) {
@@ -55,8 +55,8 @@ it('samples the finished steps for pointer ownership and draws an exact standing
 it.each([
   ['row height of an unsplit row', { rowHeight: 48, height: 48 }, false],
   ['box height with the same visible row', { height: 23 }, false],
-  ['plot width', { width: 3096 }, false],
-  ['device pixel ratio', { dpr: 2 }, true],
+  ['plot width', { columns: 3096 }, false],
+  ['device pixel ratio', { dpr: 2, columns: 6144 }, true],
 ] as const)('retains compatible records after changing %s', (_, change, dropped) => {
   const { layout, paint } = fixture(150);
   const moving = createTimelineMoving(10);
@@ -122,7 +122,7 @@ it('samples independent winners for seeded overlapping bars over zoom, pan and s
     palette: [0, 1, 2].map(i => ({ colorToken: 'chart-series-1', label: String(i), emphasis: i === 2 })),
   };
   const moving = createTimelineMoving(30);
-  const initial = { ...base, width: 120, dpr: 2, height: 4, rowHeight: 4 };
+  const initial = { ...base, columns: 240, dpr: 2, height: 4, rowHeight: 4 };
   moving.update('r', domain, layout, paint, initial);
   for (let turn = 0; turn < 24; turn++) {
     const row = turn % 2;
@@ -191,7 +191,7 @@ it('draws adjacent windows without smoothing and clips the transparent pass to w
     const sheets = createWindowSheets();
     const origin = 176;
     const colors = { bars: Uint32Array.of(0, 0xFF123456), ground: 0xFF654321 };
-    sheets.draw(destination as unknown as CanvasRenderingContext2D, origin, frame, plan.windows, colors, 0, frame.width, false);
+    sheets.draw(destination as unknown as CanvasRenderingContext2D, origin, frame, plan.windows, colors, 0, frame.columns, false);
     const edges = drawImage.mock.calls.map(([, , , source, , left, , width]: number[]) => {
       expect(width).toBeGreaterThanOrEqual(source!);
       expect(Number.isInteger(left) && Number.isInteger(width)).toBe(true);
@@ -206,13 +206,13 @@ it('draws adjacent windows without smoothing and clips the transparent pass to w
     const image = putImageData.mock.lastCall?.[0] as Image;
     expect(new Uint32Array(image.data.buffer)).toContain(0);
 
-    const resized = { ...frame, width: frame.width - 1 };
+    const resized = { ...frame, columns: frame.columns - 1 };
     const resizedPlan = moving.plan(resized, true);
     if (resizedPlan.kind !== 'windows') throw new Error('Expected resized windows');
     putImageData.mockClear();
     drawImage.mockClear();
     sheets.draw(destination as unknown as CanvasRenderingContext2D, origin, resized, resizedPlan.windows,
-      { bars: colors.bars.slice(), ground: colors.ground }, 0, resized.width, false);
+      { bars: colors.bars.slice(), ground: colors.ground }, 0, resized.columns, false);
     expect(drawImage).toHaveBeenCalled();
     expect(putImageData).not.toHaveBeenCalled();
   } finally {
@@ -245,7 +245,7 @@ it.each(['add', 'replace', 'remove'] as const)('invalidates carried time on chun
 it.each([1, 1.25, 2, 3, 6])('keeps an own-level least-width bar within the step bounds at DPR %s', dpr => {
   const { layout, paint } = fixture(1);
   const moving = createTimelineMoving(0);
-  const frame: StripFrame = { ...base, view: [0, 2304], width: 2048 / dpr, dpr };
+  const frame: StripFrame = { ...base, view: [0, 2304], columns: 2048, dpr };
   moving.update('r', domain, layout, paint, frame);
   const plan = moving.plan(frame, true);
   if (plan.kind !== 'windows') throw new Error('Expected windows');
@@ -267,7 +267,7 @@ it('restores the emphasized mark whose coarser step begins at the right edge', (
     palette: [{ label: 'ordinary', colorToken: 'chart-series-1', emphasis: false }, { label: 'mark', colorToken: 'chart-series-2', emphasis: true }],
     colorOf: new Map([['mark', Uint8Array.of(1)]]),
   };
-  const frame = { ...base, width: 1024, height: 48, view: [100, 164] as const };
+  const frame = { ...base, columns: 1024, height: 48, view: [100, 164] as const };
   const moving = createTimelineMoving(0);
   moving.update('r', domain, layout, paint, frame);
   const picture = moving.plan(frame, true);
@@ -288,7 +288,7 @@ it('records the right-edge emphasis limit at DPR 3 when the exact mark is five p
     palette: [{ label: 'ordinary', colorToken: 'chart-series-1', emphasis: false }, { label: 'mark', colorToken: 'chart-series-2', emphasis: true }],
     colorOf: new Map([['mark', Uint8Array.of(1)]]),
   };
-  const frame = { ...base, width: 1024, dpr: 3, height: 48, view: domain };
+  const frame = { ...base, columns: 3072, dpr: 3, height: 48, view: domain };
   const moving = createTimelineMoving(0);
   moving.update('r', domain, layout, paint, frame);
   const picture = moving.plan(frame, true);
@@ -400,7 +400,7 @@ function referenceWeight(bars: ReferenceBar[], [from, to]: StripFrame['view']) {
 
 function checkRemovedOverlap(offset: number) {
   const domain: [number, number] = [0, 2048];
-  const frame = { ...base, width: 2048, rowHeight: 4, height: 4, view: domain };
+  const frame = { ...base, columns: 2048, rowHeight: 4, height: 4, view: domain };
   const starts = Float64Array.from([10, 20, 30, 40, 1500 + offset]);
   const original: TimelineChunk = { key: 'a', from: 0, to: 1510 + offset, carried: 0, start: starts, end: starts.map(start => start + 20), barId: i => `original-${i}` };
   original.end.set([15, 25, 35, 45]);
@@ -452,7 +452,8 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
       };
       const a = part('a', baseBars, 0, 416, 0);
       let b: ReturnType<typeof part> | undefined;
-      let domain: [number, number] = absolute(0, 768), frame: StripFrame = { view: domain, width: cssWidth, height: 33, rowHeight: 12, scroll: 0, dpr: ratio };
+      let widthCss: number = cssWidth;
+      let domain: [number, number] = absolute(0, 768), frame: StripFrame = { view: domain, columns: Math.round(widthCss * ratio), height: 33, rowHeight: 12, scroll: 0, dpr: ratio };
       let order = [...ids], layout: ReturnType<typeof layoutTimeline> | undefined;
       const positions = new Map<ReturnType<typeof part>, { row: Uint32Array }>();
       const placementOf = (source: ReturnType<typeof part>) => {
@@ -488,7 +489,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
         for (const command of ['initial', 'add', 'replace', 'remove', 'rest scale', 'rest', 'pan pixels', 'pan fraction', 'width', 'rest', 'box height', 'rest', ...ordered, ...extra] as const) {
           const previousLayout = layout, oldPaint = paint;
           switch (command) {
-            case 'rest scale': frame = { ...frame, view: absolute(150, 150 + Math.round(frame.width * frame.dpr) / 8) }; break;
+            case 'rest scale': frame = { ...frame, view: absolute(150, 150 + Math.round(widthCss * frame.dpr) / 8) }; break;
             case 'pan pixels': case 'pan fraction': {
               const shift = command === 'pan pixels' ? 4 : 4.0625;
               if (frame.view[1] + shift <= domain[1]) frame = { ...frame, view: [frame.view[0] + shift, frame.view[1] + shift] };
@@ -508,7 +509,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
             case 'tokens': palette[0]!.colorToken = 'chart-series-3'; paint = newPaint(); break;
             case 'order': order = [...order.slice(1), order[0]!]; positions.clear(); break;
             case 'domain': domain = absolute(0, domain[1] - epoch === 768 ? 832 : 768); break;
-            case 'width': frame = { ...frame, width: frame.width === cssWidth ? cssWidth + 480 : cssWidth }; break;
+            case 'width': widthCss = widthCss === cssWidth ? cssWidth + 480 : cssWidth; break;
             case 'DPR': frame = { ...frame, dpr: frame.dpr === ratio ? (ratio === 2 ? 1.1 : 2) : ratio }; break;
             case 'box height': frame = { ...frame, height: frame.height === 33 ? 19 : 33 }; break;
             default: break;
@@ -529,7 +530,8 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
           const bars = order.map(id => (b ? [a, b] : [a]).flatMap(source => source.bars.flatMap((bar, i) =>
             bar.row === id && !(source === b && i === 0) ? [{ ...bar, color: source.colors[i]! }] : [])));
           const rowLines = bars.map(row => referenceLines(row, frame.rowHeight));
-          const width = Math.round(frame.width * frame.dpr), height = Math.round(frame.height * frame.dpr);
+          frame = { ...frame, columns: Math.round(widthCss * frame.dpr) };
+          const width = Math.round(widthCss * frame.dpr), height = Math.round(frame.height * frame.dpr);
           const flags = palette.map(entry => entry.emphasis);
           const relative: [number, number] = [frame.view[0] - epoch, frame.view[1] - epoch];
           const exact = rowLines.map((lines, row) => referenceRaster(lines, relative, width, frame.dpr, row, frame, flags));
@@ -686,7 +688,7 @@ it.each([5013, 5014, 5015, 5016])('matches independent device pixels, sheet colo
               for (let y = top; y < bottom; y++) for (let x = 0; x < width; x++) {
                 const winner = expected[row]!(x, y);
                 const cssY = (y + Math.min(y + 1, frame.height * frame.dpr)) / (2 * frame.dpr);
-                const cssX = (x + Math.min(x + 1, frame.width * frame.dpr)) / (2 * frame.dpr);
+                const cssX = (x + Math.min(x + 1, widthCss * frame.dpr)) / (2 * frame.dpr);
                 const hit = barAt(strip, cssX, cssY);
                 const color = winner ? winner.color + 1 : 0;
                 const band = strip.bands.find(band => band.row === row && y >= band.top && y < band.top + band.height);
@@ -719,7 +721,7 @@ it('keeps every source step at the least spans of a wide epoch plot', () => {
   const layout = layoutTimeline({ revision: 'r', domain, chunks: [chunk] }, {
     rows: [rows[0]!], placements: new Map([[chunk.key, { row: new Uint32Array(100) }]]),
   });
-  const frame: StripFrame = { ...base, width: 2048, dpr: 2, view: [epoch + 1 / 4096, epoch + 1] };
+  const frame: StripFrame = { ...base, columns: 4096, dpr: 2, view: [epoch + 1 / 4096, epoch + 1] };
   const moving = createTimelineMoving(20);
   moving.update('r', domain, layout, { colorOf: new Map(), palette: [] }, frame);
   moving.plan(frame, false);
@@ -733,7 +735,7 @@ it('keeps every source step at the least spans of a wide epoch plot', () => {
 it.each([0, 0.5])('keeps pan gaps at DPR 2 for a %s-column fractional offset', fraction => {
   const { layout, paint } = fixture(1250);
   const moving = createTimelineMoving(20);
-  const frame: StripFrame = { ...base, width: 1260, dpr: 2, view: [800, 2060] };
+  const frame: StripFrame = { ...base, columns: 2520, dpr: 2, view: [800, 2060] };
   moving.update('r', domain, layout, paint, frame);
   moving.plan(frame, false);
   moving.warm(() => false);
@@ -757,7 +759,7 @@ it.each([0, 0.5])('keeps pan gaps at DPR 2 for a %s-column fractional offset', f
 it('keeps resting windows for an integral pan and retires the scale after rest between steps', () => {
   const { layout, paint } = fixture(1250);
   const moving = createTimelineMoving(20);
-  const frame: StripFrame = { ...base, width: 1260, dpr: 2, view: [800, 2060] };
+  const frame: StripFrame = { ...base, columns: 2520, dpr: 2, view: [800, 2060] };
   const displaced = (shift: number): StripFrame => ({ ...frame, view: [800 + shift, 2060 + shift] });
   moving.update('r', domain, layout, paint, frame);
   const rest = (at: StripFrame) => { moving.plan(at, false); moving.warm(() => false); };
@@ -777,7 +779,7 @@ it('keeps resting windows for an integral pan and retires the scale after rest b
 it('falls back within budget on a long pan and weighs a newly visible oversized row once', () => {
   const { layout, paint } = fixture(1250);
   const moving = createTimelineMoving(20);
-  const frame: StripFrame = { ...base, width: 1260, dpr: 2, view: [400, 656] };
+  const frame: StripFrame = { ...base, columns: 2520, dpr: 2, view: [400, 656] };
   moving.update('r', domain, layout, paint, frame);
   moving.plan(frame, false);
   moving.warm(() => false);
@@ -824,7 +826,7 @@ it('keeps the resting windows over whole-pixel drags of a day in epoch ms', () =
     rows: [rows[0]!], placements: new Map([[chunk.key, { row: new Uint32Array(1250) }]]),
   });
   const paint: TimelinePaint = { palette: [], colorOf: new Map() }, moving = createTimelineMoving(20);
-  let frame: StripFrame = { ...base, width: 1184, dpr: 2, view: [epoch + 20_000_001 / 3, epoch + 200_000_001 / 3] };
+  let frame: StripFrame = { ...base, columns: 2368, dpr: 2, view: [epoch + 20_000_001 / 3, epoch + 200_000_001 / 3] };
   const rest = () => { moving.plan(frame, false); moving.warm(() => false); };
   moving.update('r', day, layout, paint, frame);
   rest();
@@ -836,7 +838,7 @@ it('keeps the resting windows over whole-pixel drags of a day in epoch ms', () =
   };
   const first = recordsOf();
   for (const px of [7, 13, -9]) {
-    const offset = px / frame.width * (frame.view[1] - frame.view[0]);
+    const offset = px / (frame.columns / frame.dpr) * (frame.view[1] - frame.view[0]);
     frame = { ...frame, view: [frame.view[0] + offset, frame.view[1] + offset] };
     rest();
     expect(recordsOf()).toBe(first);
@@ -852,7 +854,7 @@ it('rounds a mark at a half-column consistently after a whole-column epoch pan',
   });
   const paint: TimelinePaint = { palette: [], colorOf: new Map() };
   const span = 482.34375, shift = 60.67578125;
-  const frame: StripFrame = { ...base, width: 1260, dpr: 2, view: [epoch, epoch + span] };
+  const frame: StripFrame = { ...base, columns: 2520, dpr: 2, view: [epoch, epoch + span] };
   const moving = createTimelineMoving(0);
   moving.update('r', domain, layout, paint, frame);
   moving.plan(frame, false);
@@ -870,7 +872,7 @@ it.each(['scroll', 'row height', 'all rows', 'box height', 'tokens', 'colors', '
     const palette: TimelinePaint['palette'][number][] = [{ colorToken: 'chart-series-1', label: 'A', emphasis: false }];
     const paint = { palette, colorOf: new Map<string, Uint8Array>() };
     const moving = createTimelineMoving(20);
-    const standing: StripFrame = { ...base, width: 1260, dpr: 2, height: 66, view: [800, 2060] };
+    const standing: StripFrame = { ...base, columns: 2520, dpr: 2, height: 66, view: [800, 2060] };
     moving.update('r', domain, layout, paint, standing);
     moving.plan(standing, false);
     moving.warm(() => false);
@@ -892,8 +894,8 @@ it.each(['scroll', 'row height', 'all rows', 'box height', 'tokens', 'colors', '
     if (event === 'tokens') palette[0]!.colorToken = 'chart-series-2';
     if (event === 'colors') nextPaint.colorOf = new Map([['a', new Uint8Array(3750)]]);
     if (event === 'emphasis') palette[0]!.emphasis = true;
-    if (event === 'width') at.width += 10;
-    if (event === 'DPR') at.dpr = 1.5;
+    if (event === 'width') at.columns += 20;
+    if (event === 'DPR') { at.dpr = 1.5; at.columns = 1890; }
     moving.update(event === 'query' ? 'r2' : 'r', event === 'domain' ? [0, 8192] : domain, changedLayout, nextPaint, at);
     const after = picture(at);
     if (event === 'width') {

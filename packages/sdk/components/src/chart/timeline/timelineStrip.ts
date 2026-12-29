@@ -15,7 +15,7 @@ export type RowBars = {
   /** A bar that meets others takes line `line` of `lines`; one that stands alone has 1 line. */
   line: Uint8Array; lines: Uint8Array;
 };
-export type StripFrame = { view: readonly [number, number]; /** Width and height of the plot, scroll and row height in CSS px. */ width: number; height: number; scroll: number; rowHeight: number; dpr: number; /** For a window, view is relative to this time. */ viewOrigin?: number; /** Scale and first column of a window aligned to the resting raster. */ viewPixels?: { columns: number; span: number; offset: number } };
+export type StripFrame = { view: readonly [number, number]; /** Device columns in the plot. */ columns: number; /** Height, scroll and row height in CSS px. */ height: number; scroll: number; rowHeight: number; dpr: number; /** For a window, view is relative to this time. */ viewOrigin?: number; /** Scale and first column of a window aligned to the resting raster. */ viewPixels?: { columns: number; span: number; offset: number } };
 /** One line of pixels and the place it is stretched to, in device px. */
 export type StripLine = { row: number; /** The part of the row it is, of `count`. */ line: number; count: number; top: number; height: number };
 export type Strip = {
@@ -165,9 +165,9 @@ export const isSplit = (rowHeight: number, lines: number) => lines > 1 && rowHei
  * The device px a bar covers inside the plot; `to` is not included. At either edge a touching bar keeps the least width of a mark.
  * One wide enough ends a px early so that the next is seen to begin.
  */
-export function barSpan({ view, width, dpr }: StripFrame, start: number, end: number) {
+export function barSpan({ view, columns: plot, dpr }: StripFrame, start: number, end: number) {
   if (start > view[1] || end < view[0]) return null;
-  const plot = Math.round(width * dpr), span = view[1] - view[0], least = Math.round(1.5 * dpr);
+  const span = view[1] - view[0], least = Math.round(1.5 * dpr);
   const at = Math.round((start - view[0]) * plot / span), length = Math.round((end - view[0]) * plot / span) - at;
   const left = Math.min(at, plot - least);
   const right = left + Math.max(least, length - pieceGapTrim(length / dpr) * dpr);
@@ -205,7 +205,7 @@ export function rowClass(bars: RowBars, height: number) {
 }
 
 function sameRaster(past: Strip, layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame) {
-  return past.layout === layout && past.paint === paint && past.width === Math.round(frame.width * frame.dpr) && past.frame.dpr === frame.dpr
+  return past.layout === layout && past.paint === paint && past.width === frame.columns && past.frame.dpr === frame.dpr
     && past.frame.viewPixels === frame.viewPixels && past.frame.viewOrigin === frame.viewOrigin && past.frame.view[0] === frame.view[0] && past.frame.view[1] === frame.view[1];
 }
 
@@ -226,7 +226,7 @@ export function stripWeight(layout: TimelineLayout, paint: TimelinePaint, frame:
 type Raster = ReturnType<typeof rasterOf>;
 type Buffers = Pick<Strip, 'pixels' | 'scores' | 'owners'>;
 function rasterOf(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame) {
-  const { view, dpr } = frame, width = Math.round(frame.width * dpr);
+  const { view, dpr, columns: width } = frame;
   const threshold = Math.round(CHART_MARKS.pieceGapMinSize * dpr);
   const gapAt = pieceGapTrim((threshold - 1) / dpr) ? threshold - 1 : threshold + (pieceGapTrim(threshold / dpr) ? 0 : 1);
   return { view, origin: frame.viewOrigin ?? 0, viewPixels: frame.viewPixels, width, gapAt, gap: CHART_MARKS.pieceGap * dpr, least: Math.max(1, Math.round(1.5 * dpr)), colors: colorsOf(layout, paint), emphasis: emphasisOf(paint) };
@@ -418,7 +418,6 @@ function placeOf({ layout, owners }: Strip, row: number, at: number): BarPlace {
 
 /** The drawn bar under a plot point in CSS px. */
 export function barAt(strip: Strip, x: number, y: number): BarPlace | null {
-  if (x < 0 || x >= strip.frame.width) return null;
   return barAtColumn(strip, Math.floor(x * strip.frame.dpr), y);
 }
 
@@ -451,8 +450,8 @@ export function nearestOwnedPoint(strip: Strip, place: BarPlace, x: number, y: n
       const owner = itemAt(strip.owners, at);
       if (bars.bar[owner] !== place.bar || strip.layout.chunks[bars.chunk[owner] ?? -1]?.chunk !== place.chunk) continue;
       const centreX = px + 0.5, distanceX = Math.abs(centreX - x);
-      if (distanceX < dx || (distanceX === dx && (best === null || centreX < best.x || (centreX === best.x && distanceY < dy)))) {
-        best = { x: centreX, y: sampleY }; dx = distanceX; dy = distanceY;
+      if (distanceX < dx || (distanceX === dx && (best === null || px < best.x || (px === best.x && distanceY < dy)))) {
+        best = { x: px, y: sampleY }; dx = distanceX; dy = distanceY;
       }
     }
   }

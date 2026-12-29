@@ -7,7 +7,7 @@ import { RESTING_LEVEL } from '../timelineWindows';
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
 
 const domain: [number, number] = [0, 4096];
-const wide: StripFrame = { view: domain, width: 1024, height: 48 * 4, scroll: 0, rowHeight: 4, dpr: 1 };
+const wide: StripFrame = { view: domain, columns: 1024, height: 48 * 4, scroll: 0, rowHeight: 4, dpr: 1 };
 
 it.each([1, 2, 4])('keeps warm frame preparation within 40000 bars at %ix density', density => {
   // A 48-row viewport still needs the window path at every density on the full domain.
@@ -45,7 +45,7 @@ it.each([1, 0.9])('bounds work across width drags with %s of the domain in view'
   const frame: StripFrame = { ...wide, view: [0, 4096 * fraction] };
   const moving = createTimelineMoving();
   const plan = (width: number) => {
-    const at = { ...frame, width };
+    const at = { ...frame, columns: width };
     moving.update('r', domain, layout, paint, at);
     return moving.plan(at, true);
   };
@@ -54,11 +54,11 @@ it.each([1, 0.9])('bounds work across width drags with %s of the domain in view'
   expect(moving.warm(() => false)).toBe(false);
 
   for (const scale of [0.5, 4]) for (let i = 1; i <= 60; i++) {
-    const width = Math.round(frame.width * (1 + (scale - 1) * i / 60));
+    const width = Math.round(frame.columns * (1 + (scale - 1) * i / 60));
     expect(plan(width).weighed, `width ${width}`).toBeLessThanOrEqual(limit);
   }
   // A single large drag step gets there before moving preparation can fill the new level.
-  const narrow = Math.round(frame.width / 10);
+  const narrow = Math.round(frame.columns / 10);
   const cold = plan(narrow);
   expect(cold).toMatchObject({ kind: 'windows', level: -4, weighed: 64_224 });
   for (let i = 0; i < 59; i++) expect(plan(narrow + i % 4).weighed).toBeLessThanOrEqual(limit);
@@ -73,7 +73,7 @@ it.each([0.9, 0.25])('keeps the windows for a %s-domain rest within the shared c
     placements: new Map([['a', { row: Uint32Array.from(start, (_, i) => i % rowCount) }]]),
   });
   const span = domain[1] * fraction;
-  const frame: StripFrame = { ...wide, width: 1260, height: rowCount * 4, dpr: 2, view: [(4096 - span) / 2, (4096 + span) / 2] };
+  const frame: StripFrame = { ...wide, columns: 2520, height: rowCount * 4, dpr: 2, view: [(4096 - span) / 2, (4096 + span) / 2] };
   const create = windowCache.createWindows;
   let read: ReturnType<typeof create>['values'] | undefined;
   const cache = vi.spyOn(windowCache, 'createWindows').mockImplementation((...args) => {

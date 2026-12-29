@@ -49,7 +49,7 @@ export function createTimelineMoving(limit = LIMIT) {
     first = visible.first;
     last = visible.last;
     input.frame = frame;
-    if (grid) grid.width = Math.round(frame.width * frame.dpr);
+    if (grid) grid.width = frame.columns;
   }
   function heightClass(row: number) {
     return rowClass(rowBars(input.layout, row), input.frame.rowHeight);
@@ -65,7 +65,7 @@ export function createTimelineMoving(limit = LIMIT) {
   function windowFrame(place: WindowPlace, frame: StripFrame): StripFrame {
     const resting = place.level === RESTING_LEVEL;
     const dpr = resting ? frame.dpr : frame.dpr / Math.SQRT2, edge = edgeOf(grid, place.level);
-    return { ...frame, view: windowTime(grid, place).made, viewOrigin: originOf(grid, place.level), width: (WINDOW_STEPS + 2 * edge) / dpr, dpr,
+    return { ...frame, view: windowTime(grid, place).made, viewOrigin: originOf(grid, place.level), columns: WINDOW_STEPS + 2 * edge, dpr,
       viewPixels: resting ? { columns: restingOf(grid).width, span: restingOf(grid).span, offset: place.index * WINDOW_STEPS - edge } : undefined };
   }
   function work(place: WindowPlace, records = windows.get(place)): Work {
@@ -116,7 +116,7 @@ export function createTimelineMoving(limit = LIMIT) {
   }
   /** Rebinds data and paint, retiring records whose steps or ranks have changed. */
   function update(revision: string, domain: WindowGrid['domain'], layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame) {
-    const width = Math.round(frame.width * frame.dpr), old = input;
+    const width = frame.columns, old = input;
     const reset = !old || old.revision !== revision || !same(grid.domain, domain) || old.frame.dpr !== frame.dpr
       || (old.layout.rows !== layout.rows && (old.layout.rows.length !== layout.rows.length || old.layout.rows.some((row, i) => {
         const next = layout.rows[i];
@@ -217,7 +217,7 @@ export function createTimelineMoving(limit = LIMIT) {
     return {
       kind: 'windows', level, windows: shown, weighed,
       row(row: number) {
-        if (kept?.lines[0]?.row !== row) kept = sampleRow(layout, hits, frame, width, shown, row);
+        if (kept?.lines[0]?.row !== row) kept = sampleRow(layout, hits, frame, shown, row);
         return kept;
       },
     };
@@ -244,7 +244,8 @@ export function createTimelineMoving(limit = LIMIT) {
   };
 }
 
-function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, width: number, windows: readonly (MovingWindow & { frame: StripFrame })[], row: number): Strip {
+function sampleRow(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame, windows: readonly (MovingWindow & { frame: StripFrame })[], row: number): Strip {
+  const { columns: width } = frame;
   const lines: Strip['lines'] = [], offsets = new Map<number, number>();
   const parts = windows.map(window => {
     const strip = drawStrip(layout, paint, window.frame, undefined, undefined, row);

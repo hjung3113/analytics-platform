@@ -415,9 +415,8 @@ export function Timeline(props: TimelineProps) {
                 }}
                 onPointerLeave={event => { event.currentTarget.style.cursor = ''; clearGutterName(canvas.current); }}
                 onPointerMove={event => {
-                  const inNames = event.clientX - event.currentTarget.getBoundingClientRect().left < NAME_GUTTER;
-                  const hit = inNames ? engine.current?.nameAt(event.clientY) : null;
-                  event.currentTarget.style.cursor = inNames ? 'ns-resize' : '';
+                  const hit = engine.current?.nameAt(event.clientX, event.clientY);
+                  event.currentTarget.style.cursor = hit ? 'ns-resize' : '';
                   showGutterName(event.currentTarget, hit?.name, hit?.drawn);
                 }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
               <div className="pointer-events-none sticky top-0 h-0">
