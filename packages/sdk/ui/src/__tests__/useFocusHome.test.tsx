@@ -934,7 +934,7 @@ describe('a control that gets its focus back after its request', () => {
       if (type === 'click') clicks.push(listener as (typeof clicks)[number]);
       add(type, listener, options);
     });
-    render(<Home name="home"><button type="button" onClick={pressed}>a</button><button type="button">b</button></Home>);
+    render(<Home name="home"><button type="button" onClick={pressed}>a</button><button type="button">b</button><textarea aria-label="note" /></Home>);
     const a = button('a') as HTMLButtonElement;
     a.focus();
     a.disabled = true;
@@ -951,9 +951,18 @@ describe('a control that gets its focus back after its request', () => {
     };
   };
   /** The default action of Enter on a button, which jsdom leaves out. */
-  const enter = (repeat: boolean) => {
+  const enter = (repeat: boolean, key = 'Enter') => {
     const target = document.activeElement!;
-    if (fireEvent.keyDown(target, { key: 'Enter', repeat })) fireEvent.click(target);
+    const taken = fireEvent.keyDown(target, { key, repeat });
+    if (taken) fireEvent.click(target);
+    return taken;
+  };
+  const listening = () => {
+    const live = new Set<unknown>();
+    const { addEventListener: add, removeEventListener: remove } = window;
+    vi.spyOn(window, 'addEventListener').mockImplementation((...args: Parameters<typeof add>) => { if (/^key/.test(args[0])) live.add(args[1]); add.apply(window, args); });
+    vi.spyOn(window, 'removeEventListener').mockImplementation((...args: Parameters<typeof remove>) => { live.delete(args[1]); remove.apply(window, args); });
+    return live;
   };
   afterEach(() => { vi.restoreAllMocks(); });
 
@@ -969,6 +978,38 @@ describe('a control that gets its focus back after its request', () => {
     expect(pressed).toHaveBeenCalledTimes(1);
     enter(true);
     expect(pressed).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the repeats of the held key to the field the person went to', async () => {
+    const { answer } = await send();
+    await answer();
+    screen.getByRole('textbox', { name: 'note' }).focus();
+    expect(enter(true)).toBe(true);
+    // Coming back is the person's own move.
+    button('a').focus();
+    expect(enter(true)).toBe(true);
+  });
+
+  it('a new press of one key leaves the other one held', async () => {
+    const { pressed, answer } = await send();
+    await answer();
+    enter(false, ' ');
+    expect(pressed).toHaveBeenCalledTimes(1);
+    enter(true);
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['both keys are released', () => { fireEvent.keyUp(document.activeElement!, { key: 'Enter' }); fireEvent.keyUp(document.activeElement!, { key: ' ' }); }],
+    ['the focus leaves the control', () => { button('b').focus(); }],
+    ['the control goes', () => { button('a').remove(); fireEvent.keyDown(document.body, { key: 'x' }); }],
+  ])('watches no key once %s', async (_, ends) => {
+    const { answer } = await send();
+    const live = listening();
+    await answer();
+    expect(live.size).toBeGreaterThan(0);
+    ends();
+    expect(live.size).toBe(0);
   });
 
   it.each([

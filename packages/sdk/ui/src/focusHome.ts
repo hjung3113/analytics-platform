@@ -195,8 +195,8 @@ function createFocusHome(doc: Document) {
       const original = current.restore;
       current.restore = null;
       // The key that pressed it can still be held, and would press it again.
-      ignoreHeldPress(doc);
       moveFocus(original);
+      if (active() === original) ignoreHeldPress(original);
       if (loss !== current || active()) return;
     }
     if (watch) return;
