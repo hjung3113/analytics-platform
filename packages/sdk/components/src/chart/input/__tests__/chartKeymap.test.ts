@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { actionOf, chartKeymap, conflictsOf, readChartKeys, type ChartKeys } from '../chartKeymap';
 
 describe('readChartKeys (section 5 table)', () => {
+  it('round-trips the legacy undo choice without assigning it to a key', () => {
+    const stored = { v: 1, set: 'letters', own: { 'view.back': 'Shift+KeyB' } };
+    const loaded = readChartKeys(JSON.parse(JSON.stringify(readChartKeys(stored))));
+    expect(loaded).toEqual(stored);
+    expect(actionOf(chartKeymap(loaded), { kind: 'key', code: 'KeyB', shiftKey: true })).toBeNull();
+  });
+
   it.each([undefined, null, 'ctrl', 123, []])('absent or unreadable value (%o) gives default ctrl set', (raw) => {
     expect(readChartKeys(raw)).toEqual({ v: 1, set: 'ctrl' });
   });
@@ -10,21 +17,21 @@ describe('readChartKeys (section 5 table)', () => {
     const read = readChartKeys({
       v: 1,
       set: 'ctrl',
-      own: { 'future.action': 'Shift+KeyQ', 'future.off': null, 'view.back': 'Shift+KeyB' },
+      own: { 'future.action': 'Shift+KeyQ', 'future.off': null, 'view.all': 'Shift+KeyB' },
     });
     expect(read).toEqual({
       v: 1,
       set: 'ctrl',
-      own: { 'future.action': 'Shift+KeyQ', 'future.off': null, 'view.back': 'Shift+KeyB' },
+      own: { 'future.action': 'Shift+KeyQ', 'future.off': null, 'view.all': 'Shift+KeyB' },
     });
     const map = chartKeymap(read);
-    expect(map.bindings.get('view.back')).toBe('Shift+KeyB');
+    expect(map.bindings.get('view.all')).toBe('Shift+KeyB');
     expect(map.bindings.has('future.action' as never)).toBe(false);
   });
 
   it('preserves constructor, prototype and __proto__ as unknown action ids through JSON round-trip', () => {
     const input = JSON.parse(
-      '{"v":1,"set":"letters","own":{"constructor":"KeyQ","prototype":null,"__proto__":"KeyB","view.back":"Shift+KeyB"}}',
+      '{"v":1,"set":"letters","own":{"constructor":"KeyQ","prototype":null,"__proto__":"KeyB","view.all":"Shift+KeyB"}}',
     );
     const read = readChartKeys(input);
     expect(read.own).toBeDefined();
@@ -43,10 +50,10 @@ describe('readChartKeys (section 5 table)', () => {
     expect(roundTripped.own!['constructor']).toBe('KeyQ');
     expect(roundTripped.own!['prototype']).toBeNull();
     expect(Object.getOwnPropertyDescriptor(roundTripped.own!, '__proto__')?.value).toBe('KeyB');
-    expect(roundTripped.own!['view.back']).toBe('Shift+KeyB');
+    expect(roundTripped.own!['view.all']).toBe('Shift+KeyB');
 
     const map = chartKeymap(read);
-    expect(map.bindings.get('view.back')).toBe('Shift+KeyB');
+    expect(map.bindings.get('view.all')).toBe('Shift+KeyB');
   });
 
   it('drops unreadable or refused bindings per action so only those fall back to set defaults', () => {
@@ -56,7 +63,7 @@ describe('readChartKeys (section 5 table)', () => {
       own: {
         'time.zoom': 'Wheel', // refused: plain wheel
         'rows.zoom': 'Mod+KeyK', // refused: wrong takes + platform
-        'view.back': 'Mod+KeyZ', // refused: platform
+        'rows.taller': 'Mod+KeyZ', // refused: platform
         'view.all': 'KeyF', // valid
         'time.pan': null, // valid: explicitly disabled
         'time.zoomIn': 42, // unreadable
@@ -70,7 +77,7 @@ describe('readChartKeys (section 5 table)', () => {
     const map = chartKeymap(read);
     expect(map.bindings.get('time.zoom')).toBe('Mod+Wheel');
     expect(map.bindings.get('rows.zoom')).toBe('Mod+Shift+Wheel');
-    expect(map.bindings.get('view.back')).toBe('Shift+KeyZ');
+    expect(map.bindings.get('rows.taller')).toBe('Shift+ArrowUp');
     expect(map.bindings.get('view.all')).toBe('KeyF');
     expect(map.bindings.get('time.pan')).toBeNull();
   });
@@ -84,7 +91,7 @@ describe('readChartKeys (section 5 table)', () => {
   );
 
   it.each([
-    { v: 2, set: 'letters', own: { 'view.back': 'Shift+KeyB' } },
+    { v: 2, set: 'letters', own: { 'view.all': 'Shift+KeyB' } },
     { v: 0, set: 'letters' },
     { set: 'letters' },
     { v: 1, set: 'unknown' },
@@ -130,8 +137,8 @@ describe('actionOf', () => {
   const lettersMap = chartKeymap({ v: 1, set: 'letters' });
 
   it('reads keys by physical code, not character (Korean IME or shifted Plus)', () => {
-    // KeyZ with Korean IME sends key='ㅋ', but code is still 'KeyZ'
-    expect(actionOf(ctrlMap, { kind: 'key', code: 'KeyZ', key: 'ㅋ', shiftKey: true })).toBe('view.back');
+    const koreanMap = chartKeymap({ v: 1, set: 'ctrl', own: { 'view.all': 'Shift+KeyB' } });
+    expect(actionOf(koreanMap, { kind: 'key', code: 'KeyB', key: 'ㅠ', shiftKey: true })).toBe('view.all');
     // Equal with or without Shift, and NumpadAdd, all mean Plus
     expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', key: '=', shiftKey: false })).toBe('time.zoomIn');
     expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', key: '+', shiftKey: true })).toBe('time.zoomIn');
@@ -153,12 +160,12 @@ describe('actionOf', () => {
   });
 
   it('returns null for key events during IME composition', () => {
-    expect(actionOf(ctrlMap, { kind: 'key', code: 'KeyZ', shiftKey: true, isComposing: true })).toBeNull();
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'ArrowUp', shiftKey: true, isComposing: true })).toBeNull();
     expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', keyCode: 229 })).toBeNull();
   });
 
   it('never matches when extra modifiers are held', () => {
-    expect(actionOf(ctrlMap, { kind: 'key', code: 'KeyZ', shiftKey: true, altKey: true })).toBeNull();
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'ArrowUp', shiftKey: true, altKey: true })).toBeNull();
     expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', ctrlKey: true })).toBeNull();
     expect(actionOf(ctrlMap, { kind: 'key', code: 'Minus', shiftKey: true })).toBeNull();
     expect(actionOf(ctrlMap, { kind: 'drag', shiftKey: true, altKey: true })).toBeNull();

@@ -79,12 +79,6 @@ export const CHART_ACTIONS = [
     defaults: { ctrl: 'Shift+ArrowDown', letters: 'Shift+ArrowDown' },
   },
   {
-    id: 'view.back',
-    label: { ko: '보기 되돌리기', en: 'Undo view' },
-    takes: 'key',
-    defaults: { ctrl: 'Shift+KeyZ', letters: 'Shift+KeyZ' },
-  },
-  {
     id: 'view.all',
     label: { ko: '전체 시간', en: 'Full time range' },
     takes: 'key',

@@ -1,10 +1,14 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
+import { useTabDisplay } from '@ap/kernel/host';
+import { WHEEL_REST_MS } from './timelineGestures';
+import { changed, difference, ViewSteps } from './viewSteps';
 
 /** The lowest row a person makes by hand; «all rows» goes lower, down to `LEAST_ROW`. */
 export const LEAST_HAND_ROW = 4;
 export const LEAST_ROW = 1.5;
 export const MOST_ROW = 48;
 export const DEFAULT_ROW = 24;
+export const handRowHeight = (height: number) => Math.min(MOST_ROW, Math.max(LEAST_HAND_ROW, height));
 
 export type TimelineViewState = {
   /** The visible time; `null`, until the timeline is on screen, is all of it. */
@@ -18,8 +22,14 @@ export type TimelineViewState = {
 export type MovedBy = 'person' | 'code';
 /** One end of a move. Turns of the wheel that follow each other, a drag and a held key are one move each; scrolling the rows and walking the bars by arrow keys are none. */
 export type TimelineMove = { phase: 'start' | 'end'; by: MovedBy; /** What stood at that moment. A cancelled drag ends as it started. */ state: TimelineViewState };
+type ViewSetOptions = { by?: MovedBy; run?: 'wheel' };
+export type ViewRun = 'wheel' | 'drag' | 'reveal' | 'move' | 'back' | `key:${string}`;
+type Run = { kind: ViewRun; by: MovedBy; before: TimelineViewState; timer?: ReturnType<typeof setTimeout> };
 /** What a mounted timeline does for its view. */
-export type ViewTarget = { apply: (next: Partial<TimelineViewState>, by: MovedBy) => void; revealBar: (barId: string, by: MovedBy) => boolean };
+export type ViewTarget = { apply: (next: Partial<TimelineViewState>, by: MovedBy, run: ViewSetOptions['run']) => void; revealBar: (barId: string, by: MovedBy) => boolean;
+  read: () => TimelineViewState;
+  effective: (saved?: TimelineViewState) => TimelineViewState;
+};
 type Listener = (state: TimelineViewState) => void;
 
 /** How long a view must rest to be settled. */
@@ -61,13 +71,13 @@ class ViewNotice<T> {
 }
 
 /**
- * What a timeline shows, held outside React: a zoom or a scroll draws and renders nothing. It outlives the timeline, so a screen that keeps
- * it finds the same place when the timeline comes back. Data of another `revision` starts again from `initial`.
+ * What a timeline shows, held outside React. Zoom and scroll update the canvas directly. Undo availability can update the toolbar.
+ * A screen that keeps the view finds the same place when the timeline comes back. Data of another `revision` starts again from `initial`.
  */
 export type TimelineView = {
   get: () => TimelineViewState;
-  /** `by: 'person'` when a button of the screen asks for it; otherwise it counts as code. */
-  set: (next: Partial<TimelineViewState>, options?: { by?: MovedBy }) => void;
+  /** `by: 'person'` for screen input; otherwise it counts as code. `run: 'wheel'` groups turns until the wheel rests. */
+  set: (next: Partial<TimelineViewState>, options?: ViewSetOptions) => void;
   /** Brings a bar into sight: its row, and the time only if too little of the bar is in view. False when no timeline is mounted, the bar's part of the time has not arrived, or it is on no row. */
   revealBar: (barId: string, options?: { by?: MovedBy }) => boolean;
   /** `frame`: with every drawn frame that moved. `settled`: once it has rested. Returns the way to stop. */
@@ -80,12 +90,19 @@ export class TimelineViewStore implements TimelineView {
   #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #target: ViewTarget | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
   readonly #listeners = { frame: new ViewNotice<TimelineViewState>(), settled: new ViewNotice<TimelineViewState>() };
   readonly #moves = new ViewNotice<TimelineMove>(false);
+  readonly #pendingMoves: TimelineMove[] = [];
+  #changing = 0;
+  #telling = false;
   #revision: string | null = null;
   #place: { part: number; wanted: string | null } = { part: 0, wanted: null };
+  #run: Run | null = null;
+  #handHeight: number;
+  readonly steps = new ViewSteps();
   readonly initial: TimelineViewState;
   constructor(initial: Partial<TimelineViewState> = {}) {
     this.initial = { time: null, topRowId: null, rowHeight: DEFAULT_ROW, ...initial };
     this.#state = this.#reported = this.initial;
+    this.#handHeight = this.initial.rowHeight === 'all' ? DEFAULT_ROW : this.initial.rowHeight;
   }
   /** The query this place belongs to; another one starts again from the initial view. */
   get revision(): string | null { return this.#revision; }
@@ -94,27 +111,133 @@ export class TimelineViewStore implements TimelineView {
     if (next === this.#revision) return;
     // Whoever has not heard of the last frame or rest hears of the next one instead, also when it stands at the same place.
     const cut = [this.#listeners.frame.stop(), this.#listeners.settled.stop()];
-    this.#revision = next;
-    this.#place = { part: 0, wanted: null };
-    if (this.#timer !== null || cut.includes(true)) this.#reported = null;
-    if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
+    this.during(() => {
+      if (this.#revision !== null) {
+        this.end(undefined, false);
+        this.steps.clear();
+        this.refreshSteps();
+        this.#handHeight = this.initial.rowHeight === 'all' ? DEFAULT_ROW : this.initial.rowHeight;
+      }
+      this.#revision = next;
+      this.#place = { part: 0, wanted: null };
+      if (this.#timer !== null || cut.includes(true)) this.#reported = null;
+      if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
+    });
   }
   get(): TimelineViewState { return this.#state; }
-  set(next: Partial<TimelineViewState>, { by = 'code' }: { by?: MovedBy } = {}): void {
-    if (this.#target) { this.#target.apply(next, by); return; }
-    if (next.topRowId !== undefined) this.#place = { part: 0, wanted: null };
-    this.moving('start', by, this.#state); this.report({ ...this.#state, ...next }); this.moving('end', by, this.#state);
+  set(next: Partial<TimelineViewState>, { by = 'code', run }: ViewSetOptions = {}): void {
+    if (this.#target) { this.#target.apply(next, by, run); return; }
+    this.during(() => {
+      this.begin(run ?? 'move', by);
+      if (next.topRowId !== undefined) this.#place = { part: 0, wanted: null };
+      const state = { ...this.#state, ...next };
+      if (run === 'wheel' && typeof next.rowHeight === 'number') state.rowHeight = handRowHeight(next.rowHeight);
+      this.report(state);
+      if (!run) this.end('move');
+    });
+  }
+  begin(kind: ViewRun, by: MovedBy = 'person'): void {
+    this.during(() => {
+      let run = this.#run;
+      if (kind === 'move' || kind === 'back' || run?.kind !== kind || run.by !== by) {
+        this.end();
+        const state = this.#read();
+        run = { kind, by, before: this.#effective() };
+        this.#run = run;
+        if (kind !== 'reveal') this.#notice('start', by, state);
+      }
+      if (kind === 'wheel') {
+        clearTimeout(run.timer);
+        run.timer = setTimeout(() => this.end('wheel'), WHEEL_REST_MS);
+      }
+    });
+  }
+  end(kind?: ViewRun, record = true): void {
+    this.during(() => {
+      const run = this.#run;
+      if (!run || (kind !== undefined && kind !== run.kind)) return;
+      this.#run = null;
+      clearTimeout(run.timer);
+      const state = this.#read();
+      if (record && run.by === 'person' && run.kind !== 'back') {
+        const trackTop = run.kind === 'move' || run.kind === 'reveal';
+        if (changed(this.#effective(run.before), this.#effective(), trackTop)) this.steps.record(run.before);
+      }
+      if (run.kind !== 'reveal') this.#notice('end', run.by, state);
+      this.refreshSteps();
+    });
+  }
+  endKey(code?: string): void {
+    const kind = this.#run?.kind;
+    if (kind?.startsWith('key:') && (code === undefined || kind === `key:${code}`)) this.end(kind);
+  }
+  /** A successful reveal reports each call, while the run keeps the first call's undo origin. */
+  reveal(by: MovedBy, apply: () => void): void {
+    this.during(() => {
+      this.begin('reveal', by);
+      this.#notice('start', by, this.#read());
+      try {
+        apply();
+      } finally {
+        this.#notice('end', by, this.#read());
+        this.refreshSteps();
+      }
+    });
+  }
+  #read() {
+    const state = this.#target?.read() ?? this.#state;
+    this.#state = state;
+    if (state.rowHeight !== 'all') this.#handHeight = state.rowHeight;
+    return state;
+  }
+  #effective(saved?: TimelineViewState) {
+    return this.#target?.effective(saved) ?? saved ?? this.#state;
+  }
+  refreshSteps() {
+    const run = this.#run;
+    let now: TimelineViewState | undefined;
+    const differs = (saved: TimelineViewState) => changed(this.#effective(saved), now ??= this.#effective(), true);
+    this.steps.refresh(differs, run?.kind === 'reveal' && run.by === 'person' && differs(run.before));
+  }
+  back(): Partial<TimelineViewState> | undefined {
+    this.end();
+    const now = this.#effective();
+    const before = this.steps.back(saved => changed(this.#effective(saved), now, true));
+    this.refreshSteps();
+    if (!before) return;
+    const next = difference(this.#effective(before), now);
+    if (next.topRowId !== undefined) next.topRowId = before.topRowId;
+    return next;
   }
   revealBar(barId: string, { by = 'code' }: { by?: MovedBy } = {}): boolean { return this.#target?.revealBar(barId, by) ?? false; }
   onMove(listener: (move: TimelineMove) => void): () => void { return this.#moves.subscribe(listener); }
   /** What stands now. A timeline that goes away before its next frame leaves it so; the listeners hear of it with that frame. */
-  keep(state: TimelineViewState): void { this.#state = state; }
+  keep(state: TimelineViewState): void {
+    this.#state = state;
+    if (state.rowHeight !== 'all') this.#handHeight = state.rowHeight;
+    this.refreshSteps();
+  }
   /** The part of the top row, and any row request to resolve when a box returns. */
   get place() { return this.#place; }
   set place(next: { part: number; wanted: string | null }) { this.#place = next; }
-  moving(phase: TimelineMove['phase'], by: MovedBy, state: TimelineViewState): void {
-    if (phase === 'end') this.keep(state);
-    this.#moves.send({ phase, by, state });
+  get handHeight(): number { return this.#handHeight; }
+  /** Tell every listener about the completed change before telling them about changes a listener made. */
+  during<T>(run: () => T): T {
+    this.#changing++;
+    try {
+      return run();
+    } finally {
+      this.#changing--;
+      if (!this.#changing && !this.#telling && this.#pendingMoves.length) {
+        this.#telling = true;
+        for (const move of this.#pendingMoves) this.#moves.send(move);
+        this.#pendingMoves.length = 0;
+        this.#telling = false;
+      }
+    }
+  }
+  #notice(phase: TimelineMove['phase'], by: MovedBy, state: TimelineViewState) {
+    this.#pendingMoves.push({ phase, by, state });
   }
   subscribe(listener: Listener, { when }: { when: 'frame' | 'settled' }): () => void {
     return this.#listeners[when].subscribe(listener);
@@ -126,7 +249,7 @@ export class TimelineViewStore implements TimelineView {
   }
   /** What the last frame showed. */
   report(state: TimelineViewState): void {
-    const last = this.#reported; this.#state = state;
+    const last = this.#reported; this.keep(state);
     if (last && last.time?.[0] === state.time?.[0] && last.time?.[1] === state.time?.[1] && last.topRowId === state.topRowId && last.rowHeight === state.rowHeight) return;
     this.#reported = state;
     this.#listeners.settled.stop();
@@ -137,9 +260,15 @@ export class TimelineViewStore implements TimelineView {
   }
 }
 
-/** A view that lives as long as the component that calls this. Keep it above whatever unmounts the timeline. */
-export function useTimelineView({ initial }: { initial?: Partial<TimelineViewState> } = {}): TimelineView {
-  return useState(() => new TimelineViewStore(initial))[0];
+/** A view that lives with its caller, or with its live main tab when given a per-screen key. */
+export function useTimelineView({ initial, tabKey }: { initial?: Partial<TimelineViewState>; tabKey?: string } = {}): TimelineView {
+  const display = useTabDisplay<TimelineViewStore>(`timeline-view:${tabKey ?? ''}`);
+  const owner = tabKey === undefined ? undefined : display?.keep;
+  const create = () => ({ owner, store: (owner && display?.left) || new TimelineViewStore(initial) });
+  const [kept, setKept] = useState(create);
+  if (kept.owner !== owner) setKept(create());
+  useLayoutEffect(() => { owner?.(kept.store); }, [owner, kept.store]);
+  return kept.store;
 }
 export function storeOf(view: TimelineView): TimelineViewStore {
   if (view instanceof TimelineViewStore) return view;

@@ -184,6 +184,20 @@ function findActionByBinding(
   return null;
 }
 
+export function keyBindingOf(event: ChartKeyEvent): string | null {
+  if (event.isComposing || event.keyCode === 229) return null;
+  const normalized = normalizeKeyCode(event.code, Boolean(event.shiftKey));
+  if (normalized === null) return null;
+  return formatBinding({
+    takes: 'key',
+    mod: Boolean(event.ctrlKey || event.metaKey),
+    shift: normalized.shift,
+    alt: Boolean(event.altKey),
+    held: null,
+    code: normalized.code,
+  });
+}
+
 /**
  * Maps a plain wheel, drag or key event plus optional held letter code to an action id, or `null`.
  * Trackpad pinch (`ctrlKey` wheel with no other modifier) answers the `Mod+Wheel` owner, else `time.zoom`,
@@ -201,18 +215,8 @@ export function actionOf(
   const validHeld = held !== null && isHeldLetterCode(held) ? held : null;
 
   if (event.kind === 'key') {
-    if (event.isComposing || event.keyCode === 229) return null;
-    const normalized = normalizeKeyCode(event.code, shift);
-    if (normalized === null) return null;
-    const binding = formatBinding({
-      takes: 'key',
-      mod,
-      shift: normalized.shift,
-      alt,
-      held: null,
-      code: normalized.code,
-    });
-    return findActionByBinding(bindings, binding);
+    const binding = keyBindingOf(event);
+    return binding === null ? null : findActionByBinding(bindings, binding);
   }
 
   if (event.kind === 'drag') {

@@ -155,16 +155,19 @@ const sums = sumTimelineRange(drawn, columnsByKey, basis, [from, to]);
 ### 분석용 시간선 (`Timeline`, `useTimelineView`)
 
 ```tsx
-const view = useTimelineView({ initial: { time: [from, to] } });
+const view = useTimelineView({ initial: { time: [from, to] }, tabKey: 'motions' });
 <Timeline ariaLabel="Motions" data={data} rows={rows} paint={paint} view={view} range={range} onRangeChange={setRange} />;
 ```
 
 - `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
 - `paint.palette[]`의 색마다 강조 색에는 `emphasis: true`, 일반 색에는 `emphasis: false`를 적는다. 같은 픽셀에 겹칠 때의 순위는 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)을 따른다.
-- 따라가는 패널은 `view.subscribe(listener, { when: 'settled' })`를, 이동 기록은 `view.onMove(({ phase, by, state }) => …)`를 쓴다. [보기 알림](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#보기-알림).
+- `tabKey`는 화면의 시간선마다 다른 이름이다. 주 탭을 바꿔도 그 탭이 살아 있는 동안 보기와 되돌리기 기록을 보존한다. 생략하면 훅을 부른 컴포넌트와 함께 끝난다.
+- 따라가는 패널은 `view.subscribe(listener, { when: 'settled' })`를, 이동 기록은 `view.onMove(({ phase, by, state }) => …)`를 쓴다. 변경이 끝난 뒤 받는 알림에서 `view.set`을 호출하는 방법은 [보기 알림](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#보기-알림)을 따른다.
 - 다른 화면 요소에서 막대를 찾아갈 때는 `view.revealBar(id)`를 쓴다. [행 위치 복원](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md#행-위치-복원).
+- 다른 차트의 휠을 이으려면 `view.set(next, { by: 'person', run: 'wheel' })`을 쓴다. 다음 휠에 쓸 보기는 그리기 전에도 `view.get()`으로 읽을 수 있다.
 - `leastSpan`(ms)은 보기가 가장 짧아질 수 있는 시간이다. 데이터보다 잘게 확대하면 빈 화면만 보이므로 데이터에 맞춰 준다. `view.set`으로 더 짧은 시간을 주면 가운데를 지키며 이만큼 넓힌다. 기본은 1ms다.
-- `gestureOf={(event, part) => …}`는 휠 한 번이나 누르기 하나가 무엇을 하는지 정한다. `part`는 `'plot'`·`'axis'`·`'names'`다. `'time.zoom'` 같은 `TimelineGesture`를 돌려주면 그 조작을 하고, `null`이면 페이지에 넘기며, `undefined`면 시간선의 기본 조작을 쓴다. 휠은 막대와 이름 위에서만 묻는다.
+- `gestureOf={(event, part) => …}`는 휠 한 번이나 누르기 하나가 무엇을 하는지 정한다. `part`는 `'plot'`·`'axis'`·`'names'`다. `'time.zoom'` 같은 `TimelineGesture`를 돌려주면 그 조작을 하고, `null`이면 페이지에 넘기며, `undefined`면 시간선의 기본 조작을 쓴다. 휠은 막대와 이름 위에서만 묻는다. `'press'`는 플롯에서 움직이지 않고 포인터를 놓을 때 막대를 고른다. 휠에서 `'press'`는 `null`과 같아서 보기를 움직이지 않고 스크롤을 넘긴다.
+- [차트 조작 목록](../../../../docs/contract/chart/16-16-chart-actions-and-keys.md)의 기본 키와 개인 설정을 읽는다. 도구 줄에서 현재 키와 보기 되돌리기를 제공한다. 시간 축과 행 이름을 끄는 동작과 되돌리기 키는 [시간선의 고정 조작](../../../../docs/contract/chart/16-16-chart-actions-and-keys.md#시간선의-고정-조작과-누른-글자)을 따른다.
 - `rows.groups`에 `{ id, label }`을 주면 `rows[].group`이 같은 행 위에 머리 줄(id `group:<id>`)이 생기고 접을 수 있다. 접으면 머리 줄에 모인 막대도 다른 행과 같은 규칙으로 줄을 나눈다. 같은 묶음의 행은 이어서 주고, 만들어질 머리 줄 id가 원본 행 id와 겹치지 않게 한다. 접힌 묶음은 시간선이 스스로 갖는다. 저장하는 화면은 `collapsedGroups`(묶음 id의 `Set`, 메모이즈)와 `onCollapsedGroupsChange`를 준다. 지금 없는 묶음의 id는 아무 일도 하지 않고 돌려주는 `Set`에 남는다.
 - `selectedBarId`와 `range`는 주지 않으면 시간선이 스스로 갖는다. `onRangeChange`는 끄는 동안에도 불린다.
 - 규칙은 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)이 맡는다.
