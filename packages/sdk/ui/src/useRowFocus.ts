@@ -25,7 +25,7 @@ const openedBy = (control: HTMLElement) => document.getElementById(control.getAt
  * it.
  *
  * The person is on a row from the moment the focus arrives on its control, or on what that control opened (`aria-controls`), or a
- * click there, until the focus arrives elsewhere or a new press or key begins. When the control of that row has left, at once or after
+ * click or submit happens there, until one of these happens elsewhere or a new press or key begins. When the control of that row has left, at once or after
  * a server answer, and nobody has the focus, the focus moves in that same commit. A held key removes one row: until it is released
  * its repeats press neither the next row nor `fallback`.
  */
@@ -38,27 +38,28 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
   useLayoutEffect(() => {
     const rowOf = (target: EventTarget | null) => target instanceof Node
       && [...controls.current].find(control => control.contains(target) || openedBy(control)?.contains(target)) || null;
-    const arrive = (target: Element | null) => {
+    /** The person is now on the row of `target`, or on none. */
+    const moveTo = (target: EventTarget | null) => {
       last.current = rowOf(target);
       if (last.current) record();
     };
-    const onPress = () => { last.current = null; };
-    const onKey = (event: KeyboardEvent) => { if (isKeyPress(event)) onPress(); };
-    const onClick = (event: MouseEvent) => {
-      const row = rowOf(event.target);
-      if (row) { last.current = row; record(); }
-    };
-    arrive(document.activeElement);
-    const stopListening = listenForFocusClaim(document, arrive);
+    const onPress = () => { moveTo(null); };
+    const onKey = (event: KeyboardEvent) => { if (isKeyPress(event)) moveTo(null); };
+    const onActivate = (event: Event) => { moveTo(event.target); };
+    moveTo(document.activeElement);
+    // A press or key that claims a focus kept for nobody is no arrival.
+    const stopListening = listenForFocusClaim(document, (target, held) => { moveTo(held ? null : target); });
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onKey, true);
-    document.addEventListener('click', onClick, true);
+    document.addEventListener('click', onActivate, true);
+    document.addEventListener('submit', onActivate, true);
     return () => {
       last.current = null;
       stopListening();
       document.removeEventListener('pointerdown', onPress, true);
       document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('click', onActivate, true);
+      document.removeEventListener('submit', onActivate, true);
     };
   }, []);
   useLayoutEffect(() => {

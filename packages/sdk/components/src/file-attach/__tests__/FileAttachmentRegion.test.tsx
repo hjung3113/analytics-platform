@@ -1000,10 +1000,12 @@ describe('an unsent delete reason (#4801)', () => {
 });
 
 it.each([
-  ['the middle file', 'b.csv', 'c.csv 삭제', 'dialog'],
-  ['the last file', 'c.csv', 'b.csv 삭제', 'dialog'],
-  ['the middle file', 'b.csv', 'c.csv 삭제', 'row'],
-] as const)('after %s is deleted through its dialog, focus is on the next file, else the previous one (#5063): %s, %s, %s first', async (_, name, target, first) => {
+  ['the middle file', 'b.csv', 'c.csv 삭제', 'dialog', 'button'],
+  ['the last file', 'c.csv', 'b.csv 삭제', 'dialog', 'button'],
+  ['the middle file', 'b.csv', 'c.csv 삭제', 'row', 'button'],
+  ['the middle file', 'b.csv', 'c.csv 삭제', 'dialog', 'Ctrl+Enter'],
+  ['the middle file', 'b.csv', 'c.csv 삭제', 'row', 'Ctrl+Enter'],
+] as const)('after %s is deleted through its dialog, focus is on the next file, else the previous one (#5063): %s, %s, %s first, by %s', async (_, name, target, first, by) => {
   const all = ['a.csv', 'b.csv', 'c.csv'].map(fileName => ({ ...existing, id: fileName, fileName }));
   const view = (files: typeof all) => <StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
     {deleteRegion(remove, { files })}
@@ -1014,8 +1016,12 @@ it.each([
   const { rerender } = render(view(all));
   act(() => screen.getByRole('button', { name: `${name} 삭제` }).focus());
   const dialog = await openDelete(`${name} 삭제`);
-  fireEvent.change(dialog.getByRole('textbox', { name: /사유/ }), { target: { value: deleteDraft } });
-  await act(async () => { fireEvent.click(dialog.getByRole('button', { name: '삭제' })); });
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  await act(async () => {
+    if (by === 'button') fireEvent.click(dialog.getByRole('button', { name: '삭제' }));
+    else { reason.focus(); fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true }); }
+  });
   await act(async () => { await new Promise(done => { setTimeout(done, 0); }); });
   if (first === 'dialog') await act(async () => { left(); });
   expect(screen.getByRole('button', { name: target })).toHaveFocus();

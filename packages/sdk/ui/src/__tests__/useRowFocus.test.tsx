@@ -290,59 +290,79 @@ describe('useRowFocus (#5063)', () => {
   });
 
   /**
-   * Every order of two things (`AP_ROW_FOCUS_ORDERS=3` for three) a browser reports while the server has not answered, after «remove a» was pressed.
-   * The person is on a row from the moment the focus arrives on its control or its control is clicked, until a new press or key begins
-   * or the focus arrives elsewhere. Only that row, once it has left with nobody having the focus, hands the focus on.
+   * Every order of two things (`AP_ROW_FOCUS_ORDERS=3` for three) a browser reports while the server has not answered, after the
+   * control of row a, or the form it opened, was used to remove it.
+   * The person is on a row from the moment the focus arrives there or a click or submit happens there, until one of these happens
+   * elsewhere or a new press or key begins. Only that row, once it has left with nobody having the focus, hands the focus on.
    */
-  it.each([true, false])('hands the focus on only for the row the person is still on, in every order of events (in a focus home: %s)', inHome => {
-    function Page({ rows }: { rows: string[] }) {
+  it.each([
+    ['its button', true], ['its button', false], ['the home in its form', true], ['the home in its form', false],
+  ] as const)('hands the focus on only for the row the person is still on, in every order of events (from %s, in a focus home: %s)', async (start, inHome) => {
+    function Page({ rows, sending = false }: { rows: string[]; sending?: boolean }) {
       const home = useFocusHome<HTMLDivElement>();
+      const inForm = useFocusHome<HTMLDivElement>();
       const control = useRowFocus();
-      return <><div {...(inHome ? home : {})}>{rows.map(row => <button key={row} type="button" ref={control} aria-label={`remove ${row}`} />)}</div>
-        <button type="button">elsewhere</button><p>empty</p></>;
+      return <><div {...(inHome ? home : {})}>{rows.map(row => <button key={row} type="button" ref={control} aria-label={row} aria-controls={`form-${row}`} />)}</div>
+        {rows.includes('a') && <form id="form-a"><div {...inForm}><input aria-label="reason" disabled={sending} /></div></form>}
+        <button type="button" aria-label="elsewhere" /><p aria-label="empty" /></>;
     }
-    const at = (row: string) => document.querySelector<HTMLElement>(`[aria-label="remove ${row}"]`)!;
-    const place = (name: string) => name === 'empty' ? document.querySelector('p')! : at(name);
+    const at = (name: string) => document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
+    const form = () => document.querySelector('form')!;
+    const rowOf = (name: string) => name === 'reason' ? 'a' : /^[abc]$/.test(name) ? name : null;
     type Person = { on: string | null };
     const arrive = (name: string) => (person: Person) => {
-      const to = name === 'elsewhere' ? button(name) : at(name);
-      if (document.activeElement === to) return;
-      to.focus();
-      person.on = name === 'elsewhere' ? null : name;
+      if (document.activeElement === at(name) || at(name).matches(':disabled')) return;
+      at(name).focus();
+      person.on = rowOf(name);
     };
-    const down = (name: string) => (person: Person) => { fireEvent.pointerDown(place(name)); person.on = null; };
-    const click = (name: string) => (person: Person) => {
-      fireEvent.click(at(name));
-      person.on = name;
-    };
-    const drop = () => { if (document.activeElement?.matches('button')) (document.activeElement as HTMLElement).blur(); };
+    const down = (name: string) => (person: Person) => { fireEvent.pointerDown(at(name)); person.on = null; };
+    const click = (name: string) => (person: Person) => { fireEvent.click(at(name)); person.on = rowOf(name); };
     const key = (init: KeyboardEventInit, begins: boolean) => (person: Person) => {
       fireEvent.keyDown(document.activeElement!, init);
       if (begins) person.on = null;
     };
     const events: Record<string, (person: Person) => void> = {
-      'focus a': arrive('a'), 'focus b': arrive('b'), 'focus elsewhere': arrive('elsewhere'),
-      'press empty': down('empty'), 'press b': down('b'), 'click a': click('a'), 'click b': click('b'), 'focus to nobody': drop,
+      'focus a': arrive('a'), 'focus b': arrive('b'), 'focus the form': arrive('reason'), 'focus elsewhere': arrive('elsewhere'),
+      'focus to nobody': () => { if (document.activeElement?.matches('button, input')) (document.activeElement as HTMLElement).blur(); },
+      'press empty': down('empty'), 'press b': down('b'),
+      'click a': click('a'), 'click b': click('b'), 'click empty': click('empty'), 'click elsewhere': click('elsewhere'),
+      'submit the form': person => { fireEvent.submit(form()); person.on = 'a'; },
       key: key({ key: 'ArrowDown' }, true), repeat: key({ key: 'Enter', repeat: true }, false), shift: key({ key: 'Shift' }, false),
     };
     const names = Object.keys(events);
     const wrong: string[] = [];
+    let orders = 0;
     for (const first of names) for (const second of names) for (const third of process.env.AP_ROW_FOCUS_ORDERS === '3' ? names : [null]) for (const left of ['a', 'ab']) {
+      orders += 1;
       const view = render(<Page rows={['a', 'b', 'c']} />);
       const person: Person = { on: 'a' };
-      at('a').focus();
-      fireEvent.keyDown(at('a'), { key: 'Enter' });
-      fireEvent.click(at('a'));
+      if (start === 'its button') {
+        at('a').focus();
+        fireEvent.keyDown(at('a'), { key: 'Enter' });
+        fireEvent.click(at('a'));
+      } else {
+        const field = at('reason'), parent = field.parentNode!;
+        field.focus();
+        fireEvent.keyDown(field, { key: 'Enter' });
+        fireEvent.submit(form());
+        view.rerender(<Page rows={['a', 'b', 'c']} sending />);
+        // As a browser does for a control that gets disabled; jsdom leaves the focus on it.
+        field.dispatchEvent(new FocusEvent('blur'));
+        field.remove();
+        parent.append(field);
+        for (let turn = 0; turn < 4; turn += 1) await Promise.resolve();
+        if (document.activeElement !== parent) throw new Error('the home in the form does not hold the focus');
+      }
       for (const name of [first, second, third]) if (name) act(() => { events[name]!(person); });
-      const before = document.activeElement;
-      const vacant = !(before instanceof HTMLButtonElement) || left.includes(before.getAttribute('aria-label')?.at(-1) ?? '-');
+      const before = document.activeElement?.getAttribute('aria-label') ?? null;
+      const stays = before === 'elsewhere' || before === 'c' || (before === 'b' && left === 'a');
       const rows = ['a', 'b', 'c'].filter(row => !left.includes(row));
       view.rerender(<Page rows={rows} />);
-      const expected = person.on && left.includes(person.on) && vacant ? `remove ${rows[0]}` : vacant ? null : before!.getAttribute('aria-label') ?? 'elsewhere';
-      const now = document.activeElement instanceof HTMLButtonElement ? focused() : null;
+      const expected = stays ? before : person.on && left.includes(person.on) ? rows[0] : null;
+      const now = document.activeElement?.getAttribute('aria-label') ?? null;
       if (now !== expected) wrong.push(`${[first, second, third].filter(Boolean).join(' > ')}, ${left} leaves: ${now}, not ${expected}`);
-      view.unmount();
+      cleanup();
     }
-    expect(wrong.slice(0, 5), `${wrong.length} orders`).toEqual([]);
+    expect(wrong.slice(0, 5), `${wrong.length} of ${orders} orders`).toEqual([]);
   }, 60_000);
 });
