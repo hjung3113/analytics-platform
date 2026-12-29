@@ -653,12 +653,7 @@ export const shell = [
   testEntryOverride(SHELL_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
-  focusUnclaimed({
-    'src/frame/AppShell.tsx': OPEN_FOCUS_WORK,
-    'src/frame/SideScreenCard.tsx': OPEN_FOCUS_WORK,
-    'src/frame/TabDock.tsx': OPEN_FOCUS_WORK,
-    'src/tabs/WindowTabs.tsx': OPEN_FOCUS_WORK,
-  }),
+  focusUnclaimed(),
   directLocaleFormat(),
   NON_NULL,
   switchExhaustiveness,
