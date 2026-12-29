@@ -1,4 +1,5 @@
 import type { ScatterSpec, TimeScatterSpec } from './AnalysisChart';
+import { measureChartText, type ChartTextFont } from './chartTextMeasure';
 import { MINUTE_MS } from './chartTimeLabels';
 import { timelineTicks } from './timeline/timelineTicks';
 
@@ -9,24 +10,76 @@ export const isTimeScatter = (spec: ScatterSpec | TimeScatterSpec): spec is Time
 /** Room beside the outermost times. */
 const PADDING = 0.05;
 /** A plot that was not drawn yet has no width: the first drawing takes this one, and the next its own. */
-const FIRST_WIDTH = 480;
+export const FIRST_WIDTH = 480;
 
-/** The time axis of a scatter: all of the given times, with the ticks and the texts of a timeline. */
-export function scatterTimeAxis(times: readonly number[], width = FIRST_WIDTH) {
+/** Alignment tolerance in CSS px between the scatter box and the timeline outer box. */
+const ALIGN_TOLERANCE_PX = 1;
+
+export type AlignedGrid = { left: number; right: number };
+type PlotPlace = { boxLeft: number; boxWidth: number; plotLeft: number; plotWidth: number };
+/** Declared on the `axisLabel` of a scatter that follows a view: every pass of the engine asks for the period and the place. */
+export type FitTime = {
+  time: () => readonly [number, number] | null;
+  place: () => PlotPlace | null;
+  grid: { left: number; right: number; containLabel: boolean };
+};
+/** What the last pass drew, by the element of the chart. */
+export const drawnTimes = new WeakMap<object, { time: readonly [number, number] | null; aligned: AlignedGrid | null }>();
+
+export function alignedGrid(dom: HTMLElement, plot: PlotPlace | null): AlignedGrid | null {
+  if (!plot || !dom.isConnected) return null;
+  const box = dom.getBoundingClientRect();
+  if (box.width <= 0 || Math.abs(box.left - plot.boxLeft) > ALIGN_TOLERANCE_PX || Math.abs(box.width - plot.boxWidth) > ALIGN_TOLERANCE_PX) return null;
+  return {
+    left: Math.max(0, Math.round(plot.plotLeft - box.left)),
+    right: Math.max(0, Math.round(box.left + box.width - plot.plotLeft - plot.plotWidth)),
+  };
+}
+
+/** The drawn time range of a scatter: the given `range` when valid, otherwise all of the given times with 5 % padding. */
+export function scatterTimeRange(times: readonly number[], range?: readonly [number, number] | null): readonly [number, number] | null {
+  if (range && isDate(range[0]) && isDate(range[1]) && range[0] < range[1]) return [range[0], range[1]];
   let from = Infinity, to = -Infinity;
   for (const time of times) { if (!isDate(time)) continue; from = Math.min(from, time); to = Math.max(to, time); }
-  if (from > to) return {};
+  if (from > to) return null;
   // Times are counted from 1970, so a part of the time itself, as other numbers take it, would be years.
   const room = from === to ? MINUTE_MS / 2 : (to - from) * PADDING;
-  const min = Math.max(-LAST_DATE_MS, from - room), max = Math.min(LAST_DATE_MS, to + room);
+  return [Math.max(-LAST_DATE_MS, from - room), Math.min(LAST_DATE_MS, to + room)];
+}
+
+/** The time axis of a scatter: the given `range` when valid, otherwise all of the given times, with the ticks and the texts of a timeline. */
+export function scatterTimeAxis(
+  times: readonly number[],
+  width = FIRST_WIDTH,
+  range?: readonly [number, number] | null,
+  rightEdgeFont?: ChartTextFont,
+) {
+  const bounds = scatterTimeRange(times, range);
+  if (!bounds) return {};
+  const [min, max] = bounds;
   let ticks = timelineTicks([min, max], width, undefined);
   // One time alone gives no scale: a narrow plot takes the ticks of a wider one. Texts that then meet are left out by `hideOverlap`.
-  for (let times = 2; ticks.length < 2 && times <= 4; times++) ticks = timelineTicks([min, max], width * times, undefined);
+  for (let mult = 2; ticks.length < 2 && mult <= 4; mult++) ticks = timelineTicks([min, max], width * mult, undefined);
+  const last = ticks.at(-1);
+  // ECharts treats a lone tick as the first label, even at the right edge.
+  const alignLast = rightEdgeFont && last
+    && measureChartText(last.text, rightEdgeFont) / 2 > width * ((max - last.time) / (max - min));
   const customValues = ticks.map(({ time }) => time), tickTexts = ticks.map(({ text }) => text);
   const indexByTime = new Map(customValues.map((time, index) => [time, index]));
   // `tickTexts` is not read by ECharts; `sameDrawing` compares it so text-only width changes replace the held option.
   return {
-    min, max, axisTick: { customValues },
-    axisLabel: { customValues, tickTexts, hideOverlap: true, showMinLabel: undefined, showMaxLabel: undefined, formatter: (time: number) => tickTexts[indexByTime.get(time) ?? -1] ?? '' },
+    min,
+    max,
+    axisTick: { customValues },
+    axisLabel: {
+      customValues,
+      tickTexts,
+      hideOverlap: true,
+      showMinLabel: undefined,
+      showMaxLabel: undefined,
+      alignMinLabel: alignLast && ticks.length === 1 ? 'right' as const : undefined,
+      alignMaxLabel: alignLast && ticks.length > 1 ? 'right' as const : undefined,
+      formatter: (time: number) => tickTexts[indexByTime.get(time) ?? -1] ?? '',
+    },
   };
 }

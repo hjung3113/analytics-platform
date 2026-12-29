@@ -13,7 +13,7 @@ import { useBrushDrag } from './brushDrag';
 import { brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
 import { absentLabel, absentStates } from './chartApplicability';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
+import { useI18n, useMessages, usePlatformOptional, usePreferenceController, usePreferenceState } from '@ap/kernel';
 import { Button, Checkbox, cn, isFocusUnclaimed } from '@ap/ui';
 import type { Assessment, Reaggregation } from '@ap/contracts';
 import { CHART_MESSAGES } from './messages';
@@ -33,6 +33,9 @@ import { DonutCentre, DonutLegendLabel } from './DonutTexts';
 import { buildHeatmapOption, heatmapColumnTimes, heatmapRamp, type HeatmapCategory, type HeatmapCell, type HeatmapSpec } from './heatmapOption';
 import { heatmapMinCanvasHeight } from './analysisChartGeometry';
 import { isTimeScatter } from './scatterTimeAxis';
+import { bindScatterTimeView, type ScatterTimeViewBinding } from './scatterTimeView';
+import { chartKeymap, readChartKeys } from './input/chartKeymap';
+import type { TimelineView } from './timeline/timelineView';
 import { drawsOlderOption, usePlotFit } from './usePlotFit';
 import { HeatmapColumnAxisContext, HeatmapGridContext, chartGridRect, heatmapHoverByDom, heatmapTooltipPosition, isHeatmapSizedByEngine, visibleHeatmapRows } from './heatmapGridContext';
 import { CHART_HEIGHTS, CHART_MARKS } from './chartMarks';
@@ -154,7 +157,11 @@ export type ScatterSpec = ChartReferenceOptions & {
   };
 };
 /** A scatter over time: the `x` of the points and of the marks on that axis is epoch ms, as the bars of a `Timeline` have it, so there is no unit. */
-export type TimeScatterSpec = Omit<ScatterSpec, 'xUnit' | 'xCategories'> & { xType: 'time'; xUnit?: undefined; xCategories?: undefined };
+export type TimeScatterSpec = Omit<ScatterSpec, 'xUnit' | 'xCategories'> & {
+  xType: 'time'; xUnit?: undefined; xCategories?: undefined;
+  /** Shows the same period as this timeline view (`useTimelineView`), outside React. Omitted, all points. */
+  timeView?: TimelineView;
+};
 export type BoxStats = {
   /** Caller-owned whisker endpoints: extrema for minMax, outermost inliers within Tukey fences for tukey. */
   min: number; q1: number; median: number; q3: number; max: number; outliers?: number[]; n?: number;
@@ -255,6 +262,8 @@ export type AnalysisChartProps = ChartChromeOptions & {
   exportActions?: ChartExportActionsPolicy;
 };
 
+const CHART_KEYS_PREFERENCE = ['chartKeys'] as const;
+
 export function AnalysisChart(p: AnalysisChartProps) {
   return p.spec.kind === 'sankey' ? <LazySankeyChart {...p} spec={p.spec} /> : <CategoryChart {...p} spec={p.spec} />;
 }
@@ -328,6 +337,12 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   );
   const topN = spec.kind === 'topNBar';
   const timed = spec.kind === 'scatter' && isTimeScatter(spec);
+  const timeView = timed ? spec.timeView : undefined;
+  const account = usePreferenceController();
+  usePreferenceState(timeView ? account : null, CHART_KEYS_PREFERENCE);
+  const chartKeys = timeView ? account?.get('chartKeys') : undefined;
+  const scatterKeymap = useMemo(() => chartKeymap(readChartKeys(chartKeys)), [chartKeys]);
+  const scatterTimeBinding = useRef<ScatterTimeViewBinding | null>(null);
   useEffect(() => {
     if (topN && !unit) warnMissingChartUnit(p.chartId);
   }, [p.chartId, unit, topN]);
@@ -572,7 +587,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
   }, [plotShown, panelShown, spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, timePlot, topNSplit, topN, axisNames, cellText, valueText, unit, textWidths, shareOf, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip, fitted]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
-  const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
+  const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`, timeView);
   /** The engine width of the last Top N measurement. A report of that same width moved nothing: what a drawing changed comes with `finished`. */
   const measuredWidth = useRef<number>(undefined);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. */
@@ -587,6 +602,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       return;
     }
     if (timed) {
+      if (timeView) return;
       const plot = drawsOlderOption(instance, option) ? undefined : chartGridRect(instance)?.width;
       if (plot) takeTimePlot(instance, plot, plot);
       return;
@@ -595,10 +611,24 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     const rect = spec.kind === 'heatmap' ? chartGridRect(instance) : undefined;
     if (!rect) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [panelVisible, spec.kind, timed, takeTimePlot, topN, takeTopNSplit, option]);
+  }, [panelVisible, spec.kind, timed, timeView, takeTimePlot, topN, takeTopNSplit, option]);
   useEffect(() => {
     measureGrid(chart.current);
   }, [option, instanceReady, measureGrid]);
+  const hasTimeScatter = extended?.timeScatter !== undefined;
+  useEffect(() => {
+    const instance = chart.current;
+    if (!timeView || !hasTimeScatter || empty || !instance || instance.isDisposed?.()) return;
+    const binding = bindScatterTimeView(instance, timeView);
+    scatterTimeBinding.current = binding;
+    return () => {
+      binding.destroy();
+      if (scatterTimeBinding.current === binding) scatterTimeBinding.current = null;
+    };
+  }, [timeView, hasTimeScatter, empty, instanceReady]);
+  useEffect(() => {
+    scatterTimeBinding.current?.setKeymap(scatterKeymap);
+  }, [scatterKeymap, timeView, hasTimeScatter, instanceReady]);
   const summary = extended?.summary ?? (spec.kind === 'heatmap'
     ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, noDataLabel: m('chartNoData').toLowerCase(), unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? nullLabel.toLowerCase() })
     : m('chartDonutSummary', { count: rows.length, total: valueWithUnit(format(total), unit) }));
