@@ -6,7 +6,7 @@ import { SurveyDetail } from '../../../../test/host-adapters/features/surveys/co
 import { SurveyDetailRoute } from '../../../../test/surveys-host/detail';
 import { CreateSurveyDialog, SurveysIndexRoute } from '../../../../test/surveys-host/screen';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import {
   type RouterHistory,
   RouterProvider,
@@ -22,10 +22,12 @@ import * as React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { SurveyStatusBadge } from '../../components/SurveyStatusBadge';
-import { SurveyBuilder } from '../../components/builder/SurveyBuilder';
+import { SurveyBuilder as RawSurveyBuilder } from '../../components/builder/SurveyBuilder';
 import { SurveyList } from '../../components/list/SurveyList';
-import { useSurveys } from '../../hooks/useSurveys';
+import { surveyKeys, useSurvey, useSurveys } from '../../hooks/useSurveys';
+import type { SurveyRead } from '../../policy/resultsReadDenial';
 import type { Survey, SurveyQuestion } from '../../types';
+import { useConfirmedQueryValue } from '../../../../lib/query/useConfirmedQueryValue';
 
 const {
   apiClient,
@@ -115,7 +117,6 @@ const QUESTION_ID_1 = '00000000-0000-4000-8000-000000000011';
 const QUESTION_ID_2 = '00000000-0000-4000-8000-000000000012';
 const QUESTION_ID_3 = '00000000-0000-4000-8000-000000000013';
 const QUESTION_CREATED_ID = '00000000-0000-4000-8000-000000000014';
-const SERVER_QUESTION_1_ID = '00000000-0000-4000-8000-000000000101';
 
 function question(id: string, prompt: string, sortOrder: number): SurveyQuestion {
   return {
@@ -151,7 +152,6 @@ const backendQuestionInputOracle = z
     branch_trigger_option_key: z.string().min(1).nullable().optional(),
   })
   .strict();
-const SERVER_CREATED_QUESTION_ID = '33333333-3333-4333-8333-333333333333';
 
 function parseBackendQuestionInput(input: unknown) {
   const parsed = backendQuestionInputOracle.parse(input);
@@ -179,9 +179,10 @@ function installQuestionServerOracle(
   initialQuestions: SurveyQuestion[],
   options: { rejectFirstPatchFor?: string } = {},
 ) {
-  const saved = new Map(initialQuestions.map((question) => [question.id, { ...question }]));
+  let savedQuestions = initialQuestions.map((question) => ({ ...question }));
   const surveyId = initialQuestions[0]?.survey_id ?? SURVEY_ID;
-  let rejectedFirstPatch = false;
+  let version = 1;
+  let rejectedOnce = false;
 
   const validateBranches = (questions: SurveyQuestion[]) => {
     for (const child of questions) {
@@ -199,88 +200,51 @@ function installQuestionServerOracle(
     }
   };
 
-  const fromInput = (id: string, input: ReturnType<typeof parseBackendQuestionInput>) =>
-    ({
-      id,
-      survey_id: surveyId,
-      kind: input.kind,
-      prompt: input.prompt,
-      is_required: input.is_required ?? false,
-      options: input.options ?? null,
-      rating_min: input.rating_min ?? null,
-      rating_max: input.rating_max ?? null,
-      rating_low_label: input.rating_low_label ?? null,
-      rating_high_label: input.rating_high_label ?? null,
-      sort_order: input.sort_order ?? 0,
-      branch_depth: input.branch_parent_question_id ? 1 : 0,
-      branch_parent_question_id: input.branch_parent_question_id ?? null,
-      branch_trigger_option_key: input.branch_trigger_option_key ?? null,
-    }) satisfies SurveyQuestion;
-
   apiClient.mockImplementation(
     async (method: string, path: string, request?: { body?: unknown }) => {
-      if (method === 'POST' && path === `/surveys/${surveyId}/questions`) {
-        const input = parseBackendQuestionInput(request?.body);
-        const created = fromInput(SERVER_CREATED_QUESTION_ID, input);
-        validateBranches([...saved.values(), created]);
-        saved.set(SERVER_CREATED_QUESTION_ID, created);
-        return { data: { id: SERVER_CREATED_QUESTION_ID } };
-      }
-
-      const questionId = path.match(/^\/surveys\/[^/]+\/questions\/([^/]+)$/)?.[1];
-      if (method === 'PATCH' && questionId && questionId !== 'reorder') {
-        if (questionId === options.rejectFirstPatchFor && !rejectedFirstPatch) {
-          rejectedFirstPatch = true;
+      if (method === 'PUT' && path === `/surveys/${surveyId}/draft`) {
+        if (options.rejectFirstPatchFor && !rejectedOnce) {
+          rejectedOnce = true;
           throw new Error('422: rejected once');
         }
-        const existing = saved.get(questionId);
-        if (!existing) throw new Error('404: question not found');
-        const input = parseBackendQuestionInput(request?.body);
-        let updated: SurveyQuestion = {
-          ...existing,
-          kind: input.kind,
-          prompt: input.prompt,
-          is_required: input.is_required ?? existing.is_required,
-          options: input.options ?? existing.options,
-          rating_min: input.rating_min ?? existing.rating_min,
-          rating_max: input.rating_max ?? existing.rating_max,
-          rating_low_label: input.rating_low_label ?? existing.rating_low_label,
-          rating_high_label: input.rating_high_label ?? existing.rating_high_label,
-          sort_order: input.sort_order ?? existing.sort_order,
+        const body = request?.body as {
+          title: string;
+          description: string | null;
+          questions: Array<Record<string, unknown> & { id: string }>;
         };
-        if (input.kind !== 'single_choice' && input.kind !== 'multiple_choice')
-          updated = { ...updated, options: null };
-        if (input.branch_parent_question_id === null) {
-          updated = {
-            ...updated,
-            branch_depth: 0,
-            branch_parent_question_id: null,
-            branch_trigger_option_key: null,
+        const nextQuestions: SurveyQuestion[] = body.questions.map((raw, sortOrder) => {
+          const { id, ...rest } = raw;
+          const input = parseBackendQuestionInput(rest);
+          return {
+            id,
+            survey_id: surveyId,
+            kind: input.kind,
+            prompt: input.prompt,
+            is_required: input.is_required ?? false,
+            options: input.options ?? null,
+            rating_min: input.rating_min ?? null,
+            rating_max: input.rating_max ?? null,
+            rating_low_label: input.rating_low_label ?? null,
+            rating_high_label: input.rating_high_label ?? null,
+            sort_order: sortOrder,
+            branch_depth: input.branch_parent_question_id ? 1 : 0,
+            branch_parent_question_id: input.branch_parent_question_id ?? null,
+            branch_trigger_option_key: input.branch_trigger_option_key ?? null,
           };
-        } else if (input.branch_parent_question_id) {
-          updated = {
-            ...updated,
-            branch_depth: 1,
-            branch_parent_question_id: input.branch_parent_question_id,
-            branch_trigger_option_key:
-              input.branch_trigger_option_key ?? existing.branch_trigger_option_key,
-          };
-        }
-        validateBranches(
-          [...saved.values()].map((question) => (question.id === questionId ? updated : question)),
-        );
-        saved.set(questionId, updated);
-        return { data: { id: questionId } };
-      }
-
-      if (method === 'DELETE' && questionId) {
-        if (
-          [...saved.values()].some((question) => question.branch_parent_question_id === questionId)
-        )
-          throw new Error('422: question has branches');
-        if (!saved.has(questionId)) throw new Error('404: question not found');
-        saved.delete(questionId);
-        return { data: { id: questionId } };
+        });
+        validateBranches(nextQuestions);
+        savedQuestions = nextQuestions;
+        version += 1;
+        return {
+          data: {
+            ...survey,
+            id: surveyId,
+            title: body.title,
+            description: body.description,
+            questions: savedQuestions,
+            updated_at: `2026-07-20T00:00:${String(version).padStart(2, '0')}.000Z`,
+          },
+        };
       }
 
       return { data: { id: QUESTION_ID_1 } };
@@ -326,11 +290,53 @@ const survey: Survey = {
     },
   ],
 };
+let hostServerState: { survey: Survey; version: number } | null = null;
+
+function SurveyBuilder(
+  { survey, ...props }: Omit<React.ComponentProps<typeof RawSurveyBuilder>, 'sharedRead'> & { survey: Survey },
+) {
+  const surveyId = survey.id;
+  const initializedRef = React.useRef<Survey | null>(null);
+  if (initializedRef.current !== survey) {
+    initializedRef.current = survey;
+    hostServerState = {
+      survey: {
+        ...survey,
+        ...(survey.status === 'draft' && survey.outcome_task_link === undefined
+          ? { outcome_task_link: null }
+          : {}),
+      },
+      version: 1,
+    };
+  }
+  const query = useSurvey(surveyId);
+  const selectSurvey = React.useCallback((read: SurveyRead<Survey>) => read.data, []);
+  const confirmed = useConfirmedQueryValue<SurveyRead<Survey>, Survey>(
+    surveyKeys.detail(surveyId),
+    selectSurvey,
+  );
+  const [opened, setOpened] = React.useState(false);
+  if (!opened && confirmed.state === 'known') setOpened(true);
+  if (!opened || !query.data) return null;
+  return (
+    <RawSurveyBuilder
+      {...props}
+      sharedRead={confirmed.state === 'known' ? confirmed : { ...confirmed, value: query.data }}
+    />
+  );
+}
+
 function renderWithQuery(node: React.ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+}
+
+async function renderBuilder(node: React.ReactElement) {
+  const view = renderWithQuery(node);
+  await screen.findByTestId('survey-builder');
+  return view;
 }
 
 function renderDetailWithRouter(
@@ -371,19 +377,61 @@ function renderDetailWithRouter(
 function renderBuilderRouteWithRouter(
   history: RouterHistory = createMemoryHistory({ initialEntries: ['/builder'] }),
 ) {
+  let latestSurvey: Survey = structuredClone(survey);
+  let readSeq = 1;
+  let version = 1;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  client.setQueryData(['surveys', survey.id], { data: latestSurvey, readStartedAt: readSeq });
+  const baseRead = apiRequest.getMockImplementation();
+  apiRequest.mockImplementation(async (method: string, path: string, schema: unknown, options: unknown) => {
+    if (method === 'GET' && path === `/surveys/${SURVEY_ID}`) {
+      return { data: structuredClone(latestSurvey) };
+    }
+    return baseRead?.(method, path, schema, options);
+  });
+  const baseImpl = apiClient.getMockImplementation();
+  apiClient.mockImplementation(async (method: string, path: string, opts?: { body?: unknown }) => {
+    const result = baseImpl ? await baseImpl(method, path, opts) : { data: latestSurvey };
+    if (method === 'PUT' && path === `/surveys/${SURVEY_ID}/draft`) {
+      const body = (opts?.body ?? {}) as { title?: string; description?: string | null };
+      latestSurvey = {
+        ...latestSurvey,
+        ...(body.title !== undefined ? { title: body.title } : {}),
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        updated_at: `2026-07-20T00:00:${String(++version).padStart(2, '0')}.000Z`,
+      };
+      return { data: structuredClone(latestSurvey) };
+    }
+    if (method === 'POST' && path === `/surveys/${SURVEY_ID}/open`) {
+      latestSurvey = { ...latestSurvey, status: 'open' };
+      return { data: structuredClone(latestSurvey) };
+    }
+    return result;
   });
   routeQueryStubs.search = { builder: true };
   routeQueryStubs.manageGate = () => ({ canManage: true });
   routeQueryStubs.surveys = () => ({ data: [], isPending: false });
   routeQueryStubs.survey = () => ({
-    data: survey,
+    data: latestSurvey,
     isLoading: false,
     isError: false,
     isSuccess: true,
     isFetching: false,
+    isFetchedAfterMount: true,
   });
+  function SurveyCacheObserver({ children }: { children: React.ReactNode }) {
+    useQuery({
+      queryKey: ['surveys', survey.id],
+      queryFn: async () => {
+        readSeq += 1;
+        return { data: structuredClone(latestSurvey), readStartedAt: readSeq };
+      },
+      staleTime: Number.POSITIVE_INFINITY,
+    });
+    return children;
+  }
   const root = createRootRoute();
   const builder = createRoute({
     getParentRoute: () => root,
@@ -405,7 +453,9 @@ function renderBuilderRouteWithRouter(
     router,
     view: render(
       <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
+        <SurveyCacheObserver>
+          <RouterProvider router={router} />
+        </SurveyCacheObserver>
       </QueryClientProvider>,
     ),
   };
@@ -421,6 +471,7 @@ describe('설문 screens', () => {
   });
 
   beforeEach(() => {
+    hostServerState = null;
     apiClient.mockReset();
     apiRequest.mockReset();
     fetchAnalyticsAreas.mockReset();
@@ -429,6 +480,85 @@ describe('설문 screens', () => {
     apiClient.mockImplementation(async (_method: string, path: string) => ({
       data: path.endsWith('/questions') ? { id: QUESTION_CREATED_ID } : { id: QUESTION_ID_1 },
     }));
+    apiRequest.mockImplementation(
+      async (
+        method: string,
+        path: string,
+        _schema: unknown,
+        options?: { body?: Record<string, unknown>; ifMatch?: string },
+      ) => {
+        if (
+          method === 'GET' &&
+          hostServerState &&
+          path === `/surveys/${hostServerState.survey.id}`
+        ) {
+          return { data: structuredClone(hostServerState.survey) };
+        }
+        if (method === 'PUT' && path.endsWith('/draft')) {
+          const result = (await apiClient('PUT', path, options)) as
+            | { data?: Partial<Survey> }
+            | undefined;
+          if (hostServerState) {
+            const state = hostServerState;
+            state.version += 1;
+            const returned = result?.data;
+            const body = options?.body as
+              | {
+                  title?: string;
+                  description?: string | null;
+                  questions?: Array<Record<string, unknown>>;
+                }
+              | undefined;
+            const nextSurvey: Survey =
+              returned &&
+              typeof returned.updated_at === 'string' &&
+              Array.isArray(returned.questions)
+                ? {
+                    ...state.survey,
+                    ...(returned as Survey),
+                    outcome_task_link:
+                      (returned as Survey).outcome_task_link ??
+                      state.survey.outcome_task_link ??
+                      null,
+                  }
+                : {
+                    ...state.survey,
+                    title: body?.title ?? state.survey.title,
+                    description:
+                      body?.description !== undefined
+                        ? body.description
+                        : state.survey.description,
+                    questions: (
+                      (body?.questions ?? state.survey.questions ?? []) as Array<
+                        Record<string, unknown>
+                      >
+                    ).map(
+                      (q, sort_order) => ({
+                        survey_id: state.survey.id,
+                        is_required: false,
+                        options: null,
+                        rating_min: null,
+                        rating_max: null,
+                        rating_low_label: null,
+                        rating_high_label: null,
+                        branch_depth: 0,
+                        branch_parent_question_id: null,
+                        branch_trigger_option_key: null,
+                        ...q,
+                        sort_order,
+                      }),
+                    ) as SurveyQuestion[],
+                    updated_at: `2026-07-20T00:00:${String(state.version).padStart(2, '0')}.000Z`,
+                    outcome_task_link: state.survey.outcome_task_link ?? null,
+                  };
+            state.survey = nextSurvey;
+            return { data: structuredClone(nextSurvey) };
+          }
+          return result ?? { data: {} };
+        }
+        return { data: {} };
+      },
+    );
     fetchManagedSystems.mockResolvedValue({
       items: [{ id: MANAGED_SYSTEM_ID, name: 'Tableau', archived_at: null }],
       total: 1,
@@ -468,7 +598,7 @@ describe('설문 screens', () => {
     expect(screen.getByTestId('survey-list-error')).toBeInTheDocument();
   });
 
-  it('uses localized status tabs, survey creation action, and builder labels', () => {
+  it('uses localized status tabs, survey creation action, and builder labels', async () => {
     const onCreate = vi.fn();
     render(
       <SurveyList
@@ -488,8 +618,8 @@ describe('설문 screens', () => {
     expect(onCreate).toHaveBeenCalledOnce();
   });
 
-  it('uses localized builder actions, option label, title field, and sync label', () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+  it('uses localized builder actions, option label, title field, and sync label', async () => {
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     expect(screen.getByRole('button', { name: '뒤로' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '설문 시작' })).toBeInTheDocument();
@@ -499,8 +629,8 @@ describe('설문 screens', () => {
     expect(screen.getByText('질문 1')).toBeInTheDocument();
   });
 
-  it('renders the builder toolbar in the WorkbenchShell toolbar region', () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+  it('renders the builder toolbar in the WorkbenchShell toolbar region', async () => {
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     const shell = screen.getByTestId('survey-builder').closest('[data-shell="workbench"]');
     const toolbar = screen.getByTestId('survey-builder-toolbar');
@@ -510,8 +640,8 @@ describe('설문 screens', () => {
     expect(toolbar).toHaveAttribute('data-canvas-band', '');
   });
 
-  it('keeps the builder question list scrollable inside the WorkbenchShell body', () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+  it('keeps the builder question list scrollable inside the WorkbenchShell body', async () => {
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     const questionList = screen.getByTestId(`survey-question-row-${QUESTION_ID_1}`).closest('section');
     expect(questionList).toHaveClass('min-h-0', 'overflow-y-auto');
@@ -655,7 +785,7 @@ describe('설문 screens', () => {
     expect(screen.queryByText(operatorId)).not.toBeInTheDocument();
     detailView.unmount();
 
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={namedSurvey}
         canManage
@@ -701,8 +831,8 @@ describe('설문 screens', () => {
 
   it.each(['open', 'closed'] as const)(
     'AC-8 keeps a %s builder read-only without save, title edit, or drag affordances',
-    (status) => {
-      renderWithQuery(<SurveyBuilder survey={{ ...survey, status }} canManage onBack={vi.fn()} />);
+    async (status) => {
+      await renderBuilder(<SurveyBuilder survey={{ ...survey, status }} canManage onBack={vi.fn()} />);
       // The prompt renders twice — once in the question list row, once in the
       // editor pane. Both must be present before any absence assertion, or the
       // negative assertions below have nothing to beat.
@@ -722,7 +852,7 @@ describe('설문 screens', () => {
 
   it('renders a canonical closed status in builder and detail lock copy', async () => {
     const closedSurvey = { ...survey, status: 'closed' as const };
-    const builderView = renderWithQuery(
+    const builderView = await renderBuilder(
       <SurveyBuilder survey={closedSurvey} canManage onBack={vi.fn()} />,
     );
     expect(screen.getByText('종료됨')).toBeInTheDocument();
@@ -736,8 +866,8 @@ describe('설문 screens', () => {
     expect(screen.queryByText('closed', { exact: true })).not.toBeInTheDocument();
   });
 
-  it('starts an editable empty builder with question kind cards and adds the selected kind', () => {
-    renderWithQuery(
+  it('starts an editable empty builder with question kind cards and adds the selected kind', async () => {
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
     );
 
@@ -761,8 +891,8 @@ describe('설문 screens', () => {
   });
 
   // #3147: the first-question cards are `surface-detail` white and their hover was `surface-card`, the same white (tokens.css).
-  it('shows hover on the white first-question cards with the shared row hover', () => {
-    renderWithQuery(
+  it('shows hover on the white first-question cards with the shared row hover', async () => {
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
     );
     for (const card of screen.getAllByTestId(/^survey-question-kind-/)) {
@@ -773,8 +903,8 @@ describe('설문 screens', () => {
 
   it.each(surveyQuestionKindSchema.options)(
     'shows the canonical kind label on the first-question card for %s',
-    (kind) => {
-      renderWithQuery(
+    async (kind) => {
+      await renderBuilder(
         <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
       );
 
@@ -787,8 +917,8 @@ describe('설문 screens', () => {
 
   it.each(surveyQuestionKindSchema.options)(
     'renders a display label for question kind %s',
-    (kind) => {
-      renderWithQuery(
+    async (kind) => {
+      await renderBuilder(
         <SurveyBuilder
           survey={{
             ...survey,
@@ -805,7 +935,7 @@ describe('설문 screens', () => {
     },
   );
 
-  it('associates visible labels with the rating bounds', () => {
+  it('associates visible labels with the rating bounds', async () => {
     const rating = {
       ...question('rating-question', '평가해 주세요', 0),
       kind: 'rating' as const,
@@ -813,7 +943,7 @@ describe('설문 screens', () => {
       rating_min: 1,
       rating_max: 5,
     };
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [rating] }} canManage onBack={vi.fn()} />,
     );
 
@@ -828,8 +958,8 @@ describe('설문 screens', () => {
     expect(maximum).not.toHaveAttribute('aria-label');
   });
 
-  it('starts new questions and options empty with positional placeholders', () => {
-    renderWithQuery(
+  it('starts new questions and options empty with positional placeholders', async () => {
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
     );
     fireEvent.click(screen.getByTestId('survey-question-kind-single_choice'));
@@ -860,7 +990,7 @@ describe('설문 screens', () => {
       kind: 'text' as const,
       options: null,
     };
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [textQuestion] }}
         canManage
@@ -883,7 +1013,7 @@ describe('설문 screens', () => {
   });
 
   it('shows existing inline validation and sends no request when saving a fresh question', async () => {
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
     );
     fireEvent.click(screen.getByTestId('survey-question-kind-single_choice'));
@@ -900,26 +1030,21 @@ describe('설문 screens', () => {
   });
 
   it('creates a rating question with its default bounds from an empty builder', async () => {
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
     );
     fireEvent.click(screen.getByTestId('survey-question-kind-rating'));
     fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '평가해 주세요' } });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith(
-        'POST',
-        `/surveys/${SURVEY_ID}/questions`,
-        expect.objectContaining({
-          body: expect.objectContaining({ kind: 'rating', rating_min: 1, rating_max: 5 }),
-        }),
-      ),
-    );
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions).toEqual([
+      expect.objectContaining({ kind: 'rating', rating_min: 1, rating_max: 5 }),
+    ]);
   });
 
-  it('keeps an empty read-only builder without question cards or add actions', () => {
-    renderWithQuery(
+  it('keeps an empty read-only builder without question cards or add actions', async () => {
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, status: 'open', questions: [] }}
         canManage
@@ -977,8 +1102,13 @@ describe('설문 screens', () => {
 
   it('launches a manageable draft survey and returns to detail after success', async () => {
     const onBack = vi.fn();
-    apiClient.mockResolvedValue({ data: { ...survey, status: 'open' } });
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={onBack} />);
+    apiClient.mockImplementation(async (method: string, path: string) => {
+      if (method === 'POST' && path === `/surveys/${SURVEY_ID}/open` && hostServerState) {
+        hostServerState.survey = { ...hostServerState.survey, status: 'open' };
+      }
+      return { data: { ...survey, status: 'open' } };
+    });
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={onBack} />);
 
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
     expect(await screen.findByTestId('survey-open-confirmation')).toBeInTheDocument();
@@ -986,20 +1116,45 @@ describe('설문 screens', () => {
       within(screen.getByTestId('survey-open-confirmation')).getByTestId('survey-status-confirm'),
     );
 
-    await waitFor(() => expect(apiClient).toHaveBeenCalledWith('POST', `/surveys/${SURVEY_ID}/open`));
+    await waitFor(() =>
+      expect(apiClient).toHaveBeenCalledWith(
+        'POST',
+        `/surveys/${SURVEY_ID}/open`,
+        expect.objectContaining({ ifMatch: survey.updated_at }),
+      ),
+    );
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
   });
 
   it('saves a newly added question before starting the 설문', async () => {
-    const serverQuestionIds: string[] = [];
-    apiClient.mockImplementation(async (method: string, path: string) => {
-      if (method === 'POST' && path === `/surveys/${SURVEY_ID}/questions`) {
-        const id = `00000000-0000-4000-8000-00000000010${serverQuestionIds.length + 1}`;
-        serverQuestionIds.push(id);
-        return { data: { id } };
+    let savedQuestionCount = 0;
+    apiClient.mockImplementation(async (method: string, path: string, opts?: { body?: { questions?: Array<Record<string, unknown>> } }) => {
+      if (method === 'PUT' && path === `/surveys/${SURVEY_ID}/draft`) {
+        const qs = opts?.body?.questions ?? [];
+        savedQuestionCount = qs.length;
+        return {
+          data: {
+            ...survey,
+            updated_at: '2026-07-20T00:00:01.000Z',
+            questions: qs.map((q, sortOrder) => ({
+              survey_id: SURVEY_ID,
+              is_required: false,
+              options: null,
+              rating_min: null,
+              rating_max: null,
+              rating_low_label: null,
+              rating_high_label: null,
+              sort_order: sortOrder,
+              branch_depth: 0,
+              branch_parent_question_id: null,
+              branch_trigger_option_key: null,
+              ...q,
+            })),
+          },
+        };
       }
       if (method === 'POST' && path === `/surveys/${SURVEY_ID}/open`) {
-        if (serverQuestionIds.length === 0)
+        if (savedQuestionCount === 0)
           throw {
             status: 422,
             envelope: {
@@ -1008,12 +1163,15 @@ describe('설문 screens', () => {
               detail: { fields: [{ path: ['questions'], code: 'required' }] },
             },
           };
+        if (hostServerState) {
+          hostServerState.survey = { ...hostServerState.survey, status: 'open' };
+        }
         return { data: { ...survey, status: 'open' } };
       }
       return { data: {} };
     });
     const onBack = vi.fn();
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={onBack} />,
     );
 
@@ -1021,28 +1179,44 @@ describe('설문 screens', () => {
     fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '추가 질문' } });
     fireEvent.change(screen.getByLabelText('옵션 1'), { target: { value: '예' } });
     fireEvent.change(screen.getByLabelText('옵션 2'), { target: { value: '아니오' } });
-    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-    fireEvent.click(
-      within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-        'survey-status-confirm',
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '설문 시작' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
       ),
     );
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    // Asks first, then saves, reads, and opens for the saved version.
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('survey-status-confirm')).not.toBeDisabled(),
+    );
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
 
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
-    expect(serverQuestionIds).toEqual([SERVER_QUESTION_1_ID]);
+    const getsAfterSave = apiRequest.mock.calls.filter(
+      ([method, path]) => method === 'GET' && path === `/surveys/${SURVEY_ID}`,
+    );
+    expect(getsAfterSave.length).toBeGreaterThanOrEqual(2);
+    expect(savedQuestionCount).toBe(1);
     expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(1);
+    expect(calls('POST', `/surveys/${SURVEY_ID}/open`)[0]?.[2]).toEqual(
+      expect.objectContaining({
+        ifMatch: '2026-07-20T00:00:01.000Z',
+      }),
+    );
     expect(
       screen.queryByText('설문 시작 전에 질문을 하나 이상 추가해야 합니다.'),
     ).not.toBeInTheDocument();
   });
 
-  it('keeps the start confirmation open when saving the draft fails', async () => {
+  it('does not open the survey when saving the draft fails after confirming start', async () => {
     apiClient.mockImplementation(async (method: string, path: string) => {
-      if (method === 'POST' && path === `/surveys/${SURVEY_ID}/questions`)
+      if (method === 'PUT' && path === `/surveys/${SURVEY_ID}/draft`)
         throw new Error('question save failed');
       return { data: {} };
     });
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
     );
 
@@ -1050,15 +1224,18 @@ describe('설문 screens', () => {
     fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '추가 질문' } });
     fireEvent.change(screen.getByLabelText('옵션 1'), { target: { value: '예' } });
     fireEvent.change(screen.getByLabelText('옵션 2'), { target: { value: '아니오' } });
-    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-    fireEvent.click(
-      within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-        'survey-status-confirm',
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '설문 시작' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
       ),
     );
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
 
-    expect(await screen.findByText('저장하지 못해 시작하지 않았습니다.')).toBeInTheDocument();
-    expect(screen.getByTestId('survey-open-confirmation')).toBeInTheDocument();
+    expect(await screen.findByText('저장하지 못했습니다.')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-open-confirmation')).not.toBeInTheDocument();
     await act(async () => {
       await Promise.resolve();
     });
@@ -1066,7 +1243,7 @@ describe('설문 screens', () => {
   });
 
   it('hides Launch when the builder survey is open', async () => {
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, status: 'open' }} canManage onBack={vi.fn()} />,
     );
 
@@ -1075,14 +1252,14 @@ describe('설문 screens', () => {
   });
 
   it('hides Launch without survey.manage even for a draft survey', async () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage={false} onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage={false} onBack={vi.fn()} />);
 
     await screen.findByTestId('survey-builder');
     expect(screen.queryByRole('button', { name: '설문 시작' })).not.toBeInTheDocument();
   });
 
-  it('disables 설문 start and explains how to proceed when there are no questions', () => {
-    renderWithQuery(
+  it('disables 설문 start and explains how to proceed when there are no questions', async () => {
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
     );
 
@@ -1091,13 +1268,13 @@ describe('설문 screens', () => {
     expect(startButton).toHaveAccessibleDescription('시작하려면 질문을 하나 이상 추가하세요.');
   });
 
-  it('keeps an untouched empty draft clean', () => {
-    renderWithQuery(
+  it('keeps an untouched empty draft clean', async () => {
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
     );
 
     expect(screen.queryByText('저장되지 않은 변경 사항')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '초안 저장' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it.each(['back button', 'router navigation'] as const)(
@@ -1197,25 +1374,29 @@ describe('설문 screens', () => {
 
       if (action === 'saved draft') {
         fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-        await waitFor(() =>
-          expect(screen.getByRole('button', { name: '초안 저장' })).toBeDisabled(),
-        );
+        await waitFor(() => {
+          expect(screen.getByRole('textbox', { name: '설문 제목' })).not.toHaveAttribute('readonly');
+          expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute(
+            'aria-disabled',
+            'true',
+          );
+        });
         await act(async () => {
           void router.navigate({ to: '/away' as never });
           await Promise.resolve();
         });
       } else {
         fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-        fireEvent.click(
-          within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-            'survey-status-confirm',
-          ),
+        const dialog = await screen.findByTestId('survey-open-confirmation');
+        await waitFor(() =>
+          expect(within(dialog).getByTestId('survey-status-confirm')).not.toBeDisabled(),
         );
+        fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
       }
 
       expect(await screen.findByTestId('survey-builder-away')).toBeInTheDocument();
       expect(screen.queryByText('변경사항이 저장되지 않았습니다')).not.toBeInTheDocument();
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}`)).toHaveLength(1);
+      expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1);
       if (action === 'started 설문')
         expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(1);
     },
@@ -1230,7 +1411,7 @@ describe('설문 screens', () => {
         detail: { fields: [{ path: ['status'], code: 'invalid_transition' }] },
       },
     });
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
     fireEvent.click(
@@ -1325,6 +1506,7 @@ describe('설문 screens', () => {
     renderWithQuery(<LaunchWithList />);
 
     expect(await screen.findByText('Q3 사용성 진단')).toBeInTheDocument();
+    await screen.findByTestId('survey-builder');
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
     fireEvent.click(
       within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
@@ -1358,7 +1540,7 @@ describe('설문 screens', () => {
   });
 
   it('AC-1 keeps a prompt edit local until Save draft', async () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     fireEvent.change(screen.getByDisplayValue('도움이 되었나요?'), {
       target: { value: '저장 전 로컬 프롬프트' },
@@ -1376,7 +1558,7 @@ describe('설문 screens', () => {
   });
 
   it('keeps real builder title and question edits after opening and closing preview', async () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
       target: { value: '저장 전 제목' },
@@ -1394,16 +1576,11 @@ describe('설문 screens', () => {
     expect(screen.getByDisplayValue('저장 전 질문')).toBeInTheDocument();
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     expect(apiClient).not.toHaveBeenCalled();
-    expect(apiRequest).not.toHaveBeenCalled();
+    expect(apiRequest.mock.calls.filter(([method]) => method !== 'GET')).toHaveLength(0);
   });
 
-  it('AC-2 saves one changed question once and marks the draft saved', async ({ onTestFinished }) => {
-    const savedAt = '2026-07-22T09:30:00.000Z';
-    vi.setSystemTime(new Date(savedAt));
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+  it('AC-2 saves one changed question once and marks the draft saved', async () => {
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.change(screen.getByDisplayValue('도움이 되었나요?'), {
       target: { value: '저장된 질문 프롬프트' },
     });
@@ -1411,47 +1588,56 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
     await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(1),
+      expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1),
     );
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[0]?.[2].body).toMatchObject({
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions[0]).toMatchObject({
+      id: QUESTION_ID_1,
       prompt: '저장된 질문 프롬프트',
     });
-    const stamp = await screen.findByText(`summary:${savedAt}`, { selector: 'time' });
-    expect(stamp).toHaveAttribute('datetime', savedAt);
-    expect(stamp.parentElement).toHaveTextContent(`저장 시각 summary:${savedAt}`);
-    expect(screen.getByRole('button', { name: '초안 저장' })).toBeDisabled();
+    const expectedSavedAt = '2026-07-20T00:00:02.000Z';
+    const stamp = await screen.findByText(`summary:${expectedSavedAt}`, { selector: 'time' });
+    expect(stamp).toHaveAttribute('datetime', expectedSavedAt);
+    expect(stamp.parentElement).toHaveTextContent(`저장 시각 summary:${expectedSavedAt}`);
+    expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('keeps a title edit made during save dirty and sends it on the next save', async () => {
-    let resolveFirstPatch!: (value: { data: Survey }) => void;
-    const firstPatch = new Promise<{ data: Survey }>((resolve) => {
-      resolveFirstPatch = resolve;
+  it('locks title input during save and unlocks after confirming read so the next edit can save', async () => {
+    let resolveFirstSave!: (value: { data: Survey }) => void;
+    const firstSave = new Promise<{ data: Survey }>((resolve) => {
+      resolveFirstSave = resolve;
     });
-    let surveyPatchCount = 0;
+    let draftSaveCount = 0;
     apiClient.mockImplementation(async (method: string, path: string) => {
-      if (method === 'PATCH' && path === `/surveys/${SURVEY_ID}`) {
-        surveyPatchCount += 1;
-        if (surveyPatchCount === 1) return firstPatch;
+      if (method === 'PUT' && path === `/surveys/${SURVEY_ID}/draft`) {
+        draftSaveCount += 1;
+        if (draftSaveCount === 1) return firstSave;
       }
       return { data: survey };
     });
     const { router } = renderBuilderRouteWithRouter();
     await screen.findByTestId('survey-builder');
 
-    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
+    const titleInput = screen.getByRole('textbox', { name: '설문 제목' });
+    fireEvent.change(titleInput, {
       target: { value: '첫 번째 저장 제목' },
     });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(calls('PATCH', `/surveys/${SURVEY_ID}`)).toHaveLength(1));
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}`)[0]?.[2].body).toEqual({
-      title: '첫 번째 저장 제목',
-    });
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.title).toBe(
+      '첫 번째 저장 제목',
+    );
+    expect(titleInput).toHaveAttribute('readonly');
 
-    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
+    fireEvent.change(titleInput, {
       target: { value: '저장 중 바꾼 제목' },
     });
-    await act(async () => resolveFirstPatch({ data: survey }));
+    expect(titleInput).toHaveValue('첫 번째 저장 제목');
+    await act(async () => resolveFirstSave({ data: { ...survey, title: '첫 번째 저장 제목', updated_at: '2026-07-20T00:00:01.000Z' } }));
 
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
+    fireEvent.change(titleInput, {
+      target: { value: '저장 후 바꾼 제목' },
+    });
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     await act(async () => {
       void router.navigate({ to: '/away' as never });
@@ -1462,10 +1648,10 @@ describe('설문 screens', () => {
     await waitFor(() => expect(screen.queryByText('변경사항이 저장되지 않았습니다')).toBeNull());
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(calls('PATCH', `/surveys/${SURVEY_ID}`)).toHaveLength(2));
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}`)[1]?.[2].body).toEqual({
-      title: '저장 중 바꾼 제목',
-    });
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.title).toBe(
+      '저장 후 바꾼 제목',
+    );
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
     await act(async () => {
@@ -1475,69 +1661,99 @@ describe('설문 screens', () => {
     expect(await screen.findByTestId('survey-builder-away')).toBeInTheDocument();
   });
 
-  it('re-saves a title edit left dirty by an earlier save before launching', async () => {
-    let resolveFirstPatch!: (value: { data: Survey }) => void;
-    const firstPatch = new Promise<{ data: Survey }>((resolve) => {
-      resolveFirstPatch = resolve;
+  it('saves a subsequent title edit before launching after the earlier save confirms', async () => {
+    let resolveFirstSave!: (value: { data: Survey }) => void;
+    const firstSave = new Promise<{ data: Survey }>((resolve) => {
+      resolveFirstSave = resolve;
     });
-    let resolveSecondPatch!: (value: { data: Survey }) => void;
-    const secondPatch = new Promise<{ data: Survey }>((resolve) => {
-      resolveSecondPatch = resolve;
+    let resolveSecondSave!: (value: { data: Survey }) => void;
+    const secondSave = new Promise<{ data: Survey }>((resolve) => {
+      resolveSecondSave = resolve;
     });
-    let surveyPatchCount = 0;
+    let draftSaveCount = 0;
     apiClient.mockImplementation(async (method: string, path: string) => {
-      if (method === 'PATCH' && path === `/surveys/${SURVEY_ID}`) {
-        surveyPatchCount += 1;
-        if (surveyPatchCount === 1) return firstPatch;
-        if (surveyPatchCount === 2) return secondPatch;
+      if (method === 'PUT' && path === `/surveys/${SURVEY_ID}/draft`) {
+        draftSaveCount += 1;
+        if (draftSaveCount === 1) return firstSave;
+        if (draftSaveCount === 2) return secondSave;
       }
-      if (method === 'POST' && path === `/surveys/${SURVEY_ID}/open`)
+      if (method === 'POST' && path === `/surveys/${SURVEY_ID}/open`) {
+        if (hostServerState) {
+          hostServerState.survey = { ...hostServerState.survey, status: 'open' };
+        }
         return { data: { ...survey, status: 'open' } };
+      }
       return { data: survey };
     });
     const onBack = vi.fn();
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={onBack} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={onBack} />);
 
-    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
+    const titleInput = screen.getByRole('textbox', { name: '설문 제목' });
+    fireEvent.change(titleInput, {
       target: { value: '시작 전 저장 제목' },
     });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(calls('PATCH', `/surveys/${SURVEY_ID}`)).toHaveLength(1));
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    expect(titleInput).toHaveAttribute('readonly');
 
-    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
-      target: { value: '저장 중 수정한 제목' },
+    await act(async () =>
+      resolveFirstSave({
+        data: { ...survey, title: '시작 전 저장 제목', updated_at: '2026-07-20T00:00:01.000Z' },
+      }),
+    );
+    await waitFor(() => expect(titleInput).not.toHaveAttribute('readonly'));
+
+    fireEvent.change(titleInput, {
+      target: { value: '저장 후 수정한 제목' },
     });
-    await act(async () => resolveFirstPatch({ data: survey }));
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-    fireEvent.click(
-      within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-        'survey-status-confirm',
-      ),
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('survey-status-confirm')).not.toBeDisabled(),
     );
-    await waitFor(() => expect(calls('PATCH', `/surveys/${SURVEY_ID}`)).toHaveLength(2));
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
     expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(0);
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}`)[1]?.[2].body).toEqual({
-      title: '저장 중 수정한 제목',
-    });
-    await act(async () => resolveSecondPatch({ data: survey }));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.title).toBe(
+      '저장 후 수정한 제목',
+    );
+    await act(async () =>
+      resolveSecondSave({
+        data: { ...survey, title: '저장 후 수정한 제목', updated_at: '2026-07-20T00:00:02.000Z' },
+      }),
+    );
     await waitFor(() => expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(1));
-    expect(onBack).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
   });
 
-  it('keeps an edit made after its question loop finishes dirty until the next save', async () => {
-    let resolveSecondQuestionPatch!: (value: { data: { id: string } }) => void;
-    const secondQuestionPatch = new Promise<{ data: { id: string } }>((resolve) => {
-      resolveSecondQuestionPatch = resolve;
+  it('locks question edits during a draft save and allows editing after confirming read', async () => {
+    let resolveFirstSave!: (value: { data: Survey }) => void;
+    const firstSave = new Promise<{ data: Survey }>((resolve) => {
+      resolveFirstSave = resolve;
     });
     const secondQuestion = question(QUESTION_ID_2, '다음 질문', 1);
-    apiClient.mockImplementation(async (method: string, path: string) => {
-      if (method === 'PATCH' && path === `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`)
-        return secondQuestionPatch;
-      return { data: { id: path.endsWith(QUESTION_ID_1) ? QUESTION_ID_1 : QUESTION_ID_2 } };
+    let putCount = 0;
+    apiClient.mockImplementation(async (method: string, path: string, opts?: { body?: { questions: SurveyQuestion[] } }) => {
+      if (method === 'PUT' && path === `/surveys/${SURVEY_ID}/draft`) {
+        putCount += 1;
+        if (putCount === 1) return firstSave;
+        return {
+          data: {
+            ...survey,
+            updated_at: '2026-07-20T00:00:02.000Z',
+            questions: (opts?.body?.questions ?? []).map((q, index) => ({
+              ...secondQuestion,
+              ...q,
+              sort_order: index,
+            })),
+          },
+        };
+      }
+      return { data: survey };
     });
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [...(survey.questions ?? []), secondQuestion] }}
         canManage
@@ -1553,30 +1769,42 @@ describe('설문 screens', () => {
       target: { value: '두 번째 질문 저장 값' },
     });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`)).toHaveLength(1),
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+
+    // Question selection still works while locked, and prompt is readOnly.
+    fireEvent.click(screen.getByText('Q1'));
+    const q1Input = screen.getByDisplayValue('첫 질문 저장 값');
+    expect(q1Input).toHaveAttribute('readonly');
+    await act(async () =>
+      resolveFirstSave({
+        data: {
+          ...survey,
+          updated_at: '2026-07-20T00:00:01.000Z',
+          questions: [
+            { ...(survey.questions?.[0] as SurveyQuestion), prompt: '첫 질문 저장 값' },
+            { ...secondQuestion, prompt: '두 번째 질문 저장 값' },
+          ],
+        },
+      }),
     );
 
-    fireEvent.click(screen.getByText('Q1'));
-    fireEvent.change(screen.getByDisplayValue('첫 질문 저장 값'), {
-      target: { value: '첫 질문 저장 중 수정 값' },
+    await waitFor(() => expect(q1Input).not.toHaveAttribute('readonly'));
+    fireEvent.change(q1Input, {
+      target: { value: '첫 질문 저장 후 수정 값' },
     });
-    await act(async () => resolveSecondQuestionPatch({ data: { id: QUESTION_ID_2 } }));
-
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(2),
-    );
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[1]?.[2].body).toMatchObject({
-      prompt: '첫 질문 저장 중 수정 값',
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.questions[0]).toMatchObject({
+      id: QUESTION_ID_1,
+      prompt: '첫 질문 저장 후 수정 값',
     });
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
   });
 
   it('adds a choice option with a unique key and saves a valid question input', async () => {
     const initialOptions = survey.questions?.[0]?.options ?? [];
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     fireEvent.click(screen.getByRole('button', { name: '옵션 추가' }));
     expect(screen.getByLabelText('옵션 3')).toHaveValue('');
@@ -1584,11 +1812,10 @@ describe('설문 screens', () => {
     fireEvent.change(screen.getByLabelText('옵션 3'), { target: { value: '기타' } });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(1),
-    );
-    const sentBody = calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[0]?.[2].body;
-    const parsed = parseBackendQuestionInput(sentBody);
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    const firstQuestion = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions[0];
+    const { id: _id, ...sentQuestion } = firstQuestion;
+    const parsed = parseBackendQuestionInput(sentQuestion);
     const options = parsed.options ?? [];
 
     expect(options).toHaveLength(3);
@@ -1617,18 +1844,17 @@ describe('설문 screens', () => {
         configurable: true,
         value: cryptoValue,
       });
-      unmount = renderWithQuery(
-        <SurveyBuilder survey={survey} canManage onBack={vi.fn()} />,
+      unmount = (
+        await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />)
       ).unmount;
       fireEvent.click(screen.getByRole('button', { name: '옵션 추가' }));
       fireEvent.change(screen.getByLabelText('옵션 3'), { target: { value: '기타' } });
       fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-      await waitFor(() =>
-        expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(1),
-      );
-      const sentBody = calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[0]?.[2].body;
-      const parsed = parseBackendQuestionInput(sentBody);
+      await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+      const firstQuestion = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions[0];
+      const { id: _id, ...sentQuestion } = firstQuestion;
+      const parsed = parseBackendQuestionInput(sentQuestion);
       expect(parsed.options).toHaveLength(3);
     } finally {
       unmount?.();
@@ -1647,7 +1873,7 @@ describe('설문 screens', () => {
         },
       },
     ],
-  ] as const)('W-823 adds questions with unique ids when %s', (_label, cryptoValue) => {
+  ] as const)('W-823 adds questions with unique ids when %s', async (_label, cryptoValue) => {
     const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
     let unmount: (() => void) | undefined;
     try {
@@ -1655,8 +1881,10 @@ describe('설문 screens', () => {
         configurable: true,
         value: cryptoValue,
       });
-      unmount = renderWithQuery(
-        <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
+      unmount = (
+        await renderBuilder(
+          <SurveyBuilder survey={{ ...survey, questions: [] }} canManage onBack={vi.fn()} />,
+        )
       ).unmount;
 
       fireEvent.click(screen.getByTestId('survey-question-kind-single_choice'));
@@ -1677,7 +1905,7 @@ describe('설문 screens', () => {
   it('removes options down to two while preserving the remaining keys', async () => {
     const parent = survey.questions?.[0] as SurveyQuestion;
     const initialOptions = [...(parent.options ?? []), { key: 'maybe', label: '잘 모르겠어요' }];
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [{ ...parent, options: initialOptions }] }}
         canManage
@@ -1692,18 +1920,17 @@ describe('설문 screens', () => {
     expect(screen.getByRole('button', { name: '옵션 2 삭제' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(1),
-    );
-    const sentBody = calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[0]?.[2].body;
-    const parsed = parseBackendQuestionInput(sentBody);
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    const firstQuestion = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions[0];
+    const { id: _id, ...sentQuestion } = firstQuestion;
+    const parsed = parseBackendQuestionInput(sentQuestion);
     expect(parsed.options?.map((option) => option.key)).toEqual(
       initialOptions.slice(0, 2).map((option) => option.key),
     );
   });
 
   it('shows empty option errors and blocks saving or launching invalid questions', async () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText('옵션 1'), { target: { value: '   ' } });
     expect(screen.queryByText('옵션을 입력하세요.')).not.toBeInTheDocument();
@@ -1716,26 +1943,21 @@ describe('설문 screens', () => {
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-    fireEvent.click(
-      within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-        'survey-status-confirm',
-      ),
-    );
-    expect(await screen.findByText('빈 옵션을 채운 후 다시 시작하세요.')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
+    expect(screen.getByText('옵션을 입력하세요.')).toBeInTheDocument();
     expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(0);
     expect(calls('POST', `/surveys/${SURVEY_ID}/open`)).toHaveLength(0);
   });
 
   it('resets question validation errors after a successful draft save', async () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText('질문 제목'), {
       target: { value: '업데이트된 질문' },
     });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    // Wait for the finished save (not just the PATCH) so the flag reset has run.
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(1);
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: '새 질문 추가' }));
     expect(screen.queryByText('질문을 입력하세요.')).not.toBeInTheDocument();
@@ -1743,7 +1965,7 @@ describe('설문 screens', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     expect(await screen.findByText('질문을 입력하세요.')).toBeInTheDocument();
-    expect(calls('POST', `/surveys/${SURVEY_ID}/questions`)).toHaveLength(0);
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1);
   });
 
   it.each(['draft-save', 'launch'] as const)(
@@ -1756,7 +1978,7 @@ describe('설문 screens', () => {
         prompt: '다음 질문',
         sort_order: 1,
       };
-      renderWithQuery(
+      await renderBuilder(
         <SurveyBuilder
           survey={{ ...survey, questions: [parent, second] }}
           canManage
@@ -1770,11 +1992,7 @@ describe('설문 screens', () => {
         fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       } else {
         fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-        fireEvent.click(
-          within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-            'survey-status-confirm',
-          ),
-        );
+        expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
       }
 
       await waitFor(() => expect(screen.getByLabelText('질문 제목')).toHaveValue(parent.prompt));
@@ -1787,7 +2005,7 @@ describe('설문 screens', () => {
     async (action) => {
       const first = survey.questions?.[0] as SurveyQuestion;
       const second = { ...question(QUESTION_ID_2, '다음 질문', 1) };
-      renderWithQuery(
+      await renderBuilder(
         <SurveyBuilder
           survey={{ ...survey, questions: [first, second] }}
           canManage
@@ -1804,11 +2022,7 @@ describe('설문 screens', () => {
         });
       } else {
         fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-        fireEvent.click(
-          within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-            'survey-status-confirm',
-          ),
-        );
+        expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
       }
 
       const firstRow = screen.getByTestId(`survey-question-row-${QUESTION_ID_1}`);
@@ -1844,7 +2058,7 @@ describe('설문 screens', () => {
     };
     const initialQuestions = [parent, child];
     installQuestionServerOracle(initialQuestions);
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: initialQuestions }}
         canManage
@@ -1881,11 +2095,16 @@ describe('설문 screens', () => {
     fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '수정한 추가 질문' } });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() => expect(screen.getByRole('button', { name: '초안 저장' })).toBeDisabled());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    );
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
-    const childPatch = calls('PATCH', `/surveys/${survey.id}/questions/${childId}`)[0]?.[2].body;
-    expect(parseBackendQuestionInput(childPatch).prompt).toBe('수정한 추가 질문');
-    expect(calls('PATCH', `/surveys/${survey.id}/questions/${parentId}`)).toHaveLength(0);
+    const savedQuestions = calls('PUT', `/surveys/${survey.id}/draft`)[0]?.[2].body.questions as Array<{ id: string; prompt: string }>;
+    expect(savedQuestions.find((q) => q.id === childId)?.prompt).toBe('수정한 추가 질문');
+    expect(savedQuestions.find((q) => q.id === parentId)).toBeDefined();
   });
 
   it('W-827 excludes in-session children from parent choices while allowing multiple children', async () => {
@@ -1898,7 +2117,7 @@ describe('설문 screens', () => {
       sort_order: 1,
     };
     const candidate = question(QUESTION_ID_3, '추가 질문', 2);
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [parent, child, candidate] }}
         canManage
@@ -1944,7 +2163,7 @@ describe('설문 screens', () => {
       sort_order: 1,
     };
     installQuestionServerOracle([parent, child]);
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [parent, child] }}
         canManage
@@ -1974,21 +2193,15 @@ describe('설문 screens', () => {
       expect(saveComplete).toBe(true);
     });
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
-    const deleteIndex = apiClient.mock.calls.findIndex(
-      (call) => call[0] === 'DELETE' && call[1] === `/surveys/${survey.id}/questions/${childId}`,
-    );
-    const parentPatchIndex = apiClient.mock.calls.findIndex(
-      (call) => call[0] === 'PATCH' && call[1] === `/surveys/${survey.id}/questions/${parentId}`,
-    );
-    expect(deleteIndex).toBeGreaterThanOrEqual(0);
-    expect(parentPatchIndex).toBeGreaterThan(deleteIndex);
+    const savedQuestions = calls('PUT', `/surveys/${survey.id}/draft`)[0]?.[2].body.questions as Array<{ id: string }>;
+    expect(savedQuestions.map((q) => q.id)).toEqual([parentId]);
   });
 
   it('W-827 deletes a newly saved child before deleting its parent', async () => {
     const parentId = '11111111-1111-4111-8111-111111111111';
     const parent = { ...(survey.questions?.[0] as SurveyQuestion), id: parentId };
     installQuestionServerOracle([parent]);
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [parent] }} canManage onBack={vi.fn()} />,
     );
 
@@ -2001,32 +2214,19 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
-    const childPath = `/surveys/${survey.id}/questions/${SERVER_CREATED_QUESTION_ID}`;
+    const createdId = (calls('PUT', `/surveys/${survey.id}/draft`)[0]?.[2].body.questions as Array<{ id: string }>)[1]?.id;
+    if (!createdId) throw new Error('Expected created question id');
     fireEvent.click(
-      within(
-        screen.getByTestId(`survey-question-row-${SERVER_CREATED_QUESTION_ID}`),
-      ).getByLabelText('Q2 질문 삭제'),
+      within(screen.getByTestId(`survey-question-row-${createdId}`)).getByLabelText('Q2 질문 삭제'),
     );
     fireEvent.click(
       within(screen.getByTestId(`survey-question-row-${parentId}`)).getByLabelText('Q1 질문 삭제'),
     );
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() => {
-      const saveComplete =
-        calls('PATCH', `/surveys/${survey.id}/questions/reorder`).length === 2 ||
-        screen.queryByText('저장하지 못했습니다.') !== null;
-      expect(saveComplete).toBe(true);
-    });
+    await waitFor(() => expect(calls('PUT', `/surveys/${survey.id}/draft`)).toHaveLength(2));
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
-    const childDeleteIndex = apiClient.mock.calls.findIndex(
-      (call) => call[0] === 'DELETE' && call[1] === childPath,
-    );
-    const parentDeleteIndex = apiClient.mock.calls.findIndex(
-      (call) => call[0] === 'DELETE' && call[1] === `/surveys/${survey.id}/questions/${parentId}`,
-    );
-    expect(childDeleteIndex).toBeGreaterThanOrEqual(0);
-    expect(parentDeleteIndex).toBeGreaterThan(childDeleteIndex);
+    expect(calls('PUT', `/surveys/${survey.id}/draft`)[1]?.[2].body.questions).toEqual([]);
   });
 
   it('W-827 confirms and detaches children before deleting their parent', async () => {
@@ -2043,7 +2243,7 @@ describe('설문 screens', () => {
       sort_order: 1,
     };
     installQuestionServerOracle([parent, child]);
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [parent, child] }}
         canManage
@@ -2075,23 +2275,16 @@ describe('설문 screens', () => {
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
-    const childPatches = calls('PATCH', `/surveys/${survey.id}/questions/${childId}`);
-    expect(childPatches).toHaveLength(1);
-    expect(childPatches[0]?.[2].body).toMatchObject({ branch_parent_question_id: null });
-    const childPatchIndex = apiClient.mock.calls.findIndex(
-      (call) => call[0] === 'PATCH' && call[1] === `/surveys/${survey.id}/questions/${childId}`,
-    );
-    const parentDeleteIndex = apiClient.mock.calls.findIndex(
-      (call) => call[0] === 'DELETE' && call[1] === `/surveys/${survey.id}/questions/${parentId}`,
-    );
-    expect(childPatchIndex).toBeGreaterThanOrEqual(0);
-    expect(parentDeleteIndex).toBeGreaterThan(childPatchIndex);
+    const savedQuestions = calls('PUT', `/surveys/${survey.id}/draft`)[0]?.[2].body.questions as Array<Record<string, unknown>>;
+    expect(savedQuestions).toHaveLength(1);
+    expect(savedQuestions[0]?.id).toBe(childId);
+    expect(savedQuestions[0]).not.toHaveProperty('branch_parent_question_id');
   });
 
   it.each(['draft-save', 'launch'] as const)(
     'W-827 blocks a whitespace-only 설문 title before %s',
     async (action) => {
-      renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+      await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
       const titleInput = screen.getByRole('textbox', { name: '설문 제목' });
       fireEvent.change(titleInput, { target: { value: '   ' } });
 
@@ -2102,12 +2295,7 @@ describe('설문 screens', () => {
         fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       } else {
         fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-        fireEvent.click(
-          within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-            'survey-status-confirm',
-          ),
-        );
-        await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+        expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
       }
 
       await act(async () => {
@@ -2147,7 +2335,7 @@ describe('설문 screens', () => {
         sort_order: 1,
       };
       const third = question(QUESTION_ID_3, '추가 질문', 2);
-      renderWithQuery(
+      await renderBuilder(
         <SurveyBuilder
           survey={{ ...survey, questions: [first, rating, third] }}
           canManage
@@ -2162,12 +2350,7 @@ describe('설문 screens', () => {
         fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       } else {
         fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
-        fireEvent.click(
-          within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
-            'survey-status-confirm',
-          ),
-        );
-        await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+        expect(screen.queryByTestId('survey-open-confirmation')).toBeNull();
       }
 
       expect(await screen.findByText(SURVEY_BUILDER_COPY.ratingRange)).toBeInTheDocument();
@@ -2194,7 +2377,7 @@ describe('설문 screens', () => {
       rating_max: 5,
     };
     installQuestionServerOracle([rating]);
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder survey={{ ...survey, questions: [rating] }} canManage onBack={vi.fn()} />,
     );
 
@@ -2203,12 +2386,12 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
-    expect(calls('PATCH', `/surveys/${survey.id}/questions/${ratingId}`)).toHaveLength(1);
-    expect(
-      parseBackendQuestionInput(
-        calls('PATCH', `/surveys/${survey.id}/questions/${ratingId}`)[0]?.[2].body,
-      ),
-    ).toMatchObject({ rating_min: 0, rating_max: 10 });
+    expect(calls('PUT', `/surveys/${survey.id}/draft`)).toHaveLength(1);
+    expect(calls('PUT', `/surveys/${survey.id}/draft`)[0]?.[2].body.questions[0]).toMatchObject({
+      id: ratingId,
+      rating_min: 0,
+      rating_max: 10,
+    });
   });
 
   it.each([
@@ -2234,7 +2417,7 @@ describe('설문 screens', () => {
     };
     const initialQuestions = flow === 'new-child' ? [baseParent] : [baseParent, child];
     installQuestionServerOracle(initialQuestions);
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: initialQuestions }}
         canManage
@@ -2285,61 +2468,31 @@ describe('설문 screens', () => {
     }
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    const childPath = `/surveys/${survey.id}/questions/${flow === 'new-child' ? SERVER_CREATED_QUESTION_ID : childId}`;
     await waitFor(() => {
       const saveComplete =
-        screen.getByRole('button', { name: '초안 저장' }).hasAttribute('disabled') ||
+        screen.getByRole('button', { name: '초안 저장' }).getAttribute('aria-disabled') === 'true' ||
         screen.queryByText('저장하지 못했습니다.') !== null;
       expect(saveComplete).toBe(true);
     });
 
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
-    const childPatches = calls('PATCH', childPath);
-    expect(childPatches.length).toBeGreaterThan(0);
-    const finalChildBody = childPatches.at(-1)?.[2].body;
-
-    if (flow === 'new-child') {
-      const createBody = calls('POST', `/surveys/${survey.id}/questions`)[0]?.[2].body;
-      expect(createBody).not.toHaveProperty('branch_parent_question_id');
-      expect(createBody).not.toHaveProperty('branch_trigger_option_key');
-    }
+    const savedQuestions = calls('PUT', `/surveys/${survey.id}/draft`)[0]?.[2].body.questions as Array<
+      Record<string, unknown> & { id: string; options?: Array<{ key: string }> }
+    >;
+    const savedParent = savedQuestions.find((q) => q.id === parentId);
+    const savedChild = flow === 'new-child' ? savedQuestions[1] : savedQuestions.find((q) => q.id === childId);
+    if (!savedParent || !savedChild) throw new Error('Expected saved parent and child');
 
     if (flow === 'clear-branch') {
-      expect(childPatches).toHaveLength(1);
-      expect(finalChildBody).toMatchObject({ branch_parent_question_id: null });
+      expect(savedChild).not.toHaveProperty('branch_parent_question_id');
     } else if (flow === 'saved-trigger') {
-      expect(childPatches).toHaveLength(1);
-      expect(finalChildBody).toMatchObject({ branch_trigger_option_key: 'yes' });
+      expect(savedChild).toMatchObject({ branch_trigger_option_key: 'yes' });
     } else {
-      const parentBody = calls('PATCH', `/surveys/${survey.id}/questions/${parentId}`).at(-1)?.[2]
-        .body;
-      const addedKey = (parentBody as { options: Array<{ key: string }> }).options.at(-1)?.key;
-      expect(finalChildBody).toMatchObject({
+      const addedKey = savedParent.options?.at(-1)?.key;
+      expect(savedChild).toMatchObject({
         branch_parent_question_id: parentId,
         branch_trigger_option_key: addedKey,
       });
-    }
-
-    const callIndex = (method: string, path: string, last = false) => {
-      const matches = apiClient.mock.calls
-        .map((call, index) => ({ call, index }))
-        .filter(({ call }) => call[0] === method && call[1] === path);
-      return matches[last ? matches.length - 1 : 0]?.index ?? -1;
-    };
-    const firstChildPatchIndex = callIndex('PATCH', childPath);
-    const finalChildPatchIndex = callIndex('PATCH', childPath, true);
-    const parentPatchIndex = callIndex('PATCH', `/surveys/${survey.id}/questions/${parentId}`);
-    if (flow === 'saved-child') {
-      expect(childPatches[0]?.[2].body).toMatchObject({ branch_parent_question_id: null });
-      expect(firstChildPatchIndex).toBeLessThan(parentPatchIndex);
-      expect(finalChildPatchIndex).toBeGreaterThan(parentPatchIndex);
-    } else if (flow === 'clear-branch') {
-      expect(firstChildPatchIndex).toBeLessThan(parentPatchIndex);
-    } else if (flow === 'saved-trigger') {
-      expect(firstChildPatchIndex).toBeLessThan(parentPatchIndex);
-    } else {
-      expect(firstChildPatchIndex).toBeGreaterThanOrEqual(0);
-      expect(firstChildPatchIndex).toBeGreaterThan(parentPatchIndex);
     }
   });
 
@@ -2381,7 +2534,7 @@ describe('설문 screens', () => {
       installQuestionServerOracle(initialQuestions, {
         ...(rejectFirstParentPatch ? { rejectFirstPatchFor: clearedParentId } : {}),
       });
-      renderWithQuery(
+      await renderBuilder(
         <SurveyBuilder
           survey={{ ...survey, questions: initialQuestions }}
           canManage
@@ -2411,56 +2564,29 @@ describe('설문 screens', () => {
         }),
       );
 
-      const downstreamId =
-        downstreamKind === 'new' ? SERVER_CREATED_QUESTION_ID : savedDownstreamId;
-      const downstreamPath = `/surveys/${survey.id}/questions/${downstreamId}`;
-      const clearedParentPath = `/surveys/${survey.id}/questions/${clearedParentId}`;
-
       fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       if (rejectFirstParentPatch) {
         expect(await screen.findByText('저장하지 못했습니다.')).toBeInTheDocument();
-        const rejectedParentPatch = calls('PATCH', clearedParentPath);
-        expect(rejectedParentPatch).toHaveLength(1);
-        expect(rejectedParentPatch[0]?.[2].body).toMatchObject({
-          branch_parent_question_id: null,
-        });
+        expect(calls('PUT', `/surveys/${survey.id}/draft`)).toHaveLength(1);
 
         fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       }
       await screen.findByText('저장 시각');
 
       expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
-      const downstreamPatches = calls('PATCH', downstreamPath);
-      expect(downstreamPatches.length).toBeGreaterThan(0);
-      const finalDownstreamBody = downstreamPatches.at(-1)?.[2].body;
-      expect(parseBackendQuestionInput(finalDownstreamBody)).toMatchObject({
+      const savedQuestions = calls('PUT', `/surveys/${survey.id}/draft`).at(-1)?.[2].body.questions as Array<
+        Record<string, unknown> & { id: string }
+      >;
+      const savedClearedParent = savedQuestions.find((q) => q.id === clearedParentId);
+      const savedDownstreamQ =
+        downstreamKind === 'new'
+          ? savedQuestions.at(-1)
+          : savedQuestions.find((q) => q.id === savedDownstreamId);
+      expect(savedClearedParent).not.toHaveProperty('branch_parent_question_id');
+      expect(savedDownstreamQ).toMatchObject({
         branch_parent_question_id: clearedParentId,
         branch_trigger_option_key: 'yes',
       });
-
-      const indexedCalls = apiClient.mock.calls.map((call, index) => ({ call, index }));
-      const clearedParentPatchIndex =
-        indexedCalls
-          .filter(
-            ({ call }) =>
-              call[0] === 'PATCH' &&
-              call[1] === clearedParentPath &&
-              (call[2].body as { branch_parent_question_id?: string | null })
-                .branch_parent_question_id === null,
-          )
-          .at(-1)?.index ?? -1;
-      const downstreamAttachIndex =
-        indexedCalls
-          .filter(
-            ({ call }) =>
-              call[0] === 'PATCH' &&
-              call[1] === downstreamPath &&
-              (call[2].body as { branch_parent_question_id?: string | null })
-                .branch_parent_question_id === clearedParentId,
-          )
-          .at(-1)?.index ?? -1;
-      expect(clearedParentPatchIndex).toBeGreaterThanOrEqual(0);
-      expect(downstreamAttachIndex).toBeGreaterThan(clearedParentPatchIndex);
     },
   );
 
@@ -2501,7 +2627,7 @@ describe('설문 screens', () => {
     };
     const initialQuestions = [questionX, questionY, questionW, questionZ];
     installQuestionServerOracle(initialQuestions);
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: initialQuestions }}
         canManage
@@ -2535,41 +2661,29 @@ describe('설문 screens', () => {
     await screen.findByText('저장 시각');
     expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
 
-    const childYPath = `/surveys/${survey.id}/questions/${childYId}`;
-    const parentXPath = `/surveys/${survey.id}/questions/${parentXId}`;
-    const childYPatches = calls('PATCH', childYPath);
-    expect(childYPatches.length).toBeGreaterThan(0);
-    expect(parseBackendQuestionInput(childYPatches.at(-1)?.[2].body)).toMatchObject({
-      branch_parent_question_id: childChange === 'clear' ? null : parentWId,
-    });
-
-    const indexedCalls = apiClient.mock.calls.map((call, index) => ({ call, index }));
-    const childYUpdateIndex = indexedCalls.find(
-      ({ call }) => call[0] === 'PATCH' && call[1] === childYPath,
-    )?.index;
-    const parentXAttachIndex = indexedCalls.find(
-      ({ call }) =>
-        call[0] === 'PATCH' &&
-        call[1] === parentXPath &&
-        (call[2].body as { branch_parent_question_id?: string | null })
-          .branch_parent_question_id === parentZId,
-    )?.index;
-    if (childYUpdateIndex === undefined || parentXAttachIndex === undefined)
-      throw new Error('Expected the child update and parent attach to be sent');
-    expect(childYUpdateIndex).toBeLessThan(parentXAttachIndex);
-    expect(parseBackendQuestionInput(calls('PATCH', parentXPath).at(-1)?.[2].body)).toMatchObject({
+    const savedQuestions = calls('PUT', `/surveys/${survey.id}/draft`).at(-1)?.[2].body.questions as Array<
+      Record<string, unknown> & { id: string }
+    >;
+    const savedY = savedQuestions.find((q) => q.id === childYId);
+    const savedX = savedQuestions.find((q) => q.id === parentXId);
+    if (childChange === 'clear') {
+      expect(savedY).not.toHaveProperty('branch_parent_question_id');
+    } else {
+      expect(savedY).toMatchObject({ branch_parent_question_id: parentWId });
+    }
+    expect(savedX).toMatchObject({
       branch_parent_question_id: parentZId,
       branch_trigger_option_key: 'yes',
     });
   });
 
-  it.each(['one rejected parent PATCH'] as const)(
+  it.each(['one rejected draft save'] as const)(
     'keeps a newly created child branch through a retry after %s',
     async () => {
       const parentId = '11111111-1111-4111-8111-111111111111';
       const parent = { ...(survey.questions?.[0] as SurveyQuestion), id: parentId };
       installQuestionServerOracle([parent], { rejectFirstPatchFor: parentId });
-      renderWithQuery(
+      await renderBuilder(
         <SurveyBuilder survey={{ ...survey, questions: [parent] }} canManage onBack={vi.fn()} />,
       );
 
@@ -2586,30 +2700,28 @@ describe('설문 screens', () => {
 
       fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       expect(await screen.findByText('저장하지 못했습니다.')).toBeInTheDocument();
-      expect(calls('POST', `/surveys/${survey.id}/questions`)).toHaveLength(1);
+      expect(calls('PUT', `/surveys/${survey.id}/draft`)).toHaveLength(1);
 
       fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
       expect(screen.queryByText('저장하지 못했습니다.')).not.toBeInTheDocument();
-      const childPatches = calls(
-        'PATCH',
-        `/surveys/${survey.id}/questions/${SERVER_CREATED_QUESTION_ID}`,
-      );
-      expect(childPatches).toHaveLength(1);
-      const parentPatches = calls('PATCH', `/surveys/${survey.id}/questions/${parentId}`);
-      const addedKey = (
-        parentPatches.at(-1)?.[2].body as { options: Array<{ key: string }> }
-      ).options.at(-1)?.key;
-      expect(childPatches.at(-1)?.[2].body).toMatchObject({
+      const savedQuestions = calls('PUT', `/surveys/${survey.id}/draft`).at(-1)?.[2].body.questions as Array<
+        Record<string, unknown> & { id: string; options?: Array<{ key: string }> }
+      >;
+      const savedParent = savedQuestions.find((q) => q.id === parentId);
+      const savedChild = savedQuestions[1];
+      if (!savedParent || !savedChild) throw new Error('Expected saved parent and child');
+      const addedKey = savedParent.options?.at(-1)?.key;
+      expect(savedChild).toMatchObject({
         branch_parent_question_id: parentId,
         branch_trigger_option_key: addedKey,
       });
     },
   );
 
-  it('enforces the 50 option limit', () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+  it('enforces the 50 option limit', async () => {
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
 
     for (let index = 0; index < 48; index += 1) {
       fireEvent.click(screen.getByRole('button', { name: '옵션 추가' }));
@@ -2619,19 +2731,18 @@ describe('설문 screens', () => {
     expect(screen.getByRole('button', { name: '옵션 추가' })).toBeDisabled();
   });
 
-  it('AC-3 saves the distinct survey title with one scalar PATCH', async () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+  it('AC-3 saves the distinct survey title with one PUT draft', async () => {
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
       target: { value: '제목 전용 픽스처' },
     });
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() => expect(calls('PATCH', `/surveys/${SURVEY_ID}`)).toHaveLength(1));
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}`)[0]?.[2].body).toEqual({
-      title: '제목 전용 픽스처',
-    });
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(0);
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.title).toBe(
+      '제목 전용 픽스처',
+    );
   });
 
   it('AC-4 saves a dragged [3,1,2] question order exactly once', async () => {
@@ -2640,7 +2751,7 @@ describe('설문 screens', () => {
       question(QUESTION_ID_2, '둘째 질문', 1),
       question(QUESTION_ID_3, '셋째 질문', 2),
     ];
-    renderWithQuery(<SurveyBuilder survey={{ ...survey, questions }} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={{ ...survey, questions }} canManage onBack={vi.fn()} />);
     const dataTransfer = {
       dropEffect: 'none',
       effectAllowed: 'none',
@@ -2653,58 +2764,59 @@ describe('설문 screens', () => {
     fireEvent.drop(screen.getByTestId(`survey-question-row-${QUESTION_ID_1}`), { dataTransfer });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/reorder`)).toHaveLength(1),
-    );
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/reorder`)[0]?.[2].body).toEqual({
-      question_ids: [QUESTION_ID_3, QUESTION_ID_1, QUESTION_ID_2],
-    });
-    expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', '2');
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    expect(
+      calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions.map(
+        (item: { id: string }) => item.id,
+      ),
+    ).toEqual([QUESTION_ID_3, QUESTION_ID_1, QUESTION_ID_2]);
+    expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', QUESTION_ID_3);
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
   });
 
-  it('names question delete actions by dense question position', () => {
+  it('names question delete actions by dense question position', async () => {
     const questions = [
       question(QUESTION_ID_1, '첫 번째 질문', 0),
       question(QUESTION_ID_2, '두 번째 질문', 1),
     ];
-    renderWithQuery(<SurveyBuilder survey={{ ...survey, questions }} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={{ ...survey, questions }} canManage onBack={vi.fn()} />);
 
     expect(screen.getByRole('button', { name: 'Q1 질문 삭제' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Q2 질문 삭제' })).toBeInTheDocument();
   });
 
-  it('does not repeat a successful question delete when reorder fails and save is retried', async () => {
+  it('retries deleting a question atomically in one PUT draft after a failure', async () => {
     const questions = [
       question(QUESTION_ID_1, '첫 질문', 0),
       question(QUESTION_ID_2, '둘째 질문', 1),
       question(QUESTION_ID_3, '셋째 질문', 2),
     ];
-    let rejectFirstReorder = true;
+    let rejectFirstSave = true;
     apiClient.mockImplementation(async (method: string, path: string) => {
-      if (
-        method === 'PATCH' &&
-        path === `/surveys/${SURVEY_ID}/questions/reorder` &&
-        rejectFirstReorder
-      ) {
-        rejectFirstReorder = false;
-        throw new Error('reorder failed');
+      if (method === 'PUT' && path === `/surveys/${SURVEY_ID}/draft` && rejectFirstSave) {
+        rejectFirstSave = false;
+        throw new Error('save failed');
       }
       return { data: { id: QUESTION_ID_1 } };
     });
-    renderWithQuery(<SurveyBuilder survey={{ ...survey, questions }} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={{ ...survey, questions }} canManage onBack={vi.fn()} />);
 
     fireEvent.click(
       within(screen.getByTestId(`survey-question-row-${QUESTION_ID_2}`)).getByLabelText('Q2 질문 삭제'),
     );
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(screen.getByText('저장하지 못했습니다.')).toBeInTheDocument());
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/reorder`)).toHaveLength(1);
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
 
-    expect(calls('DELETE', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`)).toHaveLength(1);
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2);
+    expect(
+      calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.questions.map(
+        (item: { id: string }) => item.id,
+      ),
+    ).toEqual([QUESTION_ID_1, QUESTION_ID_3]);
   });
 
   it('AC-5 saves a keyboard-only one-step move', async () => {
@@ -2712,24 +2824,24 @@ describe('설문 screens', () => {
       question(QUESTION_ID_1, '첫 질문', 0),
       question(QUESTION_ID_2, '둘째 질문', 1),
     ];
-    renderWithQuery(<SurveyBuilder survey={{ ...survey, questions }} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={{ ...survey, questions }} canManage onBack={vi.fn()} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Q1 아래로 이동' }));
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/reorder`)).toHaveLength(1),
-    );
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/reorder`)[0]?.[2].body).toEqual({
-      question_ids: [QUESTION_ID_2, QUESTION_ID_1],
-    });
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    expect(
+      calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions.map(
+        (item: { id: string }) => item.id,
+      ),
+    ).toEqual([QUESTION_ID_2, QUESTION_ID_1]);
   });
 
   it('AC-7 preserves dirty local state and retries the same body after save failure', async () => {
     apiClient
       .mockRejectedValueOnce(new Error('save failed'))
       .mockResolvedValue({ data: { id: QUESTION_ID_1 } });
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.change(screen.getByDisplayValue('도움이 되었나요?'), {
       target: { value: '재시도 보존 프롬프트' },
     });
@@ -2739,15 +2851,11 @@ describe('설문 screens', () => {
     expect(screen.getByDisplayValue('재시도 보존 프롬프트')).toBeInTheDocument();
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '초안 저장' })).toBeEnabled();
-    const firstBody = calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[0]?.[2].body;
+    const firstBody = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body;
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)).toHaveLength(2),
-    );
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`)[1]?.[2].body).toEqual(
-      firstBody,
-    );
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body).toEqual(firstBody);
   });
 
   it('AC-9 creates from the empty state with four required fields and returns the server id', async () => {
@@ -2820,9 +2928,9 @@ describe('설문 screens', () => {
   });
 
   it.each(['single_choice', 'multiple_choice', 'rating', 'text'] as const)(
-    'sends a strict PATCH payload when changing to %s',
+    'sends a strict PUT draft question payload when changing to %s',
     async (kind) => {
-      renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+      await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
       fireEvent.click(screen.getByRole('combobox', { name: '질문 유형' }));
       fireEvent.click(screen.getByRole('option', { name: SURVEY_QUESTION_KIND_LABELS[kind] }));
       if (kind === 'single_choice') {
@@ -2831,14 +2939,8 @@ describe('설문 screens', () => {
         });
       }
       fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-      await waitFor(() =>
-        expect(apiClient).toHaveBeenCalledWith(
-          'PATCH',
-          `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_1}`,
-          expect.objectContaining({ body: expect.any(Object) }),
-        ),
-      );
-      const body = apiClient.mock.calls.at(-1)?.[2].body;
+      await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+      const body = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions[0];
       expect(body).not.toHaveProperty('rating_min', null);
       expect(body).not.toHaveProperty('rating_max', null);
       expect(body).not.toHaveProperty('options', null);
@@ -2846,8 +2948,8 @@ describe('설문 screens', () => {
     },
   );
 
-  it('creates, edits, and deletes a question through the survey question endpoints', async () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+  it('creates, edits, and deletes a question through PUT /surveys/:id/draft', async () => {
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '새 질문 추가' }));
     fireEvent.change(screen.getByLabelText('질문 제목'), {
       target: { value: '수정된 질문' },
@@ -2856,16 +2958,9 @@ describe('설문 screens', () => {
     fireEvent.change(screen.getByLabelText('옵션 2'), { target: { value: '아니오' } });
     expect(apiClient).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith(
-        'POST',
-        `/surveys/${SURVEY_ID}/questions`,
-        expect.objectContaining({
-          body: expect.objectContaining({ kind: 'single_choice', prompt: '수정된 질문' }),
-        }),
-      ),
-    );
-    const createBody = calls('POST', `/surveys/${SURVEY_ID}/questions`)[0]?.[2].body;
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    const createBody = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions[1];
+    expect(createBody).toMatchObject({ kind: 'single_choice', prompt: '수정된 질문' });
     expect(createBody).not.toHaveProperty('rating_min');
     expect(createBody).not.toHaveProperty('branch_parent_question_id');
     const deleteButtons = screen.getAllByRole('button', { name: /^Q\d+ 질문 삭제$/ });
@@ -2873,60 +2968,82 @@ describe('설문 screens', () => {
     if (!lastDeleteButton) throw new Error('Expected a question delete button');
     fireEvent.click(lastDeleteButton);
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith(
-        'DELETE',
-        `/surveys/${SURVEY_ID}/questions/${QUESTION_CREATED_ID}`,
-      ),
-    );
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.questions).toHaveLength(1);
     await waitFor(() => expect(screen.getByText('저장 시각')).toBeInTheDocument());
   });
 
-  it('patches the current question state after an edit during its pending create', async () => {
-    let resolveCreate: ((value: { data: { id: string } }) => void) | undefined;
-    apiClient.mockImplementation((method: string, path: string) => {
-      if (method === 'POST' && path.endsWith('/questions'))
-        return new Promise((resolve) => {
-          resolveCreate = resolve;
+  it('locks a new question prompt during a pending draft save and allows editing after confirming read', async () => {
+    let resolveSave: ((value: { data: Survey }) => void) | undefined;
+    let putCount = 0;
+    apiClient.mockImplementation((method: string, path: string, opts?: { body?: { questions: SurveyQuestion[] } }) => {
+      if (method === 'PUT' && path.endsWith('/draft')) {
+        putCount += 1;
+        if (putCount === 1) {
+          return new Promise((resolve) => {
+            resolveSave = resolve;
+          });
+        }
+        return Promise.resolve({
+          data: {
+            ...survey,
+            updated_at: '2026-07-20T00:00:02.000Z',
+            questions: opts?.body?.questions ?? [],
+          },
         });
-      return Promise.resolve({ data: { id: QUESTION_CREATED_ID } });
+      }
+      return Promise.resolve({ data: survey });
     });
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '새 질문 추가' }));
-    fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '임시 질문' } });
+    const promptInput = screen.getByLabelText('질문 제목');
+    fireEvent.change(promptInput, { target: { value: '임시 질문' } });
     fireEvent.change(screen.getByLabelText('옵션 1'), { target: { value: '예' } });
     fireEvent.change(screen.getByLabelText('옵션 2'), { target: { value: '아니오' } });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(resolveCreate).toBeDefined());
-    fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: 'POST 중 수정' } });
-    await act(async () => resolveCreate?.({ data: { id: QUESTION_CREATED_ID } }));
-    await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith(
-        'PATCH',
-        `/surveys/${SURVEY_ID}/questions/${QUESTION_CREATED_ID}`,
-        expect.objectContaining({ body: expect.objectContaining({ prompt: 'POST 중 수정' }) }),
-      ),
+    await waitFor(() => expect(resolveSave).toBeDefined());
+    const sentQuestions = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions;
+    expect(promptInput).toHaveAttribute('readonly');
+    await act(async () =>
+      resolveSave?.({
+        data: {
+          ...survey,
+          updated_at: '2026-07-20T00:00:01.000Z',
+          questions: sentQuestions.map((q: SurveyQuestion, idx: number) => ({
+            ...(survey.questions?.[0] as SurveyQuestion),
+            ...q,
+            sort_order: idx,
+          })),
+        },
+      }),
     );
+    await waitFor(() => expect(promptInput).not.toHaveAttribute('readonly'));
+    fireEvent.change(promptInput, { target: { value: '저장 후 수정' } });
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1);
+    expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.questions[1]).toMatchObject({
+      prompt: '저장 후 수정',
+    });
   });
 
   it('creates a single-choice question from the populated builder add button', async () => {
-    renderWithQuery(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
+    await renderBuilder(<SurveyBuilder survey={survey} canManage onBack={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '새 질문 추가' }));
     fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '새 질문' } });
     fireEvent.change(screen.getByLabelText('옵션 1'), { target: { value: '예' } });
     fireEvent.change(screen.getByLabelText('옵션 2'), { target: { value: '아니오' } });
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
-    await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith(
-        'POST',
-        `/surveys/${SURVEY_ID}/questions`,
-        expect.objectContaining({ body: expect.objectContaining({ kind: 'single_choice' }) }),
-      ),
-    );
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions[1]).toMatchObject({
+      kind: 'single_choice',
+      prompt: '새 질문',
+    });
   });
 
-  it('AC-6 clears a persisted branch with one PATCH and keeps the question id', async () => {
+  it('AC-6 clears a persisted branch with one PUT draft and keeps the question id', async () => {
     const parentQuestion = survey.questions?.[0] as SurveyQuestion;
     const child: SurveyQuestion = {
       ...parentQuestion,
@@ -2937,7 +3054,7 @@ describe('설문 screens', () => {
       branch_trigger_option_key: 'no',
       sort_order: 1,
     };
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [...(survey.questions ?? []), child] }}
         canManage
@@ -2948,38 +3065,16 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('combobox', { name: '분기 부모 질문' }));
     fireEvent.click(await screen.findByRole('option', { name: '분기 없음' }));
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() =>
-      expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`)).toHaveLength(1),
-    );
-    expect(calls('PATCH', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`)[0]?.[2].body).toMatchObject({
-      branch_parent_question_id: null,
-    });
-    // The #188 workaround deleted and re-created the row, which minted a new
-    // id. A PATCH must not touch either endpoint (#194).
-    expect(apiClient).not.toHaveBeenCalledWith('DELETE', `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`);
-    expect(apiClient).not.toHaveBeenCalledWith(
-      'POST',
-      `/surveys/${SURVEY_ID}/questions`,
-      expect.anything(),
-    );
-    // The backend clears trigger and depth alongside the parent, so sending
-    // them would be redundant — and sending a stale trigger would fight it.
-    const body = apiClient.mock.calls.find(
-      (call) => call[0] === 'PATCH' && call[1] === `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`,
-    )?.[2].body;
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1));
+    const body = calls('PUT', `/surveys/${SURVEY_ID}/draft`)[0]?.[2].body.questions[1];
+    expect(body.id).toBe(QUESTION_ID_2);
+    expect(body).not.toHaveProperty('branch_parent_question_id');
     expect(body).not.toHaveProperty('branch_trigger_option_key');
   });
 
-  it('stays editable through an unbranch, since the id no longer changes', async () => {
-    let resolvePatch: (() => void) | undefined;
-    apiClient.mockImplementation((method: string, path: string) => {
-      if (method === 'PATCH' && path.endsWith(`/${QUESTION_ID_2}`)) {
-        return new Promise((resolve) => {
-          resolvePatch = () => resolve({ data: { id: QUESTION_ID_2 } });
-        });
-      }
-      return Promise.resolve({ data: { id: QUESTION_ID_2 } });
-    });
+  it('keeps prompt read-only during unbranch save and allows editing after confirming read', async () => {
+    let resolveSave: ((value: { data: Survey }) => void) | undefined;
+    let putCount = 0;
     const parentQuestion = survey.questions?.[0] as SurveyQuestion;
     const child: SurveyQuestion = {
       ...parentQuestion,
@@ -2990,7 +3085,25 @@ describe('설문 screens', () => {
       branch_trigger_option_key: 'no',
       sort_order: 1,
     };
-    renderWithQuery(
+    apiClient.mockImplementation((method: string, path: string, opts?: { body?: { questions: SurveyQuestion[] } }) => {
+      if (method === 'PUT' && path.endsWith('/draft')) {
+        putCount += 1;
+        if (putCount === 1) {
+          return new Promise((resolve) => {
+            resolveSave = resolve;
+          });
+        }
+        return Promise.resolve({
+          data: {
+            ...survey,
+            updated_at: '2026-07-20T00:00:02.000Z',
+            questions: opts?.body?.questions ?? [],
+          },
+        });
+      }
+      return Promise.resolve({ data: survey });
+    });
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [...(survey.questions ?? []), child] }}
         canManage
@@ -3001,23 +3114,37 @@ describe('설문 screens', () => {
     fireEvent.click(screen.getByRole('combobox', { name: '분기 부모 질문' }));
     fireEvent.click(await screen.findByRole('option', { name: '분기 없음' }));
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(resolvePatch).toBeDefined());
-    // The busyQuestionIds lock existed only because the in-flight recreate
-    // invalidated the id an edit would target. With a stable id, edits during
-    // the request are ordinary follow-up PATCHes to the same row (#194).
+    await waitFor(() => expect(resolveSave).toBeDefined());
     const title = screen.getByDisplayValue('추가 질문');
     expect(title).not.toBeDisabled();
-    fireEvent.change(title, { target: { value: '언브랜치 중 수정' } });
-    await act(async () => resolvePatch?.());
-    await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith(
-        'PATCH',
-        `/surveys/${SURVEY_ID}/questions/${QUESTION_ID_2}`,
-        expect.objectContaining({
-          body: expect.objectContaining({ prompt: '언브랜치 중 수정' }),
-        }),
-      ),
+    expect(title).toHaveAttribute('readonly');
+    await act(async () =>
+      resolveSave?.({
+        data: {
+          ...survey,
+          updated_at: '2026-07-20T00:00:01.000Z',
+          questions: [
+            parentQuestion,
+            {
+              ...child,
+              branch_depth: 0,
+              branch_parent_question_id: null,
+              branch_trigger_option_key: null,
+            },
+          ],
+        },
+      }),
     );
+    await waitFor(() => expect(title).not.toHaveAttribute('readonly'));
+    fireEvent.change(title, { target: { value: '언브랜치 후 수정' } });
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(1);
+    expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)).toHaveLength(2));
+    expect(calls('PUT', `/surveys/${SURVEY_ID}/draft`)[1]?.[2].body.questions[1]).toMatchObject({
+      id: QUESTION_ID_2,
+      prompt: '언브랜치 후 수정',
+    });
   });
 
   it('uses the selected parent option to reveal a branched preview question', async () => {
@@ -3031,7 +3158,7 @@ describe('설문 screens', () => {
       branch_trigger_option_key: 'no',
       sort_order: 1,
     };
-    renderWithQuery(
+    await renderBuilder(
       <SurveyBuilder
         survey={{ ...survey, questions: [...(survey.questions ?? []), child] }}
         canManage
@@ -3051,7 +3178,7 @@ describe('설문 screens', () => {
     ).toHaveTextContent('Q2. 추가 질문');
   });
 
-  it('does not expose a Create VOC affordance in detail or builder surfaces', () => {
+  it('does not expose a Create VOC affordance in detail or builder surfaces', async () => {
     const { rerender } = renderWithQuery(<SurveyDetail survey={survey} canManage={false} />);
     expect(screen.queryByText('Create VOC')).not.toBeInTheDocument();
     expect(screen.queryByTestId(/create-voc/i)).not.toBeInTheDocument();
@@ -3061,6 +3188,7 @@ describe('설문 screens', () => {
         <SurveyBuilder survey={survey} canManage onBack={vi.fn()} />
       </QueryClientProvider>,
     );
+    await screen.findByTestId('survey-builder');
     expect(screen.queryByText('Create VOC')).not.toBeInTheDocument();
     expect(screen.queryByTestId(/create-voc/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /create voc/i })).not.toBeInTheDocument();
@@ -3068,8 +3196,8 @@ describe('설문 screens', () => {
 
   it.each(['loading', 'error', 'absent'] as const)(
     'does not expose builder mutations when survey.manage is %s',
-    (state) => {
-      renderWithQuery(
+    async (state) => {
+      await renderBuilder(
         <SurveyBuilder survey={survey} canManage={false} gateState={state} onBack={vi.fn()} />,
       );
       expect(screen.queryByRole('button', { name: '새 질문 추가' })).not.toBeInTheDocument();

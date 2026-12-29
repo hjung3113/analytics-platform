@@ -165,6 +165,8 @@ export const ADMIN_PERMISSIONS_COPY = {
       '시스템 Actor는 사람 계정이 아니며 로그인 세션이 없습니다. 서비스 토큰 호출에만 쓰입니다.',
     tokenOnlyHint: '토큰 호출 전용 · 사람 로그인 세션 불가 · 토큰 scope도 필요',
     optionLabel: '부여 권한 및 범위',
+    /** The rights offered for a Site·공정 target. */
+    permission: '권한',
     optionPlaceholder: '권한과 범위를 선택하세요.',
     optionLoading: '서버에서 허용한 권한 범위를 불러오는 중입니다.',
     optionError: '권한 범위를 불러오지 못했습니다.',

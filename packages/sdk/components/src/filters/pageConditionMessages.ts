@@ -12,7 +12,6 @@ export const PAGE_CONDITION_MESSAGES = {
   applyInLayer: { ko: '페이지 조건 층의 «적용»으로 함께 적용합니다.', en: 'Apply from the page-conditions layer.' },
   apply: { ko: '적용', en: 'Apply' },
   revert: { ko: '되돌리기', en: 'Revert' },
-  required: { ko: '{label}을(를) 선택하세요.', en: 'Select {label}.' },
   clear: { ko: '지우기', en: 'Clear' },
   clearOne: { ko: '{label} 지우기', en: 'Clear {label}' },
   selected: { ko: '{count}개 선택', en: '{count} selected' },

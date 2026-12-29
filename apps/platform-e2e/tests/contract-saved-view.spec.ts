@@ -421,7 +421,7 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(review.getByText('현재 화면: 신청본', { exact: true })).toBeVisible();
     const proposal = reviewScreen(adminPage);
     const lane = proposal.locator('[data-context-chip-lane]');
-    const period = lane.getByRole('button', { name: '기간 2026-09-25 → 2026-09-27 (2일)', exact: true });
+    const period = lane.getByRole('button', { name: '기간 2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)', exact: true });
     const inlinePhoto = lane.getByRole('button', { name: PHOTO_CHIP, exact: true });
     const overflow = lane.getByRole('button', { name: /^조건 \d+개 더 보기$/ });
     const disclosure = adminPage.getByRole('dialog', { name: '나머지 조건', exact: true });

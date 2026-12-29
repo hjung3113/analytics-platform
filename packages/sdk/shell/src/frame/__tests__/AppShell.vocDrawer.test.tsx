@@ -193,6 +193,16 @@ describe('chips and the frozen Context (S2, S4)', () => {
     expect(document.activeElement).toBe(expected);
   });
 
+  it('a chip pressed while nobody has the focus hands it to the next chip too (#5063)', () => {
+    mount();
+    openDrawer();
+    const chips = () => within(drawer()).queryAllByRole('button').filter(button => button.hasAttribute('data-chip-id'));
+    const [first, second] = chips();
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.click(first!);
+    expect(document.activeElement === second).toBe(true);
+  });
+
   it('keeps the frozen Context across navigation while open, and refreezes after a clean close', () => {
     mount();
     openDrawer();

@@ -41,6 +41,8 @@ export type PageFilterSummaryItem = { key: string; label: string; value: string 
 
 /** Applied values only; the consumer owns their state and optional immediate clear action. */
 export type PageFilterAppliedChip = PageFilterSummaryItem & {
+  /** Shown on the condition line only where `value` does not fit. The title, the accessible name and the `+n` list keep `value`. */
+  shortValue?: string;
   title?: string;
   onClear?: () => void;
   clearLabel?: string;

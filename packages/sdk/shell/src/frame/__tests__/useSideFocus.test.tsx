@@ -1,7 +1,7 @@
 import { StrictMode, type ComponentProps } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { programmaticFocus } from '@ap/components';
-import { useFocusHome } from '@ap/ui';
+import { IconButton, useFocusHome } from '@ap/ui';
 import type { useMainTab } from '@ap/kernel/host';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useSideFocus } from '../useSideFocus';
@@ -124,4 +124,25 @@ it('does not end a following request, nor tell that the person acts, when a focu
   expect(document.activeElement === screen.getByTestId('area')).toBe(true);
   expect(end).not.toHaveBeenCalled();
   expect(onPersonActs).not.toHaveBeenCalled();
+});
+
+it('ends a pending request on the first Escape with a focused name tag', () => {
+  mount();
+  render(<IconButton label="Zoom"><svg aria-hidden /></IconButton>);
+  const button = screen.getByRole('button', { name: 'Zoom' });
+  fireEvent.keyDown(document.body, { key: 'Tab' });
+  act(() => button.focus());
+  expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Zoom');
+  request = OPENED;
+  end.mockClear();
+  onPersonActs.mockClear();
+
+  try {
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip', { hidden: true })).not.toBeInTheDocument();
+    expect(end).toHaveBeenCalledOnce();
+    expect(onPersonActs).toHaveBeenCalledOnce();
+  } finally {
+    fireEvent.keyUp(button, { key: 'Escape' });
+  }
 });

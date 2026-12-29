@@ -8,11 +8,13 @@ export function BranchEditor({
   question,
   parent,
   parents,
+  disabled = false,
   onChange,
 }: {
   question: SurveyQuestion;
   parent?: SurveyQuestion;
   parents: SurveyQuestion[];
+  disabled?: boolean;
   onChange: (patch: Partial<SurveyQuestion>) => void;
 }) {
   return (
@@ -23,6 +25,7 @@ export function BranchEditor({
         </label>
         <Select
           value={question.branch_parent_question_id ?? NO_BRANCH}
+          disabled={disabled}
           onValueChange={(value) => {
             const parentId = value === NO_BRANCH ? null : value;
             const nextParent = parents.find((candidate) => candidate.id === parentId);
@@ -62,6 +65,7 @@ export function BranchEditor({
           </label>
           <Select
             value={question.branch_trigger_option_key ?? ''}
+            disabled={disabled}
             onValueChange={(value) =>
               onChange({
                 branch_trigger_option_key: value,

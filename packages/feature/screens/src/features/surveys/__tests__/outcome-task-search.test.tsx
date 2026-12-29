@@ -65,7 +65,7 @@ it.each([
   ['builder', 'abcd한', 700],
   ['create', 'abcd한', 700],
 ] as const)('%s sends one Task search for %s after %i ms and resets on clear', async (surface, text, delay) => {
-  const { client, read, input } = await openTaskSearch(surface);
+  const { read, input } = await openTaskSearch(surface);
   vi.useFakeTimers();
   for (let length = 1; length <= text.length; length += 1) {
     fireEvent.change(input, { target: { value: text.slice(0, length) } });
@@ -77,7 +77,6 @@ it.each([
   expect(read).toHaveBeenCalledOnce();
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ q: text, managed_system_id: system }));
 
-  client.removeQueries({ queryKey: ['tasks', 'survey-outcome-picker', system, ''], exact: true });
   fireEvent.change(input, { target: { value: '' } });
   expect(input).toHaveValue('');
   expect(read).toHaveBeenCalledTimes(2);

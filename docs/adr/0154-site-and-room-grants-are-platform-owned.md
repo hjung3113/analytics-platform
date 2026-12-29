@@ -26,6 +26,8 @@
 
 ### 2. 부여 행의 모양 (ADR-0068 결정 2의 출시 조건)
 
+> 개정([ADR-0192](0192-site-room-grant-scope-for-capabilities.md), #4873): `site`·`site_room` 부여·신청 가지는 `scope.read`뿐 아니라 `grantScope: 'site_room'`인 `ext.` 선언 capability도 받을 수 있게 넓혔다.
+
 - 새 capability `scope.read`(site·room 데이터 읽기)를 둔다. 메뉴 권한이 아니라 Scope 부여의 운반체다. `sensitive: false`, `adminModuleBypass: 'none'`, 모든 Role Level이 받을 수 있다.
 - `permission_grants`에 범위 구분자 `scope_kind`(`managed_system` | `site` | `site_room`)와 열 `scope_site`·`scope_room`을, `permission_requests`에 `requested_scope_kind`·`requested_scope_site`·`requested_scope_room`을 더하고 kind별 CHECK를 건다. `managed_system`은 지금 판정 체계의 모든 행(workspace 전체·Managed System·object 범위)이고 기존 행은 모두 이 종류다:
   - `managed_system`: `scope_site`·`scope_room`이 NULL(지금 행 그대로).

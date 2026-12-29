@@ -16,6 +16,7 @@ import {
   SkeletonBlocks,
   cn,
   personFallbackLabel,
+  useRowFocus,
 } from '@ap/ui';
 import { Plus } from 'lucide-react';
 import * as React from 'react';
@@ -113,6 +114,8 @@ export function useClusterDetailParts({
   const [linkFindingOpen, setLinkFindingOpen] = useState(false);
   const [requestTaskOpen, setRequestTaskOpen] = useState(false);
   const [membersExpanded, setMembersExpanded] = useState(false);
+  const addVocRef = React.useRef<HTMLButtonElement>(null);
+  const memberRemoveFocus = useRowFocus(addVocRef);
   const { key: requestTaskIdempotencyKey, markConsumed: markRequestTaskConsumed } =
     useIdempotencyKey();
 
@@ -372,6 +375,7 @@ export function useClusterDetailParts({
                 <PanelSectionTitle>멤버 VOC ({members.length})</PanelSectionTitle>
                 {canMutate && data.status === 'draft' && (
                   <Button
+                    ref={addVocRef}
                     variant="outline"
                     size="sm"
                     onClick={() => setAddVocOpen(true)}
@@ -408,6 +412,7 @@ export function useClusterDetailParts({
                       last={i === visible.length - 1}
                       canRemove={canMutate && data.status === 'draft'}
                       onRemove={() => handleRemoveMember(member.voc_id)}
+                      removeButtonRef={memberRemoveFocus}
                       isRemoving={
                         removeMemberMutation.isPending &&
                         removeMemberMutation.variables?.vocId === member.voc_id

@@ -193,10 +193,7 @@ export class TimelineViewStore implements TimelineView {
       this.#run = null;
       clearTimeout(run.timer);
       const state = this.#read();
-      if (record && run.by === 'person' && run.kind !== 'back') {
-        const trackTop = run.kind === 'move' || run.kind === 'reveal';
-        if (changed(this.#effective(run.before), this.#effective(), trackTop)) this.steps.record(run.before);
-      }
+      if (record && this.#isUndoable(run, () => this.#effective())) this.steps.record(run.before);
       if (run.kind !== 'reveal') this.#notice('end', run.by, state);
       this.refreshSteps();
     });
@@ -227,11 +224,18 @@ export class TimelineViewStore implements TimelineView {
   #effective(saved?: TimelineViewState) {
     return this.#target?.effective(saved) ?? saved ?? this.#state;
   }
+  #isUndoable(run: Run, current: () => TimelineViewState) {
+    const trackTop = run.kind === 'move' || run.kind === 'reveal';
+    return run.by === 'person' && run.kind !== 'back'
+      && changed(this.#effective(run.before), current(), trackTop);
+  }
   refreshSteps() {
     const run = this.#run;
     let now: TimelineViewState | undefined;
-    const differs = (saved: TimelineViewState) => changed(this.#effective(saved), now ??= this.#effective(), true);
-    this.steps.refresh(differs, run?.kind === 'reveal' && run.by === 'person' && differs(run.before));
+    const current = () => now ??= this.#effective();
+    // Undo finishes an open run before taking its step. An active drag cannot be undone yet.
+    const provisional = run !== null && run.kind !== 'drag' && this.#isUndoable(run, current);
+    this.steps.refresh(saved => changed(this.#effective(saved), current(), true), provisional);
   }
   back(): Partial<TimelineViewState> | undefined {
     this.end();

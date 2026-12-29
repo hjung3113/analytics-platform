@@ -17,6 +17,7 @@ UI primitive 층과 디자인 시스템 CSS입니다. 버튼, 입력, 표시 요
 
 - **의존 방향:** 다른 `@ap/*`에 기대지 않는 가장 아래 층입니다(외부 라이브러리만). `@ap/components`가 이 위에 있고, Radix를 import하는 곳은 이 패키지뿐입니다.
 - **가져가는 것:** 메뉴는 `.`의 부품과 토큰 클래스를 가져다 쓰고, 앱은 `./styles.css`를 Tailwind 다음에 import합니다.
+- 아이콘만 있는 버튼에는 `IconButton`과 `label`을 씁니다. `shortcut`으로 단축키를, `disabledReason`으로 쓸 수 없는 이유를 이름표에 보여 줄 수 있습니다.
 - `@ap/ui`의 `motionScroll`은 `scrollTo`와 `scrollBy`에 움직임 설정을 적용합니다. 부드럽게 스크롤하는 중에 움직임 줄이기가 켜지면 같은 목적지로 즉시 이동합니다.
 - `motionScroll(element, write)`는 해당 요소의 이전 스크롤 요청을 취소한 뒤 직접 스크롤하는 콜백을 즉시 실행합니다.
 - `motionScroll(element, method, position, ownsMotion)`은 움직임 줄이기로 목적지를 다시 적용하기 전에 `ownsMotion()`을 확인합니다. 반환한 함수는 해당 요청의 목적지 재적용을 취소합니다. 현재 위치와 이후 스크롤 요청은 그대로 둡니다.
