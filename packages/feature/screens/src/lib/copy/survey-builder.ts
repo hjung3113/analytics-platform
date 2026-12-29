@@ -33,6 +33,50 @@ export const SURVEY_BUILDER_COPY = {
   ratingMin: '최소 점수',
   ratingRange: '점수 범위는 0~10 사이의 정수이며, 최소 점수는 최대 점수보다 작아야 합니다.',
   titleRequired: '설문 제목을 입력하세요.',
+  checking: '확인하는 중',
+} as const;
+
+export const SURVEY_BUILDER_CONFLICT_COPY = {
+  ko: {
+    title: (value: string) =>
+      `다른 창에서 제목이 '${value}'(으)로 바뀌었습니다. 저장하면 지금 입력한 값으로 바뀝니다.`,
+    description: (value: string) =>
+      value.trim()
+        ? `다른 창에서 설명이 '${value}'(으)로 바뀌었습니다. 저장하면 지금 입력한 값으로 바뀝니다.`
+        : '다른 창에서 설명이 비워졌습니다. 저장하면 지금 입력한 값으로 바뀝니다.',
+    outcomeTaskLinked: (label: string) =>
+      `다른 창에서 연결된 Task가 '${label}'(으)로 바뀌었습니다. 저장하면 지금 선택한 값으로 바뀝니다.`,
+    outcomeTaskHidden:
+      '다른 창에서 연결된 Task가 바뀌었습니다. 저장하면 지금 선택한 값으로 바뀝니다.',
+    outcomeTaskCleared:
+      '다른 창에서 Task 연결이 해제되었습니다. 저장하면 지금 선택한 값으로 바뀝니다.',
+    questionChanged: (prompt: string) =>
+      `다른 창에서 질문이 '${prompt}'(으)로 바뀌었습니다. 저장하면 지금 입력한 값으로 바뀝니다.`,
+    questionDeleted: (prompt: string) =>
+      `다른 창에서 '${prompt}' 질문이 삭제되었습니다. 저장하면 지금 입력한 질문이 유지됩니다.`,
+    orderChanged:
+      '다른 창에서 질문 순서가 바뀌었습니다. 저장하면 지금 순서로 바뀝니다.',
+  },
+  en: {
+    title: (value: string) =>
+      `The title was changed to '${value}' in another tab. Saving will replace it with your current value.`,
+    description: (value: string) =>
+      value.trim()
+        ? `The description was changed to '${value}' in another tab. Saving will replace it with your current value.`
+        : 'The description was cleared in another tab. Saving will replace it with your current value.',
+    outcomeTaskLinked: (label: string) =>
+      `The linked Task was changed to '${label}' in another tab. Saving will replace it with your current selection.`,
+    outcomeTaskHidden:
+      'The linked Task was changed in another tab. Saving will replace it with your current selection.',
+    outcomeTaskCleared:
+      'The Task link was cleared in another tab. Saving will replace it with your current selection.',
+    questionChanged: (prompt: string) =>
+      `A question was changed to '${prompt}' in another tab. Saving will replace it with your current value.`,
+    questionDeleted: (prompt: string) =>
+      `The question '${prompt}' was deleted in another tab. Saving will keep your current question.`,
+    orderChanged:
+      'The question order was changed in another tab. Saving will replace it with your current order.',
+  },
 } as const;
 
 export const SURVEY_START_COPY = {

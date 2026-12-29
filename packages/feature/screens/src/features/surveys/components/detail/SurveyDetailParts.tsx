@@ -176,6 +176,9 @@ export function surveyDetailPieces({
         <SurveyOutcomeTaskSection
           surveyId={survey.id}
           managedSystemId={survey.primary_managed_system_id}
+          {...(survey.status === 'draft' && survey.outcome_task_link !== undefined
+            ? { outcomeTaskLink: survey.outcome_task_link }
+            : {})}
         />
       ) : null}
       <section className="mt-6 px-5">

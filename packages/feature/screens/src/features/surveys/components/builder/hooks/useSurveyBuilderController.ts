@@ -1,20 +1,29 @@
 import { ApiError } from '../../../../../lib/api/types';
 import { mapUnknownError } from '../../../../../lib/api/errorMapper';
 import { SURVEY_BUILDER_COPY } from '../../../../../lib/copy/surveys';
-import { fetchEntityLinksBySource } from '../../../../../lib/api/entity-links';
-import { useQuery } from '@tanstack/react-query';
+import type { ConfirmedQueryValue } from '../../../../../lib/query/useConfirmedQueryValue';
+import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { useOpenSurvey, useSurveyQuestionMutations } from '../../../hooks/useSurveys';
-import type { QuestionKind, Survey, SurveyQuestion } from '../../../types';
-import { hasInvalidChoiceOptions } from '../lib/optionValidation';
 import {
-  applyServerQuestionId,
-  denseQuestions,
-  newQuestion,
-  questionSignature,
-} from '../lib/questionDraft';
+  surveyKeys,
+  useOpenSurvey,
+  useSaveSurveyDraft,
+} from '../../../hooks/useSurveys';
+import type { SurveyRead } from '../../../policy/resultsReadDenial';
+import type { QuestionKind, Survey, SurveyQuestion } from '../../../types';
+import {
+  type DraftConflict,
+  type DraftSnapshot,
+  type OutcomeTaskState,
+  draftDiffersFromServer,
+  draftMatchesSent,
+  mergeDraftSnapshot,
+  snapshotFromSurvey,
+  toDraftSaveBody,
+} from '../lib/mergeSurveyDraft';
+import { hasInvalidChoiceOptions } from '../lib/optionValidation';
+import { denseQuestions, newQuestion } from '../lib/questionDraft';
 import { hasInvalidRatingRange } from '../lib/questionValidation';
-import { type QuestionCreationAttempt, saveSurveyDraft } from '../lib/saveSurveyDraft';
 
 function hasInvalidQuestion(question: SurveyQuestion): boolean {
   return (
@@ -24,8 +33,21 @@ function hasInvalidQuestion(question: SurveyQuestion): boolean {
   );
 }
 
+function isFullSurveyResponse(value: unknown): value is Survey {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'updated_at' in value &&
+    typeof (value as { updated_at?: unknown }).updated_at === 'string' &&
+    'questions' in value &&
+    Array.isArray((value as { questions?: unknown }).questions)
+  );
+}
+
 export function useSurveyBuilderController(args: {
   survey: Survey;
+  confirmedSurvey?: ConfirmedQueryValue<Survey> | undefined;
+  writeInFlight?: boolean | undefined;
   canManage: boolean;
   gateState?: 'loading' | 'error' | 'absent' | undefined;
   onBack: () => void;
@@ -43,13 +65,14 @@ export function useSurveyBuilderController(args: {
   dirty: boolean;
   savedAt: Date | null;
   isSaving: boolean;
+  sendLocked: boolean;
+  checking: boolean;
   saveFailed: boolean;
   saveError: string | null;
+  conflicts: DraftConflict[];
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
-  outcomeTaskLoading: boolean;
-  outcomeTaskLoadError: boolean;
   setOutcomeTask: (task: { id: string; display_id: string; title: string } | null) => void;
   clearOutcomeTask: () => void;
   preview: boolean;
@@ -70,66 +93,41 @@ export function useSurveyBuilderController(args: {
   reorder: (fromIndex: number, toIndex: number) => void;
   save: () => Promise<boolean>;
 } {
-  const { survey, canManage, gateState, onBack } = args;
-  const [questions, setQuestions] = React.useState<SurveyQuestion[]>(survey.questions ?? []);
-  const questionsRef = React.useRef(questions);
-  const [title, setTitle] = React.useState(survey.title);
-  const titleRef = React.useRef(title);
-  const savedTitleRef = React.useRef(survey.title);
-  const [description, setDescription] = React.useState(survey.description ?? '');
-  const descriptionRef = React.useRef(description);
-  const savedDescriptionRef = React.useRef(survey.description ?? '');
-  const savedOutcomeTaskIdRef = React.useRef<string | null>(null);
-  const outcomeTaskTouchedRef = React.useRef(false);
-  const [outcomeTaskId, setOutcomeTaskId] = React.useState<string | null>(null);
-  const [outcomeTask, setOutcomeTaskSummary] = React.useState<{
-    display_id: string;
-    title: string;
-  } | null>(null);
-  const [hasOutcomeTask, setHasOutcomeTask] = React.useState(false);
-  const [outcomeTaskTouched, setOutcomeTaskTouched] = React.useState(false);
-  const outcomeLinks = useQuery({
-    queryKey: [
-      'entity-links',
-      'source',
-      'survey',
-      survey.primary_managed_system_id,
-      survey.id,
-    ],
-    queryFn: ({ signal }) => fetchEntityLinksBySource('survey', survey.id, { signal }),
-    enabled: survey.type === 'outcome',
-    retry: false,
-  });
-  React.useEffect(() => {
-    if (!outcomeLinks.isSuccess || outcomeTaskTouchedRef.current) return;
-    const active = outcomeLinks.data.items.find(
-      (link) =>
-        link.source_type === 'survey' &&
-        link.target_type === 'task' &&
-        link.relation_type === 'measures_outcome_of' &&
-        link.status === 'active',
-    );
-    const allowedTask =
-      active?.visibility_state === 'allowed' && active.target_summary?.type === 'task'
-        ? active.target_summary
-        : null;
-    const id = allowedTask?.id ?? null;
-    setOutcomeTaskId(id);
-    savedOutcomeTaskIdRef.current = id;
-    setOutcomeTaskSummary(
-      allowedTask ? { display_id: allowedTask.display_id, title: allowedTask.title } : null,
-    );
-    setHasOutcomeTask(active !== undefined);
-  }, [outcomeLinks.data, outcomeLinks.isSuccess]);
-  const savedQuestionsRef = React.useRef<SurveyQuestion[]>(survey.questions ?? []);
-  const [selectedId, setSelectedId] = React.useState<string | null>(questions[0]?.id ?? null);
-  const [dirty, setDirty] = React.useState(false);
+  const { survey, confirmedSurvey, writeInFlight = false, canManage, gateState, onBack, onDirtyChange } = args;
+  const queryClient = useQueryClient();
+  const isScreenBacked = confirmedSurvey !== undefined;
+
+  const initialSurvey = confirmedSurvey?.state === 'known' ? confirmedSurvey.value : survey;
+  const [initialSnapshot] = React.useState<DraftSnapshot>(() => snapshotFromSurvey(initialSurvey));
+  const [baseSnapshot, setBaseSnapshot] = React.useState<DraftSnapshot>(initialSnapshot);
+  const baseSnapshotRef = React.useRef<DraftSnapshot>(initialSnapshot);
+
+  const [title, setTitle] = React.useState(initialSnapshot.title);
+  const titleRef = React.useRef(initialSnapshot.title);
+  const [description, setDescription] = React.useState(initialSnapshot.description);
+  const descriptionRef = React.useRef(initialSnapshot.description);
+  const [questions, setQuestions] = React.useState<SurveyQuestion[]>(initialSnapshot.questions);
+  const questionsRef = React.useRef<SurveyQuestion[]>(initialSnapshot.questions);
+  const [outcomeTaskState, setOutcomeTaskState] = React.useState<OutcomeTaskState>(
+    initialSnapshot.outcomeTask,
+  );
+  const outcomeTaskRef = React.useRef<OutcomeTaskState>(initialSnapshot.outcomeTask);
+
+  const [selectedId, setSelectedId] = React.useState<string | null>(
+    initialSnapshot.questions[0]?.id ?? null,
+  );
   const [savedAt, setSavedAt] = React.useState<Date | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
-  const saveFailed = saveError !== null;
-  const clearSaveError = () => setSaveError(null);
-  const creationAttempts = React.useRef(new Map<string, QuestionCreationAttempt>());
+  const [conflicts, setConflicts] = React.useState<DraftConflict[]>([]);
+  const [unansweredVersion, setUnansweredVersion] = React.useState<string | null>(null);
+  const [awaitingPostWriteRead, setAwaitingPostWriteRead] = React.useState(false);
+  const awaitingPostWriteReadRef = React.useRef(false);
+  const lastSentRef = React.useRef<{ version: string; snapshot: DraftSnapshot } | null>(null);
+  const lastAppliedConfirmedRef = React.useRef<Survey | null>(
+    confirmedSurvey?.state === 'known' ? confirmedSurvey.value : survey,
+  );
+
   const [preview, setPreview] = React.useState(false);
   const [launchOpen, setLaunchOpenState] = React.useState(false);
   const [pendingRemoval, setPendingRemoval] = React.useState<{
@@ -138,32 +136,147 @@ export function useSurveyBuilderController(args: {
   } | null>(null);
   const [launchSaveFailed, setLaunchSaveFailed] = React.useState(false);
   const [launchOptionValidationFailed, setLaunchOptionValidationFailed] = React.useState(false);
-  const mutations = useSurveyQuestionMutations(survey.id);
+
+  const saveDraft = useSaveSurveyDraft(survey.id);
   const openSurvey = useOpenSurvey(survey.id);
+
+  const currentMineSnapshot = React.useCallback(
+    (): DraftSnapshot => ({
+      version: baseSnapshotRef.current.version,
+      title: titleRef.current,
+      description: descriptionRef.current,
+      questions: questionsRef.current,
+      outcomeTask: outcomeTaskRef.current,
+    }),
+    [],
+  );
+
+  const applyServerSnapshot = React.useCallback(
+    (incoming: Survey) => {
+      if (incoming.status !== 'draft') {
+        const hadUnsaved =
+          draftDiffersFromServer(currentMineSnapshot(), baseSnapshotRef.current) ||
+          awaitingPostWriteReadRef.current;
+        if (hadUnsaved) {
+          setSaveError(SURVEY_BUILDER_COPY.notDraft);
+        }
+        awaitingPostWriteReadRef.current = false;
+        setAwaitingPostWriteRead(false);
+        return;
+      }
+
+      const serverSnapshot = snapshotFromSurvey(incoming);
+      const sent = lastSentRef.current;
+      const { merged, conflicts: nextConflicts } = mergeDraftSnapshot({
+        base: baseSnapshotRef.current,
+        mine: currentMineSnapshot(),
+        server: serverSnapshot,
+        sent: sent?.snapshot ?? null,
+      });
+
+      baseSnapshotRef.current = serverSnapshot;
+      setBaseSnapshot(serverSnapshot);
+
+      titleRef.current = merged.title;
+      setTitle(merged.title);
+      descriptionRef.current = merged.description;
+      setDescription(merged.description);
+      questionsRef.current = merged.questions;
+      setQuestions(merged.questions);
+      outcomeTaskRef.current = merged.outcomeTask;
+      setOutcomeTaskState(merged.outcomeTask);
+      setSelectedId((current) =>
+        current && merged.questions.some((question) => question.id === current)
+          ? current
+          : (merged.questions[0]?.id ?? null),
+      );
+
+      if (nextConflicts.length > 0) {
+        setConflicts(nextConflicts);
+        setSaveError(null);
+      } else if (sent !== null && draftMatchesSent(serverSnapshot, sent.snapshot)) {
+        setConflicts([]);
+        setSaveError(null);
+        setSavedAt(new Date());
+      } else if (nextConflicts.length === 0 && !draftDiffersFromServer(merged, serverSnapshot)) {
+        setConflicts([]);
+      }
+
+      if (sent !== null && serverSnapshot.version !== sent.version) {
+        lastSentRef.current = null;
+        setUnansweredVersion((current) => (current === sent.version ? null : current));
+      } else {
+        setUnansweredVersion((current) =>
+          current !== null && serverSnapshot.version !== current ? null : current,
+        );
+      }
+
+      awaitingPostWriteReadRef.current = false;
+      setAwaitingPostWriteRead(false);
+    },
+    [currentMineSnapshot],
+  );
+
+  React.useEffect(() => {
+    if (!confirmedSurvey || confirmedSurvey.state !== 'known') return;
+    if (confirmedSurvey.value === lastAppliedConfirmedRef.current) return;
+    lastAppliedConfirmedRef.current = confirmedSurvey.value;
+    applyServerSnapshot(confirmedSurvey.value);
+  }, [confirmedSurvey, applyServerSnapshot]);
+
+  const currentSnapshot: DraftSnapshot = {
+    version: baseSnapshot.version,
+    title,
+    description,
+    questions,
+    outcomeTask: outcomeTaskState,
+  };
+  const hasUnansweredVersion =
+    unansweredVersion !== null && baseSnapshot.version === unansweredVersion;
+  const dirty =
+    draftDiffersFromServer(currentSnapshot, baseSnapshot) ||
+    hasUnansweredVersion ||
+    awaitingPostWriteRead;
+
+  React.useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
   const editable = canManage && survey.status === 'draft' && !gateState;
   const selected = questions.find((question) => question.id === selectedId) ?? null;
-  const updateDirty = (next: boolean) => {
-    setDirty(next);
-    args.onDirtyChange?.(next);
-  };
+  const checking =
+    confirmedSurvey !== undefined &&
+    confirmedSurvey.state === 'unknown' &&
+    confirmedSurvey.pending;
+  const sendLocked = isScreenBacked
+    ? confirmedSurvey.state !== 'known' || isSaving || writeInFlight || openSurvey.isPending
+    : isSaving || openSurvey.isPending;
+
+  const outcomeTaskId = outcomeTaskState.kind === 'allowed' ? outcomeTaskState.id : null;
+  const outcomeTask =
+    outcomeTaskState.kind === 'allowed'
+      ? { display_id: outcomeTaskState.display_id, title: outcomeTaskState.title }
+      : null;
+  const hasOutcomeTask = outcomeTaskState.kind !== 'none';
+
+  const clearSaveError = () => setSaveError(null);
+
   const setOutcomeTask = (task: { id: string; display_id: string; title: string } | null) => {
-    outcomeTaskTouchedRef.current = true;
-    setOutcomeTaskTouched(true);
-    setOutcomeTaskId(task?.id ?? null);
-    setOutcomeTaskSummary(task ? { display_id: task.display_id, title: task.title } : null);
-    setHasOutcomeTask(task !== null);
-    updateDirty(true);
+    const next: OutcomeTaskState = task
+      ? { kind: 'allowed', id: task.id, display_id: task.display_id, title: task.title }
+      : { kind: 'none' };
+    outcomeTaskRef.current = next;
+    setOutcomeTaskState(next);
     clearSaveError();
   };
+
   const clearOutcomeTask = () => {
-    outcomeTaskTouchedRef.current = true;
-    setOutcomeTaskTouched(true);
-    setOutcomeTaskId(null);
-    setOutcomeTaskSummary(null);
-    setHasOutcomeTask(false);
-    updateDirty(true);
+    const next: OutcomeTaskState = { kind: 'none' };
+    outcomeTaskRef.current = next;
+    setOutcomeTaskState(next);
     clearSaveError();
   };
+
   const setLaunchOpen = (open: boolean) => {
     setLaunchOpenState(open);
     if (open) {
@@ -171,6 +284,7 @@ export function useSurveyBuilderController(args: {
       setLaunchOptionValidationFailed(false);
     }
   };
+
   const updateQuestions = (update: (current: SurveyQuestion[]) => SurveyQuestion[]) => {
     const next = update(questionsRef.current);
     questionsRef.current = next;
@@ -204,15 +318,14 @@ export function useSurveyBuilderController(args: {
             };
       });
     });
-    updateDirty(true);
     clearSaveError();
   };
 
   const add = (kind: QuestionKind = 'single_choice') => {
-    const localQuestion = newQuestion(survey.id, questionsRef.current.length, kind);
-    updateQuestions((all) => [...all, localQuestion]);
-    setSelectedId(localQuestion.id);
-    updateDirty(true);
+    const existingIds = new Set(questionsRef.current.map((question) => question.id));
+    const question = newQuestion(survey.id, questionsRef.current.length, kind, existingIds);
+    updateQuestions((all) => [...all, question]);
+    setSelectedId(question.id);
     clearSaveError();
   };
 
@@ -233,7 +346,6 @@ export function useSurveyBuilderController(args: {
       if (selectedId === id) setSelectedId(next[0]?.id ?? null);
       return denseQuestions(next);
     });
-    updateDirty(true);
     clearSaveError();
   };
 
@@ -266,30 +378,116 @@ export function useSurveyBuilderController(args: {
       next.splice(toIndex, 0, moved);
       return denseQuestions(next);
     });
-    updateDirty(true);
     clearSaveError();
-  };
-
-  const replaceLocalId = (localId: string, serverId: string) => {
-    updateQuestions((all) => applyServerQuestionId(all, localId, serverId));
-    setSelectedId((current) => (current === localId ? serverId : current));
   };
 
   const onTitleChange = (value: string) => {
     titleRef.current = value;
     setTitle(value);
-    updateDirty(true);
     clearSaveError();
   };
 
   const onDescriptionChange = (value: string) => {
     descriptionRef.current = value;
     setDescription(value);
-    updateDirty(true);
     clearSaveError();
   };
 
+  const saveDraftNow = async (): Promise<{ ok: boolean; version: string | null }> => {
+    if (sendLocked) return { ok: false, version: null };
+    if (!titleRef.current.trim()) {
+      clearSaveError();
+      return { ok: false, version: null };
+    }
+    const invalidQuestion = questionsRef.current.find(hasInvalidQuestion);
+    if (invalidQuestion) {
+      setSelectedId(invalidQuestion.id);
+      clearSaveError();
+      return { ok: false, version: null };
+    }
+
+    const sentVersion = baseSnapshotRef.current.version;
+    const sentSnapshot = currentMineSnapshot();
+    const body = toDraftSaveBody({ mine: sentSnapshot, base: baseSnapshotRef.current });
+
+    lastSentRef.current = { version: sentVersion, snapshot: sentSnapshot };
+    awaitingPostWriteReadRef.current = true;
+    setAwaitingPostWriteRead(true);
+    setIsSaving(true);
+    clearSaveError();
+    setConflicts([]);
+
+    try {
+      const returned = await saveDraft.mutateAsync({ body, ifMatch: sentVersion });
+      if (!isScreenBacked) {
+        const nextSurvey: Survey = isFullSurveyResponse(returned)
+          ? returned
+          : {
+              ...survey,
+              title: sentSnapshot.title,
+              description: sentSnapshot.description === '' ? null : sentSnapshot.description,
+              questions: denseQuestions(sentSnapshot.questions),
+              updated_at: new Date().toISOString(),
+            };
+        applyServerSnapshot(nextSurvey);
+        const clean = !draftDiffersFromServer(currentMineSnapshot(), baseSnapshotRef.current);
+        return { ok: clean, version: baseSnapshotRef.current.version };
+      }
+
+      await queryClient.refetchQueries(
+        { queryKey: surveyKeys.detail(survey.id), exact: true },
+        { cancelRefetch: false },
+      );
+      const queryState = queryClient.getQueryState<SurveyRead<Survey>>(
+        surveyKeys.detail(survey.id),
+      );
+      const fresh =
+        queryState?.status === 'success' && !queryState.isInvalidated
+          ? queryState.data?.data
+          : undefined;
+      if (!fresh || fresh.status !== 'draft') {
+        return { ok: false, version: null };
+      }
+      const clean = !draftDiffersFromServer(currentMineSnapshot(), snapshotFromSurvey(fresh));
+      return { ok: clean, version: fresh.updated_at };
+    } catch (cause) {
+      const definitiveClientRejection =
+        cause instanceof ApiError && cause.status >= 400 && cause.status < 500;
+      if (!definitiveClientRejection) {
+        setUnansweredVersion(sentVersion);
+      }
+      if (!isScreenBacked) {
+        awaitingPostWriteReadRef.current = false;
+        setAwaitingPostWriteRead(false);
+      }
+      const fields =
+        cause instanceof ApiError && Array.isArray(cause.detail?.fields) ? cause.detail.fields : [];
+      const reloadReason = fields.find((field: { path?: unknown; code?: unknown }) => {
+        if (!field || typeof field !== 'object') return false;
+        return (
+          field.code === 'not_draft' ||
+          (Array.isArray(field.path) && field.path[0] === 'question_ids' && field.code === 'invalid')
+        );
+      });
+      if (cause instanceof ApiError && cause.code === 'conflict.stale_write') {
+        // The post-write re-read merges the newer version and surfaces any conflict notice.
+        return { ok: false, version: null };
+      }
+      let message =
+        cause instanceof ApiError ? mapUnknownError(cause).message : SURVEY_BUILDER_COPY.saveFailed;
+      if (reloadReason?.code === 'not_draft') message = SURVEY_BUILDER_COPY.notDraft;
+      else if (reloadReason) message = SURVEY_BUILDER_COPY.questionsChanged;
+      setSaveError(message);
+      return { ok: false, version: null };
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const save = async (): Promise<boolean> => (await saveDraftNow()).ok;
+
   const confirmLaunch = () => {
+    if (sendLocked) return;
     setLaunchSaveFailed(false);
     setLaunchOptionValidationFailed(false);
     void (async () => {
@@ -305,91 +503,48 @@ export function useSurveyBuilderController(args: {
         else setLaunchOptionValidationFailed(true);
         return;
       }
-      if (dirty && !(await save())) {
-        setLaunchSaveFailed(true);
+      let versionToOpen = baseSnapshotRef.current.version;
+      if (dirty) {
+        const result = await saveDraftNow();
+        if (!result.ok || !result.version) {
+          setLaunchSaveFailed(true);
+          return;
+        }
+        versionToOpen = result.version;
+      }
+      if (!isScreenBacked) {
+        openSurvey.mutate(
+          { ifMatch: versionToOpen },
+          {
+            onSuccess: () => {
+              setLaunchOpen(false);
+              onBack();
+            },
+          },
+        );
         return;
       }
-      openSurvey.mutate(undefined, {
-        onSuccess: () => {
-          setLaunchOpen(false);
-          onBack();
-        },
-      });
+      try {
+        await openSurvey.mutateAsync({ ifMatch: versionToOpen });
+      } catch {
+        // Re-read below decides whether the survey actually opened.
+      }
+      await queryClient.refetchQueries(
+        { queryKey: surveyKeys.detail(survey.id), exact: true },
+        { cancelRefetch: false },
+      );
+      const queryState = queryClient.getQueryState<SurveyRead<Survey>>(
+        surveyKeys.detail(survey.id),
+      );
+      const fresh =
+        queryState?.status === 'success' && !queryState.isInvalidated
+          ? queryState.data?.data
+          : undefined;
+      if (fresh?.status === 'open') {
+        setLaunchOpen(false);
+        onBack();
+      }
     })();
-  };
-
-  const save = async (): Promise<boolean> => {
-    if (!titleRef.current.trim()) {
-      clearSaveError();
-      return false;
-    }
-    const invalidQuestion = questionsRef.current.find(hasInvalidQuestion);
-    if (invalidQuestion) {
-      setSelectedId(invalidQuestion.id);
-      clearSaveError();
-      return false;
-    }
-    setIsSaving(true);
-    clearSaveError();
-    try {
-      const savedAt = await saveSurveyDraft({
-        creationAttempts: creationAttempts.current,
-        questionsRef,
-        titleRef,
-        savedTitleRef,
-        descriptionRef,
-        savedDescriptionRef,
-        outcomeTaskId,
-        outcomeTaskTouched,
-        savedOutcomeTaskIdRef,
-        onOutcomeTaskSaved: () => {
-          outcomeTaskTouchedRef.current = false;
-          setOutcomeTaskTouched(false);
-        },
-        savedQuestionsRef,
-        replaceLocalId,
-        updateQuestions,
-        mutations: {
-          updateSurvey: (body) => mutations.updateSurvey.mutateAsync(body),
-          remove: (id) => mutations.remove.mutateAsync(id),
-          create: (body, idempotencyKey) => mutations.create.mutateAsync({ body, idempotencyKey }),
-          update: (args) => mutations.update.mutateAsync(args),
-          reorder: (questionIds) => mutations.reorder.mutateAsync(questionIds),
-        },
-      });
-      setSavedAt(savedAt);
-      const savedQuestions = savedQuestionsRef.current;
-      const questionsAreSaved =
-        questionsRef.current.length === savedQuestions.length &&
-        questionsRef.current.every((question, index) => {
-          const savedQuestion = savedQuestions[index];
-          return (
-            savedQuestion?.id === question.id &&
-            questionSignature(savedQuestion) === questionSignature(question)
-          );
-        });
-      const isClean =
-        titleRef.current === savedTitleRef.current &&
-        descriptionRef.current === savedDescriptionRef.current &&
-        !outcomeTaskTouchedRef.current &&
-        questionsAreSaved;
-      updateDirty(!isClean);
-      return isClean;
-    } catch (cause) {
-      updateDirty(true);
-      const fields = cause instanceof ApiError && Array.isArray(cause.detail?.fields) ? cause.detail.fields : [];
-      const reloadReason = fields.find((field: { path?: unknown; code?: unknown }) => {
-        if (!field || typeof field !== 'object') return false;
-        return field.code === 'not_draft' || (Array.isArray(field.path) && field.path[0] === 'question_ids' && field.code === 'invalid');
-      });
-      let message = cause instanceof ApiError ? mapUnknownError(cause).message : SURVEY_BUILDER_COPY.saveFailed;
-      if (reloadReason?.code === 'not_draft') message = SURVEY_BUILDER_COPY.notDraft;
-      else if (reloadReason) message = SURVEY_BUILDER_COPY.questionsChanged;
-      setSaveError(message);
-      return false;
-    } finally {
-      setIsSaving(false);
-    }
   };
 
   return {
@@ -405,13 +560,14 @@ export function useSurveyBuilderController(args: {
     dirty,
     savedAt,
     isSaving,
-    saveFailed,
+    sendLocked,
+    checking,
+    saveFailed: saveError !== null,
     saveError,
+    conflicts,
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
-    outcomeTaskLoading: outcomeLinks.isLoading,
-    outcomeTaskLoadError: outcomeLinks.isError,
     setOutcomeTask,
     clearOutcomeTask,
     preview,

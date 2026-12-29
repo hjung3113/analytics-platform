@@ -9,13 +9,21 @@ import { SurveyBuilder } from '../components/builder/SurveyBuilder';
 import { ReadFailed, SurveyUnread, useSurveyUnread } from '../components/SurveyUnread';
 import { useBuilderDirtyGuard } from '../components/builder/hooks/useBuilderDirtyGuard';
 import { useSurveyHostTitle } from '../hooks/useSurveyHostTitle';
-import { useSurvey } from '../hooks/useSurveys';
+import {
+  type SurveyDetailWithOutcomeLink,
+  surveyKeys,
+  useSurvey,
+} from '../hooks/useSurveys';
+import type { SurveyRead } from '../policy/resultsReadDenial';
 import { useSurveyManageGate } from './SurveyPermissionGate';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { SURVEY_BUILDER_COPY } from '../../../lib/copy/survey-builder';
+import { SURVEY_READ_COPY } from '../../../lib/copy/survey-read';
 import { useManagedSystemNamesResult } from '../../../lib/cross-system/useManagedSystemNames';
 import { useHostUnsavedGuard } from '../../../lib/host/host-seam';
+import { useConfirmedQueryValue } from '../../../lib/query/useConfirmedQueryValue';
 import { DirtyConfirmation, PermissionBlockedPanel } from '@ap/ui';
+import { useIsMutating } from '@tanstack/react-query';
 import * as React from 'react';
 
 export type SurveyBuilderLeaveGuard = ReturnType<typeof useBuilderDirtyGuard>;
@@ -29,12 +37,15 @@ export type SurveyBuilderScreenProps = {
 };
 
 export type SurveyBuilderViewProps = Omit<SurveyBuilderScreenProps, 'surveyId'> & {
+  /** Optional Survey ID for gating before the first render with data. */
+  surveyId?: string;
   /** The host's own read of the Survey. A host that already observes `useSurvey(surveyId)` passes it, so one key has one observer. */
   surveyQuery: ReturnType<typeof useSurvey>;
 };
 
 /** The screen over a Survey read the caller owns; calls no `useSurvey`. */
 export function SurveyBuilderView({
+  surveyId,
   surveyQuery: query,
   onBack,
   leaveGuard,
@@ -48,6 +59,34 @@ export function SurveyBuilderView({
     : undefined;
   useSurveyHostTitle(query, gate.canManage);
   const unread = useSurveyUnread(query);
+
+  const effectiveId = surveyId ?? query.data?.id ?? '';
+  const writeInFlight =
+    useIsMutating({ mutationKey: surveyKeys.write(effectiveId) }) > 0;
+  const selectSurvey = React.useCallback(
+    (read: SurveyRead<SurveyDetailWithOutcomeLink>) => read.data,
+    [],
+  );
+  const confirmed = useConfirmedQueryValue<
+    SurveyRead<SurveyDetailWithOutcomeLink>,
+    SurveyDetailWithOutcomeLink
+  >(surveyKeys.detail(effectiveId), selectSurvey);
+
+  const [openedId, setOpenedId] = React.useState<string | null>(null);
+  const canStayOpen =
+    !unread && Boolean(query.data) && gate.canManage && gate.gateState === undefined;
+  if (!canStayOpen && openedId !== null) {
+    setOpenedId(null);
+  } else if (
+    canStayOpen &&
+    effectiveId &&
+    openedId !== effectiveId &&
+    !writeInFlight &&
+    confirmed.state === 'known' &&
+    confirmed.value.id === effectiveId
+  ) {
+    setOpenedId(effectiveId);
+  }
 
   // A survey that settled without data is told first: its refusal moves the gate to a check that has no answer yet.
   if (unread) return <SurveyUnread query={query} />;
@@ -67,14 +106,45 @@ export function SurveyBuilderView({
       </div>
     );
 
+  // Do not open the editor while a write for this survey is running or before a fresh read is confirmed.
+  if (openedId !== effectiveId) {
+    if (query.isError && !query.isFetching && !writeInFlight) {
+      return (
+        <ReadFailed
+          title={SURVEY_READ_COPY.loadFailed}
+          failure={{
+            count: query.errorUpdateCount,
+            retrying: false,
+            onRetry: () => void query.refetch(),
+          }}
+        />
+      );
+    }
+    return <div className="p-6 text-sm text-text-muted">불러오는 중…</div>;
+  }
+
+  const effectiveFailure =
+    gate.failure ??
+    (confirmed.state === 'unknown' && !confirmed.pending && query.fetchStatus === 'paused'
+      ? {
+          count: query.errorUpdateCount,
+          retrying: false,
+          onRetry: () => {
+            void query.refetch();
+          },
+        }
+      : undefined);
+
   return (
     <BuilderEditor key={query.data.id} guard={guard} hostOwnsGuard={leaveGuard !== undefined} onBack={onBack}>
       {(handlers) => (
         <SurveyBuilder
-          survey={query.data}
+          survey={confirmed.state === 'known' ? confirmed.value : query.data}
+          confirmedSurvey={confirmed}
+          writeInFlight={writeInFlight}
           canManage
           {...(gate.gateState ? { gateState: gate.gateState } : {})}
-          {...(gate.failure ? { failure: gate.failure } : {})}
+          {...(effectiveFailure ? { failure: effectiveFailure } : {})}
           managedSystemNamesById={managedSystemNamesById}
           {...handlers}
         />
@@ -141,5 +211,5 @@ export function SurveyBuilderScreen({
   surveyId,
   ...rest
 }: SurveyBuilderScreenProps): React.ReactElement {
-  return <SurveyBuilderView surveyQuery={useSurvey(surveyId)} {...rest} />;
+  return <SurveyBuilderView surveyId={surveyId} surveyQuery={useSurvey(surveyId)} {...rest} />;
 }

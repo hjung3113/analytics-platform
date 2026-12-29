@@ -1,9 +1,13 @@
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { SURVEY_QUESTION_KIND_LABELS, SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
-import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
+import {
+  SURVEY_BUILDER_CONFLICT_COPY,
+  SURVEY_BUILDER_COPY,
+} from '../../../../lib/copy/survey-builder';
+import type { ConfirmedQueryValue } from '../../../../lib/query/useConfirmedQueryValue';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
-import { Button, DirtyConfirmation, Input, Textarea, WorkbenchShell } from '@ap/ui';
-import { ArrowLeft, Check, Megaphone } from 'lucide-react';
+import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell } from '@ap/ui';
+import { ArrowLeft, Check, Megaphone, TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { QuestionKind, Survey } from '../../types';
 import { RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
@@ -15,6 +19,45 @@ import { QuestionEditor } from './QuestionEditor';
 import { QuestionList } from './QuestionList';
 import { SurveySettings } from './SurveySettings';
 import { useSurveyBuilderController } from './hooks/useSurveyBuilderController';
+import type { DraftConflict } from './lib/mergeSurveyDraft';
+
+function conflictKey(conflict: DraftConflict): string {
+  switch (conflict.kind) {
+    case 'questionChanged':
+    case 'questionDeleted':
+      return `${conflict.kind}:${conflict.questionId}`;
+    case 'title':
+    case 'description':
+    case 'outcomeTask':
+    case 'order':
+      return conflict.kind;
+  }
+}
+
+function conflictMessage(conflict: DraftConflict): string {
+  const copy = SURVEY_BUILDER_CONFLICT_COPY.ko;
+  switch (conflict.kind) {
+    case 'title':
+      return copy.title(conflict.serverValue);
+    case 'description':
+      return copy.description(conflict.serverValue);
+    case 'outcomeTask':
+      if (conflict.serverValue.kind === 'allowed') {
+        return copy.outcomeTaskLinked(
+          `${conflict.serverValue.display_id} · ${conflict.serverValue.title}`,
+        );
+      }
+      return conflict.serverValue.kind === 'hidden'
+        ? copy.outcomeTaskHidden
+        : copy.outcomeTaskCleared;
+    case 'questionChanged':
+      return copy.questionChanged(conflict.serverPrompt);
+    case 'questionDeleted':
+      return copy.questionDeleted(conflict.localPrompt);
+    case 'order':
+      return copy.orderChanged;
+  }
+}
 
 function FirstQuestionOnboarding({ onAdd }: { onAdd: (kind: QuestionKind) => void }) {
   return (
@@ -53,6 +96,8 @@ function FirstQuestionOnboarding({ onAdd }: { onAdd: (kind: QuestionKind) => voi
 
 export function SurveyBuilder({
   survey,
+  confirmedSurvey,
+  writeInFlight,
   canManage,
   gateState,
   failure,
@@ -61,6 +106,8 @@ export function SurveyBuilder({
   onDirtyChange,
 }: {
   survey: Survey;
+  confirmedSurvey?: ConfirmedQueryValue<Survey>;
+  writeInFlight?: boolean;
   canManage: boolean;
   gateState?: 'loading' | 'error' | 'absent';
   /** A read behind the open editor that failed in passing. */
@@ -81,14 +128,14 @@ export function SurveyBuilder({
     editable,
     dirty,
     savedAt,
-    isSaving,
+    sendLocked,
+    checking,
     saveFailed,
     saveError,
+    conflicts,
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
-    outcomeTaskLoading,
-    outcomeTaskLoadError,
     setOutcomeTask,
     clearOutcomeTask,
     preview,
@@ -110,6 +157,8 @@ export function SurveyBuilder({
     save,
   } = useSurveyBuilderController({
     survey,
+    confirmedSurvey,
+    writeInFlight,
     canManage,
     gateState,
     onBack,
@@ -191,13 +240,20 @@ export function SurveyBuilder({
         {editable && (
           <>
             <span className="text-xs text-text-muted">
-              {dirty ? '저장되지 않은 변경 사항' : savedStatus}
+              {checking
+                ? SURVEY_BUILDER_COPY.checking
+                : dirty
+                  ? '저장되지 않은 변경 사항'
+                  : savedStatus}
             </span>
             <Button
               variant="secondary"
               size="sm"
-              disabled={!dirty || isSaving}
+              disabled={!dirty}
+              aria-disabled={sendLocked || undefined}
+              className="aria-disabled:opacity-50"
               onClick={() => {
+                if (!dirty || sendLocked) return;
                 setShowValidationErrors(true);
                 void save().then((saved) => {
                   if (saved) setShowValidationErrors(false);
@@ -225,8 +281,13 @@ export function SurveyBuilder({
               variant="default"
               size="sm"
               disabled={questions.length === 0}
+              aria-disabled={sendLocked || undefined}
+              className="aria-disabled:opacity-50"
               {...(questions.length === 0 ? { 'aria-describedby': 'survey-start-hint' } : {})}
-              onClick={() => setLaunchOpen(true)}
+              onClick={() => {
+                if (questions.length === 0 || sendLocked) return;
+                setLaunchOpen(true);
+              }}
             >
               <Megaphone className="h-4 w-4" />
               설문 시작
@@ -237,6 +298,23 @@ export function SurveyBuilder({
       {failure && (
         <div className="shrink-0 border-b border-border-subtle px-4 py-2">
           <RereadFailedNotice failure={failure} detailRef={editorRef} framed />
+        </div>
+      )}
+      {conflicts.length > 0 && (
+        <div
+          role="alert"
+          data-testid="survey-builder-conflict-notice"
+          className="shrink-0 border-b border-border-subtle px-4 py-2"
+        >
+          <Callout tone="amber" icon={<TriangleAlert className="size-3.5" aria-hidden />}>
+            <ul className="space-y-1">
+              {conflicts.map((conflict) => (
+                <li key={conflictKey(conflict)} className="break-keep">
+                  {conflictMessage(conflict)}
+                </li>
+              ))}
+            </ul>
+          </Callout>
         </div>
       )}
       {editable ? (
@@ -309,11 +387,10 @@ export function SurveyBuilder({
           managedSystemName={managedSystemNamesById?.get(survey.primary_managed_system_id)}
           managedSystemResolved={managedSystemNamesById !== undefined}
           editable={editable}
+          sendLocked={sendLocked}
           outcomeTaskId={outcomeTaskId}
           outcomeTask={outcomeTask}
           hasOutcomeTask={hasOutcomeTask}
-          outcomeTaskLoading={outcomeTaskLoading}
-          outcomeTaskLoadError={outcomeTaskLoadError}
           onOutcomeTaskChange={setOutcomeTask}
           onOutcomeTaskClear={clearOutcomeTask}
         />

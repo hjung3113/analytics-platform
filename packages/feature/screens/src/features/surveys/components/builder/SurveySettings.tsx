@@ -11,11 +11,12 @@ export function SurveySettings({
   managedSystemName,
   managedSystemResolved,
   editable,
+  sendLocked = false,
   outcomeTaskId,
   outcomeTask,
   hasOutcomeTask,
-  outcomeTaskLoading,
-  outcomeTaskLoadError,
+  outcomeTaskLoading = false,
+  outcomeTaskLoadError = false,
   onOutcomeTaskChange,
   onOutcomeTaskClear,
 }: {
@@ -23,11 +24,12 @@ export function SurveySettings({
   managedSystemName?: string | undefined;
   managedSystemResolved?: boolean | undefined;
   editable: boolean;
+  sendLocked?: boolean;
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
-  outcomeTaskLoading: boolean;
-  outcomeTaskLoadError: boolean;
+  outcomeTaskLoading?: boolean;
+  outcomeTaskLoadError?: boolean;
   onOutcomeTaskChange: (task: { id: string; display_id: string; title: string }) => void;
   onOutcomeTaskClear: () => void;
 }) {
@@ -120,9 +122,13 @@ export function SurveySettings({
                   type="button"
                   variant="subtle"
                   size="sm"
-                  className="self-start"
+                  className="self-start aria-disabled:opacity-50"
                   disabled={outcomeTaskLoadError}
-                  onClick={onOutcomeTaskClear}
+                  aria-disabled={sendLocked || undefined}
+                  onClick={() => {
+                    if (sendLocked) return;
+                    onOutcomeTaskClear();
+                  }}
                 >
                   {OUTCOME_LINK_COPY.clearTask}
                 </Button>

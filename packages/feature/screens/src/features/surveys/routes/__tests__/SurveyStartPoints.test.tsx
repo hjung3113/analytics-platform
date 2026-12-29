@@ -168,14 +168,26 @@ it('searches and loads another page, previews saved branches/rating, and loads p
     vi.fn(async (url, init) => {
       const path = String(url);
       requests.push(path);
-      if (init?.method === 'PATCH' && path.includes('/questions/')) {
-        const questionId = path.split('/').at(-1);
-        persistedQuestions = persistedQuestions.map((question) =>
-          question.id === questionId
-            ? { ...question, ...JSON.parse(init.body as string) }
-            : question,
+      if (init?.method === 'PUT' && path.endsWith('/draft')) {
+        const body = JSON.parse(init.body as string) as {
+          questions: Array<Record<string, unknown> & { id: string }>;
+        };
+        persistedQuestions = body.questions.map((incoming, sortOrder) => {
+          const existing = persistedQuestions.find((q) => q.id === incoming.id);
+          const fallback = persistedQuestions[0];
+          return {
+            ...(existing ?? fallback),
+            ...incoming,
+            sort_order: sortOrder,
+          } as (typeof persistedQuestions)[number];
+        });
+        return new Response(
+          JSON.stringify({
+            ...surveyVisualFixture,
+            updated_at: '2026-07-20T00:00:01.000Z',
+            questions: persistedQuestions,
+          }),
         );
-        return new Response(JSON.stringify({ id: questionId }));
       }
       if (init?.method === 'POST') {
         submitted = JSON.parse(init.body as string);

@@ -1,3 +1,4 @@
+import type { EntityLinkDto } from '@ap/feature-shared';
 import { fetchEntityLinksBySource } from '../../../../lib/api/entity-links';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/copy/survey-builder';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
@@ -7,31 +8,38 @@ import { useQuery } from '@tanstack/react-query';
 export function SurveyOutcomeTaskSection({
   surveyId,
   managedSystemId,
+  outcomeTaskLink,
 }: {
   surveyId: string;
   managedSystemId: string;
+  /** When the Survey detail already supplies the draft's Task link projection, read it directly. */
+  outcomeTaskLink?: EntityLinkDto | null | undefined;
 }) {
   const { canLink } = useHostSeam();
+  const hasDetailLink = outcomeTaskLink !== undefined;
   const links = useQuery({
     queryKey: ['entity-links', 'source', 'survey', managedSystemId, surveyId],
     queryFn: ({ signal }) => fetchEntityLinksBySource('survey', surveyId, { signal }),
+    enabled: !hasDetailLink,
     retry: false,
   });
-  const outcomeLink = (links.data?.items ?? []).find(
-    (link) =>
-      link.source_type === 'survey' &&
-      link.target_type === 'task' &&
-      link.relation_type === 'measures_outcome_of' &&
-      link.status === 'active',
-  );
-  if (links.isPending)
+  const outcomeLink = hasDetailLink
+    ? outcomeTaskLink ?? undefined
+    : (links.data?.items ?? []).find(
+        (link) =>
+          link.source_type === 'survey' &&
+          link.target_type === 'task' &&
+          link.relation_type === 'measures_outcome_of' &&
+          link.status === 'active',
+      );
+  if (!hasDetailLink && links.isPending)
     return (
       <section className="mt-6 px-5">
         <h2 className="mb-2 text-sm font-medium">{OUTCOME_LINK_COPY.taskHeading}</h2>
         <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
       </section>
     );
-  if (links.isError)
+  if (!hasDetailLink && links.isError)
     return (
       <section className="mt-6 px-5">
         <h2 className="mb-2 text-sm font-medium">{OUTCOME_LINK_COPY.taskHeading}</h2>

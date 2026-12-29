@@ -7,11 +7,13 @@ import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import type { ListSurveysQuery, SurveyRespondentFormDto } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
+  type EntityLinkDto,
   type MySurveyResponsesResponse,
   type SurveyDetailDto,
   type SurveyResponseSubmission,
   type SurveyResultDto,
   answerableSurveysResponseSchema,
+  entityLinkDtoSchema,
   listSurveysResponseSchema,
   mySurveyResponsesResponseSchema,
   surveyCopySourceResponseSchema,
@@ -38,12 +40,21 @@ import {
   useSurveyReadDenial,
   useTrackedSurveyRead,
 } from '../policy/resultsReadDenial';
-import type { CreateSurveyInput, QuestionInput, Survey, SurveyPatchInput } from '../types';
+import type { CreateSurveyInput, DraftSaveInput, Survey } from '../types';
+
+const surveyDetailWithOutcomeLinkSchema = surveyDetailDtoSchema.extend({
+  outcome_task_link: entityLinkDtoSchema.nullable().optional(),
+});
+
+export type SurveyDetailWithOutcomeLink = SurveyDetailDto & {
+  outcome_task_link?: EntityLinkDto | null | undefined;
+};
 
 export const surveyKeys = {
   list: ['surveys'] as const,
   listScoped: (managedSystemId: string) => ['surveys', { managedSystemId }] as const,
   detail: (id: string) => ['surveys', id] as const,
+  write: (id: string) => ['surveys', id, 'write'] as const,
   results: (id: string) => ['surveys', id, 'results'] as const,
   answerable: ['surveys', 'participation', 'answerable'] as const,
   myResponses: ['surveys', 'participation', 'history'] as const,
@@ -197,7 +208,7 @@ export function useSurveyResults(id: string, enabled = true) {
 
 export function useSurvey(id: string) {
   const denial = useSurveyReadDenial(id);
-  const select = useCallback(({ data, readStartedAt }: SurveyRead<SurveyDetailDto>) => {
+  const select = useCallback(({ data, readStartedAt }: SurveyRead<SurveyDetailWithOutcomeLink>) => {
     if (
       data.result_availability !== undefined &&
       hasCurrentSurveyReadDenial(denial, readStartedAt)
@@ -209,15 +220,15 @@ export function useSurvey(id: string) {
   return useTrackedSurveyRead(id, {
     queryKey: surveyKeys.detail(id),
     queryFn: async ({ signal }) =>
-      (await apiRequest<SurveyDetailDto>(
+      (await apiRequest<SurveyDetailWithOutcomeLink>(
         'GET',
         apiPath`/surveys/${id}`,
-        withRequestedId(surveyDetailDtoSchema, id),
+        withRequestedId(surveyDetailWithOutcomeLinkSchema, id),
         { signal },
       )).data,
     enabled: Boolean(id),
     retry: false,
-    behavior: withdrawOnRefusal<SurveyRead<SurveyDetailDto>>(),
+    behavior: withdrawOnRefusal<SurveyRead<SurveyDetailWithOutcomeLink>>(),
     select,
   });
 }
@@ -256,66 +267,65 @@ export function useCreateSurvey() {
   }, [resetMutation]);
   return { ...mutation, clearError, reset };
 }
-type SurveyQuestionResponse = { id: string };
+async function settleSurveyWrite(
+  queryClient: ReturnType<typeof useQueryClient>,
+  surveyId: string,
+): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
+  void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
+  void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
+  void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
+}
 
-function useSurveyStatusMutation(surveyId: string, target: 'open' | 'close') {
+export function useSaveSurveyDraft(surveyId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Survey, ApiError, { body: DraftSaveInput; ifMatch: string }>({
+    mutationKey: surveyKeys.write(surveyId),
+    networkMode: 'always',
+    mutationFn: async ({ body, ifMatch }) => {
+      try {
+        return (
+          await apiClient<Survey>('PUT', apiPath`/surveys/${surveyId}/draft`, { body, ifMatch })
+        ).data;
+      } finally {
+        await settleSurveyWrite(queryClient, surveyId);
+      }
+    },
+  });
+}
+
+export function useOpenSurvey(surveyId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Survey, ApiError, { ifMatch?: string } | undefined>({
+    mutationKey: surveyKeys.write(surveyId),
+    networkMode: 'always',
+    mutationFn: async (vars) => {
+      try {
+        return (
+          await apiClient<Survey>(
+            'POST',
+            apiPath`/surveys/${surveyId}/open`,
+            vars?.ifMatch ? { ifMatch: vars.ifMatch } : undefined,
+          )
+        ).data;
+      } finally {
+        await settleSurveyWrite(queryClient, surveyId);
+      }
+    },
+  });
+}
+
+export function useCloseSurvey(surveyId: string) {
   const queryClient = useQueryClient();
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- react-query's `void` variables type makes mutate() take no argument; `undefined` would force mutate(undefined) at every call site (the former Biome rule allowed void call-site type arguments)
   return useMutation<Survey, ApiError, void>({
     mutationFn: async () =>
-      (await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/${segment(target)}`)).data,
+      (await apiClient<Survey>('POST', apiPath`/surveys/${surveyId}/${segment('close')}`)).data,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId) });
       void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
     },
   });
-}
-
-export const useOpenSurvey = (surveyId: string) => useSurveyStatusMutation(surveyId, 'open');
-export const useCloseSurvey = (surveyId: string) => useSurveyStatusMutation(surveyId, 'close');
-
-export function useSurveyQuestionMutations(surveyId: string) {
-  const queryClient = useQueryClient();
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId) });
-    void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
-  };
-  const create = useMutation({
-    mutationFn: async ({ body, idempotencyKey }: { body: QuestionInput; idempotencyKey: string }) =>
-      (await apiClient<SurveyQuestionResponse>('POST', apiPath`/surveys/${surveyId}/questions`, { body, idempotencyKey }))
-        .data,
-    onSuccess: invalidate,
-  });
-  const update = useMutation({
-    mutationFn: async ({ id, body }: { id: string; body: QuestionInput }) =>
-      (
-        await apiClient<SurveyQuestionResponse>('PATCH', apiPath`/surveys/${surveyId}/questions/${id}`, {
-          body,
-        })
-      ).data,
-    onSuccess: invalidate,
-  });
-  const remove = useMutation({
-    mutationFn: async (id: string) =>
-      (await apiClient<SurveyQuestionResponse>('DELETE', apiPath`/surveys/${surveyId}/questions/${id}`))
-        .data,
-    onSuccess: invalidate,
-  });
-  const updateSurvey = useMutation({
-    mutationFn: async (body: SurveyPatchInput) =>
-      (await apiClient<Survey>('PATCH', apiPath`/surveys/${surveyId}`, { body })).data,
-    onSuccess: invalidate,
-  });
-  const reorder = useMutation({
-    mutationFn: async (questionIds: string[]) =>
-      (
-        await apiClient<Survey>('PATCH', apiPath`/surveys/${surveyId}/questions/reorder`, {
-          body: { question_ids: questionIds },
-        })
-      ).data,
-    onSuccess: invalidate,
-  });
-  return { create, update, remove, updateSurvey, reorder };
 }
 
 export function useSurveyTemplates(system: string, enabled: boolean) {

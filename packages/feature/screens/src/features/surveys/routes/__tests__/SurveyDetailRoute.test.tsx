@@ -245,8 +245,10 @@ describe('/surveys/:surveyId route', () => {
 
     useRouteSearch.mockReturnValueOnce({ builder: true });
     useSurveyManageGate.mockReturnValue({ canManage: true, gateState: undefined });
+    const builderClient = new QueryClient();
+    builderClient.setQueryData(['surveys', namedSurvey.id], { data: namedSurvey, readStartedAt: 1 });
     render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={builderClient}>
         <SurveyDetailRoute />
       </QueryClientProvider>,
     );

@@ -57,7 +57,7 @@ describe('Survey builder description', () => {
     apiClient.mockResolvedValue({ data: { id: SURVEY_ID } });
   });
 
-  it('saves a description-only edit as the exact partial patch', async () => {
+  it('saves a description-only edit via PUT /draft with If-Match', async () => {
     renderBuilder({ ...survey, description: null });
 
     fireEvent.change(screen.getByRole('textbox', { name: '설명 (선택)' }), {
@@ -69,18 +69,24 @@ describe('Survey builder description', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
     await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith('PATCH', `/surveys/${SURVEY_ID}`, {
-        body: { description: '배포 맥락' },
+      expect(apiClient).toHaveBeenCalledWith('PUT', `/surveys/${SURVEY_ID}/draft`, {
+        ifMatch: survey.updated_at,
+        body: { title: survey.title, description: '배포 맥락', questions: [] },
       }),
     );
     expect(apiClient).toHaveBeenCalledTimes(1);
   });
 
-  it('clears a saved description with an empty string that survives reload', async () => {
+  it('clears a saved description with null that survives reload as an empty input', async () => {
     let storedSurvey = structuredClone(survey);
     apiClient.mockImplementation(async (method, _path, options) => {
-      if (method === 'PATCH') {
-        storedSurvey = { ...storedSurvey, ...options.body };
+      if (method === 'PUT') {
+        storedSurvey = {
+          ...storedSurvey,
+          title: options.body.title,
+          description: options.body.description,
+          updated_at: '2026-07-20T00:00:01.000Z',
+        };
       }
       return { data: structuredClone(storedSurvey) };
     });
@@ -91,8 +97,9 @@ describe('Survey builder description', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
     await waitFor(() =>
-      expect(apiClient).toHaveBeenCalledWith('PATCH', `/surveys/${SURVEY_ID}`, {
-        body: { description: '' },
+      expect(apiClient).toHaveBeenCalledWith('PUT', `/surveys/${SURVEY_ID}/draft`, {
+        ifMatch: survey.updated_at,
+        body: { title: survey.title, description: null, questions: [] },
       }),
     );
 
@@ -151,34 +158,11 @@ it('shows the mapped save failure instead of dropping its cause', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('권한이 없습니다.');
 });
 
-it('replays a lost question creation response with the original body and key, then saves newer edits', async () => {
-  const posts: { body: unknown; idempotencyKey: unknown }[] = [];
-  apiClient.mockImplementation(async (method, path, options) => {
-    if (method === 'POST' && path.endsWith('/questions')) {
-      posts.push(options);
-      if (posts.length === 1) throw new Error('Synthetic response loss');
-      return { data: { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' } };
-    }
-    return { data: { id: SURVEY_ID } };
-  });
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-  const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => useSurveyBuilderController({ survey, canManage: true, onBack: vi.fn() }), { wrapper });
-  act(() => result.current.add('text'));
-  act(() => { const question = result.current.questions[0]; if (!question) throw new Error('Missing synthetic question'); result.current.patch({ ...question, prompt: 'Original prompt' }); });
-  await act(async () => { expect(await result.current.save()).toBe(false); });
-  act(() => { const question = result.current.questions[0]; if (!question) throw new Error('Missing synthetic question'); result.current.patch({ ...question, prompt: 'Newer prompt' }); });
-  await act(async () => { expect(await result.current.save()).toBe(true); });
-  expect(posts).toHaveLength(2);
-  expect(posts[0]?.idempotencyKey).toEqual(expect.any(String));
-  expect(posts[1]).toEqual(posts[0]);
-  expect(apiClient).toHaveBeenCalledWith('PATCH', `/surveys/${SURVEY_ID}/questions/cccccccc-cccc-4ccc-8ccc-cccccccccccc`, expect.objectContaining({ body: expect.objectContaining({ prompt: 'Newer prompt' }) }));
-});
-
-
-it('allows correcting a definitively rejected question creation', async () => {
+it('allows correcting a definitively rejected draft save and keeps the client-generated question UUID', async () => {
   apiClient.mockReset();
-  apiClient.mockRejectedValueOnce(new ApiError(422, { code: 'validation.failed', message: 'Synthetic validation rejection' })).mockResolvedValue({ data: { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' } });
+  apiClient
+    .mockRejectedValueOnce(new ApiError(422, { code: 'validation.failed', message: 'Synthetic validation rejection' }))
+    .mockResolvedValue({ data: { id: SURVEY_ID } });
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const { result } = renderHook(() => useSurveyBuilderController({ survey, canManage: true, onBack: vi.fn() }), { wrapper });
@@ -188,28 +172,9 @@ it('allows correcting a definitively rejected question creation', async () => {
   await act(async () => { expect(await result.current.save()).toBe(false); });
   act(() => patchPrompt('Corrected prompt'));
   await act(async () => { expect(await result.current.save()).toBe(true); });
-  const creates = apiClient.mock.calls.filter(([method, path]) => method === 'POST' && path.endsWith('/questions'));
-  expect(creates[1]?.[2].body.prompt).toBe('Corrected prompt');
-  expect(creates[1]?.[2].idempotencyKey).not.toBe(creates[0]?.[2].idempotencyKey);
-});
-
-it('keeps replaying the same creation key after a replay conflict instead of creating a duplicate', async () => {
-  apiClient.mockReset();
-  const keys: unknown[] = [];
-  apiClient.mockImplementation(async (method, path, options) => {
-    if (method === 'POST' && path.endsWith('/questions')) {
-      keys.push(options.idempotencyKey);
-      if (keys.length === 1) throw new Error('Synthetic response loss');
-      throw new ApiError(409, { code: 'conflict.idempotency_key_reuse', message: 'Synthetic replay conflict' });
-    }
-    return { data: { id: SURVEY_ID } };
-  });
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-  const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  const { result } = renderHook(() => useSurveyBuilderController({ survey, canManage: true, onBack: vi.fn() }), { wrapper });
-  act(() => result.current.add('text'));
-  act(() => { const question = result.current.questions[0]; if (!question) throw new Error('Missing synthetic question'); result.current.patch({ ...question, prompt: 'Large prompt' }); });
-  for (let attempt = 0; attempt < 3; attempt += 1) await act(async () => { expect(await result.current.save()).toBe(false); });
-  expect(keys).toHaveLength(3);
-  expect(new Set(keys).size).toBe(1);
+  const puts = apiClient.mock.calls.filter(([method, path]) => method === 'PUT' && path.endsWith('/draft'));
+  expect(puts).toHaveLength(2);
+  expect(puts[1]?.[2].body.questions[0]?.prompt).toBe('Corrected prompt');
+  expect(puts[1]?.[2].body.questions[0]?.id).toBe(puts[0]?.[2].body.questions[0]?.id);
+  expect(puts[0]?.[2].body.questions[0]?.id).not.toMatch(/^local-/);
 });
