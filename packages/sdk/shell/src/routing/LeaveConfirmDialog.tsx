@@ -1,7 +1,7 @@
 import { useContext, useRef } from 'react';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatformSelector, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES } from '@ap/ui';
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES, isFocusUnclaimed } from '@ap/ui';
 import { LoseFocusContext } from '../frame/sideSplit';
 
 // Shell-owned copy, localized through the same tx port as Registry/menu text.
@@ -15,7 +15,7 @@ const copy = {
 
 /** A menu item disappears when its menu closes; follow Radix's `aria-labelledby` chain out to the control that opened it. */
 function starterOf(active: Element | null): HTMLElement | null {
-  if (!(active instanceof HTMLElement) || active === document.body) return null;
+  if (!(active instanceof HTMLElement) || isFocusUnclaimed()) return null;
   let control: HTMLElement = active;
   const seen = new Set<HTMLElement>();
   for (;;) {

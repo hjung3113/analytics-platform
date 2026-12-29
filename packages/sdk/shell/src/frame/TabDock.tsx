@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
-import { Button, cn } from '@ap/ui';
+import { Button, cn, isFocusUnclaimed } from '@ap/ui';
 import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
 import type { LayoutNode, Sheet } from '../board/boardModel';
 import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH, useElementWidth } from '../board/layout';
@@ -64,7 +64,7 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
     return () => {
       if (element !== document.activeElement) return;
       queueMicrotask(() => {
-        if (document.activeElement === document.body) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
+        if (isFocusUnclaimed()) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
       });
     };
   }, [pane]);
@@ -194,7 +194,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
     const gone = closing.current;
     if (gone === null || ids.includes(gone)) return;
     closing.current = null;
-    if (document.activeElement !== document.body && !root.current?.contains(document.activeElement)) return;
+    if (!isFocusUnclaimed() && !root.current?.contains(document.activeElement)) return;
     const next = nearestTo(drawn.current.tree, gone).find(id => ids.includes(id));
     const tabs = [...root.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []];
     const tab = tabs.find(({ dataset }) => dataset.tabPanelId === next);

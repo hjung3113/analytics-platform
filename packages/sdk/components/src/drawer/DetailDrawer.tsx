@@ -7,7 +7,7 @@ import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
 import { buildShareLink, useHostPlatformSelectorOptional, useScreenPlace } from '@ap/kernel/host';
-import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn } from '@ap/ui';
+import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn, isFocusUnclaimed } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DRAWER_MESSAGES } from './messages';
@@ -193,7 +193,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     toast?.(listClosedMessage);
     // An expanded drawer's list is inert until the closing commit.
     setTimeout(() => {
-      if (document.activeElement !== previousFocus && document.activeElement !== document.body) return;
+      if (document.activeElement !== previousFocus && !isFocusUnclaimed()) return;
       const target = listFocusRef?.current;
       if (canHoldFocus(target ?? null)) {
         target?.focus({ preventScroll: true });
@@ -249,10 +249,10 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       const inside = panel.current?.contains(document.activeElement) ?? false;
       // A panel that never took focus must not treat the untouched body as its own.
       // `focusInside` follows React's tree, so a dialog the panel opened (portaled to body, e.g. a discard confirm) counts: closing through it still returns focus.
-      const restore = inside || focusInside.current || (claim && (document.activeElement === document.body || explicitReturn));
+      const restore = inside || focusInside.current || (claim && (isFocusUnclaimed() || explicitReturn));
       if (!restore) return;
       const restoreIfUnclaimed = () => {
-        const unclaimed = document.activeElement === document.body || document.activeElement === null;
+        const unclaimed = isFocusUnclaimed();
         if (unclaimed && ownsFocusReturn()) restoreFocus();
       };
       // A modal dialog the panel opened (a discard confirm) hides everything else with aria-hidden until it unmounts, which is after this cleanup;
@@ -292,7 +292,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     // change — no [tab] effect runs on that later commit. Watch the panel subtree for its lifetime
     // instead; the callback only checks the #353 condition (06 §13, §26).
     const restore = () => {
-      if (concealedRef.current || !focusInside.current || document.activeElement !== document.body) return;
+      if (concealedRef.current || !focusInside.current || !isFocusUnclaimed()) return;
       // #3991: the outgoing control named where the browser is taking focus (Tab, Shift+Tab, a click) and that
       // destination can still hold it, so a child dropped on blur (an inline tooltip, the control itself as an editor
       // closing) is no loss to recover from; acting here would cancel the move and loop Tab. A destination that

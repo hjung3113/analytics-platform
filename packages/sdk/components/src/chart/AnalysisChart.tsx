@@ -14,7 +14,7 @@ import { brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, wa
 import { absentLabel, absentStates } from './chartApplicability';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
-import { Button, Checkbox, cn } from '@ap/ui';
+import { Button, Checkbox, cn, isFocusUnclaimed } from '@ap/ui';
 import type { Assessment, Reaggregation } from '@ap/contracts';
 import { CHART_MESSAGES } from './messages';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
@@ -413,7 +413,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   useLayoutEffect(() => {
     if (!followingEmptyChart || !summaryHadFocus.current) return;
     summaryHadFocus.current = false;
-    if (document.activeElement !== document.body) return;
+    if (!isFocusUnclaimed()) return;
     const root = chartRoot.current;
     const toggle = tableToggle.current;
     if (toggle?.isConnected && !toggle.disabled) toggle.focus();

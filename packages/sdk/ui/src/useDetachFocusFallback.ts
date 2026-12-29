@@ -1,4 +1,5 @@
 import { useCallback, useInsertionEffect, useLayoutEffect, useRef } from 'react';
+import { isFocusUnclaimed } from './focusHome';
 
 /**
  * Keeps keyboard focus from dropping to `document.body` when a conditionally rendered control (or a portaled layer it opened)
@@ -45,7 +46,7 @@ export function useDetachFocusFallback(
     const entry = lost.current;
     lost.current = null;
     if (!entry) return;
-    if (entry.active.isConnected || document.activeElement !== document.body) return;
+    if (entry.active.isConnected || !isFocusUnclaimed()) return;
     fallbackRef.current();
   });
 

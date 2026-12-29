@@ -434,6 +434,7 @@
       ".",
       "./address-state-policy",
       "./app-relative-path",
+      "./columnar",
       "./data-file-policy",
       "./log-archive-inspector",
       "./rich-content",

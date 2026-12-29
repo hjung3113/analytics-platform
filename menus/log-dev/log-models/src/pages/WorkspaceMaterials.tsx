@@ -2,7 +2,7 @@ import { FileLink } from '@ap/components';
 import { assertSubject, evaluateSubject, sharedText, useSubject, WriteError, type SubjectHandle, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { RoundWorkspace } from '@ap/contracts';
 import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface, isFocusUnclaimed } from '@ap/ui';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actionNamed, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, ROUND_MANAGE } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
@@ -205,7 +205,7 @@ export function WorkspaceMaterials({ projectId, rows }: { projectId: string; row
     const claim = focus.current;
     if (!claim?.restore || !list.current) return;
     const doc = list.current.ownerDocument;
-    if (doc.activeElement !== doc.body) {
+    if (!isFocusUnclaimed(doc)) {
       focus.current = null;
       return;
     }

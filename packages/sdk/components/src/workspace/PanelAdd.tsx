@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { Plus } from 'lucide-react';
-import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverTrigger, isFocusUnclaimed } from '@ap/ui';
 import { useI18n, useMessages, usePageParams, usePlatformSelector, usePlatformOptional, type Text } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PageKeyRule } from '../table/tableUrlWarning';
@@ -214,9 +214,9 @@ function usePanelFocus() {
     const trigger = opener.current;
     if (event.defaultPrevented || !trigger) return;
     event.preventDefault();
-    const { activeElement, body } = trigger.ownerDocument;
+    const { activeElement } = trigger.ownerDocument;
     // Preserve focus already handed to a panel. If it is still mounting, let the reveal watch finish after this fallback.
-    if (activeElement && activeElement !== body && !(event.target instanceof Node && event.target.contains(activeElement))) return;
+    if (!isFocusUnclaimed(trigger.ownerDocument) && !(event.target instanceof Node && event.target.contains(activeElement))) return;
     programmaticFocus(() => { trigger.focus({ preventScroll: true }); }, 'recovery');
   } };
 }

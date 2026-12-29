@@ -92,4 +92,33 @@ describe('probe samples', () => {
     expect(() => createMockAdapter({ endpoints: [noEmpty], registry: { menus: [menu] } })).toThrow(MockRegistrationError);
     expect(() => createMockAdapter({ endpoints: [noEmpty], registry: { menus: [menu] } })).toThrow('owner.file: probeSample needs isEmpty');
   });
+
+  it('answers the malformed envelope when an ordinary isEmpty callback requires the declared shape and does not double-check isEmpty', async () => {
+    type Shaped = { current: string[] };
+    const shapedSpec = defineEndpoint<Params, Shaped>({
+      id: 'owner.shaped', menuId: 'owner', paramKeys: { key: true }, permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+    });
+    const isEmpty = vi.fn((data: Shaped) => data.current.length === 0);
+    const shapedSample = vi.fn((): Shaped => ({ current: ['sample'] }));
+    const shaped = defineMockEndpoint(shapedSpec, {
+      isEmpty,
+      handle: () => ({ current: ['seeded'] }),
+      probeSample: shapedSample,
+    });
+    const req = { endpoint: shapedSpec.id, context: {}, params: { key: 'any' } };
+
+    const plainAdapter = createMockAdapter({ endpoints: [shaped], registry: { menus: [menu] } });
+    expect(await plainAdapter.menuQuery(req)).toMatchObject({ outcome: 'ok', data: { current: ['seeded'] } });
+    expect(isEmpty).toHaveBeenCalledTimes(1);
+
+    isEmpty.mockClear();
+    setScenario('malformed');
+    expect(await plainAdapter.menuQuery(req)).toMatchObject({ outcome: 'ok', data: {} });
+    expect(isEmpty).not.toHaveBeenCalled();
+
+    const probeAdapter = createMockAdapter({ endpoints: [shaped], registry: { menus: [menu] }, probeSamples: true });
+    expect(await probeAdapter.menuQuery(req)).toMatchObject({ outcome: 'ok', data: {} });
+    expect(isEmpty).not.toHaveBeenCalled();
+    expect(shapedSample).not.toHaveBeenCalled();
+  });
 });

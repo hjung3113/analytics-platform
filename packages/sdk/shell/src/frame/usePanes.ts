@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
+import { isFocusUnclaimed } from '@ap/ui';
 import { setKeyOf, type Arranged, type ArrangementToken, type PanePlace, type PanePlaces } from '../tabs/menuPick';
 import { ALONE, heirOf, pairPlaces, settledOf, type DockAnswer, type Target } from './settled';
-import { isFocusUnclaimed, MAIN_PANE, paneElementId, type LoseFocus } from './sideSplit';
+import { MAIN_PANE, paneElementId, type LoseFocus } from './sideSplit';
 
 /** The dock and what places the cards over it. A tab of one screen, or of two side by side, never asks for it, so the start-up chunk has none of it. */
 export const tabDockModule = createScreenModule(async () => {

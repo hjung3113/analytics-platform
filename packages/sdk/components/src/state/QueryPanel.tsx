@@ -3,7 +3,7 @@ import { isValidElement, useCallback, useContext, useEffect, useId, useLayoutEff
 import { createPortal } from 'react-dom';
 import { formatInstant, type ApiResponse } from '@ap/contracts';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, StatusBadge, TransientOverlayScope } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, StatusBadge, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { PanelFrame } from '../archetypes/Panel';
 import { useGroupedFailureNotice, useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { DockChartPaneId, useDockPendingChart } from '../dock/DockChartHead';
@@ -183,7 +183,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     const active = previous.ownerDocument.activeElement;
     if (previous.isConnected && !previous.closest('[inert], :disabled')) return;
     lastFocused.current = null;
-    if (active === previous || active === previous.ownerDocument.body) focus();
+    if (active === previous || isFocusUnclaimed(previous.ownerDocument)) focus();
   });
   const [menuOpen, setMenuOpen] = useState(false);
   const handledMenuAction = useRef(false);

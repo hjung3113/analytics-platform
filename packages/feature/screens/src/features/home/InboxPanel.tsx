@@ -9,6 +9,7 @@ import {
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { CancelledError, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, Check } from 'lucide-react';
@@ -238,7 +239,7 @@ export function InboxPanel({
     ) {
       return;
     }
-    if (active !== null && active !== document.body) {
+    if (!isFocusUnclaimed()) {
       focusAfterAction.current = null;
       return;
     }

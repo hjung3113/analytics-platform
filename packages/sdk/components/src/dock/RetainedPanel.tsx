@@ -1,5 +1,6 @@
 import { Component, useInsertionEffect, useLayoutEffect, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { isFocusUnclaimed } from '@ap/ui';
 import { programmaticFocus } from './programmaticFocus';
 
 type Offset = { top: number; left: number };
@@ -167,7 +168,7 @@ export class RetainedPanels extends Component<Props, State> {
     }
     const focus = this.focus;
     this.focus = undefined;
-    if (focus?.isConnected && !focus.closest('[inert], [hidden]') && focus.ownerDocument.activeElement === focus.ownerDocument.body) {
+    if (focus?.isConnected && !focus.closest('[inert], [hidden]') && isFocusUnclaimed(focus.ownerDocument)) {
       programmaticFocus(() => focus.focus({ preventScroll: true }), 'recovery');
     }
   };

@@ -7,7 +7,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { FILTER_MESSAGES } from './messages';
 import { PageFilterExpandedContext } from './pageFilterPresentation';
 import { useCollapsePreference } from './useCollapsePreference';
-import { Button, cn, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
+import { Button, cn, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, isFocusUnclaimed } from '@ap/ui';
 
 export type PageFilterOption = { value: string; label: string };
 
@@ -193,7 +193,7 @@ function CollapsiblePageFilterBar({ mode, defaultCollapsed = false, label, field
   useLayoutEffect(() => {
     const cleared = clearedFocus.current;
     clearedFocus.current = null;
-    if (!cleared || appliedChips?.some(chip => chip.key === cleared.key) || document.activeElement !== document.body) return;
+    if (!cleared || appliedChips?.some(chip => chip.key === cleared.key) || !isFocusUnclaimed()) return;
     // A removed clear button must not strand keyboard focus on the document body.
     const buttons = barRef.current?.querySelectorAll<HTMLButtonElement>('[data-page-filter-chip-clear]');
     const firstField = expandedByParent ? fieldsRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]') : null;
