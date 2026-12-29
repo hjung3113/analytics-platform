@@ -240,12 +240,12 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
         host.dispatchEvent(new CustomEvent('platform:detail-offer-focus-return', { detail: destination }));
       }
       if (autoClosed.current && listFocusRef) {
-        if (!focusInside.current) return;
-        // The list of an expanded drawer is inert until this commit ends.
+        if (!removed.current) return;
+        // The list of an expanded drawer is inert until this commit ends. Focus that lands outside until then still clears the record.
         queueMicrotask(() => {
           // eslint-disable-next-line react-hooks/exhaustive-deps -- the list as it stands after this commit takes the focus, not a mount-time copy
           const list = listFocusRef.current;
-          if (isFocusUnclaimed() && canHoldFocus(list)) list.focus({ preventScroll: true });
+          if (focusInside.current && isFocusUnclaimed() && canHoldFocus(list)) list.focus({ preventScroll: true });
         });
         return;
       }
@@ -299,7 +299,8 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     document.addEventListener('focusin', onFocusIn, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('focusin', onFocusIn, true);
+      // After the hand-over to the list, which the cleanup above queued in this same commit.
+      queueMicrotask(() => { document.removeEventListener('focusin', onFocusIn, true); });
     };
   }, []);
   useLayoutEffect(() => {
