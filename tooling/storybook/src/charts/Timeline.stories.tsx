@@ -1,10 +1,10 @@
+import { useMemo, useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Timeline, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineProps, type TimelineRows } from '@ap/components';
+import { AnalysisChart, Timeline, useTimelineView, type TimeScatterSpec, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineProps, type TimelineRows } from '@ap/components';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, PlatformProvider, type PlatformLocation } from '@ap/kernel';
 import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { Gauge } from 'lucide-react';
-import { useState } from 'react';
 import { guidedPage } from '../guidance';
 
 const T0 = Date.UTC(2026, 10, 16, 0, 0, 0);
@@ -179,4 +179,40 @@ const location: PlatformLocation = {
 export const LetterKeys: Story = {
   ...zoomStory,
   decorators: [Story => <PlatformProvider adapter={adapter} registry={registry} location={location} serverPreferences><Story /></PlatformProvider>],
+};
+
+const scatterPoints = Array.from({ length: 180 }, (_, i) => ({
+  id: `sample-${i + 1}`,
+  x: T0 + Math.round((i / 179) * DAY),
+  y: Math.round((40 + Math.sin(i / 9) * 18 + (i % 7) * 2.5) * 10) / 10,
+  group: i % 3 === 0 ? 'stage-b' : 'stage-a',
+  label: `Sample ${i + 1}`,
+}));
+
+function TimelineWithScatterDemo() {
+  const view = useTimelineView();
+  const scatterSpec = useMemo<TimeScatterSpec>(() => ({
+    kind: 'scatter',
+    xType: 'time',
+    xLabel: '시각',
+    yLabel: '측정값',
+    points: scatterPoints,
+    groups: [
+      { id: 'stage-a', label: '단계 A' },
+      { id: 'stage-b', label: '단계 B' },
+    ],
+    timeView: view,
+  }), [view]);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Timeline ariaLabel="모듈 시간선 24시간" data={data} rows={rows} paint={ordinaryPaint} view={view} height={180} />
+      <AnalysisChart chartId="timeline-shared-scatter" title="같은 기간의 산점도" unit="ms" height={240} spec={scatterSpec} />
+    </div>
+  );
+}
+
+/** 시간선 아래에 같은 `useTimelineView`를 공유하는 시간 산점도를 둔 예. 시간선이나 산점도 위에서 휠로 확대·이동하면 같은 기간과 가로 플롯 자리에 맞춰 따라오며, 산점도가 아직 이전 기간을 보이는 동안에는 투명도를 0.4로 낮춘다. */
+export const SharedViewWithTimeScatter: Story = {
+  render: () => <TimelineWithScatterDemo />,
 };

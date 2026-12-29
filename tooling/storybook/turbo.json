@@ -4,6 +4,7 @@
   "tasks": {
     "test": {
       "inputs": [
+        "$TURBO_ROOT$/tooling/test-support/test-limits.mjs",
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/DESIGN.md",

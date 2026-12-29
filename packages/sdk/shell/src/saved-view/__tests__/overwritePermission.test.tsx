@@ -15,7 +15,6 @@ import { GROUPS, L1, baseSupport, holdableStore, menu, mountScreen, period, pick
 beforeEach(prepareScreen);
 afterEach(resetScreen);
 
-const TIMEOUT = 15_000;
 const LOADED = /저장본을 불러왔습니다/;
 const LIST_FAILED = '뷰 목록을 불러오지 못했습니다.';
 
@@ -147,7 +146,7 @@ describe('case 1: the conflict answers under the discard question', () => {
     await answer(user, true);
     expect(sent()).toEqual([mine.version, theirs.version]);
     expect(stored()).toMatchObject({ version: theirs.version + 1, panels: panelsOf('first', 'trend') });
-  }, TIMEOUT);
+  });
 });
 
 describe('case 2: the changed copy is still being read, or could not be read', () => {
@@ -189,20 +188,20 @@ describe('case 2: the changed copy is still being read, or could not be read', (
     expectQuestion();
     await answer(user, true);
     expect(sent()).toEqual([mine.version, theirs.version]);
-  }, TIMEOUT);
+  });
 
   it('after a failed read the menu offers no save over the view', async () => {
     const { user, sent } = await refused('menu', 'failed');
     await openSaveMenu(user, '새 뷰로 저장');
     expect(screen.queryByRole('menuitem', { name: '현재 뷰에 저장' })).toBeNull();
     expect(sent()).toEqual([mine.version]);
-  }, TIMEOUT);
+  });
 
   it.each(CASES)('wanted: nothing says that the changed copy was loaded (%s, read %s)', async (route, read) => {
     const { stored, theirs } = await refused(route, read);
     expect(told()).not.toMatch(LOADED);
     expect(stored()).toEqual(theirs);
-  }, TIMEOUT);
+  });
 
   it.each(ROUTES)('wanted: a save pressed while the copy is read sends nothing, and asks when the read ends (%s)', async route => {
     const { user, net, stored, sent, theirs } = await refused(route, 'running');
@@ -213,7 +212,7 @@ describe('case 2: the changed copy is still being read, or could not be read', (
     expect(stored()).toEqual(theirs);
     await answer(user, true);
     expect(sent()).toEqual([mine.version, theirs.version]);
-  }, TIMEOUT);
+  });
 
   it('wanted: a save pressed in the dialog after the copy could not be read sends nothing and says why', async () => {
     const { user, stored, sent, theirs } = await refused('dialog', 'failed');
@@ -222,7 +221,7 @@ describe('case 2: the changed copy is still being read, or could not be read', (
     expect(told()).not.toMatch(LOADED);
     expect(told()).not.toBe('');
     expect(stored()).toEqual(theirs);
-  }, TIMEOUT);
+  });
 });
 
 describe('case 4: a write from before the renewal lands after the list was read', () => {
@@ -259,7 +258,7 @@ describe('case 4: a write from before the renewal lands after the list was read'
     expect(question()).toHaveTextContent(/trend|1개/);
     await answer(user, true);
     expect(stored()).toMatchObject({ version: late.version + 1, panels: panelsOf('first', 'table') });
-  }, TIMEOUT);
+  });
 
   it('does not happen when the write lands before the list is read: its chart is on screen', async () => {
     const { user, net, renew, stored, sent } = await open();
@@ -276,7 +275,7 @@ describe('case 4: a write from before the renewal lands after the list was read'
     await save(user);
     expect(sent()).toEqual([mine.version, mine.version + 1]);
     expect(stored()).toMatchObject({ panels: panelsOf('first', 'trend', 'table') });
-  }, TIMEOUT);
+  });
 });
 
 describe('the conditions of the decision', () => {
@@ -321,7 +320,7 @@ describe('the conditions of the decision', () => {
     await answer(user, true);
     expect(sent()).toEqual([1, 3]);
     expect(stored()).toMatchObject({ version: 4, panels: panelsOf('trend') });
-  }, TIMEOUT);
+  });
 
   /** The same losses asked for the copy this screen opened, and again after another window stored a newer one. */
   async function askedTwice() {
@@ -342,7 +341,7 @@ describe('the conditions of the decision', () => {
     const { before, after } = await askedTwice();
     for (const reason of REASONS) expect(after).toContain(reason);
     expect(after).not.toBe(before);
-  }, TIMEOUT);
+  });
 
   /** Save pressed twice while the first is on its way; another window won before both. */
   async function pressedTwice() {
@@ -368,5 +367,5 @@ describe('the conditions of the decision', () => {
     expect(question()).toBeNull();
     expect(sent()).toEqual([mine.version]);
     expect(stored()).toEqual(theirs);
-  }, TIMEOUT);
+  });
 });

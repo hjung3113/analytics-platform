@@ -47,6 +47,8 @@ export type KindProjection = {
   labels?: ReadonlyMap<string, string>;
   /** Rounding makes the parts, which only the table shows, miss the total. */
   tableRounds?: boolean;
+  /** Time scatter only: plotted x times (plus x reference marks) and plotted point count, for following a `TimelineView` outside React. */
+  timeScatter?: { times: () => readonly number[]; count: number };
 };
 /** Text made when a surface first asks for it, then kept as long as the projection: a closed table writes none. */
 export function writtenOnce<T>(write: () => T): () => T {

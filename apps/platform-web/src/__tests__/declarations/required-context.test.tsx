@@ -11,7 +11,6 @@ import { ENDPOINT_PARAMS, sampleContext, SAMPLE_CONTEXT } from './endpoint-sampl
 import { registry } from '../../menus';
 
 type Sample = { spec: AnyEndpointSpec; params: Record<string, unknown>; context?: Partial<GlobalContext> };
-const TIMEOUT_MS = 12_000;
 const READY_TIMEOUT_MS = 2_000;
 
 // These 17 endpoints need a gesture or a successful prerequisite response on the ready screen.
@@ -118,7 +117,7 @@ function describeRequiredContext(samples: readonly Sample[], applied: Partial<Gl
       await inspect(full, <EndpointProbe spec={spec} params={params} />, () =>
         waitFor(() => expect(calls(), 'adapter requests with required Context').not.toHaveLength(0),
           { timeout: READY_TIMEOUT_MS, onTimeout: error => error }));
-    }, TIMEOUT_MS);
+    });
   });
 }
 

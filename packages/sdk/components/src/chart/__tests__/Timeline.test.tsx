@@ -1,4 +1,5 @@
 import { Profiler, StrictMode, Suspense, use, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { Gauge } from 'lucide-react';
 import { groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePreferenceController } from '@ap/kernel';
@@ -267,6 +268,85 @@ describe('the end of a drag', () => {
 });
 
 describe('what stays', () => {
+  it.each(['wheel', 'drag', 'held key'] as const)('ends the %s on replacement with a step to go back (C11)', gesture => {
+    const before = [100 * S, 200 * S] as const;
+    const view = new TimelineViewStore({ time: before });
+    const first = shown({ view });
+    const oldCanvas = canvas(), oldRegion = region();
+    const moves: { phase: string; time: readonly [number, number] | null; domain: readonly [number, number] | undefined }[] = [];
+    view.onMove(({ phase, state }) => { moves.push({ phase, time: state.time, domain: view.limits?.domain }); });
+    const dragPoint = (x: number) => ({ ...point(x), shiftKey: true, buttons: 1 });
+    if (gesture === 'wheel') view.set({ time: [120 * S, 180 * S] }, { by: 'person', run: 'wheel' });
+    if (gesture === 'drag') {
+      fireEvent.pointerDown(oldCanvas, dragPoint(212));
+      fireEvent.pointerMove(oldCanvas, dragPoint(170));
+    }
+    if (gesture === 'held key') fireEvent.keyDown(oldRegion, { key: '-', code: 'Minus' });
+    const time = view.get().time;
+    expect(time).not.toEqual(before);
+    expect(moves.map(move => move.phase)).toEqual(['start']);
+
+    const domain: TimelineData['domain'] = [0, 400 * S];
+    const next = shown({ view, ariaLabel: 'Replacement', data: { ...data, domain } });
+    expect(moves).toEqual([{ phase: 'start', time: before, domain: data.domain }, { phase: 'end', time, domain }]);
+    expect(view.get().time).toEqual(time);
+    expect(view.steps.canGoBack()).toBe(true);
+    fireEvent.pointerUp(oldCanvas, dragPoint(170));
+    fireEvent.keyUp(oldRegion, { key: '-', code: 'Minus' });
+    first.unmount();
+    expect(moves.map(move => move.phase)).toEqual(['start', 'end']);
+
+    fireEvent.click(within(next.getByRole('region', { name: 'Replacement' })).getByRole('button', { name: '보기 되돌리기' }));
+    flush();
+    expect(view.get().time).toEqual(before);
+  });
+
+  it('keeps drawing its own new data after another timeline took the view over', () => {
+    const view = new TimelineViewStore({ time: [100 * S, 200 * S] });
+    const first = shown({ view }), old = canvas();
+    shown({ view, ariaLabel: 'Replacement' });
+    const drawnBefore = itemAt([...logs.entries()].filter(([at]) => at === old), 0)[1].length, period = view.get().time;
+    first.rerender(tree({ view, data: { ...data, revision: 'next' } })); flush();
+    expect(itemAt([...logs.entries()].filter(([at]) => at === old), 0)[1].length).toBeGreaterThan(drawnBefore);
+    expect(view.get().time).toEqual(period);
+  });
+
+  it.each(['detaches', 'changes revision'])('settles the right period when a frame subscriber %s (C10)', action => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), { rerender, unmount } = shown({ view });
+      const drawn = [100 * S, 200 * S] as const;
+      const kept = [120 * S, 180 * S] as const;
+      const revised: TimelineData['domain'] = [0, 300 * S];
+      const publicSettled = vi.fn(), internalSettled = vi.fn();
+      view.subscribe(publicSettled, { when: 'settled' });
+      view.subscribeSettled(internalSettled);
+      view.subscribe(({ time }) => {
+        if (time?.[0] !== drawn[0]) return;
+        if (action === 'detaches') {
+          view.set({ time: kept });
+          flushSync(unmount);
+        } else {
+          flushSync(() => { rerender(tree({ view, data: { ...data, revision: 'two', domain: revised } })); });
+        }
+      }, { when: 'frame' });
+      view.set({ time: drawn });
+      act(() => {
+        const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); });
+      });
+      vi.advanceTimersByTime(200);
+      const detached = action === 'detaches';
+      expect(publicSettled.mock.calls.map(([state]) => state.time)).toEqual(detached ? [drawn] : []);
+      expect(internalSettled.mock.calls.map(([state]) => state.time)).toEqual([detached ? kept : revised]);
+      expect(view.settledTime).toEqual(detached ? kept : revised);
+      if (!detached) {
+        flush();
+        vi.advanceTimersByTime(200);
+        expect(publicSettled.mock.calls.map(([state]) => state.time)).toEqual([revised]);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it('a view set just before the timeline goes away', () => {
     const view = new TimelineViewStore(), { unmount } = shown({ view }); view.set({ time: [100 * S, 200 * S] }); unmount();
     expect(view.get().time).toEqual([100 * S, 200 * S]);
@@ -1496,4 +1576,224 @@ it('gives six-minute overview statuses a visible width across a full day', () =>
   expect(clip?.[3]).toBeCloseTo(plotWidth * 6 / 1440);
   const sheets = [...logs].filter(([sheet]) => !sheet.isConnected).map(([, ops]) => ops);
   expect(sheets.some(ops => ops.some(([op, , y]) => op === 'lineTo' && Number(y) > 0))).toBe(true);
+});
+
+describe('timeline replacement place handover', () => {
+  const manyRows: TimelineRows = {
+    rows: Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, label: `Row ${i}` })),
+    placements: new Map([['k', { bar: Uint32Array.of(0, 1, 2), row: Uint32Array.of(8, 1, 2) }]]),
+  };
+  const scrollerOf = (label: string) => {
+    const el = screen.getByRole('region', { name: label, hidden: true }).querySelector<HTMLElement>('.overflow-y-auto');
+    if (!el) throw new Error(`Missing scroll container for ${label}`);
+    return el;
+  };
+  function installResizeTrigger() {
+    const callbacks = new Set<() => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(readonly run: () => void) {}
+      observe() { callbacks.add(this.run); }
+      disconnect() { callbacks.delete(this.run); }
+    });
+    return () => {
+      act(() => { for (const run of [...callbacks]) run(); });
+      flush();
+    };
+  }
+  const renderPair = (view: TimelineViewStore, first: 'off' | 'hidden' | 'on', second: boolean, third = false, secondData: TimelineData = data) => (
+    <I18nProvider>
+      {first !== 'off' && <div hidden={first === 'hidden'}><Timeline ariaLabel="First" data={data} rows={manyRows} paint={paint} height={124} view={view} /></div>}
+      {second && <Timeline ariaLabel="Second" data={secondData} rows={manyRows} paint={paint} height={124} view={view} />}
+      {third && <Timeline ariaLabel="Third" data={data} rows={manyRows} paint={paint} height={124} view={view} />}
+    </I18nProvider>
+  );
+
+  it.each(['replace', 'leave first'] as const)('hands over a pending bar reveal from a hidden timeline (%s) (A4)', how => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      if (how === 'leave first') app.rerender(renderPair(view, 'off', false));
+      app.rerender(renderPair(view, how === 'replace' ? 'hidden' : 'off', true));
+      flush();
+      const top = scrollerOf('Second').scrollTop;
+      const height = Number.parseFloat(scrollerOf('Second').style.height);
+      expect(top).toBeLessThanOrEqual(8 * 24);
+      expect(top + height).toBeGreaterThanOrEqual(9 * 24);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('keeps the 79 px row offset when a hidden timeline is replaced without a pending reveal (A4)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      app.rerender(renderPair(view, 'hidden', true));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(79);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('keeps the 79 px row offset when hidden and replaced in one commit without observer or frame (C3)', () => {
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', true));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(79);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('does not revive an earlier hidden place on a later visible replacement (A5)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      app.rerender(renderPair(view, 'off', false));
+      app.rerender(renderPair(view, 'off', true));
+      flush();
+      act(() => {
+        const el = scrollerOf('Second');
+        el.scrollTop = 0;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'off', true, true));
+      flush();
+      expect(scrollerOf('Third').scrollTop).toBe(0);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('starts at the top when replaced by a timeline with a different revision (A6)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      app.rerender(renderPair(view, 'hidden', true, false, { ...data, revision: 'two' }));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(0);
+    } finally {
+      box.restore();
+    }
+  });
+
+  // `changed` + `remounted` is skipped: unmounting removes the first timeline and its hidden wrapper
+  // instead of toggling visibility in place (and React runs child layout cleanup before updating a parent's hidden attribute).
+  const leaveCases = [
+    { before: 'shown', commit: 'same', observed: 'observed', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'same', observed: 'unobserved', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'changed', observed: 'observed', how: 'replaced', expected: 79 },
+    { before: 'shown', commit: 'changed', observed: 'unobserved', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'observed', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'unobserved', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'changed', observed: 'observed', how: 'replaced', expected: 72 },
+    { before: 'hidden', commit: 'changed', observed: 'unobserved', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'same', observed: 'observed', how: 'remounted', expected: 72 },
+    // Under the one-line rule, unmount runs `notePlace()` (`openBox(false)`, which leaves `boxOpen` false when never restored)
+    // in layout cleanup and `leave()` in passive cleanup after disconnect (`scroll.isConnected` is false), so `host.boxOpen()` stays false -> 79.
+    { before: 'shown', commit: 'same', observed: 'unobserved', how: 'remounted', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'observed', how: 'remounted', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'unobserved', how: 'remounted', expected: 79 },
+  ] as const;
+
+  it.each(leaveCases)(
+    'hands over $expected px when $before before, $commit in leaving commit, $observed, $how (C3)',
+    ({ before, commit, observed, how, expected }) => {
+      const fireResize = installResizeTrigger();
+      const box = installTimelineScrollBox();
+      try {
+        const view = new TimelineViewStore();
+        const app = render(renderPair(view, 'on', false));
+        flush();
+        act(() => {
+          const el = scrollerOf('First');
+          el.scrollTop = 79;
+          fireEvent.scroll(el);
+        });
+        flush();
+
+        if (before === 'hidden') {
+          app.rerender(renderPair(view, 'hidden', false));
+          if (observed === 'observed') { flush(); fireResize(); }
+        } else if (observed === 'unobserved') {
+          // Observe hidden first so host.boxOpen() is false, then show again without observing.
+          app.rerender(renderPair(view, 'hidden', false));
+          flush();
+          fireResize();
+          app.rerender(renderPair(view, 'on', false));
+        }
+
+        if (how === 'replaced') {
+          const leavingFirst = commit === 'same'
+            ? (before === 'shown' ? 'on' : 'hidden')
+            : (before === 'shown' ? 'hidden' : 'on');
+          app.rerender(renderPair(view, leavingFirst, true));
+        } else {
+          app.rerender(renderPair(view, 'off', false));
+          app.rerender(renderPair(view, 'off', true));
+        }
+        flush();
+        expect(scrollerOf('Second').scrollTop).toBe(expected);
+      } finally {
+        box.restore();
+      }
+    },
+  );
 });

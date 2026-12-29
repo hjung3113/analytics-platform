@@ -1,11 +1,12 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PACKAGE_PREFIX } from './prefix.ts';
 import { MENUS_TS } from './generate.ts';
 import { renderFiles, type MenuInputs } from './templates.ts';
-import { FIXTURE_FOLDER, FIXTURE_GROUP, GEN_ARGS, appSnapshot, makeFixture, menusTree, removeFixture, runCli } from './fixture.ts';
+import { FIXTURE_FOLDER, FIXTURE_GROUP, GEN_ARGS, appSnapshot, makeFixture, menusTree, removeFixture, repoRoot, runCli } from './fixture.ts';
 
 /** Placement: `menus/<space>/<folder>` for domain systems, `platform/<folder>` for platform features (ADR-0097). */
 describe('placement roots', () => {
@@ -48,6 +49,27 @@ describe('placement roots', () => {
       expect(existsSync(join(root, 'platform', FIXTURE_FOLDER, 'src/index.ts'))).toBe(true);
       expect(existsSync(join(root, 'menus/_global'))).toBe(false);
     }
+  });
+
+  /** The generated `vitest.config.ts` imports the shared test limits by a path relative to the package's own depth (#5053). */
+  it.each([
+    ['menus/<space>/<folder>', [] as string[], 'menus/mars/gen-probe'],
+    ['platform/<folder> with --platform', ['--platform'], 'platform/gen-probe'],
+    ['platform/<folder> for a null-space group', [], 'platform/gen-probe'],
+  ])('the generated test config imports the workspace test limits from %s', async (_label, extra, dir) => {
+    const root = fresh();
+    if (dir.startsWith('platform/') && extra.length === 0) nullSpace(root);
+    const helper = join(root, 'tooling/test-support/test-limits.mjs');
+    mkdirSync(join(root, 'tooling/test-support'), { recursive: true });
+    cpSync(join(repoRoot(), 'tooling/test-support/test-limits.mjs'), helper);
+    expect((await runCli([FIXTURE_GROUP, ...GEN_ARGS, ...extra], root)).status).toBe(0);
+    const config = readFileSync(join(root, dir, 'vitest.config.ts'), 'utf8');
+    const specifier = /import \{ testLimits \} from '([^']+)'/.exec(config)?.[1] ?? '';
+    const imported = resolve(root, dir, specifier);
+    expect(imported, `${dir}/vitest.config.ts imports '${specifier}'`).toBe(helper);
+    // The specifier is the generated file's own, so the import cannot be static.
+    const { testLimits } = await import(pathToFileURL(imported).href);
+    expect(testLimits.testTimeout).toBe(15_000);
   });
 
   it.each([

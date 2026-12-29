@@ -543,6 +543,14 @@ const rows: Row[] = [
   { file: 'packages/sdk/kernel/src/platform.tsx', code: `import('../../platform/home/src/index');`, rule: 'ap/no-relative-package-escape' },
   { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { splitNodeAndJsdomProjects } from '../../../tooling/test-support/vitest-projects.mjs';`, rule: '' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `import { splitNodeAndJsdomProjects } from '../../../../tooling/test-support/vitest-projects.mjs';`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/vitest.config.ts', code: `import { testLimits } from '../../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'apps/platform-web/vite.config.ts', code: `import { testLimits } from '../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'packages/sdk/kernel/src/x.ts', code: `import { testLimits } from '../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
+  // #5053: the shared test limits are read by a Vitest config directly in the package root (an extra one too) and by the web app's
+  // combined Vite/Vitest config. A nested `vite.config.ts` (the pixel fixture builds only) and a source file with such a name stay refused.
+  { file: 'packages/sdk/contract-schemas/vitest.endpoints.config.mjs', code: `import { testLimits } from '../../../tooling/test-support/test-limits.mjs';`, rule: '' },
+  { file: 'apps/platform-web/src/dev/fixtures/timeline-pixels/vite.config.ts', code: `import { testLimits } from '../../../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
+  { file: 'packages/sdk/kernel/src/vitest.config.ts', code: `import { testLimits } from '../../../../tooling/test-support/test-limits.mjs';`, rule: 'ap/no-relative-package-escape' },
 
   // --- hand-built query strings in menus (42-55) ---
   { file: MENU, code: `<a href="/equipment?v=1" />`, rule: 'ap/no-hand-built-url', token: 'query string' },

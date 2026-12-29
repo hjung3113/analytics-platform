@@ -47,5 +47,5 @@ describe.skipIf(!runIntegration)('server request-body budgets (#3807 rq12 Q49)',
     const exchange = await sendSlowPost(port, '/api/v1/no-such-route', { bytes: 40, tickMs: 50, giveUpMs: GIVE_UP_MS, keepAlive: true });
     expect(exchange.bytesSent).toBeLessThan(40);
     expect(exchange.closedAfterMs).toBeLessThan(GIVE_UP_MS / 2);
-  }, 10_000);
+  });
 });
