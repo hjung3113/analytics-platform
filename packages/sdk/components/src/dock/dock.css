@@ -1,6 +1,8 @@
 /* The renderer's layout and theme share the platform's surface and focus tokens. */
 .ap-dock { position: relative; isolation: isolate; }
 .ap-dock [data-dock-split] { position: absolute; }
+.ap-dock [data-dock-split][data-dock-scrolls] { overflow-x: auto; overflow-y: auto; }
+.ap-dock [data-dock-scrollbar-probe] { position: fixed; width: 50px; height: 50px; visibility: hidden; overflow: scroll; }
 .ap-dock [data-dock-expanded] { display: contents; }
 .ap-dock .dv-groupview {
   position: absolute;
@@ -23,6 +25,17 @@
   top: var(--dock-group-top);
   width: var(--dock-group-width);
   height: var(--dock-group-height);
+}
+/* A peek of a bottom chip grows upward. In Stack it ends at the bottom of what shows of the dock and follows it while the page scrolls; in Fit the dock
+   clips, so it ends at the bottom of the dock. The layer is the length of
+   the dock, so `sticky` also keeps the peek inside it. A sticky box takes `left` from the scrollport, so its place along the row is a margin. */
+.ap-dock [data-dock-floats]:has(> [data-dock-float-anchor='bottom']) { display: flex; flex-direction: column; }
+.ap-dock .dv-groupview[data-dock-float-anchor='bottom'] {
+  position: sticky;
+  inset: auto auto var(--dock-group-bottom) auto;
+  flex: none;
+  margin: auto 0 0 var(--dock-group-left);
+  max-height: var(--dock-group-max-height, none);
 }
 .ap-dock .dv-tabs-and-actions-container {
   box-sizing: border-box;
@@ -352,6 +365,12 @@
 }
 :is([data-dock-split], [data-panel-workspace-renderer]) > [data-dock-separator]:active::after {
   background: var(--color-focus-ring);
+}
+
+/* Leave room under the final scrolling row for its 12px sash. */
+[data-dock-layout]:has(> .ap-dock > [data-dock-final-scroll-row]) { padding-bottom: 12px; }
+.ap-dock:has(> [data-dock-final-scroll-row]) > [data-dock-row-separator]:not(:has(~ [data-dock-row-separator])) {
+  translate: 0 calc(var(--dock-height) / 2);
 }
 
 /* Pointer previews transform the frames while their panel layout stays committed. */

@@ -305,3 +305,26 @@ describe('hover="instant", shortcut and disabledReason (#4922)', () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 });
+
+it('does not open or close another open tooltip when hovered', () => {
+  vi.useFakeTimers();
+  render(
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger>Other</TooltipTrigger>
+        <TooltipContent>Other tooltip</TooltipContent>
+      </Tooltip>
+      <FocusTooltip label="편집기 고정"><button type="button">pin</button></FocusTooltip>
+    </TooltipProvider>,
+  );
+
+  const other = screen.getByRole('button', { name: 'Other' });
+  const pin = screen.getByRole('button', { name: 'pin' });
+  act(() => { other.focus(); });
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Other tooltip');
+
+  fireEvent.pointerMove(pin, { pointerType: 'mouse' });
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Other tooltip');
+});
+

@@ -1,4 +1,4 @@
-// CI `PR guard` job (#2643): the mechanical caps. Rules: .agents/conductor/PROFILE.md §Size and path, «Mechanical caps».
+// CI `PR guard` job (#2643): the mechanical caps. Rules: .agents/conductor/steps/flow.md §Size and path, «Mechanical caps».
 //
 //   size    more than MAX_LINES changed lines (additions + deletions) or MAX_FILES files, tests included, generated files (the
 //           contract-schemas JSON Schema artifacts, whose drift the package test catches, and drizzle-kit migration snapshots), snapshots,
@@ -6,17 +6,14 @@
 //           mechanical changes (isReleaseMechanical: package.json changing only its version or ap.sdk line, deleted SDK or menu change fragments)
 //           excluded → fails unless the PR body has a `Size: <who> — <reason>` line (the lane's or lead's judgment that the change is simple
 //           or low regression risk) or the PR carries the owner's `owner-ok:size` label.
-//   scope   every issue the PR closes (`Closes|Fixes|Resolves #n` in the body, or `type(#n)` in the title) must be listed in `## 범위` of
-//           an open release: any `.planning/releases/v<semver>.md` on the base branch whose `v<semver>` tag does not exist yet (#3377; two
-//           releases overlap until the older one is tagged, so the scope is the union of their sections) → fails unless the PR carries
-//           `owner-ok:scope`. A PR whose head adds numbers to any open release's section needs the same label. No untagged release file or
-//           no `## 범위` section in any of them → fails (the owner picks the scope first). Exempt: a PR whose only changed file is
-//           `tooling/sdk/previous-bundle.json` (the SDK upgrade-gate pin, which runs after the tag when no release is open; owner 2026-12-07, #3732);
-//           the row says so. Any second file puts the PR back under the check.
+//   scope   every issue the PR closes (`Closes|Fixes|Resolves #n` in the body, or `type(#n)` in the title) must carry an OPEN
+//           GitHub milestone whose title is exactly `v<major>.<minor>.<patch>` and whose tag does not exist yet. The lead sets the
+//           release milestone (before or after the PR is opened). A PR that closes nothing passes without reading any issue. A 404 or
+//           a pull request number fails; any other API error fails the guard red. `--diff-only` / `--local` reports `not checked` offline.
 //   budget  raising either number in .github/ci-budget.json requires the ci-budget-ok label; deletion or invalid values always fail.
 //   migrations  a changed Drizzle journal appends consecutive numbers with increasing timestamps to the latest base, or removes only its tail.
 //   menu    editing a menus/<system>/<group> or platform/<feature> "version" line or CHANGELOG.md fails unless that PR also deletes one
-//           changes/<issue>.md of the same menu (the release fold). An added, removed or unedited moved menu and an ap.sdk-only
+//           changes/<issue>.md (or <issue>-<name>.md) of the same menu (the release fold). An added, removed or unedited moved menu and an ap.sdk-only
 //           package.json change pass. The FAIL line names the menu and points at menus/AGENTS.md.
 //   docs    the PR body has a `고친 문서: <documents>` or `고친 문서: 없음 — <reason>` line (#2284). It applies only to PRs created after
 //           DOCS_LINE_FROM_PR merged, so PRs open before the rule existed keep passing. The row always shows whether the rule is on; if
@@ -26,7 +23,8 @@
 //                    `## 검증` are present and each is filled once HTML comments, bare bullets, guard lines and the generator footer are
 //                    stripped (`없음` is an answer) (#3745).
 //     release notes  a `.planning/releases/v<semver>.md` that gains `## 병합 결과` in this PR (the release-docs PR) has the table
-//                    columns `사용자에게 무엇이 달라졌나` and `왜` filled on every row and a filled `## 일부러 안 한 것` (#3745, lead.md §Release spec).
+//                    columns `사용자에게 무엇이 달라졌나` and `왜` filled on every row and a filled `## 일부러 안 한 것` (#3745, lead.md §Release spec),
+//                    and the PR regenerates `.agents/conductor/hotspots.json`.
 //     review         a non-light PR (tier.sh's full test: a non-test, non-.md path, old or new side, under conductor.json
 //                    `lanes.tier_full_regex`; tier.sh's permission flag is not recomputed) needs a passing `Review: <role>
 //                    <PASS|PASS-WITH-NITS> @<sha>` line (7–40 hex digits, any case). A PASS covers the head if it identifies
@@ -38,19 +36,19 @@
 //                    `바꾼 시험: <file — decision that changed>`; an added one needs `변이 증명: <what was broken → which test failed>` (#3746).
 //   Body lines and sections are read after HTML comments are stripped, so a template placeholder is no answer.
 // Blocking API inputs fail closed. PR workflow run counts are best-effort telemetry, never a verdict.
-// Node builtins only (sparse checkout, no install). Needs GITHUB_TOKEN with pull-requests: read and actions: read (for telemetry).
+// Node builtins only (sparse checkout, no install). Needs GITHUB_TOKEN with pull-requests: read, issues: read and actions: read (for telemetry).
 //
 //   node .github/scripts/pr-guard.mjs              reads GITHUB_TOKEN, REPO (owner/name), PR_NUMBER; writes GITHUB_STEP_SUMMARY when set
 //   node .github/scripts/pr-guard.mjs --self-test  pure decisions only, no network
 //   node .github/scripts/pr-guard.mjs --local [--base <ref>] [--head <commit>] [--body-file <path> | --diff-only] [--title <text>] [--labels <a,b>]
 //       --head: the commit judged (default HEAD); the pre-push hook passes each pushed sha.
 //       --diff-only (the pre-push hook `.githooks/pre-push`; the PR body rows are CI's): the body rows (docs, sections, review,
-//       tests) show «not checked»; rows a body line or an owner label can still answer (size, scope, a CI budget raise) show
+//       tests) and offline scope show «not checked»; rows a body line or an owner label can still answer (size, a CI budget raise) show
 //       «warn» and pass; only rows with no such escape fail (migration order, menu changelog, release notes, a deleted or invalid CI budget).
-//       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
-//       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the untagged release files on <ref>, and the title from
-//       the last commit unless given. Workflow run telemetry is CI-only; pass the labels you expect the PR to carry.
-//       Inputs CI has and git lacks: open releases are judged by the local tags (`git fetch --tags` when a release was just tagged); the docs line rule, and the intent rows once INTENT_FROM_PR is set, are applied as to a PR opened now (an older PR may be exempt in CI), and the CI
+//       Before the push (#3355, .agents/conductor/steps/launch-verify.md): the same verdicts from git and the PR body you are about to send, so a guard failure
+//       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main) and the title from the last commit unless given.
+//       Scope (GitHub issue milestones) and workflow run telemetry are CI-only; pass the labels you expect the PR to carry.
+//       Inputs CI has and git lacks: issue milestones and tags are read from GitHub in CI; the docs line rule, and the intent rows once INTENT_FROM_PR is set, are applied as to a PR opened now (an older PR may be exempt in CI), and the CI
 //       budget compares against the merge-base, not the PR's recorded base SHA. A difference there is decided by the CI run.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -63,10 +61,7 @@ import { isDeepStrictEqual } from 'node:util';
 export const MAX_LINES = 400;
 export const MAX_FILES = 40;
 export const SIZE_LABEL = 'owner-ok:size';
-export const SCOPE_LABEL = 'owner-ok:scope';
-// The SDK upgrade-gate pin PR (lead.md §Slice close 5) runs after the release tag, when no release is open (#3732).
-export const PIN_FILE = 'tooling/sdk/previous-bundle.json';
-export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|\/__snapshots__\/|\.snap$|^tooling\/sdk\/api\/|^packages\/sdk\/CHANGELOG\.md$|^packages\/sdk\/contract-schemas\/schemas\/[^/]+\.json$|^apps\/platform-api\/migrations\/meta\/\d+_snapshot\.json$)/;
+export const EXCLUDED = /((^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$|\/__snapshots__\/|\.snap$|^tooling\/sdk\/api\/|^packages\/sdk\/CHANGELOG\.md$|^\.agents\/conductor\/hotspots\.json$|^packages\/sdk\/contract-schemas\/schemas\/[^/]+\.json$|^apps\/platform-api\/migrations\/meta\/\d+_snapshot\.json$)/;
 const SIZE_LINE = /^[ \t]*Size:[ \t]*(\S.*)$/m;
 // The PR that introduced the docs line; its merge time is when the rule starts.
 export const DOCS_LINE_FROM_PR = 3135;
@@ -148,7 +143,7 @@ export function migrationVerdict(base, head) {
   }
   return { ok: true, detail: 'journal preserves the base and appends in order' };
 }
-const RELEASE_FILE = /^v(\d+)\.(\d+)\.(\d+)\.md$/;
+const RELEASE_MILESTONE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const BUDGET_FILE = '.github/ci-budget.json';
 const BUDGET_LABEL = 'ci-budget-ok';
 const INITIAL_BUDGET = { maxParallelPrJobs: 9, maxJobMinutes: 10 };
@@ -232,62 +227,59 @@ export function closingIssues(title, body) {
   return [...out].sort((a, b) => a - b);
 }
 
-/** Issue numbers under the `## 범위` heading (to the next `## `), or null when the section is missing. */
-export function scopeIssues(markdown) {
-  if (markdown === null || markdown === undefined) return null;
-  const lines = markdown.split('\n');
-  const start = lines.findIndex((l) => l.trim() === '## 범위');
-  if (start < 0) return null;
-  const out = new Set();
-  for (const l of lines.slice(start + 1)) {
-    if (/^## /.test(l)) break;
-    for (const n of l.matchAll(/#(\d+)/g)) out.add(Number(n[1]));
-  }
-  return out;
-}
-
-/**
- * Release files still taking merges, newest first: every `v<semver>.md` in the listing whose exact `v<semver>` tag is not among `tags` (#3377).
- * A release closes when its tag is pushed (lead.md §Slice close), and the next release's file is often written before that, so two
- * releases overlap; reading only the newest file blocked the older release's open PRs.
- */
-export function openReleaseFiles(names, tags) {
+/** Scope from GitHub issue milestones: each closed issue needs an OPEN `v<major>.<minor>.<patch>` milestone with no existing tag. */
+export function scopeVerdict({ closes, issues = new Map(), tags = [], prCreatedAt } = {}) {
+  if (closes.length === 0) return { ok: true, empty: true, details: [] };
   const tagged = new Set(tags);
-  const parsed = names.map((n) => ({ n, v: n.match(RELEASE_FILE) })).filter((x) => x.v && !tagged.has(x.n.slice(0, -'.md'.length)));
-  parsed.sort((a, b) => Number(b.v[1]) - Number(a.v[1]) || Number(b.v[2]) - Number(a.v[2]) || Number(b.v[3]) - Number(a.v[3]));
-  return parsed.map((x) => x.n);
-}
-
-/** Union of the `## 범위` issues of the given release texts (null entries skipped), or null when none of them has the section. */
-export function unionScope(texts) {
-  let out = null;
-  for (const text of texts) {
-    const issues = scopeIssues(text);
-    if (issues) out = new Set([...(out ?? []), ...issues]);
+  let ok = true;
+  const details = [];
+  for (const n of closes) {
+    const entry = issues.get(n);
+    if (!entry || entry.notFound) {
+      ok = false;
+      details.push(`#${n} is not an issue (404 not found)`);
+      continue;
+    }
+    if (entry.isPullRequest) {
+      ok = false;
+      details.push(`#${n} is a pull request, not an issue`);
+      continue;
+    }
+    const ms = entry.milestone;
+    if (!ms) {
+      ok = false;
+      details.push(`#${n} has no milestone (the lead sets the release milestone)`);
+      continue;
+    }
+    if (!RELEASE_MILESTONE.test(ms.title)) {
+      ok = false;
+      details.push(`#${n} milestone \`${ms.title}\` is not a release milestone \`v<major>.<minor>.<patch>\` (the lead sets the release milestone)`);
+      continue;
+    }
+    if (ms.state !== 'open') {
+      ok = false;
+      details.push(`#${n} milestone \`${ms.title}\` is closed (the lead sets the release milestone)`);
+      continue;
+    }
+    if (tagged.has(ms.title)) {
+      ok = false;
+      details.push(`#${n} milestone \`${ms.title}\` is already tagged (the lead sets the release milestone)`);
+      continue;
+    }
+    let latest = null;
+    for (const e of entry.events ?? []) {
+      if (e?.event === 'milestoned' && e.milestone?.title === ms.title && typeof e.created_at === 'string') {
+        const time = Date.parse(e.created_at);
+        if (Number.isFinite(time) && (!latest || time >= latest.time)) latest = { event: e, time };
+      }
+    }
+    const setBy = latest ? (latest.event.actor?.login || 'unknown') : null;
+    const setAt = latest ? latest.event.created_at : null;
+    const afterOpen = Boolean(latest && prCreatedAt && latest.time > Date.parse(prCreatedAt));
+    const who = latest ? `set by ${setBy} at ${setAt}${afterOpen ? ', after the PR was opened' : ''}` : 'set by unknown';
+    details.push(`#${n} (${ms.title}, ${who})`);
   }
-  return out;
-}
-
-/**
- * The ref the scope check reads the base release file at: the base branch's tip, never `pr.base.sha`. GitHub sets `base.sha`
- * when the PR opens and does not move it on a push or a job rerun, so a PR opened before a scope addition kept failing.
- */
-export function scopeBaseRef(pr) {
-  return pr.base.ref;
-}
-
-/** True when the PR's one changed file is the SDK upgrade-gate pin, modified in place: that PR has no release scope to be in. */
-export function isUpgradePinOnly(files) {
-  return files.length === 1 && files[0].filename === PIN_FILE && files[0].status === 'modified' && !files[0].previous_filename;
-}
-
-export function scopeVerdict({ closes, baseScope, headScope, labels, pinOnly = false }) {
-  const waived = labels.includes(SCOPE_LABEL);
-  if (pinOnly) return { closes, missing: [], grew: [], noSection: false, waived, pinOnly, ok: true };
-  if (baseScope === null) return { closes, missing: closes, grew: [], noSection: true, waived, ok: waived };
-  const missing = closes.filter((n) => !baseScope.has(n));
-  const grew = headScope ? [...headScope].filter((n) => !baseScope.has(n)) : [];
-  return { closes, missing, grew, noSection: false, waived, ok: waived || (missing.length === 0 && grew.length === 0) };
+  return { ok, empty: false, details };
 }
 
 function labelsNote(size) {
@@ -351,13 +343,16 @@ export function sectionsVerdict(body) {
 
 const splitRow = (line) => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
 const MERGED = /^## 병합 결과\s*$/m;
+export const HOTSPOTS_FILE = '.agents/conductor/hotspots.json';
 
 /**
  * Release notes (#3745): a `.planning/releases/v<semver>.md` that gains its `## 병합 결과` section in this PR (the release-docs PR) has a
  * table with the columns `사용자에게 무엇이 달라졌나` and `왜`, both filled on every row, and a filled `## 일부러 안 한 것` (`없음` is an
- * answer). Notes written before this PR are not re-checked. `pairs`: the PR's changed release files, `{ name, base, head }` texts (null when absent).
+ * answer). Notes written before this PR are not re-checked. That PR also regenerates HOTSPOTS_FILE: the file names the commit it was made from
+ * (`ref`) and that commit's date (`until`), so a file with the base's `ref` or an earlier date is from an earlier release. `pairs`: the PR's changed release files,
+ * `{ name, base, head }` texts (null when absent); `lists`: the two texts of HOTSPOTS_FILE. Base texts are those at the PR's merge base.
  */
-export function releaseNotesVerdict(pairs) {
+export function releaseNotesVerdict(pairs, lists = { base: null, head: null }) {
   const targets = pairs.filter((p) => p.head !== null && MERGED.test(p.head) && !(p.base !== null && MERGED.test(p.base)));
   const problems = [];
   for (const { name, head } of targets) {
@@ -376,6 +371,12 @@ export function releaseNotesVerdict(pairs) {
       }
     }
     if (!hasText(found.get('일부러 안 한 것'))) problems.push(`${name}: no filled \`## 일부러 안 한 것\` (\`없음\` is an answer)`);
+  }
+  const madeFrom = (text) => { try { return JSON.parse(text) ?? {}; } catch { return {}; } };
+  const [was, now] = [madeFrom(lists.base), madeFrom(lists.head)];
+  // Two releases can come out on one day, so an equal date is fine.
+  if (targets.length && (!now.ref || now.ref === was.ref || (now.until ?? '') < (was.until ?? ''))) {
+    problems.push(`${HOTSPOTS_FILE} is stale: run \`bash tooling/scripts/release-close.sh hotspots\` and commit the file`);
   }
   return { ok: problems.length === 0, files: targets.map((t) => t.name), problems };
 }
@@ -488,14 +489,16 @@ function intentRows(intent, mark) {
   return rows;
 }
 
-export function summarize({ size, workflowRuns, scope, budget, migration, labelEvents, releaseFiles, menuChangelog, docs, intent }) {
-  const releases = releaseFiles?.length ? releaseFiles.join(' + ') : null;
+export function summarize({ size, workflowRuns, scope, budget, migration, labelEvents, menuChangelog, docs, intent }) {
   const mark = (ok) => (ok ? 'ok' : 'FAIL');
   const markOf = (v) => (v.warn ? 'warn' : mark(v.ok));
   const warned = (v) => (v.warn ? `; warn: ${v.warn}` : '');
+  const scopeRow = scope.notChecked
+    ? `| scope | not checked | ${scope.reason ?? 'offline (--diff-only)'} |`
+    : `| scope | ${mark(scope.ok)} | ${scope.empty ? 'closes nothing' : cell(scope.details.join('; '))} |`;
   const rows = [
     `| size | ${markOf(size)} | ${size.lines} lines, ${size.files} files (cap ${MAX_LINES}/${MAX_FILES}; ${size.excluded} generated/snapshot/lockfile/release-mechanical excluded)${size.waived ? (labelsNote(size)) : ''}${warned(size)} |`,
-    `| scope | ${markOf(scope)} | closes ${scope.closes.length ? scope.closes.map((n) => `#${n}`).join(' ') : 'nothing'}; ${scope.pinOnly ? `exempt: the PR changes only \`${PIN_FILE}\` (SDK upgrade-gate pin), so no release scope applies` : scope.noSection ? `no \`## 범위\` in ${releases ?? 'any untagged release file'} on the base branch` : `missing from ${releases}: ${scope.missing.map((n) => `#${n}`).join(' ') || 'none'}`}${scope.grew.length ? `; head adds ${scope.grew.map((n) => `#${n}`).join(' ')} to \`## 범위\`` : ''}${scope.waived ? `; waived by \`${SCOPE_LABEL}\`` : ''}${warned(scope)} |`,
+    scopeRow,
   ];
   if (workflowRuns !== undefined) rows.push(`| PR workflow runs | telemetry | ${workflowRuns ?? 'unavailable'} (not a push or review count) |`);
   if (docs?.notChecked) rows.push(unchecked('docs'));
@@ -573,6 +576,7 @@ async function selfTest() {
   // size
   assert.deepEqual(sizeVerdict([f('a.ts', 10, 5), f('pnpm-lock.yaml', 900, 0), f('x/__snapshots__/a.snap', 50, 0), f('tooling/sdk/api/ui.md', 70, 0), f('packages/sdk/CHANGELOG.md', 20, 0), f('packages/sdk/contract-schemas/schemas/chartConfig.json', 130, 0), f('apps/platform-api/migrations/meta/0024_snapshot.json', 28729, 0)], []), { lines: 15, files: 1, excluded: 6, over: false, answer: null, waived: false, ok: true });
   assert.equal(sizeVerdict([f('apps/platform-api/migrations/meta/_journal.json', 8, 0), f('apps/platform-api/migrations/0024_x.sql', 30, 0)], []).files, 2, 'the migration SQL and journal count');
+  assert.equal(sizeVerdict([f(HOTSPOTS_FILE, 309, 228)], []).lines, 0, 'the generated hotspots list does not count');
   assert.equal(sizeVerdict([f('a.ts', 401, 0)], []).ok, false);
   assert.equal(sizeVerdict([f('a.ts', 400, 0)], []).ok, true);
   assert.equal(sizeVerdict([f('a.test.ts', 300, 101)], []).ok, false, 'tests count');
@@ -596,75 +600,88 @@ async function selfTest() {
   assert.equal(sizeVerdict([bump('menus/s/m/package.json', '@@ -2 +2 @@\n-  "version": "0.1.1",\n+  "ap": { "sdk": ">=0.44.0 <0.45.0" },')], []).files, 1, 'swapping one release line for another counts');
   assert.equal(sizeVerdict([{ ...fragment(1), status: 'added', additions: 4, deletions: 0 }], []).files, 1, 'an added change fragment counts');
   assert.equal(sizeVerdict([{ ...fragment(1), filename: 'packages/sdk/changes/sub/1.md' }], []).files, 1, 'only top-level fragments');
+  assert.equal(sizeVerdict([{ ...fragment('4934-strip'), status: 'removed' }], []).files, 0, 'a deleted <issue>-<name>.md SDK fragment is release-mechanical');
   // closing refs
   assert.deepEqual(closingIssues('fix(#2632): x', 'Closes #2632'), [2632]);
   assert.deepEqual(closingIssues('feat(ui): x', 'Closes #2619 #2621\n\nFixes #7, #8 and #9'), [7, 8, 9, 2619, 2621]);
   assert.deepEqual(closingIssues('fix(#2619 #2621): x', ''), [2619, 2621]);
   assert.deepEqual(closingIssues('fix(main): x', 'Part of #2643. See #2534.'), []);
   assert.deepEqual(closingIssues('chore: x', 'closes: #12'), [12]);
-  // scope section
-  assert.equal(scopeIssues('# t\n\n## 소유자 결정\n- #1'), null);
-  assert.equal(scopeIssues(null), null);
-  assert.deepEqual([...scopeIssues('## 범위\n\n- #2553\n- 표: #2529 #2530\n\n## 범위 밖에서 병합된 것\n#2554')].sort(), [2529, 2530, 2553]);
-  // open releases (#3377): every release file without its tag, newest first
-  assert.deepEqual(openReleaseFiles(['v0.44.0.md', 'v0.45.0.md', 'v0.9.0.md', 'notes.md'], []), ['v0.45.0.md', 'v0.44.0.md', 'v0.9.0.md']);
-  assert.deepEqual(openReleaseFiles(['v0.44.0.md', 'v0.44.10.md', 'v0.44.9.md'], ['v0.44.9']), ['v0.44.10.md', 'v0.44.0.md'], 'a tagged release is closed');
-  assert.deepEqual(openReleaseFiles(['v0.55.0.md', 'v0.56.0.md'], ['v0.55.0', 'v0.56.0']), [], 'every release tagged: none open');
-  assert.deepEqual(openReleaseFiles(['README.md'], []), []);
-  assert.deepEqual(openReleaseFiles(['v0.55.0.md'], ['sdk-v0.55.0', 'v0.55.0-rc.1']), ['v0.55.0.md'], 'only the exact v<semver> tag closes a release');
-  assert.equal(unionScope([null, '# t']), null, 'no open file has the section');
-  assert.deepEqual([...unionScope(['## 범위\n- #1 #2', null, '## 범위\n- #3'])].sort(), [1, 2, 3]);
+  // scope verdict (release milestone)
+  const guardBase = { size: sizeVerdict([], []), scope: scopeVerdict({ closes: [] }), labelEvents: [] };
+  const msIssue = (title, state = 'open', events = []) => ({ milestone: title === null ? null : { title, state }, events });
+  const msEvent = (title, login, created_at) => ({ event: 'milestoned', milestone: { title }, actor: { login }, created_at });
+  const issueMap = (...pairs) => new Map(pairs);
+  assert.deepEqual(scopeVerdict({ closes: [] }), { ok: true, empty: true, details: [] }, 'closes nothing passes');
+  assert.match(summarize({ ...guardBase, scope: scopeVerdict({ closes: [] }) }), /\| scope \| ok \| closes nothing \|/);
   {
-    // Two releases overlap: v0.55.0 (untagged) and v0.56.0 both take merges; v0.54.0 is tagged.
-    const files = { 'v0.54.0.md': '## 범위\n- #10', 'v0.55.0.md': '## 범위\n- #20', 'v0.56.0.md': '## 범위\n- #30' };
-    const open = openReleaseFiles(Object.keys(files), ['v0.54.0']);
-    const scope = unionScope(open.map((name) => files[name]));
-    const closing = (n) => scopeVerdict({ closes: [n], baseScope: scope, headScope: scope, labels: [] }).ok;
-    assert.equal(closing(20), true, 'an issue of the older open release passes');
-    assert.equal(closing(30), true, 'an issue of the newer open release passes');
-    assert.equal(closing(10), false, 'an issue only in a tagged release fails');
-    const grown = unionScope(['## 범위\n- #20 #21', files['v0.56.0.md']]);
-    assert.deepEqual(scopeVerdict({ closes: [20], baseScope: scope, headScope: grown, labels: [] }).grew, [21], 'adding to any open release needs the label');
+    const ev = [msEvent('v0.69.0', 'oldlead', '2026-12-20T00:00:00Z'), msEvent('v0.70.0', 'lead1', '2026-12-27T00:00:00Z'), msEvent('v0.70.0', 'lead2', '2026-12-28T00:00:00Z')];
+    const inScope = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'open', ev)]), tags: ['v0.69.0', 'v0.70.0-rc.1', 'sdk-v0.70.0'], prCreatedAt: '2026-12-29T00:00:00Z' });
+    assert.equal(inScope.ok, true, 'open untagged semver milestone is in scope; prerelease and sdk tags do not close it');
+    const rowText = summarize({ ...guardBase, scope: inScope });
+    assert.match(rowText, /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead2 at 2026-12-28T00:00:00Z\) \|/);
+    assert.doesNotMatch(rowText, /after the PR was opened/);
   }
-  // scope verdict
-  const guardBaseFor = (releaseFiles) => ({ size: sizeVerdict([], []), labelEvents: [], releaseFiles });
-  assert.equal(scopeBaseRef({ base: { ref: 'main', sha: '5f443aeff4ab' } }), 'main', 'scope reads the base branch tip, not the base.sha frozen at PR open');
-  const base = new Set([2553, 2529]);
-  assert.equal(scopeVerdict({ closes: [2529], baseScope: base, headScope: base, labels: [] }).ok, true);
-  assert.equal(scopeVerdict({ closes: [], baseScope: base, headScope: base, labels: [] }).ok, true, 'a PR without an issue is not scope-checked');
-  assert.deepEqual(scopeVerdict({ closes: [2529, 2600], baseScope: base, headScope: base, labels: [] }).missing, [2600]);
-  assert.equal(scopeVerdict({ closes: [2600], baseScope: base, headScope: base, labels: [SCOPE_LABEL] }).ok, true);
-  assert.equal(scopeVerdict({ closes: [2529], baseScope: base, headScope: new Set([2553, 2529, 2600]), labels: [] }).ok, false, 'growing the list needs the label');
-  assert.equal(scopeVerdict({ closes: [2529], baseScope: base, headScope: new Set([2553]), labels: [] }).ok, true, 'shrinking the list is free');
-  assert.equal(scopeVerdict({ closes: [2529], baseScope: null, headScope: null, labels: [] }).ok, false, 'no section fails closed');
-  assert.equal(scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [] }).ok, false, 'no section fails even without an issue');
-  assert.equal(scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [SCOPE_LABEL] }).ok, true);
-  // SDK upgrade-gate pin: a PR whose only changed file is tooling/sdk/previous-bundle.json needs no release scope (#3732)
-  const pinFile = { filename: PIN_FILE, status: 'modified', additions: 3, deletions: 3 };
-  assert.equal(isUpgradePinOnly([pinFile]), true);
-  assert.equal(isUpgradePinOnly([pinFile, { filename: 'README.md', status: 'modified', additions: 1, deletions: 0 }]), false, 'one more file and the scope check applies again');
-  assert.equal(isUpgradePinOnly([]), false);
-  assert.equal(isUpgradePinOnly([{ ...pinFile, status: 'removed' }]), false, 'deleting the pin file is no pin');
-  assert.equal(isUpgradePinOnly([{ ...pinFile, filename: 'tooling/sdk/other.json' }]), false);
-  const noRelease = { closes: [], baseScope: null, headScope: null, labels: [] };
-  assert.equal(scopeVerdict({ ...noRelease, pinOnly: true }).ok, true, 'no open release and a pin-only PR passes');
-  assert.equal(scopeVerdict({ ...noRelease, pinOnly: false }).ok, false, 'the same PR with another file still fails closed');
-  assert.equal(scopeVerdict({ closes: [2600], baseScope: base, headScope: base, labels: [], pinOnly: true }).ok, true);
-  assert.match(summarize({ ...guardBaseFor([]), scope: scopeVerdict({ ...noRelease, pinOnly: true }) }), /\| scope \| ok \| closes nothing; exempt: the PR changes only `tooling\/sdk\/previous-bundle\.json`/);
-  assert.match(summarize({ ...guardBaseFor([]), scope: scopeVerdict({ ...noRelease, pinOnly: false }) }), /\| scope \| FAIL \| .*no `## 범위`/);
+  {
+    const afterPr = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'open', [msEvent('v0.70.0', 'lead2', '2026-12-29T01:00:00Z')])]), tags: [], prCreatedAt: '2026-12-29T00:00:00Z' });
+    assert.equal(afterPr.ok, true, 'milestone set after PR opened still passes');
+    assert.match(summarize({ ...guardBase, scope: afterPr }), /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead2 at 2026-12-29T01:00:00Z, after the PR was opened\) \|/);
+  }
+  {
+    const noEvent = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'open', [msEvent('v0.69.0', 'oldlead', '2026-12-20T00:00:00Z'), msEvent('v0.70.0', 'badtime', 'not-a-date')])]), tags: [] });
+    assert.equal(noEvent.ok, true, 'missing or unusable milestoned event for current milestone stays ok');
+    assert.match(summarize({ ...guardBase, scope: noEvent }), /\| scope \| ok \| #5004 \(v0\.70\.0, set by unknown\) \|/);
+  }
+  {
+    const twoOpen = scopeVerdict({
+      closes: [5004, 5005],
+      issues: issueMap([5004, msIssue('v0.70.0', 'open', [msEvent('v0.70.0', 'lead1', '2026-12-28T00:00:00Z')])], [5005, msIssue('v0.71.0', 'open', [msEvent('v0.71.0', 'lead2', '2026-12-28T01:00:00Z')])]),
+      tags: ['v0.70.0-rc.1', 'sdk-v0.70.0'],
+      prCreatedAt: '2026-12-29T00:00:00Z',
+    });
+    assert.equal(twoOpen.ok, true, 'two issues of two open releases pass');
+    assert.match(summarize({ ...guardBase, scope: twoOpen }), /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead1 at 2026-12-28T00:00:00Z\); #5005 \(v0\.71\.0, set by lead2 at 2026-12-28T01:00:00Z\) \|/);
+    const oneTagged = scopeVerdict({
+      closes: [5004, 5005],
+      issues: issueMap([5004, msIssue('v0.70.0', 'open')], [5005, msIssue('v0.71.0', 'open')]),
+      tags: ['v0.70.0'],
+    });
+    assert.equal(oneTagged.ok, false, 'two issues with one in a tagged release fails');
+    assert.match(summarize({ ...guardBase, scope: oneTagged }), /\| scope \| FAIL \| #5004 milestone `v0\.70\.0` is already tagged.*#5005 \(v0\.71\.0/);
+  }
+  {
+    const noMs = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue(null)]), tags: [] });
+    assert.equal(noMs.ok, false, 'no milestone fails');
+    assert.match(summarize({ ...guardBase, scope: noMs }), /\| scope \| FAIL \| #5004 has no milestone \(the lead sets the release milestone\) \|/);
+    const nonSemver = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('M7 backlog')]), tags: [] });
+    assert.equal(nonSemver.ok, false, 'non-semver milestone title fails');
+    assert.match(summarize({ ...guardBase, scope: nonSemver }), /\| scope \| FAIL \| #5004 milestone `M7 backlog` is not a release milestone `v<major>\.<minor>\.<patch>` \(the lead sets the release milestone\) \|/);
+    const closedMs = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'closed')]), tags: [] });
+    assert.equal(closedMs.ok, false, 'closed milestone fails');
+    assert.match(summarize({ ...guardBase, scope: closedMs }), /\| scope \| FAIL \| #5004 milestone `v0\.70\.0` is closed \(the lead sets the release milestone\) \|/);
+    const taggedMs = scopeVerdict({ closes: [5004], issues: issueMap([5004, msIssue('v0.70.0', 'open')]), tags: ['v0.70.0'] });
+    assert.equal(taggedMs.ok, false, 'tagged milestone fails');
+    assert.match(summarize({ ...guardBase, scope: taggedMs }), /\| scope \| FAIL \| #5004 milestone `v0\.70\.0` is already tagged \(the lead sets the release milestone\) \|/);
+    const notFound = scopeVerdict({ closes: [9999], issues: issueMap([9999, { notFound: true }]), tags: [] });
+    assert.equal(notFound.ok, false, '404 issue fails');
+    assert.match(summarize({ ...guardBase, scope: notFound }), /\| scope \| FAIL \| #9999 is not an issue/);
+    const isPr = scopeVerdict({ closes: [9998], issues: issueMap([9998, { isPullRequest: true }]), tags: [] });
+    assert.equal(isPr.ok, false, 'PR number fails');
+    assert.match(summarize({ ...guardBase, scope: isPr }), /\| scope \| FAIL \| #9998 is a pull request, not an issue/);
+  }
   // summary renders every row
-  const text = summarize({ size: sizeVerdict([f('a.ts', 401, 0)], []), workflowRuns: 4, scope: scopeVerdict({ closes: [1], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] });
+  const text = summarize({ size: sizeVerdict([f('a.ts', 401, 0)], []), workflowRuns: 4, scope: scopeVerdict({ closes: [1], issues: issueMap([1, msIssue(null)]), tags: [] }), labelEvents: [] });
   assert.match(text, /\| size \| FAIL \| 401 lines/);
-  assert.match(summarize({ size: sizeVerdict([f('a.ts', 401, 0)], [], 'Size: lead — simple'), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] }), /\| size \| ok \| 401 lines.*Size: lead — simple \|/);
+  assert.match(summarize({ size: sizeVerdict([f('a.ts', 401, 0)], [], 'Size: lead — simple'), scope: scopeVerdict({ closes: [] }), labelEvents: [] }), /\| size \| ok \| 401 lines.*Size: lead — simple \|/);
   assert.match(text, /\| PR workflow runs \| telemetry \| 4 /);
-  assert.match(text, /\| scope \| FAIL \| closes #1; missing from v0\.44\.0\.md: #1/);
-  assert.match(summarize({ ...guardBaseFor(['v0.56.0.md', 'v0.55.0.md']), scope: scopeVerdict({ closes: [9], baseScope: new Set([1]), headScope: new Set([1]), labels: [] }) }), /missing from v0\.56\.0\.md \+ v0\.55\.0\.md: #9/, 'every open release is named');
-  assert.match(summarize({ ...guardBaseFor([]), scope: scopeVerdict({ closes: [], baseScope: null, headScope: null, labels: [] }) }), /no `## 범위` in any untagged release file/);
+  assert.match(text, /\| scope \| FAIL \| #1 has no milestone/);
   const menuFragment = (n) => ({ filename: `menus/mars/hw-time/changes/${n}.md`, additions: 0, deletions: 3, status: 'removed' });
   const versionPatch = '@@ -3 +3 @@\n-  "version": "0.11.34",\n+  "version": "0.11.35",\n';
   const row = (filename, status, patch, additions = 1, deletions = 1) => ({ filename, status, patch, additions, deletions });
   const menuOk = (files) => menuChangelogVerdict(files).ok;
   assert.equal(sizeVerdict([menuFragment(3113)], []).files, 0, 'a deleted menu change fragment is release-mechanical');
+  assert.equal(sizeVerdict([menuFragment('4934-strip')], []).files, 0, 'a deleted <issue>-<name>.md menu fragment is release-mechanical');
+  assert.equal(menuOk([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n'), menuFragment('4934-strip')]), true, 'a deleted <issue>-<name>.md fragment marks the release fold');
   assert.equal(sizeVerdict([{ ...menuFragment(1), filename: 'menus/mars/changes/1.md' }], []).files, 1, 'only fragments inside a menu package');
   assert.equal(sizeVerdict([{ ...menuFragment(1), status: 'added', additions: 3, deletions: 0 }], []).files, 1, 'an added menu fragment counts');
   assert.deepEqual(menuChangelogVerdict([row('menus/mars/hw-time/package.json', 'modified', versionPatch)]).menus, ['menus/mars/hw-time']);
@@ -682,8 +699,7 @@ async function selfTest() {
   assert.deepEqual(menuChangelogVerdict([row('platform/home/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]).menus, ['platform/home']);
   assert.equal(menuOk([row('platform/home/CHANGELOG.md', 'modified', '@@\n-a\n+b\n'), { filename: 'platform/home/changes/2.md', status: 'removed', additions: 0, deletions: 2 }]), true);
   assert.equal(sizeVerdict([{ filename: 'platform/home/changes/2.md', status: 'removed', additions: 0, deletions: 2 }], []).files, 0);
-  assert.match(summarize({ size: sizeVerdict([], []), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'], menuChangelog: menuChangelogVerdict([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]) }), /\| menu changelog \| FAIL \| menus\/mars\/hw-time .*menus\/AGENTS\.md/);
-  const guardBase = { size: sizeVerdict([], []), scope: scopeVerdict({ closes: [], baseScope: new Set(), headScope: new Set(), labels: [] }), labelEvents: [], releaseFiles: ['v0.44.0.md'] };
+  assert.match(summarize({ size: sizeVerdict([], []), scope: scopeVerdict({ closes: [] }), labelEvents: [], menuChangelog: menuChangelogVerdict([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]) }), /\| menu changelog \| FAIL \| menus\/mars\/hw-time .*menus\/AGENTS\.md/);
   const docsAt = (body, createdAt = '2026-12-02T00:00:00Z', since = '2026-12-01T00:00:00Z') => docsVerdict({ body, createdAt, since });
   assert.equal(docsAt('no line', '2026-12-02T00:00:00Z', null).ok, true, 'rule off until DOCS_LINE_FROM_PR merges');
   assert.equal(docsAt('no line', '2026-11-30T00:00:00Z').ok, true, 'a PR opened before the rule passes');
@@ -719,9 +735,21 @@ async function selfTest() {
   // Release notes (#3745): a release file that gains `## 병합 결과` in this PR carries the fixed parts.
   const notes = (rows, notDone = '## 일부러 안 한 것\n\n- #9 — 다음 릴리스\n') => `# v0.62.0\n\n## 범위\n- #1\n\n## 병합 결과\n\n| PR | 이슈 | 사용자에게 무엇이 달라졌나 | 왜 |\n| --- | --- | --- | --- |\n${rows}\n\n${notDone}`;
   const goodNotes = notes('| #10 | #1 | 표가 줄었다 | 소유자 요청 |');
-  const releaseOf = (head, base = '# v0.62.0\n\n## 범위\n- #1\n') => releaseNotesVerdict([{ name: '.planning/releases/v0.62.0.md', base, head }]);
+  const madeFrom = (ref, until = '2026-12-20') => `{"ref":"${ref}","until":"${until}","files":{}}\n`;
+  const lists = { base: madeFrom('old'), head: madeFrom('new') };
+  const releaseOf = (head, base = '# v0.62.0\n\n## 범위\n- #1\n', texts = lists) => releaseNotesVerdict([{ name: '.planning/releases/v0.62.0.md', base, head }], texts);
   assert.deepEqual(releaseOf(goodNotes), { ok: true, files: ['.planning/releases/v0.62.0.md'], problems: [] });
   assert.equal(releaseOf(goodNotes, goodNotes.replace('표가 줄었다', '')).files.length, 0, 'an edit to notes written before this PR is not checked');
+  // The release-docs PR carries hotspots.json regenerated for this release.
+  const old = madeFrom('old');
+  for (const texts of [undefined, { base: old, head: old }, { base: old, head: `${old}\n` }, { base: old, head: null }, { base: old, head: 'not json' }, { base: old, head: '{}' }, { base: old, head: '{"until":"2026-12-30"}' }, { base: old, head: madeFrom('older', '2026-12-10') }]) {
+    const stale = releaseNotesVerdict([{ name: '.planning/releases/v0.62.0.md', base: null, head: goodNotes }], texts);
+    assert.equal(stale.ok, false, 'release notes without a regenerated hotspots.json fail');
+    assert.match(stale.problems.join(), /hotspots\.json is stale.*release-close\.sh hotspots/, 'the message names the command');
+  }
+  assert.equal(releaseOf(goodNotes, undefined, { base: null, head: old }).ok, true, 'the first list of a repository is new');
+  assert.equal(releaseOf('# v0.62.0\n\n## 범위\n- #1\n- #2\n', undefined, { base: old, head: old }).ok, true, 'a scope edit needs no lists');
+  assert.equal(releaseOf(goodNotes, goodNotes.replace('표가 줄었다', ''), { base: old, head: old }).ok, true, 'a later edit of the notes needs no lists');
   assert.equal(releaseNotesVerdict([]).ok, true, 'no release file in the PR');
   assert.equal(releaseOf('# v0.62.0\n\n## 범위\n- #1\n- #2\n').files.length, 0, 'a scope edit adds no notes');
   assert.match(releaseOf(goodNotes.replace('| 사용자에게 무엇이 달라졌나 | 왜 |', '| 바뀐 내용 |').replace('| --- | --- | --- | --- |', '| --- | --- | --- |').replace('| 표가 줄었다 | 소유자 요청 |', '| 표가 줄었다 |')).problems.join(), /columns/, 'the old one-column table fails');
@@ -836,17 +864,16 @@ async function selfTest() {
   assert.equal(bigDiff.ok, true, 'a >400-line diff-only push passes');
   assert.match(summarize({ ...guardBase, size: bigDiff }), /\| size \| warn \| 401 lines.*; warn: a `Size:` line or `owner-ok:size` can answer \|/);
   assert.equal(answerable(sizeVerdict([f('a.ts', 4, 0)], []), 'x').warn, undefined, 'a passing row stays ok');
-  const outOfScope = answerable(scopeVerdict({ closes: [9], baseScope: new Set([1]), headScope: new Set([1]), labels: [] }), '`owner-ok:scope` can answer');
-  assert.equal(outOfScope.ok, true);
-  assert.match(summarize({ ...guardBase, scope: outOfScope }), /\| scope \| warn \| .*; warn: `owner-ok:scope` can answer \|/);
+  const scopeNotChecked = { ok: true, notChecked: true, reason: 'offline (--diff-only)' };
+  assert.match(summarize({ ...guardBase, scope: scopeNotChecked }), /\| scope \| not checked \| offline \(--diff-only\) \|/);
   const raised = budgetVerdict(currentBudget, { ...currentBudget, maxJobMinutes: 11 }, []);
   assert.equal(answerable(raised, '`ci-budget-ok` can answer').ok, true, 'a budget raise warns');
   const broken = budgetVerdict(currentBudget, null, []);
   assert.equal(broken.invalid, true);
   assert.equal((broken.invalid ? broken : answerable(broken, 'x')).ok, false, 'a deleted or invalid budget still fails');
   const menuFail = menuChangelogVerdict([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]);
-  assert.equal(guardOk({ size: bigDiff, scope: outOfScope, budget: answerable(raised, 'x'), menuChangelog: menuFail, docs: NOT_CHECKED, intent: { ok: true } }), false, 'menu changelog still fails diff-only');
-  assert.equal(guardOk({ size: bigDiff, scope: outOfScope, budget: undefined, menuChangelog: menuChangelogVerdict([]), docs: NOT_CHECKED, intent: { ok: true } }), true);
+  assert.equal(guardOk({ size: bigDiff, scope: scopeNotChecked, budget: answerable(raised, 'x'), menuChangelog: menuFail, docs: NOT_CHECKED, intent: { ok: true } }), false, 'menu changelog still fails diff-only');
+  assert.equal(guardOk({ size: bigDiff, scope: scopeNotChecked, budget: undefined, menuChangelog: menuChangelogVerdict([]), docs: NOT_CHECKED, intent: { ok: true } }), true);
   assert.equal(intentVerdict({ state: 'on', body: null, releaseNotes: releaseNotesVerdict([]), review: NOT_CHECKED, tests: NOT_CHECKED }).ok, true);
   // The intent rows are one off row until INTENT_FROM_PR merges, then one row each.
   const intentOn = intentVerdict({ ...quiet, state: 'on', body: filled, releaseNotes: releaseNotesVerdict([]) });
@@ -947,13 +974,14 @@ function localSelfTest() {
       `Review: review-final PASS @${first}`,
       '고친 문서: 없음 — 시험',
     ].join('\n\n'));
-    assert.equal(local('--body-file', 'body.md', '--head', first, '--title', 'fix: a', '--labels', SCOPE_LABEL), 0, out.join('\n'));
+    assert.equal(local('--body-file', 'body.md', '--head', first, '--title', 'fix: a'), 0, out.join('\n'));
     assert.doesNotMatch(out.join('\n'), /\| (?:rule|rounds|PR workflow runs) \|/, 'local checks do not require review-round paperwork or fetch telemetry');
     assert.equal(local('--diff-only', '--head', first), 0, 'the body rows are not checked before a PR exists');
     assert.match(out.join('\n'), /\| review \| not checked \|/);
+    assert.match(out.join('\n'), /\| scope \| not checked \|/);
     assert.equal(local('--diff-only'), 1, 'a deleted CI budget fails even with --diff-only, and HEAD is the default head');
     const goodBody = readFileSync(join(dir, 'body.md'), 'utf8');
-    const checkCandidate = (base, head) => local('--base', base, '--head', head, '--body-file', 'body.md', '--title', 'fix: a', '--labels', SCOPE_LABEL);
+    const checkCandidate = (base, head) => local('--base', base, '--head', head, '--body-file', 'body.md', '--title', 'fix: a');
     run('checkout', '-qb', 'round-2', first);
     put('apps/platform-web/src/a.ts', 'export const a = 2;\n');
     run('add', 'apps'); run('commit', '-qm', 'fix: review round 2');
@@ -970,38 +998,202 @@ function localSelfTest() {
     put('body.md', goodBody);
     run('update-ref', 'refs/remotes/origin/main', 'main');
     const unknownReview = 'abcdef0';
-    const mockedCi = (head, body, statuses = {}, { cwd: runCwd = dir, routes: extraRoutes = {}, env: extraEnv = {} } = {}) => {
+    const mockedCi = (head, body, statuses = {}, { cwd: runCwd = dir, routes: extraRoutes = {}, env: extraEnv = {}, title = 'fix: a', prCreatedAt = '2026-01-01T00:00:00Z' } = {}) => {
       const base = run('rev-parse', 'main');
       const routes = {
         '/pulls/1': { head: { sha: head, ref: 'topic', repo: { full_name: 'fake/repo' } }, base: { sha: base, ref: 'main' },
-          created_at: '2026-01-01', body, title: 'fix: a', labels: [{ name: SCOPE_LABEL }] },
+          created_at: prCreatedAt, body, title, labels: [] },
         [`/pulls/${DOCS_LINE_FROM_PR}`]: { state: 'closed', merged_at: '2025-01-01' },
         [`/pulls/${INTENT_FROM_PR}`]: { state: 'closed', merged_at: '2025-01-01' },
         '/pulls/1/files': [{ filename: 'apps/platform-web/src/a.ts', status: 'added', additions: 1, deletions: 0 }],
         '/actions/workflows/ci.yml/runs': { workflow_runs: Array.from({ length: 4 }, () => ({ head_repository: { full_name: 'fake/repo' }, created_at: '2026-01-02' })) },
-        '/contents/.planning/releases': [], '/git/matching-refs/tags/v': [], '/issues/1/events': [],
+        '/git/matching-refs/tags/v': [], '/issues/1/events': [],
         ...extraRoutes,
       };
       const preload = `const routes = ${JSON.stringify(routes)};
         const statuses = ${JSON.stringify(statuses)};
         routes['/commits/${unknownReview}'] = null;
         globalThis.fetch = async (url) => {
-          const key = new URL(url).pathname.replace('/repos/fake/repo', '');
-          if (key in statuses) {
-            const spec = typeof statuses[key] === 'number'
-              ? { status: statuses[key], body: statuses[key] === 422 ? 'No commit found for SHA: ${unknownReview}' : 'error' }
-              : statuses[key];
+          const parsed = new URL(url);
+          const path = parsed.pathname.replace('/repos/fake/repo', '');
+          const page = parsed.searchParams.get('page');
+          // A test may answer one page of a list, or one exact query (a file at one ref).
+          const pagedKey = page ? path + '?page=' + page : parsed.search ? path + parsed.search : null;
+          const statusKey = pagedKey && pagedKey in statuses ? pagedKey : path;
+          if (statusKey in statuses) {
+            const spec = typeof statuses[statusKey] === 'number'
+              ? { status: statuses[statusKey], body: statuses[statusKey] === 422 ? 'No commit found for SHA: ${unknownReview}' : 'error' }
+              : statuses[statusKey];
+            if (spec.throw) throw new Error(spec.throw);
             return new Response(spec.body, { status: spec.status });
           }
-          if (!(key in routes)) throw new Error('Unexpected API call: ' + key);
-          return routes[key] === null ? new Response(null, { status: 404 }) : Response.json(routes[key]);
+          const routeKey = pagedKey && pagedKey in routes ? pagedKey : path;
+          if (!(routeKey in routes)) throw new Error('Unexpected API call: ' + routeKey);
+          return routes[routeKey] === null ? new Response(null, { status: 404 }) : Response.json(routes[routeKey]);
         };`;
       return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, fileURLToPath(import.meta.url)],
         { cwd: runCwd, env: { ...env, REPO: 'fake/repo', GITHUB_TOKEN: 'fake', PR_NUMBER: '1', PR_HEAD_SHA: head, GITHUB_STEP_SUMMARY: '', ...extraEnv }, encoding: 'utf8' });
     };
+    // A release-docs PR, locally and in CI: only a list made from another commit counts, and base texts come from the merge base.
+    const notesFile = '.planning/releases/v9.9.0.md';
+    const commit = (message, files) => { for (const [path, text] of Object.entries(files)) put(path, text); run('add', ...Object.keys(files)); run('commit', '-qm', message); return run('rev-parse', 'HEAD'); };
+    const listsOf = (ref, until = '2026-12-20') => `{"ref":"${ref}","until":"${until}","files":{}}\n`;
+    const plan = '# v9.9.0\n\n## 범위\n- #1\n';
+    const closed = `${plan}\n## 병합 결과\n\n| PR | 사용자에게 무엇이 달라졌나 | 왜 |\n| --- | --- | --- |\n| #1 | 표 | 요청 |\n\n## 일부러 안 한 것\n\n없음\n`;
+    run('checkout', '-qb', 'release-base', 'main');
+    const earlier = '.planning/releases/v9.7.0.md';
+    const before = { [notesFile]: plan, [earlier]: closed, [HOTSPOTS_FILE]: listsOf('old') };
+    const planned = commit('docs: plan', before);
+    const releaseHeads = [
+      ['notes without the list', { [notesFile]: closed }, true],
+      ['a blank line in the old list', { [notesFile]: closed, [HOTSPOTS_FILE]: `${listsOf('old')}\n` }, true],
+      ['the list of an older release', { [notesFile]: closed, [HOTSPOTS_FILE]: listsOf('older', '2026-12-10') }, true],
+      ['a regenerated list', { [notesFile]: closed, [HOTSPOTS_FILE]: listsOf('new') }, false],
+      ['a later edit of the plan', { [notesFile]: `${plan}- #2\n` }, false],
+      ['a correction of notes closed earlier', { [earlier]: closed.replace('요청', '소유자 요청') }, false],
+    ].map(([name, files, stale], i) => { run('checkout', '-qb', `release-${i}`, planned); return { name, files, stale, sha: commit('docs: close', files) }; });
+    // main then renames both files and gets another list, so a lookup at main's tip would see other texts.
+    run('checkout', '-q', 'release-base');
+    for (const [i, path] of [notesFile, earlier].entries()) run('mv', path, `.planning/releases/v9.8.${i}.md`);
+    const moved = commit('docs: rename', { [HOTSPOTS_FILE]: listsOf('main') });
+    run('update-ref', 'refs/remotes/origin/main', moved);
+    const contents = (path, ref) => `/contents/${path}?ref=${ref}`;
+    for (const { name, files, stale, sha } of releaseHeads) {
+      const judge = (text) => (stale ? assert.match : assert.doesNotMatch)(text, /hotspots\.json is stale/, name);
+      assert.equal(local('--diff-only', '--base', 'release-base', '--head', sha), stale ? 1 : 0, `${name}: ${out.join('\n')}`);
+      judge(out.join('\n'));
+      const at = (ref, texts) => Object.keys(before).map((path) => [contents(path, ref), { status: 200, body: texts[path] }]);
+      const ci = mockedCi(sha, goodBody.replace(first, sha), {
+        ...Object.fromEntries([...at(planned, before), ...at(sha, { ...before, ...files })]),
+        [contents(notesFile, 'main')]: 404, [contents(earlier, 'main')]: 404, [contents(HOTSPOTS_FILE, 'main')]: { status: 200, body: listsOf('main') },
+      }, { routes: { '/pulls/1/files': Object.keys(files).map((filename) => ({ filename, status: 'modified', additions: 1, deletions: 0 })) } });
+      assert.match(ci.stdout, /## PR guard/, ci.stderr);
+      assert.equal(ci.status, stale ? 1 : 0, `${name}: ${ci.stdout}`);
+      judge(ci.stdout);
+    }
+    run('update-ref', 'refs/remotes/origin/main', 'main');
+    run('checkout', '-q', 'round-2');
     const reviewedCi = mockedCi(first, goodBody);
     assert.equal(reviewedCi.status, 0, reviewedCi.stderr);
     assert.match(reviewedCi.stdout, /PR workflow runs \| telemetry \| 4/);
+    assert.match(reviewedCi.stdout, /\| scope \| ok \| closes nothing \|/);
+    // Live milestone scope checks via fake fetch
+    const scopeCi = (bodyExtra, routes, statuses = {}, extra = {}) =>
+      mockedCi(first, `${goodBody}\n${bodyExtra}`, statuses, { routes, ...extra });
+    const inScopeCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [
+        { event: 'milestoned', milestone: { title: 'v0.69.0' }, actor: { login: 'oldlead' }, created_at: '2025-12-20T00:00:00Z' },
+        { event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' },
+      ],
+    });
+    assert.equal(inScopeCi.status, 0, inScopeCi.stderr || inScopeCi.stdout);
+    assert.match(inScopeCi.stdout, /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead2 at 2025-12-28T00:00:00Z\) \|/);
+    assert.doesNotMatch(inScopeCi.stdout, /oldlead/);
+    const afterOpenCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2026-01-02T00:00:00Z' }],
+    });
+    assert.equal(afterOpenCi.status, 0, afterOpenCi.stderr || afterOpenCi.stdout);
+    assert.match(afterOpenCi.stdout, /after the PR was opened/);
+    for (const [label, issueBody, extraRoutes, pattern] of [
+      ['no milestone', { number: 5004, state: 'open', milestone: null }, {}, /#5004 has no milestone/],
+      ['other title', { number: 5004, state: 'open', milestone: { title: 'M7', state: 'open' } }, {}, /#5004 milestone `M7` is not a release milestone/],
+      ['closed milestone', { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'closed' } }, {}, /#5004 milestone `v0\.70\.0` is closed/],
+      ['tagged milestone', { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } }, { '/git/matching-refs/tags/v': [{ ref: 'refs/tags/v0.70.0' }] }, /#5004 milestone `v0\.70\.0` is already tagged/],
+      ['404 issue', null, {}, /#5004 is not an issue/],
+      ['pull request', { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' }, pull_request: { url: 'x' } }, {}, /#5004 is a pull request, not an issue/],
+    ]) {
+      const res = scopeCi('Closes #5004', { '/issues/5004': issueBody, ...extraRoutes });
+      assert.equal(res.status, 1, `${label}: must fail`);
+      assert.match(res.stdout, new RegExp(`\\| scope \\| FAIL \\| .*${pattern.source}`), `${label}: ${res.stdout}`);
+    }
+    const issue403 = scopeCi('Closes #5004', {
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    }, { '/issues/5004': 403 });
+    assert.equal(issue403.status, 1, '403 on issue stops the guard');
+    assert.match(issue403.stderr, /\/issues\/5004.*HTTP 403/);
+    assert.doesNotMatch(issue403.stdout, /## PR guard/);
+    const events500 = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+    }, { '/issues/5004/events': 500 });
+    assert.equal(events500.status, 1, '500 on events stops the guard');
+    assert.match(events500.stderr, /\/issues\/5004\/events.*HTTP 500/);
+    assert.doesNotMatch(events500.stdout, /## PR guard/);
+    const badIssueBody = scopeCi('Closes #5004', { '/issues/5004': { unexpected: true } });
+    assert.equal(badIssueBody.status, 1, 'malformed issue body stops the guard');
+    assert.match(badIssueBody.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(badIssueBody.stdout, /## PR guard/);
+    const pagedEventsCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' }, repository_url: 'https://api.github.com/repos/Fake/Repo' },
+      '/issues/5004/events?page=1': Array.from({ length: 100 }, () => ({ event: 'labeled', created_at: '2025-12-01T00:00:00Z' })),
+      '/issues/5004/events?page=2': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'page2lead' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(pagedEventsCi.status, 0, pagedEventsCi.stderr || pagedEventsCi.stdout);
+    assert.match(pagedEventsCi.stdout, /\| scope \| ok \| #5004 \(v0\.70\.0, set by page2lead at 2025-12-28T00:00:00Z\) \|/);
+    const twoOpenCi = scopeCi('Closes #5004, #5005', {
+      '/git/matching-refs/tags/v': [{ ref: 'refs/tags/v0.70.0-rc.1' }, { ref: 'refs/tags/sdk-v0.70.0' }],
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead1' }, created_at: '2025-12-27T00:00:00Z' }],
+      '/issues/5005': { number: 5005, state: 'open', milestone: { title: 'v0.71.0', state: 'open' } },
+      '/issues/5005/events': [{ event: 'milestoned', milestone: { title: 'v0.71.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(twoOpenCi.status, 0, twoOpenCi.stderr || twoOpenCi.stdout);
+    assert.match(twoOpenCi.stdout, /\| scope \| ok \| #5004 \(v0\.70\.0, set by lead1 at 2025-12-27T00:00:00Z\); #5005 \(v0\.71\.0, set by lead2 at 2025-12-28T00:00:00Z\) \|/);
+    const twoOneTaggedCi = scopeCi('Closes #5004, #5005', {
+      '/git/matching-refs/tags/v': [{ ref: 'refs/tags/v0.70.0' }],
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5005': { number: 5005, state: 'open', milestone: { title: 'v0.71.0', state: 'open' } },
+      '/issues/5005/events': [{ event: 'milestoned', milestone: { title: 'v0.71.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(twoOneTaggedCi.status, 1, 'two issues with one in a tagged release fails');
+    assert.match(twoOneTaggedCi.stdout, /\| scope \| FAIL \| #5004 milestone `v0\.70\.0` is already tagged.*#5005 \(v0\.71\.0/);
+    const fetchThrowCi = scopeCi('Closes #5004', {}, { '/issues/5004': { throw: 'socket hang up' } });
+    assert.equal(fetchThrowCi.status, 1, 'thrown fetch stops the guard');
+    assert.match(fetchThrowCi.stderr, /\/issues\/5004.*socket hang up/);
+    assert.doesNotMatch(fetchThrowCi.stdout, /## PR guard/);
+    const nonJsonCi = scopeCi('Closes #5004', {}, { '/issues/5004': { status: 200, body: 'not-json' } });
+    assert.equal(nonJsonCi.status, 1, 'non-JSON body stops the guard');
+    assert.match(nonJsonCi.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(nonJsonCi.stdout, /## PR guard/);
+    const nullIssue200Ci = scopeCi('Closes #5004', {}, { '/issues/5004': { status: 200, body: 'null' } });
+    assert.equal(nullIssue200Ci.status, 1, 'HTTP 200 null issue body stops the guard and is not 404');
+    assert.match(nullIssue200Ci.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(nullIssue200Ci.stdout, /## PR guard/);
+    const redirectedNumberCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5005, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(redirectedNumberCi.status, 1, 'redirected issue with another number stops the guard');
+    assert.match(redirectedNumberCi.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(redirectedNumberCi.stdout, /## PR guard/);
+    const redirectedRepoCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' }, repository_url: 'https://api.github.com/repos/other/repo' },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(redirectedRepoCi.status, 1, 'redirected issue from another repo stops the guard');
+    assert.match(redirectedRepoCi.stderr, /\/issues\/5004/);
+    assert.doesNotMatch(redirectedRepoCi.stdout, /## PR guard/);
+    const envelopeTagsCi = scopeCi('Closes #5004', {
+      '/git/matching-refs/tags/v': { jobs: [] },
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(envelopeTagsCi.status, 1, 'non-array tag response stops the guard');
+    assert.match(envelopeTagsCi.stderr, /\/git\/matching-refs\/tags\/v/);
+    const badTagRefCi = scopeCi('Closes #5004', {
+      '/git/matching-refs/tags/v': [{ ref: 'refs/heads/v0.70.0' }],
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': [{ event: 'milestoned', milestone: { title: 'v0.70.0' }, actor: { login: 'lead2' }, created_at: '2025-12-28T00:00:00Z' }],
+    });
+    assert.equal(badTagRefCi.status, 1, 'tag ref without refs/tags/ prefix stops the guard');
+    assert.match(badTagRefCi.stderr, /\/git\/matching-refs\/tags\/v/);
+    const envelopeEventsCi = scopeCi('Closes #5004', {
+      '/issues/5004': { number: 5004, state: 'open', milestone: { title: 'v0.70.0', state: 'open' } },
+      '/issues/5004/events': { jobs: [] },
+    });
+    assert.equal(envelopeEventsCi.status, 1, 'non-array events response stops the guard');
+    assert.match(envelopeEventsCi.stderr, /\/issues\/5004\/events/);
     const round2Ci = mockedCi(fix, goodBody);
     assert.equal(round2Ci.status, 1, round2Ci.stderr);
     assert.match(round2Ci.stdout, /stale review/);
@@ -1265,16 +1457,28 @@ function localSelfTest() {
   }
 }
 
-async function api(path, { raw = false, missing = raw, isMissing = null, signal } = {}) {
+const NOT_FOUND = Symbol('not-found');
+
+async function api(path, { raw = false, missing = raw, missingValue = null, isMissing = null, signal } = {}) {
   const url = path.startsWith('https://') ? path : `https://api.github.com${path}`;
-  const res = await fetch(url, { signal, headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
-  if (missing && res.status === 404) return null;
+  let res;
+  try {
+    res = await fetch(url, { signal, headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
+  } catch (e) {
+    throw new Error(`${path}: ${e?.message ?? e}`, { cause: e });
+  }
+  if (missing && res.status === 404) return missingValue;
   if (!res.ok) {
     const body = await res.text();
-    if (isMissing?.(res.status, body)) return null;
+    if (isMissing?.(res.status, body)) return missingValue;
     throw new Error(`${path}: HTTP ${res.status} ${body}`);
   }
-  return raw ? res.text() : res.json();
+  if (raw) return res.text();
+  try {
+    return await res.json();
+  } catch (e) {
+    throw new Error(`${path}: invalid JSON (${e?.message ?? e})`, { cause: e });
+  }
 }
 
 async function resolveReviewRefs(repo, body) {
@@ -1311,15 +1515,54 @@ async function resolveReviewRefs(repo, body) {
   return settled;
 }
 
-async function paged(path, options) {
+async function paged(path, options = {}) {
+  const { arrayOnly = false, ...apiOptions } = options;
   const out = [];
   for (let page = 1; page <= 50; page++) {
-    const chunk = await api(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, options);
-    const items = Array.isArray(chunk) ? chunk : chunk.workflow_runs ?? chunk.jobs;
+    const chunk = await api(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, apiOptions);
+    const items = Array.isArray(chunk) ? chunk : arrayOnly ? null : chunk?.workflow_runs ?? chunk?.jobs;
+    if (!Array.isArray(items)) throw new Error(`${path}: unexpected paged response body`);
     out.push(...items);
     if (items.length < 100) break;
   }
   return out;
+}
+
+async function readScopeInputs(repo, closes) {
+  if (closes.length === 0) return { issues: new Map(), tags: [] };
+  const tagsPath = `/repos/${repo}/git/matching-refs/tags/v`;
+  const tags = (await paged(tagsPath, { arrayOnly: true })).map((r) => {
+    if (!r || typeof r.ref !== 'string' || !r.ref.startsWith('refs/tags/')) throw new Error(`${tagsPath}: unexpected tag ref`);
+    return r.ref.slice('refs/tags/'.length);
+  });
+  const tagged = new Set(tags);
+  const expectedRepoSuffix = `/repos/${repo.toLowerCase()}`;
+  const pairs = await Promise.all(closes.map(async (issueNumber) => {
+    const path = `/repos/${repo}/issues/${issueNumber}`;
+    const issue = await api(path, { missing: true, missingValue: NOT_FOUND });
+    if (issue === NOT_FOUND) return [issueNumber, { notFound: true }];
+    if (!issue || typeof issue !== 'object' || Array.isArray(issue) || typeof issue.number !== 'number' || typeof issue.state !== 'string' || !Object.hasOwn(issue, 'milestone')) {
+      throw new Error(`${path}: unexpected issue response body`);
+    }
+    if (issue.number !== issueNumber) {
+      throw new Error(`${path}: unexpected issue number ${issue.number}`);
+    }
+    if (typeof issue.repository_url === 'string' && !issue.repository_url.toLowerCase().endsWith(expectedRepoSuffix)) {
+      throw new Error(`${path}: unexpected issue repository ${issue.repository_url}`);
+    }
+    if (issue.pull_request) return [issueNumber, { isPullRequest: true }];
+    if (issue.milestone !== null) {
+      if (!issue.milestone || typeof issue.milestone !== 'object' || typeof issue.milestone.title !== 'string' || typeof issue.milestone.state !== 'string') {
+        throw new Error(`${path}: unexpected milestone response body`);
+      }
+    }
+    let events = [];
+    if (issue.milestone && RELEASE_MILESTONE.test(issue.milestone.title) && issue.milestone.state === 'open' && !tagged.has(issue.milestone.title)) {
+      events = await paged(`/repos/${repo}/issues/${issueNumber}/events`, { arrayOnly: true });
+    }
+    return [issueNumber, { milestone: issue.milestone, events }];
+  }));
+  return { issues: new Map(pairs), tags };
 }
 
 async function main() {
@@ -1341,19 +1584,13 @@ async function main() {
     const [baseBudget, headBudget] = await Promise.all([readBudget(pr.base.sha), readBudget(pr.head.sha)]);
     budget = budgetVerdict(baseBudget, headBudget, labels);
   }
-  const baseRef = encodeURIComponent(scopeBaseRef(pr));
+  const baseRef = encodeURIComponent(pr.base.ref);
   const journal = changedJournal(files);
   const readJournal = (ref) => api(`/repos/${repo}/contents/${MIGRATION_JOURNAL}?ref=${ref}`, { raw: true });
   const migration = journal && migrationVerdict(...await Promise.all([
     readJournal(baseRef),
     journal.status === 'removed' || journal.filename !== MIGRATION_JOURNAL ? null : readJournal(pr.head.sha),
   ]));
-  const dir = await api(`/repos/${repo}/contents/.planning/releases?ref=${baseRef}`).catch(() => []);
-  const tags = (await paged(`/repos/${repo}/git/matching-refs/tags/v`)).map((r) => r.ref.replace(/^refs\/tags\//, ''));
-  const releaseFiles = openReleaseFiles((Array.isArray(dir) ? dir : []).map((e) => e.name), tags);
-  const releaseText = (name, ref) => api(`/repos/${repo}/contents/.planning/releases/${name}?ref=${ref}`, { raw: true });
-  const baseTexts = await Promise.all(releaseFiles.map((name) => releaseText(name, baseRef)));
-  const headTexts = await Promise.all(releaseFiles.map((name) => releaseText(name, pr.head.sha)));
   const labelEvents = (await paged(`/repos/${repo}/issues/${n}/events`))
     .filter((e) => e.event === 'labeled' && (e.label?.name?.startsWith('owner-ok:') || e.label?.name === BUDGET_LABEL))
     .map((e) => ({ label: e.label.name, actor: e.actor?.login ?? '?', at: e.created_at }));
@@ -1365,11 +1602,18 @@ async function main() {
   let releaseNotes = releaseNotesVerdict([]);
   if (intentState === 'on') {
     const changed = files.filter((f) => f.status !== 'removed' && RELEASE_NOTES_FILE.test(f.filename));
-    releaseNotes = releaseNotesVerdict(await Promise.all(changed.map(async (f) => ({
-      name: f.filename,
-      base: f.status === 'added' ? null : await api(`/repos/${repo}/contents/${f.previous_filename ?? f.filename}?ref=${baseRef}`, { raw: true }),
-      head: await api(`/repos/${repo}/contents/${f.filename}?ref=${pr.head.sha}`, { raw: true }),
-    }))));
+    if (changed.length) {
+      // The base branch may have renamed or closed the file since; the PR's own change starts at the merge base.
+      const from = git(['merge-base', `origin/${pr.base.ref}`, pr.head.sha]).trim();
+      const textAt = (path, ref) => api(`/repos/${repo}/contents/${path}?ref=${ref}`, { raw: true });
+      const pairs = await Promise.all(changed.map(async (f) => ({
+        name: f.filename,
+        base: f.status === 'added' ? null : await textAt(f.previous_filename ?? f.filename, from),
+        head: await textAt(f.filename, pr.head.sha),
+      })));
+      const [base, head] = await Promise.all([from, pr.head.sha].map((ref) => textAt(HOTSPOTS_FILE, ref)));
+      releaseNotes = releaseNotesVerdict(pairs, { base, head });
+    }
   }
   const closes = closingIssues(pr.title, pr.body);
   const exempt = intentExemption({ title: pr.title, author: pr.user?.login });
@@ -1383,14 +1627,15 @@ async function main() {
     tests: testsVerdict({ body: pr.body, files, exempt: exempt.tests }),
   });
   const size = sizeVerdict(files, labels, pr.body);
-  const scope = scopeVerdict({ closes, baseScope: unionScope(baseTexts), headScope: unionScope(headTexts), labels, pinOnly: isUpgradePinOnly(files) });
+  const { issues: scopeIssuesMap, tags: scopeTags } = await readScopeInputs(repo, closes);
+  const scope = scopeVerdict({ closes, issues: scopeIssuesMap, tags: scopeTags, prCreatedAt: pr.created_at });
   const menuChangelog = menuChangelogVerdict(files);
-  const text = summarize({ size, workflowRuns: await workflowRuns, scope, budget, migration, labelEvents, releaseFiles, menuChangelog, docs, intent });
+  const text = summarize({ size, workflowRuns: await workflowRuns, scope, budget, migration, labelEvents, menuChangelog, docs, intent });
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   if (!guardOk({ size, scope, budget, migration, menuChangelog, docs, intent })) {
     const menuFail = menuChangelog.ok ? '' : ` ${menuChangelog.menus.join(', ')} (menus/AGENTS.md).`;
-    console.error(`pr-guard: FAIL (size=${size.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} migrations=${migration?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok} ${intentFlags(intent)}).${menuFail} Rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
+    console.error(`pr-guard: FAIL (size=${size.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} migrations=${migration?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.ok} ${intentFlags(intent)}).${menuFail} Rules: .agents/conductor/steps/flow.md §Size and path, Mechanical caps.`);
     process.exit(1);
   }
 }
@@ -1455,10 +1700,7 @@ function localCheck(argv) {
     const result = spawnSync('git', ['show', `${ref}:${path}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
     return result.status === 0 ? result.stdout : null;
   };
-  const tags = git(['tag', '--list', 'v*']).split('\n').filter(Boolean);
   const migration = changedJournal(files) && migrationVerdict(show(base, MIGRATION_JOURNAL), show(head, MIGRATION_JOURNAL));
-  const releaseFiles = openReleaseFiles(git(['ls-tree', '--name-only', base, '.planning/releases/']).split('\n').map((p) => p.replace(/^.*\//, '')), tags);
-  const releaseTexts = (ref) => releaseFiles.map((name) => show(ref, `.planning/releases/${name}`));
   let budget;
   if (files.some((file) => file.filename === BUDGET_FILE || file.previous_filename === BUDGET_FILE)) {
     const read = (ref) => { const text = show(ref, BUDGET_FILE); return text === null ? null : JSON.parse(text); };
@@ -1470,20 +1712,19 @@ function localCheck(argv) {
   // The intent rows likewise, once INTENT_FROM_PR is set; while it is 0 they are off here as in CI.
   const intentState = INTENT_FROM_PR ? 'on' : 'pending';
   const releaseNotes = releaseNotesVerdict(files.filter((f) => f.status !== 'removed' && RELEASE_NOTES_FILE.test(f.filename))
-    .map((f) => ({ name: f.filename, base: f.status === 'added' ? null : show(from, f.previous_filename ?? f.filename), head: show(head, f.filename) })));
+    .map((f) => ({ name: f.filename, base: f.status === 'added' ? null : show(from, f.previous_filename ?? f.filename), head: show(head, f.filename) })), { base: show(from, HOTSPOTS_FILE), head: show(head, HOTSPOTS_FILE) });
   const exempt = intentExemption({ title });
   const intent = intentVerdict(diffOnly
     ? { state: intentState, body: null, releaseNotes, review: NOT_CHECKED, tests: NOT_CHECKED }
     : { state: intentState, body, releaseNotes, exempt, review: reviewVerdict({ body, files, fullRegex: loadFullRegex(), history: reviewHistory(base, resolveCommit(head)), exempt: exempt.review }), tests: testsVerdict({ body, files, exempt: exempt.tests }) });
   const sizeRow = sizeVerdict(files, labels, body);
   const size = diffOnly ? answerable(sizeRow, `a \`Size:\` line or \`${SIZE_LABEL}\` can answer`) : sizeRow;
-  const scopeRow = scopeVerdict({ closes: closingIssues(title, body), baseScope: unionScope(releaseTexts(base)), headScope: unionScope(releaseTexts(head)), labels, pinOnly: isUpgradePinOnly(files) });
-  const scope = diffOnly ? answerable(scopeRow, `\`${SCOPE_LABEL}\` can answer`) : scopeRow;
+  const scope = { ok: true, notChecked: true, reason: diffOnly ? 'offline (--diff-only)' : 'offline (--local)' };
   const menuChangelog = menuChangelogVerdict(files);
-  console.log(summarize({ size, scope, budget, migration, labelEvents: [], releaseFiles, menuChangelog, docs, intent }));
+  console.log(summarize({ size, scope, budget, migration, labelEvents: [], menuChangelog, docs, intent }));
   if (!bodyFile && !diffOnly) console.error('pr-guard --local: no --body-file, so the body lines and sections were read from an empty body');
   const ok = guardOk({ size, scope, budget, migration, menuChangelog, docs, intent });
-  if (!ok) console.error(`pr-guard --local: FAIL (size=${size.ok} scope=${scope.ok} budget=${budget?.ok ?? 'unchanged'} migrations=${migration?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.notChecked ? 'unchecked' : docs.ok} ${intentFlags(intent)}). Fix the PR body or the diff before the push; rules: .agents/conductor/PROFILE.md §Size and path, Mechanical caps.`);
+  if (!ok) console.error(`pr-guard --local: FAIL (size=${size.ok} scope=${scope.notChecked ? 'unchecked' : scope.ok} budget=${budget?.ok ?? 'unchanged'} migrations=${migration?.ok ?? 'unchanged'} menu=${menuChangelog.ok} docs=${docs.notChecked ? 'unchecked' : docs.ok} ${intentFlags(intent)}). Fix the PR body or the diff before the push; rules: .agents/conductor/steps/flow.md §Size and path, Mechanical caps.`);
   return ok ? 0 : 1;
 }
 

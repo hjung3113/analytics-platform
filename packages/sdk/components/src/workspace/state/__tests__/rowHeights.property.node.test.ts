@@ -9,6 +9,7 @@ import { applyCommand } from '../commands';
 import { automaticRows, layoutForDisplay } from '../rows';
 import { applyWorkspaceCommands, filterScopedPreferredSeen, openScope, reconcileWorkspaceDeclaration, settleWaitingRows, type ScopeOpening } from '../scope';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
+import { drawnAt } from './rowHeightLimits';
 
 const only = (process.env.A3548_LAWS ?? '').split(',').filter(Boolean);
 const law = (id: string) => only.length === 0 || only.includes(id);
@@ -25,6 +26,7 @@ const UNIVERSE = ['main', 'tab', 'detail', 'peer', 'third', 'extra', 'low', 'x']
 
 type Decl = {
   peer: boolean; third: boolean; extra: boolean; low: boolean; split: boolean; stackPreset: boolean; returnSlot: boolean;
+  extraSplit?: boolean;
   prefs: Partial<Record<(typeof PREF_IDS)[number], number>>; minimum: number;
 };
 const members = (d: Decl) => ['detail', ...(d.peer ? ['peer'] : []), ...(d.third ? ['third'] : [])];
@@ -46,7 +48,10 @@ function specOf(d: Decl): WorkspaceSpec {
       { id: 'side', layout: { type: 'branch', dir: 'row', sizes: [1, 1], children: [g('main', 'tab'), shared] } },
     ] as never,
     below: d.low ? ['low'] : [],
-    panelSplits: d.split ? { x: { before: 'detail', share: 300_000 } } : {},
+    panelSplits: {
+      ...(d.split ? { x: { before: 'detail', share: 300_000 } } : {}),
+      ...(d.extraSplit ? { extra: { before: 'detail', share: 500_000 } } : {}),
+    },
     features: { panels: { peer: { popout: true }, extra: { popout: true, autoHide: true, dock: 'left' } }, ...(d.returnSlot ? { returnTo: 'slot' } : {}) },
     rowMinimum: node => minimumFor(panelsOf(node as Node), d),
     sharedRows: [{ id: 'details', panels: members(d) }],
@@ -58,8 +63,24 @@ const measured = (height: number) => ({ visible: height, fitBaseline: height, on
 const vp = (height: number | null) => height === null ? null : measured(height);
 const ctxOf = (d: Decl, vis: number | null): Ctx => ({ spec: specOf(d), viewport: vp(vis) });
 
-type Row = { panels: string[]; px: number | undefined; shared: boolean; min: number; pref: number | undefined };
-/** `justSplit`: a declared split joins its row after the row was sized, so that pass still saw a shared row. */
+const tracksOf = (node: Node): string[][] =>
+  (node.type === 'branch' && node.dir === 'row' ? node.children : [node]).map(panelsOf);
+const ownTracks = (tracks: string[][], d: Decl, recorded: string[] = []) => {
+  const declared = [...members(d), ...recorded];
+  if (tracks.some(track => track.includes('detail'))) {
+    if (d.split) declared.push('x');
+    if (d.extra && d.extraSplit) declared.push('extra');
+  }
+  return tracks.filter(track => track.some(id => declared.includes(id)));
+};
+const oneToOne = (own: string[][], before: string[][], after: string[][]) => own.every(track => {
+  const panels = new Set(track);
+  const [match, ...others] = after.filter(other => other.some(id => panels.has(id)));
+  return match !== undefined && !others.length && before.every(other => other === track || !other.some(id => match.includes(id)));
+});
+
+type Row = { panels: string[]; tracks: string[][]; px: number | undefined; shared: boolean; min: number; pref: number | undefined };
+/** `justSplit`: the sizing pass includes a newly declared split in its shared row. */
 function rowsOf(state: WorkspaceState, d: Decl, justSplit = false): Row[] {
   if (state.layout.mode !== 'stack') return [];
   const declared = justSplit ? [...members(d), 'x'] : members(d);
@@ -68,7 +89,7 @@ function rowsOf(state: WorkspaceState, d: Decl, justSplit = false): Row[] {
     const groups = n.type === 'branch' && n.dir === 'row' ? n.children : [n];
     const single = groups.every(child => child.type === 'group' && child.panels.length === 1);
     const panels = panelsOf(n);
-    return { panels, px, shared: single && panels.every(id => declared.includes(id)) && panels.some(id => id !== 'x'), min: minimumFor(panels, d), pref: preferredFor(panels, d) };
+    return { panels, tracks: tracksOf(n), px, shared: single && panels.every(id => declared.includes(id)) && panels.some(id => id !== 'x'), min: minimumFor(panels, d), pref: preferredFor(panels, d) };
   });
 }
 const layoutIds = (state: WorkspaceState): string[] => state.layout.mode === 'stack'
@@ -139,7 +160,8 @@ function read(input: unknown, d: Decl, vis: number | null): Session {
 }
 const openSession = (input: unknown, d: Decl, vis: number | null) => settle(read(input, d, vis), d, vis);
 function declareSession(s: Session, before: Decl, d: Decl, vis: number | null): Session {
-  return reconcileWorkspaceDeclaration(s, { followsDefault: false, seen: s.state.layout, rowMinimum: specOf(before).rowMinimum }, ctxOf(d, vis));
+  const previous = specOf(before);
+  return reconcileWorkspaceDeclaration(s, { followsDefault: false, seen: s.state.layout, rowMinimum: previous.rowMinimum, rowPlacement: previous }, ctxOf(d, vis));
 }
 function dispatchSession(s: Session, commands: Command[], d: Decl, vis: number | null): Session {
   return { ...s, state: applyWorkspaceCommands(s.state, commands, ctxOf(d, vis)) };
@@ -153,8 +175,9 @@ function drawnRows(s: Session, d: Decl, vis: number): (number | undefined)[] {
 // ---- stored bytes ------------------------------------------------------------------------------------------
 type Px = number | 'bad' | undefined;
 type Stored = {
-  variant: 'absent' | 'broken' | 'empty' | 'none' | 'pair' | 'single' | 'gone' | 'triple' | 'apart'; mode: 'stack' | 'fit';
+  variant: 'absent' | 'broken' | 'empty' | 'none' | 'pair' | 'single' | 'gone' | 'triple' | 'apart' | 'tabbed' | 'placed'; mode: 'stack' | 'fit';
   primaryPx: Px; secondPx: Px; thirdPx: Px; mem: number | undefined; seen: Partial<Record<'detail' | 'peer', number>>;
+  widthAndMark?: boolean;
 };
 function storedState(s: Stored): unknown {
   if (s.variant === 'absent') return undefined;
@@ -164,39 +187,51 @@ function storedState(s: Stored): unknown {
   const lower: [Node, Px][] = s.variant === 'pair' ? [[row(g('detail'), g('peer')), s.secondPx]]
     : s.variant === 'single' ? [[g('detail'), s.secondPx]]
     : s.variant === 'gone' ? [[row(g('detail'), g('gone')), s.secondPx]]
+    : s.variant === 'tabbed' ? [[g('detail', 'peer'), s.secondPx]]
+    : s.variant === 'placed' ? [[row(g('detail'), g('extra')), s.secondPx]]
     : s.variant === 'triple' ? [[row(g('detail'), g('peer'), g('third')), s.secondPx]]
     : s.variant === 'apart' ? [[g('detail'), s.secondPx], [g('peer'), s.thirdPx]] : [];
   const rows = [{ node: g('main', 'tab'), ...px(s.primaryPx) }, ...lower.map(([node, value]) => ({ node, ...px(value) }))];
   const seen = Object.fromEntries(Object.entries(s.seen).filter(([, value]) => value !== undefined));
+  const widths = s.variant === 'gone' ? { detail: 500_000, gone: 500_000 }
+    : s.variant === 'placed' && s.widthAndMark ? { detail: 500_000, extra: 500_000 } : undefined;
+  const marked = s.variant === 'placed' ? ['extra'] : s.variant === 'gone' && s.widthAndMark ? ['gone'] : undefined;
   return {
     version: 2, preset: 'base',
     layout: s.mode === 'stack' ? { mode: 'stack', rows }
       : { mode: 'fit', root: rows.length === 1 ? rows[0]!.node : { type: 'branch', dir: 'column', sizes: rows.map(() => 1), children: rows.map(({ node }) => node) } },
-    ...(s.mem === undefined ? {} : { sharedRows: { details: { height: s.mem } } }),
+    ...(s.mem === undefined ? {} : { sharedRows: { details: { height: s.mem, ...(widths ? { widths } : {}) } } }),
+    ...(marked ? { memory: { marked } } : {}),
     ...(Object.keys(seen).length ? { preferredSeen: seen } : {}),
   };
 }
 
 // ---- O2: an opening keeps every value that has a stored source, whatever the viewport or the measurement timing.
-function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: string) {
-  const saved = input as undefined | { layout: { mode: string; rows?: { node: Node; px?: number }[] }; sharedRows?: { details?: { height?: number } }; preferredSeen?: Record<string, number> };
+function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: string, expected?: [string[], number][]) {
+  const saved = input as undefined | { layout: { mode: string; rows?: { node: Node; px?: number }[] } } & Pick<WorkspaceState, 'sharedRows' | 'preferredSeen' | 'memory'>;
   const coldFirst = settle(read(input, d, null), d, v1);
-  const splitArrives = (state: WorkspaceState) => layoutIds(state).includes('x') && !JSON.stringify(input ?? null).includes('"x"');
-  const baselineRows = rowsOf(coldFirst.state, d, splitArrives(coldFirst.state));
+  const baselineRows = rowsOf(coldFirst.state, d);
   const storedRows = saved?.layout.mode === 'stack' && Array.isArray(saved.layout.rows) ? saved.layout.rows : [];
   const validPx = storedRows.every(({ px }) => px === undefined || (Number.isFinite(px) && px > 0));
   const remembered = saved?.sharedRows?.details?.height;
   const raise = saved !== undefined && newPref(catalog(d), saved.preferredSeen ?? {}, d);
   const savedIds = storedRows.flatMap(({ node }) => panelsOf(node));
-  const openedIds = baselineRows.flatMap(r => r.panels);
-  const removed = savedIds.some(id => !openedIds.includes(id));
-  const ordinaryArrival = openedIds.some(id => !savedIds.includes(id) && ['tab', 'extra'].includes(id));
-  const memberArrival = (panels: readonly string[]) => panels.some(id => !savedIds.includes(id) && members(d).includes(id));
+  const arrivingTabs = ['tab', 'extra'].filter(id => !savedIds.includes(id));
+  const recorded = Object.keys(saved?.sharedRows?.details?.widths ?? {})
+    .filter(id => !catalog(d).includes(id) && !saved?.memory?.marked?.includes(id));
+  const priorRows = storedRows.map(({ node, px }) => {
+    const tracks = tracksOf(node);
+    return { tracks, own: ownTracks(tracks, d, recorded), px };
+  });
   for (const [opening, visible] of [
     [coldFirst, v1], [openSession(input, d, v1), v1],
     [settle(read(input, d, null), d, v2), v2], [openSession(input, d, v2), v2],
   ] as const) {
-    const rows = rowsOf(opening.state, d, splitArrives(opening.state));
+    const rows = rowsOf(opening.state, d);
+    if (expected) {
+      expect(rows.map(r => [r.panels, r.px]), label).toEqual(expected);
+      expect(drawnRows(opening, d, visible), label).toEqual(expected.map(([panels, px]) => drawnAt({ px, limit: () => visible }, minimumFor(panels, d), visible)));
+    }
     if (law('O2')) expect(rows.map(r => r.panels), `${label} membership`).toEqual(baselineRows.map(r => r.panels));
     if (!raise && storedRows.length && law('O2')) {
       expect(mem(opening.state), `${label} opening must not write memory`).toBe(remembered);
@@ -206,10 +241,17 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
           const ids = panelsOf(node);
           return ids.length === r.panels.length && ids.every(id => r.panels.includes(id));
         });
-        const fromMemory = r.shared && remembered !== undefined;
-        const marked = fromMemory && ((removed && !ordinaryArrival) || memberArrival(r.panels));
-        if (fromMemory && (!overlapping.length || marked)) {
-          expect(r.px, `${label}: shared row ${r.panels.join('+')} recovers its memory`).toBe(keep(remembered, r.min));
+        const own = ownTracks(r.tracks, d);
+        const shared = own.length === r.tracks.length;
+        const sibling = rows.some(other => other !== r && ownTracks(other.tracks, d).length === other.tracks.length);
+        const storedPx = validPx ? priorRows.find(prior => prior.px !== undefined && (
+          oneToOne(own, r.tracks, prior.tracks) && oneToOne(prior.own, prior.tracks, r.tracks)
+          || sibling && prior.own.some(track => track.some(id => r.panels.includes(id)))
+        ))?.px : undefined;
+        // Sizing a row without a stored height still follows the initial placement.
+        const initialShared = shared && r.tracks.every(track => track.filter(id => !arrivingTabs.includes(id)).length === 1);
+        if (shared && remembered !== undefined && (storedPx !== undefined || overlapping.length || initialShared)) {
+          expect(r.px, `${label}: shared row ${r.panels.join('+')} uses its stored height or memory`).toBe(keep(storedPx ?? remembered, r.min));
         } else if (exact) {
           expect(r.px, `${label}: exact stored row keeps its px`).toBe(keep(exact.px!, r.min));
         } else if (overlapping.length) {
@@ -307,10 +349,11 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 );
 const px: fc.Arbitrary<Px> = fc.oneof(fc.constant(undefined), fc.constant('bad' as const), height, height, height);
 const stored: fc.Arbitrary<Stored> = fc.record({
-  variant: fc.constantFrom('absent', 'broken', 'empty', 'none', 'pair', 'pair', 'single', 'single', 'gone', 'triple', 'apart', 'apart'),
+  variant: fc.constantFrom('absent', 'broken', 'empty', 'none', 'pair', 'pair', 'single', 'single', 'gone', 'triple', 'apart', 'apart', 'tabbed', 'placed'),
   mode: fc.constantFrom('stack', 'stack', 'stack', 'fit'),
   primaryPx: px, secondPx: px, thirdPx: px, mem: fc.option(height, { nil: undefined }),
   seen: fc.record({ detail: fc.constantFrom(undefined, 480, 900), peer: fc.constantFrom(undefined, 480, 900) }),
+  widthAndMark: fc.boolean(),
 });
 const decl: fc.Arbitrary<Decl> = fc.record({
   peer: fc.boolean(), third: fc.boolean(), extra: fc.boolean(), low: fc.boolean(), split: fc.boolean(), stackPreset: fc.boolean(), returnSlot: fc.boolean(),
@@ -379,8 +422,6 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const afterIds = new Set(layoutIds(after.state));
   const arrived = [...afterIds].filter(id => !beforeIds.has(id));
   const keptIds = new Set(keptRows.flatMap(row => row.panels));
-  // A catalog departure with no arrival in the same transition re-sizes every shared row (pinned rule, K7b R5-1).
-  const departure = current.k === 'declare' && before.state.layout.mode === 'stack' && [...beforeIds].some(id => !catalog(d).includes(id));
   const drawnBefore = vis === null ? before.state.layout : layoutForDisplay(before.state, ctxOf(d0, vis), vis);
   const projected = drawnBefore.mode === 'stack' ? drawnBefore.rows.map(({ px: value }) => value) : [];
   const hadRecord = (id: string) => before.state.panels?.[id]?.slot !== undefined || (before.state.memory?.departures ?? []).some(record => record.panelId === id);
@@ -427,10 +468,16 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     }
     const userResize = resized.includes(index);
     const memberArrivals = arrived.filter(id => r.panels.includes(id) && members(d).includes(id));
-    const marks = r.shared && memBefore !== undefined && before.state.layout.mode === 'stack' && (departure || memberArrivals.length > 0);
-    const mixed = departure && arrived.length > 0;
+    const currentMembers = ownTracks(r.tracks, d);
+    const previousTracks = predecessor?.tracks ?? [];
+    const previousMembers = ownTracks(previousTracks, d0);
+    const shared = currentMembers.length === r.tracks.length;
+    const changedMembers = !oneToOne(previousMembers, previousTracks, r.tracks) || !oneToOne(currentMembers, r.tracks, previousTracks);
+    const sibling = A.some(other => other !== r && ownTracks(other.tracks, d).length === other.tracks.length);
+    const marks = current.k === 'declare' && shared && memBefore !== undefined && before.state.layout.mode === 'stack'
+      && changedMembers && (!previousMembers.length || !sibling);
     const besideReturn = arrived.some(id => !members(d).includes(id) && hadRecord(id));
-    const uncertainMark = (!departure && memberArrivals.some(hadRecord)) || (marks && current.k !== 'declare') || (marks && (mixed || besideReturn));
+    const uncertainMark = memberArrivals.some(hadRecord) || (marks && besideReturn);
     const pendingPref = r.pref !== undefined && newPref(r.panels, seenBefore, d);
     const raiseTo = (base: number) => pendingPref ? Math.max(base, keep(r.pref!, r.min)) : base;
 
@@ -457,7 +504,7 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     // S13: a member that arrives while a returning panel holds a place beside the declaration gets a new 360 row (reserved), not memory.
     const reservedBy = current.k === 'declare' ? arrived.find(id => !members(d).includes(id) && hadRecord(id)
       && A.some(other => other.panels.includes(id) && !other.panels.includes('main') && other.panels.some(member => members(d).includes(member)))) : undefined;
-    if (law('S13') && reservedBy !== undefined && r.shared && memberArrivals.length > 0 && !memberArrivals.some(hadRecord) && !departure) {
+    if (law('S13') && reservedBy !== undefined && r.shared && memberArrivals.length > 0 && !memberArrivals.some(hadRecord) && !previousMembers.length) {
       expect(r.px, `${label}: reserved arrival ${r.panels.join('+')}`).toBe(raiseTo(keep(NEW, r.min)));
     }
     // S12 (RECHECK7): a row an edit created is a new row: preferred height or 360, never memory or a donor's px.
@@ -578,6 +625,42 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
 
 // ---- examples: every reported case, in the step format ---------------------------------------------------------
 const none: Decl = { peer: false, third: false, extra: false, low: false, split: false, stackPreset: false, returnSlot: false, prefs: {}, minimum: 200 };
+it('O2 R1: serialized standing shared rows keep their own heights when peer leaves', () => {
+  const bytes = JSON.stringify({
+    version: 2, preset: 'base',
+    layout: { mode: 'stack', rows: [
+      { node: g('main'), px: 480 },
+      { node: row(g('detail', 'tab'), g('peer')), px: 400 },
+      { node: g('third'), px: 650 },
+    ] },
+    sharedRows: { details: { height: 650, widths: { detail: 500_000, peer: 500_000 } } },
+    memory: { marked: ['third', 'tab'] },
+  });
+  checkOpening(JSON.parse(bytes), { ...none, third: true }, 900, 600, 'R1 standing rows', [
+    [['main'], 480], [['detail', 'tab'], 400], [['third'], 650],
+  ]);
+});
+
+it.each([
+  { label: 'R2 retained split hint without width', hint: true, width: false, marked: false, height: 400 },
+  { label: 'R2 retained split hint with width and mark', hint: true, width: true, marked: true, height: 400 },
+  { label: 'R2 retained split hint with unmarked width', hint: true, width: true, marked: false, height: 840 },
+  { label: 'R4 width and mark without a split hint', hint: false, width: true, marked: true, height: 400 },
+])('O2 $label', ({ label, hint, width, marked, height }) => {
+  const bytes = JSON.stringify({
+    version: 2, preset: 'base',
+    layout: { mode: 'stack', rows: [
+      { node: g('main'), px: 480 },
+      { node: row(g('extra'), g('detail', 'tab')), px: 400 },
+    ] },
+    sharedRows: { details: { height: 840, ...(width ? { widths: { detail: 500_000, extra: 500_000 } } : {}) } },
+    memory: { marked: marked ? ['tab', 'extra'] : ['tab'] },
+  });
+  checkOpening(JSON.parse(bytes), { ...none, extraSplit: hint }, 900, 600, label, [
+    [['main'], 480], [['detail', 'tab'], height],
+  ]);
+});
+
 const pair: Decl = { ...none, peer: true };
 const base: Stored = { variant: 'pair', mode: 'stack', primaryPx: 400, secondPx: 400, thirdPx: undefined, mem: 840, seen: {} };
 const one: Stored = { ...base, variant: 'single' };
@@ -590,6 +673,8 @@ const stackMode = cmd({ type: 'mode', mode: 'stack' });
 const reopen = (vis: number | null, v2: number): Step => ({ k: 'reopen', vis, scoped: false, v2 });
 const topDrop = cmd({ type: 'engineEdit', edit: { kind: 'drop', panels: ['peer'], whole: false, target: { panelId: 'main', position: 'top' } } } as Cmd);
 export const examples: Record<string, [Stored, Decl, number | null, number, Step[]]> = {
+  'C1 declared tab replaced': [{ ...base, variant: 'tabbed' }, pair, 900, 1000, [declare({ peer: false, extra: true })]],
+  'C5 manual track absent on opening': [{ ...base, variant: 'placed' }, { ...none, low: true }, 900, 1000, []],
   // #3660: a reset to the arrangement already stored still ends the opening cap.
   'reset ends the cap of an unchanged arrangement': [{ ...one, variant: 'absent' }, { ...none, prefs: { main: 480 } }, 899, 899,
     [cmd({ type: 'reset' }), reopen(300, 300), viewport(899), cmd({ type: 'reset' })]],
@@ -638,5 +723,5 @@ it.each(Object.entries(examples))('example %s', (_name, scenario) => {
 
 it('row heights: session laws over every height event', () => {
   fc.assert(fc.property(stored, decl, fc.option(visible, { nil: null }), visible, fc.array(step, { maxLength: 30 }), runSteps),
-    { seed: 3548, numRuns: 5000 });
+    { seed: Number(process.env.FC_SEED ?? 3548), numRuns: 5000 });
 }, 60_000);

@@ -165,8 +165,8 @@ it('drops malformed overlays with a diagnostic each and keeps the valid ones', (
 it('resolves segment overlays through the id table and reports unknown ids once', () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const model = prepareLanes([lane], []);
-  const resolved = resolveOverlays([{ kind: 'segments', id: 's', segmentIds: ['x', 'nope', 'z', 'nada'], style: 'fill' }], model);
-  expect(resolved.items[0]?.flats).toEqual([0, 2]);
+  const resolved = resolveOverlays([{ kind: 'segments', id: 's', segmentIds: ['x', 'nope', 'z', 'nada'], style: 'fill' }], model.lanes, id => model.byId.get(id)?.index);
+  expect(resolved.items[0]?.marks).toEqual([0, 2]);
   expect(error).toHaveBeenCalledTimes(1);
 });
 
@@ -185,7 +185,7 @@ it('paints range < instant < segments < selection whatever the array order, keep
   const model = prepareLanes([lane], []);
   const resolved = resolveOverlays([
     { kind: 'instant', id: 'i1', time: 1 }, { kind: 'range', id: 'r1', start: 0, end: 1 }, { kind: 'instant', id: 'i2', time: 2 }, { kind: 'range', id: 'r2', start: 0, end: 1 },
-  ], model);
+  ], model.lanes, id => model.byId.get(id)?.index);
   expect(resolved.items.map(item => item.overlay.id)).toEqual(['r1', 'r2', 'i1', 'i2']);
 });
 

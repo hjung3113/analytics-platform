@@ -20,7 +20,8 @@ import type { createAnalysisSelectionAvailability } from '../context/analysisSel
 import type { AddressStatePolicy } from '../context/address-state-location';
 import type { DownloadAhead } from './link-preload';
 import type { PaneScreen } from './PaneProviders';
-import type { SideEdit, SideScreen, SideScreenInput } from './tab-stamp';
+import type { SideFocus } from './side-focus';
+import type { Place, SideEdit, SideScreen, SideScreenInput } from './tab-stamp';
 import type { RecentScreensStore, ScreenRecent } from '../context/recentScreens';
 
 /** Fields of the screen state: what a menu page reads about the screen it is shown on (the main screen or one board pane). */
@@ -109,11 +110,13 @@ export type MainTabs = {
   sides: () => readonly SideScreen[];
   /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
   sideOpenings: () => number;
+  /** The one request for the focus of a screen in the shown tab. */
+  sideFocus: SideFocus;
   /** The record of what was seen in the side screen of `id` in the tab of `screenKey`. */
-  sideRecent: (screenKey: string, id: string) => RecentScreensStore;
+  sideRecent: (screenKey: string, place: Place) => RecentScreensStore;
   /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it. */
   forget: (tab: string) => void;
-  /** The tabs the person has, and the closed ones they can open again. */
+  /** The tabs the person has, and the closed ones they can open again. A tab told before and now in neither ends at once, also under its own board; only the one that shows a menu waits for the next call. */
   holdTabs: (open: readonly string[], closed: readonly string[]) => void;
   /** What a screen of the shown tab holds that its address does not. A store of its own, so only who reads it renders with it. */
   unsavedWork: TabMemory['unsaved'];
@@ -185,6 +188,8 @@ export type CommitOptions = {
   run?: (address: AddressTransition) => boolean;
   /** Runs once after this write reached the address (`setPage` `onWritten`). */
   onWritten?: () => void;
+  /** Runs when the address asked for is the one shown already, so nothing is written (`navigate` `onShown`). */
+  onSame?: () => void;
 };
 export type ScreenAddress = {
   /** The browser URL for the main screen, or the pane's virtual path and query. */

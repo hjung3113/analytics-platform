@@ -1,4 +1,5 @@
 import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
+import { useDialogKeepsFocus } from '../useDialogKeepsFocus';
 import { useDialogReturnFocus } from '../useDialogReturnFocus';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { type VariantProps, cva } from 'class-variance-authority';
@@ -48,11 +49,12 @@ export const DialogContent = React.forwardRef<
 >(({ className, children, closeLabel = '닫기', onInteractOutside, scrim = 'modal', ...props }, ref) => {
   const visible = useOverlayVisible('modal');
   const returnFocus = useDialogReturnFocus(props);
+  const content = useDialogKeepsFocus(ref);
   return visible ? (
   <DialogPortal {...(props.forceMount ? { forceMount: true } : {})}>
     <DialogOverlay variant={scrim === 'palette' ? 'palette' : undefined} />
     <DialogPrimitive.Content
-      ref={ref}
+      ref={content}
       className={cn(
         'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border border-border-subtle bg-surface-card p-6 shadow-lg ap-query-loading-clear',
         scrim === 'palette' && 'z-60',
@@ -108,10 +110,11 @@ export const DialogContentBare = React.forwardRef<
 >(({ children, className, variant, ...props }, ref) => {
   const visible = useOverlayVisible('modal');
   const returnFocus = useDialogReturnFocus(props);
+  const content = useDialogKeepsFocus(ref);
   return visible ? (
   <DialogPortal>
     <DialogPrimitive.Content
-      ref={ref}
+      ref={content}
       className={cn(dialogContentBareVariants({ variant }), className)}
       {...props}
       onOpenAutoFocus={returnFocus.onOpenAutoFocus}

@@ -7,7 +7,7 @@ import { formatQuerySummary, summaryPreset } from '../filters/querySummary';
 import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExtension } from '../filters/QueryBarExtension';
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
-import { focusQueryRowFallback, LeavePageMenuContext, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
+import { focusQueryBarFallback, focusQueryRowFallback, LeavePageMenuContext, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { isInlineEditor, usePageExtension, type PageExtensionSurface } from './usePageExtension';
 import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
 import { createPortal } from 'react-dom';
@@ -28,21 +28,7 @@ import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../StateView';
 import { ObjectLinkItems } from './ObjectLinkItems';
-
-/** What `HeaderOverflow` hands a dialog it hosts: `close`, and the `onCloseAutoFocus` that returns focus to `더보기` unless the user navigated. */
-export type HeaderOverflowDialogControl = { close: () => void; onCloseAutoFocus: (event: Event) => void };
-type ShowHeaderDialog = (render: (control: HeaderOverflowDialogControl) => ReactNode) => void;
-const HeaderOverflowDialogContext = createContext<ShowHeaderDialog | null>(null);
-
-/**
- * For an item inside the `⋯` menu that opens a dialog: the menu closes on any click inside and unmounts its items, so the dialog is
- * handed to the header, which keeps it mounted outside the menu. Null outside a page header's `⋯` menu.
- */
-export function useHeaderOverflowDialog(): ShowHeaderDialog | null {
-  return useContext(HeaderOverflowDialogContext);
-}
-
-export { HeaderOverflowItem } from './HeaderOverflowItem';
+import { HeaderOverflowDialogContext, PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, type HeaderOverflowDialogControl, type ShowHeaderDialog } from './pageHost';
 
 function HeaderOverflowGroup({ title, children }: { title: ReactNode; children: ReactNode }) {
   const headingId = useId();
@@ -174,17 +160,6 @@ export function PlatformPage(props: PlatformPageProps) {
     </DeclaredPageConditions> : <PlatformPageFrame {...props} />}
   </NextAnalysisBridge>;
 }
-
-/** Host wrapper for the mounted content body, leaving the page chrome outside its error boundary. */
-export const PlatformPageBodyBoundary = createContext<((body: ReactNode) => ReactNode) | null>(null);
-/** Host control drawn first in a main screen's title row, before the breadcrumb: the shell's analytics Scope chip (#2727). A pane has no title row. */
-export const PlatformPageTitleLead = createContext<ReactNode>(null);
-/** Host decision while two screens stand side by side: a page with a conditions line puts its name, Scope and menus on that line and drops the title row. */
-export const PlatformPageOneLineHead = createContext(false);
-/** Host control at the end of the head of a page that stands beside others, such as the shell's maximize button. It keeps its place while the row scrolls. */
-export const PlatformPageHeadCorner = createContext<ReactNode>(null);
-/** Whether the page did so. The shell's query bar then sticks to the top of the screen, not under a title row. */
-export const PlatformPageHeadInLine = createContext(false);
 
 const emptyCrumbs: NonNullable<PlatformPageProps['crumbs']> = [];
 
@@ -379,6 +354,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   };
   // If contextExtension unmounts while focus is inside its portaled controls, keep focus in the query row or page fallback (#3684).
   const watchExtensionContent = useDetachFocusFallback(() => focusQueryRowFallback(root.current));
+  // The whole conditions line can leave with focus on one of its chips or in their `+n` list (#4819).
+  const chipList = useRef<HTMLDivElement>(null);
+  const watchChips = useDetachFocusFallback(() => focusQueryBarFallback(root.current), () => [chipList.current]);
   // If the favorite button disappears while focused, keep focus on the adjacent heading without opening its tooltip (#3684).
   const watchFavoriteButton = useDetachFocusFallback(() => {
     const target = heading.current;
@@ -468,7 +446,13 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   }
   const extensionKey = useScreenIdentity();
   const renderExtension = headVisible && contextExtension != null && typeof contextExtension !== 'boolean';
-  const pageExtension = usePageExtension(extensionSurface, extensionKey, renderExtension, workspacePage);
+  const pageExtension = usePageExtension({
+    surface: extensionSurface, pageKey: extensionKey, enabled: renderExtension, workspacePage, menuId: menu.id,
+    issues: queryBarExtension?.issues?.map(({ key }) => key),
+    titleMenu: headerMenu,
+  });
+  const { controls: headControls, watch: headWatch, isMoving: headIsMoving } = pageExtension.focus;
+  const headFocus = useMemo(() => ({ controls: headControls, watch: headWatch, isMoving: headIsMoving }), [headControls, headWatch, headIsMoving]);
   const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
   const failedKey = queryResult?.failed && errorGuidance(queryResult.message).blocked ? 'sharedOutcomeBlocked' : 'stateError';
@@ -506,10 +490,11 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const legacyFolded = shownBarStatus?.folded === true;
   const queryRow = useMemo(() => ({
     status: workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded,
+    focus: headFocus, chips: { watch: watchChips, list: chipList },
     line: { active: workspaceActive, extension, notes,
       noticeStatus: completion ? <p className="mb-2 t-caption text-text-secondary">{completion}</p> : workspaceStatus,
       summary, pending: pendingText, issues, registerToolbar },
-  }), [workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
+  }), [headFocus, watchChips, workspaceStatus, parameterTarget, setParameterTarget, toolbarTarget, setToolbarTarget, legacyFolded, workspaceActive,
     extension, notes, completion, summary, pendingText, issues, registerToolbar]);
   // Scope the live line bridge to the host slot. Workspace toolbars, declared triggers and KPI tiles still belong to the page.
   const liveRow = useMemo(() => ({
@@ -616,7 +601,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     </section>}
     {!gate && conditionTrigger && <PageConditionTriggerSlot>{conditionTrigger}</PageConditionTriggerSlot>}
     {!contextLineReady && headVisible && (layout === 'fill'
-      ? <PageContextHead key={menu.id} menuId={menu.id} notes={notes} extension={pageExtension}
+      ? <PageContextHead key={menu.id} notes={notes} extension={pageExtension}
           summary={headSummary}
           pendingChanges={pending} issueCount={issueCount} />
       : <div className={cn(pageInsetX(density === 'compact'), 'pt-3')}><PageHeadBody notes={notes} extension={renderExtension && <div ref={pageExtension.adopt} />} /></div>)}

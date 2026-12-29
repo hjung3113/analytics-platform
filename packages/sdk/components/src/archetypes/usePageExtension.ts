@@ -1,6 +1,9 @@
+import { type TabDisplay, useHostPlatformSelector, useTabDisplay } from '@ap/kernel/host';
 import { useMovableHost } from '@ap/ui';
-import { useRef, useState } from 'react';
-import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
+import { useLayoutEffect, useState, type RefObject } from 'react';
+import { readCollapsed, writeCollapsed } from '../filters/useCollapsePreference';
+import { actOnPageHead, arrivePageHead, isPageHeadShown, movePageHead, pageHeadPlace, type PageHeadAct, type PageHeadPlace, type PageHeadValue } from './pageHeadState';
+import { usePageHeadFocus } from './usePageHeadFocus';
 
 export type PageExtensionSurface = 'head' | 'inline' | 'flow' | 'line' | 'none';
 export type EditorState = 'closed' | 'popover' | 'retained' | 'pinned';
@@ -9,60 +12,104 @@ export function isInlineEditor(state: EditorState) {
   return state === 'retained' || state === 'pinned';
 }
 
+/** How the editors draw the value; an open head in its own place is no editor. */
+function editorState(value: PageHeadValue, place: PageHeadPlace | null): EditorState {
+  if (value === 'kept') return 'retained';
+  if (value === 'pinned') return 'pinned';
+  return value === 'open' && place !== 'head' ? 'popover' : 'closed';
+}
+
 type Presentation = {
   pageKey: string;
   surface: PageExtensionSurface;
   enabled: boolean;
-  editor: EditorState;
-  touched: boolean;
-  /** The person opened the page head and has not closed it since; ends when the conditions line arrives (#4615). */
-  opened: boolean;
+  value: PageHeadValue;
+  /** Invalid keys that were showing when the person closed the head; each opens it again only after it was fixed. */
+  dismissed: readonly string[];
+  /** The head's last stored choice on this screen, also when the browser refused to store it. */
+  choice: { owner: string; collapsed: boolean } | null;
+  tab: TabDisplay<readonly string[]> | null;
+};
+const NONE: readonly string[] = [];
+
+export type PageExtensionOptions = {
+  surface: PageExtensionSurface;
+  pageKey: string;
+  /** Page conditions exist; false with notes alone. */
+  enabled: boolean;
+  /** An Apply page, where the arriving line belongs to the analysis workspace. */
+  workspacePage: boolean;
+  menuId: string;
+  /** The invalid page keys now; undefined while the page does not report them. */
+  issues: readonly string[] | undefined;
+  /** The `⋯` of the page's own title row. */
+  titleMenu: RefObject<HTMLButtonElement | null>;
 };
 
 /**
+ * The one owner of the head's open state (`pageHeadState`), above the head, the folded bar and the line that draw it.
  * One portal target survives late registration and unregistration of the workspace toolbar.
- * `workspacePage`: an Apply page, where the arriving line belongs to the analysis workspace; only there does an opened head carry over (#4615).
  */
-export function usePageExtension(surface: PageExtensionSurface, pageKey: string, enabled: boolean, workspacePage: boolean) {
-  const [presentation, setPresentation] = useState<Presentation>({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
-  if (presentation.pageKey !== pageKey || presentation.enabled !== enabled || surface === 'none' && presentation.surface !== surface) {
-    setPresentation({ pageKey, surface, enabled, editor: 'closed', touched: false, opened: false });
-  } else if (presentation.surface !== surface) {
-    // Keep an editor in use inline so a new popover cannot take focus or Escape from its child layers.
-    let { editor, opened } = presentation;
-    if (!isInlineEditor(editor) && presentation.touched) editor = 'retained';
-    if (surface === 'line') {
-      // Only a head still showing on arrival carries over: folding the query bar puts it away. Notes alone have no editor to keep open.
-      if (opened && enabled && workspacePage && presentation.surface === 'inline' && editor === 'closed') editor = 'retained';
-      opened = false;
-    }
-    setPresentation({ ...presentation, surface, editor, opened });
-  }
+export function usePageExtension({ surface, pageKey, enabled, workspacePage, menuId, issues, titleMenu }: PageExtensionOptions) {
+  const userId = useHostPlatformSelector(({ session }) => session.user.id);
+  const preference = `platform:page-head-collapsed:${menuId}`;
+  const tab = useTabDisplay<readonly string[]>('page-head-dismissed');
+  const place = pageHeadPlace(surface);
+  const owner = `${userId}:${menuId}`;
+  type Kept = Pick<Presentation, 'dismissed' | 'choice'>;
+  const opensItself = ({ dismissed, choice }: Kept) => () =>
+    Boolean(issues?.some(issue => !dismissed.includes(issue))) || !(choice?.owner === owner ? choice.collapsed : readCollapsed(preference, userId));
+  const begin = ({ dismissed, choice }: Kept): Presentation =>
+    ({ pageKey, surface, enabled, value: arrivePageHead(place, opensItself({ dismissed, choice })), dismissed, choice, tab });
+  const [presentation, setPresentation] = useState(() => begin({ dismissed: tab?.left ?? NONE, choice: null }));
 
-  const { editor: state, touched } = presentation;
+  let current = presentation;
+  // The tab keeps what the person closed; without tabs it ends with the screen.
+  if (current.tab !== tab) current = { ...current, tab, dismissed: tab?.left ?? NONE };
+  else if (!tab && current.pageKey !== pageKey) current = { ...current, dismissed: NONE };
+  if (issues && current.dismissed.some(issue => !issues.includes(issue))) current = { ...current, dismissed: current.dismissed.filter(issue => issues.includes(issue)) };
+  const from = pageHeadPlace(current.surface);
+  if (current.pageKey !== pageKey || current.enabled !== enabled || current.surface !== surface && (!from || !place)) current = begin(current);
+  else if (current.surface !== surface && from && place) {
+    current = { ...current, surface, value: movePageHead(current.value, from, place, { editor: enabled, workspacePage, opensItself: opensItself(current) }) };
+  }
+  if (current !== presentation) setPresentation(current);
+  const { dismissed, value } = current;
+  useLayoutEffect(() => { tab?.keep(dismissed.length > 0 ? dismissed : undefined); }, [tab, dismissed]);
+
+  const act = (type: PageHeadAct) => setPresentation(previous => ({
+    ...previous, value: actOnPageHead(previous.value, type, place),
+    dismissed: type === 'close' && issues ? issues : previous.dismissed,
+  }));
+  const shown = isPageHeadShown(value);
+  const state = editorState(value, place);
   const overlayActive = surface === 'flow' || surface === 'inline' || state !== 'closed';
   const { host, adopt, captureFocus } = useMovableHost({ enabled, restoreFocus: overlayActive });
   const [ownedEvents] = useState(() => new WeakSet<Event>());
   const recordInteraction = (event: { nativeEvent: Event }) => {
     // React capture also sees events from children that portal outside the physical host.
     ownedEvents.add(event.nativeEvent);
-    if (overlayActive && !touched) setPresentation(current => ({ ...current, touched: true }));
+    if (actOnPageHead(value, 'use', place) !== value) act('use');
   };
 
-  /** The person's press, not a head that opened by itself. */
-  const recordOpen = () => setPresentation(current => ({ ...current, opened: true }));
-  // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
-  const lineTrigger = useRef<HTMLButtonElement>(null);
-  const linePin = useRef<HTMLButtonElement>(null);
-  const lineClose = useRef<HTMLButtonElement>(null);
-  // Retained: «닫기». Pinned has no «닫기»: its pin. Closed: the trigger.
-  const watchHead = useDetachFocusFallback(() => (lineClose.current ?? linePin.current ?? lineTrigger.current)?.focus({ preventScroll: true }));
+  const focus = usePageHeadFocus({ place, value, editor: enabled, contentHost: host, titleMenu });
 
+  /** An editor's own words for the acts: every close comes from the person. */
   const setState = (editor: EditorState) => {
-    setPresentation(current => ({ ...current, editor, touched: editor !== 'closed' && current.touched, opened: editor !== 'closed' && current.opened }));
+    if (editor === 'closed') act('close');
+    else if (editor === 'pinned') act('pin');
+    else act(value === 'pinned' ? 'unpin' : 'open');
+  };
+  /** A popover asks to close. It can ask late: focus that goes to the control of the new place counts as outside for the popover that just left. */
+  const dismiss = () => setPresentation(previous =>
+    editorState(previous.value, pageHeadPlace(previous.surface)) === 'popover' ? { ...previous, value: 'closed', dismissed: issues ?? previous.dismissed } : previous);
+  /** The stored choice, `platform:page-head-collapsed:v1:<userId>:<menuId>`: only the head's own «펼치기» and «접기» write it. */
+  const storeCollapsed = (collapsed: boolean) => {
+    writeCollapsed(preference, userId, collapsed);
+    setPresentation(previous => ({ ...previous, choice: { owner, collapsed } }));
   };
   return {
-    host, adopt, captureFocus, recordInteraction, ownedEvents, state, setState, overlayActive, recordOpen, watchHead, lineTrigger, linePin, lineClose,
+    host, adopt, captureFocus, recordInteraction, ownedEvents, state, shown, setState, dismiss, storeCollapsed, owner, overlayActive, focus,
   };
 }
 

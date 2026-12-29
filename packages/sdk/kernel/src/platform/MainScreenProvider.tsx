@@ -1,7 +1,8 @@
 import { mergePlatform } from './mergePlatform';
 import { PlatformSubscriptionSource, useScreenSubscription, type ScreenPublication, type ChartInput } from './subscriptions';
 import { memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore, type ReactNode } from 'react';
-import { addressPath, addressStateReference, historyOwner } from '../context/address-state-location';
+import { historyOwner } from '../context/address-state-location';
+import { addressPath, addressStateReference } from '../context/address-state-reference';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { isImplementedMenu, routeParamNames, SHARE_PATH } from '../registry/registry';
 import { addressStateId, ContractError, emptyGlobal, isAddressStateHref, isShareSnapshotHref, parseQuery, type MainUsageVia, type Pair, type ShareSnapshotOpened, type SpaceId } from '@ap/contracts';
@@ -15,7 +16,6 @@ import type { Recent } from './types';
 import { useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { MainScreenSavedViews } from '../saved-view/useSavedViews';
 import type { EntryKey } from '../saved-view/entry-decision';
-import { dropSelectionsOf } from '../saved-view/selection-storage';
 import { createOriginProofs } from './return-origin';
 
 import { useMainAddress, type MainTraversal } from './main-address';
@@ -80,16 +80,17 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       return { screen, scopeId: null, destination: { global: emptyGlobal, page: [] } };
     }
   }, []);
+  const keyOf = useCallback((tab: string) => mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } }), [mainAddress, tabOwner]);
+  const paneOf = useCallback((screen: PaneScreen): EntryPlace => {
+    const menu = registry.has(screen.menuId) ? registry.menuById(screen.menuId) : null;
+    return menu ? placeOf(menu, screen.params, screen.query)
+      : { screen: screenName(screen.menuId, screen.params), scopeId: null, destination: { global: emptyGlobal, page: [] } };
+  }, [registry, placeOf]);
   const entryOf = useCallback((url: string, stamp: TabStamp | undefined, hidden: readonly Pair[] = []): TabEntry => {
     const tab = mainAddress.screenKey(tabOwner, { stamp });
     const sides = new Map<Place, EntryPlace>();
     if (stamp?.owner === tabOwner.id) {
-      for (const { id, screen } of stamp.side) {
-        const sideMenu = registry.has(screen.menuId) ? registry.menuById(screen.menuId) : null;
-        sides.set(sidePlace(id), sideMenu
-          ? placeOf(sideMenu, screen.params, screen.query)
-          : { screen: screenName(screen.menuId, screen.params), scopeId: null, destination: { global: emptyGlobal, page: [] } });
-      }
+      for (const { id, screen } of stamp.side) sides.set(sidePlace(id), paneOf(screen));
     }
     const pending = pendingAddressFor(url);
     if (pending !== null) {
@@ -102,7 +103,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const route = matchRoute(path);
     if (!route) return { kind: 'none', tab };
     return { kind: 'menu', tab, main: placeOf(route.menu, route.params, q === -1 ? '' : url.slice(q), hidden), sides };
-  }, [mainAddress, tabOwner, registry, placeOf, pendingAddressFor, matchRoute]);
+  }, [mainAddress, tabOwner, paneOf, placeOf, pendingAddressFor, matchRoute]);
   const losesWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => mainTabs && tabMemory.loses(entryOf(url, stamp, hidden)), [mainTabs, entryOf, tabMemory]);
   const giveUpWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => { if (mainTabs) tabMemory.giveUp(entryOf(url, stamp, hidden)); }, [mainTabs, entryOf, tabMemory]);
   const keepsTabWork = useCallback((url: string, stamp: TabStamp | undefined): 'all' | 'main' | undefined => {
@@ -139,12 +140,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [mainTabs, mainAddress, entryOf, tabMemory]);
   /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
-  const { openRecords, savedViewSlots } = app.internal;
-  /** Every tab a list of this document had, per owner: one that is in the list no more was closed here, and a late answer can still write for it. */
-  const knownTabs = useRef(new Map<string, Set<string>>());
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
-    const keyOf = (tab: string) => mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } });
     return {
       subscribe: mainAddress.subscribe, screenKey: () => screenKey(),
       tab: () => mainAddress.shownTab(tabOwner),
@@ -158,32 +155,28 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       side: () => mainAddress.side(tabOwner),
       sides: () => mainAddress.sides(tabOwner),
       sideOpenings: () => sideOpenings.current,
-      sideRecent: (key, id) => recents.of(sidePlace(id), key),
-      forget: tab => {
-        tabMemory.close(keyOf(tab));
-        openRecords.close(tab);
-      },
+      sideFocus: mainAddress.sideFocus,
+      sideRecent: (key, place) => recents.of(place, key),
+      forget: tab => { if (isCurrentGeneration()) tabMemory.close(tab, keyOf); },
       holdTabs: (open, closed) => {
-        tabMemory.hold({ open: new Set(open.map(keyOf)), closed: new Set(closed.map(keyOf)) });
-        if (!isCurrentGeneration()) return;
-        // The list can be a step behind the entry, so the shown tab counts too.
-        const tabs = new Set([...open, ...closed, mainAddress.shownTab(tabOwner)]);
-        const known = new Set([...knownTabs.current.get(tabOwner.id) ?? [], ...tabs]);
-        knownTabs.current.set(tabOwner.id, known);
-        dropSelectionsOf(tabOwner.userId, new Set([...known].filter(tab => !tabs.has(tab))));
-        savedViewSlots.keepTabs(new Set([...tabs].map(keyOf)));
+        if (isCurrentGeneration()) tabMemory.hold({ open: new Set(open), closed: new Set(closed) }, keyOf);
       },
       unsavedWork: tabMemory.unsaved,
       writeSide: (key, write, { replace, authority, opens, onWritten, ...options }) => {
         const sideEdit: SideEdit = write.do === 'open'
-          ? { ...write, id: mainAddress.sides(tabOwner).length === 0 ? 'side' : newSideId() }
+          ? { ...write, id: newSideId() }
           : write;
         return commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
-          ...options, opens, sideEdit, via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
+          ...options, opens, sideEdit, via: null,
+          onWritten: () => {
+            if (opens) sideOpenings.current += 1;
+            onWritten?.();
+          },
+          authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
         });
       },
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, openRecords, savedViewSlots]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, keyOf]);
   const recentStore = useCallback(() => recents.of('main', screenKey()), [recents, screenKey]);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
   const draftView = useMemo(() => drafts.view(() => screenKey()), [drafts, screenKey]);
@@ -296,7 +289,8 @@ function writersOfTab({ commit, screenKey, readAddress, app, mainAddress }: Main
     },
     go: (next, options) => write(next, options?.replace ? 'replace' : 'push', {
       focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
-      keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
+      keepFragment: options?.keepFragment, via: options?.via, onSame: options?.onShown,
+      onWritten: options?.onShown ? () => { options.onWritten?.(); options.onShown?.(); } : options?.onWritten,
     }),
   };
 }

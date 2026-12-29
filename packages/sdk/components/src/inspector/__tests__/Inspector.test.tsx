@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Network, SlidersHorizontal, Target } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import * as kernel from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { Inspector, type InspectorProps, type InspectorSection } from '../Inspector';
 
 const mounts: Record<string, number> = {};
@@ -275,6 +276,38 @@ describe('Inspector rail (icon column + peek)', () => {
     await waitFor(() => expect(screen.queryByText('content legend')).toBeNull());
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(mounts.target).toBeUndefined();
+  });
+
+  it('hovering a rail button whose peek is open does not close another open tooltip', () => {
+    vi.useFakeTimers();
+    try {
+      const sections: InspectorSection[] = [
+        ...SECTIONS.filter(s => s.id !== 'legend'),
+        {
+          ...SECTIONS.find(s => s.id === 'legend')!,
+          render: () => (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger>Inside peek</TooltipTrigger>
+                <TooltipContent>Peek tip</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ),
+        },
+      ];
+      render(railShell({ sections }));
+      fireEvent.click(header('범례'));
+      const inside = screen.getByRole('button', { name: 'Inside peek' });
+      act(() => { inside.focus(); });
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Peek tip');
+
+      fireEvent.pointerMove(header('범례'), { pointerType: 'mouse' });
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(screen.getByRole('button', { name: 'Inside peek' })).toBeInTheDocument();
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Peek tip');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

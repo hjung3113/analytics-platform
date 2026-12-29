@@ -1,4 +1,4 @@
-import { heightAt, isWaiting, LIMIT, resolveLimit, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
+import { asDrawn, heightAt, isWaiting, LIMIT, resolveLimit, sizeOf, type DrawnPx, type RowSize, type StoredPx } from '../../dock/engine/rowLimit';
 import { roundProduct, sumWeights } from '../../dock/engine/shares';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { isColumn, isStackRowNode, panelOrder, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
@@ -7,7 +7,7 @@ import { removePanels, type Slot } from '../../dock/engine/edit';
 import { layoutPanelOrder } from './layoutPanels';
 import { sameStructure } from './placement';
 import { presetOf, presetRoot } from './preset';
-import type { Ctx, RowHeightOrigin, SharedRow, Viewport, WorkspaceSpec, WorkspaceState } from './types';
+import type { Ctx, DrawnLayout, DrawnRow, RowHeightOrigin, RowPlacement, SharedRow, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 import { DOCK_GAP } from '../../dock/layoutGeometry';
 import { NEW_ROW_HEIGHT, ROW_MIN_HEIGHT, validPreferred } from '../../dock/workspaceGeometry';
@@ -44,13 +44,17 @@ export function presetEnteringWeights(state: WorkspaceState, spec: WorkspaceSpec
   return enteringStackWeights(state.layout, root);
 }
 
-export function layoutRows(layout: Layout): StackRow[] {
+export function layoutRows(layout: Layout): StackRow[];
+export function layoutRows(layout: DrawnLayout): DrawnRow[];
+export function layoutRows(layout: Layout | DrawnLayout): (StackRow | DrawnRow)[] {
   return layout.mode === 'stack' ? layout.rows : fitRows(layout.root);
 }
 
-export function rowMemberIds(node: FreeNode): string[] {
+export function rowMemberIds(node: FreeNode, arrivingTabs?: ReadonlySet<string>): string[] {
   const children = node.type === 'branch' && node.dir === 'row' ? node.children : [node];
-  return children.every((child) => child.type === 'group' && child.panels.length === 1) ? panelOrder(node) : [];
+  if (!arrivingTabs?.size) return children.every(child => child.type === 'group' && child.panels.length === 1) ? panelOrder(node) : [];
+  const groups = children.map(child => child.type === 'group' ? child.panels.filter(id => !arrivingTabs.has(id)) : []);
+  return groups.every(ids => ids.length === 1) ? groups.flat() : [];
 }
 
 export function sharedDeclaration(node: FreeNode, declarations: readonly SharedRow[] = []): SharedRow | undefined {
@@ -58,29 +62,32 @@ export function sharedDeclaration(node: FreeNode, declarations: readonly SharedR
   return ids.length ? declarations.find(({ panels }) => ids.every((id) => panels.includes(id))) : undefined;
 }
 
-/** The shared row `node` is, also with panels that were split into it: from a member that stands in it, or from one of those. They are no members, but the row keeps its remembered height. */
-function sharedWithSplits(node: FreeNode, spec: WorkspaceSpec): SharedRow | undefined {
-  const members = rowMemberIds(node);
-  return spec.sharedRows?.find(({ panels }) => {
-    const held = new Set(members.filter(id => panels.includes(id)));
-    if (!held.size) return false;
-    // Each pass adds the panels split from those already found.
-    for (let size = 0; size !== held.size;) {
-      size = held.size;
-      for (const id of members) {
-        const split = spec.panelSplits?.[id];
-        if (split && 'before' in split && held.has(split.before)) held.add(id);
-      }
+/** One member per track holding a declared panel or a panel split from it. */
+function sharedTracks(node: FreeNode, declaration: SharedRow, placement: RowPlacement,
+  opening?: { catalog: ReadonlySet<string>; recorded: ReadonlySet<string> },
+) {
+  const tracks = (node.type === 'branch' && node.dir === 'row' ? node.children : [node]).map(panelOrder);
+  const panels = tracks.flat();
+  // Both declared members and split hints draw from the same eligible panels.
+  const ids = opening ? panels.filter(id => opening.catalog.has(id) || opening.recorded.has(id)) : panels;
+  const held = new Set(ids.filter(id => declaration.panels.includes(id) || opening?.recorded.has(id)));
+  // Each pass adds the panels split from those already found.
+  for (let size = 0; size !== held.size;) {
+    size = held.size;
+    for (const id of ids) {
+      const split = placement.panelSplits?.[id];
+      if (split && 'before' in split && held.has(split.before)) held.add(id);
     }
-    return held.size === members.length;
-  });
+  }
+  const own = tracks.filter(track => track.some(id => held.has(id)));
+  return { tracks, own, held, complete: own.length === tracks.length };
 }
 
-export function clampRow(px: number, node: FreeNode, ctx: Ctx): number {
+export function clampRow(px: StoredPx, node: FreeNode, ctx: Ctx): number {
   return keepRowPx(Math.min(px, ctx.viewport?.visible ?? Infinity), node, ctx.spec);
 }
 
-export function keepRowPx(px: number, node: FreeNode, spec: WorkspaceSpec): number {
+export function keepRowPx(px: StoredPx, node: FreeNode, spec: WorkspaceSpec): number {
   return Math.max(rowMinimum(node, spec), Math.min(px, MAX_STORED_ROW_PX));
 }
 
@@ -89,12 +96,12 @@ export function keepRowPx(px: number, node: FreeNode, spec: WorkspaceSpec): numb
  * the height as it was given and is drawn no higher than the area visible now, or than it was drawn before. An unknown area is waited for
  * (`resolveRowLimits`).
  */
-export function answerRow(row: StackRow, px: number, { viewport }: Ctx, least = 0): StackRow {
+export function answerRow(row: StackRow, px: StoredPx, { viewport }: Ctx, least = 0): StackRow {
   return row.px === px ? row : answered(row, px, viewport?.visible, least);
 }
 
 /** `row`, one of `rows`, with an answer that may raise it. A row that comes back from a record to the height it already has on screen keeps its limit. */
-export function raiseRow(row: StackRow, px: number, rows: readonly StackRow[], ctx: Ctx): StackRow {
+export function raiseRow(row: StackRow, px: StoredPx, rows: readonly StackRow[], ctx: Ctx): StackRow {
   if (row.px === undefined || px <= row.px) return answerRow(row, px, ctx);
   const screen = ctx.before?.layout;
   const [seen, ...others] = screen?.mode === 'stack' ? screen.rows.filter(({ node }) => sharePanels(node, row.node)) : [];
@@ -113,8 +120,8 @@ function isDivided(node: FreeNode, rows: readonly StackRow[]): boolean {
  * The height the person saw for `row`, one of `rows`, when it had `size`. This is the floor of every raise, on screen and in the whole layout. A limit
  * that waits counts for as much as it is certain to be.
  */
-export const drawnBefore = (size: RowSize, row: StackRow, rows: readonly StackRow[], ctx: Ctx): number =>
-  Math.max(minimumBefore(row, rows, ctx), heightAt(size, ctx.viewport?.visible ?? 0));
+export const drawnBefore = (size: RowSize, row: StackRow, rows: readonly StackRow[], ctx: Ctx): DrawnPx =>
+  asDrawn(Math.max(minimumBefore(row, rows, ctx), heightAt(size, ctx.viewport?.visible ?? 0)));
 
 /**
  * The minimum of what `row` was on the screen before: of its own row, or of the part of a row that it shows now. A panel that came since adds none, and
@@ -149,26 +156,29 @@ export function predecessorOf(row: StackRow, rows: readonly StackRow[], before: 
   return samePanels(near.node, row.node) || rows.every(other => other === row || !sharePanels(other.node, near.node)) ? near : undefined;
 }
 
-function answered<T extends RowSize>({ [LIMIT]: _before, ...row }: T, px: number, visible: number | undefined, least: number): T {
+function answered<T extends RowSize>({ [LIMIT]: _before, ...row }: T, px: StoredPx, visible: number | undefined, least: number): T {
   const limit = visible === undefined ? { least, of: 'area' as const } : Math.max(visible, least);
   return (typeof limit === 'number' && px <= limit ? { ...row, px } : { ...row, px, [LIMIT]: limit }) as T;
 }
 
 /** The height `row` is drawn at while `visible` px of it can be seen; a limit that waits follows them. */
-export function drawnPx(row: StackRow, spec: WorkspaceSpec, visible: number): number | undefined {
-  return row.px === undefined ? undefined : Math.max(rowMinimum(row.node, spec), heightAt(row, visible));
+export function drawnPx(row: StackRow, spec: WorkspaceSpec, visible: number): DrawnPx | undefined {
+  return row.px === undefined ? undefined : asDrawn(Math.max(rowMinimum(row.node, spec), heightAt(row, visible)));
 }
 
 /** `rows` at the heights they are drawn at. */
-export function drawnRows(rows: readonly StackRow[], spec: WorkspaceSpec, visible = Infinity): StackRow[] {
-  return rows.map(row => row.px === undefined ? row : { node: row.node, px: drawnPx(row, spec, visible) });
+export function drawnRows(rows: readonly StackRow[], spec: WorkspaceSpec, visible = Infinity): DrawnRow[] {
+  return rows.map(row => {
+    const px = drawnPx(row, spec, visible);
+    return px === undefined ? { node: row.node } : { node: row.node, px };
+  });
 }
 
 const rowMinimum = (node: FreeNode, spec: WorkspaceSpec): number => leastOf(node, spec.rowMinimum);
 const leastOf = (node: FreeNode, minimum: WorkspaceSpec['rowMinimum']): number =>
   Math.min(MAX_STORED_ROW_PX, Math.max(ROW_MIN_HEIGHT, roundDockInput(minimum?.(node) ?? ROW_MIN_HEIGHT)));
 
-export function rowPreferred(node: FreeNode, spec: WorkspaceSpec): number | undefined {
+export function rowPreferred(node: FreeNode, spec: WorkspaceSpec): StoredPx | undefined {
   const preferred = spec.rowPreferred?.(node);
   return validPreferred(preferred) ? roundDockInput(preferred) : undefined;
 }
@@ -272,7 +282,7 @@ export function awaitsViewport(state: WorkspaceState, spec: WorkspaceSpec): bool
 }
 
 /** The rows as drawn while `visible` px can be seen. */
-export function layoutForDisplay(state: WorkspaceState, ctx: Ctx, visible: number): Layout {
+export function layoutForDisplay(state: WorkspaceState, ctx: Ctx, visible: number): DrawnLayout {
   const layout = automaticRows(state, ctx.spec) ? layoutWithRowPx(state, ctx) : state.layout;
   return layout.mode === 'stack' ? { mode: 'stack', rows: drawnRows(layout.rows, ctx.spec, visible) } : layout;
 }
@@ -318,7 +328,13 @@ const holdsLower = (layout: Layout, node: FreeNode, px: number): boolean => layo
 export function allocateStackRows(
   state: WorkspaceState,
   ctx: Ctx,
-  { entering, origin = 'live', waiting = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; waiting?: boolean | ((row: StackRow) => boolean) } = {},
+  { entering, origin = 'live', waiting = false, arrivingTabs, restoring }: {
+    entering?: readonly number[];
+    origin?: RowHeightOrigin;
+    waiting?: boolean | ((row: StackRow) => boolean);
+    arrivingTabs?: ReadonlySet<string>;
+    restoring?: ReadonlyMap<StackRow, StoredPx>;
+  } = {},
 ): WorkspaceState {
   const { layout } = state;
   if (layout.mode !== 'stack') return state;
@@ -336,8 +352,11 @@ export function allocateStackRows(
   const answersOf = new Map<string, number>();
   const rows = layout.rows.map((row, index) => {
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
-    const remembering = sharedWithSplits(row.node, spec)?.id;
-    const sharedHeight = remembering === undefined ? undefined : state.sharedRows?.[remembering]?.height;
+    // Initial sizing uses the shared declaration's layout, allowing the tabs
+    // appended during this stage. Standing tracks are compared separately.
+    const remembering = rowMemberIds(row.node, arrivingTabs).length
+      ? spec.sharedRows?.find(declaration => sharedTracks(row.node, declaration, spec).complete)?.id : undefined;
+    const sharedHeight = restoring?.get(row) ?? (remembering === undefined ? undefined : state.sharedRows?.[remembering]?.height);
     const asked = rowPreferred(row.node, spec);
     let height = row.px;
     if (height === undefined) {
@@ -402,14 +421,56 @@ export function withDeclaredPreferencesSeen(state: WorkspaceState, spec: Workspa
   return seen.size ? { ...base, preferredSeen: Object.fromEntries(seen) } : base;
 }
 
-/** The shared rows that `changed` names give up their height, so that they get the remembered one (`allocateStackRows`). */
-export function unsizeSharedRows(layout: Layout, state: WorkspaceState, spec: WorkspaceSpec, changed: (row: StackRow) => boolean): Layout {
-  if (layout.mode !== 'stack') return layout;
-  const rows = layout.rows.map((row) => {
-    const shared = row.px === undefined || !changed(row) ? undefined : sharedDeclaration(row.node, spec.sharedRows);
-    return shared && state.sharedRows?.[shared.id]?.height !== undefined ? { node: row.node } : row;
+/** Restore the remembered height of each shared row whose own members changed. */
+export function restoreSharedRowHeights(layout: Layout, state: WorkspaceState, ctx: Ctx,
+  reserved: ReadonlySet<string>, restored: ReadonlySet<string>, whole: Layout | null, origin: RowHeightOrigin,
+): { layout: Layout; heights: ReadonlyMap<StackRow, StoredPx> } {
+  const { spec, before } = ctx;
+  const previous = before?.rowPlacement ? before.layout : state.layout;
+  const heights = new Map<StackRow, StoredPx>();
+  if (layout.mode !== 'stack' || previous.mode !== 'stack' || !state.sharedRows) return { layout, heights };
+  const previousPlacement = before?.rowPlacement ?? spec;
+  const catalog = !before?.rowPlacement && (origin === 'stored' || origin === 'opened') ? new Set(spec.panelIds) : undefined;
+  const memberships = (spec.sharedRows ?? []).map(declaration => {
+    const saved = state.sharedRows?.[declaration.id];
+    const prior = previousPlacement.sharedRows?.find(({ id }) => id === declaration.id);
+    // Width memory identifies a track once sized as a shared member. A manual
+    // placement can put an old member in a different row.
+    const opening = catalog && { catalog, recorded: new Set(Object.keys(saved?.widths ?? {}).filter(id =>
+      !catalog.has(id) && !state.memory?.marked?.includes(id))) };
+    return {
+      height: saved?.height,
+      old: prior && saved?.height !== undefined ? previous.rows.map(({ node }) => sharedTracks(node, prior, previousPlacement, opening)) : [],
+      current: layout.rows.map(({ node }) => sharedTracks(node, declaration, spec)),
+    };
   });
-  return rows.every((row, index) => row === layout.rows[index]) ? layout : { mode: 'stack', rows };
+  const overlaps = (left: string[], right: string[]) => left.some(id => right.includes(id));
+  // A tab can change whether a track is declared without moving the track.
+  const retained = (from: ReturnType<typeof sharedTracks>, to: ReturnType<typeof sharedTracks>) => from.own.every(track => {
+    const [other, ...split] = to.tracks.filter(candidate => overlaps(track, candidate));
+    return other !== undefined && !split.length && from.tracks.filter(candidate => overlaps(candidate, other)).length === 1;
+  });
+  const rows = layout.rows.map((row, index) => {
+    if (row.px === undefined) return row;
+    const membership = memberships.find(({ current }) => current[index]?.complete);
+    const current = membership?.current[index];
+    if (membership?.height === undefined || !current) return row;
+    const { own } = current;
+    const held = [...current.held];
+    if (held.some(id => reserved.has(id)) || held.every(id => restored.has(id))) return row;
+    // A placed step row is restored from the whole layout, including the height and limit of a drag.
+    if (whole?.mode === 'stack' && whole.rows.some(other => other.px !== undefined && sharePanels(other.node, row.node))) return row;
+    if (membership.old.some(old => retained(old, current) && retained(current, old))) return row;
+    // The declaration has one saved height. With several standing rows, it cannot tell which row supplied that height.
+    const ids = own.flat();
+    const stands = membership.old.some(old => old.own.some(track => overlaps(track, ids)));
+    const otherStands = membership.current.some((tracks, at) => at !== index && tracks.complete);
+    if (stands && otherStands) return row;
+    const unsized = { node: row.node };
+    heights.set(unsized, membership.height);
+    return unsized;
+  });
+  return { layout: heights.size ? { mode: 'stack', rows } : layout, heights };
 }
 
 export function applyRowMinimums(state: WorkspaceState, ctx: Ctx): WorkspaceState {
@@ -483,7 +544,7 @@ export function sizeSharedSplit(state: WorkspaceState, created: string | undefin
   return { ...state, layout: { ...layout, rows } };
 }
 
-export function fitFromStack(rows: StackRow[]): FreeNode {
+export function fitFromStack(rows: readonly { node: StackRow['node']; px?: number }[]): FreeNode {
   const [first] = rows;
   if (rows.length === 1 && first) return first.node;
   const sizes = rows.map(({ px }) => px ?? NEW_ROW_HEIGHT);

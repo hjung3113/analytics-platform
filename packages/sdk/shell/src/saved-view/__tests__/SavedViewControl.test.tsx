@@ -4,7 +4,7 @@ import { House } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type GroupMember, type MenuViewPanels, type PlatformAdapter, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useTabWork, useUnsavedGuard, type UnsavedPanels } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
 import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
 import type { ViewSelectorProps } from '@ap/components';
@@ -3328,10 +3328,8 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
           const read = gateOf();
           store.getHold.set(made(store)?.id ?? '', read.promise);
           await share(user);
-          // A browser takes the focus from a button that becomes disabled; jsdom leaves it there, and blurs only an enabled one.
-          const pressed = sharePicker().getByRole<HTMLButtonElement>('button', { name: '공유 대상 저장' });
-          act(() => { pressed.disabled = false; pressed.blur(); pressed.disabled = true; });
-          expect(document.body).toHaveFocus();
+          // The pressed button is off while the view is read: the picker holds the focus for it (#4968).
+          await waitFor(() => expect(screen.getByRole('dialog', { name: '공유 대상' })).toHaveFocus());
           read.release();
           expect((await question()).getByText(fact)).toBeVisible();
           await answer(user, '취소');
@@ -3825,6 +3823,73 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
       expect(screen.queryByRole('dialog')).toBeNull();
     }
     expect(store.calls).toEqual([]);
+  }, 15_000);
+
+  it('a switch question with unsaved panels kept in tab memory reports the reason while the body is away and saves once the body returns', async () => {
+    const user = userEvent.setup();
+    const C = viewOf({ ...L1, id: 'l3', name: '셋째 뷰' } as never);
+    const store = createFakeViewStore([L1, C]);
+    const lifetime = {};
+    const listeners = new Set<() => void>();
+    let scopeGate: ReturnType<typeof gateOf> | null = null;
+    let snap = session;
+    const adapter = testAdapter({
+      session: () => snap,
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      validateScope: async () => {
+        if (scopeGate) await scopeGate.promise;
+        return { status: 'valid', grantedRooms: ['R1'] };
+      },
+    });
+    function Body() {
+      const tabWork = useTabWork<MenuViewPanels>();
+      const [made, setMade] = useState(true);
+      useSavedViewPanels({
+        value: edited, lifetime, unsaved: made ? 'easy' : null, onOpen: () => {},
+        onViewIdChange: (_id, saved) => { if (saved) setMade(false); },
+      });
+      useLayoutEffect(() => {
+        tabWork?.keep(edited, made, undefined, { graph: edited, lifetime, heldBy: null, made: made ? 'easy' : null });
+      }, [tabWork, made]);
+      return null;
+    }
+    function Screen() {
+      const { scope } = useHostPlatform();
+      return <>{scope.status === 'valid' && <Body />}<GlobalContextBar /></>;
+    }
+    window.history.replaceState(null, '', `/?scopeId=MEM&${period}`);
+    render(<I18nProvider>
+      <PlatformProvider registry={registry} adapter={adapter} savedViews={store} mainTabs>
+        <Probe /><Screen /><ToastProbe />
+      </PlatformProvider>
+    </I18nProvider>);
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+
+    scopeGate = gateOf();
+    snap = { ...session };
+    act(() => { listeners.forEach(listener => listener()); });
+    await waitFor(() => expect(platform.scope.status).toBe('validating'));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', row(C.name)));
+    await user.click(await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' }));
+    await waitFor(() => expect(toasts()).toContain('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.'));
+    expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull();
+    expect(store.calls).toEqual([]);
+
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', row(C.name)));
+    await screen.findByRole('button', { name: '새 뷰로 저장하고 이동' });
+    const release = scopeGate;
+    scopeGate = null;
+    act(() => { release.release(); });
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await user.click(screen.getByRole('button', { name: '새 뷰로 저장하고 이동' }));
+    const dialog = await screen.findByRole('dialog', { name: '뷰 저장' });
+    await user.type(within(dialog).getByLabelText('뷰 이름'), '돌아온 패널 뷰');
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${C.name}`));
+    expect(store.calls).toEqual(['save']);
+    expect([...store.rows.values()].find(v => v.name === '돌아온 패널 뷰')).toMatchObject({ kind: 'menu-view', panels: edited });
   }, 15_000);
 
   it('a switch question opened while saving is blocked saves the screen of its press once the reason clears', async () => {

@@ -80,6 +80,8 @@ export { toXlsx, type ExportHeaders } from './table/tableExport';
 export { downloadBlob } from './table/download';
 export { useWorkbookExport, WorkbookRefusal, type WorkbookExport, type WorkbookExportOptions, type WorkbookExportResult } from './table/useWorkbookExport';
 export * from './archetypes/PlatformPage';
+export { HeaderOverflowItem } from './archetypes/HeaderOverflowItem';
+export { PlatformPageBodyBoundary, PlatformPageHeadCorner, PlatformPageHeadInLine, PlatformPageOneLineHead, PlatformPageTitleLead, useHeaderOverflowDialog, type HeaderOverflowDialogControl } from './archetypes/pageHost';
 export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { DeferredStatusChangeControl, StatusChangeControl, type DeferredStatusChangeControlProps, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
@@ -106,6 +108,7 @@ export { PanelRecipeBack, PanelRecipeFrame } from './panel-recipe/PanelRecipeBac
 export { changedPanelOptions, PANEL_OPTIONS_COLLAPSE_BELOW, PanelOptionChips, PanelOptions, usePanelOptions, type PanelOption, type PanelOptionChipsProps, type PanelOptionChoice, type PanelOptionsProps, type PanelOptionValues } from './workspace/PanelOptions';
 export { PanelAddMenu, usePinnedPanels, type AnalysisPanelAddition, type AnalysisPanelDraft, type PanelAddItem, type PanelAddMenuProps } from './workspace/PanelAdd';
 export { usePanelPreview } from './workspace/panelPreview';
+export { useRestingValue } from './workspace/useRestingValue';
 export { EmbeddedPane, useWorkspacePanelRemove, type WorkspacePanelRemove } from './workspace/panelContext';
 export { AnalysisLayout, type AnalysisLayoutProps, type AnalysisSection } from './archetypes/AnalysisLayout';
 export { DrillLayout, DrillPath, ReturnLink, type DrillLayoutProps, type DrillPathProps, type DrillRecentScreen, type DrillSibling, type DrillSiblings } from './archetypes/DrillLayout';
@@ -119,7 +122,12 @@ export { QueryBarExtensionContext, QueryBarExtensionsProvider, useQueryBarExtens
 export { OrderedIntervalTrack } from './chart/OrderedIntervalTrack';
 export { ORDERED_TRACK_RESPONSE_LIMIT, type OrderedIntervalTrackProps, type OrderedTrackLane, type OrderedTrackState, type OrderedTrackItem, type OrderedTrackMarker, type OrderedTrackStatus, type OrderedTrackLoadState } from './chart/orderedIntervalTypes';
 export type { ChartExportActionsPolicy } from './chart/ChartImageCopyButton';
+export { Timeline, type TimelineProps } from './chart/Timeline';
+export type { ScreenGestureOf, TimelineGesture, TimelinePart } from './chart/timeline/timelineGestures';
+export { useTimelineView, type TimelineMove, type TimelineView, type TimelineViewState } from './chart/timeline/timelineView';
 export { LaneTimeline, type LaneTimelineProps, type LaneTimelineHandle, type TimelineLane, type TimelineSegment, type TimelineOverlay } from './chart/LaneTimeline';
+export { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePlacement, type TimelineRows, type TimelinePaint } from './chart/timelineTypes';
+export { placeTimelineBars, paintTimelineBars, sumTimelineRange, type TimelineColumns, type TimelineRowBasis, type TimelineRangeSums } from './chart/timelineCalc';
 export { useRangeBrush, RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange, type RangeBrush, type RangeBrushOptions, type RangeBrushKey } from './chart/useRangeBrush';
 export { findSequenceMatches, findRepeatedSequences, sequenceSteps, itemsInRange, SEQUENCE_MAX_LENGTH, type SequenceLane, type SequenceMatch, type SequenceMatchOptions, type RepeatedSequence, type RepeatedSequenceOptions } from './chart/sequenceMatch';
 export { Inspector, type InspectorProps, type InspectorSection } from './inspector/Inspector';
@@ -165,3 +173,4 @@ export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchR
 export { useTableSelection } from './table/useTableSelection';
 export { useRowOrderMotion } from './table/useRowOrderMotion';
 export { preloadWorkspaceEngines } from './preloadWorkspaceEngines';
+export { isProgrammaticFocus, programmaticFocus } from './dock/programmaticFocus';

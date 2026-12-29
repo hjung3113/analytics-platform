@@ -8,7 +8,7 @@ Closes #
 
 <!-- 바꾼 동작과 그 방식을 고른 이유. -->
 
-고친 문서: <!-- 고친 소유 문서들, 또는 «없음 — 이유» (PROFILE §Size and path, #2284) -->
+고친 문서: <!-- 고친 소유 문서들, 또는 «없음 — 이유» (.agents/conductor/steps/flow.md, #2284) -->
 
 ## 먼저 볼 곳 · 위험한 곳
 
@@ -22,12 +22,12 @@ Closes #
 
 <!-- 고른 안과 이유, 되돌릴 수 있는지, 공통으로 올릴지(06 §24). UI 변경은 최종 전후 캡처·승인된 시안 링크. 분리나 자문 결과가 결정에 영향을 줬으면 여기에 기록. 없으면 «없음». -->
 
-<!-- 아래 줄은 해당할 때만 주석을 지우고 채운다. PR guard가 읽는다(PROFILE §Size and path «Mechanical caps»). -->
+<!-- 아래 줄은 해당할 때만 주석을 지우고 채운다. PR guard가 읽는다(.agents/conductor/steps/flow.md «Mechanical caps»). -->
 <!-- Size: <lane|lead|owner> — <400줄·40파일을 넘어도 되는 이유> -->
 
 ## 검증
 
-<!-- 돌린 검사와 결과. CI로 확인할 수 없는 동작은 좁혀서 확인. 문서만 바꿨으면 `pnpm docs:links` (PROFILE §Verify). -->
+<!-- 돌린 검사와 결과. CI로 확인할 수 없는 동작은 좁혀서 확인. 문서만 바꿨으면 `pnpm docs:links` (.agents/conductor/steps/launch-verify.md). -->
 
 <!-- Review: <역할> <PASS|PASS-WITH-NITS|CHANGES-REQUIRED> @<리뷰한 커밋 sha> (현재 PR 변경을 검토한 통과 판정 필요. 여러 판정은 오래된 것부터. 수정 요구는 그 아래에 적힌, 현재 head를 덮는 통과 판정으로만 닫을 수 있음.) -->
 <!-- 바꾼 시험: <기존 시험 파일 — 바뀐 결정> -->

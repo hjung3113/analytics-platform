@@ -167,3 +167,16 @@ describe('the live tabs of a window (#4523)', () => {
     expect(again.result.current.tabs!.board.sheets.map(sheet => sheet.id)).toEqual(['a', 'b']);
   });
 });
+
+it('reads a tab list from a development build without restoring its record pointers', () => {
+  const hosted = { ...side, home: { tab: 'origin-list', side: null } };
+  const current = startTabs(null, { tab: 'host-list', screens: [screen('host-list'), hosted] });
+  const sheet = current.board.sheets[0]!;
+  const panes = sheet.panes.map((pane, i) => i === 1 ? { ...pane, previous: hosted } : pane);
+  const { result } = renderHook(() => useLiveTabs(OWNER));
+  act(() => { result.current.update(() => ({ ...current, board: { ...current.board, sheets: [{ ...sheet, panes }] } })); });
+  const restored = reload().result.current.tabs?.board.sheets[0]?.panes[1];
+  expect(restored).toMatchObject({ screen: side, previous: side });
+  expect(restored?.screen).not.toHaveProperty('home');
+  expect(restored?.previous).not.toHaveProperty('home');
+});

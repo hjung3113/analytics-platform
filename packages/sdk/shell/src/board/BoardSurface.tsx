@@ -22,7 +22,8 @@ import { boardWithSuccessors, canMountPaneScreen } from './boardMenus';
 import { defaultQuery, firstEmptyPane, outcomeNotice, paneActionOff, paneGlobal, paneSignals, planPaneAction, type PaneAction, type PaneActionAttempt, type PaneActionOutcome, type ReadPaneCopySource } from './paneActions';
 import { recallFocus, rememberFocus, rememberSheet } from './boardPresentation';
 import { useBoardSession } from './boardSession';
-import { GRID_GAP, PANE_HEADER_HEIGHT, PANE_BODY_MIN_HEIGHT, STACKED_PANE_MIN_HEIGHT, drawnColumns, effectiveTracks, useElementWidth, useGridHeight } from './layout';
+import { GRID_GAP, PANE_HEADER_HEIGHT, PANE_BODY_MIN_HEIGHT, STACKED_PANE_MIN_HEIGHT, drawnColumns, useElementWidth } from './layout';
+import { effectiveTracks, useGridHeight } from './gridTracks';
 import { PanePicker } from './PanePicker';
 import { PaneSplitter } from './PaneSplitter';
 import { boardText, type BoardText } from './text';
@@ -140,7 +141,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   const sheetId = sheet.id;
   const layout = layoutOf(sheet);
   const paneScreens = screens(sheet);
-  const onLeave = (href: string) => { navigate(href, { focus: 'page', via: 'board' }); };
+  const onLeave = (href: string) => navigate(href, { focus: 'page', via: 'board' });
   const copySources = useRef(new Map<string, CopySource>());
   // The menus read the sources while rendering, so a pane that becomes verified has to render them again.
   const [, setSourcesVersion] = useState(0);

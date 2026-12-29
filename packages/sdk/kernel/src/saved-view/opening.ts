@@ -236,10 +236,10 @@ export function createOpenings(before?: { readonly snapshot: () => ReadonlyMap<s
     drop(place: string): void {
       commit(place, null);
     },
-    /** O10: drop every opening belonging to a closed tab. */
-    close(tab: string): void {
+    /** O10: drop each opening whose tab record ended. */
+    dropTabs(ends: (tab: string) => boolean): void {
       for (const [place, entry] of [...byPlace]) {
-        if (entry.tab === tab) commit(place, null);
+        if (ends(entry.tab)) commit(place, null);
       }
     },
     /** Record a table group edit on the opening it began under; ignored if the opening was replaced, ended or dropped. */

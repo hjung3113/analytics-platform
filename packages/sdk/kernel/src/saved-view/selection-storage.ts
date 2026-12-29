@@ -37,9 +37,8 @@ function tabOfKey(key: string): { userId: unknown; tab: unknown } | null {
   } catch { return null; }
 }
 /** Drops what these tabs of a person kept: nothing opens them again. The caller names them, since another deployment on this origin keeps its tabs here too. */
-export function dropSelectionsOf(userId: string, tabs: ReadonlySet<string>) {
-  if (tabs.size === 0) return;
-  const isOver = (key: string) => { const of = tabOfKey(key); return of !== null && of.userId === userId && tabs.has(of.tab as string); };
+export function dropStoredSelections(userId: string, ends: (tab: string) => boolean) {
+  const isOver = (key: string) => { const of = tabOfKey(key); return of !== null && of.userId === userId && typeof of.tab === 'string' && ends(of.tab); };
   for (const key of [...memory.keys()].filter(isOver)) memory.delete(key);
   try {
     const { sessionStorage } = window;

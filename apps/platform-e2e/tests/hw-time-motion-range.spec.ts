@@ -11,6 +11,11 @@ const tab = (page: Page, id: string) => page.locator(`[data-tab-panel-id="${id}"
 const trend = (page: Page) => pane(page, 'default-trend');
 const selection = (page: Page) => page.getByRole('region', { name: '분석 선택 요약' });
 const exclusion = (page: Page, id: string) => pane(page, id).getByText(/^선택 미적용/);
+/** Mock runs of the ten PHOTO equipment on these December days: one run every seven hours on a fixed wall-clock grid (#4865). */
+const runsOn = (fromDay: number, toDay: number) => {
+  const next = (day: number) => Math.ceil((Date.UTC(2026, 11, day) - Date.UTC(2026, 8, 19, 12, 30)) / (7 * 3_600_000));
+  return 10 * (next(toDay + 1) - next(fromDay));
+};
 const detachedNotice = '선택 미적용 · 구간 분포의 연결이 해제돼 있습니다.';
 
 test('legacy and v1 workbench addresses restore the distribution link independently of the trend range', async ({ page, context }, testInfo) => {
@@ -317,7 +322,7 @@ test.describe('overwriting an undrawable Brush', () => {
       await expect.poll(async () => query(page).get('trendRange') === rangeOf(await label.innerText())).toBe(true);
       await visibleAnswers(page);
       const [from, to] = (await label.innerText()).split(' → ').map(date => Number(date.slice(3)));
-      await expect(selection(page)).toContainText(`${30 * (to! - from! + 1)}회차`);
+      await expect(selection(page)).toContainText(`· ${runsOn(from!, to!)}회차`);
       for (const id of answerIds) await expect(exclusion(page, id)).toHaveCount(0);
       await expect(next).toBeVisible();
     });
@@ -464,9 +469,8 @@ test('an in-flight range edit continues in the current answers after a verdict l
   await expect(band).toHaveAttribute('aria-valuetext', selected.replace(' → ', ' – '));
   await expect(band).toHaveAttribute('data-active', '');
   const [from, to] = selected.split(' → ').map(date => Number(date.slice(3)));
-  const runs = 30 * (to! - from! + 1);
   await visibleAnswers(page);
-  await expect(selection(page)).toContainText(`${runs}회차`);
+  await expect(selection(page)).toContainText(`· ${runsOn(from!, to!)}회차`);
   await evidence(page, testInfo, 'verdict-link-current-range');
 
   await source.getByRole('button', { name: '구간 지우기', exact: true }).click();
@@ -474,7 +478,7 @@ test('an in-flight range edit continues in the current answers after a verdict l
   await expect(band).toHaveAttribute('tabindex', '-1');
   await expect(band).not.toHaveAttribute('data-active', '');
   await visibleAnswers(page);
-  await expect(selection(page)).toContainText('240회차 · 선택 없음');
+  await expect(selection(page)).toContainText(`${runsOn(3, 10)}회차 · 선택 없음`);
 });
 
 test.describe('raw table placement and reveal', () => {

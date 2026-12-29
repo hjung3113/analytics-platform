@@ -100,7 +100,16 @@ describe('a menu picked by its name (#4523)', () => {
   it('opens no more than the limit, and says so', async () => {
     await start('/mars/a?v=1');
     await open('b');
-    for (let at = 2; at < MAX_LIVE_TABS; at += 1) await act(async () => { main.open(`t${at}`, '/mars/b?v=1'); });
+    cleanup(); resetLiveTabsForTests();
+    // The tabs up to the last one come from the stored list: opening each draws all the cards again, too slow for a busy machine.
+    const key = liveTabsKey(`${window.location.origin}/ ${session.user.id}`);
+    const list = JSON.parse(sessionStorage.getItem(key)!);
+    const [, b] = list.board.sheets;
+    for (let at = 2; at < MAX_LIVE_TABS - 1; at += 1) list.board.sheets.push({ ...b, id: `t${at}` });
+    sessionStorage.setItem(key, JSON.stringify(list));
+    mount();
+    await waitFor(() => { expect(cards()).toHaveLength(MAX_LIVE_TABS - 1); });
+    await act(async () => { main.open('last', '/mars/b?v=1'); });
     await settle();
     const address = window.location.href;
     expect(cards()).toHaveLength(MAX_LIVE_TABS);

@@ -23,6 +23,50 @@ describe('SaveViewDialog', () => {
     expect(save).not.toHaveClass('aria-disabled:opacity-50');
   });
 
+  it('applies newMenuViewBlock only while creating a new menu view, while saveBlock wins on every unit', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue({ ok: true, value: null });
+    const menuBlock = { summary: '메뉴 뷰 저장 불가', reasons: '메뉴 뷰 저장 불가' };
+    view({
+      units: ['menu-view', 'condition-set'],
+      updatable: { name: 'Alpha', unit: 'menu-view' },
+      initialMode: 'new',
+      initialName: 'My view',
+      newMenuViewBlock: menuBlock,
+      onSubmit,
+    });
+    const save = () => screen.getByRole('button', { name: '저장' });
+    expect(screen.getByText('메뉴 뷰 저장 불가')).toBeVisible();
+    expect(save()).toHaveAttribute('aria-disabled', 'true');
+    expect(save()).toHaveAccessibleDescription('메뉴 뷰 저장 불가');
+    await user.click(save());
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('radio', { name: /조건 세트/ }));
+    expect(screen.queryByText('메뉴 뷰 저장 불가')).toBeNull();
+    expect(save()).not.toHaveAttribute('aria-disabled');
+    expect(save()).not.toHaveAttribute('aria-describedby');
+    await user.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ mode: 'new', unit: 'condition-set', name: 'My view', visibility: '' }));
+
+    await user.click(screen.getByRole('radio', { name: /현재 뷰 갱신/ }));
+    expect(screen.queryByText('메뉴 뷰 저장 불가')).toBeNull();
+    expect(save()).not.toHaveAttribute('aria-disabled');
+    await user.click(save());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ mode: 'update', unit: 'condition-set', name: 'Alpha', visibility: '' }));
+
+    cleanup();
+    const allBlock = { summary: '전체 저장 불가', reasons: '전체 저장 불가' };
+    view({ units: ['menu-view', 'condition-set'], initialMode: 'new', initialName: 'My view', saveBlock: allBlock, newMenuViewBlock: menuBlock, onSubmit });
+    expect(screen.getByText('전체 저장 불가')).toBeVisible();
+    expect(screen.queryByText('메뉴 뷰 저장 불가')).toBeNull();
+    expect(save()).toHaveAttribute('aria-disabled', 'true');
+    expect(save()).toHaveAccessibleDescription('전체 저장 불가');
+    await user.click(screen.getByRole('radio', { name: /조건 세트/ }));
+    expect(screen.getByText('전체 저장 불가')).toBeVisible();
+    expect(save()).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('shows the apply-then-save notice only when a draft exists', () => {
     view({ hasDraft: true });
     expect(screen.getByRole('note')).toHaveTextContent('적용 뒤 저장');

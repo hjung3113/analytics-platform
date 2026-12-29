@@ -20,8 +20,8 @@ export type OpenView = {
   /** The screens it was handed to, by their entry. A tab that comes back is another entry: until the view is handed to it, nothing is saved there. */
   readonly takenBy: WeakSet<object>;
   readonly scopeId: string | null;
-  /** The session's at the time. A renewal starts the panels again, so until the view hands them out anew nothing is saved over it (#4733). */
-  readonly revision: number;
+  /** The last revision that admitted this view for this screen. */
+  revision: number;
   view: OpenableView;
   /** The version an overwrite is sent at: the oldest one that anything on the screen is from. It is older than `view` where a tab came back with conditions of its own. */
   version: number;
@@ -47,6 +47,8 @@ export type RunningOverwrite = {
   readonly panels: unknown;
   /** The panel arrangement token when the save started, so a returning tab with the same kept panels continues this record (#4523). */
   readonly lifetime?: object;
+  /** Session revision in which the overwrite started. */
+  readonly revision: number;
   /** What it stored, once that is answered. */
   stored: Pick<OpenView, 'view' | 'version'> | null;
 };
@@ -62,6 +64,10 @@ export function createOpenRecords(before: readonly OpenView[] = [], beforeOpenin
     Object.assign(open, { view, version: view.version, refusedVersion: null, onlyVersion: false });
     for (const sentAt of open.ahead.keys()) if (sentAt < open.version) open.ahead.delete(sentAt);
     if (byPlace.get(open.place) === open && !records.ended) keepOpenVersion(open.keptAt, view.id, view.version);
+  };
+  const closeOpen = (open: OpenView) => {
+    if (open.running) open.closed = true;
+    else byPlace.delete(open.place);
   };
   const records = {
     openings,
@@ -88,8 +94,8 @@ export function createOpenRecords(before: readonly OpenView[] = [], beforeOpenin
       open.ahead.set(sentAt, view);
       for (let next = open.ahead.get(open.version); next && keepsContent(open, next); next = open.ahead.get(open.version)) raise(open, next);
     },
-    run(open: OpenView, panels: unknown, lifetime?: object): RunningOverwrite {
-      open.running = { panels, ...(lifetime !== undefined && { lifetime }), stored: null };
+    run(open: OpenView, panels: unknown, revision: number, lifetime?: object): RunningOverwrite {
+      open.running = { panels, revision, ...(lifetime !== undefined && { lifetime }), stored: null };
       return open.running;
     },
     /** The running overwrite of the record has ended; `view` is what it stored, null where it stored nothing. */
@@ -102,10 +108,14 @@ export function createOpenRecords(before: readonly OpenView[] = [], beforeOpenin
       if (open.closed && byPlace.get(open.place) === open) byPlace.delete(open.place);
     },
     drop(place: string) { byPlace.delete(place); },
-    /** A live tab was closed: opened again, it starts as after a reload. */
-    close(tab: string) {
-      for (const open of [...byPlace.values()]) if (open.tab === tab) { if (open.running) open.closed = true; else byPlace.delete(open.place); }
-      openings.close(tab);
+    /** A closed tab may finish its overwrite; eviction retires the open record even if the write is still running. */
+    end(ends: (tab: string) => boolean, closing: boolean) {
+      for (const open of byPlace.values()) {
+        if (!ends(open.tab)) continue;
+        if (closing) closeOpen(open);
+        else byPlace.delete(open.place);
+      }
+      openings.dropTabs(ends);
     },
   };
   return records;

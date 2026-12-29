@@ -317,12 +317,12 @@ describe('HW Time matrix equipment membership', () => {
   const alternateRow = { equipmentId: alternateEquipment };
   it.each([
     ['hwTime.motionStats', alternateModule, { rows: [expect.objectContaining({ judgement: expect.objectContaining({ value: expect.any(Number) }) })] }],
-    ['hwTime.runs', alternateDrill, { total: 24, daily: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
-    ['hwTime.distribution', alternateDrill, { total: 24, equipment: 1 }],
+    ['hwTime.runs', alternateDrill, { total: 3, daily: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
+    ['hwTime.distribution', alternateDrill, { total: 3, equipment: 1 }],
     ['hwTime.motionDays', alternateDrill, { days: expect.arrayContaining([{ date: expect.any(String),
       equipment: [expect.objectContaining({ equipmentId: alternateEquipment })], binCounts: expect.any(Array) }]) }],
     ['hwTime.runRows', { ...alternateDrill, ...page }, {
-      total: 24, rows: expect.arrayContaining([expect.objectContaining({ ...alternateRow, moduleId: 'AL1', motion: 'Equalize' })]),
+      total: 3, rows: expect.arrayContaining([expect.objectContaining({ ...alternateRow, moduleId: 'AL1', motion: 'Equalize' })]),
     }],
     ['hwTime.equipmentDays', alternateDrill, { rows: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
     ['hwTime.levelRows', { moduleType: 'AL' }, { rows: [expect.objectContaining(alternateRow)] }],

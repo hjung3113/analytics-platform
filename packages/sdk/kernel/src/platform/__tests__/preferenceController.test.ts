@@ -3,6 +3,7 @@ import type { JsonValue, PreferencesSnapshot } from '@ap/contracts';
 import { memoryStorage, testAdapter, testSession } from '../../testing';
 import { createPreferenceController, importFits } from '../preferenceController';
 import { collectLegacyPreferences, strictTablePreferences } from '../preferenceLegacy';
+import { expectTableEditsReported } from './expectTableEditsReported';
 
 const fakeSha = async (text: string) => Array.from(text).reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1_000_000_007, 7).toString(16).padStart(64, '0');
 const ok = (data: PreferencesSnapshot) => ({ outcome: 'ok' as const, data, assessments: [], trust: null, correlationId: 'c' });
@@ -532,5 +533,224 @@ describe('intent order during a delayed refresh (C5)', () => {
       expect.soft(active.get('recents')).toEqual([a2, other]);
       expect.soft(f.server().recents).toEqual([a2, other]);
     } finally { release(); active.stop(); }
+  });
+});
+
+
+it('V1: a return after queueing and before dispatch guards the table edit', async () => {
+  const hash = `columns:h1_${await fakeSha('raw')}`;
+  const f = fixture({ importedAt: '2026-10-01T00:00:00Z', server: { [hash]: { width: 100 } } });
+  const c = make(f);
+  c.start();
+  await flushAll();
+  let release!: () => void;
+  f.gate.read = new Promise(resolve => { release = resolve; });
+  try {
+    const unsubscribe = c.subscribe(() => {
+      if ((c.get(hash) as { width: number }).width !== 180) return;
+      unsubscribe();
+      queueMicrotask(c.refresh);
+    });
+    c.updateTable?.('raw', value => ({ ...value as object, width: 180 }));
+    await flushAll();
+    expect(c.get(hash)).toEqual({ width: 180 });
+    expect(f.calls).toEqual(['read', 'read']);
+    expect(f.patches).toEqual([]);
+    release();
+    await flushAll();
+    expect(f.server()[hash]).toEqual({ width: 180 });
+    expect(f.patches).toHaveLength(1);
+  } finally {
+    release();
+    c.stop();
+  }
+});
+
+describe('#4932 preference scheduling', () => {
+  const importedAt = '2026-10-01T00:00:00Z';
+  const resize = (value: JsonValue | undefined) => ({ ...value as object, width: 180 });
+
+  it.each(['stored', 'replacement', 'later edit', 'changed', 'refused'] as const)('reconciles a failed table attempt on the next good read (%s)', async outcome => {
+    const hash = `columns:h1_${await fakeSha('raw')}`;
+    const f = fixture({ importedAt, server: { [hash]: { width: 100 } } });
+    const c = make(f);
+    c.start();
+    await flushAll();
+    const save = f.adapter.patchPreferences;
+    const patch = vi.spyOn(f.adapter, 'patchPreferences').mockImplementationOnce(async body => {
+      if (outcome !== 'refused') await save(body);
+      return bad();
+    });
+    await c.updateTable?.('raw', resize);
+    await flushAll();
+    expectTableEditsReported(c, hash);
+    expect(c.state().failure).toBe('write');
+    if (outcome === 'changed') await save({ set: { [hash]: { width: 180, hidden: ['b'] } } });
+    const next = outcome === 'replacement' ? make(f) : c;
+    if (next !== c) {
+      c.stop();
+      next.start();
+    } else if (outcome === 'later edit') {
+      await next.updateTable?.('raw', value => ({ ...value as object, hidden: ['b'] }));
+    } else next.retry();
+    await flushAll();
+    expectTableEditsReported(next, hash);
+    const expected = outcome === 'changed' || outcome === 'later edit' ? { width: 180, hidden: ['b'] } : { width: 180 };
+    expect(next.get(hash)).toEqual(expected);
+    expect(f.server()[hash]).toEqual(expected);
+    expect(patch.mock.calls.map(([body]) => body)).toEqual([
+      { set: { [hash]: { width: 180 } } },
+      ...((outcome === 'changed' || outcome === 'refused' || outcome === 'later edit') ? [{ set: { [hash]: expected } }] : []),
+    ]);
+    expect(next.state().failure).toBeNull();
+    expect(next.untold()).toBe(false);
+    next.stop();
+  });
+
+  it('S1 and S6: sends a queued setting before a remembered return whose read fails', async () => {
+    const f = fixture({ importedAt });
+    const c = make(f);
+    c.start();
+    await flushAll();
+
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const patch = f.adapter.patchPreferences;
+    vi.spyOn(f.adapter, 'patchPreferences').mockImplementationOnce(async body => {
+      await gate;
+      return patch(body);
+    });
+    vi.spyOn(f.adapter, 'readPreferences').mockImplementationOnce(async () => {
+      f.calls.push('read');
+      return bad();
+    });
+    c.set('lang', 'ko');
+    await flushAll();
+    c.refresh();
+    c.set('theme', { mode: 'dark' });
+    finish();
+    await flushAll();
+
+    expect(f.calls).toEqual(['read', 'patch', 'patch', 'read']);
+    expect(f.patches).toEqual([{ set: { lang: 'ko' } }, { set: { theme: { mode: 'dark' } } }]);
+    expect(f.server()).toEqual({ lang: 'ko', theme: { mode: 'dark' } });
+    expectTableEditsReported(c, (await c.tableKey('raw'))!);
+    c.stop();
+  });
+
+  it('S1 and S3: an ordinary PATCH overtakes a return GET and the table uses the next GET', async () => {
+    const hash = `columns:h1_${await fakeSha('raw')}`;
+    const f = fixture({ importedAt, server: { [hash]: { width: 100 } } });
+    const c = make(f);
+    c.start();
+    await flushAll();
+
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    vi.spyOn(f.adapter, 'readPreferences').mockImplementationOnce(async () => {
+      f.calls.push('read');
+      const values = f.server();
+      await gate;
+      return ok({ values, importedAt });
+    });
+    c.refresh();
+    await c.updateTable?.('raw', resize);
+    c.set('lang', 'ko');
+    await flushAll();
+    expect(f.calls).toEqual(['read', 'read', 'patch']);
+    expect(f.patches).toEqual([{ set: { lang: 'ko' } }]);
+
+    await f.adapter.patchPreferences({ set: { [hash]: { width: 100, hidden: ['b'] } } });
+    finish();
+    await flushAll();
+    expect(f.calls).toEqual(['read', 'read', 'patch', 'patch', 'read', 'patch']);
+    expect(f.patches).toEqual([
+      { set: { lang: 'ko' } },
+      { set: { [hash]: { width: 100, hidden: ['b'] } } },
+      { set: { [hash]: { width: 180, hidden: ['b'] } } },
+    ]);
+    expect(f.server()).toEqual({ lang: 'ko', [hash]: { width: 180, hidden: ['b'] } });
+    expectTableEditsReported(c, hash);
+    c.stop();
+  });
+
+  it.each(['retry', 'ordinary edit', 'table edit'] as const)('S2, S5 and S7: a table save leaves a failed favorite waiting for %s', async trigger => {
+    const hash = `columns:h1_${await fakeSha('raw')}`;
+    const f = fixture({ importedAt, server: { favorites: ['old'], [hash]: { width: 100 } } });
+    const c = make(f);
+    const b = createPreferenceController({ adapter: testAdapter({
+      session: f.adapter.session, readPreferences: f.adapter.readPreferences, patchPreferences: f.adapter.patchPreferences,
+    }), userId: 'u1', sha256: fakeSha, storage: () => f.store });
+    c.start();
+    b.start();
+    await flushAll();
+
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const refused: unknown[] = [];
+    vi.spyOn(f.adapter, 'patchPreferences').mockImplementationOnce(async body => {
+      refused.push(body);
+      await gate;
+      return bad();
+    });
+    c.update('favorites', () => ['old', 'a']);
+    await flushAll();
+    b.update('favorites', () => ['old', 'b']);
+    await flushAll();
+    c.refresh();
+    await c.updateTable?.('raw', resize);
+    finish();
+    await flushAll();
+
+    expect(refused).toEqual([{ set: { favorites: ['old', 'a'] } }]);
+    const saved = [{ set: { favorites: ['old', 'b'] } }, { set: { [hash]: { width: 180 } } }];
+    expect(f.patches).toEqual(saved);
+    expect(f.server()).toEqual({ favorites: ['old', 'b'], [hash]: { width: 180 } });
+    expect(c.state().failure).toBe('write');
+    expect(c.untold()).toBe(true);
+    expectTableEditsReported(c, hash);
+    await flushAll();
+    expect(f.patches).toEqual(saved);
+
+    const extra = trigger === 'ordinary edit' ? { theme: { mode: 'dark' } }
+      : trigger === 'table edit' ? { [hash]: { width: 200 } } : {};
+    if (trigger === 'retry') c.retry();
+    else if (trigger === 'ordinary edit') c.set('theme', { mode: 'dark' });
+    else await c.updateTable?.('raw', () => ({ width: 200 }));
+    await flushAll();
+    expect(f.patches).toEqual([...saved, { set: { favorites: ['old', 'a'], ...extra } }]);
+    expect(f.server()).toEqual({ favorites: ['old', 'a'], [hash]: { width: 180 }, ...extra });
+    expect(c.state().failure).toBeNull();
+    expect(c.untold()).toBe(false);
+    expectTableEditsReported(c, hash);
+    b.stop();
+    c.stop();
+  });
+
+  it.each(['success', 'failure'] as const)('S3 and S4: the first resize after a failed clean return starts one read (%s)', async outcome => {
+    const hash = `columns:h1_${await fakeSha('raw')}`;
+    const initial = { [hash]: { width: 100, hidden: ['b'] } };
+    const f = fixture({ importedAt, server: initial });
+    const c = make(f);
+    c.start();
+    await flushAll();
+    const read = vi.spyOn(f.adapter, 'readPreferences').mockResolvedValueOnce(bad());
+    c.refresh();
+    await flushAll();
+    expect(c.state().failure).toBeNull();
+    if (outcome === 'failure') read.mockResolvedValueOnce(bad());
+    await c.updateTable?.('raw', resize);
+    await flushAll();
+    await flushAll();
+
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(c.get(hash)).toEqual({ width: 180, hidden: ['b'] });
+    const updated = { [hash]: { width: 180, hidden: ['b'] } };
+    expect(f.patches).toEqual(outcome === 'success' ? [{ set: updated }] : []);
+    expect(f.server()).toEqual(outcome === 'success' ? updated : initial);
+    expect(c.state().failure).toBe(outcome === 'success' ? null : 'write');
+    expect(c.untold()).toBe(outcome === 'failure');
+    expectTableEditsReported(c, hash);
+    c.stop();
   });
 });

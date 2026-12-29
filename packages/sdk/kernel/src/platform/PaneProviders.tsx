@@ -8,7 +8,7 @@ import { createDraftStore, type DraftStore } from '../query/draft-state';
 import type { RecentScreensStore } from '../context/recentScreens';
 import { enterPane } from '../links/detail-expansion';
 import { withPagePreset } from '../registry/registry';
-import { keepCarried, routeKey } from './tab-stamp';
+import { keepCarried, routeKey, sidePlace } from './tab-stamp';
 import { useTabKey } from './useMainTab';
 import { AppContext, MainTabContext, SideScreenContext, type CommitOptions, type PaneWriteKind, type ScreenNavigationOptions, type ScreenSource } from './contexts';
 import { useControlledScreen } from './useScreenState';
@@ -23,8 +23,8 @@ export type PaneScreen = {
 export type CarriedPeriod = { menuId: string; before: { from: string | null; to: string | null } };
 
 type PaneStores = { draft: DraftStore; availability: ReturnType<typeof createAnalysisSelectionAvailability> };
-/** Navigation options that act only on the main screen: its history entry, address fragment, leave guard and usage trail. */
-type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden';
+/** Navigation options that act only on the main screen: its history entry, address fragment, leave guard, usage trail and its place in front. */
+type MainOnlyOption = 'keepFragment' | 'via' | 'carryProof' | 'guard' | 'restoreHidden' | 'onShown';
 /** Every other option has to be named where a pane writes its own route, so one that is dropped, or a new one, fails the typecheck. */
 type PaneWriteOptions = { [K in Exclude<keyof ScreenNavigationOptions, 'replace' | MainOnlyOption>]-?: ScreenNavigationOptions[K] | undefined };
 const PaneStoresContext = createContext<ReadonlyMap<string, PaneStores> | null>(null);
@@ -88,9 +88,9 @@ const noSubscribe = () => () => {};
  * The screen beside the main screen's first one (ADR-0190): a pane whose screen lives in the history entry. A write is one Back step at
  * the same address, or a replace. Unlike a board pane, a write that would drop unsaved input waits for the person's answer. Draws nothing
  * while no screen is beside, and throws without `mainTabs`. The caller admits `useMainTab().side` first, under the preconditions of `PaneScreenProvider`. `onLeave` gets
- * a destination that cannot be drawn in a pane.
+ * a destination that cannot be drawn in a pane; it answers `false` when the host did not go there, and the link then reports no move.
  */
-export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, children }: { side?: string; paneLabel?: string; onLeave: (href: string) => void; children: ReactNode }) {
+export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, children }: { side?: string; paneLabel?: string; onLeave: (href: string) => unknown; children: ReactNode }) {
   const tabs = useContext(MainTabContext);
   const screenKey = useTabKey();
   const item = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => {
@@ -114,7 +114,7 @@ export function SideScreenProvider({ side: sideProp, paneLabel, onLeave, childre
   if (!side || sideId === null) return null;
   const paneId = sideId === 'side' ? `side:${screenKey}` : `side:${screenKey}:${sideId}`;
   return <SideScreenContext.Provider value={sideId}>
-    <PaneScreenBody key={paneId} paneId={paneId} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs.sideRecent(screenKey, sideId)} onLeave={onLeave}>{children}</PaneScreenBody>
+    <PaneScreenBody key={paneId} paneId={paneId} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs.sideRecent(screenKey, sidePlace(sideId))} onLeave={onLeave}>{children}</PaneScreenBody>
   </SideScreenContext.Provider>;
 }
 
@@ -123,7 +123,7 @@ type PaneWrite = (next: PaneScreen, how: 'push' | 'replace', step: {
   kind: PaneWriteKind; amends?: boolean; run?: () => boolean; admit: () => void; onWritten?: () => void;
 }) => boolean;
 type PaneProps = {
-  paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => void;
+  paneId: string; /** Caption for a detail panel opened from this pane (`칸 2 · 메뉴`); read back as `usePlatform().paneLabel`. */ paneLabel?: string; screen: PaneScreen; write: PaneWrite; onLeave: (href: string) => unknown;
   /** What is shown at the time of the call, null once this pane's screen is not. Absent, the pane keeps its unanswered proposals itself. */
   readLive?: () => PaneScreen | null;
   /** The record of what was seen here; a board pane keeps none. */
@@ -225,8 +225,7 @@ function PaneScreenBody({ paneId, paneLabel, screen, write, readLive, recentStor
         navigation.advance(path + query, options?.focus);
       } });
     }
-    latest.current(href);
-    return true;
+    return latest.current(href) !== false;
   }, [navigation, url, readAddress, commit, matchRoute, canOpen, registry, write]);
 
   useEffect(() => app.internal.selectionPortCache.retain(`pane:${paneId}`), [app.internal.selectionPortCache, paneId]);

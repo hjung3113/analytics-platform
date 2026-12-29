@@ -168,7 +168,7 @@ describe('the main screen tab in the address (#4523)', () => {
     const length = window.history.length;
     act(() => { tabs.setSide(side[0]!); });
     expect(window.history.length).toBe(length + 1);
-    expect(stamp()?.side).toEqual(side);
+    expect(stamp()?.side).toEqual([{ ...side[0], id: tabs.sides[0]!.id }]);
     expect(visit.isCurrent()).toBe(true);
     await go(-1);
     expect(stamp()?.side).toEqual([]);
@@ -542,7 +542,7 @@ describe('the main screen tab in the address (#4523)', () => {
     turnShort(logical, createBrowserLocation(), before => { if (!opened) opened = before.tabs.setSide(side[0]!); });
     expect([opened, platform.url]).toEqual([true, logical]);
     act(() => { platform.navigate('/mars/other'); });
-    expect(stamp()?.side).toEqual(side);
+    expect(stamp()?.side).toEqual([{ ...side[0], id: tabs.sides[0]!.id }]);
   });
 
   it('shows the address a new address mode reads although a write that failed meanwhile numbered the entry', () => {

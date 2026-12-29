@@ -59,6 +59,8 @@
 | §13 (24) | EntityPicker | [13-24-entitypicker.md](components/13-24-entitypicker.md) |
 | §13 (25) | PersonPicker | [13-25-personpicker.md](components/13-25-personpicker.md) |
 | §13 (26) | Domain Component | [13-26-domain-component.md](components/13-26-domain-component.md) |
+| §13 (27) | PanelWorkspace primary strip | [13-27-panelworkspace-primary-strip.md](components/13-27-panelworkspace-primary-strip.md) |
+| §13 (28) | PanelWorkspace resting panels | [13-28-panelworkspace-resting-panels.md](components/13-28-panelworkspace-resting-panels.md) |
 | §14 | 14. Platform Component Promotion Rule | [14-platform-component.md](components/14-platform-component.md) |
 | §15 (1) | Static Table selection | [15-01-static-table-selection.md](components/15-01-static-table-selection.md) |
 | §15 (2) | PlatformDataTable features | [15-02-platformdatatable-features.md](components/15-02-platformdatatable-features.md) |

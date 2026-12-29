@@ -8,6 +8,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
+import { wakesBeforePaint } from '../dock/wakeBeforePaint';
 import { dockPanelRevealDeferred, observeDockPanelGeometry } from '../dock/panelGeometry';
 import { itemAt } from '../itemAt';
 import { isOptionObject, sameDrawing } from './chartDrawing';
@@ -25,6 +26,7 @@ import { createEngine } from './engineClose';
 import { endBrushDrag } from './brushDrag';
 import { hasForeignMedia, mediaEntries, readPersonState, textWidthsChanged, watchBrush, writePersonState, type PersonState } from './environmentRedraw';
 import { gatePaint, redrawText, refreshReducedPaint, repaintText } from './chartMotion';
+import { markDrawnOption } from './usePlotFit';
 import { onFirstHover, splitHover } from './hoverLayer';
 import { observe, observing } from '../observation';
 
@@ -606,6 +608,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
           takeLateText(redrawText, { newOption: true });
           // Ahead of the engine call, whose own events can already ask for a `restore`.
           applied.current = { resolved: next, envKey, input: option, theme, brushCursor };
+          markDrawnOption(instance, option);
           let drawn = false;
           try {
             drawn = applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush || environment, carry: environment && finishedAreas.current ? { finished: finishedAreas.current, cursor: keptCursor } : undefined });
@@ -640,6 +643,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
         cancelOptionFrame();
         pendingOption.current = false;
         applied.current = { resolved: previous ? previous.resolved : next, envKey, input: option, theme, brushCursor };
+        markDrawnOption(instance, option);
       }
     } else {
       cancelOptionFrame();
@@ -875,7 +879,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const shown = visible && !wasVisible.current;
     wasVisible.current = visible;
     if (shown && dockPanelRevealDeferred(el.current)) return;
-    draw({ flush: shown });
+    // A panel that rested comes into view, or is printed, in this very frame.
+    const paint = applied.current && wakesBeforePaint() ? chart.current?.paint : undefined;
+    if (paint) paint.settled(() => { draw({ flush: true }); });
+    else draw({ flush: shown });
   }, [draw, visible, settled, themeRevision]);
 
   // After the draw above, which already took the font if it ran. A size, an option or a dock reveal that waits has its own draw.

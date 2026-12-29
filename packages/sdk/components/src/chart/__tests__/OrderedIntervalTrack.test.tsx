@@ -55,7 +55,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'PointerEvent',
     class extends MouseEvent {
-      pointerId = 1;
+      pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; }
     },
   );
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
@@ -427,6 +428,36 @@ it('selects a hit, cancels pointer drags, and offers pointer brush alongside key
   fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
   fireEvent.pointerDown(canvas, { clientX: 205, clientY: 12, button: 0 });
   fireEvent.pointerUp(canvas, { clientX: 350, clientY: 12 });
+  expect(screen.getByRole('button', { name: '선택 구간 확대' })).toBeVisible();
+});
+it.each(['pointerCancel', 'lostPointerCapture'] as const)('keeps the range of the first finger when a second one comes down, lifts and ends with %s', end => {
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+  const canvas = screen.getByRole('img');
+  const zoom = () => screen.queryByRole('button', { name: '선택 구간 확대' });
+  const held = new Set<number>();
+  Object.assign(canvas, { setPointerCapture: (id: number) => held.add(id), hasPointerCapture: (id: number) => held.has(id), releasePointerCapture: (id: number) => held.delete(id) });
+  fireEvent.pointerDown(canvas, { clientX: 205, clientY: 12, button: 0, pointerId: 1 });
+  fireEvent.pointerDown(canvas, { clientX: 400, clientY: 12, button: 0, pointerId: 2 });
+  fireEvent.pointerUp(canvas, { clientX: 500, clientY: 12, pointerId: 2 });
+  fireEvent[end](canvas, { pointerId: 2 });
+  expect(zoom()).toBeNull();
+  expect([...held]).toEqual([1]);
+  fireEvent.pointerUp(canvas, { clientX: 350, clientY: 12, pointerId: 1 });
+  expect(zoom()).toBeVisible();
+});
+it.each(['the window loses focus', 'the canvas no longer holds the pointer'])('picks a range with the next press when a release never came and %s', how => {
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+  const canvas = screen.getByRole('img');
+  const held = new Set<number>();
+  Object.assign(canvas, { setPointerCapture: (id: number) => held.add(id), hasPointerCapture: (id: number) => held.has(id), releasePointerCapture: (id: number) => held.delete(id) });
+  fireEvent.pointerDown(canvas, { clientX: 205, clientY: 12, button: 0, pointerId: 1 });
+  if (how === 'the window loses focus') fireEvent.blur(window);
+  else held.clear();
+  expect(held.size).toBe(0);
+  fireEvent.pointerDown(canvas, { clientX: 205, clientY: 12, button: 0, pointerId: 2 });
+  fireEvent.pointerUp(canvas, { clientX: 350, clientY: 12, pointerId: 2 });
   expect(screen.getByRole('button', { name: '선택 구간 확대' })).toBeVisible();
 });
 it.each([true, false])('drops the held drag on Escape, so its release neither pans nor selects (range selection on: %s) (#4531)', brush => {
