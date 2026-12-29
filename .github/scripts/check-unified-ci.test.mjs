@@ -1015,3 +1015,87 @@ test('every workflow that checks out code sets git HTTP low-speed timeouts witho
   assert.ok(checked.length > 0, 'at least one workflow that checks out code must be checked');
   assert.deepEqual(violations, []);
 });
+
+// #5083: every guard, test-count, boundary-fixture, lint, and SDK tarball command stays in `Platform static`
+// when independent commands run side by side, and conditional branches keep their exact conditions.
+test('Platform static keeps every guard, lint, boundary, test-count and SDK tarball command', () => {
+  const staticSteps = parse(workflow).jobs['platform-static'].steps;
+  const lines = new Set(
+    staticSteps
+      .flatMap((step) => (typeof step.run === 'string' ? step.run.split('\n') : []))
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith('#')),
+  );
+  const required = [
+    'node .github/scripts/check-platform-turbo-scope.mjs',
+    'node .github/scripts/check-platform-turbo-scope.mjs --self-test',
+    'node .github/scripts/check-turbo-cross-reads.mjs',
+    'node .github/scripts/check-turbo-cross-reads.mjs --self-test',
+    'node --test apps/platform-e2e/contract-reporter.test.ts',
+    "node --test 'apps/platform-e2e/scripts/perf/*.test.mjs'",
+    'node .github/scripts/classify-changes.mjs --self-test',
+    'node .github/scripts/pr-guard.mjs --self-test',
+    'node .github/scripts/select-e2e.mjs --self-test',
+    'node .github/scripts/e2e-shard.mjs --self-test',
+    'node .github/scripts/last-green-main-sha.mjs --self-test',
+    'node .github/scripts/ci-run-metrics.mjs --self-test',
+    'node .github/scripts/ci-failure-summary.mjs --self-test',
+    'bash .github/scripts/e2e-verdict.sh --self-test',
+    'bash .github/scripts/require-success.sh --self-test',
+    'node --test apps/platform-e2e/tests-kit/*.test.mjs',
+    'node --test tooling/scripts/quality-report.test.mjs',
+    'node --test tooling/scripts/test-proof.test.mjs',
+    'node --test tooling/scripts/test-faults.test.mjs',
+    'node --test tooling/scripts/test-count.test.mjs',
+    'node --test tooling/scripts/show-and-pick.test.mjs',
+    'node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs',
+    'node --test tooling/test-support/node-project-setup.test.mjs',
+    'node --test tooling/test-support/vm-project-setup.test.mjs',
+    'node --test tooling/test-support/late-timers-setup.test.mjs',
+    'node --test tooling/test-support/test-limits.test.mjs',
+    'node --test .github/scripts/side-by-side.test.mjs',
+    'node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME"',
+    'node tooling/scripts/test-count.mjs --event "$EVENT_NAME"',
+    'node tooling/architecture/check-boundaries.test.mjs',
+    'node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs',
+    'pnpm lint',
+    'pnpm sdk:pack --out "$out"',
+    'pnpm sdk:consumer-check "$out"',
+    'node tooling/sdk/sdk-consumer-negatives.mjs "$out"',
+    'node tooling/sdk/sdk-kit.mjs --tarballs "$out"',
+    'node tooling/sdk/sdk-kit-check.mjs "$out"',
+    'node tooling/sdk/sdk-kit-offline.mjs "$out"',
+  ];
+  const missing = required.filter((cmd) => !lines.has(cmd));
+  assert.deepEqual(missing, [], `missing commands from platform-static:\n${missing.join('\n')}`);
+  const scriptsTestLine = [...lines].find((line) => line.startsWith('node --test .github/scripts/check-unified-ci.test.mjs '));
+  assert.ok(scriptsTestLine, 'missing .github/scripts node --test line');
+  for (const file of ['check-ci-scope.test.mjs', 'check-ci-lists.test.mjs', 'check-doc-links.test.mjs', 'pages-site.test.mjs']) {
+    assert.ok(scriptsTestLine.includes(`.github/scripts/${file}`), `missing ${file} on .github/scripts node --test line`);
+  }
+
+  // Verify the combined lint/test-count/boundary step feeds the exact expected commands for each event and ARCH_SELF_TESTS state.
+  const combined = staticSteps.find((step) => step.name === 'Lint, test count ratchet and server boundary fixtures');
+  assert.ok(combined, 'missing combined lint/test-count/boundary step');
+  assert.equal(combined.if, "${{ env.DOCS_ONLY != 'true' }}");
+  const dir = mkdtempSync(join(tmpdir(), 'static-combined-'));
+  try {
+    writeFileSync(join(dir, 'node'), '#!/bin/sh\ncat\n', { mode: 0o755 });
+    for (const [EVENT_NAME, ARCH_SELF_TESTS, expected] of [
+      ['pull_request', 'true', ['pnpm lint', 'node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs', 'node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME"', 'node tooling/architecture/check-boundaries.test.mjs']],
+      ['pull_request', 'false', ['pnpm lint', 'node tooling/scripts/test-count.mjs --check --event "$EVENT_NAME"']],
+      ['push', 'true', ['pnpm lint', 'node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs', 'node tooling/scripts/test-count.mjs --event "$EVENT_NAME"', 'node tooling/architecture/check-boundaries.test.mjs']],
+      ['push', 'false', ['pnpm lint', 'node tooling/scripts/test-count.mjs --event "$EVENT_NAME"']],
+    ]) {
+      const run = spawnSync('bash', ['-e', '-c', combined.run], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EVENT_NAME, ARCH_SELF_TESTS },
+      });
+      assert.equal(run.status, 0, run.stderr);
+      const emitted = run.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+      assert.deepEqual(emitted, expected, JSON.stringify({ EVENT_NAME, ARCH_SELF_TESTS }));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
