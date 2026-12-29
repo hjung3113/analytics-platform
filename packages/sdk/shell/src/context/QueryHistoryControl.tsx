@@ -3,7 +3,7 @@ import type { GlobalContext, Pair } from '@ap/contracts';
 import { useI18n, useMessages, useQueryDraft } from '@ap/kernel';
 import { drillHistorySummary, useHostPlatformSelector, useQueryHistory, type QueryHistoryRow } from '@ap/kernel/host';
 import { formatQuerySummary, useQueryBarExtension } from '@ap/components';
-import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, isFocusUnclaimed, useRowFocus } from '@ap/ui';
+import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, isFocusUnclaimed, useRowRemoval } from '@ap/ui';
 import { CONDITION_MESSAGES } from './text';
 import { QueryBarTools } from './queryBarTools';
 
@@ -50,7 +50,7 @@ function HistorySession() {
     else { setInternalOpen(value); if (value) openHistory(); }
   };
   const list = useRef<HTMLDivElement>(null);
-  const removeFocus = useRowFocus(list);
+  const removal = useRowRemoval(list);
   const clearButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const confirmationFocus = useRef<'cancel' | 'clear' | 'list' | null>(null);
@@ -129,7 +129,7 @@ function HistorySession() {
               <span className="block text-text-muted">{time(row.lastAppliedAt)}</span>
               {row.status === 'unavailable' && <span>{row.reason === 'invalid' ? m('historyRowInvalidReason') : m('historyRowForbiddenReason')}</span>}
             </button>
-            <Button ref={removeFocus} type="button" variant="ghost" size="toolbar" aria-label={m('historyRemoveRowLabel', { index: index + 1 })} onClick={() => { void history.remove(row.id); }}>{m('historyRemove')}</Button>
+            <Button ref={removal.control(row.key)} type="button" variant="ghost" size="toolbar" aria-label={m('historyRemoveRowLabel', { index: index + 1 })} onClick={() => { void history.remove(row.id); }}>{m('historyRemove')}</Button>
           </div>;
         })}
       </div>

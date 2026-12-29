@@ -1020,3 +1020,27 @@ it.each([
   if (first === 'dialog') await act(async () => { left(); });
   expect(screen.getByRole('button', { name: target })).toHaveFocus();
 });
+
+it('hands focus to the next file when the confirmed row leaves before the delete answers', async () => {
+  const next = { ...existing, id: 'file-1', fileName: 'next.csv' };
+  const result = deferred<ActionResult<unknown>>();
+  const remove = vi.fn(() => result.promise);
+  const view = (files: typeof existing[]) => <I18nProvider><PlatformProvider registry={registry} adapter={deleteAdapter}>
+    {deleteRegion(remove, { files })}
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(view([existing, next]));
+  const nextButton = screen.getByRole('button', { name: 'next.csv 삭제' });
+  const dialog = await openDelete();
+  const reason = dialog.getByRole('textbox', { name: /사유/ });
+  fireEvent.change(reason, { target: { value: deleteDraft } });
+  // An outside press ends the trigger's act. Submitting makes the confirmation the latest act.
+  fireEvent.mouseDown(document.body);
+  fireEvent.submit(reason.closest('form')!);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+  expect(screen.getByRole('dialog', { name: '파일 삭제' })).toBeInTheDocument();
+
+  rerender(view([next]));
+  await waitFor(() => expect(nextButton).toHaveFocus());
+  await act(async () => { result.resolve(ok); });
+  expect(nextButton).toHaveFocus();
+});

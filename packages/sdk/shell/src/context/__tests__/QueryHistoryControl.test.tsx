@@ -206,6 +206,7 @@ it('keeps the focus the person moved to another history row while one above it l
   act(() => first.focus());
   fireEvent.click(first);
   const third = screen.getByRole('button', { name: '3번째 조건 삭제' });
+  fireEvent.keyDown(first, { key: 'Tab' });
   act(() => third.focus());
   await act(async () => { release(); });
   await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
