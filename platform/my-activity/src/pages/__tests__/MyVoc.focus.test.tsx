@@ -480,14 +480,17 @@ describe('VOC detail focus when replaced (#4993)', () => {
     }
   });
 
-  it('MyVoc: browser back to a rejected address and forward from it keep focus in the body of the page', async () => {
+  it.each([
+    ['a control of the detail body', 'button', '이전 항목 더보기'],
+    ['an action of the detail', 'link', '전체 화면'],
+  ])('MyVoc: browser back to a rejected address and forward from it give the focus of %s to the new view', async (_label, role, name) => {
     vocFetch();
     const user = userEvent.setup();
     mountAt(session().adapter, `/voc?v=1&mine=false&focus=${ID_B}`);
     await user.click(await screen.findByRole('button', { name: '값 지우기' }));
     const pane = await screen.findByRole('region', { name: 'VOC 상세' });
     await within(pane).findByText('차트가 안 열립니다 본문', {}, LAZY_MOUNT_WAIT);
-    const bodyControl = within(pane).getByRole('button', { name: '이전 항목 더보기' });
+    const bodyControl = within(pane).getByRole(role, { name });
     bodyControl.focus();
     expect(document.activeElement === bodyControl).toBe(true);
 
