@@ -141,7 +141,7 @@ export const ADMIN_PERMISSIONS_COPY = {
       invalid: '링크의 부여 대상을 읽을 수 없어 부여 창을 열지 않았습니다. «권한 부여»에서 대상을 고르세요.',
       self_forbidden: '이 작업 공간은 자기 승인을 허용하지 않아 본인에게 직접 부여할 수 없습니다. 다른 관리자에게 요청하세요.',
       not_candidate: '이 권한은 운영 콘솔에서 본인에게 직접 부여할 수 없어 부여 창을 열지 않았습니다.',
-      unavailable: '부여할 수 있는 권한을 확인하지 못해 부여 창을 열지 않았습니다. «권한 부여»에서 다시 시도하세요.',
+      unavailable: '부여할 수 있는 권한을 확인하지 못해 부여 창을 열지 않았습니다. «다시 확인»을 눌러 다시 시도하세요.',
     },
     prefillDismiss: '닫기',
     hiddenItems: (count: number) => `이 대상에 부여할 수 없는 권한 ${count}개`,
