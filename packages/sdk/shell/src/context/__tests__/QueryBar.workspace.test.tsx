@@ -1,7 +1,7 @@
 import { StrictMode, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId, type MenuView } from '@ap/contracts';
 import { I18nProvider, PlatformLink, PlatformProvider, createRegistry, usePlatform, useQueryDraft } from '@ap/kernel';
@@ -1196,4 +1196,29 @@ it('folds another-year Apply period into +n instead of shortening it (#5059)', (
   const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
   expect(within(lane).queryByRole('button', { name: /^기간 / })).toBeNull();
   expect(within(lane).getByRole('button', { name: '+2' })).toBeVisible();
+});
+
+it.each([
+  ['of the server year', '2025', '2025-12-31T00:00:00', true],
+  ['of the browser year', '2026', '2025-12-31T00:00:00', false],
+  ['without a server time', '2025', null, false],
+] as const)('takes the current year of an Apply period from the server, not from the browser: a period %s (#5059)', (_case, year, reference, short) => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T00:00:00') });
+  onTestFinished(() => { vi.useRealTimers(); });
+  mockMeasuredLane(250, text => {
+    if (text.startsWith('+')) return 30;
+    if (/20\d\d-/.test(text)) return 260;
+    if (text.startsWith('기간 ')) return 160;
+    return 60;
+  });
+  const menu = { id: 'home', primary: true, path: '/', group: groupId('overview'), label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view' as const, requiresScope: false, context: { ...noContext, time: 'apply' as const }, query: { mode: 'apply' as const }, pageType: 'analysis' as const, pageKeys: ['grain'], features };
+  const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), space: spaceId('mars'), label: { ko: '개요', en: 'Overview' }, icon: House }], menus: [menu] });
+  window.history.replaceState(null, '', `/?from=${year}-09-25T09:00:00&to=${year}-09-26T09:00:00`);
+  localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'true');
+  const session = testSession(['platform:view']);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, defaultRangeTo: () => reference })} slots={{ contextBar: <GlobalContextBar /> }}>
+    <PlatformPage layout="fill" contextExtension={<Parameters />} queryBarExtension={{ pageSummary: summary, appliedPageSummary: summary }} queryResult={done}><Workspace /></PlatformPage>
+  </PlatformProvider></I18nProvider>);
+  const lane = document.querySelector<HTMLElement>('[data-context-chip-lane]')!;
+  expect(within(lane).queryByRole('button', { name: /^기간 / })?.textContent ?? null).toBe(short ? '기간 09-25 09:00 ~ 09-26 09:00' : null);
 });

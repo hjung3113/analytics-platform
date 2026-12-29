@@ -1,7 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { groupId, spaceId, type MenuMeta } from '@ap/contracts';
 import { House } from 'lucide-react';
 import { PlatformPage, useFocusContextEditor } from '@ap/components';
@@ -715,6 +715,23 @@ describe('short period chip on the live line (#5059)', () => {
     </PlatformProvider></I18nProvider>);
     expect(within(bar()).queryByRole('button', { name: /^기간 / })).toBeNull();
     expect(within(bar()).getByRole('button', { name: /^조건 \d+개 더 보기$/ })).toBeVisible();
+  });
+
+  it.each([
+    ['of the server year', '2025', '2025-12-31T00:00:00', true],
+    ['of the browser year', '2026', '2025-12-31T00:00:00', false],
+    ['without a server time', '2025', null, false],
+  ] as const)('takes the current year from the server, not from the browser: a period %s', (_case, year, reference, short) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T00:00:00') });
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.stubGlobal('ResizeObserver', undefined);
+    mockPeriodWidths(250);
+    window.history.replaceState(null, '', `/?v=1&from=${year}-09-25T09:00:00&to=${year}-09-26T09:00:00`);
+    render(<I18nProvider><PlatformProvider registry={registry} slots={{ contextBar: <GlobalContextBar /> }}
+      equipmentAxes={equipmentAxes} adapter={testAdapter({ defaultRangeTo: () => reference })}>
+      <LinePage summary={[{ key: 'grain', label: '집계 단위', value: '시간' }]} />
+    </PlatformProvider></I18nProvider>);
+    expect(within(bar()).queryByRole('button', { name: /^기간 / })?.textContent ?? null).toBe(short ? shortLabel : null);
   });
 
   it.each([
