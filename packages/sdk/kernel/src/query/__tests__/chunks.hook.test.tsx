@@ -1476,7 +1476,7 @@ describe('useProtectedChunks', () => {
     }
   });
 
-  it('100 refusals before one publication with an eligible sidebar owner produce one invalidation and keep ready parts', async () => {
+  it('100 refusals before one publication with an eligible sidebar owner each notify before publication and keep ready parts', async () => {
     const chunks = makeMinuteChunks(101);
     const h = mountChunks({ chunks, selectedRegistry: navTreeRegistry });
     await act(async () => {
@@ -1498,7 +1498,8 @@ describe('useProtectedChunks', () => {
     });
     await h.flushFrame();
 
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(100);
+    expect(h.refusalsAtCommit[beforeBatch]).toBe(100);
     for (const commit of h.commits.slice(beforeBatch)) {
       expect(commit.status).toBe('open');
       if (commit.status === 'open') {
@@ -1515,7 +1516,7 @@ describe('useProtectedChunks', () => {
     }
   });
 
-  it('a denial with 404 answers in the same publication produces one refusal invalidation', async () => {
+  it('notifies for both a 404 and the denial that publishes it', async () => {
     const h = mountChunks({ chunks: fiveChunks.slice(0, 3), selectedRegistry: navTreeRegistry });
     await act(async () => {
       h.calls[0]!.resolve(errResp('http_404'));
@@ -1527,7 +1528,9 @@ describe('useProtectedChunks', () => {
 
     expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toEqual([
       { reason: 'screen-refusal', menuId: 'home' },
+      { reason: 'screen-refusal', menuId: 'home' },
     ]);
+    expect(h.refusalsAtCommit[h.commits.findIndex(commit => commit.status === 'denied')]).toBe(2);
     expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
   });
 
@@ -1806,7 +1809,8 @@ describe('useProtectedChunks', () => {
     });
     await h.flushFrame();
 
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(2);
+    expect(h.refusalsAtCommit.at(-1)).toBe(2);
     const st2 = h.state();
     expect(st2.status).toBe('open');
     if (st2.status === 'open') {

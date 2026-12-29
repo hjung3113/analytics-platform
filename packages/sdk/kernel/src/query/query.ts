@@ -1,5 +1,5 @@
 import { useHostPlatformSelector } from '../platform/subscriptions';
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ContextType } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useState, useSyncExternalStore, type ContextType } from 'react';
 import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { jsonHash } from '../json-hash';
 import type { QueryMissing } from './query-draft';
@@ -10,7 +10,7 @@ import { IsolatedReadContext } from '../platform/contexts';
 import { LentPanelQueryContext } from './lent-panel-context';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { useRefusalTarget } from '../platform/hierarchy-refresh';
-import { useCommittedReadInputs } from './activation-read';
+import { useCommittedRead } from './activation-read';
 import { useScopeValidationId } from '../platform/hooks';
 import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectContext, type AnnotationQuery, type ApiResponse, type AssessmentKind, type AuditEvent, type CustomGroupTarget, type EndpointSpec, type EntityAuditPage, type EntityRef, type MenuQueryContext, type MenuQueryResponse, type SavedViewListItem, serializeGlobal, isAnswered } from '@ap/contracts';
 import { customGroupItemId, customGroupReadState, expandCustomGroups } from '../saved-view/expand-custom-groups';
@@ -169,9 +169,10 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const [kind, ...rest] = parts;
   const queryKey = [kind, gen, ...rest, isIdle];
   const hash = jsonHash(queryKey);
-  const inputs = useCommittedReadInputs(hash, { run, target });
   const scopeHash = jsonHash([kind, gen, ...(keepScope ?? []), isIdle]);
   const ready = enabled && !isIdle;
+  const rendered = { key: hash, run, target, ready };
+  const committed = useCommittedRead(rendered);
   const [cancelledKey, setCancelledKey] = useState<string | null>(null);
   const cancelled = ready && cancelledKey === hash;
   if (cancelledKey !== null && !cancelled) setCancelledKey(null);
@@ -185,7 +186,9 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     queryKey,
     queryFn: async ({ signal }) => {
       const request = ++lastRequest;
-      const dispatched = inputs.current;
+      const current = committed.current;
+      // Another observer may still use this function for its own key.
+      const dispatched = current?.key === hash ? current : rendered;
       let result: ReadResult<T>;
       try {
         result = await dispatched.run(signal);
@@ -221,8 +224,6 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     if (prior?.at !== live.at || prior.key !== live.key || prior.answer !== live.answer) setLastSuccess(live);
   } else if (lastSuccess && (!prior || revoked)) setLastSuccess(null);
 
-  const guard = useRef({ ready });
-  useLayoutEffect(() => { guard.current = { ready }; });
   const { refetch: engineRefetch } = query;
   const [epoch, setEpoch] = useState({ value: refreshEpoch, after: 0 });
   const epochChanged = !Object.is(epoch.value, refreshEpoch);
@@ -237,15 +238,18 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const waitingForEpoch = epochChanged || (answer !== undefined && answer.request <= epoch.after);
   const shown = live ?? same ?? kept;
   useEffect(() => {
-    if (needsFreshAnswer) void engineRefetch({ cancelRefetch: false });
-  }, [needsFreshAnswer, engineRefetch]);
+    if (needsFreshAnswer && committed.current?.ready) void engineRefetch({ cancelRefetch: false });
+  }, [needsFreshAnswer, engineRefetch, committed]);
   // TanStack's `refetch()` ignores `enabled`; a closed gate (06 §19) stays closed. `cancelRefetch: false` lets observers of one key share the request.
   const refetch = useCallback(() => {
-    if (!guard.current.ready) return;
+    if (!committed.current?.ready) return;
     setCancelledKey(null);
     void engineRefetch({ cancelRefetch: false });
-  }, [engineRefetch]);
-  const pause = useCallback(() => setCancelledKey(hash), [hash]);
+  }, [engineRefetch, committed]);
+  const pause = useCallback(() => {
+    const current = committed.current;
+    if (current?.ready && current.key === hash) setCancelledKey(hash);
+  }, [committed, hash]);
 
   const extra = (result: Accepted<T> | null) => !options || !keepScope ? {} : {
     resultParams: result?.params,

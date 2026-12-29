@@ -1,5 +1,5 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { Activity, startTransition, Suspense, useLayoutEffect, type ReactNode } from 'react';
+import { Activity, startTransition, Suspense, useInsertionEffect, useLayoutEffect, type ReactNode } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineEndpoint, groupId, spaceId, type ApiResponse } from '@ap/contracts';
@@ -46,15 +46,22 @@ const useDirectRead = (run: Run, pageInputs?: unknown): Read => {
   return { response: query.response, retry: query.refetch, cancel: query.cancel };
 };
 const useDirect = (run: Run): Read => useDirectRead(run);
+const useFilterKeyedDirect = (run: Run, filter: string): Read => useDirectRead(run, filter);
+function useGatedDirect(run: Run, filter: string, _spec: typeof endpoint, enabled: boolean): Read {
+  const query = usePlatformQuery(run, { identity: 'session', pageInputs: filter, enabled });
+  return { response: query.response, retry: query.refetch, cancel: query.cancel };
+}
 function useMenuKeyedDirect(run: Run): Read {
   return useDirectRead(run, useHostPlatform().route?.menu.id);
 }
-const useChart = (): Read => {
-  const { query } = useChartAnnotationList({ chartId: 'fixture-chart', scopeId: 'site-a' }, true);
+const useChart = (_run: Run, filter: string, _spec: typeof endpoint, enabled = true): Read => {
+  const { query } = useChartAnnotationList({ chartId: filter || 'fixture-chart', scopeId: 'site-a' }, enabled);
   return { response: query.response, retry: query.refetch, cancel: query.cancel };
 };
-const useMenu = (_run: unknown, _filter: string, spec: typeof endpoint) => {
-  const query = useMenuQuery(spec, params);
+const useMenu = (run: Run, _filter: string, spec: typeof endpoint, enabled = true) =>
+  useFilterKeyedMenu(run, '', spec, enabled);
+const useFilterKeyedMenu = (_run: unknown, filter: string, spec: typeof endpoint, enabled: boolean) => {
+  const query = useMenuQuery(spec, { ...params, ...(filter ? { filter } : {}) }, enabled);
   return { response: query.response, retry: query.refetch, cancel: query.cancel };
 };
 const useSingle = (run: Run) => {
@@ -79,7 +86,7 @@ function Lent({ children }: { children: ReactNode }) {
 }
 
 function mount(
-  useRead: (run: Run, filter: string, spec: typeof endpoint) => Read,
+  useRead: (run: Run, filter: string, spec: typeof endpoint, enabled: boolean) => Read,
   spec = endpoint,
   startAtSiteA = spec.requiresScope,
 ) {
@@ -110,6 +117,9 @@ function mount(
   let refetchOnLayout: string | undefined;
   let callsAtLayout = 0;
   let filter = '';
+  let enabled = true;
+  let retryOnClose = false;
+  const committedFilters: string[] = [];
   let mode: 'visible' | 'hidden' = 'visible';
   let suspended = false;
   let isolation: 'none' | 'isolated' | 'lent' = 'none';
@@ -135,13 +145,18 @@ function mount(
     }), [subscribe]);
     return null;
   }
+  function RetryOnClose({ retry }: { retry: Read['retry'] }) {
+    useLayoutEffect(() => { retry(); }, [retry]);
+    return null;
+  }
   function Reader({ primary = true }: { primary?: boolean }) {
     const { route } = useHostPlatform();
     const readFilter = filter;
     const read = useRead(signal => {
       requests.push({ menu: route?.menu.id, filter: readFilter });
       return run(signal);
-    }, readFilter, spec);
+    }, readFilter, spec, enabled);
+    useInsertionEffect(() => { if (primary) committedFilters.push(readFilter); }, [primary, readFilter]);
     useLayoutEffect(() => {
       if (primary) {
         retry = read.retry;
@@ -154,7 +169,7 @@ function mount(
       }
       frames.push({ menu: route?.menu.id, outcome: read.response?.outcome, notices: notices.length });
     });
-    return <output>{read.response?.outcome ?? 'waiting'}</output>;
+    return <output>{read.response?.outcome ?? 'waiting'}{!enabled && retryOnClose && <RetryOnClose retry={read.retry} />}</output>;
   }
   const tree = () => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
     <Host />
@@ -180,7 +195,7 @@ function mount(
     notify();
   };
   return {
-    calls, signals, notices, noticeFrames, frames, go, requests, blockedRenders,
+    calls, signals, notices, noticeFrames, frames, go, requests, blockedRenders, committedFilters,
     settle: async (answer = forbidden, after?: () => void, index = calls.length - 1) => act(async () => {
       calls[index]!(answer);
       // Let the adapter and acceptance continuations finish within the same React batch.
@@ -223,6 +238,10 @@ function mount(
     }),
     retryOnReveal: (menuId: string) => { refetchOnLayout = menuId; },
     changeFilter: () => update(() => { filter = 'next'; }),
+    resetFilter: () => update(() => { filter = ''; }),
+    closeGate: (retryInLayout = false) => update(() => { enabled = false; retryOnClose = retryInLayout; }),
+    savedRetry: () => retry,
+    savedCancel: () => cancel,
     hide: (hidden: boolean) => update(() => { mode = hidden ? 'hidden' : 'visible'; }),
     suspend: (hidden: boolean) => { suspended = hidden; view.rerender(tree()); },
     isolate: (kind: 'isolated' | 'lent') => update(() => { isolation = kind; }),
@@ -498,34 +517,39 @@ it('10 a latched cursor denial does not tell on filter, gate or watch changes', 
 const manyChunks = Array.from({ length: 100 }, (_, index) => ({ key: index === 0 ? 'first' : `chunk-${index}`, params }));
 const useManyChunks = (_run: unknown, _filter: string, spec: typeof endpoint) => useChunkSet(spec, manyChunks);
 
-it('11 coalesces 100 accepted chunk refusals before publication', async () => {
+it('11 tells for all 100 accepted chunk refusals before publication', async () => {
   const h = mount(useManyChunks);
   await act(async () => {
     for (let index = 0; index < manyChunks.length; index++) {
       h.calls[index]!(missing);
       for (let turn = 0; turn < 12; turn++) await Promise.resolve();
     }
-    expect(h.notices).toEqual(['home']);
+    expect(h.notices).toEqual(manyChunks.map(() => 'home'));
   });
   await display(h, missing);
-  expect(h.notices).toEqual(['home']);
+  expect(h.frames.find(frame => frame.outcome === 'error')?.notices).toBe(100);
+  expect(h.notices).toEqual(manyChunks.map(() => 'home'));
 });
 
-it.each([false, true])('11 a second chunk refusal tells again only after publication (published: %s)', async published => {
+it.each([false, true])('11 a second chunk refusal tells independently of publication (published: %s)', async published => {
   vi.useFakeTimers();
   const publish = () => act(async () => { await vi.advanceTimersByTimeAsync(60); });
   const h = mount(useManyChunks);
   await act(async () => h.go('other'));
   await h.settle(missing, undefined, 0);
+  expect(h.notices).toEqual(['home']);
+  expect(h.latest()).toBeUndefined();
   if (published) {
     await publish();
     expect(h.latest()).toBe('error');
   }
   await act(async () => h.go('home'));
   await h.settle(missing, undefined, 1);
-  expect(h.notices).toEqual(published ? ['home', 'home'] : ['home']);
+  expect(h.notices).toEqual(['home', 'home']);
+  expect(h.latest()).toBe(published ? 'error' : undefined);
   await publish();
   expect(h.latest()).toBe('error');
+  expect(h.frames.at(-1)?.notices).toBe(2);
 });
 
 it.each(['home', 'other'])('12 a Suspense-hidden single read accepts on %s', async screen => {
@@ -609,3 +633,102 @@ describe('platform query committed dispatch', () => {
     expect(h.frames.some(frame => frame.outcome === 'forbidden')).toBe(false);
   });
 });
+
+describe('committed query controls', () => {
+  it.each(['automatic reveal', 'layout retry'])('dispatches a returning Activity key on %s', async scenario => {
+    const h = mount(useFilterKeyedDirect);
+    await h.settle(ok);
+    await display(h, ok);
+    await h.hide(true);
+    await h.changeFilter();
+    await act(async () => h.go('other'));
+    await h.resetFilter();
+    expect(h.committedFilters).toEqual(['', 'next', '']);
+    expect(h.requests).toEqual([{ menu: 'home', filter: '' }]);
+
+    if (scenario === 'layout retry') h.retryOnReveal('other');
+    await h.hide(false);
+    await waitFor(() => expect(h.calls).toHaveLength(2));
+    expect(h.signals[1]?.aborted).toBe(false);
+    await h.settle(forbidden);
+    await display(h, forbidden);
+    expect(h.requests).toEqual([{ menu: 'home', filter: '' }, { menu: 'other', filter: '' }]);
+    expectNoticeBeforeDisplay(h, 'other', forbidden);
+  });
+
+  it.each([['platform', useGatedDirect], ['menu', useMenu]] as const)(
+    'keeps the closing %s gate closed during a descendant layout retry', async (_kind, useRead) => {
+      const h = mount(useRead);
+      await h.settle(missing);
+      await display(h, missing);
+      await h.closeGate(true);
+      expect(h.calls).toHaveLength(1);
+    },
+  );
+
+  it.each([['platform', useDirect], ['menu', useMenu], ['chart', useChart]] as const)(
+    'ignores a saved %s retry after reader removal', async (_kind, useRead) => {
+      const h = mount(useRead);
+      await h.settle(missing);
+      await display(h, missing);
+      const retry = h.savedRetry();
+      await h.show(false);
+      await act(async () => retry());
+      expect(h.calls).toHaveLength(1);
+    },
+  );
+
+  it('keeps the current key paused when a retired cancel is called', async () => {
+    const h = mount(useFilterKeyedDirect);
+    await waitFor(() => expect(h.calls).toHaveLength(1));
+    const cancel = h.savedCancel();
+    expect(cancel).toBeTypeOf('function');
+    await h.changeFilter();
+    await waitFor(() => expect(h.calls).toHaveLength(2));
+    await h.abort();
+    expect(h.signals[1]?.aborted).toBe(true);
+    await act(async () => cancel!());
+    expect(h.calls).toHaveLength(2);
+  });
+});
+
+describe.each([['platform', useGatedDirect], ['menu', useFilterKeyedMenu], ['chart', useChart]] as const)(
+  '%s reads revealed from Activity', (_kind, useRead) => {
+    it('aborts a same-key request when the gate closed while hidden', async () => {
+      const h = mount(useRead);
+      await waitFor(() => expect(h.calls).toHaveLength(1));
+      await h.hide(true);
+      expect(h.signals[0]?.aborted).toBe(true);
+      await h.closeGate();
+      expect(h.calls).toHaveLength(1);
+
+      await h.hide(false);
+      expect(h.calls).toHaveLength(2);
+      expect(h.signals[1]?.aborted).toBe(true);
+      await h.settle(forbidden);
+      expect(h.frames.every(frame => frame.outcome === undefined)).toBe(true);
+      expect(h.notices).toEqual([]);
+    });
+
+    it('aborts the earlier-key request when the key changed while hidden', async () => {
+      const h = mount(useRead);
+      await waitFor(() => expect(h.calls).toHaveLength(1));
+      await h.hide(true);
+      expect(h.signals[0]?.aborted).toBe(true);
+      await h.changeFilter();
+      expect(h.committedFilters).toEqual(['', 'next']);
+      expect(h.calls).toHaveLength(1);
+
+      await h.hide(false);
+      await waitFor(() => expect(h.calls).toHaveLength(3));
+      expect(h.signals[1]?.aborted).toBe(true);
+      expect(h.signals[2]?.aborted).toBe(false);
+      await h.settle(forbidden, undefined, 1);
+      expect(h.frames.every(frame => frame.outcome === undefined)).toBe(true);
+      expect(h.notices).toEqual([]);
+      await h.settle(forbidden, undefined, 2);
+      await display(h, forbidden);
+      expectNoticeBeforeDisplay(h, 'home', forbidden);
+    });
+  },
+);

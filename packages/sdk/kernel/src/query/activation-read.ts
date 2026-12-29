@@ -1,4 +1,4 @@
-import { useEffect, useInsertionEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useInsertionEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 
 export type UseActivationReadOptions<T> = {
@@ -38,21 +38,23 @@ type ReadState<T> =
   | { readonly read: object; readonly phase: 'answered'; readonly answer: T; readonly completedAt: number };
 
 /** The rendered inputs and the state a reader starts from when they are committed. */
-type Activation<T> = { readonly enabled: boolean; readonly start: ReadState<T> };
+type Activation<T> = { readonly start: ReadState<T> };
+type ActivationInputs<T> = Pick<UseActivationReadOptions<T>, 'enabled' | 'run' | 'onError' | 'onAccept'> & {
+  key: Activation<T>;
+};
 
 /**
  * The single owner of one reader's state, outside React's update queue. Every event is judged and applied
  * when it happens, against the committed activation, so it cannot be held, replayed or applied to a later one.
  */
-function createReader<T>() {
-  let committed: Activation<T> | null = null;
+function createReader<T>(committed: { readonly current: ActivationInputs<T> | null }) {
   let state: ReadState<T> | null = null;
   const listeners = new Set<() => void>();
   const publish = (next: ReadState<T>) => {
     state = next;
     listeners.forEach(listener => listener());
   };
-  const isPending = (read: object) => state?.phase === 'pending' && state.read === read;
+  const isPending = (read: object) => committed.current?.enabled && state?.phase === 'pending' && state.read === read;
 
   return {
     subscribe: (listener: () => void) => {
@@ -61,13 +63,12 @@ function createReader<T>() {
     },
     /** An activation that is not committed yet (or no longer) shows its start state, never another one's answer. */
     view: (activation: Activation<T>): ReadState<T> =>
-      (committed === activation && state !== null ? state : activation.start),
+      (committed.current?.key === activation && state !== null ? state : activation.start),
     /** Replaces the previous activation and drops its answer. Nothing to publish: it was rendered from `start`. */
     commit: (activation: Activation<T>) => {
-      committed = activation;
       state = activation.start;
     },
-    restart: () => { if (committed?.enabled) publish({ read: {}, phase: 'pending' }); },
+    restart: () => { if (committed.current?.enabled) publish({ read: {}, phase: 'pending' }); },
     wake: (read: object) => { if (isPending(read)) publish({ read, phase: 'pending' }); },
     cancel: (read: object) => { if (isPending(read)) publish({ read, phase: 'cancelled' }); },
     settle: (read: object, answer: T, onAccept?: (answer: T) => void) => {
@@ -79,16 +80,14 @@ function createReader<T>() {
   };
 }
 
-/**
- * Dispatch can happen in a layout effect, before passive options updates.
- * A retained dispatcher keeps the cell of its own key. Only commits of that key update the cell.
- */
-export function useCommittedReadInputs<T>(key: string | object, inputs: T) {
-  const [held, setHeld] = useState(() => ({ key, current: inputs }));
-  const cell = held.key === key ? held : { key, current: inputs };
-  if (held !== cell) setHeld(cell);
-  useInsertionEffect(() => { cell.current = inputs; });
-  return cell;
+/** The reader's last commit is available before layout work and cleared on removal. */
+export function useCommittedRead<T>(rendered: T) {
+  const committed = useRef<T | null>(null);
+  useInsertionEffect(() => {
+    committed.current = rendered;
+    return () => { committed.current = null; };
+  });
+  return committed;
 }
 
 /**
@@ -101,22 +100,23 @@ export function useCommittedReadInputs<T>(key: string | object, inputs: T) {
 export function useActivationRead<T>(options: UseActivationReadOptions<T>): ActivationReadState<T> {
   const { identityHash, enabled, refreshEpoch = 0, run, onError, onAccept } = options;
 
-  const [reader] = useState(() => createReader<T>());
   const activation = useMemo<Activation<T>>(
-    () => ({ enabled, start: { read: {}, phase: 'pending' } }),
+    () => ({ start: { read: {}, phase: 'pending' } }),
     // A new activation per identity, gate or epoch change, also when an earlier value returns.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys are the identity, not inputs of the value
     [identityHash, enabled, refreshEpoch],
   );
+  const committed = useCommittedRead({ key: activation, enabled, run, onError, onAccept });
+  const [reader] = useState(() => createReader<T>(committed));
   const view = () => reader.view(activation);
   const state = useSyncExternalStore(reader.subscribe, view, view);
   const pending = enabled && state.phase === 'pending';
 
-  const inputs = useCommittedReadInputs(activation, { run, onError, onAccept });
   useInsertionEffect(() => { reader.commit(activation); }, [reader, activation]);
 
   useEffect(() => {
-    if (!pending) return;
+    const dispatched = committed.current;
+    if (!pending || !dispatched?.enabled || dispatched.key !== activation) return;
     const { read } = state;
     if (!onlineManager.isOnline()) {
       const wake = () => reader.wake(read);
@@ -127,7 +127,6 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
     }
 
     const controller = new AbortController();
-    const dispatched = inputs.current;
     let live = true;
     let done = false;
     const start = async () => {
@@ -150,7 +149,7 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
       live = false;
       if (!done) controller.abort();
     };
-  }, [reader, state, pending, inputs]);
+  }, [reader, state, pending, committed, activation]);
 
   const { read } = state;
   const cancel = useMemo(() => () => reader.cancel(read), [reader, read]);

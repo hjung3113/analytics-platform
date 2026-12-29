@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { defineEndpoint, groupId, HierarchyFailure, isAnswered, spaceId, type ApiResponse, type HierarchyPage, type HierarchySource, type Session } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, usePlatformQuery, useProtectedPlatformQuery, useUnsavedGuard, type PlatformMenuEntry } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, usePlatformQuery, useProtectedChunks, useProtectedPlatformQuery, useUnsavedGuard, type PlatformMenuEntry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { createSyntheticHierarchySource, stubHierarchyGeometry } from '@ap/components/testing';
 import { AppShell } from '../AppShell';
@@ -47,7 +47,7 @@ function targetSource(menuId = 'fixture-home'): HierarchySource {
 }
 let restore: () => void;
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); localStorage.setItem('platform:sidebar-collapsed:v1:u1:', 'false'); restore = stubHierarchyGeometry(); mounted.mockClear(); window.history.replaceState(null, '', '/fixture?v=1'); });
-afterEach(() => { cleanup(); restore(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); restore(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function mount(source = targetSource(), mode: 'drill' | 'tree' = 'drill', platform = false, dirty = false, visibleKey = false) {
   let session = testSession(['platform:view']);
   let notify = () => {};
@@ -382,4 +382,117 @@ it.each(['focus first', 'visibility first'])('focus and visibility together publ
   else { reveal(); focus(); }
   expect(subscriptions.received.mock.calls).toEqual([[{ reason: 'tab-return' }]]);
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+});
+
+const chunkEndpoint = defineEndpoint<{ from: string; to: string }, string[]>({
+  id: 'fixture.chunks', menuId: 'fixture-home', paramKeys: { from: true, to: true },
+  permission: 'platform:view', requiresScope: false, context: {}, kinds: ['collection'],
+  mergeTimeDomain: false, chunk: { maxMinutes: 60 },
+});
+const chunkWindow = ['2026-09-25T08:00:00', '2026-09-25T09:00:00'] as const;
+const missingChunk: ApiResponse<never> = {
+  outcome: 'error', message: 'http_404', data: null, assessments: [], trust: null, correlationId: 'fixture',
+};
+
+function mountChunkRefusals(count: number) {
+  const home = menu('fixture-home', groupId('fixture-space'), '/fixture');
+  const other = menu('fixture-other', groupId('fixture-other'), '/other');
+  const makeSource = (entry: PlatformMenuEntry, name: string) => ({
+    listChildren: vi.fn<HierarchySource['listChildren']>().mockResolvedValue({
+      nodes: [{ id: 'item', label: name, kind: 'leaf', hasChildren: false, target: { menuId: entry.id } }],
+    }),
+    resolveAncestors: async () => [],
+  });
+  const homeSource = makeSource(home, 'A name');
+  const otherSource = makeSource(other, 'B name');
+  const registry = createRegistry({
+    spaces: [testSpace({ homeMenuId: home.id }), testSpace({ id: spaceId('venus'), homeMenuId: other.id })],
+    groups: [
+      { id: home.group, space: spaceId('mars'), label: home.label, icon: House },
+      { id: other.group, space: spaceId('venus'), label: other.label, icon: House },
+    ],
+    menus: [
+      { ...home, navTree: { label: home.label, Source } },
+      { ...other, navTree: { label: other.label, Source: ({ children }) => children(otherSource) } },
+    ],
+  });
+  const pending: ((answer: ApiResponse<never>) => void)[] = [];
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({
+    session: () => session,
+    menuQuery: () => new Promise<ApiResponse<never>>(resolve => { pending.push(resolve); }),
+  });
+  const chunks = Array.from({ length: count }, (_, index) => ({
+    key: String(index), params: { from: chunkWindow[0], to: chunkWindow[1] },
+  }));
+  function Reader() {
+    const read = useProtectedChunks(chunkEndpoint, { chunks, first: chunkWindow, decode: data => data, empty: [] });
+    const failed = read.status === 'open' ? [...read.parts.values()].filter(part => part.status === 'failed').length : 0;
+    return <output aria-label="Failed chunks">{failed}</output>;
+  }
+  function Controls() {
+    const { navigate, linkTo } = useHostPlatform();
+    return <>
+      <button onClick={() => navigate(linkTo(other.id))}>Go to B</button>
+      <button onClick={() => navigate(linkTo(home.id))}>Return to A</button>
+    </>;
+  }
+  const failureFrames: { namesVisible: boolean; reads: number }[] = [];
+  render(<Profiler id="chunk-shell" onRender={() => {
+    if (screen.queryByLabelText('Failed chunks')?.textContent !== String(count)) return;
+    failureFrames.push({ namesVisible: !!screen.queryByRole('link', { name: 'A name' }), reads: homeSource.listChildren.mock.calls.length });
+  }}><SourceContext.Provider value={homeSource}><I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    <AppShell><Controls /><Reader /></AppShell>
+  </PlatformProvider></I18nProvider></SourceContext.Provider></Profiler>);
+  return {
+    homeSource, otherSource, pending, failureFrames,
+    refuse: async (index: number) => {
+      expect(pending[index]).toBeTypeOf('function');
+      pending[index]!(missingChunk);
+      for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+    },
+  };
+}
+
+it('refreshes A for the second chunk refusal in a frame after returning from B', async () => {
+  const h = mountChunkRefusals(2);
+  await screen.findByRole('link', { name: 'A name' });
+  fireEvent.click(screen.getByRole('button', { name: 'Go to B' }));
+  await screen.findByRole('link', { name: 'B name' });
+  expect(screen.queryByRole('link', { name: 'A name' })).toBeNull();
+  expect(h.pending).toHaveLength(2);
+
+  vi.useFakeTimers();
+  await act(async () => h.refuse(0));
+  expect(h.otherSource.listChildren).toHaveBeenCalledTimes(1);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Return to A' })); });
+  expect(screen.getByRole('link', { name: 'A name' })).toBeVisible();
+  expect(screen.getByLabelText('Failed chunks')).toHaveTextContent('0');
+  const readsOnReturn = h.homeSource.listChildren.mock.calls.length;
+  h.homeSource.listChildren.mockReturnValue(new Promise(() => {}));
+
+  await act(async () => h.refuse(1));
+  expect(screen.getByLabelText('Failed chunks')).toHaveTextContent('0');
+  await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+  expect(screen.getByLabelText('Failed chunks')).toHaveTextContent('2');
+  expect(h.failureFrames[0]).toEqual({ namesVisible: false, reads: readsOnReturn + 1 });
+});
+
+it('refreshes the real sidebar once for 100 accepted chunk refusals in one frame', async () => {
+  subscriptions.received.mockClear();
+  const h = mountChunkRefusals(100);
+  await screen.findByRole('link', { name: 'A name' });
+  expect(h.homeSource.listChildren).toHaveBeenCalledTimes(1);
+  h.homeSource.listChildren.mockReturnValue(new Promise(() => {}));
+  vi.useFakeTimers();
+
+  await act(async () => {
+    for (let index = 0; index < 100; index++) await h.refuse(index);
+  });
+  expect(subscriptions.received.mock.calls.filter(([event]) => event.reason === 'screen-refusal')).toHaveLength(100);
+  expect(screen.getByLabelText('Failed chunks')).toHaveTextContent('0');
+  expect(screen.queryByRole('link', { name: 'A name' })).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+  expect(screen.getByLabelText('Failed chunks')).toHaveTextContent('100');
+  expect(h.homeSource.listChildren).toHaveBeenCalledTimes(2);
 });
