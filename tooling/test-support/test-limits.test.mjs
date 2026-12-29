@@ -5,14 +5,14 @@
 //    (`test.resolvedProjects`), a `testTimeout` at or above the floor. Read for the package's default config, every
 //    `vitest.*.config.*` beside it and every config a script names with `--config` or `-c`. A config Vitest cannot load fails.
 //    Vitest merges an extended base itself (`vitest.k11.config.ts` gets the limit from `vitest.config.ts`).
-// 3. No tracked `package.json` script, shell file or workflow holds the command-line test-limit flag, for any runner and also in
-//    a comment. `node --test` has a flag of the same name; a Node test that needs a limit sets `timeout` in the test.
+// 3. No tracked file but this one mentions the command-line test-limit flag, for any runner and in any kind of file.
+//    `node --test` has a flag of the same name; a Node test that needs a limit sets `timeout` in the test.
 // 4. A config that picks its projects from the environment is read in that environment too: `apps/platform-api` with a
 //    test database (`clone`, `serial`).
 // 5. Fixtures prove 2 and 3 catch: no config; no spread; a project with its own limit; a project extending another file's
-//    limit; a script naming a nested config; a script with the flag. A plain spread, a directory project and a glob pass.
+//    limit; a script naming a nested config; any mention of the flag. A plain spread, a directory project and a glob pass.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -33,11 +33,8 @@ const { resolveConfig } = await import(pathToFileURL(vitestNodePath).href);
 const EXTRA_CONFIG = /^vitest\..+\.config\.[cm]?[jt]s$/;
 /** `--config <file>`, `-c <file>`, also with `=`. Nothing else of a command line is read. */
 const NAMED_CONFIG = /(?:--config|-c)\s*=\s*(\S+)|(?:--config|-c)\s+(\S+)/g;
-/** Vitest's command-line test limit in either spelling (`--testTimeout`, `--test-timeout`), with a space or `=` after it. */
-const CLI_LIMIT = /--(?:testTimeout|test-timeout)(?=\s|=|$)/;
-/** Files that can hold a Vitest command line: package scripts, shell files and workflows. */
-const COMMAND_FILE = /^(?:.*\/)?package\.json$|\.sh$|^\.github\/workflows\/.*\.ya?ml$/;
-const OUT_OF_SCOPE = 'tooling/sdk/fixtures/';
+/** Vitest's command-line test limit in either spelling, whatever stands around it. */
+const CLI_LIMIT = '--(testTimeout|test-timeout)';
 
 /** The file Vitest loaded (relative to the package) and `[project, testTimeout]` of every project it resolves; a config it cannot load throws. */
 async function resolvedLimits(rootDir, configFile) {
@@ -76,8 +73,12 @@ async function packageViolations(dir, scripts) {
   return violations;
 }
 
-/** Lines with the test-limit flag. No runner and no comment is exempt: telling whose flag it is would need a shell parser. */
-const limitLines = (text) => text.split('\n').flatMap((line, i) => (CLI_LIMIT.test(line) ? [i + 1] : []));
+/** `file:line` of each mention of the flag: `where` gives `git grep` its files. No runner, file kind or comment is exempt: telling a use from a mention would need a shell parser. */
+function flagMentions(cwd, where) {
+  const { status, stdout, stderr } = spawnSync('git', ['grep', '-nIE', ...where[0], '-e', CLI_LIMIT, '--', ...where[1]], { cwd, encoding: 'utf8' });
+  assert.ok(status === 0 || status === 1, stderr); // 1 = no match
+  return stdout.split('\n').filter(Boolean).map((hit) => hit.split(':', 2).join(':'));
+}
 
 /** Workspace members: the directories the `packages:` globs of `pnpm-workspace.yaml` name (`*` is one directory) that hold a package. */
 function workspacePackages() {
@@ -202,17 +203,17 @@ test('a script naming a nested config brings that file in, with --config or -c',
   }
 });
 
-test('a script with the command-line limit is named by its line; the config check alone does not see it', async () => {
-  for (const script of ['vitest run --testTimeout=5000', 'vitest run --test-timeout 5000']) {
-    assert.deepEqual(limitLines(script), [1], script);
-    assert.deepEqual(
-      await withPackage({ [ROOT_CONFIG]: rootSpreading('') }, [script], (dir) => packageViolations(dir, [script])),
-      [],
-      script,
-    );
-  }
-  assert.deepEqual(limitLines('node --test a.test.mjs \\\n  && vitest run \\\n  --test-timeout=1\nvitest --testTimeout 1\n'), [3, 4]);
-  assert.deepEqual(limitLines('node --test --test-timeout=1 a.test.mjs\n# vitest --test-timeout 5000\n'), [1, 2]);
+test('the config check does not see a command-line limit; every mention of the flag is named by file and line', async () => {
+  const script = 'vitest run --testTimeout=5000';
+  const files = {
+    [ROOT_CONFIG]: rootSpreading(''),
+    'run.sh': 'node --test a.test.mjs \\\n  && vitest run \\\n  --test-timeout=1\n',
+    hook: "#!/bin/sh\nvitest run '--test-timeout' 5000\n# `--testTimeout`\n",
+  };
+  await withPackage(files, [script], async (dir) => {
+    assert.deepEqual(await packageViolations(dir, [script]), []);
+    assert.deepEqual(flagMentions(dir, [['--no-index'], ['package.json', 'run.sh', 'hook', ROOT_CONFIG]]).sort(), ['hook:2', 'hook:3', 'package.json:5', 'run.sh:3']);
+  });
 });
 
 test('every workspace package running Vitest has a testTimeout >= 15 s in every project, on every config its scripts reach', async () => {
@@ -245,12 +246,8 @@ test('the projects platform-api runs only with a test database have the limit to
   }
 });
 
-test('no tracked package script, shell file or workflow holds the command-line test-limit flag', () => {
-  const files = execFileSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n');
-  const hits = [];
-  for (const file of files) {
-    if (file.startsWith(OUT_OF_SCOPE) || !COMMAND_FILE.test(file)) continue;
-    for (const line of limitLines(readFileSync(path.join(repoRoot, file), 'utf8'))) hits.push(`${file}:${line}`);
-  }
+test('no tracked file but this one mentions the command-line test-limit flag', () => {
+  const self = path.relative(repoRoot, fileURLToPath(import.meta.url));
+  const hits = flagMentions(repoRoot, [[], ['.', `:(exclude)${self}`]]);
   assert.deepEqual(hits, [], `No config check sees a command-line test limit. Set it in the config, or for \`node --test\` in the test:\n${hits.join('\n')}`);
 });
