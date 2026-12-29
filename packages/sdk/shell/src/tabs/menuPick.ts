@@ -31,8 +31,6 @@ export type LiveTabsHandle = {
 /** What is known of a pane: whether it is in front, whether it is alone in its group, and which group of the arrangement that is. */
 export type PanePlace = { visible: boolean; lone: boolean; group: number };
 export type PanePlaces = Readonly<Record<string, PanePlace>>;
-/** Stands for one arrangement handed to the dock. Two of them can hold the same screens, so only this tells which one a report is of. */
-export type ArrangementToken = { readonly ids: string };
 /** What names a set of screens shown together, whatever their order, keeping id boundaries intact. */
 export const setKeyOf = (ids: readonly string[]): string => JSON.stringify([...ids].sort());
 /**

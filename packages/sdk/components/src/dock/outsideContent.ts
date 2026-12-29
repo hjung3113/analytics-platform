@@ -47,7 +47,7 @@ export function useOutsideDock(on: boolean, dock: OutsideDock, onKey: (event: Ke
   }, [on]);
 }
 
-/** Tells the host where each panel's content belongs: after each drawing, and as the places change their size without one. */
+/** Gives the host DOM geometry after layout and as a resize gesture changes it. */
 export function useOutsidePlaces({ outside, slots, groups, visible }: {
   outside: DockOutside | undefined; slots: RefObject<ReadonlyMap<string, HTMLElement>>; groups: readonly DrawnGroup[]; visible: ReadonlySet<string>;
 }) {

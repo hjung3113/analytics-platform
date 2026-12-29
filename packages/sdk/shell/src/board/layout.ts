@@ -27,37 +27,20 @@ const scrollbarWidth = (element: HTMLElement): number => {
  * becoming active measures again.
  */
 export function useElementWidth(ref: RefObject<HTMLElement | null>, active = true): number {
-  return useWidth(ref, active, false).width;
-}
-
-/** Null until this showing has been measured. Zero keeps the last usable width, or starts wide. */
-export function useShownWidth(ref: RefObject<HTMLElement | null>, active: boolean): number | null {
-  const { width, ready } = useWidth(ref, active, true);
-  return ready ? width : null;
-}
-
-function useWidth(ref: RefObject<HTMLElement | null>, active: boolean, keepZero: boolean) {
   const [width, setWidth] = useState(0);
-  const [ready, setReady] = useState(false);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !active) return;
-    let live = true;
-    const measure = (next: number) => { if (!keepZero || next > 0) setWidth(next); };
-    measure(contentWidth(element));
-    if (keepZero) setReady(true);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
-      const entry = entries.at(-1);
-      if (live && entry) measure(entry.contentRect.width + scrollbarWidth(element));
+    setWidth(contentWidth(element));
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(entries => {
+      const entry = entries[entries.length - 1];
+      if (entry) setWidth(entry.contentRect.width + scrollbarWidth(element));
     });
-    observer?.observe(element);
-    return () => {
-      live = false;
-      observer?.disconnect();
-      if (keepZero) setReady(false);
-    };
-  }, [ref, active, keepZero]);
-  return { width, ready: active && ready };
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, active]);
+  return width;
 }
 
 /** Columns actually drawn: the layout's own, or one when each pane would fall under `PANE_MIN_WIDTH`. The stored layout never changes. */

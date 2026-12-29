@@ -1,37 +1,8 @@
-import type { Arranged, PanePlaces } from '../tabs/menuPick';
+import type { PanePlaces } from '../tabs/menuPick';
 import { MAIN_PANE } from './sideSplit';
-
-/** What the address asks for. An unknown target is still waiting for the tab list. */
-export type Target = { owner: string; tab: string | null; name: string } & (
-  | { kind: 'one' }
-  | { kind: 'pair'; side: string; share: number }
-  | { kind: 'dock'; dock: Arranged['dock'] }
-  | { kind: 'unknown'; several: boolean });
-/** What is known of the dock: its code is on the way or failed, it `broke` as it drew this arrangement, or its last report is of an `old` one or of the one of `now`. */
-export type DockAnswer = { kind: 'coming' } | { kind: 'failed' } | { kind: 'broke' } | { kind: 'old' } | { kind: 'now'; places: PanePlaces };
 
 export const ALONE: PanePlaces = { [MAIN_PANE]: { visible: true, lone: true, group: 0 } };
 export const pairPlaces = (side: string): PanePlaces => ({ ...ALONE, [side]: { visible: true, lone: true, group: 1 } });
-
-/**
- * Where the screens of the address stand, or null until the arrangement that is drawn is the one that stays. All that is done to the focus for an address takes
- * this value. `page`: the address has a menu screen; without one neither the list nor the dock tells of the tab. `shown` is what is drawn now.
- * The type of each input is closed: a new way to draw has to say here what it settles.
- */
-export function settledOf(target: Target, dock: DockAnswer, page: boolean, shown: PanePlaces): PanePlaces | null {
-  if (!page) return shown;
-  switch (target.kind) {
-    case 'one': return ALONE;
-    case 'pair': return pairPlaces(target.side);
-    // With several side screens only a dock can come, and none does once its code has failed.
-    case 'unknown': return target.several && dock.kind === 'failed' ? shown : null;
-    case 'dock': switch (dock.kind) {
-      case 'coming': case 'old': return null;
-      case 'failed': case 'broke': return shown;
-      case 'now': return dock.places;
-    }
-  }
-}
 
 /**
  * The screen that takes a lost focus: the first of `prefer` that is in front, else the first screen, or the one in front of it. Where its whole group is out of
