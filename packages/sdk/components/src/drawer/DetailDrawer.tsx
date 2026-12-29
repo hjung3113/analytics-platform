@@ -7,7 +7,7 @@ import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
 import { buildShareLink, useHostPlatformSelectorOptional, useScreenPlace } from '@ap/kernel/host';
-import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn, isFocusUnclaimed, withOverlayFocusReturn } from '@ap/ui';
+import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn, isFocusUnclaimed } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DRAWER_MESSAGES } from './messages';
@@ -197,7 +197,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       if (!isFocusUnclaimed() && (!wasInside || document.activeElement !== previousFocus)) return;
       const target = listFocusRef?.current;
       if (canHoldFocus(target ?? null)) {
-        withOverlayFocusReturn(document, () => target?.focus({ preventScroll: true }));
+        target?.focus({ preventScroll: true });
       }
     }, 0);
   }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, concealed, toast, superseded]);
@@ -214,7 +214,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     const opener = returnFocusRef?.current ?? firstOpener.current ?? null;
     const openerFallback = returnFocusRef ? pageFallbackTarget(opener) : null;
     const destination = { close: null as HTMLButtonElement | null };
-    const restoreFocus = () => withOverlayFocusReturn(host.ownerDocument, () => {
+    const restoreFocus = () => {
       if (returnFocusLatest.current?.()) return;
       for (const target of [opener, returnFocusRef?.current ?? null]) {
         if (!canHoldFocus(target)) continue;
@@ -227,7 +227,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
       }
       const fallback = canHoldFocus(openerFallback) ? openerFallback : detailFocusFallback(null, paneId, place, canHoldFocus);
       fallback?.focus({ preventScroll: true });
-    });
+    };
     const closeButton = close.current;
     if (receivedHandover.current === 'unchecked' && closeButton && !paused.current && !concealedRef.current) {
       // The slot accepts this claim only for the registrant exposed by a real unregister.

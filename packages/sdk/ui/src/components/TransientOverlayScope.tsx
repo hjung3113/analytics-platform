@@ -1,7 +1,6 @@
 import type * as React from 'react';
 import { createElement } from 'react';
 import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { markCloseAutofocus, withOverlayFocusReturn } from './overlayFocusReturn';
 
 type OverlayKind = 'transient' | 'modal' | 'tooltip';
 type ScopeEntry = {
@@ -103,16 +102,12 @@ export function useTooltipDroppedClose() {
 }
 
 /** Read the live flag: Radix dispatches close autofocus after unmount, possibly after an identity change. */
-export function useScopedAutofocus(callback?: (event: Event) => void, kind: Exclude<OverlayKind, 'tooltip'> = 'transient') {
+export function useScopedAutofocus<T extends { preventDefault: () => void }>(callback?: (event: T) => void, kind: Exclude<OverlayKind, 'tooltip'> = 'transient') {
   const scope = useContext(OverlayVisibility);
-  return (event: Event) => {
+  return (event: T) => {
     const token = kind === 'modal' ? scope?.modalStatus : scope?.status;
     if (token && !token.current) event.preventDefault();
-    else if (event.target instanceof HTMLElement) {
-      const doc = event.target.ownerDocument;
-      withOverlayFocusReturn(doc, () => callback?.(event));
-      if (!event.defaultPrevented) markCloseAutofocus(doc);
-    } else callback?.(event);
+    else callback?.(event);
   };
 }
 export function useOverlayVisible(kind: OverlayKind = 'transient') {

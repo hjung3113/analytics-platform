@@ -3,7 +3,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../utils/cn';
 import { Button, type ButtonProps } from './Button';
-import { isOverlayFocusReturn } from './overlayFocusReturn';
+import { shouldOpenNameTagOnFocus, trackNameTagFocus } from './nameTagFocus';
 import { TOOLTIP_SURFACE } from './tooltipSurface';
 import { useOverlayVisible } from './TransientOverlayScope';
 
@@ -25,36 +25,18 @@ const HOVER_DELAY = 400;
 const SKIP_DELAY = 300;
 type HintSource = 'focus' | 'pointer';
 type Hint = { source: HintSource; shown: boolean; close: (keepWarm?: boolean) => void };
-type HintWindow = { current?: Hint; warmUntil: number; heldEscape?: AbortController };
+type HintWindow = { current?: Hint; warmUntil: number };
 const hints = new WeakMap<Document, HintWindow>();
 
-function escapeAlreadyUsed(event: KeyboardEvent) {
-  return event.isComposing || event.defaultPrevented || event.cancelBubble;
-}
-
-function consumeEscape(event: KeyboardEvent) {
-  event.preventDefault();
-  event.stopImmediatePropagation();
-}
-
-function guardHeldEscape(target: EventTarget, state: HintWindow) {
-  state.heldEscape?.abort();
-  const held = new AbortController();
-  state.heldEscape = held;
-  const end = () => {
-    delete state.heldEscape;
-    held.abort();
-  };
-  const options = { capture: true, signal: held.signal };
-  target.addEventListener('keydown', event => {
-    const key = event as KeyboardEvent;
-    if (key.key !== 'Escape') return;
-    if (!key.repeat) end();
-    else if (!escapeAlreadyUsed(key)) consumeEscape(key);
-  }, options);
-  target.addEventListener('keyup', event => { if ((event as KeyboardEvent).key === 'Escape') end(); }, options);
-  // Descendant blur is part of ordinary focus movement and does not release the key.
-  target.addEventListener('blur', end, { signal: held.signal });
+function hintWindowOf(doc: Document): HintWindow {
+  const existing = hints.get(doc);
+  if (existing) return existing;
+  const state: HintWindow = { warmUntil: 0 };
+  hints.set(doc, state);
+  (doc.defaultView ?? doc).addEventListener('keydown', event => {
+    if ((event as KeyboardEvent).key === 'Escape') state.current?.close();
+  }, true);
+  return state;
 }
 
 function isActivation(event: React.SyntheticEvent<HTMLButtonElement>) {
@@ -72,9 +54,18 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>((
   const reasonId = React.useId();
   const [portalDocument, setPortalDocument] = React.useState<Document | null>(null);
   const ownHint = React.useRef<Hint | null>(null);
+  const buttonRef = React.useRef<HTMLButtonElement>(null);
   const unavailable = !!disabledReason;
   const canShow = useOverlayVisible() && props['aria-expanded'] !== true;
 
+  React.useLayoutEffect(() => {
+    const doc = buttonRef.current?.ownerDocument;
+    if (doc) {
+      hintWindowOf(doc);
+      trackNameTagFocus(doc);
+    }
+  }, []);
+  React.useImperativeHandle<HTMLButtonElement | null, HTMLButtonElement | null>(ref, () => buttonRef.current, []);
   React.useLayoutEffect(() => () => ownHint.current?.close(), [canShow]);
 
   function gate<E extends React.SyntheticEvent<HTMLButtonElement>>(handler?: React.EventHandler<E>): React.EventHandler<E> {
@@ -94,11 +85,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>((
   function show(button: HTMLButtonElement, source: HintSource) {
     if (!canShow || ownHint.current?.source === source || (source === 'pointer' && ownHint.current)) return;
     const doc = button.ownerDocument;
-    const hintWindow = hints.get(doc) ?? { warmUntil: 0 };
-    hints.set(doc, hintWindow);
-    // Like a focused Radix tooltip, a focus tag gets first claim over the enclosing layer.
-    // Window capture runs before Radix's document capture, regardless of mount order.
-    const keyTarget: EventTarget = (source === 'focus' && doc.defaultView) || doc;
+    const hintWindow = hintWindowOf(doc);
     const immediate = source === 'focus' || hintWindow.current?.shown || Date.now() < hintWindow.warmUntil;
 
     hintWindow.current?.close();
@@ -109,7 +96,6 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>((
       shown: false,
       close(keepWarm = false) {
         clearTimeout(timer);
-        keyTarget.removeEventListener('keydown', onEscape, true);
         if (ownHint.current === hint) ownHint.current = null;
         if (hintWindow.current === hint) delete hintWindow.current;
         if (hint.shown) {
@@ -118,17 +104,6 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>((
         }
       },
     };
-    function onEscape(event: Event) {
-      const key = event as KeyboardEvent;
-      if (key.key !== 'Escape' || key.isComposing) return;
-      if (source === 'focus') {
-        if (escapeAlreadyUsed(key) || key.repeat || !hint.shown || key.target !== button) return;
-        consumeEscape(key);
-        guardHeldEscape(keyTarget, hintWindow);
-      }
-      // Pointer hints, including pending hovers, leave Escape with the focused control.
-      hint.close();
-    }
     function reveal() {
       if (hintWindow.current !== hint) return;
       hint.shown = true;
@@ -136,20 +111,19 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>((
     }
 
     ownHint.current = hintWindow.current = hint;
-    keyTarget.addEventListener('keydown', onEscape, true);
     if (immediate) reveal();
     else timer = setTimeout(reveal, HOVER_DELAY);
   }
 
   return <Popper.Root>
     <Popper.Anchor asChild>
-      <Button type="button" variant="ghost" size="icon-xs" {...props} ref={ref}
+      <Button type="button" variant="ghost" size="icon-xs" {...props} ref={buttonRef}
         asChild={false} disabled={false} loading={false}
         aria-label={label} aria-labelledby={undefined} title={undefined} aria-disabled={unavailable}
         aria-describedby={[describedBy, unavailable && reasonId].filter(Boolean).join(' ') || undefined}
         className={cn(className, unavailable && 'cursor-default aria-disabled:hover:bg-transparent')}
         onFocus={event => {
-          if (!isOverlayFocusReturn(event.currentTarget.ownerDocument) && event.currentTarget.matches(':focus-visible')) {
+          if (shouldOpenNameTagOnFocus(event.currentTarget)) {
             show(event.currentTarget, 'focus');
           }
           onFocus?.(event);

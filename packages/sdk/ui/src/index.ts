@@ -31,7 +31,6 @@ export { DetailPanelSlotProvider, useDetailPanelSlot, useDetailPanelSlotHost } f
 export { SurfacePauseScope, useSurfacePaused } from './SurfacePauseScope';
 export { useMovableHost } from './useMovableHost';
 export { isFocusUnclaimed } from './focusHome';
-export { withOverlayFocusReturn } from './components/overlayFocusReturn';
 export { useFocusHome } from './useFocusHome';
 
 // Layout shells (ADR-0020 — exactly three shells), panel, toolbar, forms, feedback: moved from FeedbackOps (#442, ADR-0046).

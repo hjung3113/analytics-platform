@@ -1290,6 +1290,7 @@ it.each([
   fireEvent.click(zoomTool('확대'));
   const button = zoomTool(name);
   expect(button).not.toHaveAttribute('title');
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab' });
   act(() => { button.focus(); });
   const tag = screen.getByText(name, { exact: true }).closest('[role="tooltip"]');
   expect(tag).toBeVisible();

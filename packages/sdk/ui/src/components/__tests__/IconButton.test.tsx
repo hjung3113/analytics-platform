@@ -270,42 +270,51 @@ it('lets a focused popover close on the first Escape while a pointer tag is open
   expect(tags()).toHaveLength(0);
 });
 
-it.each(['popover', 'dialog'] as const)('gives a focused tag the first Escape inside a %s', layer => {
-  const tool = <IconButton label="Zoom">{icon}</IconButton>;
-  render(layer === 'popover'
-    ? <Popover defaultOpen><PopoverContent aria-label="Tools">{tool}</PopoverContent></Popover>
-    : <Dialog defaultOpen><DialogContent aria-describedby={undefined}><DialogTitle>Tools</DialogTitle>{tool}</DialogContent></Dialog>);
-  const button = screen.getByRole('button', { name: 'Zoom' });
-  act(() => button.focus());
-  expect(tags()).toHaveLength(1);
-  const outerCapture = vi.fn();
+it.each(['popover', 'dialog'] as const)('closes a focused tag and its %s on the same Escape', async layer => {
+  const user = userEvent.setup();
+  const tools = <><button type="button">First</button><IconButton label="Zoom">{icon}</IconButton></>;
+  const outerCapture = vi.fn((event: KeyboardEvent) => {
+    if (event.key === 'Escape') return event.defaultPrevented;
+  });
   document.addEventListener('keydown', outerCapture, true);
   try {
-    expect(escape(button)).toBe(false);
+    render(layer === 'popover'
+      ? <Popover defaultOpen><PopoverContent aria-label="Tools">{tools}</PopoverContent></Popover>
+      : <Dialog defaultOpen><DialogContent aria-describedby={undefined}><DialogTitle>Tools</DialogTitle>{tools}</DialogContent></Dialog>);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Zoom' })).toHaveFocus();
+    expect(tags()).toHaveLength(1);
+    outerCapture.mockClear();
+
+    await user.keyboard('{Escape}');
     expect(tags()).toHaveLength(0);
-    expect(screen.getByRole('dialog', { name: 'Tools' })).toBeInTheDocument();
-    fireEvent.keyDown(button, { key: 'Escape', repeat: true });
-    expect(screen.getByRole('dialog', { name: 'Tools' })).toBeInTheDocument();
-    expect(outerCapture).not.toHaveBeenCalled();
-    fireEvent.keyUp(button, { key: 'Escape' });
-    escape(button);
+    expect(outerCapture).toHaveBeenCalledOnce();
+    expect(outerCapture).toHaveReturnedWith(false);
     expect(screen.queryByRole('dialog', { name: 'Tools' })).not.toBeInTheDocument();
   } finally {
-    fireEvent.keyUp(button.isConnected ? button : document.body, { key: 'Escape' });
     document.removeEventListener('keydown', outerCapture, true);
   }
 });
 
-it.each(['composing', 'prevented'] as const)('leaves a focused tag open on a %s Escape', heldBy => {
-  const user = vi.fn();
-  render(<IconButton label="Zoom" onKeyDown={user}>{icon}</IconButton>);
+it('opens the first dialog tool tag when Tab moves focus to it', async () => {
+  const user = userEvent.setup();
+  render(<Dialog>
+    <DialogTrigger asChild><IconButton label="Open tools">{icon}</IconButton></DialogTrigger>
+    <DialogContent aria-describedby={undefined}><DialogTitle>Tools</DialogTitle>
+      <IconButton label="Zoom">{icon}</IconButton>
+    </DialogContent>
+  </Dialog>);
+  await user.tab();
+  expect(tags()[0]).toHaveTextContent('Open tools');
+  fireEvent.click(screen.getByRole('button', { name: 'Open tools' }));
   const button = screen.getByRole('button', { name: 'Zoom' });
-  act(() => button.focus());
-  const key = createEvent.keyDown(button, { key: 'Escape', isComposing: heldBy === 'composing' });
-  if (heldBy === 'prevented') key.preventDefault();
-  fireEvent(button, key);
-  expect(user).toHaveBeenCalledOnce();
-  expect(tags()).toHaveLength(1);
+  expect(button).toHaveFocus();
+  expect(tags()).toHaveLength(0);
+
+  await user.tab();
+  await user.tab({ shift: true });
+  expect(button).toHaveFocus();
+  expect(tags()[0]).toHaveTextContent('Zoom');
 });
 
 it.each([
@@ -369,33 +378,25 @@ it.each([
   { keepModals: false, state: 'open' },
   { keepModals: true, state: 'pending' },
   { keepModals: true, state: 'open' },
-] as const)('clears a $state tag, timer and keydown listener when scope (keepModals=$keepModals) hides', ({ keepModals, state }) => {
+] as const)('clears a $state tag and timer when scope (keepModals=$keepModals) hides', ({ keepModals, state }) => {
   vi.useFakeTimers();
   const tree = (active: boolean) => <TransientOverlayScope active={active} keepModals={keepModals}>
     <IconButton label="시간 확대">{icon}</IconButton>
   </TransientOverlayScope>;
   const view = render(tree(true));
-  const keydowns = trackDocumentKeydowns();
-  try {
-    const button = screen.getByRole('button', { name: '시간 확대' });
-    hover(button);
-    tick(state === 'open' ? 400 : 200);
-    if (state === 'open') expect(tags()).toHaveLength(1);
-    expect(keydowns.count()).toBe(1);
+  const button = screen.getByRole('button', { name: '시간 확대' });
+  hover(button);
+  tick(state === 'open' ? 400 : 200);
+  if (state === 'open') expect(tags()).toHaveLength(1);
 
-    view.rerender(tree(false));
-    tick(400);
-    expect(tags()).toHaveLength(0);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(keydowns.count()).toBe(0);
+  view.rerender(tree(false));
+  tick(400);
+  expect(tags()).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(0);
 
-    view.rerender(tree(true));
-    expect(tags()).toHaveLength(0);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(keydowns.count()).toBe(0);
-  } finally {
-    keydowns.restore();
-  }
+  view.rerender(tree(true));
+  expect(tags()).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('still shows its tag inside an open dialog', () => {
