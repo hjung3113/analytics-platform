@@ -26,6 +26,7 @@ const TICK_PITCH = 160;
 const LABEL_GAP = 12;
 // The diagonal hatch repeats roughly every 11px along the time axis.
 const STATUS_MIN_WIDTH = '12px';
+/** Height of the picture; the time marks above it add their own line. */
 const OVERVIEW_HEIGHT = 44;
 const MIN_WINDOW_WIDTH = 24;
 const KEY_STEP = 0.25;
@@ -198,18 +199,18 @@ export function TimelineOverview({ data, rows, paint, view, gutter, plotWidth, f
     aria-describedby={hint} aria-valuemin={from} aria-valuemax={Math.max(from, to - (spoken[1] - spoken[0]))} aria-valuenow={spoken[0]}
     aria-valuetext={`${overviewTime(spoken[0])} – ${overviewTime(spoken[1])} · ${duration(spoken)}`}
     onKeyDown={keyDown} onBlur={() => { finish(true); view.endKey(); view.end('wheel'); }}
-    className={`relative h-(--timeline-overview-height) shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring ${TIMELINE_OVERVIEW_END_INSET}`}
+    className={`relative shrink-0 border-t border-border-subtle pb-0.5 ps-(--timeline-gutter) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring ${TIMELINE_OVERVIEW_END_INSET}`}
     style={{ '--timeline-gutter': `${gutter}px`, '--timeline-overview-height': `${OVERVIEW_HEIGHT}px` } as CSSProperties}>
     <div id={hint} className="sr-only">{m('timelineOverviewKeys')}</div>
     <div aria-hidden className="absolute bottom-0.5 start-2 text-text-secondary">{length}</div>
-    <div aria-hidden className="flex h-full w-(--timeline-plot-width) flex-col" style={{ '--timeline-plot-width': plotWidth === undefined ? undefined : `${plotWidth}px` } as CSSProperties}>
+    <div aria-hidden className="w-(--timeline-plot-width)" style={{ '--timeline-plot-width': plotWidth === undefined ? undefined : `${plotWidth}px` } as CSSProperties}>
       <div ref={labelLine} className="relative flex shrink-0 justify-between gap-2 text-text-secondary">
         <span className="truncate" title={startText}>{startText}</span><span className="truncate" title={endText}>{endText}</span>
         {ticks.map(({ time, text }) => <span key={time} className="absolute left-(--timeline-tick) -translate-x-1/2 whitespace-nowrap"
           style={{ '--timeline-tick': `${position(time)}%` } as CSSProperties}>{text}</span>)}
       </div>
       <div ref={track} data-timeline-track data-grip={held?.grip}
-        className="relative min-h-0 flex-1 touch-pan-y cursor-crosshair select-none bg-surface-sunken data-[grip=window]:cursor-grabbing data-[grip=start]:cursor-ew-resize data-[grip=end]:cursor-ew-resize"
+        className="relative h-(--timeline-overview-height) touch-pan-y cursor-crosshair select-none bg-surface-sunken data-[grip=window]:cursor-grabbing data-[grip=start]:cursor-ew-resize data-[grip=end]:cursor-ew-resize"
         style={{ '--timeline-window-left': `${drawnLeft}px`,
           '--timeline-window-width': `${drawnWidth}px`, '--timeline-outside-end': `${Math.max(0, width - drawnLeft - drawnWidth)}px` } as CSSProperties}
         onPointerDown={press} onPointerMove={moveEvent => move(moveEvent)} onPointerUp={upEvent => move(upEvent, true)}
