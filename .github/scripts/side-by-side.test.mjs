@@ -254,6 +254,20 @@ test('a missing program fails both via bash (exit 127) and when the shell itself
   assert.match(missingShell.stdout, /Summary: 0 passed, 1 failed/);
 });
 
+test('a command whose output cannot be captured fails, while the others and the queue still run', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'sbs-spool-'));
+  try {
+    const res = runRunner('rm "$TMPDIR"/side-by-side-*/0.log\necho "SIBLING_OK"\necho "QUEUED_OK"\n', ['--max', '1'], { TMPDIR: tmp });
+    assert.equal(res.status, 1, res.stderr);
+    const blocks = parseBlocks(res.stdout);
+    assert.deepEqual(blocks.map((b) => [b.tag, b.status]), [['FAIL', 'error ENOENT'], ['PASS', 'exit 0'], ['PASS', 'exit 0']]);
+    assert.ok(blocks[1].body.includes('SIBLING_OK\n') && blocks[2].body.includes('QUEUED_OK\n'));
+    assert.match(res.stdout, /Summary: 2 passed, 1 failed/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('split UTF-8 Korean character with stderr in between preserves raw bytes and whole Korean lines stay intact', () => {
   const script = [
     `const fs = require('node:fs');`,

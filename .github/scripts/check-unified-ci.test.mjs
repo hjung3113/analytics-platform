@@ -1070,6 +1070,9 @@ function checkPlatformStaticWorkflow(yaml) {
     ].join('\n');
     writeFileSync(join(dir, 'node'), `${stubNode}\n`, { mode: 0o755 });
     writeFileSync(join(dir, 'pnpm'), `${stubPnpm}\n`, { mode: 0o755 });
+    // `$out` stays inside the fixture, so cleanup never follows a path the workflow passes.
+    const outDir = join(dir, 'sdk-out');
+    writeFileSync(join(dir, 'mktemp'), '#!/bin/sh\nmkdir -p "$SDK_OUT" && printf "%s\\n" "$SDK_OUT"\n', { mode: 0o755 });
 
     const runStep = (script, extraEnv = {}) => {
       const trace = join(dir, 'trace.log');
@@ -1078,7 +1081,8 @@ function checkPlatformStaticWorkflow(yaml) {
       writeFileSync(sbsStdin, '');
       const res = spawnSync('bash', ['-e', '-c', script], {
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TRACE: trace, SBS_STDIN: sbsStdin, ...extraEnv },
+        // Nothing is inherited but PATH: this test itself runs in a job that sets ARCH_SELF_TESTS and EVENT_NAME.
+        env: { PATH: `${dir}:${process.env.PATH}`, TRACE: trace, SBS_STDIN: sbsStdin, SDK_OUT: outDir, ...extraEnv },
       });
       assert.equal(res.status, 0, `step failed (${res.status}): ${res.stderr}`);
       const calls = readFileSync(trace, 'utf8')
@@ -1164,20 +1168,14 @@ function checkPlatformStaticWorkflow(yaml) {
     const sdkRun = runStep(sdkStep.run);
     assert.equal(sdkRun.sbsBlocks.length, 0, 'SDK tarball step must run sequentially without side-by-side.mjs');
     assert.equal(sdkRun.calls.length, 6, `expected 6 sequential SDK calls, got ${JSON.stringify(sdkRun.calls)}`);
-    const outDir = sdkRun.calls[0][3];
-    assert.ok(outDir && outDir.length > 0, 'mktemp -d must populate $out');
-    try {
-      assert.deepEqual(sdkRun.calls, [
-        ['PNPM', 'sdk:pack', '--out', outDir],
-        ['PNPM', 'sdk:consumer-check', outDir],
-        ['NODE', 'tooling/sdk/sdk-consumer-negatives.mjs', outDir],
-        ['NODE', 'tooling/sdk/sdk-kit.mjs', '--tarballs', outDir],
-        ['NODE', 'tooling/sdk/sdk-kit-check.mjs', outDir],
-        ['NODE', 'tooling/sdk/sdk-kit-offline.mjs', outDir],
-      ], 'SDK tarball step must run all six commands in sequence with the same $out');
-    } finally {
-      rmSync(outDir, { recursive: true, force: true });
-    }
+    assert.deepEqual(sdkRun.calls, [
+      ['PNPM', 'sdk:pack', '--out', outDir],
+      ['PNPM', 'sdk:consumer-check', outDir],
+      ['NODE', 'tooling/sdk/sdk-consumer-negatives.mjs', outDir],
+      ['NODE', 'tooling/sdk/sdk-kit.mjs', '--tarballs', outDir],
+      ['NODE', 'tooling/sdk/sdk-kit-check.mjs', outDir],
+      ['NODE', 'tooling/sdk/sdk-kit-offline.mjs', outDir],
+    ], 'SDK tarball step must run all six commands in sequence with the same $out');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

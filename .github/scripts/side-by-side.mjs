@@ -112,9 +112,17 @@ async function main() {
         if (idx >= commands.length) return;
         const file = join(dir, `${idx}.log`);
         process.stderr.write(`started: ${commands[idx]}\n`);
-        const result = await runOne(commands[idx], file, shell);
+        // Output that cannot be opened or read back fails its command, not the run: the others still finish.
+        let result = { command: commands[idx], seconds: 0 };
+        let output = Buffer.alloc(0);
+        try {
+          result = await runOne(commands[idx], file, shell);
+          output = readFileSync(file);
+        } catch (err) {
+          result = { ...result, ok: false, error: err.code || err.message };
+        }
         results[idx] = result;
-        printBlock(result, readFileSync(file));
+        printBlock(result, output);
         rmSync(file, { force: true });
       }
     }
