@@ -136,6 +136,15 @@ describe('the name of a tab', () => {
     expect([periods.length, wrong]).toEqual([105, []]);
   });
 
+  it('looks at every other tab for the same minutes, not at the first one only', () => {
+    const periods = ['from=2026-09-20T00:00:00&to=2026-09-22T00:00:00', 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00', 'from=2026-09-25T09:00:22&to=2026-09-26T09:00:00'];
+    expect(named(periods.map((period, id) => tab(String(id), ['plain', '', period])))).toEqual([
+      ['메뉴 plain 09-20 → 09-21', '메뉴 plain · 2026-09-20 → 2026-09-21 (2일)'],
+      ['메뉴 plain 09-25 09:00:00 ~ 09-26 09:00:00', '메뉴 plain · 2026-09-25 09:00:00 ~ 2026-09-26 09:00:00'],
+      ['메뉴 plain 09-25 09:00:22 ~ 09-26 09:00:00', '메뉴 plain · 2026-09-25 09:00:22 ~ 2026-09-26 09:00:00'],
+    ]);
+  });
+
   it('numbers the open tabs among themselves, and a closed one after them', () => {
     const copies = new Map<string, number>();
     const [one, two, three, vent] = [...['1', '2', '3'].map(id => tab(id, ['time', PUMP1])), tab('4', ['time', VENT1])];

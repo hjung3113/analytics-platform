@@ -355,6 +355,17 @@ describe('the tab strip (#4523)', () => {
     expect(names()).toEqual(['메뉴 a', '*메뉴 a(2)']);
   });
 
+  it('writes the seconds beside a tab of whole days with the same minutes, whose text is a calendar one', async () => {
+    await start('/mars/a?v=1');
+    await act(async () => { host.setGlobal({ from: '2026-09-25T00:00:00', to: '2026-09-26T00:00:00' }); });
+    fireEvent.keyDown(screen.getByRole('button', { name: '메뉴 a 메뉴 동작' }), { key: 'Enter' });
+    await click(await screen.findByRole('menuitem', { name: '새 탭으로 열기' }));
+    await waitFor(() => { expect(cards()).toHaveLength(2); });
+    await act(async () => { host.setGlobal({ from: '2026-09-25T00:00:01', to: '2026-09-26T00:00:00' }); });
+    expect(names()).toEqual(['메뉴 a09-25', '*메뉴 a09-25 00:00:01 ~ 09-26 00:00:00']);
+    expect(cards().map(tab => tab.getAttribute('aria-label'))).toEqual(['메뉴 a · 2026-09-25 → 2026-09-25 (1일)', '메뉴 a · 2026-09-25 00:00:01 ~ 2026-09-26 00:00:00']);
+  });
+
   it('says the step past the first one on its card and follows a move of it, with no other tab of its menu there (#4748)', async () => {
     await start('/mars/b?v=1');
     await open('c');
