@@ -1476,7 +1476,7 @@ describe('useProtectedChunks', () => {
     }
   });
 
-  it('100 refusals before one publication with an eligible sidebar owner produce one invalidation and keep ready parts', async () => {
+  it('100 refusals before one publication with an eligible sidebar owner each notify before publication and keep ready parts', async () => {
     const chunks = makeMinuteChunks(101);
     const h = mountChunks({ chunks, selectedRegistry: navTreeRegistry });
     await act(async () => {
@@ -1498,7 +1498,8 @@ describe('useProtectedChunks', () => {
     });
     await h.flushFrame();
 
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(100);
+    expect(h.refusalsAtCommit[beforeBatch]).toBe(100);
     for (const commit of h.commits.slice(beforeBatch)) {
       expect(commit.status).toBe('open');
       if (commit.status === 'open') {
@@ -1515,7 +1516,7 @@ describe('useProtectedChunks', () => {
     }
   });
 
-  it('a denial with 404 answers in the same publication produces one refusal invalidation', async () => {
+  it('notifies for both a 404 and the denial that publishes it', async () => {
     const h = mountChunks({ chunks: fiveChunks.slice(0, 3), selectedRegistry: navTreeRegistry });
     await act(async () => {
       h.calls[0]!.resolve(errResp('http_404'));
@@ -1527,7 +1528,9 @@ describe('useProtectedChunks', () => {
 
     expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toEqual([
       { reason: 'screen-refusal', menuId: 'home' },
+      { reason: 'screen-refusal', menuId: 'home' },
     ]);
+    expect(h.refusalsAtCommit[h.commits.findIndex(commit => commit.status === 'denied')]).toBe(2);
     expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
   });
 
@@ -1629,7 +1632,7 @@ describe('useProtectedChunks', () => {
     expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
   });
 
-  it('finding K: a 404 or forbidden read sent on another screen never invalidates a later screen while keeping the failure or denial', async () => {
+  it('finding K (404): tells the endpoint hierarchy at acceptance on another screen', async () => {
     const h = mountChunks({
       chunks: fiveChunks.slice(0, 1),
       selectedRegistry: twoRouteRegistry,
@@ -1641,7 +1644,8 @@ describe('useProtectedChunks', () => {
       await Promise.resolve();
     });
     await h.flushFrame();
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    const atAccept = h.hierarchyEvents.length;
     expect(h.state().status).toBe('open');
     if (h.state().status === 'open') {
       expect((h.state() as Extract<ProtectedChunks<Decoded, Raw>, { status: 'open' }>).parts.get('c0')?.status).toBe('failed');
@@ -1656,7 +1660,7 @@ describe('useProtectedChunks', () => {
 
     expect(h.platform().route?.menu.id).toBe('home');
     expect(h.calls).toHaveLength(1);
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.slice(atAccept).filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
     const st = h.state();
     expect(st.status).toBe('open');
     if (st.status === 'open') {
@@ -1664,7 +1668,7 @@ describe('useProtectedChunks', () => {
     }
   });
 
-  it('finding K (denial): a forbidden read sent on another screen keeps its latched denial without invalidating a later screen', async () => {
+  it('finding K (denial): tells the endpoint hierarchy and keeps the latched denial on return', async () => {
     const h = mountChunks({
       chunks: fiveChunks.slice(0, 1),
       selectedRegistry: twoRouteRegistry,
@@ -1675,7 +1679,8 @@ describe('useProtectedChunks', () => {
       await Promise.resolve();
     });
     await h.flushFrame();
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    const atAccept = h.hierarchyEvents.length;
     expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
 
     expect(h.platform().route?.menu.id).toBe('other');
@@ -1686,7 +1691,7 @@ describe('useProtectedChunks', () => {
 
     expect(h.platform().route?.menu.id).toBe('home');
     expect(h.calls).toHaveLength(1);
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.slice(atAccept).filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
     expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
   });
 
@@ -1804,7 +1809,8 @@ describe('useProtectedChunks', () => {
     });
     await h.flushFrame();
 
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(2);
+    expect(h.refusalsAtCommit.at(-1)).toBe(2);
     const st2 = h.state();
     expect(st2.status).toBe('open');
     if (st2.status === 'open') {
@@ -1821,7 +1827,7 @@ describe('useProtectedChunks', () => {
     expect(h.calls).toHaveLength(8);
   });
 
-  it('finding N (same screen): batched retry + replacement of a pending 404 part drops the obsolete marker without emitting a sidebar refusal', async () => {
+  it('finding N (same screen): tells when the 404 is accepted before a batched retry and replacement', async () => {
     const h = mountChunks({ chunks: fiveChunks.slice(0, 2), selectedRegistry: navTreeRegistry });
     expect(h.calls).toHaveLength(2);
 
@@ -1847,7 +1853,7 @@ describe('useProtectedChunks', () => {
     });
     await h.flushFrame();
 
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
     const st = h.state();
     expect(st.status).toBe('open');
     if (st.status === 'open') {
@@ -1855,7 +1861,7 @@ describe('useProtectedChunks', () => {
     }
   });
 
-  it('finding N (across routes): off-route 404 publication drops its notice so returning to the send route emits no refusal and keeps replacement ready', async () => {
+  it('finding N (across routes): tells at acceptance and keeps the replacement ready on return', async () => {
     const h = mountChunks({
       chunks: fiveChunks.slice(0, 1),
       selectedRegistry: twoRouteRegistry,
@@ -1873,7 +1879,8 @@ describe('useProtectedChunks', () => {
       await Promise.resolve();
     });
     await h.flushFrame();
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    const atAccept = h.hierarchyEvents.length;
 
     // Replace c0 on `other` and let the replacement become ready
     const c0v2 = makeChunk(0, 'v2');
@@ -1897,7 +1904,7 @@ describe('useProtectedChunks', () => {
 
     expect(h.platform().route?.menu.id).toBe('home');
     expect(h.calls).toHaveLength(2);
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.slice(atAccept).filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
     const commitsAfterReturn = h.commits.slice(commitsBeforeReturn);
     expect(commitsAfterReturn.length).toBeGreaterThan(0);
     for (const commit of commitsAfterReturn) {
@@ -1908,7 +1915,7 @@ describe('useProtectedChunks', () => {
     }
   });
 
-  it('finding N (across routes, denial): off-route denial publication drops its notice while keeping the latched denial on return', async () => {
+  it('finding N (across routes, denial): tells at acceptance and keeps the denial on return', async () => {
     const h = mountChunks({
       chunks: fiveChunks.slice(0, 1),
       selectedRegistry: twoRouteRegistry,
@@ -1926,7 +1933,8 @@ describe('useProtectedChunks', () => {
       await Promise.resolve();
     });
     await h.flushFrame();
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    const atAccept = h.hierarchyEvents.length;
     expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
 
     // Return to `home`: denial stays latched, no obsolete sidebar refusal
@@ -1937,11 +1945,11 @@ describe('useProtectedChunks', () => {
 
     expect(h.platform().route?.menu.id).toBe('home');
     expect(h.calls).toHaveLength(1);
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.slice(atAccept).filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
     expect(h.state()).toMatchObject({ status: 'denied', response: forbidden });
   });
 
-  it('finding N (across routes, unreplaced 404): off-route 404 publication drops its notice even when the failed part remains on return', async () => {
+  it('finding N (across routes, unreplaced 404): tells at acceptance and keeps the failed part on return', async () => {
     const h = mountChunks({
       chunks: fiveChunks.slice(0, 1),
       selectedRegistry: twoRouteRegistry,
@@ -1958,7 +1966,8 @@ describe('useProtectedChunks', () => {
       await Promise.resolve();
     });
     await h.flushFrame();
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    const atAccept = h.hierarchyEvents.length;
 
     // Return to `home` without replacing c0: failed part stays, no obsolete refusal fires
     act(() => {
@@ -1968,7 +1977,7 @@ describe('useProtectedChunks', () => {
 
     expect(h.platform().route?.menu.id).toBe('home');
     expect(h.calls).toHaveLength(1);
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.slice(atAccept).filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
     const st = h.state();
     expect(st.status).toBe('open');
     if (st.status === 'open') {
@@ -1979,7 +1988,7 @@ describe('useProtectedChunks', () => {
   it.each([
     ['404', errResp('http_404')],
     ['denial', forbidden],
-  ] as const)('drops the %s notice on a batched retry and route change', async (kind, response) => {
+  ] as const)('tells the %s at acceptance before a batched retry and route change', async (kind, response) => {
     const h = mountChunks({ chunks: fiveChunks.slice(0, 3), selectedRegistry: twoRouteRegistry });
     await act(async () => { h.calls[1]!.resolve(errResp('failed')); });
     await h.flushFrame();
@@ -2001,7 +2010,8 @@ describe('useProtectedChunks', () => {
     expect(h.platform().route?.menu.id).toBe('other');
     expect(h.calls).toHaveLength(kind === '404' ? 4 : 3);
     await h.flushFrame();
-    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(0);
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toHaveLength(1);
+    const atAccept = h.hierarchyEvents.length;
 
     const beforeReturn = h.commits.length;
     act(() => { h.platform().navigate(BASE_URL); });
@@ -2012,7 +2022,7 @@ describe('useProtectedChunks', () => {
     expect(returned.length).toBeGreaterThan(0);
     const shown = returned.map(commit => commit.status === 'open' ? commit.parts.get('c0')?.status : commit.status);
     expect({
-      refusals: h.hierarchyEvents.filter(e => e.reason === 'screen-refusal'),
+      refusals: h.hierarchyEvents.slice(atAccept).filter(e => e.reason === 'screen-refusal'),
       shown: [...new Set(shown)],
     }).toEqual({ refusals: [], shown: [kind === '404' ? 'failed' : 'denied'] });
     if (kind === 'denial') expect(h.state()).toMatchObject({ status: 'denied', response });
