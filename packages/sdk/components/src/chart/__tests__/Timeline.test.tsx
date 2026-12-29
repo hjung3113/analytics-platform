@@ -24,6 +24,7 @@ import { installTimelineScrollBox } from './timelineScrollBox.helpers';
 const logs = new Map<HTMLCanvasElement, Op[]>();
 const pictures = new Map<HTMLCanvasElement, ImageData>();
 const pictureBuffers = new WeakMap<HTMLCanvasElement, ArrayBufferLike>();
+let plotUpload: ((image: ImageData, rect: number[]) => void) | undefined;
 function picturePixels(canvas: HTMLCanvasElement) {
   const image = pictures.get(canvas);
   const data = image?.width === canvas.width && image.height === canvas.height ? image.data : new Uint8ClampedArray();
@@ -45,7 +46,7 @@ function picturePixels(canvas: HTMLCanvasElement) {
 let queue: Map<number, FrameRequestCallback>; let counter: number;
 function flush() { act(() => { for (let turn = 0; queue.size && turn < 5; turn++) { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); }); } }); }
 beforeEach(() => {
-  logs.clear(); pictures.clear(); counter = 0; queue = new Map();
+  logs.clear(); pictures.clear(); plotUpload = undefined; counter = 0; queue = new Map();
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
@@ -71,24 +72,18 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
     if (!logs.has(this)) logs.set(this, []);
     const log = logs.get(this)!;
-    let color = '';
     return new Proxy(recordingContext(log) as object, {
       get: (target, key) => {
-        if (key === 'drawImage') return () => {};
-        if (key === 'getImageData') return () => ({
-          data: Uint8ClampedArray.of(...(color.match(/\d+/g)?.map(Number) ?? [1, 2, 3]), 255),
-        });
+        if (key === 'drawImage') return (image: HTMLCanvasElement) => {
+          if (logs.get(image)?.some(([op, , , width, height]) => op === 'rect' && width === 2 && height === 2)) log.push(['drawDots']);
+        };
         if (key === 'putImageData') return (image: ImageData, ...args: number[]) => {
-          if (args.length !== 2) return;
+          if (args.length !== 2) { plotUpload?.(image, args); return; }
           log.push(['putImageData', ...args]);
           pictureBuffers.set(this, image.data.buffer);
           pictures.set(this, { width: image.width, height: image.height, data: image.data.slice() } as ImageData);
         };
         return Reflect.get(target, key) as unknown;
-      },
-      set: (target, key, value) => {
-        if (key === 'fillStyle') color = String(value);
-        return Reflect.set(target, key, value);
       },
     }) as never;
   } as never);
@@ -2334,12 +2329,23 @@ describe('whole-period strip', () => {
     const { rerender } = shown(initial);
     const strip = screen.getByRole('slider');
     const key = () => within(region()).queryAllByText('읽는 중').some(node => !strip.contains(node));
+    const plotLog = logs.get(canvas() as HTMLCanvasElement)!;
+    const plotLoading = () => plotLog.some(([op]) => op === 'drawDots');
     expect(key()).toBe(true);
     expect(strip.querySelector('[data-timeline-status="loading"]') !== null).toBe(first === 'plot');
     expect(strip.getAttribute('aria-describedby')?.split(' ').some(id => document.getElementById(id)?.textContent === '읽는 중')).toBe(first === 'plot');
+    expect(plotLoading()).toBe(first === 'strip');
+    const before = plotLog.length;
     rerender(tree({ rows, overview: rows }));
     expect(key()).toBe(false);
     expect(strip.querySelector('[data-timeline-status="loading"]')).toBeNull();
+    expect(strip.getAttribute('aria-describedby')?.split(' ').some(id => document.getElementById(id)?.textContent === '읽는 중')).toBe(false);
+    expect(plotLog).toHaveLength(before);
+    expect(plotLoading()).toBe(first === 'strip');
+    plotLog.length = 0;
+    flush();
+    expect(plotLog.length > 0).toBe(first === 'strip');
+    expect(plotLoading()).toBe(false);
   });
 
   it('leaves no picture work scheduled when a chunk is withdrawn before its placement', () => {
@@ -2512,6 +2518,114 @@ describe('whole-period strip', () => {
     expect(found).toEqual([1]);
   });
 
+  it.each([false, true])('breaks the 424-pixel cut tie by palette order (reflected=%s)', reflected => {
+    const period = 16_384;
+    const ranges = [[9698, 9699], ...Array.from({ length: 53 }, () => [9699, 9700])];
+    const part = {
+      ...chunk, from: 0, to: period,
+      start: Float64Array.from(ranges, ([a, b]) => reflected ? period - b! : a!),
+      end: Float64Array.from(ranges, ([a, b]) => reflected ? period - a! : b!),
+    };
+    const pixels = new OverviewCells(1, 2, [0, period]);
+    pixels.add([{ chunk: part, placement: { row: new Uint32Array(ranges.length) }, colors: new Uint8Array(ranges.length).fill(1, 1) }]);
+    const found: number[] = [];
+    pixels.paint(424, (_lane, column, kind) => { if (column === (reflected ? 173 : 250)) found.push(kind); });
+    expect(found).toEqual([1]);
+  });
+
+  it('agrees with exact cell intersections at every pixel', () => {
+    const cells = 16_384n;
+    let state = 4934;
+    const random = (limit: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return (state >>> 8) % limit;
+    };
+    const min = (a: bigint, b: bigint) => a < b ? a : b;
+    const max = (a: bigint, b: bigint) => a > b ? a : b;
+    const failures: { width: number; period: number; x: number; actual: number | undefined; expected: number }[] = [];
+    for (let trial = 0; trial < 100; trial++) {
+      const width = trial < 2 ? 424 : 20 + random(550);
+      const period = trial < 2 ? 16_384 : [8192, 16_384, 33_001, 172_800_000][random(4)]!;
+      const unit = trial < 2 || trial % 2 === 0 ? 1 : 0.25;
+      const domainStart = 1_800_000_000_000;
+      const ranges = Array.from({ length: trial < 2 ? 0 : 20 }, () => {
+        const from = random(period - 1);
+        return { from, to: from + 1 + random(Math.min(period - from, 750)), kind: random(3) };
+      });
+      if (trial < 2) {
+        const cut = trial === 0 ? 9699 : period - 9699;
+        ranges.push({ from: cut + (trial === 0 ? -1 : 0), to: cut + (trial === 0 ? 0 : 1), kind: 0 });
+        for (let i = 0; i < 53; i++) ranges.push({ from: cut + (trial === 0 ? 0 : -1), to: cut + (trial === 0 ? 1 : 0), kind: 2 });
+      }
+      const part = {
+        ...chunk, from: domainStart, to: domainStart + period * unit,
+        start: Float64Array.from(ranges, bar => domainStart + bar.from * unit),
+        end: Float64Array.from(ranges, bar => domainStart + bar.to * unit),
+      };
+      const raster = new OverviewCells(1, 3, [part.from, part.to]);
+      raster.add([{ chunk: part, placement: { row: new Uint32Array(ranges.length) }, colors: Uint8Array.from(ranges, bar => bar.kind) }]);
+      const actual = new Int32Array(width).fill(-1);
+      raster.paint(width, (_lane, x, kind) => { actual[x] = kind; });
+      const span = BigInt(period), denominator = BigInt(width);
+      // Intersect each bar with each touched cell and distribute its time over that cell's pixels.
+      const weights = Array.from({ length: width }, () => [0n, 0n, 0n]);
+      const extents = new Map<bigint, [bigint, bigint]>();
+      for (const bar of ranges) {
+        const from = BigInt(bar.from) * cells, to = BigInt(bar.to) * cells;
+        for (let cell = from / span; cell * span < to; cell++) {
+          const left = cell * span, right = left + span;
+          const kept = min(to, right) - max(from, left);
+          const extent = extents.get(cell);
+          extents.set(cell, [min(extent?.[0] ?? right, max(left, from)), max(extent?.[1] ?? left, min(right, to))]);
+          for (let x = cell * denominator / cells; x * cells < (cell + 1n) * denominator; x++) {
+            const overlap = min((cell + 1n) * denominator, (x + 1n) * cells) - max(cell * denominator, x * cells);
+            const pixel = itemAt(weights, Number(x));
+            pixel[bar.kind] = itemAt(pixel, bar.kind) + kept * overlap;
+          }
+        }
+      }
+      const covered = new Uint8Array(width);
+      for (const [left, right] of extents.values()) {
+        for (let x = left * denominator / (span * cells); x * span * cells < right * denominator; x++) covered[Number(x)] = 1;
+      }
+      for (const [x, weightsAtPixel] of weights.entries()) {
+        let winner = -1, best = 0n;
+        for (const [kind, weight] of weightsAtPixel.entries()) {
+          if (weight > 0n && weight >= best) { winner = kind; best = weight; }
+        }
+        if (!covered[x]) winner = -1;
+        if (actual[x] !== winner) failures.push({ width, period, x, actual: actual[x], expected: winner });
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it.each([false, true])('keeps a one-unit lead when duration exceeds the exact Number range (one cell=%s)', oneCell => {
+    const period = 2 ** 41, last = period - 2 ** -11;
+    const upper = oneCell ? period / 16_384 : period;
+    const perKind = oneCell ? 32_769 : 2;
+    const pixels = new OverviewCells(1, 2, [0, period]);
+    const ends = new Float64Array(perKind * 2).fill(upper);
+    ends[ends.length - 1] = oneCell ? upper - 2 ** -11 : last;
+    const part = {
+      ...chunk, from: 0, to: period,
+      start: new Float64Array(ends.length), end: ends,
+    };
+    pixels.add([{ chunk: part, placement: { row: new Uint32Array(ends.length) }, colors: new Uint8Array(ends.length).fill(1, perKind) }]);
+    const found = vi.fn();
+    pixels.paint(1, found);
+    expect(found.mock.calls).toEqual([[0, 0, 0, oneCell ? 1 / 128 : 1]]);
+  });
+
+  it('breaks a fractional-time tie after converting to whole strip units', () => {
+    const pixels = new OverviewCells(1, 2, [0, 16_384]);
+    const part = { ...chunk, from: 0, to: 16_384, start: Float64Array.of(0, 0), end: Float64Array.of(1.000001, 0.999999) };
+    pixels.add([{ chunk: part, placement: { row: Uint32Array.of(0, 0) }, colors: Uint8Array.of(0, 1) }]);
+    const found = vi.fn();
+    pixels.paint(1, found);
+    expect(found.mock.calls).toEqual([[0, 0, 1, 1 / 128]]);
+  });
+
   it('allocates count blocks only where a kind or row union first holds duration', () => {
     const to = 16_384;
     const cells = new OverviewCells(1, 2, [0, to]);
@@ -2602,6 +2716,54 @@ describe('whole-period strip', () => {
     fail = true;
     app.rerender(tree({ ...input, data: { ...input.data, revision: 'update' } }));
     expect(within(strip).getByText('이 환경에서는 차트를 그릴 수 없습니다')).toBeVisible();
+  });
+
+  it.each([[3, 3], [900, 255]])('packs scoped channel %i as %i and uses fallback RGB without a sampling canvas', (red, expected) => {
+    const mock = vi.mocked(HTMLCanvasElement.prototype.getContext), available = mock.getMockImplementation()!;
+    mock.mockImplementation(function (this: HTMLCanvasElement, ...args: Parameters<typeof available>) {
+      return args[1]?.willReadFrequently ? null : available.apply(this, args);
+    } as typeof available);
+    const getStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = getStyle(element, pseudo);
+      const resolve = style.getPropertyValue.bind(style);
+      style.getPropertyValue = token => token === '--chart-remainder' ? `${red} 27 241` : resolve(token);
+      return style;
+    });
+    const app = render(tree({ overview: true }));
+    flush();
+    const picture = app.getByRole('slider').querySelector('canvas')!;
+    expect(picturePixels(picture).at(10, 0)).toEqual([expected, 27, 241, 255]);
+    expect(picturePixels(picture).at(50, 0)).toEqual([46, 107, 217, 255]);
+    expect(mock.mock.calls.some(([, options]) => options?.willReadFrequently)).toBe(false);
+  });
+
+  it('shows an unavailable strip instead of publishing loaded bars with unreadable colours', () => {
+    const invalid = { ...paint, palette: [{ ...itemAt(paint.palette, 0), colorToken: 'invalid-token' as 'chart-remainder' }] };
+    render(tree({ overview: true, paint: invalid }));
+    const strip = screen.getByRole('group', { name: /^전체 기간/u });
+    expect(within(strip).getByText('이 환경에서는 차트를 그릴 수 없습니다')).toBeVisible();
+    expect([...pictures.values()].length).toBe(0);
+    flush();
+    expect(screen.getByText('이 환경에서는 차트를 그릴 수 없습니다')).toBeVisible();
+    expect(screen.queryByRole('group', { name: /^전체 기간/u })).toBeNull();
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it.each([1, 2])('keeps the opaque and transparent plot sheet bytes at ratio %i', ratio => {
+    vi.stubGlobal('devicePixelRatio', ratio);
+    const uploads: { rect: number[]; bytes: Uint8ClampedArray }[] = [];
+    plotUpload = (image, rect) => uploads.push({ rect, bytes: image.data.slice() });
+    shown({ data: { ...data, gaps: [{ from: 20 * S, to: 60 * S, rowIds: ['r0'] }] } });
+    const width = 424 * ratio;
+    expect(uploads.map(({ rect }) => rect)).toEqual([[0, 0, 0, 0, width, 3], [0, 0, 20 * ratio, 0, 40 * ratio, 3]]);
+    const checksums = uploads.map(({ bytes }) => {
+      expect(bytes.length).toBe(width * 3 * 4);
+      let hash = 2166136261;
+      for (const byte of bytes) hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+      return hash;
+    });
+    expect(checksums).toEqual(ratio === 1 ? [1340284085, 1446158021] : [594969621, 3817770277]);
   });
 
   it('repaints the same CSS cells when the scoped theme and device pixel ratio change', async () => {
@@ -2934,7 +3096,7 @@ describe('whole-period strip', () => {
     expect(view.steps.canGoBack()).toBe(true);
   });
 
-  function takeView(surface: 'plot' | 'strip pointer' | 'strip key', ui: ReturnType<typeof setup>) {
+  function takeView(surface: 'plot' | 'axis' | 'names' | 'strip pointer' | 'strip key', ui: ReturnType<typeof setup>) {
     const right = { key: 'ArrowRight', code: 'ArrowRight' };
     if (surface === 'strip key') {
       act(() => { ui.strip.focus(); });
@@ -2945,23 +3107,38 @@ describe('whole-period strip', () => {
       ui.down(300); ui.move(320);
       return () => ui.up(320);
     }
-    const plot = canvas();
+    const plot = surface === 'axis' ? region().querySelector('canvas[aria-hidden]')! : canvas();
+    if (surface === 'names' || surface === 'axis') {
+      const start = { clientX: surface === 'names' ? 20 : GUTTER + 140, clientY: 12, pointerId: 7, buttons: 1, shiftKey: true };
+      const moved = { ...start, clientX: start.clientX + 40, clientY: 52 };
+      fireEvent.pointerDown(plot, start);
+      fireEvent.pointerMove(plot, moved);
+      return () => fireEvent.pointerUp(plot, { ...moved, buttons: 0 });
+    }
     const drag = (x: number) => ({ ...point(x), shiftKey: true, buttons: 1 });
     fireEvent.pointerDown(plot, drag(212));
     fireEvent.pointerMove(plot, drag(170));
     return () => fireEvent.pointerUp(plot, { ...drag(170), buttons: 0 });
   }
 
-  it.each(['plot', 'strip pointer', 'strip key'] as const)('keeps undo available and ignores attempts during a %s hold', surface => {
+  it.each(['plot', 'axis', 'names', 'strip pointer', 'strip key'] as const)('keeps undo available and ignores attempts during a %s hold', surface => {
     const ui = setup(), { view, time } = ui;
-    const earlier = [75 * S, 85 * S] as const;
-    act(() => { view.set({ time: earlier }); view.set({ time }, { by: 'person' }); });
+    const initial = view.get();
+    const escape = () => fireEvent.keyDown(surface === 'strip key' ? ui.strip : region(), { key: 'Escape', code: 'Escape' });
+    const firstRelease = takeView(surface, ui);
+    const earlier = view.get();
+    expect(earlier).not.toEqual(initial);
+    escape();
+    firstRelease();
+    expect(view.get()).toEqual(initial);
+    act(() => { view.set(earlier); view.set(initial, { by: 'person' }); });
     flush();
     const undo = screen.getByRole('button', { name: '보기 되돌리기' });
     expect(undo).toHaveAttribute('aria-disabled', 'false');
     const release = takeView(surface, ui);
     const draft = view.get();
-    expect(draft.time).not.toEqual(time);
+    expect(draft).not.toEqual(initial);
+    expect(draft).toEqual(earlier);
     expect(undo).toHaveAttribute('aria-disabled', 'false');
     fireEvent.click(undo);
     expect(view.get()).toEqual(draft);
@@ -2970,11 +3147,18 @@ describe('whole-period strip', () => {
     expect(view.back()).toBeUndefined();
     expect(view.get()).toEqual(draft);
     expect(undo).toHaveAttribute('aria-disabled', 'false');
+    escape();
     release();
+    expect(view.get()).toEqual(initial);
+    expect(undo).toHaveAttribute('aria-disabled', 'false');
+    const commit = takeView(surface, ui);
+    expect(view.get()).toEqual(earlier);
+    commit();
     fireEvent.click(undo);
     expect(view.get().time).toEqual(time);
+    expect(view.get().rowHeight).toEqual(initial.rowHeight);
     fireEvent.click(undo);
-    expect(view.get().time).toEqual(earlier);
+    expect(view.get()).toEqual(earlier);
     expect(undo).toHaveAttribute('aria-disabled', 'true');
   });
 

@@ -1,6 +1,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { observeDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
 import { itemAt } from '../../itemAt';
+import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MARKS, strokeTimelineRect, timelineRowInset } from '../chartMarks';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { timeWheelAction } from '../input/chartActions';
@@ -47,6 +48,17 @@ const DOTS = { pitch: 16, step: 3, size: 2, shifts: [0, 8, 4, 12, 2, 10, 6, 14] 
 const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';
 
+const RGBA = /^rgb\((\d+),(\d+),(\d+)\)$/;
+const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+
+/** readColorToken returns an opaque RGB triple, for both the scoped and generated fallback values. */
+function pixelColor(color: string) {
+  const rgb = RGBA.exec(color);
+  if (!rgb) throw new Error(`Invalid timeline colour: ${color}`);
+  const r = Math.min(255, Number(rgb[1])), g = Math.min(255, Number(rgb[2])), b = Math.min(255, Number(rgb[3]));
+  return LITTLE_ENDIAN ? (255 << 24) | (b << 16) | (g << 8) | r : (r << 24) | (g << 16) | (b << 8) | 255;
+}
+
 /** Two names this close, in px, do not touch: row heights are not whole numbers. */
 const SLACK = 0.01;
 /** Height of the fold button (`size-6`), centered inside taller heading rows. */
@@ -70,6 +82,7 @@ export type TimelineState = {
   onPlotWidth?: (width: number) => void;
   onOverviewDisplay?: (display: OverviewDisplay) => void;
   onViewChange?: (view: TimelineViewStore) => void;
+  onUnavailable?: () => void;
 };
 
 /** The canvas side of `Timeline`: draws the four layers on the shared host and keeps the view in its store. Created once per mount. */
@@ -106,9 +119,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   type Sheet = { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D | null; image: ImageData | null };
   const newSheet = (alpha: boolean): Sheet => { const on = document.createElement('canvas'); return { canvas: on, context: on.getContext('2d', { alpha }), image: null }; };
   const opaque = newSheet(false); let clear: Sheet | null = null;
-  const swatch = document.createElement('canvas');
-  swatch.width = swatch.height = 1;
-  const swatchContext = swatch.getContext('2d', { willReadFrequently: true });
   let past: Strip | undefined;
   /** The sharp strip in the making while a coarse one is on screen. */
   let fine: Strip | undefined;
@@ -118,11 +128,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
   let colors: { bars: Uint32Array; ground: number } | null = null;
-  function pixelColor(color: string) {
-    if (!swatchContext) return 0;
-    swatchContext.clearRect(0, 0, 1, 1); swatchContext.fillStyle = color; swatchContext.fillRect(0, 0, 1, 1);
-    return itemAt(new Uint32Array(swatchContext.getImageData(0, 0, 1, 1).data.buffer), 0);
-  }
   function pixelColors() {
     colors ??= { bars: Uint32Array.from([0, ...state.paint.palette.map(({ colorToken }) => pixelColor(host.color(colorToken)))]), ground: pixelColor(host.color(GROUND)) };
     return colors;
@@ -255,8 +260,18 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   const rowNumber = (id: string, { rows } = state.layout) => rowIndex(rows).get(id);
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const last = drawn;
+    let ground: number;
+    try {
+      ground = pixelColors().ground;
+    } catch (cause) {
+      drawn = null;
+      publishOverviewFrame();
+      reportChartUnavailable(cause);
+      state.onUnavailable?.();
+      return false;
+    }
     const strip = past = drawStrip(state.layout, state.paint, stripFrame(frame), fine?.frame.dpr === frame.ratio ? fine : past), { width } = strip; fine = undefined;
-    stretch(ctx, frame, strip, opaque, pixelColors().ground, 0, width);
+    stretch(ctx, frame, strip, opaque, ground, 0, width);
     drawGroups(ctx, frame);
     const { write, under } = drawGround(ctx, frame);
     // Marks of single rows can stand at the same time, which is drawn once.

@@ -284,10 +284,11 @@ export class TimelineViewStore implements TimelineView {
   }
   refreshSteps() {
     const run = this.#run;
+    const draft = run?.kind === 'drag' || run?.kind === 'overview';
     let now: TimelineViewState | undefined;
-    const current = () => now ??= this.#effective();
+    const current = () => now ??= this.#effective(draft ? run.before : undefined);
     // Undo can finish an open run first. A draft supplies its own step only when it is committed.
-    const provisional = run !== null && run.kind !== 'drag' && run.kind !== 'overview' && this.#isUndoable(run, current);
+    const provisional = run !== null && !draft && this.#isUndoable(run, current);
     this.steps.refresh(saved => changed(this.#effective(saved), current(), true), provisional);
   }
   back(): Partial<TimelineViewState> | undefined {

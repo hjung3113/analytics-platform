@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
+import { reportChartUnavailable } from '../ChartUnavailable';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { countOverview, overviewDeviceRow, paintOverview, type OverviewScratch } from './timelineOverviewPixels';
@@ -48,8 +49,8 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
     const element = canvas.current;
     if (!element) return;
     const context = element.getContext('2d');
-    onUnavailable(!context);
     if (!context || backingHeight <= 0 || to <= from) {
+      onUnavailable(!context);
       if (counts.current) element.width = 0;
       counts.current = undefined;
       scratch.current = undefined;
@@ -60,23 +61,31 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
     }
     if (element.width !== backingWidth) element.width = backingWidth;
     if (element.height !== backingHeight) element.height = backingHeight;
-    if (backingWidth === 0) return;
+    if (backingWidth === 0) { onUnavailable(false); return; }
     const tokens = basis.paint.palette;
     if (palette.current?.tokens !== tokens || palette.current.environment !== environment) {
-      const { pixelColor } = environment;
-      const fallback = pixelColor('chart-remainder');
-      const sampled = new Map<ThemeColorToken, number>([['chart-remainder', fallback]]);
-      const colors = tokens.map(({ colorToken }) => {
-        const previous = sampled.get(colorToken);
-        if (previous !== undefined) return previous;
-        const color = pixelColor(colorToken);
-        sampled.set(colorToken, color);
-        return color;
-      });
-      palette.current = { tokens, environment, colors, fallback };
+      try {
+        const { pixelColor } = environment;
+        const fallback = pixelColor('chart-remainder');
+        const resolved = new Map<ThemeColorToken, number>([['chart-remainder', fallback]]);
+        const colors = tokens.map(({ colorToken }) => {
+          const previous = resolved.get(colorToken);
+          if (previous !== undefined) return previous;
+          const color = pixelColor(colorToken);
+          resolved.set(colorToken, color);
+          return color;
+        });
+        palette.current = { tokens, environment, colors, fallback };
+      } catch (cause) {
+        reportChartUnavailable(cause);
+        element.width = 0;
+        onUnavailable(true);
+        return;
+      }
     }
     const { colors, fallback } = palette.current;
     scratch.current = paintOverview(context, counts.current.value, backingWidth, colors, fallback, scratch.current);
+    onUnavailable(false);
   }, [basis, backingWidth, backingHeight, from, to, environment, onUnavailable]);
 
   const parts = useMemo(() => {
