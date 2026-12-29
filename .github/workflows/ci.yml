@@ -372,6 +372,10 @@ jobs:
       - name: Start-up script size (real bundle)
         if: ${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.bundle || '') != 'false' }}
         run: pnpm --filter @ap/platform-web check:start-size
+      # #5083: the release image gets this scan only after the merge (server-release-unit.yml); here the same scan reads the bundle just built.
+      - name: Real bundle has no source map and no external origin
+        if: ${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.bundle || '') != 'false' }}
+        run: node ops/platform-api/scripts/release/web-image-output-check.mjs --dir apps/platform-web/dist
       - name: Real production build (DB-free)
         if: ${{ env.DOCS_ONLY != 'true' && github.event_name != 'pull_request' }}
         run: pnpm --filter @ap/platform-web build:real-prod

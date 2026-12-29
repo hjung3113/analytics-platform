@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Checks the static files of a release web image (#2960): no source map and no external origin, the same scan the
 // start kit's build output gets (tooling/sdk/sdk-kit-check.mjs).
-// Usage: node web-image-output-check.mjs <image>   e.g. platform-release-web:v0.50.0 (linux/amd64, already on this host)
+// Usage: node web-image-output-check.mjs <image>      e.g. platform-release-web:v0.50.0 (linux/amd64, already on this host)
+//        node web-image-output-check.mjs --dir <dist>  the build output itself, no docker: a PR sees the failure before the merge (#5083)
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,13 +45,19 @@ function docker(args) {
   return result.stdout.trim();
 }
 
+/** Scans a platform-web build output folder. Returns failure strings. */
+export function checkWebDir(dir) {
+  if (!existsSync(join(dir, 'index.html'))) throw new Error(`${dir} has no index.html`);
+  return scanBuildOutput(dir, [...ALLOWED_ORIGINS, ...WEB_IMAGE_ORIGINS]);
+}
+
 /** Copies the image's web root out and scans it. Returns failure strings. */
 export function checkWebImage(image) {
   const root = mkdtempSync(join(tmpdir(), 'ap-web-image-'));
   const container = docker(['create', '--platform', 'linux/amd64', image]);
   try {
     docker(['cp', `${container}:${WEB_ROOT}`, join(root, 'html')]);
-    return scanBuildOutput(join(root, 'html'), [...ALLOWED_ORIGINS, ...WEB_IMAGE_ORIGINS]);
+    return checkWebDir(join(root, 'html'));
   } finally {
     docker(['rm', container]);
     rmSync(root, { recursive: true, force: true });
@@ -61,21 +68,23 @@ if (
   process.argv[1] &&
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
-  const image = process.argv[2];
-  if (!image || process.argv.length > 3) {
-    process.stderr.write('usage: web-image-output-check.mjs <image>\n');
+  const args = process.argv.slice(2);
+  const fromDir = args[0] === '--dir';
+  const target = fromDir ? args[1] : args[0];
+  if (!target || args.length > (fromDir ? 2 : 1)) {
+    process.stderr.write('usage: web-image-output-check.mjs <image> | --dir <dist>\n');
     process.exit(2);
   }
   try {
-    const failures = checkWebImage(image);
+    const failures = (fromDir ? checkWebDir : checkWebImage)(target);
     if (failures.length > 0) {
       process.stderr.write(
-        `web-image-output-check: ${image} FAILED\n${failures.map((f) => `  ${f}`).join('\n')}\n`,
+        `web-image-output-check: ${target} FAILED\n${failures.map((f) => `  ${f}`).join('\n')}\n`,
       );
       process.exit(1);
     }
     process.stdout.write(
-      `web-image-output-check: ${image} has no source map and no external origin\n`,
+      `web-image-output-check: ${target} has no source map and no external origin\n`,
     );
   } catch (error) {
     process.stderr.write(
