@@ -38,7 +38,7 @@ const mccMenu: MenuEntry = {
   primary: true,
   group: groupId('mcc'),
   label: { ko: 'MCC', en: 'MCC' },
-  description: { ko: '설비 사이클 분석 (예정)', en: 'Equipment cycle (planned)' },
+  description: { ko: '설비 사이클 분석', en: 'Equipment cycle analysis' },
   path: '/mcc',
   icon: CircleGauge,
   permission: MCC_PERMISSION,
