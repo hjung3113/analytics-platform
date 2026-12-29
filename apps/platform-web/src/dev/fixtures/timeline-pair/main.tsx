@@ -5,19 +5,70 @@ import { I18nProvider } from '@ap/kernel';
 import { DAY, makeBars, makeEvenBars, MOTIONS, mulberry32, T0 } from './data';
 import './style.css';
 
-// Instrument rAF and the 150 ms settle timer before React mounts to record exact per-frame and settle script time.
-const frameTotals = new Map<number, number>(), settles: number[] = [];
-let recording = false;
-const origRaf = window.requestAnimationFrame.bind(window), origSetTimeout = window.setTimeout.bind(window);
-window.requestAnimationFrame = (cb: FrameRequestCallback) => origRaf(ts => {
-  if (!recording) { cb(ts); return; }
-  const t0 = performance.now(); cb(ts);
-  frameTotals.set(ts, (frameTotals.get(ts) ?? 0) + (performance.now() - t0));
-});
-window.setTimeout = ((cb: TimerHandler, ms?: number, ...args: unknown[]) => origSetTimeout(
-  ms === 150 && typeof cb === 'function' ? (...inner: unknown[]) => { const t0 = performance.now(); cb(...inner); if (recording) settles.push(performance.now() - t0); } : cb,
-  ms, ...args,
-)) as typeof window.setTimeout;
+// Track every animation frame and timer scheduled by the page before React mounts so idle() and longest-frame metrics see all work.
+const frameTotals = new Map<number, number>();
+const pendingRafs = new Set<number>(), pendingTimers = new Set<number>();
+const idleWaiters: (() => void)[] = [];
+let recording = false, drawFrames = 0, lastDrawTs = -1, idleFrameScheduled = false;
+
+const origRaf = window.requestAnimationFrame.bind(window);
+const origCancelRaf = window.cancelAnimationFrame.bind(window);
+const origSetTimeout = window.setTimeout.bind(window);
+const origClearTimeout = window.clearTimeout.bind(window);
+
+const checkIdle = () => {
+  if (!idleWaiters.length || idleFrameScheduled || pendingRafs.size > 0 || pendingTimers.size > 0) return;
+  idleFrameScheduled = true;
+  origRaf(() => {
+    idleFrameScheduled = false;
+    if (pendingRafs.size === 0 && pendingTimers.size === 0) {
+      for (const resolve of idleWaiters.splice(0)) resolve();
+    } else {
+      checkIdle();
+    }
+  });
+};
+
+window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+  const id = origRaf(ts => {
+    pendingRafs.delete(id);
+    if (ts !== lastDrawTs) { lastDrawTs = ts; drawFrames++; }
+    if (!recording) {
+      try { cb(ts); } finally { checkIdle(); }
+      return;
+    }
+    const t0 = performance.now();
+    try { cb(ts); } finally {
+      frameTotals.set(ts, (frameTotals.get(ts) ?? 0) + (performance.now() - t0));
+      checkIdle();
+    }
+  });
+  pendingRafs.add(id);
+  return id;
+};
+window.cancelAnimationFrame = (id: number) => {
+  pendingRafs.delete(id);
+  origCancelRaf(id);
+  checkIdle();
+};
+window.setTimeout = ((cb: TimerHandler, ms?: number, ...args: unknown[]) => {
+  const id = origSetTimeout(() => {
+    pendingTimers.delete(id);
+    try {
+      if (typeof cb === 'function') (cb as (...a: unknown[]) => void)(...args);
+      else origSetTimeout(cb, 0);
+    } finally {
+      checkIdle();
+    }
+  }, ms);
+  pendingTimers.add(id);
+  return id;
+}) as typeof window.setTimeout;
+window.clearTimeout = ((id?: number) => {
+  if (id !== undefined) pendingTimers.delete(id);
+  origClearTimeout(id);
+  checkIdle();
+}) as typeof window.clearTimeout;
 
 const query = new URLSearchParams(location.search);
 const dataset = query.get('data') === 'fab' ? 'fab' : 'even';
@@ -58,30 +109,17 @@ function App() {
   const view = useTimelineView();
   const [range, setRange] = useState<AxisRange | null>(null);
   const rangeRef = useRef<AxisRange | null>(null);
-  const settleWaiters = useRef<(() => void)[]>([]);
   const onRangeChange = useCallback((next: AxisRange | null) => { rangeRef.current = next; setRange(next); }, []);
-
-  useEffect(() => view.subscribe(() => {
-    const waiters = settleWaiters.current.splice(0);
-    // Wait one frame after the settle macrotask so post-settle redraws finish inside the measured interval.
-    if (waiters.length) origSetTimeout(() => origRaf(() => { for (const resolve of waiters) resolve(); }), 0);
-  }, { when: 'settled' }), [view]);
 
   useEffect(() => {
     Object.assign(window, {
       timelinePair: {
         domain: [T0, T0 + DAY] as const,
-        start() { frameTotals.clear(); settles.length = 0; recording = true; return { time: view.get().time, range: rangeRef.current }; },
-        stop() { recording = false; return { frames: [...frameTotals.values()], settles: [...settles], state: { time: view.get().time, range: rangeRef.current } }; },
+        start() { frameTotals.clear(); recording = true; return { time: view.get().time, range: rangeRef.current }; },
+        stop() { recording = false; return { frames: [...frameTotals.values()], state: { time: view.get().time, range: rangeRef.current } }; },
         setView(time: [number, number] | null) { view.set({ time }); },
-        waitFrame(count = 1) { return new Promise<void>(resolve => { const tick = (n: number) => origRaf(() => (n <= 1 ? resolve() : tick(n - 1))); tick(count); }); },
-        waitSettled(ms = 2000) {
-          return new Promise<void>((resolve, reject) => {
-            const done = () => { clearTimeout(timer); resolve(); };
-            const timer = origSetTimeout(() => { settleWaiters.current = settleWaiters.current.filter(fn => fn !== done); reject(new Error('zoom did not settle in time')); }, ms);
-            settleWaiters.current.push(done);
-          });
-        },
+        waitFrame() { return new Promise<number>(resolve => { origRaf(() => resolve(drawFrames)); }); },
+        idle() { return new Promise<void>(resolve => { idleWaiters.push(resolve); checkIdle(); }); },
       },
     });
   }, [view]);

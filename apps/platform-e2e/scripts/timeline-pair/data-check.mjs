@@ -1,8 +1,9 @@
 /** Checks both fixed data sets before timing, so runs on two days or checkouts measure identical bars (#4934). */
 import { fileURLToPath } from 'node:url';
-import { checksum, evenChecksum, LINK, makeBars, makeEvenBars, MOTIONS } from '../../../platform-web/src/dev/fixtures/timeline-pair/data.ts';
+import { checksum, evenChecksum, LINK, makeBars, makeEvenBars, MOTIONS, T0 } from '../../../platform-web/src/dev/fixtures/timeline-pair/data.ts';
 
 const EXPECTED_FAB = '24 378139 344 56 3bfb52ea';
+const EXPECTED_FAB_GAPS = 'PM5:1794790800000-1794791160000:PM5 Stabilize,PM5 Process,PM5 Purge | *:1794813840000-1794814920000:*';
 const EXPECTED_EVEN = '56 378112 c366924b';
 const must = (holds, what) => { if (!holds) throw new Error(`the bars changed: ${what}`); };
 
@@ -33,7 +34,11 @@ export function checkData() {
     for (const gap of day.gaps) if ((gap.module === null || gap.module === module) && day.start[i] >= gap.from && day.start[i] < gap.to) throw new Error(`bar ${i} starts where ${module} has no data`);
   }
   for (const [name, count] of Object.entries(seen)) must(count > 10, name);
-  must(day.gaps.map(g => g.module).join() === 'PM5,', 'a gap of one Module and one of all');
+  const fabGaps = day.gaps.map(g => {
+    const rowIds = g.module ? day.rows.filter(r => r.module === g.module).map(r => r.id) : [];
+    return `${g.module ?? '*'}:${T0 + g.from}-${T0 + g.to}:${rowIds.length ? rowIds.join(',') : '*'}`;
+  }).join(' | ');
+  must(fabGaps === EXPECTED_FAB_GAPS, `fab gaps «${fabGaps}» instead of «${EXPECTED_FAB_GAPS}»`);
 
   const even = makeEvenBars();
   const evenLine = [even.rowCount, even.count, evenChecksum(even)].join(' ');

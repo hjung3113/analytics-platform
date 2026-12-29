@@ -1,16 +1,16 @@
 /**
- * Times the shipped Timeline + paired time scatter before and after a change, step by step in one browser (#4934).
+ * Times the shipped Timeline + paired time scatter before and after a change, in one browser (#4934).
  *   node apps/platform-e2e/scripts/timeline-pair/run.mjs [--before=<path-to-other-checkout>]
  * Per dataset (even, fab) and gesture (zoom, pan, select), reports in ms (n, p50, p95 and paired after-before diff p25/p50/p75):
- *   task          — CDP Performance.getMetrics TaskDuration delta from just before the first input to the frame after the last (all main-thread work).
- *   script        — CDP Performance.getMetrics ScriptDuration delta over the same interval (main-thread JS only).
- *   longest frame — largest single-frame requestAnimationFrame callback total in the step.
- *   settle        — (zoom only) duration of the 150 ms settle timer callback.
+ *   input task / input script — CDP TaskDuration / ScriptDuration delta from just before the first input until release and that frame is drawn.
+ *   rest task / rest script   — CDP TaskDuration / ScriptDuration delta from there until the page is idle (no scheduled rAF or timer left, plus one quiet frame).
+ *   longest frame             — largest single-frame requestAnimationFrame callback total across the whole step.
  * Leaves out GPU and compositor time (off-main-thread raster, compositing and presentation).
+ * One schedule runs even and fab of the same build together per slot; the two builds never overlap, with side order and direction balanced over 4 steps.
  * Not in CI and has no pass mark: timings depend on host CPU, thermal state and background load.
  */
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { loadavg } from 'node:os';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -23,61 +23,129 @@ const fixtureDir = join(root, 'apps/platform-web/src/dev/fixtures/timeline-pair'
 const FIXTURE_FILES = ['index.html', 'style.css', 'main.tsx', 'data.ts', 'vite.config.ts'];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 const DATASETS = ['even', 'fab'], STEPS = 30, WARMUP = 1, DRAG_MOVES = 8;
-const METRICS = [['task', 'task(ms)'], ['script', 'script(ms)'], ['longestFrame', 'longest frame(ms)']];
+const METRICS = [
+  ['inputTask', 'input task(ms)'],
+  ['inputScript', 'input script(ms)'],
+  ['restTask', 'rest task(ms)'],
+  ['restScript', 'rest script(ms)'],
+  ['longestFrame', 'longest frame(ms)'],
+];
 
 const fail = message => { console.error(message); process.exit(1); };
-let beforeRoot = null;
+let beforeArg = null;
 for (const arg of process.argv.slice(2)) {
   if (!arg.startsWith('--before=')) fail(`Unknown argument: ${arg}`);
-  if (beforeRoot !== null) fail('Duplicate --before argument');
-  beforeRoot = arg.slice('--before='.length);
-  if (!beforeRoot) fail('Missing path for --before=');
+  if (beforeArg !== null) fail('Duplicate --before argument');
+  beforeArg = arg.slice('--before='.length);
+  if (!beforeArg) fail('Missing path for --before=');
 }
 const checkCheckout = (dir, label) => {
   const abs = resolve(dir), web = join(abs, 'apps/platform-web');
   if (!existsSync(abs) || !existsSync(join(web, 'package.json'))) fail(`${label} checkout path not found: ${dir}`);
-  if (!existsSync(join(web, 'node_modules/vite/package.json'))) fail(`${label} checkout has no installed packages: ${dir}`);
-  return abs;
+  const vitePkgPath = join(web, 'node_modules/vite/package.json');
+  if (!existsSync(vitePkgPath)) fail(`${label} checkout has no installed packages: ${dir}`);
+  const vitePkg = JSON.parse(readFileSync(vitePkgPath, 'utf8'));
+  const relBin = typeof vitePkg.bin === 'string' ? vitePkg.bin : vitePkg.bin?.vite;
+  const viteBin = relBin ? resolve(join(web, 'node_modules/vite'), relBin) : '';
+  if (!viteBin || !existsSync(viteBin)) fail(`${label} checkout has no installed vite binary: ${dir}`);
+  return { root: abs, web, viteBin };
 };
-const afterRoot = checkCheckout(root, 'Current');
-if (beforeRoot !== null) beforeRoot = checkCheckout(beforeRoot, '--before');
+const afterCheckout = checkCheckout(root, 'Current');
+const beforeCheckout = beforeArg !== null ? checkCheckout(beforeArg, '--before') : null;
 
 const t0 = performance.now(), loadStart = loadavg();
 checkData();
 const checkSec = (performance.now() - t0) / 1000;
 
-const buildSide = (checkoutRoot, tag, stageOnly) => new Promise((done, reject) => {
-  const web = join(checkoutRoot, 'apps/platform-web');
-  const outDir = join(web, 'node_modules', tag === 'before' ? '.timeline-pair-before' : '.timeline-pair');
-  let configPath = join(fixtureDir, 'vite.config.ts');
+const children = new Set(), servers = new Set(), ownedDirs = new Set();
+let browserLaunch = null, aborted = false, abortErr = null, rejectAbort = null, cleanupPromise = null;
+const abortPromise = new Promise((_, reject) => { rejectAbort = reject; });
+abortPromise.catch(() => {});
+const abort = err => {
+  aborted = true;
+  if (!abortErr) { abortErr = err; rejectAbort(err); }
+};
+const guard = promise => {
+  promise.catch(() => {});
+  return abortErr ? Promise.reject(abortErr) : Promise.race([promise, abortPromise]);
+};
+const cleanup = () => {
+  if (cleanupPromise) return cleanupPromise;
+  aborted = true;
+  cleanupPromise = (async () => {
+    for (const entry of children) {
+      entry.child.kill('SIGTERM');
+      setTimeout(() => { if (children.has(entry)) entry.child.kill('SIGKILL'); }, 2000).unref();
+    }
+    await Promise.all([...children].map(entry => entry.exited));
+    if (browserLaunch) {
+      const b = await browserLaunch.catch(() => null);
+      if (b) await b.close().catch(() => {});
+    }
+    await Promise.all([...servers].map(s => {
+      s.closeAllConnections?.();
+      return s.listening ? new Promise(done => s.close(done)) : Promise.resolve();
+    }));
+    for (const dir of ownedDirs) rmSync(dir, { recursive: true, force: true });
+  })();
+  return cleanupPromise;
+};
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, async () => {
+    abort(new Error(`Interrupted by ${sig}`));
+    await cleanup();
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+  });
+}
+
+const buildSide = (checkout, tag, stageOnly) => new Promise((done, reject) => {
+  if (aborted) { reject(abortErr ?? new Error('Aborted')); return; }
+  // Each run stages and builds in its own directory under apps/platform-web/node_modules/ so concurrent runs never collide.
+  const runDir = mkdtempSync(join(checkout.web, `node_modules/.timeline-pair-${tag}-`));
+  ownedDirs.add(runDir);
+  const outDir = join(runDir, 'dist');
+  let rootDir = fixtureDir, configPath = join(fixtureDir, 'vite.config.ts');
   if (stageOnly) {
-    // Keep the other checkout clean: stage only inside its gitignored apps/platform-web/node_modules/.
-    const stageDir = join(web, 'node_modules/.timeline-pair-before-src');
+    const stageDir = join(runDir, 'src');
     mkdirSync(stageDir, { recursive: true });
     for (const file of FIXTURE_FILES) cpSync(join(fixtureDir, file), join(stageDir, file));
+    rootDir = stageDir;
     configPath = join(stageDir, 'vite.config.ts');
   }
-  const child = spawn('pnpm', ['exec', 'vite', 'build', '--config', configPath], {
-    cwd: web, env: { ...process.env, TIMELINE_PAIR_OUT: outDir }, stdio: ['ignore', 'ignore', 'pipe'],
+  const child = spawn(process.execPath, [checkout.viteBin, 'build', '--config', configPath], {
+    cwd: checkout.web,
+    env: { ...process.env, TIMELINE_PAIR_ROOT: rootDir, TIMELINE_PAIR_OUT: outDir, TIMELINE_PAIR_CACHE: join(runDir, 'cache') },
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let err = '';
-  child.stderr.on('data', chunk => { err += chunk; });
-  child.on('error', reject);
-  child.on('close', code => code === 0 ? done({ name: tag, dist: outDir }) : reject(new Error(`vite build (${tag}) failed: ${err.trim()}`)));
+  let out = '', resolveExit = null;
+  const exited = new Promise(r => { resolveExit = r; });
+  const entry = { child, exited };
+  children.add(entry);
+  const finish = () => { children.delete(entry); resolveExit(); };
+  child.stdout.on('data', chunk => { out += chunk; });
+  child.stderr.on('data', chunk => { out += chunk; });
+  child.on('error', err => { finish(); reject(err); });
+  child.on('close', (code, signal) => {
+    finish();
+    if (code === 0) done({ name: tag, dist: outDir });
+    else reject(new Error(`vite build (${tag}) failed (${signal ? `signal ${signal}` : `exit ${code}`}): ${out.trim()}`));
+  });
 });
 
 const span = r => r ? r[1] - r[0] : 0;
 const samePair = (a, b) => Boolean(a && b && Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 1);
-const resetView = page => page.evaluate(() => { window.timelinePair.setView(null); return window.timelinePair.waitFrame(); });
+const resetView = page => page.evaluate(() => { window.timelinePair.setView(null); return window.timelinePair.idle(); });
 const drag = async (page, x1, x2, y, shift) => {
   await page.mouse.move(x1, y);
   if (shift) await page.keyboard.down('Shift');
   await page.mouse.down();
+  let drawn = await page.evaluate(() => window.timelinePair.waitFrame());
   for (let i = 1; i <= DRAG_MOVES; i++) {
-    // Queue the frame waiter before the move so it catches the same frame that handles the move.
-    const frame = page.evaluate(() => window.timelinePair.waitFrame());
     await page.mouse.move(x1 + ((x2 - x1) * i) / DRAG_MOVES, y);
-    await frame;
+    // Wait for the frame that runs after this move is handled and verify a page-scheduled draw actually ran.
+    const next = await page.evaluate(() => window.timelinePair.waitFrame());
+    if (next <= drawn) throw new Error(`drag move ${i} drew no frame`);
+    drawn = next;
   }
   await page.mouse.up();
   if (shift) await page.keyboard.up('Shift');
@@ -87,23 +155,22 @@ const drag = async (page, x1, x2, y, shift) => {
 /** Each entry sends real input to the plot and proves the gesture changed what it is named for. */
 const GESTURES = [
   {
-    name: 'zoom', settle: true, prepare: resetView,
+    name: 'zoom', prepare: resetView,
     run: async (page, box, dir) => {
-      const settled = page.evaluate(() => window.timelinePair.waitSettled());
       await page.mouse.move(box.x + Math.round(box.width * 0.55), box.y + 80);
       await page.keyboard.down('Control'); await page.mouse.wheel(0, dir ? 120 : -120); await page.keyboard.up('Control');
-      await settled;
+      await page.evaluate(() => window.timelinePair.waitFrame());
     },
     check: (a, b) => Boolean(a.time && b.time && Math.abs(span(b.time) - span(a.time)) > 1),
   },
   {
-    name: 'pan', settle: false,
-    prepare: page => page.evaluate(() => { const [s, e] = window.timelinePair.domain, l = e - s; window.timelinePair.setView([s + l * 0.25, s + l * 0.75]); return window.timelinePair.waitFrame(); }),
+    name: 'pan',
+    prepare: page => page.evaluate(() => { const [s, e] = window.timelinePair.domain, l = e - s; window.timelinePair.setView([s + l * 0.25, s + l * 0.75]); return window.timelinePair.idle(); }),
     run: (page, box, dir) => drag(page, box.x + 560, box.x + 560 + (dir ? 120 : -120), box.y + 80, true),
     check: (a, b) => Boolean(a.time && b.time && Math.abs(b.time[0] - a.time[0]) > 1 && Math.abs(span(b.time) - span(a.time)) < 1000),
   },
   {
-    name: 'select', settle: false, prepare: resetView,
+    name: 'select', prepare: resetView,
     run: (page, box, dir) => (dir ? drag(page, box.x + 480, box.x + 300, box.y + 80, false) : drag(page, box.x + 260, box.x + 440, box.y + 80, false)),
     check: (a, b) => Boolean(b.range && span(b.range) > 0 && !samePair(a.range, b.range)),
   },
@@ -127,106 +194,101 @@ const reportLine = (prefix, after, before) => {
   return `${prefix} n=${after.length} | before p50=${fmt(q(before, 0.5))} p95=${fmt(q(before, 0.95))} | after p50=${fmt(q(after, 0.5))} p95=${fmt(q(after, 0.95))} | diff p25=${fmt(q(diff, 0.25))} p50=${fmt(q(diff, 0.5))} p75=${fmt(q(diff, 0.75))}`;
 };
 
-const servers = [];
-let browser = null, cleaned = false, pageError = null, rejectPageError = null;
-const pageErrorPromise = new Promise((_, reject) => { rejectPageError = reject; });
-pageErrorPromise.catch(() => {});
-const guard = promise => {
-  promise.catch(() => {});
-  return pageError ? Promise.reject(pageError) : Promise.race([promise, pageErrorPromise]);
-};
-const cleanup = async () => {
-  if (cleaned) return;
-  cleaned = true;
-  if (browser) await browser.close().catch(() => {});
-  for (const s of servers) { s.closeAllConnections?.(); s.close(); }
-};
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await cleanup(); process.exit(130); });
-
 const serve = async dist => {
+  if (aborted) throw abortErr ?? new Error('Aborted');
   const server = createServer((req, res) => {
     try { const p = normalize(new URL(req.url, 'http://x').pathname); res.writeHead(200, { 'content-type': TYPES[extname(p)] ?? 'application/octet-stream' }).end(readFileSync(join(dist, p))); }
     catch { res.writeHead(404).end(); }
   });
-  servers.push(server);
-  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  servers.add(server);
+  await new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); });
   return `http://127.0.0.1:${server.address().port}/index.html`;
 };
 
+const emptyBucket = () => ({ inputTask: [], inputScript: [], restTask: [], restScript: [], longestFrame: [] });
+
 try {
   const tBuild0 = performance.now();
-  const [built, launched] = await Promise.all([
-    Promise.all(beforeRoot ? [buildSide(beforeRoot, 'before', true), buildSide(afterRoot, 'after', false)] : [buildSide(afterRoot, 'after', false)]),
-    chromium.launch(),
-  ]);
-  browser = launched;
+  // Remove the 60 Hz frame cap so per-move frame waits do not add 16.7 ms each.
+  browserLaunch = chromium.launch({ args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+  const [built, browser] = await guard(Promise.all([
+    Promise.all(beforeCheckout ? [buildSide(beforeCheckout, 'before', true), buildSide(afterCheckout, 'after', false)] : [buildSide(afterCheckout, 'after', false)]),
+    browserLaunch,
+  ]));
   const buildSec = (performance.now() - tBuild0) / 1000;
-  const sides = await Promise.all(built.map(async b => ({ ...b, url: await serve(b.dist) })));
+  const sides = await guard(Promise.all(built.map(async b => ({ ...b, url: await serve(b.dist) }))));
+
   const tMeasure0 = performance.now();
-  // The data sets run at once, each in its own page process; within one, before and after still take turns.
-  const results = await Promise.all(DATASETS.map(async dataset => {
-    const rows = [], parts = [];
-    const tLoad0 = performance.now();
-    const pages = await guard(Promise.all(sides.map(async side => {
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
-      const page = await context.newPage();
-      page.on('pageerror', err => { if (!pageError) { pageError = err; rejectPageError(err); } });
-      const cdp = await context.newCDPSession(page);
-      await cdp.send('Performance.enable');
-      await page.goto(`${side.url}?data=${dataset}`);
-      await page.locator('canvas[role="img"]').waitFor();
-      await page.evaluate(() => window.timelinePair.waitFrame(2));
-      const box = await page.locator('canvas[role="img"]').boundingBox();
-      if (!box) throw new Error(`${side.name}/${dataset}: plot canvas has no box`);
-      return { side, context, page, cdp, box };
-    })));
-    parts.push(`${dataset}.load:${((performance.now() - tLoad0) / 1000).toFixed(1)}s`);
-    for (const gesture of GESTURES) {
-      const tG0 = performance.now();
-      const rec = new Map(pages.map(p => [p.side.name, { task: [], script: [], longestFrame: [], settle: [] }]));
-      await guard(Promise.all(pages.map(p => gesture.prepare(p.page))));
-      for (let step = 0; step < WARMUP + STEPS; step++) {
-        // Side order flips every 2 steps while direction flips every step, so each order meets each direction once per 4 steps.
-        const dir = step % 2;
-        for (const p of step % 4 < 2 ? pages : [...pages].reverse()) {
+  const parts = [];
+  const tLoad0 = performance.now();
+  const pages = await guard(Promise.all(sides.flatMap(side => DATASETS.map(async dataset => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+    const page = await context.newPage();
+    page.on('pageerror', err => abort(err));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Performance.enable');
+    await page.goto(`${side.url}?data=${dataset}`);
+    await page.locator('canvas[role="img"]').waitFor();
+    await page.evaluate(() => window.timelinePair.idle());
+    const box = await page.locator('canvas[role="img"]').boundingBox();
+    if (!box) throw new Error(`${side.name}/${dataset}: plot canvas has no box`);
+    return { side, dataset, context, page, cdp, box };
+  }))));
+  parts.push(`load:${((performance.now() - tLoad0) / 1000).toFixed(1)}s`);
+
+  const bySide = new Map(sides.map(s => [s.name, pages.filter(p => p.side.name === s.name)]));
+  const rows = new Map(DATASETS.flatMap(d => GESTURES.map(g => [`${d}:${g.name}`, new Map(sides.map(s => [s.name, emptyBucket()]))])));
+
+  for (const gesture of GESTURES) {
+    const tG0 = performance.now();
+    await guard(Promise.all(pages.map(p => gesture.prepare(p.page))));
+    for (let step = 0; step < WARMUP + STEPS; step++) {
+      // Side order flips every 2 steps while direction flips every step, so each order meets each direction once per 4 steps.
+      const dir = step % 2;
+      for (const side of step % 4 < 2 ? sides : [...sides].reverse()) {
+        // One slot runs even and fab of the same build together and ends only when both are idle, so builds never overlap.
+        await guard(Promise.all(bySide.get(side.name).map(async p => {
           const beforeState = await guard(p.page.evaluate(() => window.timelinePair.start()));
           const m0 = await guard(readMetrics(p.cdp));
           await guard(gesture.run(p.page, p.box, dir));
           const m1 = await guard(readMetrics(p.cdp));
+          await guard(p.page.evaluate(() => window.timelinePair.idle()));
+          const m2 = await guard(readMetrics(p.cdp));
           const sample = await guard(p.page.evaluate(() => window.timelinePair.stop()));
-          if (pageError) throw pageError;
-          if (!gesture.check(beforeState, sample.state)) throw new Error(`${dataset}/${gesture.name} (${p.side.name}) step ${step} had no effect`);
-          if (!sample.frames.length) throw new Error(`${dataset}/${gesture.name} (${p.side.name}) step ${step} drew no frame`);
+          if (abortErr) throw abortErr;
+          if (!gesture.check(beforeState, sample.state)) throw new Error(`${p.dataset}/${gesture.name} (${p.side.name}) step ${step} had no effect`);
+          if (!sample.frames.length) throw new Error(`${p.dataset}/${gesture.name} (${p.side.name}) step ${step} drew no frame`);
           if (step >= WARMUP) {
-            const bucket = rec.get(p.side.name);
-            bucket.task.push(m1.task - m0.task);
-            bucket.script.push(m1.script - m0.script);
+            const bucket = rows.get(`${p.dataset}:${gesture.name}`).get(p.side.name);
+            bucket.inputTask.push(m1.task - m0.task);
+            bucket.inputScript.push(m1.script - m0.script);
+            bucket.restTask.push(m2.task - m1.task);
+            bucket.restScript.push(m2.script - m1.script);
             bucket.longestFrame.push(Math.max(...sample.frames));
-            if (gesture.settle) bucket.settle.push(Math.max(0, ...sample.settles));
           }
-        }
+        })));
       }
-      parts.push(`${dataset}.${gesture.name}:${((performance.now() - tG0) / 1000).toFixed(1)}s`);
-      rows.push({ dataset, gesture: gesture.name, settle: gesture.settle, rec });
     }
-    await Promise.all(pages.map(p => p.context.close()));
-    return { rows, parts };
-  }));
-  const rows = results.flatMap(r => r.rows), parts = results.flatMap(r => r.parts);
+    parts.push(`${gesture.name}:${((performance.now() - tG0) / 1000).toFixed(1)}s`);
+  }
+  await Promise.all(pages.map(p => p.context.close()));
 
   const measureSec = (performance.now() - tMeasure0) / 1000;
   const totalSec = (performance.now() - t0) / 1000, loadEnd = loadavg();
   console.log('Timeline pair — numbers belong to this machine and this run (not comparable across hosts).');
   console.log(`loadavg start: [${loadStart.map(fmt).join(' ')}]  end: [${loadEnd.map(fmt).join(' ')}]  check: ${checkSec.toFixed(1)}s  build: ${buildSec.toFixed(1)}s  measure: ${measureSec.toFixed(1)}s  total: ${totalSec.toFixed(1)}s`);
   console.log(`parts: ${parts.join('  ')}`);
-  for (const row of rows) {
-    const a = row.rec.get('after'), b = row.rec.get('before');
-    for (const [key, label] of METRICS) {
-      console.log(reportLine(`${row.dataset.padEnd(4)} ${row.gesture.padEnd(6)} ${label.padEnd(17)}`, a[key], b?.[key]));
+  for (const dataset of DATASETS) {
+    for (const gesture of GESTURES) {
+      const rec = rows.get(`${dataset}:${gesture.name}`);
+      const a = rec.get('after'), b = rec.get('before');
+      for (const [key, label] of METRICS) {
+        console.log(reportLine(`${dataset.padEnd(4)} ${gesture.name.padEnd(6)} ${label.padEnd(17)}`, a[key], b?.[key]));
+      }
     }
-    if (row.settle) console.log(reportLine(`${row.dataset.padEnd(4)} ${row.gesture.padEnd(6)} ${'settle(ms)'.padEnd(17)}`, a.settle, b?.settle));
   }
 } catch (err) {
+  abort(err);
   console.error(err instanceof Error ? err.message : String(err));
   process.exitCode = 1;
 } finally {
