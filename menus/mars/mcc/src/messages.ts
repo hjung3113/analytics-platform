@@ -8,6 +8,8 @@ export const MCC_MESSAGES = {
   minutes: { ko: '{count}분', en: '{count}m' },
   seconds: { ko: '{count}초', en: '{count}s' },
   count: { ko: 'Motion {count}건', en: '{count} Motions' },
+  oneMotion: { ko: 'Motion {count}건', en: '{count} Motion' },
+  chunkPeriod: { ko: '{from} ~ {to}', en: '{from} to {to}' },
   empty: { ko: '이 기간에 Motion이 없습니다.', en: 'There are no Motions in this period.' },
   gap: { ko: '데이터 없음', en: 'Missing data' },
   gapDetail: { ko: '{module} {from} ~ {to}', en: '{module} {from} to {to}' },

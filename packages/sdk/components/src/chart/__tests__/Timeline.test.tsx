@@ -8,7 +8,9 @@ import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@a
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { itemAt } from '../../itemAt';
+import { DockChartHeadProvider, DockChartPaneId, useDockChartSlot } from '../../dock/DockChartHead';
 import { Timeline, type TimelineProps } from '../Timeline';
+import { setChartTextMeasurer } from '../chartTextMeasure';
 import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { TimelineViewStore, useTimelineView } from '../timeline/timelineView';
 import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows } from '../timelineTypes';
@@ -1519,6 +1521,86 @@ it('shows the visible duration in the overview and keeps only nonzero endpoint s
   fireEvent.click(zoomTool('확대'));
   flush();
   expect(overview.textContent).toContain('화면 1분 36초');
+});
+
+it('uses the same measured width as the plot after a scrollbar appears or goes away', () => {
+  const { rerender } = shown({ overview: true });
+  const plot = screen.getByRole('img', { name: 'Bars' });
+  const scroller = plot.closest<HTMLElement>('.overflow-y-auto');
+  const spacer = scroller?.lastElementChild;
+  if (!scroller || !(spacer instanceof HTMLElement)) throw new Error('Missing timeline scroller');
+  Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () =>
+    Number.parseFloat(spacer.style.height) > Number.parseFloat(scroller.style.height) ? 589 : 600 });
+  const band = screen.getByRole('img', { name: /^전체 기간/u }).querySelector<HTMLElement>('.bg-surface-sunken');
+  for (const [height, width] of [[360, 600], [100, 589], [360, 600]] as const) {
+    rerender(tree({ overview: true, height }));
+    flush();
+    expect(plot).toHaveStyle({ width: `${width}px` });
+    expect(band?.parentElement?.style.getPropertyValue('--timeline-plot-width')).toBe(`${width - GUTTER}px`);
+  }
+});
+
+it.each([
+  [24, ['06:00', '12:00', '18:00']],
+  [48, ['12:00', '01-02 00:00']],
+] as const)('labels shared intermediate ticks in a %i-hour overview', (hours, marks) => {
+  const resize = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  shown({ overview: true, data: { ...data, domain: [0, hours * 3_600_000], chunks: [] } });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const labels = [...overview.querySelectorAll('span')].map(label => label.textContent);
+  for (const mark of marks) expect(labels).toContain(mark);
+  resize.mockRestore();
+});
+
+it('uses the consumer time formatter for visible and accessible overview times', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  shown({ overview: true, formatTick: time => `T+${time / S}s`, view: new TimelineViewStore({ time: [10 * S, 90 * S] }) });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  expect(overview.textContent).toContain('T+0s');
+  expect(overview.textContent).toContain('T+424s');
+  expect(overview.textContent).toContain('T+120s');
+  expect(overview).toHaveAccessibleName(expect.stringContaining('T+0s – T+424s · T+10s – T+90s'));
+});
+
+it('leaves out an intermediate overview label that would touch the endpoints', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(676);
+  const formatTick = (time: number) => time === 0 ? 'Start' : time === 424 * S ? 'End' : 'A very long intermediate label';
+  setChartTextMeasurer(text => text.length * 20);
+  try {
+    shown({ overview: true, formatTick });
+    const overview = screen.getByRole('img', { name: /^전체 기간/u });
+    expect(overview.textContent).toContain('StartEnd');
+    expect(overview.textContent).not.toContain('A very long intermediate label');
+  } finally {
+    setChartTextMeasurer(undefined);
+  }
+});
+
+it.each([undefined, false])('reserves the dock table slot only when the table is enabled (%s)', showBarTable => {
+  function Docked() {
+    const { ref } = useDockChartSlot('bars', 'toolbar');
+    return <><div data-testid="toolbar" ref={ref} /><DockChartPaneId.Provider value="bars">
+      <Timeline ariaLabel="Bars" data={data} rows={rows} paint={paint} showBarTable={showBarTable} />
+    </DockChartPaneId.Provider></>;
+  }
+  render(<I18nProvider><DockChartHeadProvider><Docked /></DockChartHeadProvider></I18nProvider>);
+  flush();
+  const slot = screen.getByTestId('toolbar').querySelector('[data-dock-chart-table-slot]');
+  expect(slot !== null).toBe(showBarTable !== false);
+});
+
+it('marks a gap with no displayed row on the time axis without hatching a plot row', () => {
+  const { rerender } = shown();
+  const header = region().querySelector('canvas[aria-hidden]');
+  const rowCanvas = canvas();
+  if (!(header instanceof HTMLCanvasElement) || !(rowCanvas instanceof HTMLCanvasElement)) throw new Error('Missing timeline canvases');
+  const axisOps = logs.get(header)!, rowOps = logs.get(rowCanvas)!;
+  axisOps.length = 0;
+  rowOps.length = 0;
+  rerender(tree({ data: { ...data, gaps: [{ from: 100 * S, to: 120 * S, rowIds: ['missing'] }] } }));
+  flush();
+  expect(axisOps).toContainEqual(['rect', GUTTER + 100, HEADER_HEIGHT - 4, 20, 4]);
+  expect(rowOps.some(([op, x]) => op === 'rect' && x === GUTTER + 100)).toBe(false);
 });
 
 it('joins adjacent overview coverage bands and preserves empty, loading, failed and missing time', () => {

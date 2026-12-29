@@ -129,6 +129,7 @@ export function Timeline(props: TimelineProps) {
   const engine = useRef<ReturnType<typeof createTimelineRenderer> | null>(null);
   const plotBox = useRef<HTMLDivElement>(null);
   const [fittedHeight, setFittedHeight] = useState<number>();
+  const [plotWidth, setPlotWidth] = useState<number>();
   useLayoutEffect(() => {
     const box = plotBox.current;
     if (!props.fill || !box || typeof ResizeObserver === 'undefined') return;
@@ -214,6 +215,7 @@ export function Timeline(props: TimelineProps) {
   );
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
+    onPlotWidth: props.overview ? setPlotWidth : undefined,
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
     emptyTimes: picturedEmpty, emptyNames,
     describe: place => describe(place, givenAt(place)), formatTick: props.formatTick, describeTimes: timesText,
@@ -333,10 +335,11 @@ export function Timeline(props: TimelineProps) {
     return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), timeText(start), timeText(end), about || '—', formatDurationMs(end - start, lang)] };
   });
   const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
+  const toggleTable = props.showBarTable === false ? undefined : () => { setTable(shown => !shown); };
   const tools = <>
     <TimelineHelp keymap={keymap} lang={lang} descriptionId={helpId} />
     <TimelineTools keymap={keymap} lang={lang} allRows={allRows} toggleAllRows={toggleAllRows}
-      canGoBack={canGoBack} table={table} toggleTable={props.showBarTable === false ? undefined : () => { setTable(shown => !shown); }}
+      canGoBack={canGoBack} table={table} toggleTable={dockToolbar ? undefined : toggleTable}
       actions={{
         'time.zoomIn': () => engine.current?.zoom(0.8),
         'time.zoomOut': () => engine.current?.zoom(1.25),
@@ -352,7 +355,7 @@ export function Timeline(props: TimelineProps) {
     className={cn('relative min-w-0 bg-surface-card text-xs text-text-primary', !dockToolbar && 'rounded-lg border border-border-subtle elevation-panel', props.fill && 'flex min-h-0 flex-1 flex-col')}>
     {dockToolbar
       ? createPortal(<ChartInteractionToolbar compact chartTitleId={titleId} heading={<span id={titleId} hidden>{props.ariaLabel}</span>}
-          zoom={tools} dockToolsRevealed dockMaximize={<div ref={setMaximize} className="flex empty:hidden" />}
+          zoom={tools} table={toggleTable && { shown: table, toggle: toggleTable }} dockToolsRevealed dockMaximize={<div ref={setMaximize} className="flex empty:hidden" />}
           dockLayoutActions={layoutActions} secondaryOpen={layoutMenuOpen} onSecondaryOpenChange={setLayoutMenuOpen} />, dockToolbar)
       : <ChartCardHeader reserveCorner={section !== null} title={<h3 className="t-card-title">{props.ariaLabel}</h3>}
           subtitle={description} actions={tools} />}
@@ -385,7 +388,7 @@ export function Timeline(props: TimelineProps) {
         </div>
       </div>
     </div>}
-    {props.overview && <TimelineOverview domain={data.domain} chunks={data.chunks} empty={empty} view={view} gutter={NAME_GUTTER} />}
+    {props.overview && <TimelineOverview domain={data.domain} chunks={data.chunks} empty={empty} view={view} gutter={NAME_GUTTER} plotWidth={plotWidth} formatTick={props.formatTick} />}
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">

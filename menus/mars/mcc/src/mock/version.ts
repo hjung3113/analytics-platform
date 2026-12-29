@@ -11,4 +11,3 @@ export function baseChunkVersion(equipmentId: string, from: string, to: string, 
   const digest = mccSeed(`${equipmentId}|${from}|${to}`).toString(16).padStart(8, '0');
   return `v${generation}-${digest}`;
 }
-

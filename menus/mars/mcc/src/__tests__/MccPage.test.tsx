@@ -2,12 +2,13 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CircleGauge } from 'lucide-react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { preloadWorkspaceEngines } from '@ap/components';
 import { groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, usePlatformSelector } from '@ap/kernel';
-import { testAdapter, testSession } from '@ap/kernel/testing';
+import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery, usePlatformSelector } from '@ap/kernel';
+import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { MCC_BASES } from '../basis';
-import { MCC_BARS_DICTIONARY, MCC_PERMISSION, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
+import { MCC_BARS_DICTIONARY, MCC_PERMISSION, mcc, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
 import { manifests } from '../index';
 import MccPage from '../MccPage';
 
@@ -56,7 +57,10 @@ let update: ReturnType<typeof useTestContext>;
 function useTestContext() { return usePlatformSelector(platform => platform.setGlobal); }
 function Controls() { update = useTestContext(); return null; }
 const session = testSession([MCC_PERMISSION], { scopes: [{ id: scopeId, label: scopeId, grantedRooms: 1, totalRooms: 1 }] });
+// Await the lazy dock import before exercising reads or advancing the chart clock.
+beforeAll(async () => { await Promise.all(preloadWorkspaceEngines()); });
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'performance'] });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('ImageData', class { data: Uint8ClampedArray; constructor(readonly width: number, readonly height: number) { this.data = new Uint8ClampedArray(width * height * 4); } });
@@ -70,10 +74,15 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function load(menuQuery: PlatformAdapter['menuQuery'], equipment = [EQ], extras: { to?: string; basis?: string } = {}) {
+function SummaryReload() {
+  const { refetch } = useMenuQuery(mcc.summary, {});
+  return <button type="button" onClick={refetch}>Refresh fixture summary</button>;
+}
+function load(menuQuery: PlatformAdapter['menuQuery'], equipment = [EQ], extras: { to?: string; basis?: string; reload?: boolean } = {}) {
   const params = new URLSearchParams({ v: '1', scopeId, from: FROM, to: extras.to ?? TO });
   for (const id of equipment) params.append('selectedEquipmentIds', id);
   if (extras.basis) params.set('basis', extras.basis);
@@ -81,14 +90,19 @@ function load(menuQuery: PlatformAdapter['menuQuery'], equipment = [EQ], extras:
   const adapter = testAdapter({ menuQuery, session: () => session });
   act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
     <Controls />
+    {extras.reload && <SummaryReload />}
     <MccPage />
   </PlatformProvider></I18nProvider>));
 }
 const contains = (selector: string, text: string) => [...host.querySelectorAll(selector)].some(node => node.textContent?.includes(text));
-const wait = (check: () => void) => vi.waitFor(async () => {
-  await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
-  check();
-});
+async function wait(check: () => void) {
+  const deadline = performance.now() + 1_000;
+  // Drive the chunk store and canvas publication on the test clock, regardless of wall-clock load.
+  for (;;) {
+    await act(async () => { vi.advanceTimersToNextFrame(); });
+    try { check(); return; } catch (error) { if (performance.now() >= deadline) throw error; }
+  }
+}
 const plot = () => host.querySelector<HTMLElement>('section[role="region"][tabindex="0"][aria-label="Motion 시간선"]');
 const drawn = () => Number(plot()?.querySelector<HTMLCanvasElement>('canvas[role="img"]')?.getAttribute('width')) > 0;
 const key = (value: string) => act(() => { plot()?.dispatchEvent(new KeyboardEvent('keydown', { key: value, code: value, bubbles: true })); });
@@ -113,7 +127,7 @@ it.each([
     expect(read.mock.calls[0]?.[0].endpoint).toBe('mcc.summary');
     expect(read.mock.calls[1]?.[0]).toMatchObject({ endpoint: 'mcc.bars', params: { from: firstChunk } });
     const overview = host.querySelector('[role="img"][aria-label^="전체 기간"]');
-    expect(overview?.getAttribute('aria-label')).toContain(` · 2026-09-25 ${visibleFrom} –`);
+    expect(overview?.getAttribute('aria-label') ?? '', host.textContent ?? '').toContain(` · 2026-09-25 ${visibleFrom} –`);
   });
 });
 
@@ -127,7 +141,7 @@ it('discards the previous equipment’s late bar response', async () => {
         start: wallClockEpochMs((req.params as MccBarsParams).from)!, end: wallClockEpochMs((req.params as MccBarsParams).to)!,
       }], { dictionary: MCC_BARS_DICTIONARY })));
     });
-    if (req.endpoint === 'mcc.bars') return new Promise(resolve => { resolveNext = () => resolve(fixture(req)); });
+    if (req.endpoint === 'mcc.bars') return new Promise(resolve => { resolveNext ??= () => resolve(fixture(req)); });
     return fixture(req);
   });
   load(read);
@@ -138,10 +152,7 @@ it('discards the previous equipment’s late bar response', async () => {
     expect(read.mock.lastCall?.[0].context.selection).toEqual([NEXT_EQ]);
     expect(plot() === null).toBe(true);
   });
-  await act(async () => {
-    resolvePrevious?.();
-    await new Promise(resolve => setTimeout(resolve, 60));
-  });
+  await act(async () => resolvePrevious?.());
   expect(plot() === null).toBe(true);
   await act(async () => resolveNext?.());
   await wait(() => expect(drawn()).toBe(true));
@@ -361,4 +372,214 @@ it('keeps a chosen bar and zoom when the basis changes without a new read', asyn
     expect(overview()).toBe(before);
     expect(read).toHaveBeenCalledTimes(2);
   });
+});
+
+it.each(['timeout', 'malformed', 'forbidden', 'removed'] as const)('reconciles the selected bar and keeps recovery focus after %s on summary reload', async kind => {
+  let summaries = 0;
+  const middle = '2026-09-25T09:30:00';
+  const final = '2026-09-25T10:00:00';
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') {
+      summaries++;
+      if (summaries === 2) {
+        if (kind === 'malformed') return good([]);
+        if (kind === 'timeout') return { ...answer(kind), recovery: { retryable: true } };
+        if (kind === 'forbidden') return answer(kind);
+      }
+      const result = fixture(req);
+      return good((result.data as MccSummaryRow[]).map(row => summaries > 1 && (row.from === final || kind === 'removed')
+        ? { ...row, version: `fixture-v${summaries}` } : row));
+    }
+    const params = req.params as MccBarsParams;
+    if (params.from === final && params.version === 'fixture-v1') return { ...answer('error'), message: 'chunk_version_changed' };
+    if (kind === 'removed' && params.from === middle && params.version === 'fixture-v2') {
+      const start = wallClockEpochMs(params.to)! - 5 * 60_000;
+      return good(packColumnarRows([{ ...moduleInfo, type: 'bar', id: 'replacement', start, end: start + 4000 }], { dictionary: MCC_BARS_DICTIONARY }));
+    }
+    return fixture(req);
+  }, [EQ], { reload: kind === 'forbidden' || kind === 'removed' });
+  const overview = () => host.querySelector('[role="img"][aria-label^="전체 기간"]')?.getAttribute('aria-label');
+  const chosen = () => plot()?.querySelector('[aria-label="선택 요약"]')?.textContent;
+  const press = (name: string) => act(async () => { const button = namedButton(name); expect(button).toBeDefined(); button?.focus(); button?.click(); });
+  await wait(() => {
+    expect(drawn()).toBe(true);
+    expect(namedButton('기간 요약 다시 읽기')).toBeDefined();
+    expect(host.querySelector('[aria-label^="전체 기간"] .bg-chart-remainder')?.getAttribute('style')).toContain('66.666');
+  });
+  const initial = overview();
+  await press('전체 시간');
+  await wait(() => expect(overview()).not.toBe(initial));
+  act(() => plot()?.focus());
+  key('ArrowRight');
+  key('End');
+  key('Enter');
+  expect(chosen()).toContain('09:55:00');
+  const before = overview();
+  await press('기간 요약 다시 읽기');
+  if (kind === 'forbidden') {
+    await wait(() => {
+      expect(contains('[role="status"]', '권한')).toBe(true);
+      expect(plot() === null).toBe(true);
+      expect(contains('[role="status"]', 'Motion 3건')).toBe(false);
+      expect(document.activeElement?.getAttribute('role')).toBe('status');
+    });
+    await press('Refresh fixture summary');
+    await wait(() => {
+      expect(overview()).toBe(initial);
+      expect(chosen()).toContain('선택 없음');
+    });
+    return;
+  }
+  if (kind !== 'removed') {
+    await wait(() => {
+      expect(plot() === null).toBe(true);
+      expect(namedButton(kind === 'malformed' ? '기간 요약 다시 읽기' : '다시 시도')).toBeDefined();
+    });
+    await press(kind === 'malformed' ? '기간 요약 다시 읽기' : '다시 시도');
+  }
+  await wait(() => {
+    expect(overview()).toBe(before);
+    expect(chosen()).toContain(kind === 'removed' ? '선택 없음' : '09:55:00');
+    expect(document.activeElement?.getAttribute('role')).toBe('status');
+  });
+  if (kind === 'removed') {
+    const fullyLoaded = () => expect(host.querySelector('[aria-label^="전체 기간"] .bg-chart-remainder')?.getAttribute('style')).toContain('--timeline-span: 100%');
+    await wait(fullyLoaded);
+    await press('Refresh fixture summary');
+    await wait(() => {
+      fullyLoaded();
+      expect(chosen()).toContain('선택 없음');
+    });
+  }
+});
+
+it.each([false, true])('reports all chunk failures and retries only the allowed key (reversed: %s)', async reversed => {
+  const keys = [FROM, '2026-09-25T09:30:00', '2026-09-25T10:00:00', TO] as const;
+  const permanent = keys[reversed ? 1 : 0], transient = keys[reversed ? 0 : 1];
+  const finish = new Map<string, () => void>();
+  let retry = false;
+  const read = vi.fn<PlatformAdapter['menuQuery']>(async req => {
+    if (req.endpoint === 'mcc.summary' || retry) return fixture(req);
+    const { from } = req.params as MccBarsParams;
+    if (from === permanent || from === transient) await new Promise<void>(resolve => finish.set(from, resolve));
+    if (from === permanent) return { ...answer('error'), recovery: { retryable: false } };
+    if (from === transient) return answer('timeout');
+    if (from === keys[2]) return answer('too_large');
+    return { ...answer('error'), message: 'chunk_version_changed' };
+  });
+  load(read, [EQ], { to: '2026-09-25T11:00:00' });
+  await wait(() => expect(finish.size).toBe(2));
+  const order = reversed ? [transient, permanent] : [permanent, transient];
+  for (const from of order) {
+    await act(async () => finish.get(from)?.());
+    await wait(() => expect(contains('[role="alert"]', from === transient ? '조회 시간이 초과되었습니다' : '데이터를 불러오지 못했습니다')).toBe(true));
+  }
+  await wait(() => {
+    expect(contains('[role="alert"]', '데이터를 불러오지 못했습니다')).toBe(true);
+    expect(contains('[role="alert"]', '조회 시간이 초과되었습니다')).toBe(true);
+    expect(host.textContent).toContain('조회 범위가 너무 큽니다');
+    expect(namedButton('기간 요약 다시 읽기')).toBeDefined();
+    expect(namedButton('다시 시도')).toBeDefined();
+  });
+  retry = true;
+  act(() => namedButton('다시 시도')?.click());
+  await wait(() => {
+    expect(contains('[role="alert"]', '조회 시간이 초과되었습니다')).toBe(false);
+    expect(read.mock.calls.slice(5).map(([req]) => [req.endpoint, (req.params as MccBarsParams).from])).toEqual([['mcc.bars', transient]]);
+  });
+});
+
+it.each([true, false])('keeps missing intervals apart across an unready chunk (failed: %s) or a state change', async failed => {
+  const middle = '2026-09-25T09:30:00';
+  const final = '2026-09-25T10:00:00';
+  const minute = (offset: number) => wallClockEpochMs(FROM)! + offset * 60_000;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req, 'gap');
+    const { from } = req.params as MccBarsParams;
+    if (from === middle) return failed ? answer('timeout') : new Promise(() => {});
+    const all = { id: null, moduleId: null, motion: null, fromId: null, toId: null };
+    const pieces: MccBarRow[] = from === final
+      ? [{ ...all, type: 'gap', start: minute(60), end: minute(65) },
+        { ...all, type: 'unknown', start: minute(65), end: minute(70) }]
+      : [{ ...all, type: 'gap', start: minute(25), end: minute(30) }];
+    return good(packColumnarRows(pieces, { dictionary: MCC_BARS_DICTIONARY }));
+  });
+  await wait(() => {
+    expect(namedButton('외 2곳')).toBeDefined();
+    const overview = host.querySelector('[aria-label^="전체 기간"]');
+    expect(overview?.querySelectorAll('.surface-hatched')).toHaveLength(3);
+    expect(overview?.querySelectorAll(failed ? '.border-dashed' : '.border-dotted')).toHaveLength(1);
+  });
+});
+
+it('shows provisional coverage for the accepted summary and confirmed coverage loss for the affected chunk', async () => {
+  const trust = { provisional: true, coverage: 0.987, updatedAt: '2026-09-25T09:10:00Z', dataThrough: null, source: 'fixture' };
+  load(async req => ({
+    ...fixture(req),
+    trust: req.endpoint === 'mcc.summary' ? trust : { ...trust, coverage: 0.5 },
+    assessments: req.endpoint === 'mcc.summary' ? assessment
+      : [{ kind: 'collection', state: 'clear' }, { kind: 'coverage', state: 'confirmed', statusSource: 'fixture', observedAt: trust.updatedAt }],
+  }), [EQ], { to: SHORT_TO });
+  await wait(() => {
+    expect(host.textContent).toContain('잠정');
+    expect(host.textContent).toContain('일부 데이터 빠짐');
+  });
+  const buttons = [...host.querySelectorAll('button')].filter(button => button.getAttribute('aria-label')?.startsWith('데이터 신뢰'));
+  expect(buttons).toHaveLength(2);
+  act(() => buttons[0]?.click());
+  expect(document.body.textContent).toContain('98.7%');
+});
+
+it.each(['module-motion', 'type-motion'])('merges an all-Module gap across chunks and discloses the missing-only Module on %s', async basis => {
+  const minute = (offset: number) => wallClockEpochMs(FROM)! + offset * 60_000;
+  load(async req => {
+    if (req.endpoint === 'mcc.summary') return fixture(req);
+    const { from } = req.params as MccBarsParams;
+    const start = from === FROM ? 25 : 55;
+    const pieces: MccBarRow[] = [
+      { id: null, type: 'gap', moduleId: null, motion: null, fromId: null, toId: null, start: minute(24), end: minute(36) },
+      { moduleId: moduleInfo.moduleId, motion: moduleInfo.motion, fromId: moduleInfo.fromId, toId: moduleInfo.toId,
+        type: 'bar', id: from, start: minute(start), end: minute(start) + 4000 },
+      ...(from === FROM ? [{ id: null, type: 'gap' as const, moduleId: 'target', motion: null, fromId: null, toId: null, start: minute(12), end: minute(24) }] : []),
+    ];
+    pieces.sort((a, b) => a.start - b.start);
+    return good(packColumnarRows(pieces, { dictionary: MCC_BARS_DICTIONARY }));
+  }, [EQ], { to: '2026-09-25T10:00:00', basis });
+  await wait(() => {
+    expect(namedButton('외 1곳')).toBeDefined();
+    expect(contains('[role="status"]', 'PM1 2026-09-25 09:12 ~ 09-25 09:24')).toBe(true);
+    expect(host.querySelectorAll('[aria-label^="전체 기간"] .surface-hatched')).toHaveLength(2);
+  });
+  const open = namedButton('외 1곳');
+  expect(open?.tabIndex).toBe(0);
+  act(() => {
+    open?.focus();
+    const activate = open?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    // jsdom leaves native Enter activation to the test.
+    if (activate) open?.click();
+  });
+  const list = document.querySelector('[role="dialog"] ul');
+  expect(list?.textContent).toContain('PM1 2026-09-25 09:12');
+  expect(list?.textContent).toContain('전체 2026-09-25 09:24 ~ 09-25 09:36');
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await wait(() => {
+    expect(document.querySelector('[role="dialog"] ul') === null).toBe(true);
+    expect(document.activeElement === open).toBe(true);
+  });
+  act(() => namedButton('전체 시간')?.click());
+  await wait(() => {
+    const overview = host.querySelector('[aria-label^="전체 기간"]');
+    expect(overview?.getAttribute('aria-label')).toContain(' · 2026-09-25 09:00 –');
+  });
+  const canvas = plot()?.querySelector('canvas[role="img"]');
+  act(() => canvas?.dispatchEvent(new MouseEvent('pointermove', { clientX: 402, clientY: 12, bubbles: true })));
+  await wait(() => expect(document.querySelector('[role="tooltip"]:not([hidden])')?.textContent).toContain('09:24:00 – 09:36:00'));
+});
+
+it.each([[false, '0 Motions'], [true, '1 Motion']] as const)('uses the English Motion count form when bars are %s', async (bars, count) => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', 'en');
+  vi.stubGlobal('localStorage', storage);
+  load(async req => fixture(req, bars ? 'bars' : 'empty'), [EQ], { to: SHORT_TO });
+  await wait(() => expect([...host.querySelectorAll('[role="status"] span')].some(node => node.textContent === count)).toBe(true));
 });

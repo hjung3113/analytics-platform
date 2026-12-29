@@ -1,17 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ChevronDown, CircleHelp, TriangleAlert } from 'lucide-react';
-import { formatDateTime, formatNumber, periodHours, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
+import { formatDateTime, formatNumber, isAnswered, periodHours, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
-  DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
-  declaredWorkspace, tabs, usePageKeyRules, useTimelineView,
+  DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
+  declaredWorkspace, tabs, usePageKeyRules, useTimelineView, type TimelineView,
 } from '@ap/components';
-import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext } from '@ap/kernel';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@ap/ui';
+import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { DEFAULT_MCC_BASIS, MCC_BASES, MCC_BASIS_KEY, isMccScreenBasis, type MccScreenBasis } from './basis';
 import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_MESSAGES } from './messages';
 import { decodeMccBars, readMccSummary, type MccSummary, type MccSummaryPeriod } from './summary';
-import { useTimelineLayers } from './timelineLayers';
+import { describeFailures, differingQuality, useTimelineLayers, type MccChunkPart } from './timelineLayers';
 
 const BASIS_RULES = [{ key: MCC_BASIS_KEY, label: MCC_MESSAGES.basis, valid: isMccScreenBasis }];
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
@@ -19,6 +19,8 @@ const EMPTY_RESPONSE: ApiResponse<never> = { outcome: 'empty', data: null, asses
 const LAST_TWENTY_MINUTES = 20 * 60_000;
 
 type QueryPeriod = MccSummaryPeriod & { fromMs: number; toMs: number };
+type SummaryReply = ApiResponse<readonly MccSummaryRow[]>;
+type RecoveredSummary = { summary: MccSummary; count: number };
 
 export default function MccPage() {
   return <PlatformPage layout="fill"><MccBody /></PlatformPage>;
@@ -28,6 +30,7 @@ function MccBody() {
   const m = useMessages(MCC_MESSAGES);
   const { from, to, selection, scopeId } = useQueryContext();
   const revision = usePlatformSelector(platform => platform.revision);
+  const user = usePlatformSelector(platform => platform.session.user.id);
   const equipment = selection?.length === 1 ? selection[0] : undefined;
   const { invalid, sentences, recover } = usePageKeyRules(BASIS_RULES);
   const period = useMemo(() => {
@@ -37,19 +40,33 @@ function MccBody() {
 
   if (invalid) return <PageKeyWarning sentences={sentences} onRecover={recover} />;
   if (!equipment) return <StateMessage icon={<CircleHelp className="size-4" aria-hidden />} title={m('chooseEquipment')} />;
-  const owner = JSON.stringify([equipment, from, to, scopeId, revision]);
+  const owner = JSON.stringify([user, equipment, from, to, scopeId, revision]);
   return <MccRead key={owner} owner={owner} period={period} />;
 }
 
 function MccRead({ owner, period }: { owner: string; period: QueryPeriod | null }) {
   const query = useMenuQuery(mcc.summary, {});
-  const response = query.response;
-  // Even a period with no Motion must have a version-bearing summary row for each chunk.
-  if (response?.outcome === 'empty' && response.data === null) return <SummaryUnavailable refresh={query.refetch} />;
-  const result = response?.outcome === 'empty' ? { ...query, response: { ...response, outcome: 'ok' as const } } : query;
-  return <QueryView query={result} fill>
-    {rows => period && <MccSummaryResult owner={owner} period={period} rows={rows} refresh={query.refetch} />}
-  </QueryView>;
+  const { refetch, response, status } = query;
+  const resultRef = useRef<HTMLDivElement>(null);
+  const refresh = useCallback(() => {
+    resultRef.current?.focus({ preventScroll: true });
+    refetch();
+  }, [refetch]);
+  useLayoutEffect(() => {
+    // A refresh button can disappear with its answer. Transfer focus only while the result still owns it.
+    const result = resultRef.current;
+    if (!result || document.activeElement !== result || status === 'refreshing' || status === 'loading') return;
+    const notice = result.querySelector<HTMLElement>('[role="status"], [role="alert"]');
+    if (notice) {
+      notice.tabIndex = -1;
+      notice.focus({ preventScroll: true });
+    }
+  }, [status, response]);
+  return <div ref={resultRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
+    {period && response?.outcome !== 'forbidden'
+      ? <MccQuery owner={owner} period={period} query={{ ...query, refetch: refresh }} />
+      : <QueryView query={query} fill>{() => null}</QueryView>}
+  </div>;
 }
 
 function SummaryUnavailable({ refresh }: { refresh: () => void }) {
@@ -58,22 +75,69 @@ function SummaryUnavailable({ refresh }: { refresh: () => void }) {
     action={<Button type="button" variant="outline" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button>} />;
 }
 
-function MccSummaryResult({ owner, period, rows, refresh }: {
-  owner: string; period: QueryPeriod; rows: readonly MccSummaryRow[];
-  refresh: () => void;
-}) {
-  const [accepted, setAccepted] = useState<{ rows: readonly MccSummaryRow[]; summary: MccSummary; count: number } | null>(null);
-  if (accepted?.rows !== rows) {
+function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod; query: QueryState<readonly MccSummaryRow[]> }) {
+  const domain = useMemo<[number, number]>(() => [period.fromMs, period.toMs], [period]);
+  const initialTime = useMemo(() => [Math.max(domain[0], domain[1] - LAST_TWENTY_MINUTES), domain[1]] as const, [domain]);
+  const [first, setFirst] = useState<readonly [string, string]>(() => [timeText(initialTime[0]), timeText(initialTime[1])]);
+  const response = query.response;
+  const rows = response && isAnswered(response.outcome) && !query.showingPrevious ? response.data : null;
+  const [parsed, setParsed] = useState<{ rows: readonly MccSummaryRow[]; current: boolean; accepted: RecoveredSummary | null } | null>(null);
+  if (rows !== null && parsed?.rows !== rows) {
+    let accepted: RecoveredSummary | null = null;
     try {
-      const summary = readMccSummary(rows, { period, previous: accepted?.summary ?? null });
-      setAccepted({ rows, summary, count: rows.reduce((total, row) => total + row.started, 0) });
-    } catch {
-      return <SummaryUnavailable refresh={refresh} />;
-    }
-    return null;
+      const summary = readMccSummary(rows, { period, previous: parsed?.accepted?.summary ?? null });
+      accepted = { summary, count: rows.reduce((total, row) => total + row.started, 0) };
+    } catch { /* An invalid reply cannot replace the accepted summary or be drawn. */ }
+    setParsed({ rows, current: accepted !== null, accepted: accepted ?? parsed?.accepted ?? null });
   }
-  return <MccTimeline owner={owner} period={period} summary={accepted.summary} count={accepted.count} refresh={refresh} />;
+  const accepted = parsed?.accepted;
+  const chunks = useProtectedChunks(mcc.bars, {
+    chunks: accepted?.summary.chunks ?? [],
+    first,
+    decode: (data, params) => {
+      if (!accepted || data === UNREAD_CHUNK) throw new Error('MCC chunk answer has no versioned columnar body');
+      return decodeMccBars(data, params, accepted.summary);
+    },
+    empty: UNREAD_CHUNK,
+  });
+  const setVisibleTime = useCallback((time: TimelineViewState['time']) => {
+    const [from, to] = time ?? domain;
+    const next = [timeText(from), timeText(to)] as const;
+    setFirst(previous => previous[0] === next[0] && previous[1] === next[1] ? previous : next);
+  }, [domain]);
+  if (chunks.status === 'denied') return <OutcomeView response={chunks.response} onRetry={chunks.retry}>{() => null}</OutcomeView>;
+  const result = response?.outcome === 'empty' && rows !== null ? { ...query, response: { ...response, outcome: 'ok' as const } } : query;
+  return <MccPlace owner={owner} period={period} domain={domain} initialTime={initialTime} onVisibleTime={setVisibleTime}
+    query={result} accepted={rows !== null && parsed?.current ? accepted : undefined}
+    parts={chunks.status === 'open' ? chunks.parts : undefined} retry={chunks.retry} />;
 }
+
+type TimelineViewState = ReturnType<TimelineView['get']>;
+
+function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: {
+  initialTime: readonly [number, number];
+  onVisibleTime: (time: TimelineViewState['time']) => void;
+  query: QueryState<readonly MccSummaryRow[]>;
+  accepted: RecoveredSummary | null | undefined;
+  owner: string;
+  period: QueryPeriod;
+  domain: [number, number];
+  parts: ReadonlyMap<string, MccChunkPart> | undefined;
+  retry: (key: string) => void;
+}) {
+  // This view and selection live with the authorized applied query, across every summary outcome.
+  const view = useTimelineView({ initial: { time: initialTime } });
+  const [selected, setSelected] = useState<BarSelection | null>(null);
+  useEffect(() => view.subscribe(({ time }) => onVisibleTime(time), { when: 'settled' }), [view, onVisibleTime]);
+  const unavailable = <SummaryUnavailable refresh={query.refetch} />;
+  if (query.response?.outcome === 'empty' && query.response.data === null) return unavailable;
+  return <QueryView query={query} fill>{(_rows, response) => accepted
+    ? <MccTimeline {...timeline} {...accepted} response={response} view={view}
+        selected={selected} setSelected={setSelected} refresh={query.refetch} />
+    : unavailable}</QueryView>;
+}
+
+type BarSelection = { id: string; revision: string };
 
 const timeText = (ms: number) => formatDateTime(new Date(ms));
 const statusTime = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/u, '').replace(/:00$/u, '');
@@ -100,48 +164,34 @@ function BasisControl({ basis }: { basis: MccScreenBasis }) {
   </DropdownMenu>;
 }
 
-function MccTimeline({ owner, period, summary, count, refresh }: {
-  owner: string; period: QueryPeriod; summary: MccSummary; count: number; refresh: () => void;
-}) {
+function MccTimeline({ owner, period, domain, summary, count, response, parts, retry, view, selected, setSelected, refresh }: {
+  owner: string; period: QueryPeriod; domain: [number, number]; refresh: () => void;
+  response: SummaryReply;
+  parts: ReadonlyMap<string, MccChunkPart> | undefined; retry: (key: string) => void;
+  view: TimelineView; selected: BarSelection | null; setSelected: Dispatch<SetStateAction<BarSelection | null>>;
+} & RecoveredSummary) {
   const m = useMessages(MCC_MESSAGES);
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const rawBasis = usePageParam(MCC_BASIS_KEY);
   const statusRef = useRef<HTMLDivElement>(null);
   const basis = rawBasis && isMccScreenBasis(rawBasis) ? rawBasis : DEFAULT_MCC_BASIS;
-  const domain = useMemo<[number, number]>(() => [period.fromMs, period.toMs], [period]);
-  const initialTime = useMemo(() => [Math.max(domain[0], domain[1] - LAST_TWENTY_MINUTES), domain[1]] as const, [domain]);
-  const view = useTimelineView({ initial: { time: initialTime } });
-  const [first, setFirst] = useState<readonly [string, string]>(() => [timeText(initialTime[0]), timeText(initialTime[1])]);
-  useEffect(() => view.subscribe(({ time }) => {
-    const [from, to] = time ?? domain;
-    const next = [timeText(from), timeText(to)] as const;
-    setFirst(previous => previous[0] === next[0] && previous[1] === next[1] ? previous : next);
-  }, { when: 'settled' }), [view, domain]);
-  const chunks = useProtectedChunks(mcc.bars, {
-    chunks: summary.chunks,
-    first,
-    decode: (data, params) => {
-      // The hook supplies this fallback only for an empty envelope without a body. This screen needs a version-checked answer.
-      if (data === UNREAD_CHUNK) throw new Error('MCC chunk answer has no columnar body');
-      return decodeMccBars(data, params, summary);
-    },
-    empty: UNREAD_CHUNK,
+  const layers = useTimelineLayers(parts, summary, domain, owner, basis, lang);
+  const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
+  const chunkQuality = useMemo(() => differingQuality(response, layers.quality), [response, layers.quality]);
+  const complete = layers.data.chunks.length === summary.chunks.length;
+  useEffect(() => {
+    if (!complete || !selected || selected.revision === summary.revision) return;
+    // A changed version may remove the chosen bar. Only a complete read proves absence.
+    const exists = layers.data.chunks.some(chunk => chunk.start.some((_start, index) => chunk.barId(index) === selected.id));
+    const reconciled = exists ? { id: selected.id, revision: summary.revision } : null;
+    setSelected(current => current === selected ? reconciled : current);
+  }, [complete, selected, summary.revision, layers.data.chunks, setSelected]);
+  const empty = complete && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.gaps.length;
+  const describeGap = (gap: (typeof layers.gaps)[number]) => m('gapDetail', {
+    module: gap.module ?? m('allModules'), ...statusTimes(gap.from, gap.to),
   });
-  const layers = useTimelineLayers(chunks.status === 'open' ? chunks.parts : undefined, summary, domain, owner, basis, lang);
-
-  if (chunks.status === 'denied') return <OutcomeView response={chunks.response} onRetry={() => chunks.retry()}>{() => null}</OutcomeView>;
-  const empty = layers.data.chunks.length === summary.chunks.length && layers.data.chunks.every(chunk => chunk.start.length === 0) && !layers.data.gaps?.length;
-  const gap = layers.gaps[0];
-  const gapText = gap && [
-    m('gap'),
-    m('gapDetail', { module: gap.module ?? m('allModules'), ...statusTimes(gap.from, gap.to) }),
-    layers.gaps.length > 1 && m('moreGaps', { count: formatNumber(layers.gaps.length - 1, lang) }),
-  ].filter(Boolean).join(' · ');
-  const failure = layers.failure;
-  // The chunk hook locally retries failed reads even when the source omitted recovery guidance.
-  const failedRead = failure && failure.outcome !== 'too_large' && failure.recovery?.retryable === undefined
-    ? { ...failure, recovery: { ...failure.recovery, retryable: true } }
-    : failure;
+  const [firstGap] = layers.gaps;
+  const moreGaps = m('moreGaps', { count: formatNumber(layers.gaps.length - 1, lang) });
   const seconds = Math.round((periodHours(period) ?? 0) * 3_600);
   const span = [
     [Math.floor(seconds / 3_600), 'hours'],
@@ -151,27 +201,42 @@ function MccTimeline({ owner, period, summary, count, refresh }: {
   const duration = span.flatMap(([n, unit]) => n ? [m(unit, { count: formatNumber(n, lang) })] : []).join(' ');
   const status = <div ref={statusRef} role="status" tabIndex={-1} className="mb-2 flex shrink-0 flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
     <span>{m('period', { ...statusTimes(period.fromMs, period.toMs), duration })}</span>
-    <span>{m('count', { count: formatNumber(count, lang) })}</span>
-    {gapText && <span className="text-text-warning-label">{gapText}</span>}
+    <span>{m(count === 1 ? 'oneMotion' : 'count', { count: formatNumber(count, lang) })}</span>
+    <DataTrustIndicator trust={response.trust} assessments={response.assessments} showWithoutTrust />
+    {firstGap && <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1 text-text-warning-label">
+      <span>{m('gap')} · {describeGap(firstGap)}</span>
+      {layers.gaps.length > 1 && <> · <Popover>
+        <PopoverTrigger asChild><Button type="button" size="toolbar" variant="link" padding="compact" aria-label={`${m('gap')} · ${moreGaps}`}>
+          {moreGaps}
+        </Button></PopoverTrigger>
+        <PopoverContent aria-label={m('gap')} align="start" className="max-h-64 w-max max-w-(--radix-popover-content-available-width) overflow-y-auto break-words">
+          <ul className="space-y-1">{layers.gaps.map(gap => <li key={gap.id}>{describeGap(gap)}</li>)}</ul>
+        </PopoverContent>
+      </Popover></>}
+    </span>}
   </div>;
-  if (chunks.status !== 'open' || (!layers.data.chunks.length && !layers.data.failed?.length)) return <>{status}<LoadingBlock /></>;
+  if (!parts || (!layers.data.chunks.length && !layers.failures.length)) return <>{status}<LoadingBlock /></>;
   const chart = <div className="flex h-full min-h-0 flex-col">
-    {chunks.outdated && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
-      title={m('changedChunk')} action={<Button type="button" variant="outline" size="toolbar" onClick={() => {
-        statusRef.current?.focus({ preventScroll: true });
-        refresh();
-      }}>{m('refreshSummary')}</Button>} />}
-    {failedRead && <OutcomeView compact response={failedRead} onRetry={() => {
+    {failures.reload && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
+      title={m('changedChunk')} action={<Button type="button" variant="outline" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button>} />}
+    {failures.outcomes.map(({ id, response, keys }) => <OutcomeView key={id} compact response={response} onRetry={() => {
       statusRef.current?.focus({ preventScroll: true });
-      chunks.retry();
-    }}>{() => null}</OutcomeView>}
+      keys.forEach(key => retry(key));
+    }}>{() => null}</OutcomeView>)}
     {empty
       ? <OutcomeView response={EMPTY_RESPONSE} emptyText={m('empty')} onRetry={refresh}>{() => null}</OutcomeView>
-      : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view}
+      : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} selectedBarId={selected?.id ?? null}
+          onSelectBar={id => setSelected(id === null ? null : { id, revision: summary.revision })}
           fill overview showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
   </div>;
   return <>
     {status}
+    {chunkQuality.length > 0 && <ul aria-label={t('dataTrust')} className="mb-2 flex max-h-24 shrink-0 flex-wrap gap-x-4 gap-y-1 overflow-y-auto text-xs text-text-secondary">
+      {chunkQuality.map(({ key, from, to, response }) => <li key={key} className="inline-flex items-center gap-1">
+        <span>{m('chunkPeriod', statusTimes(from, to))}</span>
+        <DataTrustIndicator trust={response.trust} assessments={response.assessments} showWithoutTrust />
+      </li>)}
+    </ul>}
     <DeclaredWorkspace {...declaredWorkspace({
       key: 'mcc-timeline', label: MCC_MESSAGES.timeline, mode: 'fit',
       primary: 'timeline', roles: { timeline: { title: MCC_MESSAGES.timeline, render: () => chart } },

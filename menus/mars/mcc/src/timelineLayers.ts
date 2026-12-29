@@ -2,16 +2,18 @@ import { useMemo } from 'react';
 import {
   paintTimelineBars, placeTimelineBars, type DecodedTimelineChunk, type TimelineChunk, type TimelineData, type TimelinePaint, type TimelineRows,
 } from '@ap/components';
-import { wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
+import { readQueryRecovery, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import { formatText, type ProtectedChunkPart } from '@ap/kernel';
 import { MCC_BASES, type MccScreenBasis } from './basis';
 import { MCC_MESSAGES } from './messages';
 import { mccRowBasis } from './rowBases';
 import type { MccSummary } from './summary';
 
-type Parts = ReadonlyMap<string, ProtectedChunkPart<DecodedTimelineChunk, ColumnarRows>>;
+export type MccChunkPart = ProtectedChunkPart<DecodedTimelineChunk, ColumnarRows>;
+type Parts = ReadonlyMap<string, MccChunkPart>;
 type Placement = ReturnType<typeof placeTimelineBars>['placement'];
-type Gap = { from: number; to: number; rowIds?: readonly string[]; module?: string };
+type Gap = { id: string; from: number; to: number; rowIds?: readonly string[]; module?: string };
+type ChunkAnswer = { from: number; to: number; key: string; response: ApiResponse<ColumnarRows> };
 const MOTION_SERIES = [
   { motions: ['Process'], colorToken: 'chart-series-1' },
   { motions: ['Get'], colorToken: 'chart-series-2' },
@@ -84,34 +86,80 @@ function basisInfo(summary: MccSummary) {
 
 function readParts(parts: Parts | undefined, summary: MccSummary, info: ReturnType<typeof basisInfo>) {
   const ready = new Map<string, DecodedTimelineChunk>();
-  const failed: { from: number; to: number }[] = [];
-  const gaps: Gap[] = [];
-  let failure: ApiResponse<ColumnarRows> | undefined;
+  const failures: ChunkAnswer[] = [];
+  const quality: ChunkAnswer[] = [];
+  const missing = new Map<string, Gap[]>();
   for (const { key, params } of summary.chunks) {
     const part = parts?.get(key);
     if (part?.status === 'failed') {
       const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
-      if (from !== null && to !== null) failed.push({ from, to });
-      if (part.response.message !== 'chunk_version_changed' && (!failure || failure.outcome === 'too_large')) failure = part.response;
+      if (from !== null && to !== null) failures.push({ from, to, key, response: part.response });
     }
     if (part?.status !== 'ready') continue;
+    const { chunk } = part.data;
     ready.set(key, part.data);
+    quality.push({ from: chunk.from, to: chunk.to, key, response: part.response });
     for (const gap of part.data.gaps) {
-      const id = gap.values[0];
-      gaps.push(typeof id === 'string'
-        ? { from: gap.from, to: gap.to, rowIds: info.rowIds.get(id) ?? [], module: info.modules.get(id) }
-        : { from: gap.from, to: gap.to });
+      const id = typeof gap.values[0] === 'string' ? gap.values[0] : null;
+      const identity = JSON.stringify([gap.state, id]);
+      let intervals = missing.get(identity);
+      if (!intervals) missing.set(identity, intervals = []);
+      const previous = intervals.at(-1);
+      // The summary and decoded rows are ordered by time. Pieces arrive here clipped to their own window.
+      if (previous && gap.from <= previous.to) previous.to = Math.max(previous.to, gap.to);
+      else intervals.push({
+        id: JSON.stringify([identity, gap.from]), from: gap.from, to: gap.to,
+        ...(id !== null && { rowIds: info.rowIds.get(id) ?? [], module: info.modules.get(id) }),
+      });
     }
   }
-  return { ready, failed, failure, gaps };
+  const gaps = Array.from(missing.values()).flat().sort((a, b) => a.from - b.from || a.to - b.to);
+  return { ready, failures, quality, gaps };
+}
+
+export function describeFailures(failures: readonly ChunkAnswer[]) {
+  const byRecovery = new Map<string, { id: string; response: ApiResponse<ColumnarRows>; keys: string[] }>();
+  let reload = false;
+  for (const { key, response } of failures) {
+    if (response.message === 'chunk_version_changed') {
+      reload = true;
+      continue;
+    }
+    const locallyRetryable = response.outcome === 'error' || response.outcome === 'timeout';
+    // Keep the source's envelope when it supplies recovery. The SDK binds evidence to its identity.
+    const presented = locallyRetryable && !readQueryRecovery(response.recovery)
+      ? { ...response, recovery: { ...response.recovery, retryable: true } }
+      : response;
+    const recovery = readQueryRecovery(presented.recovery);
+    const id = JSON.stringify([response.outcome, response.message, recovery]);
+    let entry = byRecovery.get(id);
+    if (!entry) byRecovery.set(id, entry = { id, response: presented, keys: [] });
+    if (locallyRetryable && recovery?.retryable) entry.keys.push(key);
+  }
+  return { reload, outcomes: [...byRecovery.values()] };
+}
+
+function qualityKey({ trust, assessments }: Pick<ApiResponse<unknown>, 'trust' | 'assessments'>) {
+  const basis = trust && [trust.source, trust.provisional, trust.coverage, trust.metricVersion,
+    trust.sourceLogicVersions && [...trust.sourceLogicVersions].sort()];
+  const evidence = assessments.map(({ kind, state, reason, statusSource, explainsEmpty, detail }) =>
+    [kind, state, reason, statusSource, explainsEmpty, detail]).sort();
+  return JSON.stringify([basis, evidence]);
+}
+
+/** Chunk quality is indexed by its time when it differs from the summary's quality. */
+export function differingQuality(summary: Pick<ApiResponse<unknown>, 'trust' | 'assessments'>, chunks: readonly ChunkAnswer[]) {
+  const baseline = qualityKey(summary);
+  return chunks.filter(chunk => qualityKey(chunk.response) !== baseline);
 }
 
 export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary, domain: TimelineData['domain'], revision: string, basisId: MccScreenBasis, lang: 'ko' | 'en') {
   const info = useMemo(() => basisInfo(summary), [summary]);
-  const { ready, failed, failure, gaps } = useMemo(() => readParts(parts, summary, info), [parts, summary, info]);
+  const { ready, failures, quality, gaps } = useMemo(() => readParts(parts, summary, info), [parts, summary, info]);
   const data = useMemo<TimelineData>(() => ({
-    revision, domain, chunks: Array.from(ready.values(), part => part.chunk), failed, gaps,
-  }), [revision, domain, ready, failed, gaps]);
+    revision, domain, chunks: Array.from(ready.values(), part => part.chunk),
+    failed: failures.map(({ from, to }) => ({ from, to })), gaps,
+  }), [revision, domain, ready, failures, gaps]);
   const basis = info.bases[basisId];
   // Preserve unchanged placement objects as chunks arrive so Timeline keeps their row indexes.
   const placementCache = useMemo(() => {
@@ -155,5 +203,5 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
     const to = info.modules.get(kind.route.toId) ?? kind.route.toId;
     return `${text} · ${formatText(MCC_MESSAGES.route, lang, { from, to })}`;
   }
-  return { data, failure, gaps, timeline: { data, rows, paint, describeBar, describeBarAsName: true } };
+  return { data, failures, quality, gaps, timeline: { data, rows, paint, describeBar, describeBarAsName: true } };
 }
