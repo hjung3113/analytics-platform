@@ -5,8 +5,8 @@
 //    (`test.resolvedProjects`), a `testTimeout` at or above the floor. Read for the package's default config, every
 //    `vitest.*.config.*` beside it and every config a script names with `--config` or `-c`. A config Vitest cannot load fails.
 //    Vitest merges an extended base itself (`vitest.k11.config.ts` gets the limit from `vitest.config.ts`).
-// 3. No tracked text file mentions the command-line test-limit flag, for any runner. Left out are this file and the paths CI
-//    treats as documents (`DOCS_ONLY` of `classify-changes.mjs`): they run nothing, and a PR of only those skips this check.
+// 3. No tracked text file mentions the command-line test-limit flag, for any runner. Left out are this file and the paths that
+//    match `DOCS_ONLY` of `classify-changes.mjs` (Markdown and `.agents/`): CI starts no Vitest run from them.
 //    `node --test` has a flag of the same name; a Node test that needs a limit sets `timeout` in the test.
 // 4. A config that picks its projects from the environment is read in that environment too: `apps/platform-api` with a
 //    test database (`clone`, `serial`).
