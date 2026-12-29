@@ -13,6 +13,7 @@ let written: string[];
 /** How many range bands were drawn since the last look. */
 let bands: number;
 let queue: Map<number, FrameRequestCallback>; let counter: number; let themeChanged: () => void;
+const mountedHosts: (() => void)[] = [];
 const flush = () => { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => run(0)); };
 beforeEach(() => {
   queue = new Map(); counter = 0; written = []; bands = 0; color = 'rgb(1, 1, 1)';
@@ -24,7 +25,7 @@ beforeEach(() => {
   const context = new Proxy({ measureText: () => ({ width: 10 }), fillText: () => { written.push(String(context.fillStyle)); }, strokeRect: () => { bands++; } } as Record<string, unknown>, { get: (target, name) => target[String(name)] ?? (() => {}) });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { mountedHosts.splice(0).forEach(destroy => destroy()); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** A timeline of 0–1000 whose scene only notes what it is asked. The plot is 600 px less the names. */
 function timeline(brush: TimelineBrush | null = null, more: Partial<TimelineScene> = {}) {
@@ -119,14 +120,27 @@ it('reads the colours again and draws once when the theme changes', () => {
 function analysisTimeline(gestureOf: GestureOf = analysisGesture, leastSpan?: number) {
   const moves: string[] = [], ranges: unknown[] = []; let high = 24, held = 0;
   const view = new TimelineViewStore();
+  const owner = view.attach({
+    apply: () => {}, read: () => view.get(), effective: state => state ?? view.get(),
+    revealBar: () => false, limits: () => ({ domain: [0, 1000], leastSpan }),
+  });
   view.onMove(({ phase }) => { moves.push(phase); });
   const canvas = document.createElement('canvas'), axis = document.createElement('canvas');
-  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis, spacer: document.createElement('div'), tooltip: document.createElement('div') }, {
+  const root = document.createElement('section');
+  root.append(canvas, axis);
+  document.body.append(root);
+  const host = createTimelineHost({ root, scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis, spacer: document.createElement('div'), tooltip: document.createElement('div') }, {
     gutter: 112, gestureOf, leastSpan: () => leastSpan,
-    analysis: { during: run => view.during(run), onRange: range => { ranges.push(range); }, rowHeight: () => high, resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; }, begin: kind => view.begin(kind), end: kind => view.end(kind), endKey: () => view.endKey() },
+    analysis: {
+      during: run => view.during(run), onRange: range => { ranges.push(range); }, rowHeight: () => high,
+      resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; },
+      take: (restore, release) => owner.take('drag', restore, release),
+      beginWheel: () => owner.begin('wheel') ?? false, endWheel: () => owner.end('wheel'), endKey: owner.endKey,
+    },
     domain: () => [0, 1000], contentHeight: () => 240, boxHeight: () => 200, ticks: () => [{ time: 0, text: '0' }], restyle: () => {},
     drawHeader: () => {}, drawRows: () => false, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {}, hoverAt: () => ({ text: null, ofFrame: false }), press: () => {}, onHover: () => {},
   }, null);
+  mountedHosts.push(() => { host.destroy(); root.remove(); });
   flush();
   const point = (type: string, x: number, y: number, init: PointerEventInit = {}, on = canvas) => { on.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, button: 0, ...init })); };
   const wheel = (init: WheelEventInit) => { canvas.dispatchEvent(new WheelEvent('wheel', { cancelable: true, clientX: 300, ...init })); };

@@ -3,6 +3,7 @@ import { prefersReducedMotion } from '@ap/ui';
 import { observeDockPanelGeometry, RESIZE_END } from '../dock/panelGeometry';
 import { engineClosing } from './engineClose';
 import { chartGridRect } from './heatmapGridContext';
+import { timeWheelAction } from './input/chartActions';
 import { actionOf, chartKeymap, readChartKeys, type ChartKeymap } from './input/chartKeymap';
 import { createHeldKeys } from './input/heldKeys';
 import { alignedGrid, drawnTimes } from './scatterTimeAxis';
@@ -114,14 +115,14 @@ export function bindScatterTimeView(
     const py = event.clientY - bounds.top;
     if (px < rect.x || px > rect.x + rect.width || py < rect.y || py > rect.y + rect.height) return;
 
-    const action = actionOf(keymap, {
+    const action = timeWheelAction(actionOf(keymap, {
       kind: 'wheel',
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
       shiftKey: event.shiftKey,
       altKey: event.altKey,
-    }, heldKeys.get().held);
-    if (action !== 'time.zoom' && action !== 'both.zoom' && action !== 'time.pan') return;
+    }, heldKeys.get().held));
+    if (!action) return;
 
     const turn = wheelTurn(event, true);
     if (!turn) return;
