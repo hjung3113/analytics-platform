@@ -1483,3 +1483,140 @@ it('keeps code moves out of the undo history', () => {
   undo();
   expect(view.get().time).toEqual([5 * S, 75 * S]);
 });
+
+describe('timeline replacement place handover', () => {
+  const manyRows: TimelineRows = {
+    rows: Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, label: `Row ${i}` })),
+    placements: new Map([['k', { bar: Uint32Array.of(0, 1, 2), row: Uint32Array.of(8, 1, 2) }]]),
+  };
+  const scrollerOf = (label: string) => {
+    const el = screen.getByRole('region', { name: label, hidden: true }).querySelector<HTMLElement>('.overflow-y-auto');
+    if (!el) throw new Error(`Missing scroll container for ${label}`);
+    return el;
+  };
+  function installResizeTrigger() {
+    const callbacks = new Set<() => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(readonly run: () => void) {}
+      observe() { callbacks.add(this.run); }
+      disconnect() { callbacks.delete(this.run); }
+    });
+    return () => {
+      act(() => { for (const run of [...callbacks]) run(); });
+      flush();
+    };
+  }
+  const renderPair = (view: TimelineViewStore, first: 'off' | 'hidden' | 'on', second: boolean, third = false, secondData: TimelineData = data) => (
+    <I18nProvider>
+      {first !== 'off' && <div hidden={first === 'hidden'}><Timeline ariaLabel="First" data={data} rows={manyRows} paint={paint} height={124} view={view} /></div>}
+      {second && <Timeline ariaLabel="Second" data={secondData} rows={manyRows} paint={paint} height={124} view={view} />}
+      {third && <Timeline ariaLabel="Third" data={data} rows={manyRows} paint={paint} height={124} view={view} />}
+    </I18nProvider>
+  );
+
+  it.each(['replace', 'leave first'] as const)('hands over a pending bar reveal from a hidden timeline (%s) (A4)', how => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      if (how === 'leave first') app.rerender(renderPair(view, 'off', false));
+      app.rerender(renderPair(view, how === 'replace' ? 'hidden' : 'off', true));
+      flush();
+      const top = scrollerOf('Second').scrollTop;
+      const height = Number.parseFloat(scrollerOf('Second').style.height);
+      expect(top).toBeLessThanOrEqual(8 * 24);
+      expect(top + height).toBeGreaterThanOrEqual(9 * 24);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('keeps the 79 px row offset when a hidden timeline is replaced without a pending reveal (A4)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      app.rerender(renderPair(view, 'hidden', true));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(79);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('does not revive an earlier hidden place on a later visible replacement (A5)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      app.rerender(renderPair(view, 'off', false));
+      app.rerender(renderPair(view, 'off', true));
+      flush();
+      act(() => {
+        const el = scrollerOf('Second');
+        el.scrollTop = 0;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'off', true, true));
+      flush();
+      expect(scrollerOf('Third').scrollTop).toBe(0);
+    } finally {
+      box.restore();
+    }
+  });
+
+  it('starts at the top when replaced by a timeline with a different revision (A6)', () => {
+    const fireResize = installResizeTrigger();
+    const box = installTimelineScrollBox();
+    try {
+      const view = new TimelineViewStore();
+      const app = render(renderPair(view, 'on', false));
+      flush();
+      act(() => {
+        const el = scrollerOf('First');
+        el.scrollTop = 79;
+        fireEvent.scroll(el);
+      });
+      flush();
+      app.rerender(renderPair(view, 'hidden', false));
+      flush();
+      fireResize();
+      act(() => { expect(view.revealBar('a')).toBe(true); });
+      app.rerender(renderPair(view, 'hidden', true, false, { ...data, revision: 'two' }));
+      flush();
+      expect(scrollerOf('Second').scrollTop).toBe(0);
+    } finally {
+      box.restore();
+    }
+  });
+});

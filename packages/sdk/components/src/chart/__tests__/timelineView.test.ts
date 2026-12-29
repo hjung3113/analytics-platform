@@ -102,3 +102,95 @@ it.each(['frame', 'settled'] as const)('tells nobody of the period before once a
     vi.useRealTimers();
   }
 });
+
+const stubTarget = (view: TimelineViewStore) => ({
+  apply: vi.fn(),
+  revealBar: () => false,
+  read: () => view.get(),
+  effective: (saved?: ReturnType<TimelineViewStore['get']>) => saved ?? view.get(),
+  limits: () => ({ domain: [0, 300] as const }),
+});
+
+it.each([0, SETTLED_MS + 1])('settles back to the last reported period after detach and %s ms wait (A1)', wait => {
+  vi.useFakeTimers();
+  try {
+    const first = [20, 200] as const, kept = [50, 150] as const;
+    const view = new TimelineViewStore();
+    const pub = vi.fn(), frame = vi.fn(), inner = vi.fn();
+    view.subscribe(pub, { when: 'settled' });
+    view.subscribe(frame, { when: 'frame' });
+    view.subscribeSettled(inner);
+    const attachment = view.attach(stubTarget(view), 'q');
+    attachment.settle({ ...view.get(), time: [0, 300] });
+    attachment.report({ ...view.get(), time: first });
+    vi.advanceTimersByTime(wait);
+    attachment.keep({ ...view.get(), time: kept });
+    attachment.detach();
+    expect(view.settledTime).toEqual(kept);
+    view.set({ time: [...first] });
+    vi.advanceTimersByTime(SETTLED_MS * 3);
+    expect(view.settledTime).toEqual(first);
+    expect(frame).toHaveBeenCalledTimes(1);
+    expect(pub).toHaveBeenCalledTimes(1);
+    expect(inner.mock.calls.at(-1)?.[0].time).toEqual(first);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('settles back to the last reported period after replacement (A1)', () => {
+  vi.useFakeTimers();
+  try {
+    const first = [20, 200] as const, kept = [50, 150] as const;
+    const view = new TimelineViewStore();
+    const firstAttachment = view.attach(stubTarget(view), 'q');
+    firstAttachment.report({ ...view.get(), time: first });
+    firstAttachment.keep({ ...view.get(), time: kept });
+    const replacement = view.attach(stubTarget(view), 'q');
+    replacement.settle(view.get());
+    expect(view.settledTime).toEqual(kept);
+    replacement.report({ ...view.get(), time: first });
+    vi.advanceTimersByTime(SETTLED_MS * 3);
+    expect(view.settledTime).toEqual(first);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not postpone settlement when an unchanged view is reported repeatedly (A2)', () => {
+  vi.useFakeTimers();
+  try {
+    const period = [20, 200] as const;
+    const view = new TimelineViewStore(), inner = vi.fn();
+    const attachment = view.attach(stubTarget(view), 'q');
+    attachment.settle(view.get());
+    view.subscribeSettled(inner);
+    attachment.report({ ...view.get(), time: period });
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(SETTLED_MS / 3);
+      attachment.report({ ...view.get(), time: period });
+    }
+    expect(inner).toHaveBeenCalledTimes(1);
+    expect(view.settledTime).toEqual(period);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not settle a period left behind by a detach while still notifying public settled (A3)', () => {
+  vi.useFakeTimers();
+  try {
+    const first = [20, 200] as const, kept = [50, 150] as const;
+    const view = new TimelineViewStore(), pub = vi.fn();
+    view.subscribe(pub, { when: 'settled' });
+    const attachment = view.attach(stubTarget(view), 'q');
+    attachment.report({ ...view.get(), time: first });
+    attachment.keep({ ...view.get(), time: kept });
+    attachment.detach();
+    vi.advanceTimersByTime(SETTLED_MS + 1);
+    expect(view.settledTime).toEqual(kept);
+    expect(pub.mock.calls.map(([state]) => state.time)).toEqual([first]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

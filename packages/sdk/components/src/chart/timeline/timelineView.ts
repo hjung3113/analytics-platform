@@ -34,8 +34,8 @@ export type ViewTarget = {
   read: () => TimelineViewState;
   effective: (saved?: TimelineViewState) => TimelineViewState;
   limits: () => TimelineTimeLimits;
-  /** Ends the gesture under way, asked while this timeline may still publish. */
-  retire?: () => void;
+  /** Ends the gesture under way and returns the row place to keep, asked while this timeline may still publish. */
+  leave?: () => { part: number; wanted: string | null };
 };
 /** Where a mounted timeline sits on screen, for a scatter that shares its view to line up with it. Internal to the store, not on `TimelineView`. */
 export type TimelinePlotBox = {
@@ -105,7 +105,8 @@ export type TimelineView = {
 /** The view and what its timeline alone uses. */
 export class TimelineViewStore implements TimelineView {
   #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
-  #settleId = 0;
+  /** The drawn view whose rest will settle the scatter's channel. A settlement of any kind ends it. */
+  #resting: TimelineViewState | null = null;
   get #target(): ViewTarget | null { return this.#attachment?.target ?? null; }
   readonly #listeners = { frame: new ViewNotice<TimelineViewState>(), settled: new ViewNotice<TimelineViewState>() };
   readonly #settledListeners = new ViewNotice<TimelineViewState>();
@@ -127,7 +128,7 @@ export class TimelineViewStore implements TimelineView {
     this.#handHeight = this.initial.rowHeight === 'all' ? DEFAULT_ROW : this.initial.rowHeight;
   }
   #commitSettled(state: TimelineViewState): void {
-    this.#settleId++;
+    this.#resting = null;
     this.#settled = state;
     this.#settledListeners.send(state);
   }
@@ -149,7 +150,7 @@ export class TimelineViewStore implements TimelineView {
       }
       this.#revision = next;
       this.#place = { part: 0, wanted: null };
-      this.#settleId++;
+      this.#resting = null;
       if (this.#timer !== null || cut.includes(true)) this.#reported = null;
       if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
     });
@@ -272,15 +273,19 @@ export class TimelineViewStore implements TimelineView {
   subscribe(listener: Listener, { when }: { when: 'frame' | 'settled' }): () => void {
     return this.#listeners[when].subscribe(listener);
   }
+  /** The one way out of the store, unmounted or replaced: the gesture ends and the place is handed over. */
+  #leave() {
+    if (!this.#attachment) return;
+    const place = this.#attachment.target.leave?.();
+    this.end();
+    if (place) this.#place = place;
+  }
   /** Only the latest attachment can publish. When it leaves, the view stands alone until an explicit attachment. */
   attach(target: ViewTarget, revision?: string) {
     const attachment = { target };
     const publish = <T>(run: () => T) => this.#attachment === attachment ? run() : undefined;
     this.during(() => {
-      if (this.#attachment) {
-        this.#attachment.target.retire?.();
-        this.end();
-      }
+      this.#leave();
       this.#attachment = attachment;
       if (revision !== undefined) this.revision = revision;
     });
@@ -295,10 +300,8 @@ export class TimelineViewStore implements TimelineView {
       reportPlot: (plot: TimelinePlotBox | null) => publish(() => this.#reportPlot(plot)),
       settle: (state: TimelineViewState, plot?: TimelinePlotBox | null) => publish(() => this.#settle(state, plot)),
       revise: (next: string) => publish(() => { this.revision = next; }),
-      detach: (place?: { part: number; wanted: string | null }) => publish(() => this.during(() => {
-        target.retire?.();
-        this.end();
-        if (place) this.place = place;
+      detach: () => publish(() => this.during(() => {
+        this.#leave();
         this.#attachment = null;
         this.#plot = null;
         this.#commitSettled(this.#state);
@@ -340,23 +343,29 @@ export class TimelineViewStore implements TimelineView {
   }
   /** What the last frame showed. */
   report(state: TimelineViewState): void {
-    const last = this.#reported; this.keep(state);
-    if (last && last.time?.[0] === state.time?.[0] && last.time?.[1] === state.time?.[1] && last.topRowId === state.topRowId && last.rowHeight === state.rowHeight) return;
-    this.#reported = state;
-    this.#listeners.settled.stop();
+    const told = sameView(this.#reported, state);
+    this.keep(state);
+    if (told && sameView(this.#settled, state)) return;
+    this.#resting = state;
     this.#settledListeners.stop();
+    if (!told) {
+      this.#reported = state;
+      this.#listeners.settled.stop();
+      if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
+    }
+    // An unchanged view takes the rest that is under way.
     // Set before anyone hears of it: a listener that moves the view again starts its own wait, and this older one must not take its place.
-    if (this.#timer !== null) clearTimeout(this.#timer);
-    const owner = this.#attachment;
-    const settleId = ++this.#settleId;
-    this.#timer = setTimeout(() => {
+    this.#timer ??= setTimeout(() => {
       this.#timer = null;
-      this.#listeners.settled.send(state);
-      if (this.#settleId === settleId && this.#attachment === owner) this.#commitSettled(state);
+      if (!told) this.#listeners.settled.send(state);
+      if (sameView(this.#resting, state)) this.#commitSettled(state);
     }, SETTLED_MS);
-    this.#listeners.frame.send(state);
+    if (!told) this.#listeners.frame.send(state);
   }
 }
+
+const sameView = (a: TimelineViewState | null, b: TimelineViewState) =>
+  a !== null && a.time?.[0] === b.time?.[0] && a.time?.[1] === b.time?.[1] && a.topRowId === b.topRowId && a.rowHeight === b.rowHeight;
 
 /** A view that lives with its caller, or with its live main tab when given a per-screen key. */
 export function useTimelineView({ initial, tabKey }: { initial?: Partial<TimelineViewState>; tabKey?: string } = {}): TimelineView {

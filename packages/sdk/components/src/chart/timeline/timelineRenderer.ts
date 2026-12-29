@@ -58,7 +58,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let state = first; const { root, scroll, spacer, canvas } = elements;
   let shown: TimelineViewState = view.revision === null || view.revision === first.data.revision ? view.get() : view.initial;
   /** How far, in rows, the top of the view stands under the top of its row. */
-  let { part: topPart, wanted } = view.place;
+  let topPart = 0, wanted: string | null = null;
   let focus: BarPlace | null = null;
   type ChosenRow = TimelineLayout['rows'][number];
   type ChosenPlace = BarPlace & { chosenRow: ChosenRow };
@@ -571,7 +571,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
   view.during(() => {
-    const revised = view.revision !== null && view.revision !== first.data.revision;
     const attachment = view.attach({
       apply: (next, by, run) => {
         if (run !== 'wheel') { move(by, () => { apply(next); }); return; }
@@ -585,9 +584,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       revealBar, read, effective,
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
       // It still draws its own data until it is unmounted; only its gesture is over.
-      retire: host.letDragGo,
+      leave: () => {
+        const seen = host.boxOpen();
+        host.letDragGo();
+        return seen ? { part: 0, wanted: null } : { part: topPart, wanted };
+      },
     }, first.data.revision);
-    if (revised) { topPart = 0; wanted = null; }
+    ({ part: topPart, wanted } = view.place);
     // Replacement may have finished a gesture. Start from what it left, after the revision has been chosen.
     shown = view.get();
     if (wantedRow() === undefined) wanted = null;
@@ -819,10 +822,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     destroy() {
       unobserveDock?.(); dockRoot?.removeEventListener(RESIZE_END, measurePlot); window.removeEventListener('resize', measurePlot);
       // The view belongs to nobody before the outgoing move is told, so that a listener can write to it.
-      view.during(() => {
-        const seen = host.boxOpen();
-        owner?.detach(seen ? { part: 0, wanted: null } : { part: topPart, wanted });
-      });
+      owner?.detach();
       focus = chosen = null; drawnHeadings = []; sayFocus(); host.destroy(); dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove();
     },
   };
