@@ -402,15 +402,13 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       const nextEntries = new Map(state.entries);
       if (classified.status === 'answered') {
         const rawData = classified.response.outcome === 'empty' ? (classified.data ?? event.empty) : classified.data;
-        if (rawData === null || rawData === undefined) {
-          nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: classified.response }, readId: null, failure: 'other' });
-        } else {
-          try {
-            const decoded = event.decode(rawData, entry.params);
-            nextEntries.set(event.key, { ...entry, part: { status: 'ready', data: decoded, response: classified.response }, readId: null, failure: null });
-          } catch (error) {
-            nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: errorEnvelope(error) }, readId: null, failure: 'other' });
-          }
+        try {
+          if (rawData === null || rawData === undefined) throw new Error('Missing chunk body');
+          const decoded = event.decode(rawData, entry.params);
+          nextEntries.set(event.key, { ...entry, part: { status: 'ready', data: decoded, response: classified.response }, readId: null, failure: null });
+        } catch (error) {
+          const failure = { ...response, outcome: 'error' as const, data: null, message: errorEnvelope(error).message };
+          nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: failure }, readId: null, failure: 'other' });
         }
       } else {
         const failure = classifyServerFailure(response);

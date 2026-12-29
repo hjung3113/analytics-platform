@@ -25,6 +25,7 @@ const RESPONSE_FIELDS: Record<string, ReferenceFields> = {
 
 // These response contracts expose aggregates or other entities without equipment IDs.
 const NO_EQUIPMENT_IDS = new Set([
+  'mcc.summary', 'mcc.bars',
   'equipment.master.makers',
   'analytics.productivity.kpis', 'analytics.productivity.trend', 'analytics.productivity.breakdown',
   'analytics.cycle.kpi', 'analytics.cycle.trend', 'analytics.cycle.dist',
@@ -175,6 +176,29 @@ async function asRole<T>(role: RoleId, check: () => Promise<T>): Promise<T> {
 }
 
 describeMockScope(samples, adapter, new Set(EQUIPMENT.map(row => row.equipmentId)), SAMPLE_CONTEXT, check => asRole('admin', check));
+
+it('serves a dense 48-hour MCC summary and the same bars when an interior chunk is read alone', () => asRole('admin', async () => {
+  // PHOTO0108 is the measuring equipment of the MCC synthetic source; every other equipment, PHOTO0103 included, is ordinary.
+  const context = { scopeId: 'MEM', from: '2026-09-24T09:00:00', to: '2026-09-26T09:00:00', selection: ['PHOTO0108'] };
+  const summary = await adapter.menuQuery({ endpoint: 'mcc.summary', context, params: {} });
+  expect(summary.outcome).toBe('ok');
+  const rows = summary.data as { from: string; to: string; version: string; started: number; moduleName: string | null }[];
+  expect(new Set(rows.map(row => row.from)).size).toBe(96);
+  expect([...new Set(rows.flatMap(row => row.moduleName === null ? [] : [row.moduleName]))]).toEqual([
+    'LL1', 'LL2', 'LL3', 'LL4', 'VTM1', 'VTM2', 'VTM3', 'VTM4', 'PM1', 'PM2', 'PM3', 'PM4', 'PM5', 'PM6', 'PM7', 'PM8',
+  ]);
+  const firstDay = rows.filter(row => row.from < SAMPLE_CONTEXT.from).reduce((total, row) => total + row.started, 0);
+  expect(firstDay).toBeGreaterThanOrEqual(300_000);
+  expect(firstDay).toBeLessThanOrEqual(400_000);
+  const chunk = rows.find(row => row.from === SAMPLE_CONTEXT.from);
+  if (!chunk) throw new Error('Missing interior MCC chunk');
+  const { from, to, version } = chunk;
+  const full = await adapter.menuQuery({ endpoint: 'mcc.bars', context, params: { from, to, version } });
+  const alone = await adapter.menuQuery({ endpoint: 'mcc.bars', context: { ...context, from, to }, params: { from, to, version } });
+  expect(full.outcome).toBe('ok');
+  expect(alone.outcome).toBe('ok');
+  expect(alone.data).toEqual(full.data);
+}));
 
 it('requires an equipment ID in a successful motionDays scope sample', () => asRole('admin', async () => {
   const spec = endpointSpec('hwTime.motionDays');

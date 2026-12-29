@@ -64,10 +64,9 @@ describe('mccRowBasis', () => {
         'PM1 Purge',
         'PM2 Purge',
         'LL1 Pumping',
-        'VTM Get (PM1 - LL1)',
-        'VTM Get (LL1 - PM1)',
+        'VTM Get',
       ],
-      expectedGroups: ['m-pm1', 'm-pm1', 'm-pm2', 'm-ll1', 'm-vtm', 'm-vtm'],
+      expectedGroups: ['m-pm1', 'm-pm1', 'm-pm2', 'm-ll1', 'm-vtm'],
       expectedGroupDefs: [
         { id: 'm-pm1', label: 'PM1' },
         { id: 'm-pm2', label: 'PM2' },
@@ -79,8 +78,8 @@ describe('mccRowBasis', () => {
         'PM1 Process',
         'PM2 Purge',
         'LL1 Pumping',
-        'VTM Get (LL1 - PM1)',
-        'VTM Get (PM1 - LL1)',
+        'VTM Get',
+        'VTM Get',
       ],
     },
     {
@@ -260,7 +259,7 @@ describe('mccRowBasis', () => {
     },
   );
 
-  it('keeps case and symbols distinct and orders non-route before route with numeric motion order', () => {
+  it('keeps case and symbols distinct, merges routed and plain motions, and orders motion numbers', () => {
     const modules: MccModule[] = [
       { id: 'm-1', name: 'VTM', type: 'VTM' },
       { id: 'm-2', name: 'LL1', type: 'LL' },
@@ -276,11 +275,12 @@ describe('mccRowBasis', () => {
       { moduleId: 'm-1', motion: 'Get' },
     ];
 
-    const { rows } = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
+    const { rows, basis } = mccRowBasis('module-motion', { modules, kinds, wafers: [] });
     const labels = rows.map(r => r.label);
 
-    expect(new Set(rows.map(r => r.id)).size).toBe(kinds.length);
-    expect(labels.indexOf('VTM Get')).toBeLessThan(labels.indexOf('VTM Get (LL1 - VTM)'));
+    expect(new Set(rows.map(r => r.id)).size).toBe(kinds.length - 1);
+    expect(labels.filter(label => label.startsWith('VTM Get'))).toEqual(['VTM Get']);
+    expect(basis.rowOf[6]).toBe(basis.rowOf[7]);
     expect(labels.indexOf('VTM Step 2')).toBeLessThan(labels.indexOf('VTM Step 10'));
     expect(labels).toContain('VTM Purge');
     expect(labels).toContain('VTM purge');
@@ -343,7 +343,7 @@ describe('mccRowBasis', () => {
     },
   );
 
-  it('orders destinations by Module and Motions that compare equal by code unit, whatever the order of kinds', () => {
+  it('merges destinations and orders Motions that compare equal by code unit, whatever the order of kinds', () => {
     const kinds: MccKind[] = [
       { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-vtm', toId: 'm-ll1' } },
       { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-vtm', toId: 'm-pm1' } },
@@ -352,7 +352,7 @@ describe('mccRowBasis', () => {
     ];
     for (const given of [kinds, [...kinds].reverse()]) {
       expect(mccRowBasis('module-motion', { modules: MODULES, kinds: given, wafers: [] }).rows.map(r => r.label))
-        .toEqual(['VTM Get (VTM - PM1)', 'VTM Get (VTM - LL1)', 'VTM Step 02', 'VTM Step 2']);
+        .toEqual(['VTM Get', 'VTM Step 02', 'VTM Step 2']);
     }
   });
 

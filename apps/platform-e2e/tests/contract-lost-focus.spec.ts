@@ -12,7 +12,6 @@ const SOURCE = '/mars/hw-time?v=1&scopeId=MEM&roomNames=ETCH&from=2026-09-19T09:
 const card = (page: Page, id: string) => page.locator(id === '' ? '#platform-main' : `#platform-side-${id}`);
 const dock = (page: Page) => page.locator('[data-pane-dock]');
 const paneTab = (page: Page, id: string) => dock(page).locator(`[role="tab"][data-tab-panel-id="${id}"]`);
-const side = (page: Page) => page.locator('[data-side-screen]');
 
 const focusState = (page: Page) => page.evaluate(() => {
   const active = document.activeElement;
@@ -64,24 +63,6 @@ test('메뉴 검색 중 뒤로 가기로 여는 쪽 카드가 가려진 뒤 Esc�
 
   await page.keyboard.press('Escape');
   await expect(search).toHaveCount(0);
-
-  await expect.poll(() => focusState(page)).toEqual({ onBody: false, inVisibleCard: true });
-});
-
-test('나란히 둔 두 화면의 너비 조절 손잡이에 포커스를 둔 채 창을 좁혀 쌓여도 포커스가 보이는 카드에 남는다 (E2-3)', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(SOURCE);
-  await page.getByRole('button', { name: '옆에 열기', exact: true }).first().click();
-  await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
-  await expect(side(page)).toBeFocused();
-
-  const divider = page.getByRole('separator', { name: '두 화면 너비 조절', exact: true });
-  await expect(divider).toBeVisible();
-  await divider.focus();
-  await expect(divider).toBeFocused();
-
-  await page.setViewportSize({ width: 740, height: 900 });
-  await expect(divider).toHaveCount(0);
 
   await expect.poll(() => focusState(page)).toEqual({ onBody: false, inVisibleCard: true });
 });

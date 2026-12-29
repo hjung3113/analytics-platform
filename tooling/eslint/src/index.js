@@ -641,9 +641,7 @@ export const components = [
   LANG_COPY,
   IME_ENTER_GUARD,
   focusUnclaimed(),
-  focusClaim({
-    'src/drawer/DetailDrawer.tsx': '#5064 owns the drawer focus listener until that change merges.',
-  }),
+  focusClaim(),
   // Shared components are assembled from ui primitives (06 §13) and may not restyle them; their own markup is not a
   // design-system component here (relative imports never match componentImports), so it styles freely with tokens.
   designSystem(),

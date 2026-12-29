@@ -2,6 +2,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
 import { observeDockPanelGeometry, RESIZE_END } from '../../dock/panelGeometry';
 import { itemAt } from '../../itemAt';
 import { CHART_MARKS, strokeTimelineRect, timelineRowInset } from '../chartMarks';
+import { HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from '../laneTimelineOverlays';
 import type { AxisRange } from '../useRangeBrush';
 import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
@@ -51,6 +52,7 @@ export type TimelineState = {
   gestureOf: GestureOf;
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
+  onPlotWidth?: (width: number) => void;
 };
 
 /** The canvas side of `Timeline`: draws the four layers on the shared host and keeps the view in its store. Created once per mount. */
@@ -160,6 +162,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const wide = Math.min(on.width, Math.ceil((x + width) * frame.ratio)) - from, high = Math.min(on.height, Math.ceil((y + height) * frame.ratio)) - top;
     if (wide > 0 && high > 0) ctx.drawImage(on, from, top, wide, high, from, top, wide, high);
     ctx.restore();
+  }
+  /** Missing data for an entity absent from this basis goes on the time axis. */
+  function drawHeader(ctx: CanvasRenderingContext2D | null, frame: TimelineFrame) {
+    if (!ctx) return;
+    const x = timelineX(frame), { gutter, plotWidth } = frame;
+    for (const { kind, from, to, rowIds } of state.emptyTimes) {
+      if (kind !== 'gap' || !rowIds || rowIds.some(id => rowNumber(id) !== undefined)) continue;
+      const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to));
+      if (right > left) {
+        const width = Math.max(1, right - left);
+        fillWith('lines', ctx, { ...frame, height: HEADER_HEIGHT }, Math.min(left, gutter + plotWidth - width), HEADER_HEIGHT - 4, width, 4);
+      }
+    }
   }
   /** Times without bars. The three differ without their colours and at any width: dots while loading, a dashed frame when it could not be read, slanted lines where there is no data. */
   function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
@@ -535,10 +550,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const outer = scroll.getBoundingClientRect();
     const inner = canvas.getBoundingClientRect();
     if (outer.width <= 0) return null;
-    const canvasWidth = scroll.clientWidth || inner.width;
-    const plotWidth = Math.max(0, canvasWidth - NAME_GUTTER);
-    if (plotWidth <= 0) return null;
-    return { boxLeft: outer.left, boxWidth: outer.width, plotLeft: inner.left + NAME_GUTTER, plotWidth };
+    return { boxLeft: outer.left, boxWidth: outer.width, plotLeft: inner.left + NAME_GUTTER, plotWidth: host.plotWidth() };
   }
   function measurePlot() {
     owner?.reportPlot(readPlot());
@@ -553,7 +565,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }, coarse: () => rowHeight() < LEAST_HAND_ROW, sharpen,
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: () => { colors = null; sheets.clear(); },
-    drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
+    drawHeader, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => {
       focus = null; sayFocus();
       const place = placeAt(x, y);
@@ -567,7 +579,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       shown = { ...shown, time: frame.view, topRowId: shown.topRowId ?? drawn.strip.layout.rows[0]?.id ?? null };
       owner?.report(shown);
     },
-    onResize: measurePlot,
+    onResize: width => { state.onPlotWidth?.(width); measurePlot(); },
     onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
   view.during(() => {
@@ -683,7 +695,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());
     if (next.paint !== last.paint) { colors = null; host.schedule(); }
-    if (next.formatTick !== last.formatTick) host.redrawAxis();
+    if (next.onPlotWidth !== last.onPlotWidth) next.onPlotWidth?.(host.plotWidth());
+    if (next.formatTick !== last.formatTick || next.emptyTimes !== last.emptyTimes || rowsChanged) host.redrawAxis();
     if (next.selectedId !== last.selectedId || next.overlays !== last.overlays) host.schedule(false);
     host.setBrush({ mode: false, range: next.range, onSelect: () => {} });
     // It follows its bar and its row, whose name can be another, and may be gone.
