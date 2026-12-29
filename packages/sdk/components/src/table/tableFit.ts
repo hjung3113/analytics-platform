@@ -37,10 +37,21 @@ export function heightWithoutRowShift(cap: number, { scrollTop, scrollHeight, fr
 }
 
 type Fit = { cap: number | null; width: number };
+type ReadStyle = typeof getComputedStyle;
+
+/** Reads each element's computed style once. Make a new one per measurement, so the next one sees fresh CSS. */
+function styleReader(): ReadStyle {
+  const styles = new Map<Element, CSSStyleDeclaration>();
+  return element => {
+    const style = styles.get(element) ?? getComputedStyle(element);
+    styles.set(element, style);
+    return style;
+  };
+}
 
 /** Reads the geometry (layout effects and observer callbacks only) and normalizes element/window scrolling to one frame. */
-function measure(viewport: HTMLElement): Fit {
-  const container = scrollContainerOf(viewport);
+function measure(viewport: HTMLElement, readStyle: ReadStyle): Fit {
+  const container = scrollContainerOf(viewport, readStyle);
   const containerHeight = container ? container.clientHeight : window.innerHeight;
   const containerTop = container ? container.getBoundingClientRect().top + container.clientTop : 0;
   const scrollTop = container ? container.scrollTop : window.scrollY;
@@ -57,7 +68,7 @@ function measure(viewport: HTMLElement): Fit {
         end = Math.max(end, sibling.getBoundingClientRect().bottom);
       }
       // Each ancestor's bottom padding and border sit below its last child (a bordered table section otherwise overshoots by its border).
-      const style = getComputedStyle(parent);
+      const style = readStyle(parent);
       end += (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.borderBottomWidth) || 0);
     }
     return end;
@@ -67,7 +78,7 @@ function measure(viewport: HTMLElement): Fit {
     contentBottom = pageContent.getBoundingClientRect().bottom;
     // The page content stretches (`flex-1`) to fill a short page; the natural end is its last child plus the bottom padding.
     const last = pageContent.lastElementChild;
-    const padding = parseFloat(getComputedStyle(pageContent).paddingBottom) || 0;
+    const padding = parseFloat(readStyle(pageContent).paddingBottom) || 0;
     if (last instanceof HTMLElement && last.hasAttribute('data-platform-page-fill') && last.contains(viewport)) {
       // A fill slot is stretched too, so its bottom is slack: measure what flows below the table inside the slot.
       contentBottom = Math.min(contentBottom, flowEnd(last) + padding);
@@ -79,7 +90,7 @@ function measure(viewport: HTMLElement): Fit {
   // current heights here would couple the caps (A = C - B, B = C - A) and allow batched resizes to oscillate.
   let aboveAdjustment = 0, belowAdjustment = 0;
   for (const peer of boundary.querySelectorAll<HTMLElement>('[data-table-auto-fit]')) {
-    if (peer === viewport || scrollContainerOf(peer) !== container) continue;
+    if (peer === viewport || scrollContainerOf(peer, readStyle) !== container) continue;
     const peerBox = peer.getBoundingClientRect();
     const adjustment = peerBox.height - ROW_AREA_FLOOR;
     if (peerBox.bottom <= view.top) aboveAdjustment += adjustment;
@@ -116,8 +127,8 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
     // Drop duplicates here, since scheduling a no-op after another update can still run a commit.
     let observed: Fit | null = null;
     let growthHeld = false;
-    const update = () => {
-      const next: Fit = autoFit ? measure(node) : { cap: null, width: node.clientWidth };
+    const update = (readStyle = styleReader()) => {
+      const next: Fit = autoFit ? measure(node, readStyle) : { cap: null, width: node.clientWidth };
       if (keepRowsInPlace && next.cap !== null) {
         const cap = heightWithoutRowShift(next.cap, { scrollTop: node.scrollTop, scrollHeight: node.scrollHeight, frame: node.offsetHeight - node.clientHeight });
         growthHeld = cap < next.cap;
@@ -128,18 +139,22 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
       observed = next;
       setFit(previous => matches(previous) ? previous : next);
     };
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    const onResize = () => update();
+    // `rebind` measures after it subscribes, so a delivery during the subscription adds nothing.
+    let subscribing = false;
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (!subscribing) update(); });
     if (!autoFit) {
       // Fill and explicit height use CSS for the row budget. Only horizontal sizing needs the viewport.
       observer?.observe(node);
-      window.addEventListener('resize', update);
+      window.addEventListener('resize', onResize);
       update();
-      return () => { observer?.disconnect(); window.removeEventListener('resize', update); };
+      return () => { observer?.disconnect(); window.removeEventListener('resize', onResize); };
     }
     const boundary = node.closest('[data-platform-page-content]') ?? scrollContainerOf(node) ?? document.body;
     let targets = new Set<Element>();
     const rebind = () => {
-      const next = new Set<Element>([node, scrollContainerOf(node) ?? document.documentElement]);
+      const readStyle = styleReader();
+      const next = new Set<Element>([node, scrollContainerOf(node, readStyle) ?? document.documentElement]);
       const sticky = node.closest('[data-platform-page]')?.querySelector('[data-page-sticky-header]');
       if (sticky) next.add(sticky);
       if (section.current) next.add(section.current);
@@ -148,10 +163,12 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
         next.add(child.parentElement);
         for (const sibling of child.parentElement.children) next.add(sibling);
       }
+      subscribing = true;
       targets.forEach(target => { if (!next.has(target)) observer?.unobserve(target); });
       next.forEach(target => { if (!targets.has(target)) observer?.observe(target); });
+      subscribing = false;
       targets = next;
-      update();
+      update(readStyle);
     };
     rebind();
     // Virtual rows mount/unmount inside the viewport on every scroll; only structure outside it changes the flow.
@@ -159,10 +176,10 @@ export function useTableFit(section: { current: HTMLElement | null }, viewportPr
       : new MutationObserver(records => { if (records.some(record => !node.contains(record.target))) rebind(); });
     // A peer switching between auto-fit and an explicit height changes this cap without changing any size.
     mutations?.observe(boundary, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-table-auto-fit'] });
-    window.addEventListener('resize', update);
+    window.addEventListener('resize', onResize);
     const onScroll = () => { if (growthHeld) update(); };
     if (keepRowsInPlace) node.addEventListener('scroll', onScroll, { passive: true });
-    return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); node.removeEventListener('scroll', onScroll); };
+    return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', onResize); node.removeEventListener('scroll', onScroll); };
   }, [viewportPresent, section, autoFit, keepRowsInPlace]);
   return { viewportRef, cap: autoFit ? fit?.cap ?? null : null, width: fit?.width ?? null };
 }
