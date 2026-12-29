@@ -352,6 +352,40 @@ it('only submits the batch approval while current rows offer it and sends the cu
   }));
 });
 
+it('asks before closing when only the checked rows of a batch were edited and the approval is withdrawn', async () => {
+  const batch = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const rows = [SITE_ROW, ROOM_ROW].map(row => ({ ...row, batch_id: batch }));
+  const items = rows.map(scopeAdminDetailBody);
+  vi.mocked(fetch).mockImplementation(async input => {
+    const item = items.find(detail => String(input).endsWith(detail.id));
+    return item ? Response.json(item) : new Response('not mocked', { status: 500 });
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onClose = vi.fn();
+  render(
+    <QueryClientProvider client={client}>
+      <PermissionRequestBatchDetail rows={rows} id={batch} managedSystemNames={{}} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('radio', { name: '승인' }));
+  const [firstRow] = screen.getAllByRole('checkbox');
+  if (!firstRow) throw new Error('Expected two batch rows');
+  await user.click(firstRow);
+  act(() => {
+    for (const item of items) client.setQueryData(permissionRequestAdminDetailKey(item.id), withoutSite(item));
+  });
+  await waitFor(() => expect(screen.queryByRole('radio', { name: '승인' })).not.toBeInTheDocument());
+  await user.click(screen.getByRole('button', { name: '패널 닫기' }));
+  expect(onClose).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '계속 작성' }));
+  act(() => {
+    for (const item of items) client.setQueryData(permissionRequestAdminDetailKey(item.id), item);
+  });
+  await user.click(await screen.findByRole('radio', { name: '승인' }));
+  expect(screen.getAllByRole('checkbox').map(box => box.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+});
+
 it('approves the whole requested Site when the narrowing-options read fails', async () => {
   vi.mocked(fetch).mockResolvedValueOnce(new Response('{}', { status: 500 }));
   const { submit, scope, reason, user } = await openSiteApproval(false);

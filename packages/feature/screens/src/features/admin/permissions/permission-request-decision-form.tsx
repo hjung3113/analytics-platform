@@ -184,7 +184,9 @@ export function PermissionRequestDecisionForm({
   const [reviewBlocked, setReviewBlocked] = React.useState(false);
   const batchDecidable = batch?.items.filter(item => item.status === 'pending' || item.status === 'needs_more_info') ?? [];
   const grantable = batchDecidable.filter(item => item.allowed_actions.includes('approve') && !item.effective_access.decision.allow);
-  const [approveIds, setApproveIds] = React.useState(() => grantable.map(item => item.id));
+  const [startApproveIds] = React.useState(() => grantable.map(item => item.id));
+  const [approveIds, setApproveIds] = React.useState(startApproveIds);
+  const checksEdited = approveIds.length !== startApproveIds.length || startApproveIds.some(id => !approveIds.includes(id));
   const selectedBatchItems = grantable.filter(item => approveIds.includes(item.id));
   const approvalScopeCandidates = batch
     ? (selectedBatchItems[0]?.approval_scope_candidates ?? []).filter(candidate => selectedBatchItems.every(item => item.approval_scope_candidates.some(other => other.managed_system_id === candidate.managed_system_id && other.scope_kind === candidate.scope_kind && other.scope_site === candidate.scope_site && other.scope_room === candidate.scope_room)))
@@ -266,6 +268,7 @@ export function PermissionRequestDecisionForm({
     setExpirationDraftValid(true);
     setScopeChoice(DECISION_DRAFT_START.scopeChoice);
     setScopeNarrow(DECISION_DRAFT_START.scopeNarrow);
+    setApproveIds(startApproveIds);
   };
   React.useEffect(() => {
     onDraftChanged?.({
@@ -278,7 +281,8 @@ export function PermissionRequestDecisionForm({
         expirationMode !== DECISION_DRAFT_START.expirationMode ||
         expirationDate !== initialExpirationDate ||
         scopeChoice.kind !== DECISION_DRAFT_START.scopeChoice.kind ||
-        scopeNarrow !== DECISION_DRAFT_START.scopeNarrow,
+        scopeNarrow !== DECISION_DRAFT_START.scopeNarrow ||
+        checksEdited,
       reason,
     });
   }, [
@@ -294,6 +298,7 @@ export function PermissionRequestDecisionForm({
     expirationDate,
     scopeChoice,
     scopeNarrow,
+    checksEdited,
   ]);
   const mutation = useDecidePermissionRequest(
     (succeeded) => {
@@ -320,9 +325,10 @@ export function PermissionRequestDecisionForm({
     expirationMode !== DECISION_DRAFT_START.expirationMode ||
     expirationDate !== initialExpirationDate ||
     scopeChoice.kind !== DECISION_DRAFT_START.scopeChoice.kind ||
-    scopeNarrow !== DECISION_DRAFT_START.scopeNarrow;
+    scopeNarrow !== DECISION_DRAFT_START.scopeNarrow ||
+    checksEdited;
   const surface = useFormSurface({
-    values: { action, reason, policyCitation, peerReviewerAbsence, expirationMode, expirationDate, scopeChoice, scopeNarrow },
+    values: { action, reason, policyCitation, peerReviewerAbsence, expirationMode, expirationDate, scopeChoice, scopeNarrow, approveIds },
     dirty: hasDraft && !reviewBlocked && !mutation.isSuccess,
     active: true,
     modal: true,

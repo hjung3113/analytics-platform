@@ -105,8 +105,6 @@ export function useRevokePermission(
   const copy = PERMISSION_GRANTS_COPY[lang];
 
   return useMutation({
-    // A write that waited for the connection would go out after the review behind it changed.
-    networkMode: 'always',
     mutationFn: ({ kind, id, reason, idempotencyKey, beforeSend, signal }: RevokePermissionArgs) =>
       revokePermission(kind, id, reason, idempotencyKey, { ...(signal && { signal }), ...(beforeSend && { beforeSend }) }),
     onMutate: () => adminDataBoundary(queryClient),

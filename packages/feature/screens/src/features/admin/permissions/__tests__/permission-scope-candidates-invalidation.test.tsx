@@ -43,7 +43,8 @@ it.each(writes)('makes the candidates of every right stale after %s', async (_na
   expect(keys.map(key => client.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
 });
 
-it.each(writes)('never holds %s for a later connection', async (_name, useWrite) => {
+// A revoke may wait: it checks the grant and the admin right again just before it is sent.
+it.each(writes.filter(([name]) => name !== 'a revoke'))('never holds %s for a later connection', async (_name, useWrite) => {
   const client = new QueryClient();
   approveWorkspaceAdmin(client);
   const wrapper = ({ children }: { children: ReactNode }) => (
