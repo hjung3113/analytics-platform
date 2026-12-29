@@ -151,11 +151,14 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
   };
 }
 
-export function useVocDetail(id: string | null | undefined): UseQueryResult<VocDetailResult> {
+export function useVocDetail(
+  id: string | null | undefined,
+  { enabled = true }: { enabled?: boolean } = {},
+): UseQueryResult<VocDetailResult> {
   const client = useQueryClient();
   return useQuery<VocDetailResult>({
     ...vocDetailQueryOptions(client, id ?? ''),
     queryKey: vocDetailQueryKey(id),
-    enabled: Boolean(id),
+    enabled: enabled && Boolean(id),
   });
 }

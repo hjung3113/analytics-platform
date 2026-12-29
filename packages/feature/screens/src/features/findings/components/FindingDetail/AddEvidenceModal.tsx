@@ -54,6 +54,7 @@ interface AddEvidenceModalProps {
   findingId: string;
   managedSystemId: string;
   open: boolean;
+  canSubmit?: boolean;
   onClose: () => void;
 }
 
@@ -88,6 +89,7 @@ export function AddEvidenceModal({
   managedSystemId,
   open,
   onClose,
+  canSubmit = true,
 }: AddEvidenceModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
@@ -143,6 +145,7 @@ export function AddEvidenceModal({
   }
 
   function handleSubmit(values: AddEvidenceHighlightRequest): void {
+    if (!canSubmit) return;
     mutation.mutate(values, {
       onSuccess: () => {
         markConsumed();
@@ -185,7 +188,7 @@ export function AddEvidenceModal({
   }
 
   async function submitSurvey(): Promise<void> {
-    if (approvedExcerptId === null || submitting.current) return;
+    if (!canSubmit || approvedExcerptId === null || submitting.current) return;
     const body = {
       approved_excerpt_id: approvedExcerptId,
       sentiment: form.getValues('sentiment') ?? null,
@@ -421,7 +424,7 @@ export function AddEvidenceModal({
             type="submit"
             form="add-evidence-form"
             disabled={
-              isSubmitting ||
+              !canSubmit || isSubmitting ||
               (watchedSourceType === 'survey_response' && approvedExcerptId === null)
             }
             data-testid="add-evidence-submit"

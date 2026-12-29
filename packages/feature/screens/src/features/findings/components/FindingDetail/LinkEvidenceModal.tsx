@@ -26,6 +26,7 @@ interface LinkEvidenceModalProps {
   findingId: string;
   managedSystemId: string;
   open: boolean;
+  canSubmit?: boolean;
   onClose: () => void;
 }
 
@@ -34,6 +35,7 @@ export function LinkEvidenceModal({
   managedSystemId,
   open,
   onClose,
+  canSubmit = true,
 }: LinkEvidenceModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
@@ -62,6 +64,7 @@ export function LinkEvidenceModal({
   }
 
   function handleSubmit(values: LinkEvidenceRequest): void {
+    if (!canSubmit) return;
     mutation.mutate(values, {
       onSuccess: () => {
         markConsumed();
@@ -137,7 +140,7 @@ export function LinkEvidenceModal({
           <Button
             type="submit"
             form="link-evidence-form"
-            disabled={isSubmitting}
+            disabled={!canSubmit || isSubmitting}
             data-testid="link-evidence-submit"
           >
             연결

@@ -496,7 +496,7 @@ const focusUnclaimed = (sources = {}) => ({
   rules: { 'ap/no-raw-focus-body': 'error' },
 });
 
-// #5016: Direct uses of TanStack Query read hooks bypass contentView / check-read separation (rule source: no-direct-query-hook.js).
+// #5016: Direct uses of TanStack Query read hooks bypass the shared read API (rule source: no-direct-query-hook.js).
 // On in every preset that may import `@tanstack/react-query` outside the kernel package (`featureScreensPreset` and `featureBridgePreset`);
 // tests and the defining module (`src/lib/query/use-read.ts`) are exempt. Existing legacy files live in a shrinking per-file count allowlist.
 const directQueryHook = ({ allowlistFile, ignores = [] } = {}) => ({

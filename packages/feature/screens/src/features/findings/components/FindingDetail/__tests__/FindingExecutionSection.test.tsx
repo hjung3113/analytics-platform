@@ -1,4 +1,5 @@
 import { type HostLinkProps, HostSeamProvider } from '../../../../../lib/host/host-seam';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { type ReactNode, createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -36,6 +37,14 @@ const REQUEST = {
   status: 'pending_review',
 } as unknown as RequestedTaskRequestSummary;
 
+function requestRead(initialData: RequestedTaskRequestSummary[]) {
+  return new QueryObserver<RequestedTaskRequestSummary[]>(new QueryClient(), {
+    queryKey: ['requested-task-test'],
+    initialData,
+    enabled: false,
+  }).getCurrentResult();
+}
+
 function makeController(
   overrides: Partial<FindingExecutionSectionController> = {},
 ): FindingExecutionSectionController {
@@ -43,8 +52,7 @@ function makeController(
     requestTaskOpen: false,
     setRequestTaskOpen: vi.fn(),
     taskRequestRegionRef: createRef<HTMLDivElement>(),
-    requestedTaskRequests: [],
-    requestedTaskRequestsState: 'loaded',
+    requestedTaskRequestQuery: requestRead([]),
     retryInProgress: false,
     pendingTaskRequest: undefined,
     handleRetryRequestedTaskRequests: vi.fn(),
@@ -126,7 +134,7 @@ describe('FindingExecutionSection host links', () => {
       <HostSeamProvider value={seam}>
         <FindingExecutionRequestRow
           controller={makeController({
-            requestedTaskRequests: [REQUEST],
+            requestedTaskRequestQuery: requestRead([REQUEST]),
           })}
         />
       </HostSeamProvider>,

@@ -3,7 +3,7 @@ import { DETAIL_PANEL_KICKERS } from '../../../../../../lib/copy/detail-panel';
 // Composes the same `FindingDetailParts` the platform bridge draws in its own drawer.
 // Mirrors VocDetailPanel structure per domain-module-boundaries §Frontend Boundary Rules.
 
-import { useFindingDetailParts } from '../../../../../../features/findings/components/FindingDetail/FindingDetailParts';
+import { FindingDetail } from '../../../../../../features/findings/components/FindingDetail/FindingDetailParts';
 import { useHostSeam } from '../../../../../../lib/host/host-seam';
 import { DetailPanelHeader } from '@ap/ui';
 import type * as React from 'react';
@@ -41,18 +41,13 @@ export function FindingDetailPanel({
   headerExtras,
 }: FindingDetailPanelProps): React.ReactElement {
   const navigate = useHostSeam().useNavigate?.();
-  const { view, body } = useFindingDetailParts({
-    findingId,
-    onClose: () => navigate?.('/findings'),
-  });
   return (
-    <FindingPanelLayout
-      {...(view.kind === 'full' && view.finding.id === findingId
-        ? { id: view.finding.display_id }
-        : {})}
-      headerExtras={headerExtras}
-    >
-      {body}
-    </FindingPanelLayout>
+    <FindingDetail findingId={findingId} onClose={() => navigate?.('/findings')}>
+      {({ id, body }) => (
+        <FindingPanelLayout {...(id === undefined ? {} : { id })} headerExtras={headerExtras}>
+          {body}
+        </FindingPanelLayout>
+      )}
+    </FindingDetail>
   );
 }

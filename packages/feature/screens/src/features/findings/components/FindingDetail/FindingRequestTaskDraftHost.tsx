@@ -15,6 +15,7 @@ export interface FindingRequestTaskDraftHostProps {
   findingId: string;
   finding: FindingDto | undefined;
   open: boolean;
+  canSubmit?: boolean;
   onClose: () => void;
   /** Holds the draft's exit request, for an owner that can replace the draft itself. */
   leave?: FormExitRef | undefined;
@@ -26,12 +27,14 @@ function FindingRequestTaskDraftSubmission({
   markConsumed,
   onClose,
   leave,
+  canSubmit,
 }: {
   finding: FindingDto;
   idempotencyKey: string;
   markConsumed: () => void;
   onClose: () => void;
   leave: FormExitRef | undefined;
+  canSubmit: boolean;
 }): React.ReactElement {
   const { canLink, notifyError, useNavigate } = useHostSeam();
   const navigate = useNavigate?.();
@@ -50,6 +53,7 @@ function FindingRequestTaskDraftSubmission({
       sourceDisplayId={finding.display_id}
       evidenceSummaryDefault={findingEvidenceSummaryDefault(finding)}
       isSubmitting={mutation.isPending}
+      canSubmit={canSubmit}
       source={{ type: 'finding', id: finding.id }}
       onClose={onClose}
       leave={leave}
@@ -86,6 +90,7 @@ export function FindingRequestTaskDraftHost({
   open,
   onClose,
   leave,
+  canSubmit = true,
 }: FindingRequestTaskDraftHostProps): React.ReactElement | null {
   const { key, markConsumed } = useIdempotencyKey();
 
@@ -98,6 +103,7 @@ export function FindingRequestTaskDraftHost({
       markConsumed={markConsumed}
       onClose={onClose}
       leave={leave}
+      canSubmit={canSubmit}
     />
   );
 }

@@ -90,6 +90,7 @@ vi.mock('../../../hooks/useFindingDetail', () => ({
       source: null,
     },
     isLoading: false,
+    isSuccess: true,
     isError: false,
     error: null,
   }),

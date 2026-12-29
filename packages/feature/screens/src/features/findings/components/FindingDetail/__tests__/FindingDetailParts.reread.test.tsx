@@ -20,7 +20,9 @@ import {
   type HostSeam,
   HostSeamProvider,
 } from '../../../../../lib/host/host-seam';
-import { type UseFindingDetailPartsArgs, useFindingDetailParts } from '../FindingDetailParts';
+import { type FindingDetailPartsProps, FindingDetail } from '../FindingDetailParts';
+import { FindingsScreen } from '../../../routes/FindingsScreen';
+import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 
 const FINDING_ID = '10000000-0000-0000-0000-000000000001';
 const WORKSPACE_ID = '90000000-0000-0000-0000-000000000009';
@@ -148,14 +150,17 @@ function makeSeam() {
   return { seam, title };
 }
 
-function Harness(props: UseFindingDetailPartsArgs) {
-  const parts = useFindingDetailParts(props);
+function Harness(props: Omit<FindingDetailPartsProps, 'children'>) {
   return (
-    <div>
-      <div data-testid="view">{parts.view.kind}</div>
-      <div data-testid="title">{parts.title}</div>
-      <div data-testid="body">{parts.body}</div>
-    </div>
+    <FindingDetail {...props}>
+      {(parts) => (
+        <div>
+          <div data-testid="view">{parts.view.kind}</div>
+          <div data-testid="title">{parts.title}</div>
+          <div data-testid="body">{parts.body}</div>
+        </div>
+      )}
+    </FindingDetail>
   );
 }
 
@@ -164,6 +169,8 @@ describe('FindingDetailParts reread contract (#5016)', () => {
   let highlightsQueue: ScriptedResponse[] = [];
   let clusterQueue: ScriptedResponse[] = [];
   let taskLinksQueue: ScriptedResponse[] = [];
+  let commentsQueue: ScriptedResponse[] = [];
+  let listFinding = FINDING_DTO;
   let meRole: 'admin' | 'user' = 'user';
   let permissionState: 'approved' | 'denied' = 'approved';
 
@@ -214,7 +221,12 @@ describe('FindingDetailParts reread contract (#5016)', () => {
         });
       }
       if (path === `/findings/${FINDING_ID}/comments`) {
+        const next = commentsQueue.shift();
+        if (next) return jsonResponse(next.status, next.body);
         return jsonResponse(200, { items: [], page: { has_more: false } });
+      }
+      if (path === '/findings') {
+        return jsonResponse(200, { items: [listFinding], page: { total: 1, has_more: false } });
       }
       if (path === '/actors') {
         return jsonResponse(200, {
@@ -235,6 +247,8 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     highlightsQueue = [];
     clusterQueue = [];
     taskLinksQueue = [];
+    commentsQueue = [];
+    listFinding = FINDING_DTO;
     meRole = 'user';
     permissionState = 'approved';
     installFetch();
@@ -245,19 +259,26 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     vi.restoreAllMocks();
   });
 
-  function renderFinding() {
-    const client = new QueryClient({
+  function renderFinding(
+    client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
+    }),
+    listMode?: 'unfiltered' | 'without execution',
+  ) {
     const { seam, title } = makeSeam();
-    render(
+    if (listMode) seam.useSearch = () => ({
+      selected: FINDING_ID,
+      ...(listMode === 'without execution' ? { execution: 'none' } : {}),
+    });
+    const drawer = <Harness findingId={FINDING_ID} onClose={() => {}} />;
+    const view = render(
       <QueryClientProvider client={client}>
         <HostSeamProvider value={seam}>
-          <Harness findingId={FINDING_ID} onClose={() => {}} />
+          {listMode ? <FindingsScreen renderDetail={() => drawer} renderDetailInPlace /> : drawer}
         </HostSeamProvider>
       </QueryClientProvider>,
     );
-    return { client, title };
+    return { ...view, client, title };
   }
 
   it('200 then 503 keeps content, document title, and typed text, shows exactly one RereadFailedNotice, and recovers on retry', async () => {
@@ -286,7 +307,10 @@ describe('FindingDetailParts reread contract (#5016)', () => {
       { status: 200, body: TASK_REQ_LINKS },
     ];
 
-    const { client, title } = renderFinding();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryDefaults(['finding', FINDING_ID, 'evidence-highlights'], { retry: 1 });
+    client.setQueryDefaults(['voc-cluster', CLUSTER_ID], { retry: 1 });
+    const { title } = renderFinding(client);
 
     // Wait for initial 200 content to render
     expect(await screen.findByText('쿼리 플랜 개선 필요')).toBeInTheDocument();
@@ -398,6 +422,244 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     expect(
       screen.getAllByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'),
     ).toHaveLength(1);
+  });
+
+  it.each([false, true])('keeps the row and closes execution actions after a failed link read (pending: %s)', async (pending) => {
+    const links = pending ? TASK_REQ_LINKS : { ...TASK_REQ_LINKS, items: [] };
+    taskLinksQueue = [
+      { status: 200, body: links },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Task links down' } },
+    ];
+    const { client } = renderFinding();
+    await waitFor(() => expect(screen.getByTestId('request-task-btn')).toBeEnabled());
+    if (pending) expect(screen.getByRole('link', { name: 'Task 요청 보기' })).toBeInTheDocument();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['entity-links', 'finding', FINDING_ID, 'requested_task'] });
+    });
+
+    expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+    expect(screen.queryByTestId('request-task-btn')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Task 요청 보기' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('add-evidence-btn')).toBeEnabled();
+    if (pending) expect(screen.getByText('TREQ-401')).toBeInTheDocument();
+  });
+
+  it('closes record actions for an approved manager when only the Finding read fails', async () => {
+    findingQueue = [
+      { status: 200, body: FINDING_DTO },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
+    ];
+    const { client } = renderFinding();
+    await waitFor(() => expect(screen.getByTestId('mark-not-actionable-btn')).toBeEnabled());
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['finding', FINDING_ID], exact: true });
+    });
+
+    expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+    expect(screen.getByText(FINDING_DTO.summary)).toBeInTheDocument();
+    expect(screen.getByTestId('mark-not-actionable-btn')).toBeDisabled();
+    expect(screen.getByTestId('add-evidence-btn')).toBeDisabled();
+    expect(screen.queryByRole('group', { name: '주요 실행' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a known Cluster label without refreshing the link while the Finding is unconfirmed', async () => {
+    findingQueue = [
+      { status: 200, body: FINDING_DTO },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
+    renderFinding(client);
+    expect(await screen.findByText(CLUSTER_DTO.title)).toBeInTheDocument();
+    await act(async () => { await client.invalidateQueries({ queryKey: ['finding', FINDING_ID], exact: true }); });
+    expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-cluster', CLUSTER_ID], refetchType: 'none' });
+      client.getQueryCache().onFocus();
+    });
+    const fetches = vi.mocked(globalThis.fetch).mock.calls.filter(([input]) =>
+      new URL(String(input), 'http://localhost').pathname === `/voc-clusters/${CLUSTER_ID}`);
+    expect(fetches).toHaveLength(1);
+    expect(screen.getByText(CLUSTER_DTO.title)).toBeInTheDocument();
+  });
+
+  it('keeps an open Task Request draft and disables its submission while links are unconfirmed', async () => {
+    taskLinksQueue = [
+      { status: 200, body: { ...TASK_REQ_LINKS, items: [] } },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Task links down' } },
+    ];
+    const { client } = renderFinding();
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByTestId('request-task-btn')).toBeEnabled());
+    await user.click(screen.getByTestId('request-task-btn'));
+    const outcome = screen.getByRole('textbox', { name: /요청 결과/ });
+    await user.type(outcome, '조회 지연 원인 확인');
+    const submit = screen.getByTestId('request-task-submit');
+    expect(submit).toBeEnabled();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['entity-links', 'finding', FINDING_ID, 'requested_task'] });
+    });
+    expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+    expect(outcome).toHaveValue('조회 지연 원인 확인');
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(outcome).toHaveValue('조회 지연 원인 확인');
+  });
+
+  it.each([
+    ['add-evidence-btn', 'add-evidence-submit'],
+    ['link-evidence-btn', 'link-evidence-submit'],
+  ])('keeps the open %s form mounted and blocks its submission after a Finding outage', async (openId, submitId) => {
+    findingQueue = [
+      { status: 200, body: FINDING_DTO },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
+    renderFinding(client);
+    await waitFor(() => expect(screen.getByTestId(openId)).toBeEnabled());
+    await userEvent.click(screen.getByTestId(openId));
+    const submit = await screen.findByTestId(submitId);
+    expect(submit).toBeEnabled();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['finding', FINDING_ID], exact: true });
+    });
+    await waitFor(() => expect(submit).toBeDisabled());
+    expect(screen.getByTestId(submitId)).toBe(submit);
+  });
+
+  it('keeps a typed note mounted during a comments outage and resumes submit after retry', async () => {
+    commentsQueue = [
+      { status: 200, body: { items: [], page: { has_more: false } } },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Comments down' } },
+    ];
+    const { client } = renderFinding();
+    const composer = await screen.findByTestId('progress-notes-composer');
+    const editorDom = composer.querySelector('.ProseMirror') as HTMLElement & {
+      editor: { commands: { setContent: (value: string) => void } };
+    };
+    act(() => { editorDom.editor.commands.setContent('다음 주에 다시 확인'); });
+    const submit = screen.getByRole('button', { name: '메모 추가' });
+    expect(submit).toBeEnabled();
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['progress-notes', 'finding', FINDING_ID] });
+    });
+    expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+    expect(screen.getByTestId('progress-notes-composer')).toBe(composer);
+    expect(composer).toHaveTextContent('다음 주에 다시 확인');
+    expect(submit).toBeDisabled();
+    expect(screen.getAllByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(composer).toHaveTextContent('다음 주에 다시 확인');
+  });
+
+  it('withdraws the Finding notes answer on refusal so an outage cannot show it again', async () => {
+    commentsQueue = [
+      { status: 200, body: { items: [], page: { has_more: false } } },
+      { status: 403, body: { code: 'permission.denied', message: 'Notes denied' } },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Comments down' } },
+    ];
+    const { client } = renderFinding();
+    const key = ['progress-notes', 'finding', FINDING_ID];
+    expect(await screen.findByText('아직 진행 메모가 없습니다.')).toBeInTheDocument();
+    await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+    expect(client.getQueryData(key)).toBeUndefined();
+    await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+    expect(await screen.findByText('진행 메모를 불러올 수 없습니다.')).toBeInTheDocument();
+    expect(screen.queryByText('아직 진행 메모가 없습니다.')).not.toBeInTheDocument();
+  });
+
+  it('lets the reader retry an older notes page without a record refresh notice', async () => {
+    commentsQueue = [
+      { status: 200, body: { items: [], page: { has_more: true, cursor: 'older' } } },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Older page down' } },
+    ];
+    renderFinding();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '이전 항목 더보기' }));
+    expect(await screen.findByText('이전 항목을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(screen.queryByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).not.toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    expect(retry).toBeEnabled();
+    await user.click(retry);
+    await waitFor(() => expect(screen.queryByText('이전 항목을 불러오지 못했습니다.')).not.toBeInTheDocument());
+  });
+
+  it.each(['highlights', 'cluster'] as const)('reopening after a %s refusal does not restore withdrawn content', async (surface) => {
+    const isCluster = surface === 'cluster';
+    const key = isCluster ? ['voc-cluster', CLUSTER_ID] : ['finding', FINDING_ID, 'evidence-highlights'];
+    const title = isCluster ? CLUSTER_DTO.title : HIGHLIGHT_DTO.quote_or_summary ?? '';
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({
+      queries: { ...client.getDefaultOptions().queries, retryDelay: 60_000 },
+    });
+    const first = renderFinding(client);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    const queue = isCluster ? clusterQueue : highlightsQueue;
+    queue.push(
+      { status: 403, body: { code: 'permission.denied', message: 'Read denied' } },
+      { status: 503, body: { code: 'internal.unexpected', message: 'Temporary outage' } },
+    );
+
+    act(() => { void client.invalidateQueries({ queryKey: key }); });
+    await waitFor(() => expect(client.getQueryState(key)?.fetchFailureCount).toBe(1));
+    first.unmount();
+    expect(client.getQueryData(key)).toBeUndefined();
+
+    renderFinding(client);
+    await waitFor(() => expect(queue).toHaveLength(0));
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+  });
+
+  it.each(['unfiltered', 'without execution'] as const)('withdraws a refused Task Request with the %s list and drawer mounted', async (mode) => {
+    const key = ['entity-links', 'finding', FINDING_ID, 'requested_task'];
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({
+      queries: { ...client.getDefaultOptions().queries, retryDelay: 0 },
+    });
+    if (mode === 'without execution') {
+      listFinding = { ...FINDING_DTO, id: '10000000-0000-4000-8000-000000000002' };
+    }
+    renderFinding(client, mode);
+    expect(await screen.findByText('TREQ-401')).toBeInTheDocument();
+    const sharedQuery = client.getQueryCache().find({ queryKey: key });
+    expect(sharedQuery?.getObserversCount()).toBe(2);
+    taskLinksQueue.push(
+      { status: 403, body: { code: 'permission.denied', message: 'Read denied' } },
+      ...Array.from({ length: 4 }, () => ({
+        status: 503, body: { code: 'internal.unexpected', message: 'Temporary outage' },
+      })),
+    );
+    let refusalRead: Promise<void> | undefined;
+    // Invalidate immediately after the list sets the shared options, before
+    // the drawer can replace them. The drawer observer alone has a select.
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.type !== 'observerOptionsUpdated' || event.query !== sharedQuery || event.observer.options.select) return;
+      unsubscribe();
+      refusalRead = client.invalidateQueries({ queryKey: key });
+    });
+    try {
+      listFinding = { ...listFinding, title: '갱신된 목록 항목' };
+      await act(async () => { await client.invalidateQueries({ queryKey: ['findings'] }); });
+      await waitFor(() => expect(refusalRead).toBeDefined());
+      await act(async () => { await refusalRead; });
+    } finally {
+      unsubscribe();
+    }
+    expect(client.getQueryData(key)).toBeUndefined();
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: key });
+    });
+    await waitFor(() => expect(screen.queryByText('TREQ-401')).not.toBeInTheDocument());
   });
 
   it('409 then 503 withdraws cached Finding on 409 so a later 503 never restores it', async () => {

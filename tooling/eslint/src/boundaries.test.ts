@@ -399,8 +399,8 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/menus.ts', code: `const m = await import('@tanstack/react-query');`, rule: 'ap/restricted-import-source' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
   { file: 'packages/sdk/kernel/src/x.ts', code: `const m = await import('@tanstack/react-query');`, rule: '' },
-  { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
-  { file: 'packages/feature/bridge/src/pages/SavedViews.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: '' },
+  { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQuery } from '@tanstack/react-query'; export function useProbe() { return useQuery({ queryKey: ['counts'] }); }`, rule: '' },
+  { file: 'packages/feature/bridge/src/pages/SavedViews.tsx', code: `import { useQuery } from '@tanstack/react-query'; export function useProbe() { return useQuery({ queryKey: ['views'] }); }`, rule: '' },
   { file: 'packages/feature/bridge/src/probe.tsx', code: `import { useQuery } from '@tanstack/react-query';`, rule: 'ap/no-direct-query-hook' },
   { file: 'packages/feature/bridge/src/nav-counts.tsx', code: `import { useQuery } from '@tanstack/react-query'; export function useProbe() { return [useQuery({ queryKey: ['a'] }), useQuery({ queryKey: ['b'] })]; }`, rule: 'ap/no-direct-query-hook' },
 

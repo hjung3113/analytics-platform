@@ -1,10 +1,9 @@
-import type { RereadQuery } from '../../../../components/RereadFailedNotice';
-import { fetchEntityLinksBySource } from '../../../../lib/api/entity-links';
+import type { UseQueryResult } from '@tanstack/react-query';
+import { ReadContent } from '../../../../lib/query/ReadContent';
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
-import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
-import { contentView, useCheckQuery } from '../../../../lib/query/use-read';
+import { useCheckQuery } from '../../../../lib/query/use-read';
 import type {
   EntityLinkTargetSummary,
   FindingDto,
@@ -14,6 +13,7 @@ import type {
 import { taskRequestStatusSchema } from '@ap/feature-shared';
 import { Button, FieldRow, isFocusUnclaimed } from '@ap/ui';
 import * as React from 'react';
+import { findingRequestedTaskLinksOptions } from '../../hooks/findingRequestedTaskLinksOptions';
 import { FindingRequestTaskDraftHost } from './FindingRequestTaskDraftHost';
 
 export type RequestedTaskRequestSummary = Extract<
@@ -49,37 +49,24 @@ export interface FindingExecutionSectionController {
   requestTaskOpen: boolean;
   setRequestTaskOpen: (open: boolean) => void;
   taskRequestRegionRef: React.RefObject<HTMLDivElement | null>;
-  requestedTaskRequests: RequestedTaskRequestSummary[];
-  requestedTaskRequestsState: 'loading' | 'error' | 'loaded';
+  requestedTaskRequestQuery: UseQueryResult<RequestedTaskRequestSummary[]>;
   retryInProgress: boolean;
   pendingTaskRequest: RequestedTaskRequestSummary | undefined;
   handleRetryRequestedTaskRequests: (event: React.MouseEvent<HTMLButtonElement>) => void;
-  rereadQuery?: RereadQuery;
 }
 
-export function useFindingExecutionSection(finding: FindingDto): FindingExecutionSectionController {
+export function useFindingExecutionSection(findingId: string): FindingExecutionSectionController {
   const [requestTaskOpen, setRequestTaskOpen] = React.useState(false);
   const taskRequestRegionRef = React.useRef<HTMLDivElement>(null);
   const requestedTaskRequestQuery = useCheckQuery({
-    queryKey: ['entity-links', 'finding', finding.id, 'requested_task'] as const,
-    queryFn: ({ signal }) => fetchEntityLinksBySource('finding', finding.id, { signal }),
-    select: (response) => requestedTaskRequestsFromEntityLinks(finding.id, response),
-    staleTime: 30 * 1000,
-    behavior: withdrawOnRefusal<ListEntityLinksResponse>(),
-    retry: false,
+    ...findingRequestedTaskLinksOptions(findingId),
+    select: (response) => requestedTaskRequestsFromEntityLinks(findingId, response),
   });
-  const shownTaskRequestQuery = contentView(requestedTaskRequestQuery);
   const [retryInProgress, setRetryInProgress] = React.useState(false);
   const retryInProgressRef = React.useRef(false);
   const retryObservedFetchingRef = React.useRef(false);
   const retryHadFocusRef = React.useRef(false);
   const retryButtonAtActivationRef = React.useRef<HTMLButtonElement | null>(null);
-  const requestedTaskRequestQueryState = shownTaskRequestQuery.isError
-    ? 'error'
-    : shownTaskRequestQuery.isPending
-      ? 'loading'
-      : 'loaded';
-
   React.useEffect(() => {
     if (retryInProgress) {
       if (requestedTaskRequestQuery.isFetching) {
@@ -98,14 +85,14 @@ export function useFindingExecutionSection(finding: FindingDto): FindingExecutio
     const focusStillBelongsToRetry =
       document.activeElement === retryButtonAtActivationRef.current ||
       isFocusUnclaimed();
-    if (requestedTaskRequestQueryState === 'loaded' && focusStillBelongsToRetry) {
+    if (requestedTaskRequestQuery.isSuccess && focusStillBelongsToRetry) {
       const region = taskRequestRegionRef.current;
       const requestLink = region?.querySelector<HTMLAnchorElement>('a');
       (requestLink ?? region)?.focus();
     }
     retryHadFocusRef.current = false;
     retryButtonAtActivationRef.current = null;
-  }, [retryInProgress, requestedTaskRequestQuery.isFetching, requestedTaskRequestQueryState]);
+  }, [retryInProgress, requestedTaskRequestQuery.isFetching, requestedTaskRequestQuery.isSuccess]);
 
   function handleRetryRequestedTaskRequests(event: React.MouseEvent<HTMLButtonElement>): void {
     if (retryInProgressRef.current) return;
@@ -117,22 +104,18 @@ export function useFindingExecutionSection(finding: FindingDto): FindingExecutio
     void requestedTaskRequestQuery.refetch();
   }
 
-  const requestedTaskRequests = shownTaskRequestQuery.isSuccess
-    ? (shownTaskRequestQuery.data ?? [])
-    : [];
+  const confirmed = requestedTaskRequestQuery.isSuccess ? requestedTaskRequestQuery.data : undefined;
 
   return {
     requestTaskOpen,
     setRequestTaskOpen,
     taskRequestRegionRef,
-    requestedTaskRequests,
-    requestedTaskRequestsState: requestedTaskRequestQueryState,
+    requestedTaskRequestQuery,
     retryInProgress,
-    pendingTaskRequest: requestedTaskRequests.find(
+    pendingTaskRequest: confirmed?.find(
       (request) => request.status === 'pending_review' || request.status === 'needs_more_evidence',
     ),
     handleRetryRequestedTaskRequests,
-    rereadQuery: requestedTaskRequestQuery,
   };
 }
 
@@ -143,71 +126,76 @@ export function FindingExecutionRequestRow({
 }): React.ReactElement {
   const { canLink } = useHostSeam();
   const {
-    requestedTaskRequests,
-    requestedTaskRequestsState,
+    requestedTaskRequestQuery,
     retryInProgress,
     taskRequestRegionRef,
     handleRetryRequestedTaskRequests,
   } = controller;
 
+  const retryRow = (
+    <div className="flex flex-wrap items-center gap-2">
+      <span
+        className={retryInProgress ? 'text-text-muted' : 'text-text-danger'}
+        {...(retryInProgress ? { 'aria-live': 'polite' as const } : { role: 'alert' as const })}
+      >
+        {retryInProgress ? '확인 중…' : 'Task 요청을 확인하지 못했습니다.'}
+      </span>
+      <Button
+        type="button"
+        variant="subtle"
+        size="sm"
+        aria-disabled={retryInProgress}
+        aria-busy={retryInProgress}
+        onClick={handleRetryRequestedTaskRequests}
+      >
+        다시 시도
+      </Button>
+    </div>
+  );
+  const pending = <span className="text-text-muted" aria-live="polite">확인 중…</span>;
+
   return (
     <FieldRow label="Task 요청" inset="none">
       <div ref={taskRequestRegionRef} tabIndex={-1} className="min-w-0">
-        {requestedTaskRequestsState === 'loading' && !retryInProgress ? (
-          <span className="text-text-muted" aria-live="polite">
-            확인 중…
-          </span>
-        ) : requestedTaskRequestsState === 'error' || retryInProgress ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={retryInProgress ? 'text-text-muted' : 'text-text-danger'}
-              {...(retryInProgress
-                ? { 'aria-live': 'polite' as const }
-                : { role: 'alert' as const })}
-            >
-              {retryInProgress ? '확인 중…' : 'Task 요청을 확인하지 못했습니다.'}
-            </span>
-            <Button
-              type="button"
-              variant="subtle"
-              size="sm"
-              aria-disabled={retryInProgress}
-              aria-busy={retryInProgress}
-              onClick={handleRetryRequestedTaskRequests}
-            >
-              다시 시도
-            </Button>
-          </div>
-        ) : requestedTaskRequests.length > 0 ? (
-          <div className="flex flex-wrap gap-2">
-            {requestedTaskRequests.map((request) => {
-              const to = searchHref('/tasks', { view: 'requests', param: request.id });
-              const className =
-                'inline-flex items-center gap-2 rounded-sm border border-border-subtle bg-surface-card px-2.5 py-1.5 text-sm text-accent-primary hover:bg-surface-row-hover';
-              const children = (
-                <>
-                  <span key="display-id" className="font-mono">
-                    {request.display_id}
-                  </span>
-                  <span key="status" className="text-xs text-text-muted">
-                    {TASK_REQUEST_STATUS_LABELS[request.status]}
-                  </span>
-                </>
-              );
-              return canLink(to) ? (
-                <HostLink key={request.id} to={to} className={className}>
-                  {children}
-                </HostLink>
-              ) : (
-                <span key={request.id} className={className}>
-                  {children}
-                </span>
-              );
-            })}
-          </div>
-        ) : (
-          <span className="text-text-muted">—</span>
-        )}
+        <ReadContent
+          read={requestedTaskRequestQuery}
+          pending={retryInProgress ? retryRow : pending}
+          failed={retryRow}
+        >
+          {({ shown }) => {
+            if (retryInProgress) return retryRow;
+            if (shown.length === 0) return <span className="text-text-muted">—</span>;
+
+            return (
+              <div className="flex flex-wrap gap-2">
+                {shown.map((request) => {
+                  const to = searchHref('/tasks', { view: 'requests', param: request.id });
+                  const className =
+                    'inline-flex items-center gap-2 rounded-sm border border-border-subtle bg-surface-card px-2.5 py-1.5 text-sm text-accent-primary hover:bg-surface-row-hover';
+                  const children = (
+                    <>
+                      <span key="display-id" className="font-mono">
+                        {request.display_id}
+                      </span>
+                      <span key="status" className="text-xs text-text-muted">
+                        {TASK_REQUEST_STATUS_LABELS[request.status]}
+                      </span>
+                    </>
+                  );
+                  return canLink(to) ? (
+                    <HostLink key={request.id} to={to} className={className}>
+                      {children}
+                    </HostLink>
+                  ) : (
+                    <span key={request.id} className={className}>
+                      {children}
+                    </span>
+                  );
+                })}
+              </div>
+            );
+          }}
+        </ReadContent>
       </div>
     </FieldRow>
   );
@@ -216,15 +204,18 @@ export function FindingExecutionRequestRow({
 export function FindingExecutionRequestDraftSlot({
   finding,
   controller,
+  canSubmit,
 }: {
   finding: FindingDto;
   controller: FindingExecutionSectionController;
+  canSubmit: boolean;
 }): React.ReactElement {
   return (
     <FindingRequestTaskDraftHost
       findingId={finding.id}
       finding={finding}
       open={controller.requestTaskOpen}
+      canSubmit={canSubmit}
       onClose={() => controller.setRequestTaskOpen(false)}
     />
   );
@@ -240,8 +231,8 @@ export function FindingExecutionRequestActions({
   linkedTaskId: string | null;
 }): React.ReactElement | null {
   const { canLink } = useHostSeam();
-  const { requestedTaskRequestsState, pendingTaskRequest, setRequestTaskOpen } = controller;
-  if (requestedTaskRequestsState !== 'loaded') return null;
+  const { requestedTaskRequestQuery, pendingTaskRequest, setRequestTaskOpen } = controller;
+  if (!requestedTaskRequestQuery.isSuccess) return null;
 
   if (linkedTaskId !== null) {
     const to = searchHref('/tasks', { view: 'backlog', param: linkedTaskId });

@@ -7,8 +7,7 @@ import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reas
 import type { DetailParts, DetailPartsOptions } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
-import { contentView } from '../../../../lib/query/use-read';
-import type { FindingDto } from '@ap/feature-shared';
+import { ReadContent } from '../../../../lib/query/ReadContent';
 import { Button, EmptyState, PermissionBlockedPanel, SkeletonBlocks } from '@ap/ui';
 import type * as React from 'react';
 import { useFindingDetail } from '../../hooks/useFindingDetail';
@@ -19,15 +18,16 @@ export type FindingDetailView =
   | { kind: 'not-found' }
   | { kind: 'blocked' }
   | { kind: 'error' }
-  | { kind: 'full'; finding: FindingDto };
+  | { kind: 'full' };
 
 /** The forms inside ask through the host's guard when a close changes the address, so there is no `requestClose` (not `ClosableDetailParts`). */
 export type FindingDetailParts = DetailParts & { view: FindingDetailView };
 
-export interface UseFindingDetailPartsArgs extends DetailPartsOptions {
+export interface FindingDetailPartsProps extends DetailPartsOptions {
   findingId: string;
   /** What the not-found body's `Finding 목록으로` button does: the host decides where "back" is. */
   onClose: () => void;
+  children: (parts: FindingDetailParts) => React.ReactNode;
 }
 
 // ── Loading skeleton ─────────────────────────────────────────────────────────
@@ -86,47 +86,29 @@ function classifyFindingDetailError(error: unknown): FindingDetailErrorState {
   return 'error';
 }
 
-// ── Hook ─────────────────────────────────────────────────────────────────────
+function FindingDocumentTitle({ title }: { title: string | null }): null {
+  useHostTitle(title);
+  return null;
+}
 
-/**
- * The Finding detail as `DetailParts`. Needs a `HostSeamProvider` (links, notices, title) and the feature providers.
- */
-export function useFindingDetailParts({
+/** Draw the parts within the read boundary so the host frame can retain its title with the body. */
+export function FindingDetail({
   findingId,
   onClose,
   titleInHeader,
-}: UseFindingDetailPartsArgs): FindingDetailParts {
+  children,
+}: FindingDetailPartsProps): React.ReactNode {
   const findingQuery = useFindingDetail(findingId);
-  const { data, isLoading, isError, isSuccess, isFetching, error } = contentView(findingQuery);
-  useHostTitle(
-    isSuccess && !isFetching && data?.id === findingId
-      ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
-      : null,
+  const frame = (view: FindingDetailView, body: React.ReactNode) => (
+    <>
+      <FindingDocumentTitle title={null} />
+      {children({ title: 'Finding', view, body })}
+    </>
   );
-
-  const frame = (view: FindingDetailView, body: React.ReactNode): FindingDetailParts => ({
-    title: 'Finding',
-    view,
-    body,
-  });
-
-  // 1. Loading
-  if (isLoading) {
-    return frame(
-      { kind: 'loading' },
-      <div className="h-full overflow-y-auto">
-        <FindingDetailSkeleton />
-      </div>,
-    );
-  }
-
-  // 2. Error
-  if (isError) {
-    const errorState = classifyFindingDetailError(error);
-    if (errorState === 'not-found') {
-      return frame({ kind: 'not-found' }, <FindingNotFound onClose={onClose} />);
-    }
-    // permission.denied → finding.read blocked
+  const notFound = () => frame({ kind: 'not-found' }, <FindingNotFound onClose={onClose} />);
+  const failed = () => {
+    const errorState = classifyFindingDetailError(findingQuery.error);
+    if (errorState === 'not-found') return notFound();
     if (errorState === 'blocked') {
       return frame(
         { kind: 'blocked' },
@@ -145,25 +127,42 @@ export function useFindingDetailParts({
         <p className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
       </div>,
     );
-  }
-
-  if (!data) return frame({ kind: 'not-found' }, <FindingNotFound onClose={onClose} />);
-
-  // 3. Full detail. Independent of the document-title release above: a refetch must not blank the drawer's title.
-  return {
-    id: data.display_id,
-    objectTitle: data.title,
-    title:
-      formatRecordDocumentTitle({ displayId: data.display_id, title: data.title }) ??
-      data.display_id,
-    view: { kind: 'full', finding: data },
-    body: (
-      <FullFindingDetail
-        key={data.id}
-        finding={data}
-        detailQuery={findingQuery}
-        {...(titleInHeader ? { titleInHeader } : {})}
-      />
-    ),
   };
+
+  return (
+    <ReadContent
+      read={findingQuery}
+      pending={() => findingQuery.isLoading ? frame(
+        { kind: 'loading' },
+        <div className="h-full overflow-y-auto">
+          <FindingDetailSkeleton />
+        </div>,
+      ) : notFound()}
+      failed={failed}
+    >
+      {({ shown, confirmed }) => {
+        const title = formatRecordDocumentTitle({ displayId: shown.display_id, title: shown.title });
+        return (
+          <>
+            <FindingDocumentTitle title={!findingQuery.isFetching && shown.id === findingId ? title : null} />
+            {children({
+              id: shown.display_id,
+              objectTitle: shown.title,
+              title: title ?? shown.display_id,
+              view: { kind: 'full' },
+              body: (
+                <FullFindingDetail
+                  key={shown.id}
+                  finding={shown}
+                  actionsFor={confirmed}
+                  detailQuery={findingQuery}
+                  {...(titleInHeader ? { titleInHeader } : {})}
+                />
+              ),
+            })}
+          </>
+        );
+      }}
+    </ReadContent>
+  );
 }

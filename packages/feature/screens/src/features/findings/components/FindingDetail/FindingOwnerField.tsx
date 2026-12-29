@@ -47,12 +47,14 @@ function isIneligibleOwnerError(error: unknown): boolean {
 export function FindingOwnerField({
   finding,
   canManage,
+  canSave = canManage,
   actorsById,
   actorsError,
   actorsPending = false,
 }: {
   finding: FindingDto;
   canManage: boolean;
+  canSave?: boolean;
   actorsById: Map<string, string>;
   actorsError?: unknown;
   actorsPending?: boolean;
@@ -105,7 +107,7 @@ export function FindingOwnerField({
       );
       return response.data;
     },
-    enabled: editing && canManage && !writeDenied,
+    enabled: editing && canSave && !writeDenied,
     staleTime: 0,
     retry: false,
   });
@@ -195,7 +197,7 @@ export function FindingOwnerField({
         <FieldRow label={GLOSSARY.owner} inset="none">
           <span className="inline-flex items-center gap-2">
             <span>{label}</span>
-            {canManage && !writeDenied && !editing && (
+            {canSave && !writeDenied && !editing && (
               <Button
                 ref={editButtonRef}
                 variant="secondary"
@@ -280,8 +282,9 @@ export function FindingOwnerField({
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={mutation.isPending || writeDenied || actorSelectionUnavailable}
+              disabled={!canSave || mutation.isPending || writeDenied || actorSelectionUnavailable}
               onClick={() => {
+                if (!canSave) return;
                 const actorId = value.startsWith('actor:') ? value.slice(6) : null;
                 mutation.mutate({
                   owner: {

@@ -15,8 +15,10 @@ import { createTaskComment, listTaskComments } from '../../../lib/api/tasks-comm
 import type { ApiError } from '../../../lib/api/types';
 import type { FindingCommentDto, TaskCommentDto } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { useCheckInfiniteQuery } from '../../../lib/query/use-read';
+import { withdrawAnswers } from '../../../lib/query/refused-read';
 import { extractMentions } from '../mentions/extractMentions';
 
 export type ProgressNotesResource = { kind: 'finding'; id: string } | { kind: 'task'; id: string };
@@ -36,13 +38,21 @@ export function progressNotesQueryKey(resource: ProgressNotesResource) {
 }
 
 export function useProgressNotesList(resource: ProgressNotesResource) {
-  return useInfiniteQuery({
-    queryKey: progressNotesQueryKey(resource),
-    queryFn: async ({ pageParam, signal }): Promise<ProgressNotesPage> => {
-      const cursor = (pageParam as string) || undefined;
-      return resource.kind === 'finding'
-        ? listFindingComments(resource.id, { ...(cursor !== undefined ? { cursor } : {}), signal })
-        : listTaskComments(resource.id, { ...(cursor !== undefined ? { cursor } : {}), signal });
+  const client = useQueryClient();
+  const queryKey = progressNotesQueryKey(resource);
+  return useCheckInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }): Promise<ProgressNotesPage> => {
+      const options = pageParam ? { cursor: pageParam, signal } : { signal };
+      if (resource.kind === 'task') return listTaskComments(resource.id, options);
+      return withdrawAnswers(
+        () => listFindingComments(resource.id, options),
+        () => {
+          const query = client.getQueryCache().find({ queryKey, exact: true });
+          return query ? [query] : [];
+        },
+        signal,
+      );
     },
     initialPageParam: '',
     getNextPageParam: (lastPage) =>

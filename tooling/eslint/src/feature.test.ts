@@ -593,6 +593,40 @@ describe('direct query hook import guard (#5016)', () => {
   }
 
   it.each([
+    ['assignment', "const useRead = useRaw; export function useProbe() { useRead({ queryKey: ['a'] }); useRead({ queryKey: ['b'] }); }"],
+    ['argument', 'const accept = (value: unknown) => value; export const expose = () => accept(useRaw);'],
+    ['split re-export', 'export { useRaw as useRead };'],
+  ])('rejects hook value transfer by %s in grandfathered files', async (_form, body) => {
+    const code = `import { useQuery as useRaw } from '@tanstack/react-query';\n${body}\n`;
+    expect(await lint(SCREENS, 'src/components/PermissionDeniedCard.tsx', code)).toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/nav-counts.tsx', code)).toContain('ap/no-direct-query-hook');
+  });
+
+  it.each(["'@tanstack/react-query'", '`@tanstack/react-query`'])(
+    'rejects a dynamic import of %s regardless of the allowlist',
+    async (source) => {
+      const code = `export const load = () => import(${source});`;
+      expect(await lint(SCREENS, 'src/features/tasks/probe.ts', code)).toContain('ap/no-direct-query-hook');
+      expect(await lintBridge('src/probe.ts', code)).toContain('ap/no-direct-query-hook');
+      expect(await lint(SCREENS, 'src/components/PermissionDeniedCard.tsx', code)).toContain('ap/no-direct-query-hook');
+      expect(await lintBridge('src/nav-counts.tsx', code)).toContain('ap/no-direct-query-hook');
+    },
+  );
+
+  it('enforces Rules of Hooks inside the drawing callback', async () => {
+    const code = `import { ReadContent } from './ReadContent';
+import { useCheckQuery } from './use-read';
+export function Reader() {
+  const read = useCheckQuery({ queryKey: ['a'], queryFn: async () => 'a' });
+  return <ReadContent read={read}>{({ shown }) => {
+    useCheckQuery({ queryKey: ['b', shown], queryFn: async () => 'b' });
+    return <p>{shown}</p>;
+  }}</ReadContent>;
+}`;
+    expect(await lint(SCREENS, 'src/lib/query/probe.tsx', code)).toContain('react-hooks/rules-of-hooks');
+  });
+
+  it.each([
     ['direct useQuery', "import { useQuery } from '@tanstack/react-query';\nexport const f = () => useQuery({ queryKey: ['a'] });\n"],
     ['direct useInfiniteQuery', "import { useInfiniteQuery } from '@tanstack/react-query';\nexport const f = () => useInfiniteQuery({ queryKey: ['a'] });\n"],
     ['direct useQueries', "import { useQueries } from '@tanstack/react-query';\nexport const f = () => useQueries({ queries: [] });\n"],
@@ -615,6 +649,7 @@ describe('direct query hook import guard (#5016)', () => {
     expect(listedScreensFile).toBeDefined();
 
     const oneUse = "import { useQuery } from '@tanstack/react-query';\nexport const f = () => useQuery({ queryKey: ['a'] });\n";
+    const aliasedUse = "import { useQuery as useRead } from '@tanstack/react-query';\nexport function useProbe() { return useRead({ queryKey: ['a'] }); }\n";
     const twoUses =
       "import { useQuery } from '@tanstack/react-query';\nexport const a = () => useQuery({ queryKey: ['a'] });\nexport const b = () => useQuery({ queryKey: ['b'] });\n";
     const zeroUses = 'export const x = 1;\n';
@@ -622,11 +657,13 @@ describe('direct query hook import guard (#5016)', () => {
 
     // Screens allowlisted count-1 file: 1 use passes, 2 uses fails, namespace fails
     expect(await lint(SCREENS, listedScreensFile as string, oneUse)).not.toContain('ap/no-direct-query-hook');
+    expect(await lint(SCREENS, listedScreensFile as string, aliasedUse)).not.toContain('ap/no-direct-query-hook');
     expect(await lint(SCREENS, listedScreensFile as string, twoUses)).toContain('ap/no-direct-query-hook');
     expect(await lint(SCREENS, listedScreensFile as string, namespaceInListed)).toContain('ap/no-direct-query-hook');
 
     // Bridge allowlisted count-1 file (src/nav-counts.tsx): same exact-count contract
     expect(await lintBridge('src/nav-counts.tsx', oneUse)).not.toContain('ap/no-direct-query-hook');
+    expect(await lintBridge('src/nav-counts.tsx', aliasedUse)).not.toContain('ap/no-direct-query-hook');
     expect(await lintBridge('src/nav-counts.tsx', twoUses)).toContain('ap/no-direct-query-hook');
     expect(await lintBridge('src/nav-counts.tsx', namespaceInListed)).toContain('ap/no-direct-query-hook');
 

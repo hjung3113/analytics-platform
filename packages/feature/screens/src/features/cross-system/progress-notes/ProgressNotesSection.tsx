@@ -11,6 +11,7 @@
 // permission; the timeline itself is a read surface (backend remains
 // authoritative — a denied read renders a permission-blocked panel).
 
+import { ReadContent } from '../../../lib/query/ReadContent';
 import { ApiError } from '../../../lib/api/types';
 import { personFallbackLabel } from '@ap/ui';
 import type { FindingStatus, TaskStatus } from '@ap/feature-shared';
@@ -43,6 +44,8 @@ const COPY = {
 
 type FindingNotesProps = {
   resource: { kind: 'finding'; id: string };
+  read?: ReturnType<typeof useProgressNotesList>;
+  canSubmit?: boolean;
   /** finding.manage hint — composer renders only when true; backend is authoritative. */
   canCompose: boolean;
   actorNamesById?: ReadonlyMap<string, string>;
@@ -61,27 +64,63 @@ type TaskNotesProps = {
 export type ProgressNotesSectionProps = FindingNotesProps | TaskNotesProps;
 
 export function ProgressNotesSection(props: ProgressNotesSectionProps): React.ReactElement {
+  if ('read' in props && props.read) {
+    const read = props.read;
+    return (
+      <ReadContent
+        read={read}
+        pending={<NotesLoading resource={props.resource} />}
+        failed={<NotesError resource={props.resource} error={read.error} />}
+      >
+        {({ shown, confirmed }) => (
+          <ProgressNotesBody
+            props={props}
+            query={read}
+            pages={shown.pages}
+            canSubmit={confirmed !== undefined && props.canSubmit !== false}
+          />
+        )}
+      </ReadContent>
+    );
+  }
+  return <ProgressNotesWithOwnRead {...props} />;
+}
+
+function NotesLoading({ resource }: { resource: ProgressNotesSectionProps['resource'] }) {
+  return <div className="py-2 text-sm text-text-muted">{COPY[resource.kind].loading}</div>;
+}
+
+function NotesError({ resource, error }: { resource: ProgressNotesSectionProps['resource']; error: unknown }) {
+  const copy = COPY[resource.kind];
+  if (error instanceof ApiError && error.status === 403) {
+    return <PermissionBlockedPanel state="denied" category={copy.blockedCategory} />;
+  }
+  return <div className="py-2 text-sm text-accent-danger">{copy.loadError}</div>;
+}
+
+function ProgressNotesWithOwnRead(props: ProgressNotesSectionProps) {
+  const query = useProgressNotesList(props.resource);
+  if (query.isPending) return <NotesLoading resource={props.resource} />;
+  if (query.isError) return <NotesError resource={props.resource} error={query.error} />;
+  return <ProgressNotesBody props={props} query={query} pages={query.data?.pages ?? []} canSubmit />;
+}
+
+function ProgressNotesBody({
+  props,
+  query,
+  pages,
+  canSubmit,
+}: {
+  props: ProgressNotesSectionProps;
+  query: ReturnType<typeof useProgressNotesList>;
+  pages: NonNullable<ReturnType<typeof useProgressNotesList>['data']>['pages'];
+  canSubmit: boolean;
+}) {
   const { resource, canCompose, actorNamesById, actorsPending } = props;
   const copy = COPY[resource.kind];
-  const query = useProgressNotesList(resource);
-
-  if (query.isPending) {
-    return <div className="py-2 text-sm text-text-muted">{copy.loading}</div>;
-  }
-
-  if (query.isError) {
-    // Backend gates Task comment reads behind finding.manage + elevated role,
-    // so a plain User legitimately gets 403 here (#377 checklist: FE maps the
-    // error, it does not hide the section).
-    if (query.error instanceof ApiError && query.error.status === 403) {
-      return <PermissionBlockedPanel state="denied" category={copy.blockedCategory} />;
-    }
-    return <div className="py-2 text-sm text-accent-danger">{copy.loadError}</div>;
-  }
-
   // Server pages are newest-first (created_at DESC); render chronologically so
   // fetching an older page prepends it above, under the control at the top.
-  const entries = (query.data?.pages ?? []).flatMap((page) => page.items).reverse();
+  const entries = pages.flatMap((page) => page.items).reverse();
 
   // NOT a type-narrowing cast (astra medium review, PR #450): TS does not
   // narrow renderStatusBadge's type from resource.kind here. Safety instead
@@ -90,18 +129,24 @@ export function ProgressNotesSection(props: ProgressNotesSectionProps): React.Re
   // props.renderStatusBadge always come from the same typed union member),
   // so the two per-kind badge renderers never cross with the wrong resource.
   const statusBadge = props.renderStatusBadge as RenderStatusBadge;
+  const olderPageFailed = query.isFetchNextPageError;
 
   return (
     <div className="flex flex-col" data-testid="progress-notes-section">
       {query.hasNextPage && (
-        <div className="flex justify-center py-2">
+        <div className="flex flex-wrap items-center justify-center gap-2 py-2">
+          {olderPageFailed && (
+            <span role="alert" className="text-sm text-accent-danger">
+              이전 항목을 불러오지 못했습니다.
+            </span>
+          )}
           <Button
             variant="ghost"
             size="sm"
             onClick={() => void query.fetchNextPage()}
-            disabled={query.isFetchingNextPage}
+            disabled={(!query.isSuccess && !olderPageFailed) || query.isFetchingNextPage}
           >
-            {query.isFetchingNextPage ? copy.loadingMore : copy.loadMore}
+            {query.isFetchingNextPage ? copy.loadingMore : olderPageFailed ? '다시 시도' : copy.loadMore}
           </Button>
         </div>
       )}
@@ -123,7 +168,7 @@ export function ProgressNotesSection(props: ProgressNotesSectionProps): React.Re
         ))
       )}
 
-      {canCompose && <ProgressNotesComposer resource={resource} />}
+      {canCompose && <ProgressNotesComposer resource={resource} canSubmit={canSubmit} />}
     </div>
   );
 }

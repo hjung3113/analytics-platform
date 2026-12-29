@@ -1,6 +1,5 @@
 # Legacy direct @tanstack/react-query read hook uses (#5016).
-# New reads must use useContentQuery/useContentInfiniteQuery (or contentView) for content,
-# or useCheckQuery/useCheckInfiniteQuery/useCheckQueries for checks (lib/query/use-read.ts).
+# Use the raw read hooks in lib/query/use-read.ts and ReadContent to draw retained answers.
 # Format: <path relative to package root> <exact number of direct read hook uses>
 # This list may only shrink as surfaces migrate, never grow.
 src/components/PermissionDeniedCard.tsx 1
@@ -21,14 +20,13 @@ src/features/admin/settings/use-workspace-settings.ts 1
 src/features/api-tokens/ApiTokensScreen.tsx 4
 src/features/api-tokens/SystemActorGrantStatus.tsx 1
 src/features/cross-system/create-finding/CreateFindingModal.tsx 1
-src/features/cross-system/progress-notes/useProgressNotes.ts 1
 src/features/cross-system/request-task/TaskRequestDraftCard.tsx 1
 src/features/findings/components/FindingDetail/FindingOwnerField.tsx 3
 src/features/findings/components/FindingDetail/LinkTaskModal.tsx 1
 src/features/findings/components/FindingDetail/VocSourcePicker.tsx 2
 src/features/findings/hooks/useFindingsList.ts 3
 src/features/findings/hooks/useSurveyEvidence.ts 2
-src/features/findings/routes/FindingsScreen.tsx 2
+src/features/findings/routes/FindingsScreen.tsx 1
 src/features/home/DashboardScreen.tsx 4
 src/features/home/InboxPanel.tsx 3
 src/features/home/inboxReadState.ts 1

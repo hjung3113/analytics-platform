@@ -25,6 +25,5 @@ export function useEvidenceHighlights(
     enabled: Boolean(findingId),
     staleTime: 30_000,
     behavior: withdrawOnRefusal<EvidenceHighlightDto[]>(),
-    retry: 1,
   });
 }

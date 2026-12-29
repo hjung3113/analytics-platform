@@ -151,7 +151,7 @@ function renderController(finding: FindingDto) {
   });
   const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
   const setDataSpy = vi.spyOn(client, 'setQueryData');
-  const view = renderHook(() => useFindingDetailController(finding), {
+  const view = renderHook(() => useFindingDetailController(finding, finding), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
@@ -235,9 +235,9 @@ describe('useFindingDetailController', () => {
       data: { id: IDS.voc, title: '연관 VOC', display_id: 'VOC-77' },
     } as unknown as UseQueryResult<VocDetailResult>);
     const { result } = renderController(FINDING_FROM_VOC);
-    await waitFor(() => expect(result.current.linkedVocTitle).toBe('연관 VOC'));
-    expect(result.current.linkedVocDisplayId).toBe('VOC-77');
-    expect(useVocDetail).toHaveBeenCalledWith(IDS.voc);
+    await waitFor(() => expect(result.current.linkedVocQuery.data).toMatchObject({ title: '연관 VOC' }));
+    expect(result.current.linkedVocQuery.data).toHaveProperty('display_id', 'VOC-77');
+    expect(useVocDetail).toHaveBeenCalledWith(IDS.voc, { enabled: true });
   });
 
   it('linked Cluster title/display fall through from the cluster query, id-gated (#1174b)', async () => {
@@ -252,16 +252,16 @@ describe('useFindingDetailController', () => {
       source_type: 'voc_cluster',
       source_id: IDS.cluster,
     });
-    await waitFor(() => expect(result.current.linkedClusterTitle).toBe('결제 실패 클러스터'));
-    expect(result.current.linkedClusterDisplayId).toBe('CLU-9001');
-    expect(useVocClusterDetail).toHaveBeenCalledWith(IDS.cluster);
+    await waitFor(() => expect(result.current.linkedClusterQuery.data?.title).toBe('결제 실패 클러스터'));
+    expect(result.current.linkedClusterQuery.data?.display_id ?? null).toBe('CLU-9001');
+    expect(useVocClusterDetail).toHaveBeenCalledWith(IDS.cluster, { enabled: true });
   });
 
   it('issues no cluster read for a VOC-sourced Finding and leaves cluster fields null', () => {
     const { result } = renderController(FINDING_FROM_VOC);
-    expect(useVocClusterDetail).toHaveBeenCalledWith(null);
-    expect(result.current.linkedClusterTitle).toBeNull();
-    expect(result.current.linkedClusterDisplayId).toBeNull();
+    expect(useVocClusterDetail).toHaveBeenCalledWith(null, { enabled: true });
+    expect(result.current.linkedClusterQuery.data?.title ?? null).toBeNull();
+    expect(result.current.linkedClusterQuery.data?.display_id ?? null).toBeNull();
   });
 
   it.each([

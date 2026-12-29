@@ -5,7 +5,7 @@ import {
 } from '../../../../lib/copy/enum-labels';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
-import { contentView } from '../../../../lib/query/use-read';
+import { ReadContent } from '../../../../lib/query/ReadContent';
 import type { EvidenceHighlightDto } from '@ap/feature-shared';
 import { EmptyState, SkeletonBlocks } from '@ap/ui';
 import type * as React from 'react';
@@ -101,27 +101,28 @@ interface EvidenceHighlightsSectionProps {
 export function EvidenceHighlightsSection({
   findingId,
 }: EvidenceHighlightsSectionProps): React.ReactElement {
-  const { data: highlights, isLoading, isError } = contentView(useEvidenceHighlights(findingId));
+  const read = useEvidenceHighlights(findingId);
+  return (
+    <ReadContent
+      read={read}
+      pending={
+        <div className="flex flex-col gap-2" aria-label="근거 불러오는 중">
+          <SkeletonBlocks
+            blocks={[
+              { kind: 'body', size: 'compact', width: 'full' },
+              { kind: 'body', size: 'compact', width: 'full' },
+            ]}
+          />
+        </div>
+      }
+      failed={<p className="text-sm text-text-danger">근거 목록을 불러오지 못했습니다.</p>}
+    >
+      {({ shown }) => <EvidenceHighlightList items={shown} />}
+    </ReadContent>
+  );
+}
 
-  if (isLoading) {
-    return (
-      <div className="flex flex-col gap-2" aria-label="근거 불러오는 중">
-        <SkeletonBlocks
-          blocks={[
-            { kind: 'body', size: 'compact', width: 'full' },
-            { kind: 'body', size: 'compact', width: 'full' },
-          ]}
-        />
-      </div>
-    );
-  }
-
-  if (isError) {
-    return <p className="text-sm text-text-danger">근거 목록을 불러오지 못했습니다.</p>;
-  }
-
-  const items = highlights ?? [];
-
+function EvidenceHighlightList({ items }: { items: EvidenceHighlightDto[] }): React.ReactElement {
   if (items.length === 0) {
     return (
       <div data-testid="evidence-empty-state">

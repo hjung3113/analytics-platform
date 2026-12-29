@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// #5016: Direct TanStack Query read hook uses bypass the contentView / check-read contract.
+// #5016: Direct TanStack Query read hook uses bypass the shared read contract.
 // Existing legacy files are pinned by exact per-file use count in a text allowlist
 // (same `<relative-path> <count>` format as `api-unparsed-allowlist.txt`) that may only shrink.
 const BANNED_IMPORTS = new Set(['useQuery', 'useInfiniteQuery', 'useQueries']);
@@ -67,7 +67,11 @@ export default {
     },
     messages: {
       directHook:
-        "Do not use '{{name}}' from '@tanstack/react-query' directly (#5016). Use useContentQuery/useContentInfiniteQuery (or contentView) for content, or useCheckQuery/useCheckInfiniteQuery/useCheckQueries for checks (lib/query/use-read.ts).",
+        "Do not use '{{name}}' from '@tanstack/react-query' directly (#5016). Use the read hooks in lib/query/use-read.ts.",
+      hookReference:
+        "Call '{{name}}' from '@tanstack/react-query' directly in this file. Use lib/query/use-read.ts to share reads (#5016).",
+      dynamicImport:
+        "Import named helpers from '@tanstack/react-query' instead of loading the module object (#5016).",
       namespaceImport:
         "Do not use a namespace import from '@tanstack/react-query' (#5016); import named non-read helpers or use lib/query/use-read.ts.",
       defaultImport:
@@ -113,21 +117,27 @@ export default {
                 : String(specifier.imported.value);
             if (!isBannedName(importedName)) continue;
 
-            const declared = sourceCode.getDeclaredVariables(specifier);
-            const refs = [];
-            for (const variable of declared) {
-              for (const ref of variable.references) {
-                refs.push(ref.identifier);
+            const refs = sourceCode.getDeclaredVariables(specifier).flatMap((variable) => variable.references);
+            for (const { identifier: id } of refs) {
+              if (id.parent.type === 'CallExpression' && id.parent.callee === id) {
+                uses.push({ node: id, name: importedName });
+              } else {
+                context.report({ node: id, messageId: 'hookReference', data: { name: importedName } });
               }
             }
             if (refs.length === 0) {
-              uses.push({ node: specifier, name: importedName });
-            } else {
-              for (const id of refs) {
-                uses.push({ node: id, name: importedName });
-              }
+              context.report({ node: specifier, messageId: 'directHook', data: { name: importedName } });
             }
           }
+        }
+      },
+      ImportExpression(node) {
+        if (
+          node.source.value === SOURCE ||
+          (node.source.type === 'TemplateLiteral' && node.source.quasis.length === 1 &&
+            node.source.quasis[0].value.cooked === SOURCE)
+        ) {
+          context.report({ node, messageId: 'dynamicImport' });
         }
       },
       ExportNamedDeclaration(node) {

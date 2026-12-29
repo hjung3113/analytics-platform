@@ -26,10 +26,11 @@ import * as React from 'react';
 interface LinkTaskModalProps {
   finding: FindingDto;
   open: boolean;
+  canSubmit?: boolean;
   onClose: () => void;
 }
 
-export function LinkTaskModal({ finding, open, onClose }: LinkTaskModalProps): React.ReactElement {
+export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: LinkTaskModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const queryClient = useQueryClient();
   const [selectedTaskId, setSelectedTaskId] = React.useState('');
@@ -38,7 +39,7 @@ export function LinkTaskModal({ finding, open, onClose }: LinkTaskModalProps): R
     queryKey: ['tasks', 'finding-link-picker', finding.primary_managed_system_id] as const,
     queryFn: ({ signal }) =>
       listAllTasks({ managed_system_id: finding.primary_managed_system_id, signal }),
-    enabled: open,
+    enabled: open && canSubmit,
     staleTime: 30_000,
   });
   const candidates = React.useMemo(
@@ -120,8 +121,8 @@ export function LinkTaskModal({ finding, open, onClose }: LinkTaskModalProps): R
           </Button>
           <Button
             type="button"
-            onClick={() => selectedTaskId && mutation.mutate(selectedTaskId)}
-            disabled={!selectedTaskId || mutation.isPending}
+            onClick={() => canSubmit && selectedTaskId && mutation.mutate(selectedTaskId)}
+            disabled={!canSubmit || !selectedTaskId || mutation.isPending}
             data-testid="link-task-submit"
           >
             연결

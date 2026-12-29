@@ -100,8 +100,10 @@ export function NotesToolbar({ editor }: { editor: TipTapEditor | null }) {
 
 export function ProgressNotesComposer({
   resource,
+  canSubmit = true,
 }: {
   resource: ProgressNotesResource;
+  canSubmit?: boolean;
 }): React.ReactElement {
   // Copy follows the surface language: Finding panel is Korean, Task panel is
   // English (DESIGN-BRIEF-FE.md copy table).
@@ -142,7 +144,7 @@ export function ProgressNotesComposer({
   const resolveMentionLabel = useMentionLabelResolver();
 
   function handleSubmit() {
-    if (draftDoc === null || isTipTapDocBlank(draftDoc)) return;
+    if (!canSubmit || draftDoc === null || isTipTapDocBlank(draftDoc)) return;
     draftRevision.markSending({ body: draftDoc });
     mutation.mutate(draftDoc);
   }
@@ -194,7 +196,7 @@ export function ProgressNotesComposer({
           variant="primary"
           size="sm"
           onClick={handleSubmit}
-          disabled={isEmpty || mutation.isPending}
+          disabled={!canSubmit || isEmpty || mutation.isPending}
         >
           {copy.submit}
         </Button>

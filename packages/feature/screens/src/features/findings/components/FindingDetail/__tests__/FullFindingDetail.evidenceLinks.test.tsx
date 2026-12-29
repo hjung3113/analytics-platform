@@ -1,6 +1,6 @@
 import type * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -205,6 +205,37 @@ afterEach(() => {
 });
 
 describe('FullFindingDetail linked evidence VOCs (#2531)', () => {
+  it('keeps the evidence title without rereading a stale VOC after the link read fails', async () => {
+    const voc = makeVocDetail(VOC_A_ID, 'VOC-101', '결제 승인 요청 타임아웃');
+    const readVoc = vi.fn(() => jsonResponse(voc));
+    let linksAvailable = true;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/entity-links' && url.searchParams.get('target_type') === 'finding') {
+        return linksAvailable
+          ? jsonResponse({ items: [makeAllowedEvidenceLink('a1000000-0000-4000-8000-000000000001', VOC_A_ID)] })
+          : jsonResponse({ code: 'internal.unexpected', message: 'Links unavailable' }, 503);
+      }
+      if (url.pathname === `/vocs/${VOC_A_ID}`) return readVoc();
+      return jsonResponse({ items: [] });
+    }) as typeof globalThis.fetch;
+
+    const { queryClient } = renderWithSeam(<FullFindingDetail finding={BASE_FINDING} />);
+    expect(await screen.findByText('VOC-101')).toBeInTheDocument();
+    linksAvailable = false;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['entity-links', 'finding', FINDING_ID, 'evidence_of'] });
+    });
+    expect(await screen.findByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toBeInTheDocument();
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['voc', VOC_A_ID, 'evidence-ref'], refetchType: 'none' });
+      queryClient.getQueryCache().onFocus();
+    });
+
+    expect(readVoc).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('VOC-101')).toBeInTheDocument();
+  });
   it('links an existing VOC via 기존 근거 연결 and refreshes 연결된 VOC without reload', async () => {
     const user = userEvent.setup();
     const vocA = makeVocDetail(VOC_A_ID, 'VOC-101', '결제 승인 요청 타임아웃');

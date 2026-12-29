@@ -199,6 +199,8 @@ Acceptance Criteria:
 - A reader is Admin, or a Developer with finding.read on the Finding's Managed System. A User is denied. The section stays visible and shows a permission-blocked panel.
 - A writer needs finding.manage on that Managed System. The composer is only a display hint.
 - A person posts a note (TipTap, mentions allowed, no attachments). The client cannot post a status change.
+- If a refresh fails temporarily, the timeline and open note draft stay visible. The detail shows one retry notice and posting resumes after the reads succeed.
+- If the server refuses the notes read, the previous timeline is withdrawn. A later outage cannot restore it.
 - Notes are not editable or deletable. An archived parent Managed System still lists history and rejects a new note.
 - This timeline is not the VOC Internal Comment timeline.
 ```
