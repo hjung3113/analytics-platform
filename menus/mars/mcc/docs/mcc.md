@@ -77,9 +77,9 @@
 - **P3** 시간축 옆 «행» 메뉴에서 Module-Motion, Module 타입-Motion, Module을 고른다. 기본은 Module-Motion이다.
   - 이유: 시간과 설비는 같게 두고 같은 막대를 다른 층으로 살펴본다.
   - 제안: [MCC 시간선 분석 설계](../../../../docs/design/mcc-timeline-analysis.md#화면), 소유자 승인 화면 (2026-12-29, #4922)
-- **P4** Vent와 Pumping은 같은 Load Lock 흐름이므로 색과 «Vent, Pumping» 범례를 공유한다. 색 수를 넘는 이름은 중립색 «기타 Motion (…)» 범례에 남기며 막대 설명은 각각의 Motion 이름을 쓴다.
-  - 이유: 행을 묶어도 막대의 Motion 이름을 확인할 수 있다.
-  - 계약: [Chart 시리즈 색](../../../../packages/sdk/components/src/chart/DESIGN.md#chart-color-roles)
+- **P4** Vent와 Pumping은 같은 Load Lock 흐름이므로 색과 «Vent, Pumping» 범례를 공유한다. 색 수를 넘는 이름은 중립색 «기타 Motion (…)» 범례에 남긴다. 세 행 기준에서 툴팁, 선택 요약, 화면 읽기 모두 같은 막대 설명을 쓴다. Module, 개별 Motion, 이송 경로가 있으면 그 경로, 시작·종료 시각과 길이를 각각 한 번씩 적는다.
+  - 이유: 행과 색을 묶어도 막대의 동작을 확인할 수 있다.
+  - 계약: [Chart 시리즈 색](../../../../packages/sdk/components/src/chart/DESIGN.md#chart-color-roles), [Chart §16.8](../../../../docs/contract/chart/16-08-timeline-view-and-hits.md)
 
 ## P. 패널 만들기
 

@@ -155,5 +155,5 @@ export function useTimelineLayers(parts: Parts | undefined, summary: MccSummary,
     const to = info.modules.get(kind.route.toId) ?? kind.route.toId;
     return `${text} · ${formatText(MCC_MESSAGES.route, lang, { from, to })}`;
   }
-  return { data, failure, gaps, timeline: { data, rows, paint, describeBar } };
+  return { data, failure, gaps, timeline: { data, rows, paint, describeBar, describeBarAsName: true } };
 }

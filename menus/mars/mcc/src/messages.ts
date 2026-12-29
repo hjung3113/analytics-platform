@@ -23,6 +23,6 @@ export const MCC_MESSAGES = {
   'type-motion': { ko: 'Module 타입-Motion', en: 'Module type-Motion' },
   module: { ko: 'Module', en: 'Module' },
   bar: { ko: 'Module {module} · Motion {motion}', en: 'Module {module} · Motion {motion}' },
-  route: { ko: '이송 {from} → {to}', en: 'Transfer {from} → {to}' },
+  route: { ko: '이송 {from} → {to}', en: 'Route {from} → {to}' },
   otherMotions: { ko: '기타 Motion ({motions})', en: 'Other Motions ({motions})' },
 } as const satisfies Record<string, Text>;

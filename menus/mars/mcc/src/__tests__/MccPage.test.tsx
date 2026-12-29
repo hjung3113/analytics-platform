@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { groupId, packColumnarRows, spaceId, wallClockEpochMs, type MenuQueryResponse, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatformSelector } from '@ap/kernel';
 import { testAdapter, testSession } from '@ap/kernel/testing';
+import { MCC_BASES } from '../basis';
 import { MCC_BARS_DICTIONARY, MCC_PERMISSION, splitMccChunks, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
 import { manifests } from '../index';
 import MccPage from '../MccPage';
@@ -28,7 +29,7 @@ const answer = (outcome: MenuQueryResponse<unknown>['outcome'], data: unknown = 
 const assessment = [{ kind: 'collection' as const, state: 'clear' as const }, { kind: 'coverage' as const, state: 'clear' as const }];
 const good = (data: unknown) => ({ ...answer('ok', data), assessments: assessment });
 const moduleInfo = { moduleId: 'robot', moduleName: 'VTM1', moduleType: 'VTM', motion: 'Transfer', fromId: 'source', toId: 'target' };
-const fixture = (req: Parameters<PlatformAdapter['menuQuery']>[0], mode: 'bars' | 'empty' | 'gap' = 'bars') => {
+const fixture = (req: Parameters<PlatformAdapter['menuQuery']>[0], mode: 'bars' | 'empty' | 'gap' = 'bars', barInfo = moduleInfo) => {
   const from = String(req.context.from), to = String(req.context.to);
   const chunks = splitMccChunks(wallClockEpochMs(from)!, wallClockEpochMs(to)!);
   if (req.endpoint === 'mcc.summary') {
@@ -36,7 +37,7 @@ const fixture = (req: Parameters<PlatformAdapter['menuQuery']>[0], mode: 'bars' 
       const stamp = { from: chunk.from, to: chunk.to, version: 'fixture-v1' };
       if (mode !== 'bars') return [{ ...stamp, moduleId: null, moduleName: null, moduleType: null, motion: null, fromId: null, toId: null, started: 0, busyMs: 0 }];
       return [
-        { ...stamp, ...moduleInfo, started: 1, busyMs: 4000 },
+        { ...stamp, ...barInfo, started: 1, busyMs: 4000 },
         { ...stamp, moduleId: 'source', moduleName: 'LL1', moduleType: 'LL', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 },
         { ...stamp, moduleId: 'target', moduleName: 'PM1', moduleType: 'PM', motion: null, fromId: null, toId: null, started: 0, busyMs: 0 },
       ];
@@ -44,7 +45,7 @@ const fixture = (req: Parameters<PlatformAdapter['menuQuery']>[0], mode: 'bars' 
   }
   const chunk = chunks.find(part => part.from === (req.params as MccBarsParams).from)!;
   const start = chunk.toMs - 5 * 60_000;
-  const bar: MccBarRow = { ...moduleInfo, type: 'bar', id: `${req.context.selection?.[0]}/${chunk.from}`, start, end: start + 4000 };
+  const bar: MccBarRow = { ...barInfo, type: 'bar', id: `${req.context.selection?.[0]}/${chunk.from}`, start, end: start + 4000 };
   const gap: MccBarRow = { id: null, type: 'gap', moduleId: null, motion: null, fromId: null, toId: null, start, end: start + 60_000 };
   return good(packColumnarRows(mode === 'bars' ? [bar] : mode === 'gap' ? [gap] : [], { dictionary: MCC_BARS_DICTIONARY }));
 };
@@ -281,6 +282,31 @@ it('reaches a bar by keyboard and reads the Module, Motion, times, duration and 
   const text = plot()?.querySelector('[role="status"]')?.textContent;
   for (const value of ['VTM1', 'Transfer', '09:05:00', '09:05:04', '4초', 'LL1 → PM1']) expect(text).toContain(value);
 });
+
+it.each(MCC_BASES.flatMap(basis => (['Transfer', 'Vent'] as const).map(motion => ({ basis, motion }))))(
+  'reads each $motion bar detail once in the tooltip, selection and live status on the $basis basis',
+  async ({ basis, motion }) => {
+    load(async req => fixture(req, 'bars', { ...moduleInfo, motion }), [EQ], { to: SHORT_TO, basis });
+    await wait(() => expect(drawn()).toBe(true));
+    const canvas = plot()?.querySelector('canvas[role="img"]');
+    // Five minutes into the ten-minute domain, on the first row of the 600px test plot.
+    act(() => canvas?.dispatchEvent(new MouseEvent('pointermove', { clientX: 389, clientY: 12, bubbles: true })));
+    await wait(() => expect(document.querySelector('[role="tooltip"]:not([hidden])')?.textContent).toContain('09:05:00'));
+    const tooltip = document.querySelector('[role="tooltip"]')?.textContent;
+    plot()?.focus();
+    key('ArrowRight');
+    key('Enter');
+    const details = [
+      tooltip,
+      plot()?.querySelector('[aria-label="선택 요약"]')?.textContent,
+      plot()?.querySelector('[role="status"]')?.textContent,
+    ];
+    expect(details).toEqual(Array(3).fill(
+      `Module VTM1 · Motion ${motion} · 이송 LL1 → PM1 · 2026-09-25 09:05:00 – 09:05:04 · 4초`,
+    ));
+    if (motion === 'Vent') expect(plot()?.textContent).toContain('Vent, Pumping');
+  },
+);
 
 it('keeps a chosen bar and zoom when the basis changes without a new read', async () => {
   const read = vi.fn(async req => fixture(req));

@@ -1440,3 +1440,30 @@ it('shows the visible duration in the overview and keeps only nonzero endpoint s
   flush();
   expect(overview.textContent).toContain('화면 1분 36초');
 });
+
+it('joins adjacent overview coverage bands and preserves empty, loading, failed and missing time', () => {
+  const windows = [[0, 50], [50, 100], [200, 250], [250, 300], [300, 350], [350, 400]] as const;
+  const chunks = windows.map(([from, to]) => ({
+    key: String(from), from: from * S, to: to * S, carried: 0,
+    start: from === 250 ? new Float64Array() : Float64Array.of(from * S),
+    end: from === 250 ? new Float64Array() : Float64Array.of((from + 1) * S),
+    barId: () => String(from),
+  }));
+  shown({
+    overview: true,
+    data: {
+      revision: data.revision, domain: [0, 400 * S], chunks,
+      failed: [{ from: 100 * S, to: 150 * S }],
+      gaps: [{ from: 260 * S, to: 280 * S }],
+    },
+    rows: { ...rows, placements: new Map(chunks.map(chunk => [chunk.key, { row: Uint32Array.from(chunk.start, () => 0) }])) },
+  });
+  const overview = screen.getByRole('img', { name: /^전체 기간/u });
+  const bands = (name: string) => [...overview.querySelectorAll<HTMLElement>(name)].map(({ style }) => [
+    style.getPropertyValue('--timeline-start'), style.getPropertyValue('--timeline-span'),
+  ]);
+  expect(bands('.bg-chart-remainder')).toEqual([['0%', '25%'], ['50%', '12.5%'], ['75%', '25%']]);
+  expect(bands('.border-dashed')).toEqual([['25%', '12.5%']]);
+  expect(bands('.border-dotted')).toEqual([['37.5%', '12.5%']]);
+  expect(bands('.surface-hatched')).toEqual([['65%', '5%']]);
+});

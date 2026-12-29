@@ -86,8 +86,10 @@ export type TimelineProps = {
   formatTick?: (time: number) => string;
   /** The shortest time the view goes to, in ms: finer than the data there is nothing to see. A shorter one is widened around its middle. 1 ms when omitted. */
   leastSpan?: number;
-  /** A further line about a bar, for the tooltip, the summary and the screen reader. */
+  /** Further text about a bar, for the tooltip, the summary and the screen reader. */
   describeBar?: (barId: string, location: { chunk: TimelineChunk; index: number }) => string | undefined;
+  /** Use a nonempty `describeBar` as the bar name in those three places, replacing the row and palette labels. */
+  describeBarAsName?: boolean;
   description?: ReactNode;
   trust?: ChartTrust;
   assessments?: Assessment[];
@@ -198,8 +200,10 @@ export function Timeline(props: TimelineProps) {
   const rangeText = ([from, to]: AxisRange) => props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : secondTimes(from, to);
   function describe({ chunk, bar }: TimelineBar, onRows: readonly number[]) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
-    const line = [onRows.map(row => rows.rows[row]?.label).join(', '), timesText(start, end), formatDurationMs(end - start, lang), paint.palette[colorAt(paint, chunk, bar)]?.label].filter(Boolean).join(' · ');
     const more = describeBar?.(chunk.barId(bar), { chunk, index: bar });
+    const times = timesText(start, end), duration = formatDurationMs(end - start, lang);
+    if (props.describeBarAsName && more) return [more, times, duration].join(' · ');
+    const line = [onRows.map(row => rows.rows[row]?.label).join(', '), times, duration, paint.palette[colorAt(paint, chunk, bar)]?.label].filter(Boolean).join(' · ');
     return more ? `${line}\n${more}` : line;
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);

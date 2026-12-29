@@ -40,12 +40,21 @@ export function TimelineOverview({ domain, chunks, empty, view, gutter }: Pick<T
     const fraction = (time: number) => 100 * (Math.max(from, Math.min(time, to)) - from) / Math.max(1, to - from);
     return { left: fraction(start), width: fraction(end) - fraction(start) };
   }, [from, to]);
-  const segments = useMemo(() => <>
-    {chunks.filter(chunk => chunk.start.length > 0).map(chunk =>
-      <Band key={chunk.key} className="inset-y-1 bg-chart-remainder" {...position(chunk.from, chunk.to)} />)}
-    {empty.map((part, index) =>
-      <Band key={index} className={`inset-y-1 ${backgrounds[part.kind]}`} {...position(part.from, part.to)} />)}
-  </>, [chunks, empty, position]);
+  const segments = useMemo(() => {
+    const covered: { from: number; to: number }[] = [];
+    for (const chunk of chunks) {
+      if (!chunk.start.length) continue;
+      const last = covered.at(-1);
+      if (last?.to === chunk.from) last.to = chunk.to;
+      else covered.push({ from: chunk.from, to: chunk.to });
+    }
+    return <>
+      {covered.map(part =>
+        <Band key={part.from} className="inset-y-1 bg-chart-remainder" {...position(part.from, part.to)} />)}
+      {empty.map((part, index) =>
+        <Band key={index} className={`inset-y-1 ${backgrounds[part.kind]}`} {...position(part.from, part.to)} />)}
+    </>;
+  }, [chunks, empty, position]);
 
   return <div role="img" aria-label={`${m('timelineOverview')} · ${overviewTime(from)} – ${overviewTime(to)} · ${overviewTime(current[0])} – ${overviewTime(current[1])} · ${length}`}
     className={`relative shrink-0 border-t border-border-subtle py-1 ps-(--timeline-gutter) ${TIMELINE_OVERVIEW_END_INSET}`}
