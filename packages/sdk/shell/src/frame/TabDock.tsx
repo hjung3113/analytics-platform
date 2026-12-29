@@ -1,6 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
@@ -11,7 +10,6 @@ import { SHELL_MESSAGES } from '../messages';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
-import { RegionRetry } from './ShellBoundary';
 import { draw, enlargedPanel, frameCardBox, MIN_PANEL_SIZE } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
@@ -28,15 +26,6 @@ type Drawing = {
   working: string;
   layout: ReturnType<typeof draw>;
 };
-
-/** A failed attempt rolls back the cards and puts Retry above the content area. */
-export function DockGone({ onGone, onRetry, notice }: {
-  onGone?: () => void; onRetry: () => void; notice: RefObject<HTMLDivElement | null>;
-}) {
-  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => { onGone?.(); setSlot(notice.current); }, [onGone, notice]);
-  return slot && createPortal(<RegionRetry onRetry={onRetry} />, slot);
-}
 
 /** The dock engine must be ready before the frame can show a dock drawing. */
 export const ready = preloadDockEngine;

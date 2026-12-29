@@ -28,7 +28,10 @@ function placesOfSheet(sheet: Sheet, narrow: boolean, working: string): PanePlac
   return out;
 }
 
-vi.mock('../ShellBoundary', () => ({ ShellBoundary: ({ children }: { children: ReactNode }) => children }));
+vi.mock('../ShellBoundary', async importOriginal => ({
+  ...await importOriginal<typeof import('../ShellBoundary')>(),
+  ShellBoundary: ({ children }: { children: ReactNode }) => children,
+}));
 
 vi.mock('../TabDock', async () => ({
   ...(await import('../tabDrawing')),

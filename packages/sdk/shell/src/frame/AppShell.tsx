@@ -116,7 +116,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const detail = useDetailPanelSlotHost();
   const { lang, t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
-  const { registry, sidebarSpace, platformScreen, slots, session, canOpen, revision } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen, revision }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen, revision }), 'shallow');
+  const { registry, sidebarSpace, platformScreen, slots, session, canOpen, revision, reportShellError } = useHostPlatformSelector(({ registry, sidebarSpace, platformScreen, slots, session, canOpen, revision, reportShellError }) => ({ registry, sidebarSpace, platformScreen, slots, session, canOpen, revision, reportShellError }), 'shallow');
   const route = useHostPlatformSelector(platform => platform.route);
   const readPlatform = useReadHostPlatform();
   const readLiveScope = useReadLiveScreenScope();
@@ -193,7 +193,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
     area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
-    main: children, shownTab: drawnTab, menuId: route?.menu.id, revision });
+    main: children, shownTab: drawnTab, menuId: route?.menu.id, revision, reportDownload: reportShellError });
   useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs });
   const { shown } = panes;
   const pair = shown?.kind === 'pair' ? shown : null;
@@ -242,7 +242,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
       {menuTabs.strip(pair?.stacked ?? false, inFront)}
-      {panes.notices}
+      {panes.notice}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': pair?.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, pair?.stacked && 'flex-col overflow-y-auto')}>
