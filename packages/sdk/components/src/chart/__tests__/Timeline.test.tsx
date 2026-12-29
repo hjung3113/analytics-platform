@@ -1639,4 +1639,67 @@ describe('timeline replacement place handover', () => {
       box.restore();
     }
   });
+
+  // `changed` + `remounted` is skipped: unmounting removes the first timeline and its hidden wrapper
+  // instead of toggling visibility in place (and React runs child layout cleanup before updating a parent's hidden attribute).
+  const leaveCases = [
+    { before: 'shown', commit: 'same', observed: 'observed', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'same', observed: 'unobserved', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'changed', observed: 'observed', how: 'replaced', expected: 79 },
+    { before: 'shown', commit: 'changed', observed: 'unobserved', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'observed', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'unobserved', how: 'replaced', expected: 79 },
+    { before: 'hidden', commit: 'changed', observed: 'observed', how: 'replaced', expected: 72 },
+    { before: 'hidden', commit: 'changed', observed: 'unobserved', how: 'replaced', expected: 72 },
+    { before: 'shown', commit: 'same', observed: 'observed', how: 'remounted', expected: 72 },
+    // Under the one-line rule, unmount runs `notePlace()` (`openBox(false)`, which leaves `boxOpen` false when never restored)
+    // in layout cleanup and `leave()` in passive cleanup after disconnect (`scroll.isConnected` is false), so `host.boxOpen()` stays false -> 79.
+    { before: 'shown', commit: 'same', observed: 'unobserved', how: 'remounted', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'observed', how: 'remounted', expected: 79 },
+    { before: 'hidden', commit: 'same', observed: 'unobserved', how: 'remounted', expected: 79 },
+  ] as const;
+
+  it.each(leaveCases)(
+    'hands over $expected px when $before before, $commit in leaving commit, $observed, $how (C3)',
+    ({ before, commit, observed, how, expected }) => {
+      const fireResize = installResizeTrigger();
+      const box = installTimelineScrollBox();
+      try {
+        const view = new TimelineViewStore();
+        const app = render(renderPair(view, 'on', false));
+        flush();
+        act(() => {
+          const el = scrollerOf('First');
+          el.scrollTop = 79;
+          fireEvent.scroll(el);
+        });
+        flush();
+
+        if (before === 'hidden') {
+          app.rerender(renderPair(view, 'hidden', false));
+          if (observed === 'observed') { flush(); fireResize(); }
+        } else if (observed === 'unobserved') {
+          // Observe hidden first so host.boxOpen() is false, then show again without observing.
+          app.rerender(renderPair(view, 'hidden', false));
+          flush();
+          fireResize();
+          app.rerender(renderPair(view, 'on', false));
+        }
+
+        if (how === 'replaced') {
+          const leavingFirst = commit === 'same'
+            ? (before === 'shown' ? 'on' : 'hidden')
+            : (before === 'shown' ? 'hidden' : 'on');
+          app.rerender(renderPair(view, leavingFirst, true));
+        } else {
+          app.rerender(renderPair(view, 'off', false));
+          app.rerender(renderPair(view, 'off', true));
+        }
+        flush();
+        expect(scrollerOf('Second').scrollTop).toBe(expected);
+      } finally {
+        box.restore();
+      }
+    },
+  );
 });

@@ -585,7 +585,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       limits: () => ({ domain: state.data.domain, leastSpan: state.leastSpan }),
       // It still draws its own data until it is unmounted; only its gesture is over.
       leave: () => {
-        const seen = host.boxOpen() && (!scroll.isConnected || boxVisible());
+        const seen = scroll.isConnected ? boxVisible() : host.boxOpen();
         host.letDragGo();
         return seen ? { part: 0, wanted: null } : { part: topPart, wanted };
       },

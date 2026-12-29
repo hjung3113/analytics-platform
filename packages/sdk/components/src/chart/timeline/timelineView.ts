@@ -104,9 +104,9 @@ export type TimelineView = {
 };
 /** The view and what its timeline alone uses. */
 export class TimelineViewStore implements TimelineView {
-  #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: { handle: ReturnType<typeof setTimeout>; rest: object } | null = null;
-  /** The identity of the rest that will settle the scatter's channel. Any settlement or a newer rest replaces or clears it. */
-  #resting: object | null = null;
+  #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #settled: TimelineViewState; #attachment: { target: ViewTarget } | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
+  /** Whether a reported view still owes an internal settlement. Cleared by any settlement or revision change. */
+  #settleOwed = false;
   get #target(): ViewTarget | null { return this.#attachment?.target ?? null; }
   readonly #listeners = { frame: new ViewNotice<TimelineViewState>(), settled: new ViewNotice<TimelineViewState>() };
   readonly #settledListeners = new ViewNotice<TimelineViewState>();
@@ -128,7 +128,7 @@ export class TimelineViewStore implements TimelineView {
     this.#handHeight = this.initial.rowHeight === 'all' ? DEFAULT_ROW : this.initial.rowHeight;
   }
   #commitSettled(state: TimelineViewState): void {
-    this.#resting = null;
+    this.#settleOwed = false;
     this.#settled = state;
     this.#settledListeners.send(state);
   }
@@ -150,9 +150,9 @@ export class TimelineViewStore implements TimelineView {
       }
       this.#revision = next;
       this.#place = { part: 0, wanted: null };
-      this.#resting = null;
+      this.#settleOwed = false;
       if (this.#timer !== null || cut.includes(true)) this.#reported = null;
-      if (this.#timer !== null) { clearTimeout(this.#timer.handle); this.#timer = null; }
+      if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
     });
   }
   get(): TimelineViewState { return this.#state; }
@@ -350,24 +350,15 @@ export class TimelineViewStore implements TimelineView {
     if (!told) {
       this.#reported = state;
       this.#listeners.settled.stop();
-      if (this.#timer !== null) { clearTimeout(this.#timer.handle); this.#timer = null; }
+      if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
     }
-    // An unchanged view joins the rest that is under way; any other starts a new one.
-    // Set before anyone hears of it: a listener that moves the view again starts its own rest, and this older one must not settle it.
-    if (this.#timer) {
-      this.#resting = this.#timer.rest;
-    } else {
-      const rest = {};
-      this.#resting = rest;
-      this.#timer = {
-        rest,
-        handle: setTimeout(() => {
-          this.#timer = null;
-          if (!told) this.#listeners.settled.send(state);
-          if (this.#resting === rest) this.#commitSettled(state);
-        }, SETTLED_MS),
-      };
-    }
+    // An unchanged view joins the running rest; another starts a new one. Internal settlement finishes before public listeners run.
+    this.#settleOwed = true;
+    this.#timer ??= setTimeout(() => {
+      this.#timer = null;
+      if (this.#settleOwed) this.#commitSettled(state);
+      if (!told && this.#reported === state) this.#listeners.settled.send(state);
+    }, SETTLED_MS);
     if (!told) this.#listeners.frame.send(state);
   }
 }
