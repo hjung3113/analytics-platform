@@ -19,7 +19,7 @@ const LABEL_GAP = 12;
 const OVERVIEW_HEIGHT = 64;
 const MIN_WINDOW_WIDTH = 24;
 const KEY_STEP = 0.25;
-const OUTSIDE_WINDOW_OPACITY = 0.25;
+const OUTSIDE_WINDOW_OPACITY = 0.15;
 
 type Drag = {
   pointer: number;
@@ -180,7 +180,8 @@ export function TimelineOverview({ data, rows, paint, input, environment, curren
     style={{ '--timeline-gutter': `${gutter}px`, '--timeline-overview-height': `${OVERVIEW_HEIGHT}px` } as CSSProperties}>
     <div id={hint} className="sr-only">{m('timelineOverviewKeys', overviewKeyLabels(lang))}</div>
     <div className="w-(--timeline-plot-width)" style={{ '--timeline-plot-width': plotWidth === undefined ? undefined : `${plotWidth}px` } as CSSProperties}>
-      <div ref={labelLine} aria-hidden className="relative flex shrink-0 justify-between gap-2 text-text-secondary">
+      {/* The gap holds the marks of short missing, failed and loading times, clear of the labels. */}
+      <div ref={labelLine} aria-hidden className="relative mb-1.5 flex shrink-0 justify-between gap-2 text-text-secondary">
         <span className="truncate" title={startText}>{startText}</span><span className="truncate" title={endText}>{endText}</span>
         {ticks.map(({ time, text }) => <span key={time} className="absolute left-(--timeline-tick) -translate-x-1/2 whitespace-nowrap"
           style={{ '--timeline-tick': `${position(time)}%` } as CSSProperties}>{text}</span>)}
