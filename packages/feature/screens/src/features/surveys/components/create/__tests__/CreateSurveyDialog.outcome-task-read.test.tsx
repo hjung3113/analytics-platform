@@ -5,7 +5,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchCapabilityScope } from '../../../../../lib/api';
-import { SURVEY_OUTCOME_LINK_COPY } from '../../../../../lib/copy/survey-builder';
+import {
+  SURVEY_OUTCOME_LINK_COPY,
+  SURVEY_START_COPY,
+} from '../../../../../lib/copy/survey-builder';
 import { createFeatureQueryClient } from '../../../../../lib/query/query-client';
 import { linkedTask } from '../../../../../test/fixtures/finding-detail';
 import {
@@ -1209,5 +1212,193 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     await user.click(screen.getByTestId('survey-create-submit'));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ outcome_task_id: OUTCOME_TASK.id });
+  });
+
+  it('C1: drops a 422 submit Task rejection once a newer Task read starts, shows pending then 503, and clears on successful retry', async () => {
+    const user = userEvent.setup();
+    let taskMode: 'ok' | 'hold' | 'fail503' = 'ok';
+    let heldRead = deferred<Response>();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          return json(
+            {
+              code: 'validation.failed',
+              message: 'Selected Task is not available',
+              detail: { fields: [{ path: ['outcome_task_id'], code: 'invalid' }] },
+            },
+            422,
+          );
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (taskMode === 'hold') {
+            heldRead = deferred<Response>();
+            return heldRead.promise;
+          }
+          if (taskMode === 'fail503') {
+            return json({ code: 'service.unavailable', message: 'Unavailable' }, 503);
+          }
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({
+      queries: { ...client.getDefaultOptions().queries, retryDelay: 0 },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+
+    // 1. POST fails with 422 on outcome_task_id: shows field error, not generic create failure.
+    await user.click(screen.getByTestId('survey-create-submit'));
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    expect(screen.queryByText(SURVEY_START_COPY.createFailed)).not.toBeInTheDocument();
+
+    // 2. Newer exact GET starts and is held: older 422 rejection is dropped, pending notice describes disabled Create.
+    taskMode = 'hold';
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskLoading)).toBeVisible();
+    });
+    expect(screen.queryByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).not.toBeInTheDocument();
+    expect(screen.queryByText(SURVEY_START_COPY.createFailed)).not.toBeInTheDocument();
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
+    expect(screen.getByTestId('survey-create-submit')).toHaveAttribute(
+      'aria-describedby',
+      'survey-outcome-task-status',
+    );
+
+    // 3. Both attempts fail with 503: shows transient load error (not old 422) and Retry.
+    taskMode = 'fail503';
+    heldRead.resolve(json({ code: 'service.unavailable', message: 'Unavailable' }, 503));
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect(screen.queryByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).not.toBeInTheDocument();
+    expect(screen.queryByText(SURVEY_START_COPY.createFailed)).not.toBeInTheDocument();
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
+    expect(screen.getByTestId('survey-create-submit')).toHaveAttribute(
+      'aria-describedby',
+      'survey-outcome-task-error',
+    );
+
+    // 4. Successful retry confirms the Task with no lingering rejection.
+    taskMode = 'ok';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect(screen.queryByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).not.toBeInTheDocument();
+    expect(screen.queryByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).not.toBeInTheDocument();
+    expect(screen.queryByText(SURVEY_OUTCOME_LINK_COPY.taskLoading)).not.toBeInTheDocument();
+    expect(screen.queryByText(SURVEY_START_COPY.createFailed)).not.toBeInTheDocument();
+    expect(picker()).toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+  });
+
+  it('C2: cold first-read 503 retry stays mounted with focus while running and hands focus to the Task field on success', async () => {
+    const user = userEvent.setup();
+    let taskMode: 'fail503' | 'hold' | 'ok' = 'fail503';
+    let heldRead = deferred<Response>();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (taskMode === 'fail503') {
+            return json({ code: 'service.unavailable', message: 'Unavailable' }, 503);
+          }
+          if (taskMode === 'hold') {
+            heldRead = deferred<Response>();
+            return heldRead.promise;
+          }
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({
+      queries: { ...client.getDefaultOptions().queries, retryDelay: 0 },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await choose(user, '시작 방법', '기본 템플릿');
+    await choose(user, '시스템', 'Revenue Analytics');
+    const outcome = surveyTemplateVisualFixture.items.find((item) => item.type === 'outcome');
+    await user.click(
+      await screen.findByRole('radio', { name: new RegExp(outcome?.title.slice(0, 7) ?? '') }),
+    );
+    await choose(user, '응답 익명 보호', '보호함');
+
+    // Pick a listed Task whose first exact read fails twice with 503 (no cached detail).
+    const picker = () =>
+      screen.getByRole('combobox', { name: SURVEY_OUTCOME_LINK_COPY.taskPickerLabel });
+    await user.click(picker());
+    await user.click(await screen.findByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }));
+
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
+
+    // Focus and activate Retry while the cold retry is held: button stays mounted, busy, and focused.
+    taskMode = 'hold';
+    const retryBtn = screen.getByRole('button', { name: '다시 시도' });
+    retryBtn.focus();
+    expect(document.activeElement).toBe(retryBtn);
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-busy', 'true');
+    });
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBe(retryBtn);
+    expect(retryBtn).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement).toBe(retryBtn);
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
+    expect(screen.getByTestId('survey-create-submit')).toHaveAttribute(
+      'aria-describedby',
+      'survey-outcome-task-status',
+    );
+
+    // Resolve retry with 200: Retry leaves and focus goes to the Task field, not the dialog frame.
+    taskMode = 'ok';
+    heldRead.resolve(json(OUTCOME_TASK));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(picker());
+    expect(document.activeElement).not.toBe(screen.getByRole('dialog'));
+    expect(picker()).toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
   });
 });

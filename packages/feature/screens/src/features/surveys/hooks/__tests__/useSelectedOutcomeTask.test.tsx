@@ -48,12 +48,33 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function ExactTaskProbe({ taskId }: { taskId: string | null }) {
-  const { errorMessage } = useSelectedOutcomeTask(taskId, {
-    enabled: true,
-    systemId: SYSTEM_ID,
+function ExactTaskProbe({
+  taskId,
+  enabled = true,
+  systemId = SYSTEM_ID,
+}: {
+  taskId: string | null;
+  enabled?: boolean;
+  systemId?: string;
+}) {
+  const { errorMessage, retryFailure } = useSelectedOutcomeTask(taskId, {
+    enabled,
+    systemId,
   });
-  return errorMessage ? <p role="alert">{errorMessage}</p> : null;
+  return (
+    <>
+      {errorMessage ? <p role="alert">{errorMessage}</p> : null}
+      {retryFailure ? (
+        <button
+          type="button"
+          aria-busy={retryFailure.retrying || undefined}
+          onClick={retryFailure.onRetry}
+        >
+          다시 시도
+        </button>
+      ) : null}
+    </>
+  );
 }
 
 afterEach(() => {
@@ -292,5 +313,64 @@ describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
         title: OTHER_OUTCOME_TASK.title,
       }),
     );
+  });
+
+  it('keeps retryFailure retrying through a cold 503 refetch and resets it when disabled (dialog closed)', async () => {
+    const user = userEvent.setup();
+    let mode: 'fail503' | 'hold' = 'fail503';
+    let heldRead = deferred<Response>();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (mode === 'fail503') {
+            return json({ code: 'service.unavailable', message: 'Unavailable' }, 503);
+          }
+          heldRead = deferred<Response>();
+          return heldRead.promise;
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({
+      queries: { ...client.getDefaultOptions().queries, retryDelay: 0 },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} enabled />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    mode = 'hold';
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-busy', 'true');
+    });
+
+    // Closing the dialog (`enabled: false`) clears the retrying state for the next opening.
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} enabled={false} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} enabled />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+
+    heldRead.resolve(json(OUTCOME_TASK));
   });
 });

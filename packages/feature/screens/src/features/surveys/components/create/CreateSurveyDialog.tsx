@@ -87,6 +87,14 @@ function hasErrorField(error: ApiError, fieldName: string): boolean {
   );
 }
 
+function isOutcomeTaskValidationError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.code === 'validation.failed' &&
+    hasErrorField(error, 'outcome_task_id')
+  );
+}
+
 export function CreateSurveyDialog({
   open,
   onClose,
@@ -102,7 +110,10 @@ export function CreateSurveyDialog({
   const [type, setType] = React.useState<SurveyType | ''>('');
   const [system, setSystem] = React.useState('');
   const [outcomeTaskId, setOutcomeTaskId] = React.useState<string | null>(null);
-  const [outcomeTaskError, setOutcomeTaskError] = React.useState<string | undefined>();
+  const [rejectedTaskRead, setRejectedTaskRead] = React.useState<{
+    taskId: string;
+    dataUpdatedAt: number;
+  } | null>(null);
   const [taskSearch, setTaskSearch] = useOutcomeTaskSearch(system);
   const [description, setDescription] = React.useState('');
   const [analyticsArea, setAnalyticsArea] = React.useState('');
@@ -110,6 +121,10 @@ export function CreateSurveyDialog({
   const create = useCreateSurvey();
   const submitting = React.useRef(false);
   const titleRef = React.useRef<HTMLInputElement | null>(null);
+  const outcomeTaskControlRef = React.useRef<HTMLElement | null>(null);
+  const setOutcomeTaskFieldRef = React.useCallback((node: HTMLDivElement | null) => {
+    outcomeTaskControlRef.current = node?.querySelector<HTMLElement>('#survey-outcome-task') ?? null;
+  }, []);
   const [mode, setMode] = React.useState<'blank' | 'builtin' | 'existing'>('blank');
   const [search, setSearch] = React.useState('');
   const [debouncedSearch, setDebouncedSearch] = React.useState('');
@@ -175,7 +190,39 @@ export function CreateSurveyDialog({
   const hasChosenOutcomeTask = type === 'outcome' && outcomeTaskId !== null;
   const confirmedOutcomeTask = hasChosenOutcomeTask ? selectedOutcomeTask.task : null;
   const outcomeTaskUnconfirmed = hasChosenOutcomeTask && confirmedOutcomeTask === null;
-  const displayOutcomeTaskError = outcomeTaskError ?? selectedOutcomeTask.errorMessage;
+  if (
+    rejectedTaskRead !== null &&
+    (!hasChosenOutcomeTask ||
+      outcomeTaskUnconfirmed ||
+      rejectedTaskRead.taskId !== outcomeTaskId ||
+      rejectedTaskRead.dataUpdatedAt !== selectedOutcomeTask.dataUpdatedAt)
+  ) {
+    setRejectedTaskRead(null);
+  }
+  const outcomeTaskReason:
+    | { kind: 'error'; id: 'survey-outcome-task-error'; message: string }
+    | { kind: 'pending'; id: 'survey-outcome-task-status'; message: string }
+    | undefined = !hasChosenOutcomeTask
+    ? undefined
+    : outcomeTaskUnconfirmed
+      ? selectedOutcomeTask.errorMessage
+        ? {
+            kind: 'error',
+            id: 'survey-outcome-task-error',
+            message: selectedOutcomeTask.errorMessage,
+          }
+        : {
+            kind: 'pending',
+            id: 'survey-outcome-task-status',
+            message: OUTCOME_LINK_COPY.taskLoading,
+          }
+      : rejectedTaskRead !== null
+        ? {
+            kind: 'error',
+            id: 'survey-outcome-task-error',
+            message: OUTCOME_LINK_COPY.taskRejected,
+          }
+        : undefined;
   const systemsLoading = Boolean(systems.isLoading || systems.isPending || scope.isLoading || scope.isPending);
   const systemsError = Boolean(systems.isError || scope.isError);
   const retrySystems = () => { if (systems.isError) void systems.refetch?.(); if (scope.isError) void scope.refetch?.(); };
@@ -209,7 +256,6 @@ export function CreateSurveyDialog({
       setType(definition.type);
       if (definition.type !== 'outcome') {
         setOutcomeTaskId(null);
-        setOutcomeTaskError(undefined);
         setTaskSearch('');
       }
       if (!titleEdited) setTitle(definition.title);
@@ -309,7 +355,6 @@ export function CreateSurveyDialog({
     setType('');
     setSystem('');
     setOutcomeTaskId(null);
-    setOutcomeTaskError(undefined);
     setTaskSearch('');
     setDescription('');
     setAnalyticsArea('');
@@ -343,7 +388,7 @@ export function CreateSurveyDialog({
             }
           : undefined;
     submitting.current = true;
-    setOutcomeTaskError(undefined);
+    setRejectedTaskRead(null);
     try {
       const created = await create.mutateAsync({
         type: values.type,
@@ -361,12 +406,11 @@ export function CreateSurveyDialog({
       reset();
       onCreated(created.id);
     } catch (error) {
-      if (
-        error instanceof ApiError &&
-        error.code === 'validation.failed' &&
-        hasErrorField(error, 'outcome_task_id')
-      ) {
-        setOutcomeTaskError(OUTCOME_LINK_COPY.taskRejected);
+      if (isOutcomeTaskValidationError(error) && values.outcomeTaskId !== null) {
+        setRejectedTaskRead({
+          taskId: values.outcomeTaskId,
+          dataUpdatedAt: selectedOutcomeTask.dataUpdatedAt,
+        });
       }
       if (
         startingPoint &&
@@ -502,7 +546,6 @@ export function CreateSurveyDialog({
                     onValueChange={(value) => {
                       setType(value as SurveyType);
                       setOutcomeTaskId(null);
-                      setOutcomeTaskError(undefined);
                       setTaskSearch('');
                       clearError('type');
                     }}
@@ -545,7 +588,6 @@ export function CreateSurveyDialog({
                     onValueChange={(value) => {
                       setSystem(value);
                       setOutcomeTaskId(null);
-                      setOutcomeTaskError(undefined);
                       setTaskSearch('');
                       setAnalyticsArea('');
                       clearSelection();
@@ -570,13 +612,13 @@ export function CreateSurveyDialog({
                 }}
               </FormField>
               {type === 'outcome' ? (
-                <div className="flex flex-col gap-1.5">
+                <div ref={setOutcomeTaskFieldRef} className="flex flex-col gap-1.5">
                   <FormField
                     label={OUTCOME_LINK_COPY.taskPickerLabel}
                     id="survey-outcome-task"
                     describedBy="survey-outcome-task-help"
-                    error={displayOutcomeTaskError}
-                    {...(displayOutcomeTaskError ? { errorRole: 'alert' as const } : {})}
+                    error={outcomeTaskReason?.kind === 'error' ? outcomeTaskReason.message : undefined}
+                    {...(outcomeTaskReason?.kind === 'error' ? { errorRole: 'alert' as const } : {})}
                   >
                     {(control) => (
                       <Combobox
@@ -584,7 +626,6 @@ export function CreateSurveyDialog({
                         value={confirmedOutcomeTask?.id ?? null}
                         onChange={(id) => {
                           setOutcomeTaskId(id);
-                          setOutcomeTaskError(undefined);
                         }}
                         onSearchChange={setTaskSearch}
                         filterOptions={false}
@@ -614,9 +655,9 @@ export function CreateSurveyDialog({
                       />
                     )}
                   </FormField>
-                  {outcomeTaskUnconfirmed && !displayOutcomeTaskError ? (
-                    <output id="survey-outcome-task-status" className="text-xs text-text-muted">
-                      {OUTCOME_LINK_COPY.taskLoading}
+                  {outcomeTaskReason?.kind === 'pending' ? (
+                    <output id={outcomeTaskReason.id} className="text-xs text-text-muted">
+                      {outcomeTaskReason.message}
                     </output>
                   ) : null}
                   <p id="survey-outcome-task-help" className="text-xs text-text-muted">
@@ -625,7 +666,10 @@ export function CreateSurveyDialog({
                   {outcomeTaskId !== null ? (
                     <div className="flex items-center gap-2">
                       {selectedOutcomeTask.retryFailure ? (
-                        <ReadAgainButton failure={selectedOutcomeTask.retryFailure} />
+                        <ReadAgainButton
+                          failure={selectedOutcomeTask.retryFailure}
+                          returnFocus={outcomeTaskControlRef}
+                        />
                       ) : null}
                       <Button
                         type="button"
@@ -633,8 +677,7 @@ export function CreateSurveyDialog({
                         size="sm"
                         onClick={() => {
                           setOutcomeTaskId(null);
-                          setOutcomeTaskError(undefined);
-                          document.getElementById('survey-outcome-task')?.focus();
+                          outcomeTaskControlRef.current?.focus();
                         }}
                       >
                         {OUTCOME_LINK_COPY.clearTask}
@@ -896,7 +939,7 @@ export function CreateSurveyDialog({
               {COPY.reselect}
             </p>
           )}
-          {create.isError && !blocked && !outcomeTaskError && (
+          {create.isError && !blocked && !isOutcomeTaskValidationError(create.error) && (
             <p role="alert" className="text-sm text-text-danger">
               {create.error instanceof ApiError &&
               create.error.code === 'conflict.idempotency_key_reuse'
@@ -920,9 +963,7 @@ export function CreateSurveyDialog({
               disabledReason={submitDisabledReason}
               aria-describedby={
                 submitDisabledReason === undefined && outcomeTaskUnconfirmed
-                  ? displayOutcomeTaskError
-                    ? 'survey-outcome-task-error'
-                    : 'survey-outcome-task-status'
+                  ? outcomeTaskReason?.id
                   : undefined
               }
               data-testid="survey-create-submit"

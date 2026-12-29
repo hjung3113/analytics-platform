@@ -1,5 +1,6 @@
 import type { TaskDetailDto } from '@ap/feature-shared';
 import { type Query, type QueryClient, notifyManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import * as React from 'react';
 import type { RereadFailure } from '../../../components/RereadFailedNotice';
 import { getTask } from '../../../lib/api/tasks';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
@@ -70,9 +71,16 @@ export function useSelectedOutcomeTask(
   isFetching: boolean;
   errorMessage: string | undefined;
   retryFailure: RereadFailure | undefined;
+  dataUpdatedAt: number;
 } {
   const queryClient = useQueryClient();
   const active = options.enabled && taskId !== null && options.systemId !== '';
+  const activeKey = active ? `${options.systemId}:${taskId}` : null;
+  const [retrying, setRetrying] = React.useState<{ key: string; gen: number } | null>(null);
+  const retryGen = React.useRef(0);
+  if (retrying !== null && retrying.key !== activeKey) {
+    setRetrying(null);
+  }
   const query = useQuery<TaskDetailDto>({
     queryKey: ['task', taskId] as const,
     queryFn: ({ signal }) => getTask(taskId as string, signal),
@@ -96,7 +104,9 @@ export function useSelectedOutcomeTask(
   const settledError = active && query.isError && isIdle;
   const settledMismatch = active && query.isSuccess && isIdle && !confirmed;
   const isFetching = active && !(confirmed || settledError || settledMismatch);
-  const failedRetryable = active && query.isError && !withdrawsRecord(query.error);
+  const isRetryingCurrent = retrying !== null && retrying.key === activeKey;
+  const failedRetryable =
+    active && (isRetryingCurrent || (query.isError && !withdrawsRecord(query.error)));
 
   const task = confirmed ? query.data : null;
 
@@ -112,9 +122,14 @@ export function useSelectedOutcomeTask(
   const retryFailure: RereadFailure | undefined = failedRetryable
     ? {
         count: query.errorUpdateCount ?? 0,
-        retrying: query.isFetching,
+        retrying: isRetryingCurrent || query.isFetching,
         onRetry: () => {
-          void query.refetch?.();
+          if (!activeKey || isRetryingCurrent) return;
+          const gen = (retryGen.current += 1);
+          setRetrying({ key: activeKey, gen });
+          void Promise.resolve(query.refetch?.()).finally(() => {
+            setRetrying((current) => (current?.gen === gen ? null : current));
+          });
         },
       }
     : undefined;
@@ -124,5 +139,6 @@ export function useSelectedOutcomeTask(
     isFetching,
     errorMessage,
     retryFailure,
+    dataUpdatedAt: query.dataUpdatedAt ?? 0,
   };
 }
