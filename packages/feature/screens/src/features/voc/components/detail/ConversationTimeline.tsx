@@ -9,7 +9,8 @@ import { InternalTimeline } from './InternalTimeline';
 import { PublicTimeline } from './PublicTimeline';
 import type { TimelineActor } from './TimelineEntry';
 
-export interface ConversationPostSignal {
+/** One event that names a conversation tab; a new `seq` is a new event, also for the same tab. */
+export interface ConversationTabSignal {
   tab: 'public' | 'internal';
   seq: number;
 }
@@ -22,7 +23,9 @@ export interface ConversationTimelineProps {
   actorDirectoryState?: ActorDirectoryState | undefined;
   meActor?: { id: string; display_name: string; email?: string | null | undefined } | null | undefined;
   /** Latest successful post selects 공개, or 내부 when canTriage permits it. */
-  postSignal?: ConversationPostSignal;
+  postSignal?: ConversationTabSignal;
+  /** The person chose a tab here; a post or the end of triage access does not call it. */
+  onTabChosen?: (tab: ConversationTabSignal['tab']) => void;
 }
 
 export function ConversationTimeline({
@@ -33,6 +36,7 @@ export function ConversationTimeline({
   actorDirectoryState,
   meActor,
   postSignal,
+  onTabChosen,
 }: ConversationTimelineProps): React.ReactElement {
   const [selectedTab, setSelectedTab] = React.useState<'public' | 'internal'>('public');
   const [seenPostSeq, setSeenPostSeq] = React.useState(postSignal?.seq);
@@ -68,7 +72,11 @@ export function ConversationTimeline({
       <PanelSectionTitle>대화</PanelSectionTitle>
       <Tabs
         value={canTriage ? selectedTab : 'public'}
-        onValueChange={(value) => setSelectedTab(value as 'public' | 'internal')}
+        onValueChange={(value) => {
+          const tab = value as ConversationTabSignal['tab'];
+          setSelectedTab(tab);
+          onTabChosen?.(tab);
+        }}
         className="w-full"
         onFocusCapture={(event: React.FocusEvent<HTMLDivElement>) => {
           const target = event.target;
@@ -111,6 +119,7 @@ export function ConversationTimeline({
             actorsById={actorsById}
             actorDirectoryState={actorDirectoryState}
             meActor={meActor}
+            order="oldest-first"
           />
         </TabsContent>
         {canTriage && (
@@ -123,6 +132,7 @@ export function ConversationTimeline({
               actorsById={actorsById}
               actorDirectoryState={actorDirectoryState}
               meActor={meActor}
+              order="oldest-first"
             />
           </TabsContent>
         )}
