@@ -193,15 +193,15 @@ describe('TabDock reports nothing on its own when given another sheet (rule 5)',
     const noop = () => {};
     const TOKEN = { ids: '' };
 
-    function Harness({ sheet }: { sheet: Sheet }) {
+    function Harness({ sheet, address = sheet }: { sheet: Sheet; address?: Sheet }) {
       const area = useRef<HTMLDivElement>(null);
       const shownTab = useRef<string | null>(sheet.id);
       shownTab.current = sheet.id;
-      const menus = sheet.panes.map((p, i) => ({ pane: i === 0 ? MAIN_PANE : p.id, menuId: p.screen!.menuId }));
+      const menus = address.panes.map((p, i) => ({ pane: i === 0 ? MAIN_PANE : p.id, menuId: p.screen!.menuId }));
       return <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
         <div ref={area}>
           <TabDock tab={sheet.id} shownTab={shownTab} area={area} sheet={sheet} menus={menus} working={MAIN_PANE} hidden={false} requested={null}
-            token={TOKEN} onPlaces={noop} onCorner={noop} onArrange={onArrange} onWork={noop} onClose={noop} />
+            token={TOKEN} onPlaces={noop} onArrange={onArrange} onWork={noop} onClose={(_, onWritten) => { onWritten?.(); }} />
         </div>
       </PlatformProvider></I18nProvider></StrictMode>;
     }
@@ -209,6 +209,15 @@ describe('TabDock reports nothing on its own when given another sheet (rule 5)',
     const view = render(<Harness sheet={sheet3} />);
     await waitFor(() => { expect(document.querySelectorAll('[data-pane-dock] [data-tab-panel-id]')).toHaveLength(3); });
     await settle();
+    expect(onArrange).not.toHaveBeenCalled();
+
+    // Delete writes the address first. The dock can give focus away once its sheet loses the pane.
+    const closing = document.querySelector<HTMLElement>('[data-pane-dock] [data-tab-panel-id="p2"]')!;
+    closing.focus();
+    fireEvent.keyDown(closing, { key: 'Delete' });
+    view.rerender(<Harness sheet={sheet3} address={sheet2} />);
+    expect(document.querySelectorAll('[data-pane-dock] [data-tab-panel-id]')).toHaveLength(3);
+    expect(document.activeElement).toBe(closing);
     expect(onArrange).not.toHaveBeenCalled();
 
     // Panel leaves (3 -> 2 stacked)

@@ -5,11 +5,11 @@ import { MAIN_PANE } from './sideSplit';
  * What the address asks for. A pair that is not `final` is a stand-in: the tab list has not told of this set of screens yet, and can still have a dock for it.
  * `unknown`: the list has not told of them, and nothing stands in.
  */
-export type Target =
+export type Target = { owner: string; tab: string | null; name: string } & (
   | { kind: 'one' }
-  | { kind: 'pair'; side: string; final: boolean }
+  | { kind: 'pair'; side: string; final: boolean; share: number }
   | { kind: 'dock'; dock: Arranged['dock'] }
-  | { kind: 'unknown'; several: boolean };
+  | { kind: 'unknown'; several: boolean });
 /** What is known of the dock: its code is on the way or failed, it `broke` as it drew this arrangement, or its last report is of an `old` one or of the one of `now`. */
 export type DockAnswer = { kind: 'coming' } | { kind: 'failed' } | { kind: 'broke' } | { kind: 'old' } | { kind: 'now'; places: PanePlaces };
 

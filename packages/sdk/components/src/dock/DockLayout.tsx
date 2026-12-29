@@ -233,15 +233,33 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const minHeight = props.minPanelSize?.height ?? DEFAULT_MIN_PANEL_SIZE.height;
   const minPanelSize = useMemo(() => ({ width: minWidth, height: minHeight }), [minWidth, minHeight]);
 
-  // Only the side of `stackBelow` is state: a resize that stays on one side re-renders nothing (#823).
+  // Only the side of the limit is state. A hidden element's zero width keeps its last form.
   const [belowStack, setBelowStack] = useState(false);
+  const [measuredLimit, setMeasuredLimit] = useState<number | undefined>();
   useLayoutEffect(() => {
     const element = container.current;
     if (!element || stackBelow === undefined) return;
-    const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) setBelowStack(entry.contentRect.width < stackBelow); });
-    observer.observe(element);
-    return () => { observer.disconnect(); };
+    const measure = (width: number) => {
+      if (width > 0) setBelowStack(width < stackBelow);
+    };
+    const style = getComputedStyle(element);
+    const horizontalEdges = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+      .reduce((total, value) => total + (parseFloat(value) || 0), 0);
+    measure(element.getBoundingClientRect().width - horizontalEdges);
+    setMeasuredLimit(stackBelow);
+    let active = true;
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+      const entry = entries.at(-1);
+      if (active && entry) measure(entry.contentRect.width);
+    });
+    observer?.observe(element);
+    return () => {
+      active = false;
+      observer?.disconnect();
+      setMeasuredLimit(undefined);
+    };
   }, [stackBelow]);
+  const outsideReady = stackBelow === undefined || measuredLimit === stackBelow;
   const narrow = props.narrow ?? (stackBelow !== undefined && belowStack);
   /** Row mode is on screen (D8): programmatic focus then also reveals the element in the page's scroll container. */
   const rowMode = rows !== undefined && !narrow;
@@ -597,7 +615,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     <ChunkLoadBoundary key={attempt} onError={onError}>
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
-          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={outside}
+          onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt} outside={outside} outsideReady={outsideReady}
           containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} scrollScope={props.scrollScope} gestureScope={props.gestureScope} reveal={reveal} />
       </Suspense>
     </ChunkLoadBoundary>

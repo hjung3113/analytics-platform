@@ -3,9 +3,10 @@ import { ALONE, heirOf, pairPlaces, settledOf, type DockAnswer, type Target } fr
 
 const place = (visible: boolean, group: number) => ({ visible, lone: false, group });
 const SHOWN = { '': place(false, 0), old: place(true, 0) }, REPORT = { '': place(true, 0), x: place(false, 0) }, PAIR = pairPlaces('x');
+const scope = { owner: "owner", tab: "tab", name: "target" };
 const targets = {
-  one: { kind: 'one' }, 'pair, final': { kind: 'pair', side: 'x', final: true }, 'pair, stand-in': { kind: 'pair', side: 'x', final: false },
-  dock: { kind: 'dock', dock: null }, 'unknown, one side': { kind: 'unknown', several: false }, 'unknown, several': { kind: 'unknown', several: true },
+  one: { ...scope, kind: 'one' }, 'pair, final': { ...scope, kind: 'pair', share: 50, side: 'x', final: true }, 'pair, stand-in': { ...scope, kind: 'pair', share: 50, side: 'x', final: false },
+  dock: { ...scope, kind: 'dock', dock: null }, 'unknown, one side': { ...scope, kind: 'unknown', several: false }, 'unknown, several': { ...scope, kind: 'unknown', several: true },
 } satisfies Record<string, Target>;
 const answers = [{ kind: 'coming' }, { kind: 'failed' }, { kind: 'broke' }, { kind: 'old' }, { kind: 'now', places: REPORT }] satisfies DockAnswer[];
 

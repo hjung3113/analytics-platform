@@ -47,6 +47,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   /** Panels whose content is on screen; everything else is inert and its overlays are closed. */
   visible: ReadonlySet<string>;
   minPanelSize: { width: number; height: number };
+  outsideReady: boolean;
   onEdit: (edit: DockEdit) => void;
   onTabSelect: (id: string) => void;
   containerRef: RefObject<HTMLElement | null>;
@@ -122,7 +123,7 @@ export default function DockEngine(props: DockEngineProps) {
     const floatingGroups = groups.filter(entry => entry.float);
     return { floatingGroups, floatingSlots: floatingGroups.map(entry => entry.key) };
   }, [groups]);
-  useOutsidePlaces({ outside, slots, groups, visible });
+  useOutsidePlaces({ outside, ready: props.outsideReady, slots, groups, visible });
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
   const movable = interactive && maximizedPanelId === null;
@@ -185,8 +186,10 @@ export default function DockEngine(props: DockEngineProps) {
     [drawing, minPanelSize, panels, peekId, draggableFloats],
   );
   useDockFloat(surface, props.readOnly || !draggableFloats.length, layoutScope, props.gestureScope, floatGeneration, panelMap, minPanelSize, edit);
+  // A host that renders the cards owns the edit of the layout it offered at the press.
+  const gestureEdit = outside ? onEdit : edit;
   const commitDrop = (drop: MoveEdit) => {
-    flushSync(() => edit(drop));
+    flushSync(() => gestureEdit(drop));
     const [panelId] = drop.panels;
     const root = containerRef.current;
     if (panelId && root) {
@@ -199,7 +202,7 @@ export default function DockEngine(props: DockEngineProps) {
   const { pressSash, pressRow } = useDockSash({
     root: containerRef, surface, committedSources, size, geometry, addressLayout, rows,
     scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, rowGeneration,
-    enabled: movable, visible, onEdit: edit,
+    enabled: movable, visible, onEdit: gestureEdit,
   });
 
   const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, layoutScope, gestureScope: props.gestureScope }),

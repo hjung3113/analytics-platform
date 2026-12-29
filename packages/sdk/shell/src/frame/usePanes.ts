@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
+import type { LayoutNode } from '../board/boardModel';
+import { effectiveTree } from '../board/boardDockTree';
 import { isFocusUnclaimed } from '@ap/ui';
 import { setKeyOf, type Arranged, type ArrangementToken, type PanePlace, type PanePlaces } from '../tabs/menuPick';
 import { ALONE, heirOf, pairPlaces, settledOf, type DockAnswer, type Target } from './settled';
@@ -13,20 +15,29 @@ export const tabDockModule = createScreenModule(async () => {
   return part;
 });
 
-/** How a tab is drawn: its first screen alone, with the side screen `side` in a plain pair, or by the dock, with `dock` null when there is no list to keep it. */
-type View = { tab: string | null } & Exclude<Target, { kind: 'unknown' }>;
-const sameView = (a: View | null, b: View) => a?.tab === b.tab && a.kind === b.kind
-  && (a.kind !== 'pair' || (b.kind === 'pair' && a.side === b.side)) && (a.kind !== 'dock' || (b.kind === 'dock' && a.dock === b.dock));
+type DockTarget = Extract<Target, { kind: 'dock' }>;
+const ignoreLayoutWrite = () => {};
+type Corner = (pane: string) => ReactNode;
+type Drawing = Extract<Target, { kind: 'one' | 'pair' }>
+  | (DockTarget & { token: ArrangementToken; places: PanePlaces; corner: Corner | null });
 
-/** What the address asks for, from what the tab list has told. */
-function targetOf(tab: string | null, ids: readonly string[], arranged: Arranged, gaveUp: boolean): Target {
+/** Names the layout in view, including active group tabs and excluding geometry. */
+function dockName(dock: Arranged['dock'], ids: readonly string[]) {
+  return dock ? JSON.stringify([dock.sheet.panes.map(({ id }) => id), effectiveTree(dock.sheet)],
+    (key, value: unknown) => key === 'sizes' ? undefined : value) : JSON.stringify(ids);
+}
+
+function targetOf(owner: string, tab: string | null, ids: readonly string[], arranged: Arranged, gaveUp: boolean): Target {
   const [side] = ids;
-  if (side === undefined) return { kind: 'one' };
-  const told = arranged.tab === tab ? arranged.dock : null;
-  if (told && told.sheet.panes.length === ids.length + 1 && ids.every(id => told.sheet.panes.some(pane => pane.id === id))) return { kind: 'dock', dock: told };
-  // The report can still be of the screens before, or not be there at all: until it is of these, the pair only stands in.
-  if (ids.length === 1 && !told && (arranged.tab === tab || arranged.tab === null || gaveUp)) return { kind: 'pair', side, final: gaveUp || (arranged.tab === tab && arranged.sides === setKeyOf(ids)) };
-  return gaveUp ? { kind: 'dock', dock: null } : { kind: 'unknown', several: ids.length > 1 };
+  const scope = { owner, tab };
+  if (side === undefined) return { ...scope, kind: 'one', name: '' };
+  const matching = arranged.tab === tab && arranged.sides === setKeyOf(ids);
+  if (matching && arranged.dock) return { ...scope, kind: 'dock', dock: arranged.dock, name: dockName(arranged.dock, ids) };
+  if (ids.length === 1 && (matching || gaveUp)) {
+    return { ...scope, kind: 'pair', side, share: matching ? arranged.share : 50, final: true, name: side };
+  }
+  if (gaveUp) return { ...scope, kind: 'dock', dock: null, name: dockName(null, ids) };
+  return { ...scope, kind: 'unknown', several: ids.length > 1, name: JSON.stringify(ids) };
 }
 
 /** The pane whose card has the focus inside although it is not in front: a browser takes the focus out of it. */
@@ -50,53 +61,70 @@ function answer(settled: PanePlaces, request: Request): boolean {
  * Until both are there the same tab stays as it was drawn before, and another one is `loading`: nothing is drawn in a place it does not have.
  * All that is done to the focus for an address is done here, and only with the places that `settledOf` gives.
  */
-export function usePanes({ mainTab, arranged, covered, gaveUp, page }: {
-  mainTab: ReturnType<typeof useMainTabOptional>; arranged: Arranged; /** An approval review stands over the panes. */ covered: boolean; /** The code of the tab list could not be loaded. */ gaveUp: boolean; /** The address has a menu screen. */ page: boolean;
+export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, resize, arrange, closePane }: {
+  mainTab: ReturnType<typeof useMainTabOptional>; owner: string; arranged: Arranged;
+  /** An approval review stands over the panes. */ covered: boolean;
+  /** The code of the tab list could not be loaded. */ gaveUp: boolean;
+  /** The address has a menu screen. */ page: boolean;
+  resize?: ((tab: string, side: string, share: number) => void) | null;
+  arrange?: (tab: string, tree: LayoutNode) => void;
+  closePane?: (pane: string, onWritten?: () => void) => void;
 }) {
   const tab = mainTab?.tab ?? null;
-  const ids = (mainTab?.sides ?? []).map(({ id }) => id);
-  const target = targetOf(tab, ids, arranged, gaveUp);
-  const next: View | null = target.kind === 'unknown' ? null : { tab, ...target };
-  const [last, setLast] = useState<View | null>(null);
-  // A dock that is drawn stays also while its one side screen gives its place to another.
-  const needsDock = next?.kind === 'dock' || (next === null && (ids.length > 1 || (ids.length === 1 && last?.tab === tab && last.kind === 'dock')));
+  const ids = page ? (mainTab?.sides ?? []).map(({ id }) => id) : [];
+  const target = targetOf(owner, tab, ids, arranged, gaveUp);
+  const [drawn, setDrawn] = useState<Drawing | null>(null);
+  const kept = drawn?.owner === owner && drawn.tab === tab ? drawn : null;
+  const measuring = target.kind === 'dock' ? target
+    : target.kind === 'unknown' && kept?.kind === 'dock' ? kept : null;
+  const latestDock = target.kind === 'unknown' && measuring && arranged.tab === tab && arranged.dock
+    && dockName(arranged.dock, ids) === measuring.name ? arranged.dock : measuring?.dock;
+  const needsDock = measuring !== null || (target.kind === 'unknown' && target.several);
   const snapshot = useScreenModule(needsDock ? tabDockModule : undefined);
   const part = snapshot.status === 'ready' ? snapshot.value : null;
-
-  const [front, setFront] = useState<{ tab: string | null; of: ArrangementToken; places: PanePlaces } | null>(null);
-  const sheet = next?.kind === 'dock' ? next.dock : null;
-  const idList = JSON.stringify(ids);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- each arrangement of a tab has a token of its own, also where the ids are the same
-  const token = useMemo<ArrangementToken>(() => ({ ids: idList }), [tab, sheet, idList]);
-  /** The arrangement that the dock could not draw. */
+  const name = measuring?.name;
+  // The identity survives size, query and selection changes that leave the same group tabs in front.
+  const token = useMemo<ArrangementToken>(() => ({ ids: JSON.stringify([owner, tab, name]) }), [owner, tab, name]);
+  const committed = useRef<{ token: ArrangementToken; target: DockTarget } | null>(null);
+  useInsertionEffect(() => {
+    committed.current = measuring && part ? { token, target: { ...measuring, dock: latestDock ?? null } } : null;
+    return () => { committed.current = null; };
+  });
   const [broke, setBroke] = useState<ArrangementToken | null>(null);
-  const onPlaces = useCallback((of: ArrangementToken, places: PanePlaces) => {
-    setFront(now => (now?.tab === tab && now.of === of && JSON.stringify(now.places) === JSON.stringify(places) ? now : { tab, of, places }));
-  }, [tab]);
-  /** Draws the maximize button of a pane, null while there is nothing to maximize. The function goes in as a value, not as an updater. */
-  const [corner, setCorner] = useState<((pane: string) => ReactNode) | null>(null);
-  const onCorner = useCallback((next: ((pane: string) => ReactNode) | null) => { setCorner(() => next); }, []);
-  const placed = next?.kind !== 'dock' || (part !== null && front?.tab === tab);
-  if (next && placed && !sameView(last, next)) setLast(next);
-  const kept = last?.tab === tab ? last : null;
-  const view = next && placed ? next : kept;
-  /** Also before the first places are there: the dock says them as it is drawn. */
-  const dock = next?.kind === 'dock' ? next.dock : view?.kind === 'dock' ? view.dock : undefined;
+  const onPlaces = useCallback((of: ArrangementToken, places: PanePlaces, corner: Corner | null = null) => {
+    const current = committed.current;
+    if (!current || current.token !== of) return;
+    setDrawn(now => now?.kind === 'dock' && now.token === of && now.corner === corner
+      && JSON.stringify(now.places) === JSON.stringify(places) ? now : { ...current.target, token: of, places, corner });
+    setBroke(now => now === of ? null : now);
+  }, []);
 
-  const placeOf = (pane: string): PanePlace | undefined => {
-    if (view?.kind === 'dock') return front?.tab === tab ? front.places[pane] : dock?.places[pane];
-    if (view === null) {
-      if (pane !== MAIN_PANE) return undefined;
-      return snapshot.status === 'failed' ? ALONE[MAIN_PANE] : dock?.places[MAIN_PANE];
-    }
-    return (view.kind === 'pair' ? pairPlaces(view.side) : ALONE)[pane] ?? { visible: false, lone: true, group: 0 };
-  };
-  const inFront = [MAIN_PANE, ...ids].filter(pane => placeOf(pane)?.visible);
-  let answered: DockAnswer = { kind: front ? 'old' : 'coming' };
-  if (snapshot.status === 'failed') answered = { kind: 'failed' };
-  else if (front?.of === token) answered = { kind: 'now', places: front.places };
-  else if (broke === token) answered = { kind: 'broke' };
-  const shown = Object.fromEntries([MAIN_PANE, ...ids].flatMap(pane => { const place = placeOf(pane); return place ? [[pane, place]] : []; }));
+  const dockFailed = needsDock && snapshot.status === 'failed';
+  const failed = dockFailed || (measuring !== null && broke === token);
+  let view = kept;
+  if (target.kind === 'one' || target.kind === 'pair') {
+    if (kept?.kind !== target.kind || kept.name !== target.name
+      || (target.kind === 'pair' && kept.kind === 'pair' && kept.share !== target.share)) view = target;
+  } else if (failed) {
+    view = kept ?? { kind: 'one', owner, tab, name: '' };
+  } else if (measuring && kept?.kind === 'dock' && kept.token === token && kept.dock !== latestDock) {
+    view = { ...kept, dock: latestDock ?? null };
+  }
+  if (view !== drawn) setDrawn(view);
+
+  const places = view?.kind === 'dock' ? view.places : view?.kind === 'pair' ? pairPlaces(view.side) : view ? ALONE : null;
+  const placeOf = (pane: string): PanePlace | undefined => places
+    ? places[pane] ?? { visible: false, lone: true, group: 0 }
+    : pane === MAIN_PANE ? latestDock?.places[pane] : undefined;
+  const shown = Object.fromEntries([MAIN_PANE, ...ids].flatMap(pane => {
+    const place = placeOf(pane);
+    return place ? [[pane, place]] : [];
+  }));
+  const inFront = Object.keys(shown).filter(pane => shown[pane].visible);
+  let answered: DockAnswer = { kind: view?.kind === 'dock' ? 'old' : 'coming' };
+  if (dockFailed) answered = { kind: 'failed' };
+  else if (failed) answered = { kind: 'broke' };
+  else if (view?.kind === 'dock' && view.token === token) answered = { kind: 'now', places: view.places };
   const settled = settledOf(target, answered, page, shown);
 
   // The one request for the focus is the kernel's (`focusRequest`): the pane may have no place yet, or stand behind another, and the dock brings it to the front.
@@ -127,19 +155,28 @@ export function usePanes({ mainTab, arranged, covered, gaveUp, page }: {
   });
 
   // The list can be a step behind the address: the dock hears of a pane once it has a place for it.
-  const requested = request && (!dock || request.pane === MAIN_PANE || dock.sheet.panes.some(({ id }) => id === request.pane)) ? request.pane : null;
+  const dock = latestDock;
+  const requested = target.kind !== 'dock' ? null
+    : request && (!dock || request.pane === MAIN_PANE || dock.sheet.panes.some(({ id }) => id === request.pane)) ? request.pane : null;
+
+  // A kept drawing is still focusable, but only the answer to the current target can edit its layout.
+  const canWrite = target.kind === 'pair'
+    || (target.kind === 'dock' && !failed && view?.kind === 'dock' && view.token === token);
 
   return {
+    resize: resize && !canWrite ? ignoreLayoutWrite : resize ?? null,
+    arrange: canWrite ? arrange : undefined,
+    closeDockPane: (canWrite && closePane) || ignoreLayoutWrite,
     kind: view?.kind ?? 'one',
     /** Identity of the currently drawn plain pair (tab and side id), null when no plain pair is shown. */
-    pair: view?.kind === 'pair' && view.tab !== null ? { tab: view.tab, side: view.side } : null,
+    pair: view?.kind === 'pair' && view.tab !== null ? { tab: view.tab, side: view.side, share: view.share } : null,
     placeOf, inFront,
-    dock: part && dock !== undefined ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, requested, onPlaces, onCorner } : null,
+    dock: part && measuring ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, requested, onPlaces } : null,
     token, onDockBroke: setBroke, loseFocus, onPersonActs,
     /** Of the card of a pane that the dock places. */
-    cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner,
-    loading: view === null && snapshot.status !== 'failed',
+    cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner: view?.kind === 'dock' ? view.corner : null,
+    loading: view === null,
     /** This tab needs the dock, and its code did not load. */
-    dockFailed: needsDock && snapshot.status === 'failed',
+    dockFailed,
   };
 }

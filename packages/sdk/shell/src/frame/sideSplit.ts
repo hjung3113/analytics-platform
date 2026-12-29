@@ -1,4 +1,4 @@
-import { createContext, type RefObject } from 'react';
+import { createContext, useLayoutEffect, useState, type RefObject } from 'react';
 import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH, useElementWidth } from '../board/layout';
 
 /** The first screen among the panes of a tab. Every other pane goes by its side id, which is never empty. */
@@ -36,11 +36,16 @@ export function useSideSplit(
   share: number,
   onShare: ((tab: string, side: string, share: number) => void) | null,
 ) {
+  const active = pair !== null;
+  const measuredWidth = useElementWidth(area, active);
+  const [measured, setMeasured] = useState(false);
+  if (!active && measured) setMeasured(false);
+  useLayoutEffect(() => { if (active) setMeasured(true); }, [active]);
   // The width inside the padding, so only the gap between the two is left to take off.
-  const width = useElementWidth(area, pair !== null);
+  const width = measured ? measuredWidth : 0;
   const track = width - GAP;
-  const stacked = drawnColumns(2, track + GRID_GAP) === 1;
-  const least = track > 0 ? Math.min(50, PANE_MIN_WIDTH / track * 100) : 50;
+  const stacked = track > 0 && drawnColumns(2, track + GRID_GAP) === 1;
+  const least = track > 0 ? Math.min(50, PANE_MIN_WIDTH / track * 100) : 0;
   const drawn = Math.max(least, Math.min(100 - least, share));
   return {
     stacked,

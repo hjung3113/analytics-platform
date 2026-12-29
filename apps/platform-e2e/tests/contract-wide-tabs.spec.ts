@@ -167,6 +167,78 @@ test('도크 탭에서 Delete로 닫아 두 화면이 되면 포커스가 body�
   await expect(card(page, 'p1')).toBeFocused();
 });
 
+/**
+ * Opens the page menu of the first screen, scrolls that screen, and from then on notes every moment in which it is hidden or the splitter shows another width.
+ * A screen that comes back takes the focus, which closes the menu: only a step that brings none in keeps it open.
+ */
+async function busyFirst(page: Page) {
+  const first = card(page, '');
+  await loaded(first);
+  await first.getByRole('button', { name: '더보기', exact: true }).first().click();
+  const menu = page.getByRole('group', { name: '기타 페이지 동작', exact: true });
+  await expect(menu).toBeVisible();
+  await expect(async () => {
+    await first.evaluate(element => { element.scrollTop = 120; });
+    await page.waitForTimeout(300);
+    expect(await first.evaluate(element => element.scrollTop)).toBe(120);
+  }).toPass();
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { seen: string[] }).seen = seen;
+    new MutationObserver(records => {
+      for (const { target, attributeName, oldValue } of records) {
+        const element = target as HTMLElement;
+        if (attributeName === 'hidden' && element.id === 'platform-main') seen.push('hidden');
+        if (attributeName === 'aria-valuenow' && element.getAttribute('aria-label') === '두 화면 너비 조절') seen.push(`width ${oldValue}`);
+      }
+    }).observe(document.body, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden', 'aria-valuenow'] });
+  });
+  return async (menuOpen: boolean) => {
+    if (menuOpen) await expect(menu).toBeVisible();
+    expect([await first.evaluate(element => element.scrollTop), await page.evaluate(() => (window as unknown as { seen: string[] }).seen)]).toEqual([120, []]);
+    if (menuOpen) await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+  };
+}
+const closeOf = (page: Page, id: string) => card(page, id).getByRole('button', { name: '옆 화면 닫기', exact: true });
+
+test('너비를 바꾼 두 화면이 셋이 되는 동안 첫 화면은 가려지지 않고 스크롤과 두 화면의 너비가 그대로다 (#4978)', async ({ page }) => {
+  await open(page, 3, THREE);
+  await closeOf(page, 'p2').click();
+  const splitter = page.getByRole('separator', { name: '두 화면 너비 조절', exact: true });
+  await splitter.focus();
+  for (let press = 0; press < 3; press += 1) await page.keyboard.press('ArrowRight');
+  await expect(splitter).not.toHaveAttribute('aria-valuenow', '50');
+  const unchanged = await busyFirst(page);
+  await page.goBack();
+  await expect(heading(page, 'p2')).toBeVisible();
+  await unchanged(false);
+});
+
+test('쌓인 세 화면이 둘이 되어도 첫 화면의 열린 메뉴가 남고, 최대화했다 닫은 화면이 뒤로 가기로 돌아와도 첫 화면은 가려지지 않는다 (#4978)', async ({ page }) => {
+  await open(page, 3, split('column', group('p0'), group('p1'), group('p2')));
+  await closeOf(page, 'p2').click();
+  await expect(card(page, 'p2')).toHaveCount(0);
+  await page.goBack();
+  await expect(heading(page, 'p2')).toBeVisible();
+  await dock(page).evaluate(element => { (element as HTMLElement & { wasHere?: boolean }).wasHere = true; });
+  const afterClose = await busyFirst(page);
+  await page.goForward();
+  await expect(card(page, 'p2')).toHaveCount(0);
+  await expect(paneTab(page, 'p1')).toBeAttached();
+  expect(await dock(page).evaluate(element => (element as HTMLElement & { wasHere?: boolean }).wasHere)).toBe(true);
+  await afterClose(true);
+
+  await card(page, 'p1').locator('[data-pane-maximize]').click();
+  await expect(card(page, '')).toBeHidden();
+  await closeOf(page, 'p1').click();
+  await expect(card(page, '')).toBeVisible();
+  const afterBack = await busyFirst(page);
+  await page.goBack();
+  await expect(heading(page, 'p1')).toBeVisible();
+  await afterBack(false);
+});
+
 test('탭을 다른 칸으로 끌어 옮겨도 화면은 같은 요소이고, 놓을 자리가 카드 위에 보인다', async ({ page }, testInfo) => {
   await open(page, 3, THREE);
   await loaded(card(page, 'p2'));
