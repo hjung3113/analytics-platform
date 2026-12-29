@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ChevronDown, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, isAnswered, periodHours, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
@@ -6,7 +6,7 @@ import {
   declaredWorkspace, tabs, usePageKeyRules, useTimelineView, type TimelineView,
 } from '@ap/components';
 import { useI18n, useMenuQuery, useMessages, usePageParam, usePlatformSelector, useProtectedChunks, useQueryContext, type QueryState } from '@ap/kernel';
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, useFocusHome } from '@ap/ui';
 import { DEFAULT_MCC_BASIS, MCC_BASES, MCC_BASIS_KEY, isMccScreenBasis, type MccScreenBasis } from './basis';
 import { mcc, type MccSummaryRow } from './endpoints';
 import { MCC_MESSAGES } from './messages';
@@ -45,25 +45,10 @@ function MccBody() {
 
 function MccRead({ owner, period }: { owner: string; period: QueryPeriod | null }) {
   const query = useMenuQuery(mcc.summary, {});
-  const { refetch, response, status } = query;
-  const resultRef = useRef<HTMLDivElement>(null);
-  const refresh = useCallback(() => {
-    resultRef.current?.focus({ preventScroll: true });
-    refetch();
-  }, [refetch]);
-  useLayoutEffect(() => {
-    // A refresh button can disappear with its answer. Transfer focus only while the result still owns it.
-    const result = resultRef.current;
-    if (!result || document.activeElement !== result || status === 'refreshing' || status === 'loading') return;
-    const notice = result.querySelector<HTMLElement>('[role="status"], [role="alert"]');
-    if (notice) {
-      notice.tabIndex = -1;
-      notice.focus({ preventScroll: true });
-    }
-  }, [status, response]);
-  return <div ref={resultRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
-    {period && response?.outcome !== 'forbidden'
-      ? <MccQuery owner={owner} period={period} query={{ ...query, refetch: refresh }} />
+  const resultHome = useFocusHome<HTMLDivElement>();
+  return <div className="flex min-h-0 flex-1 flex-col" {...resultHome}>
+    {period && query.response?.outcome !== 'forbidden'
+      ? <MccQuery owner={owner} period={period} query={query} />
       : <QueryView query={query} fill>{() => null}</QueryView>}
   </div>;
 }
@@ -71,7 +56,9 @@ function MccRead({ owner, period }: { owner: string; period: QueryPeriod | null 
 function SummaryUnavailable({ refresh, busy }: { refresh: () => void; busy: boolean }) {
   const m = useMessages(MCC_MESSAGES);
   return <StateMessage icon={<TriangleAlert className="size-4" aria-hidden />} tone="warning" title={m('malformedSummary')}
-    action={<Button type="button" variant="outline" size="toolbar" disabled={busy} onClick={refresh}>{m('refreshSummary')}</Button>} />;
+    action={<Button type="button" variant="outline" size="toolbar" aria-disabled={busy || undefined}
+      className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+      onClick={() => { if (!busy) refresh(); }}>{m('refreshSummary')}</Button>} />;
 }
 
 function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod; query: QueryState<readonly MccSummaryRow[]> }) {
@@ -184,7 +171,6 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const m = useMessages(MCC_MESSAGES);
   const { lang, t } = useI18n();
   const rawBasis = usePageParam(MCC_BASIS_KEY);
-  const statusRef = useRef<HTMLDivElement>(null);
   const basis = rawBasis && isMccScreenBasis(rawBasis) ? rawBasis : DEFAULT_MCC_BASIS;
   const layers = useTimelineLayers(parts, summary, domain, owner, basis, lang);
   const failures = useMemo(() => describeFailures(layers.failures), [layers.failures]);
@@ -211,7 +197,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
     [seconds % 60, 'seconds'],
   ] as const;
   const duration = span.flatMap(([n, unit]) => n ? [m(unit, { count: formatNumber(n, lang) })] : []).join(' ');
-  const status = <div ref={statusRef} role="status" tabIndex={-1} className="mb-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
+  const status = <div role="status" className="mb-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
     <span>{m('period', { ...statusTimes(period.fromMs, period.toMs), duration })}</span>
     <span>{m(count === 1 ? 'oneMotion' : 'count', { count: formatNumber(count, lang) })}</span>
     <DataTrustIndicator trust={response.trust} assessments={response.assessments} showWithoutTrust />
@@ -237,10 +223,9 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
         {first.response.message === 'chunk_version_changed'
           ? <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
               title={m('changedChunk')} action={<Button type="button" variant="outline" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button>} />
-          : <OutcomeView compact response={first.response} onRetry={() => {
-              statusRef.current?.focus({ preventScroll: true });
-              windows.forEach(({ key }) => retry(key));
-            }}>{() => null}</OutcomeView>}
+          : <OutcomeView compact response={first.response} onRetry={() => windows.forEach(({ key }) => retry(key))}>
+              {() => null}
+            </OutcomeView>}
         <WindowDisclosure label={m('failedWindows')} accessibleName={`${m('failedWindows')} · ${describeWindow(first)}`}>
           {windows.map(window => <li key={window.key}>
             {describeWindow(window)}
