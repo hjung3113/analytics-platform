@@ -1,10 +1,10 @@
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
-const focusByDocument = new WeakMap<Document, { key?: Event }>();
+const focusByDocument = new WeakMap<Document, { key: Event | undefined }>();
 
 /** Remembers the navigation key that is moving the focus now, for as long as that key can still move it. */
 export function trackNameTagFocus(doc: Document) {
   if (focusByDocument.has(doc)) return;
-  const state: { key?: Event } = {};
+  const state: { key: Event | undefined } = { key: undefined };
   focusByDocument.set(doc, state);
   (doc.defaultView ?? doc).addEventListener('keydown', event => {
     state.key = navigationKeys.has((event as KeyboardEvent).key) ? event : undefined;
