@@ -50,14 +50,14 @@ describe('the bars of a folded group', () => {
     const open = of(fold()), shut = of(fold('pm')), at = { ...frame, rowHeight };
     expect(rowBars(open, 1).count).toBe(0); expect(drawStrip(open, paint, frame).lines.filter(line => line.row === 2)).toHaveLength(3);
     expect(rowBars(shut, 1).count).toBe(2); expect(barsIn(shut, 0, 100)).toHaveLength(2);
-    const { lines, pixels, width } = drawStrip(shut, paint, at), bands = bandsOf(lines);
+    const strip = drawStrip(shut, paint, at), { lines, pixels, width } = strip, bands = bandsOf(lines);
     expect(lines.filter(line => line.row === 1)).toHaveLength(lineCount);
     for (const [y, overlap, outside] of samples) {
       const band = bands.find(band => y >= band.top && y < band.top + band.height);
       for (const [x, bar] of [[15, overlap], [5, outside]] as const) {
         const pixel = Math.max(0, ...band?.lines.map(line => pixels[line * width + x] ?? 0) ?? []);
         expect(pixel).toBe(bar === null ? 0 : bar + 2);
-        expect(barAt(shut, paint, at, x, y)?.bar ?? null).toBe(bar);
+        expect(barAt(strip, x, y)?.bar ?? null).toBe(bar);
       }
     }
     expect([0, 1].map(bar => {

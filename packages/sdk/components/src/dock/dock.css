@@ -53,6 +53,7 @@
 .ap-dock .dv-tab { color: var(--color-text-secondary); user-select: none; }
 .ap-dock .dv-active-tab { color: var(--color-text-primary); }
 .ap-dock .dv-content-container { position: relative; min-height: 0; flex: 1 1 auto; }
+.ap-dock [data-dock-parking] { position: absolute; inset: 0; opacity: 0; clip-path: inset(50%); pointer-events: none; }
 .ap-dock .dv-render-overlay { position: absolute; inset: 0; }
 .ap-dock .dv-render-overlay:not(:has(> [data-dock-visible="true"])) { visibility: hidden; pointer-events: none; }
 .ap-dock [data-dock-native-target] { position: absolute; z-index: 22; pointer-events: none; background-color: var(--color-accent-primary-soft); border: 2px solid transparent; }

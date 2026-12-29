@@ -1,9 +1,65 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as indexed from '../../../itemAt';
-import { bandsOf, barAt, barBox, barSpan, drawStrip, enoughInView, rowBars, type Strip, type StripFrame } from '../timelineStrip';
-import { layoutTimeline } from '../timelineLayout';
+import { itemAt } from '../../../itemAt';
+import { pieceGapTrim, timelineRowInset } from '../../chartMarks';
+import { bandsOf, barAt, barBox, barSpan, drawStrip, enoughInView, firstAt, isSplit, LEAST_LINE, rowBars, type Strip, type StripFrame, type StripLine } from '../timelineStrip';
+import { foldPlacements, foldRows } from '../timelineFold';
+import { layoutTimeline, MOST_COLORS, type TimelineLayout } from '../timelineLayout';
 import { firstFocus } from '../timelineFocus';
 import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
+
+/** Palette-order painter for Rule 5, with the same minimum span at both edges. */
+function oldDrawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: StripFrame): Strip {
+  const width = Math.round(frame.width * frame.dpr), lines: StripLine[] = [];
+  const colors = layout.chunks.map(({ chunk }) => paint.colorOf.get(chunk.key));
+  const first = Math.max(0, Math.floor(frame.scroll / frame.rowHeight)), last = Math.min(layout.rows.length, Math.ceil((frame.scroll + frame.height) / frame.rowHeight));
+  let pixels = new Uint8Array((last - first) * width);
+  const box = (row: number, line: number, count: number) => {
+    const inset = Math.round(timelineRowInset(frame.rowHeight) * frame.dpr);
+    const top = Math.round((row * frame.rowHeight - frame.scroll) * frame.dpr) + inset, height = Math.max(1, Math.round(((row + 1) * frame.rowHeight - frame.scroll) * frame.dpr) - inset - top);
+    if (count === 1) return { top, height };
+    const from = Math.round(height * line / count), to = Math.round(height * (line + 1) / count);
+    return { top: top + from, height: Math.max(1, to - from - (line + 1 < count ? 1 : 0)) };
+  };
+  const add = (row: number, line: number, count: number) => {
+    const at = lines.length * width;
+    if (at + width > pixels.length) { const more = new Uint8Array(Math.max(at + width, pixels.length * 2)); more.set(pixels); pixels = more; }
+    pixels.fill(0, at, at + width); lines.push({ row, line, count, ...box(row, line, count) });
+    return at;
+  };
+  const [viewFrom, viewTo] = frame.view, { dpr } = frame, scale = width / (viewTo - viewFrom), least = Math.round(1.5 * dpr), edge = width - least;
+  for (let row = first; row < last; row++) {
+    const bars = rowBars(layout, row), whole = add(row, 0, 1), splits = frame.rowHeight >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
+    const { count, start: starts, end: ends, chunk: chunks, bar: numbers, lines: shares } = bars;
+    let color: Uint8Array | undefined, chunkOfColor = -1, lastFrom = 0, lastTo = 0, lastValue = 0;
+    for (let i = firstAt(bars, viewFrom); i < count; i++) {
+      const start = starts[i] ?? 0; if (start > viewTo) break;
+      const end = ends[i] ?? 0; if (end < viewFrom) continue;
+      const chunk = chunks[i] ?? 0; if (chunk !== chunkOfColor) { color = colors[chunk]; chunkOfColor = chunk; }
+      const value = Math.min(MOST_COLORS - 1, color ? color[numbers[i] ?? 0] ?? 0 : 0) + 1;
+      const at = Math.round((start - viewFrom) * scale), length = Math.round((end - viewFrom) * scale) - at, from = at < edge ? at : edge;
+      const to = Math.min(width, Math.max(least, from + (length <= least ? least : Math.max(least, length - pieceGapTrim(length / dpr) * dpr)))), left = Math.max(0, from);
+      let line = whole;
+      if (splits && isSplit(frame.rowHeight, shares[i] ?? 1)) {
+        const share = shares[i] ?? 1, key = share * 256 + itemAt(bars.line, i); split ??= new Map();
+        line = split.get(key) ?? add(row, itemAt(bars.line, i), share); split.set(key, line);
+      } else {
+        if (value <= lastValue && left >= lastFrom && to <= lastTo) continue;
+        lastFrom = left; lastTo = to; lastValue = value;
+      }
+      for (let x = line + left, stop = line + to; x < stop; x++) if ((pixels[x] ?? 0) < value) pixels[x] = value;
+    }
+  }
+  return { width, lines, pixels, layout, paint, frame, spare: null, whole: true } as Strip;
+}
+
+function withEmphasis(t: ReturnType<typeof timeline>, ...indices: number[]) {
+  const max = Math.max(0, ...indices), set = new Set(indices);
+  const palette = Array.from({ length: max + 1 }, (_, i) => ({
+    colorToken: 'chart-series-1' as const, label: `c${i}`, emphasis: set.has(i),
+  }));
+  return { layout: t.layout, paint: { ...t.paint, palette } as TimelinePaint };
+}
 
 type Bar = [id: string, start: number, end: number, color?: number, row?: number];
 /** One chunk around the default view, on two rows. */
@@ -20,7 +76,7 @@ function picture({ layout, paint }: ReturnType<typeof timeline>, at = frame(), r
   const { lines, pixels, width } = drawStrip(layout, paint, at);
   return lines.map((line, i) => ({ ...line, text: [...pixels.subarray(i * width, (i + 1) * width)].map(v => v ? v - 1 : '.').join('') })).filter(line => line.row === row);
 }
-const idAt = ({ layout, paint }: ReturnType<typeof timeline>, x: number, y: number, at = frame()) => { const hit = barAt(layout, paint, at, x, y); return hit && hit.chunk.barId(hit.bar); };
+const idAt = ({ layout, paint }: ReturnType<typeof timeline>, x: number, y: number, at = frame()) => { const hit = barAt(drawStrip(layout, paint, at), x, y); return hit && hit.chunk.barId(hit.bar); };
 
 describe('bars that overlap in one row', () => {
   const two = timeline(['long', 0, 40], ['inside', 10, 20, 1], ['alone', 60, 90]);
@@ -49,7 +105,10 @@ describe('bars that overlap in one row', () => {
     expect(picture(two, frame({ rowHeight: 8 }))).toHaveLength(3);
     const [only, ...rest] = picture(two, frame({ rowHeight: 7 }));
     expect(rest).toEqual([]);
-    expect(only?.text.slice(0, 41)).toBe(`${'0'.repeat(10)}${'1'.repeat(9)}${'0'.repeat(20)}..`);
+    // px 19 is lit by `long` ([0, 40]) and equally 100% covered by `inside` ([10, 20], trimmed px), so higher palette 1 wins px 19.
+    expect(only?.text.slice(0, 41)).toBe(`${'0'.repeat(10)}${'1'.repeat(10)}${'0'.repeat(19)}..`);
+    // Emphasis only competes inside its span, so trimmed px 19 shows the long bar.
+    expect(picture(withEmphasis(two, 1), frame({ rowHeight: 7 }))[0]?.text.slice(0, 41)).toBe(`${'0'.repeat(10)}${'1'.repeat(9)}${'0'.repeat(20)}..`);
   });
 });
 
@@ -138,9 +197,9 @@ describe('groups of two and of three overlapping bars in one row', () => {
     return rows;
   }
   it.each([24, 16, 13, 30.5])('are each seen where the pointer finds them, on a row of %s px', rowHeight => {
-    const at = frame({ rowHeight }), rows = seen(at), found = new Set<string>();
+    const at = frame({ rowHeight }), strip = drawStrip(mixed.layout, mixed.paint, at), rows = seen(at), found = new Set<string>();
     for (const [y, text] of rows) for (let x = 0; x < 100; x++) {
-      const hit = barAt(mixed.layout, mixed.paint, at, x + 0.5, y + 0.5);
+      const hit = barAt(strip, x + 0.5, y + 0.5);
       expect(text[x]).toBe(hit ? String(mixed.paint.colorOf.get('k')![hit.bar]) : '.'); if (hit) found.add(hit.chunk.barId(hit.bar));
     }
     expect([...found].sort()).toEqual(['a', 'alone', 'b', 'c', 'd', 'e']);
@@ -179,21 +238,487 @@ describe('the edge of what can be shown', () => {
       return { key: String(i), from: i, to: i + 1, carried: i === 1 ? 1 : 0, start: start === null ? none : Float64Array.of(start), end: start === null ? none : Float64Array.of(start + 1), barId: () => `of ${start}` };
     });
     const layout = layoutTimeline({ revision: 'r', domain: [0, 65_537], chunks }, { rows: [{ id: 'a', label: 'A' }], placements: new Map(chunks.map(chunk => [chunk.key, { row: new Uint32Array(chunk.start.length) }])) });
-    expect(barAt(layout, { palette: [], colorOf: new Map() }, frame({ view: [65_500, 65_537] }), 99, 12)?.chunk.key).toBe('65536');
+    expect(barAt(drawStrip(layout, { palette: [], colorOf: new Map() }, frame({ view: [65_500, 65_537] })), 99, 12)?.chunk.key).toBe('65536');
   });
 });
 
 describe('bars that share a pixel', () => {
+  it.each([1, 1.25, 2])('lets an emphasized bar compete at the left edge at %s px per px', dpr => {
+    const mixed = withEmphasis(timeline(['edge', -1, 0, 0], ['inside', 0, 20, 1]), 0);
+    const at = frame({ rowHeight: 4, dpr });
+    const { pixels } = drawStrip(mixed.layout, mixed.paint, at);
+    for (let px = 0; px < Math.round(1.5 * dpr); px++) {
+      expect(pixels[px]).toBe(1);
+      expect(idAt(mixed, (px + 0.5) / dpr, 2, at)).toBe('edge');
+    }
+  });
+
   const packed = timeline(['grey', 50, 50.1], ['marked', 50.2, 50.3, 3], ['later', 50.4, 50.5]);
   it('show the higher palette number, whatever their order', () => {
     expect(picture(packed, frame({ rowHeight: 4 }))[0]?.text.slice(49, 53)).toBe('.33.');
   });
   it('keep the higher number where a later bar with a lower one overlaps only a part', () => {
+    // The last pixel of `marked` is left free for a gap only where nobody competes for it: here both cover it whole.
     const partly = timeline(['marked', 10, 30, 3], ['later', 20, 50]);
-    expect(picture(partly, frame({ rowHeight: 4 }))[0]?.text.slice(9, 51)).toBe(`.${'3'.repeat(19)}${'0'.repeat(20)}..`);
+    expect(picture(partly, frame({ rowHeight: 4 }))[0]?.text.slice(9, 51)).toBe(`.${'3'.repeat(20)}${'0'.repeat(19)}..`);
   });
   it('are answered by the one whose colour is on top', () => {
     expect(idAt(packed, 50.5, 2, frame({ rowHeight: 4 }))).toBe('marked');
+  });
+
+  it('shows Process on a day-wide row mixing long Process with short Stabilize and Purge bars', () => {
+    const DAY = 24 * 3_600_000, S = 1000;
+    const starts: number[] = [], ends: number[] = [], colors: number[] = [];
+    for (let t = 0; t + 131 * S <= DAY; t += 131 * S) {
+      starts.push(t, t + 120 * S, t + 123 * S);
+      ends.push(t + 120 * S, t + 123 * S, t + 131 * S);
+      colors.push(0, 2, 1); // 0=Process (120s), 2=Purge (3s, highest index), 1=Stabilize (8s)
+    }
+    const chunk: TimelineChunk = { key: 'k', from: 0, to: DAY, carried: 0, start: Float64Array.from(starts), end: Float64Array.from(ends), barId: i => `b${i}` };
+    const layout = layoutTimeline({ revision: 'r', domain: [0, DAY], chunks: [chunk] }, { rows: [{ id: 'pm1', label: 'PM1' }], placements: new Map([['k', { row: new Uint32Array(starts.length) }]]) });
+    const paint = {
+      palette: [
+        { colorToken: 'chart-series-4' as const, label: 'Process', emphasis: false },
+        { colorToken: 'chart-series-3' as const, label: 'Stabilize', emphasis: false },
+        { colorToken: 'chart-series-5' as const, label: 'Purge', emphasis: false },
+      ],
+      colorOf: new Map([['k', Uint8Array.from(colors)]]),
+    } as TimelinePaint;
+    const strip = drawStrip(layout, paint, { view: [0, DAY], width: 1229, height: 24, scroll: 0, rowHeight: 12, dpr: 2 });
+    let processPx = 0, purgePx = 0, nonEmpty = 0;
+    for (let x = 0; x < strip.width; x++) {
+      const v = strip.pixels[x] ?? 0;
+      if (v) nonEmpty++;
+      if (v === 1) processPx++;
+      if (v === 3) purgePx++;
+    }
+    expect(processPx / nonEmpty).toBeGreaterThan(0.85);
+    expect(purgePx / nonEmpty).toBeLessThan(0.01);
+  });
+
+  it('scores a bar in every pixel it really covers, even outside its rounded or trimmed span', () => {
+    const at = frame({ rowHeight: 4 });
+    // Start edge: long (color 0) covers 45% of px 50 but its rounded span starts at px 51; short (color 4) covers 10% and lights px 50.
+    const startEdge = timeline(['short', 50.0, 50.1, 4], ['long', 50.55, 60.0, 0]);
+    expect(picture(startEdge, at)[0]?.text.slice(49, 53)).toBe('.000');
+    expect(idAt(startEdge, 50.05, 2, at)).toBe('long');
+    expect(idAt(startEdge, 50.8, 2, at)).toBe('long');
+    // Alone, px 50 stays unlit and barAt returns null.
+    const startAlone = timeline(['long', 50.55, 60.0, 0]);
+    expect(picture(startAlone, at)[0]?.text.slice(49, 53)).toBe('..00');
+    expect(idAt(startAlone, 50.8, 2, at)).toBeNull();
+
+    // End edge: long (color 0) covers 45% of px 50 but its span ends at px 49; short (color 4) covers 10% and lights px 50.
+    const endEdge = timeline(['long', 40.0, 50.45, 0], ['short', 50.45, 50.55, 4]);
+    expect(picture(endEdge, at)[0]?.text.slice(48, 53)).toBe('0.04.');
+    expect(idAt(endEdge, 49.5, 2, at)).toBeNull();
+    expect(idAt(endEdge, 50.5, 2, at)).toBe('long');
+    expect(idAt(endEdge, 51.5, 2, at)).toBe('short');
+
+    // Trimmed px: long (color 0) covers 100% of trimmed px 19; short (color 4) covers 60% and lights px 19.
+    const trimmed = timeline(['long', 0, 20, 0], ['short', 19.4, 20, 4]);
+    expect(picture(trimmed, at)[0]?.text.slice(18, 22)).toBe('004.');
+    expect(idAt(trimmed, 19.5, 2, at)).toBe('long');
+    const trimmedAlone = timeline(['long', 0, 20, 0]);
+    expect(picture(trimmedAlone, at)[0]?.text.slice(18, 21)).toBe('0..');
+    expect(idAt(trimmedAlone, 19.5, 2, at)).toBeNull();
+
+    // Crossing split lines: an unlit waiting score on whole (a, color 0) must not beat or erase a lit px on a split line (b, color 4).
+    const cross = timeline(['a', 0, 19.45, 0], ['b', 19.45, 19.55, 4], ['c', 19.5, 19.6, 2]);
+    const crossFrame = frame({ rowHeight: 24 });
+    const strip = drawStrip(cross.layout, cross.paint, crossFrame);
+    for (const band of bandsOf(strip.lines)) {
+      const merged = Array.from({ length: strip.width }, (_, x) => {
+        let best = 0, bestScore = 0;
+        for (const l of band.lines) {
+          const idx = l * strip.width + x, v = strip.pixels[idx] ?? 0;
+          if (!v) continue;
+          const s = strip.scores[idx] ?? 0;
+          if (!best || s > bestScore || (s === bestScore && v > best)) { best = v; bestScore = s; }
+        }
+        return best ? String(best - 1) : '.';
+      }).join('');
+      for (let y = band.top; y < band.top + band.height; y++) {
+        for (let x = 18; x < 22; x++) {
+          const hit = barAt(strip, x + 0.5, y + 0.5);
+          expect(merged[x]).toBe(hit ? String(cross.paint.colorOf.get('k')![hit.bar]) : '.');
+        }
+      }
+    }
+    // At px 19 on the upper split line, b (color 4) is drawn and hit; at unlit trimmed px 18, nothing is drawn or hit.
+    expect(idAt(cross, 18.5, 5, crossFrame)).toBeNull();
+    expect(idAt(cross, 19.5, 5, crossFrame)).toBe('b');
+  });
+
+  it('Rule 1: the single bar covering more of a pixel wins, equal cover goes to the higher palette number', () => {
+    // Longer lower-index bar beats shorter higher-index bar on real cover, while on least-width px 51 higher index wins.
+    const dominant = timeline(['shortHi', 50, 50.2, 4], ['longLo', 50.2, 50.9, 0]);
+    expect(picture(dominant, frame({ rowHeight: 4 }))[0]?.text.slice(49, 53)).toBe('.04.');
+    // Single bar cover (not summed): one bar of 25 (color 0) beats two bars of 20 each (color 1).
+    const singleBar = timeline(['lo1', 0, 20, 1], ['mid', 20, 45, 0], ['lo2', 45, 65, 1]);
+    expect(picture(singleBar, frame({ width: 1, rowHeight: 4 }))[0]?.text).toBe('0');
+    // Equal cover in either order goes to the higher palette number.
+    const tieA = timeline(['lo', 0, 20, 1], ['hi', 20, 40, 3]);
+    const tieB = timeline(['hi', 0, 20, 3], ['lo', 20, 40, 1]);
+    expect(picture(tieA, frame({ width: 1, rowHeight: 4 }))[0]?.text).toBe('3');
+    expect(picture(tieB, frame({ width: 1, rowHeight: 4 }))[0]?.text).toBe('3');
+  });
+
+  it('Rule 1 & 2: a widened least-width bar never beats real cover, keeps least width alone, and pieceGapTrim stays empty alone', () => {
+    // [50, 50.2] (color 4) is widened to [50, 52), so px 51 is least-width only; [51, 51.4] (color 0) really covers px 51.
+    const leastLoses = timeline(['shortHi', 50, 50.2, 4], ['realLo', 51, 51.4, 0]);
+    expect(picture(leastLoses, frame({ rowHeight: 4 }))[0]?.text.slice(49, 54)).toBe('.400.');
+    // Two least-width-only bars at px 51: higher palette number wins.
+    const bothLeast = timeline(['a', 50, 50.1, 1], ['b', 50.1, 50.2, 4]);
+    expect(picture(bothLeast, frame({ rowHeight: 4 }))[0]?.text.slice(51, 52)).toBe('4');
+    // Alone, a short bar keeps its least width.
+    const alone = timeline(['short', 50, 50.1, 2]);
+    expect(picture(alone, frame({ rowHeight: 4 }))[0]?.text.slice(49, 53)).toBe('.22.');
+    // pieceGapTrim leaves px 19 empty alone, and lets another bar fill it when present.
+    const gapEmpty = timeline(['a', 0, 20, 0], ['b', 20, 40, 1]);
+    expect(picture(gapEmpty, frame({ rowHeight: 4 }))[0]?.text.slice(18, 22)).toBe('0.11');
+    const gapFilled = timeline(['a', 0, 20, 0], ['fill', 19, 20, 2], ['b', 20, 40, 1]);
+    expect(picture(gapFilled, frame({ rowHeight: 4 }))[0]?.text.slice(18, 22)).toBe('0211');
+  });
+
+  it('Rule 1 & 3: an emphasis colour beats ordinary cover (least width included), and the higher emphasis wins', () => {
+    const emph = withEmphasis(timeline(['long', 50, 50.9, 4], ['mark', 50.0, 50.05, 1]), 1);
+    expect(picture(emph, frame({ rowHeight: 4 }))[0]?.text.slice(49, 53)).toBe('.11.');
+    // Emphasis least-width at px 51 beats ordinary real cover at px 51.
+    const emphLeast = withEmphasis(timeline(['mark', 50, 50.1, 1], ['real', 51, 51.9, 4]), 1);
+    expect(picture(emphLeast, frame({ rowHeight: 4 }))[0]?.text.slice(49, 54)).toBe('.114.');
+    // Higher emphasis wins regardless of order or length.
+    const twoEmph = withEmphasis(timeline(['hi', 50, 50.05, 3], ['lo', 50.05, 50.9, 1]), 1, 3);
+    expect(picture(twoEmph, frame({ rowHeight: 4 }))[0]?.text.slice(49, 53)).toBe('.33.');
+    const twoEmphRev = withEmphasis(timeline(['lo', 50, 50.45, 1], ['hi', 50.45, 50.5, 3]), 1, 3);
+    expect(picture(twoEmphRev, frame({ rowHeight: 4 }))[0]?.text.slice(49, 53)).toBe('.33.');
+  });
+
+  it('Rule 4: barAt returns the bar that won the pixel, and agrees with crossing split lines', () => {
+    const at = frame({ rowHeight: 4 });
+    // Longer lower-index bar beats shorter higher-index bar at px 50; on least-width px 51, higher index wins.
+    const dominant = timeline(['shortHi', 50, 50.2, 4], ['longLo', 50.2, 50.9, 0]);
+    expect(idAt(dominant, 50.1, 2, at)).toBe('longLo');
+    expect(idAt(dominant, 50.5, 2, at)).toBe('longLo');
+    expect(idAt(dominant, 51.5, 2, at)).toBe('shortHi');
+    // Widened bar loses to real cover at px 51.
+    const leastLoses = timeline(['shortHi', 50, 50.2, 4], ['realLo', 51, 51.4, 0]);
+    expect(idAt(leastLoses, 51.5, 2, at)).toBe('realLo');
+    // Equal rank (same colour, same cover): later bar wins.
+    const equalRank = timeline(['first', 50, 52, 0], ['second', 50, 52, 0]);
+    expect(idAt(equalRank, 50.5, 2, at)).toBe('second');
+    // Emphasis beats ordinary cover in barAt too.
+    const emph = withEmphasis(dominant, 4);
+    expect(idAt(emph, 50.5, 2, at)).toBe('shortHi');
+    // Crossing split lines: least-width bar on whole (color 4) crosses real-cover bar on split line (color 1, emphasis vs ordinary).
+    const crossing = withEmphasis(timeline(['alone', 9, 9.2, 4], ['ovA', 10, 20, 1], ['ovB', 12, 18, 2]), 2);
+    const crossFrame = frame({ rowHeight: 24 });
+    const strip = drawStrip(crossing.layout, crossing.paint, crossFrame);
+    for (const band of bandsOf(strip.lines)) {
+      const merged = Array.from({ length: strip.width }, (_, x) => {
+        let best = 0, bestScore = 0;
+        for (const l of band.lines) {
+          const idx = l * strip.width + x, s = strip.scores?.[idx] ?? 0, v = strip.pixels[idx] ?? 0;
+          if (s > bestScore || (s === bestScore && v > best)) { best = v; bestScore = s; }
+        }
+        return best ? String(best - 1) : '.';
+      }).join('');
+      for (let y = band.top; y < band.top + band.height; y++) {
+        for (let x = 9; x < 14; x++) {
+          const hit = barAt(strip, x + 0.5, y + 0.5);
+          expect(merged[x]).toBe(hit ? String(crossing.paint.colorOf.get('k')![hit.bar]) : '.');
+        }
+      }
+    }
+  });
+
+  it.each([1, 2])('Rule 5: one-colour rows and single-colour pixels match old drawStrip pixel for pixel at dpr %s', dpr => {
+    const oneColor = timeline(
+      ['a', 0, 20, 2], ['b', 20, 40, 2], ['c', 50, 50.1, 2], ['d', 50.4, 50.5, 2], ['e', 55, 65, 2], ['f', 58, 62, 2], ['end', 99.8, 100, 2],
+      ['r1a', 10, 30, 1, 1], ['r1b', 15, 25, 1, 1], ['r1c', 80, 80.2, 1, 1],
+    );
+    const disjoint = timeline(['a', 0, 10, 0], ['b', 20, 30, 1], ['c', 40, 40.1, 2], ['d', 60, 75, 3], ['e', 99.9, 100, 4]);
+    for (const data of [oneColor, disjoint]) {
+      for (const rowHeight of [24, 7, 2]) {
+        const at = frame({ dpr, rowHeight });
+        const next = drawStrip(data.layout, data.paint, at);
+        const old = oldDrawStrip(data.layout, data.paint, at);
+        const size = old.width * old.lines.length;
+        expect(next.lines).toEqual(old.lines);
+        expect([...next.pixels.subarray(0, size)]).toEqual([...old.pixels.subarray(0, size)]);
+      }
+    }
+  });
+
+  it.each([1, 2])('Rule 5: scroll reuse and partial strips match fresh drawStrip at dpr %s', dpr => {
+    const multi = withEmphasis(
+      timeline(
+        ['a1', 10, 10.2, 0], ['a2', 10.2, 10.6, 2], ['a3', 10.6, 10.9, 0], ['a4', 20, 20.1, 1], ['a5', 20.1, 20.9, 3],
+        ['a6', 50, 50.1, 4], ['a7', 50.55, 60, 0], ['a8', 60, 70.45, 0], ['a9', 70.45, 70.55, 4],
+        ['b1', 10, 10.8, 0, 1], ['b2', 10.8, 10.9, 4, 1], ['b3', 30, 50, 2, 1], ['b4', 35, 45, 3, 1],
+        ['b5', 60, 79.45, 0, 1], ['b6', 79.45, 79.55, 4, 1], ['b7', 79.5, 79.6, 2, 1],
+      ),
+      1,
+    );
+    const steps: Partial<StripFrame>[] = [
+      { dpr, rowHeight: 4 }, { dpr, rowHeight: 4, scroll: 4, height: 4 }, { dpr, rowHeight: 4 },
+      { dpr, rowHeight: 24 }, { dpr, rowHeight: 24, scroll: 24, height: 24 }, { dpr, rowHeight: 24 },
+    ];
+    let past: Strip | undefined;
+    for (const step of steps) {
+      past = drawStrip(multi.layout, multi.paint, frame(step), past);
+      const alone = drawStrip(multi.layout, multi.paint, frame(step)), size = alone.width * alone.lines.length;
+      expect(past.lines).toEqual(alone.lines);
+      expect([...past.pixels.subarray(0, size)]).toEqual([...alone.pixels.subarray(0, size)]);
+      expect([...past.scores.subarray(0, size)]).toEqual([...alone.scores.subarray(0, size)]);
+    }
+    const at = frame({ dpr, rowHeight: 24 }), alone = drawStrip(multi.layout, multi.paint, at);
+    const part = drawStrip(multi.layout, multi.paint, at, undefined, () => true);
+    const rest = drawStrip(multi.layout, multi.paint, at, part, () => true);
+    const size = alone.width * alone.lines.length;
+    expect([part.whole, rest.whole]).toEqual([false, true]);
+    expect(rest.lines).toEqual(alone.lines);
+    expect([...rest.pixels.subarray(0, size)]).toEqual([...alone.pixels.subarray(0, size)]);
+    expect([...rest.scores.subarray(0, size)]).toEqual([...alone.scores.subarray(0, size)]);
+  });
+
+  it.each([false, true])('keeps clipped bar scores inside their own row across fresh, scrolled and partial strips (emphasis=%s)', emph => {
+    const base = timeline(['top', 15, 20, 0, 0], ['clip', -10, 0.125, 1, 1], ['mid', 4, 5, 0, 1]);
+    const data = emph ? withEmphasis(base, 1) : base;
+    for (const dpr of [1, 2]) {
+      const full = frame({ view: [0, 20], width: 20, height: 16, rowHeight: 8, dpr });
+      const fresh = drawStrip(data.layout, data.paint, full);
+      expect(fresh.pixels[fresh.width - 1]).toBe(1);
+      expect(idAt(data, (fresh.width - 0.5) / dpr, 4, full)).toBe('top');
+
+      const lower = drawStrip(data.layout, data.paint, { ...full, scroll: 8, height: 8 });
+      const scrolled = drawStrip(data.layout, data.paint, full, lower);
+      const size = fresh.width * fresh.lines.length;
+      expect(scrolled.pixels[scrolled.width - 1]).toBe(1);
+      expect([...scrolled.pixels.subarray(0, size)]).toEqual([...fresh.pixels.subarray(0, size)]);
+      expect([...scrolled.scores.subarray(0, size)]).toEqual([...fresh.scores.subarray(0, size)]);
+
+      const part = drawStrip(data.layout, data.paint, full, undefined, () => true);
+      const resumed = drawStrip(data.layout, data.paint, full, part, () => true);
+      expect(resumed.pixels[resumed.width - 1]).toBe(1);
+      expect([...resumed.pixels.subarray(0, size)]).toEqual([...fresh.pixels.subarray(0, size)]);
+      expect([...resumed.scores.subarray(0, size)]).toEqual([...fresh.scores.subarray(0, size)]);
+    }
+  });
+
+  it.each([false, true])('scores trimmed end pixels at fractional dpr 1.25 (emphasis=%s)', emph => {
+    const base = timeline(['long', 0, 16, 0], ['short', 15.5, 16, 2]);
+    const data = emph ? withEmphasis(base, 0) : base;
+    const at = frame({ view: [0, 100], width: 100, height: 8, rowHeight: 4, dpr: 1.25 });
+    const strip = drawStrip(data.layout, data.paint, at);
+    expect(strip.pixels[19]).toBe(emph ? 3 : 1);
+    expect(idAt(data, 19.5 / 1.25, 2, at)).toBe(emph ? 'short' : 'long');
+  });
+
+  it('matches plain palette-order painting pixel for pixel when palette 0 is ordinary and all later colours are emphasised', () => {
+    let seed = 0x4934e1;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const cases: { dpr: number; rowHeight: number; scroll: number; rows: number }[] = [
+      { dpr: 1, rowHeight: 4, scroll: 0, rows: 3 },
+      { dpr: 1, rowHeight: 7, scroll: 0, rows: 3 },
+      { dpr: 1, rowHeight: 24, scroll: 0, rows: 2 },
+      { dpr: 1.25, rowHeight: 4, scroll: 0, rows: 3 },
+      { dpr: 1.25, rowHeight: 12, scroll: 3.5, rows: 3 },
+      { dpr: 1.25, rowHeight: 24, scroll: 0, rows: 2 },
+      { dpr: 2, rowHeight: 4, scroll: 0, rows: 3 },
+      { dpr: 2, rowHeight: 8, scroll: 2.5, rows: 3 },
+      { dpr: 2, rowHeight: 24, scroll: 0, rows: 2 },
+    ];
+    for (let trial = 0; trial < cases.length * 2; trial++) {
+      const cfg = cases[trial % cases.length]!;
+      const width = 32, height = Math.ceil(cfg.rows * cfg.rowHeight);
+      const view: readonly [number, number] = [0, 32];
+      const raw: { id: string; start: number; end: number; color: number; row: number }[] = [];
+      let id = 0;
+      for (let r = 0; r < cfg.rows; r++) {
+        const pickColor = () => (rand() < 0.45 ? 0 : 1 + Math.floor(rand() * 4));
+        // Left-clipped, right-clipped, touching, zero-length, overlapping/split, and trimmed bars.
+        raw.push({ id: `b${id++}`, start: -8 + rand() * 4, end: rand() * 2.5 - 0.5, color: pickColor(), row: r });
+        raw.push({ id: `b${id++}`, start: 30 + rand() * 2, end: 36 + rand() * 4, color: pickColor(), row: r });
+        const tTouch = 4 + rand() * 6;
+        const tMid = tTouch + 2 + rand() * 6;
+        raw.push({ id: `b${id++}`, start: tTouch, end: tMid, color: pickColor(), row: r });
+        raw.push({ id: `b${id++}`, start: tMid, end: tMid + 2 + rand() * 6, color: pickColor(), row: r });
+        const tZero = 1 + rand() * 29;
+        raw.push({ id: `b${id++}`, start: tZero, end: tZero, color: pickColor(), row: r });
+        const tOv = 12 + rand() * 8;
+        raw.push({ id: `b${id++}`, start: tOv, end: tOv + 6, color: pickColor(), row: r });
+        raw.push({ id: `b${id++}`, start: tOv + 0.5, end: tOv + 3.5, color: pickColor(), row: r });
+        raw.push({ id: `b${id++}`, start: tOv + 1, end: tOv + 2, color: pickColor(), row: r });
+        for (let k = 0; k < 10; k++) {
+          const s = -2 + rand() * 35;
+          const len = rand() < 0.15 ? 0 : rand() < 0.5 ? rand() * 0.8 : rand() * 9;
+          raw.push({ id: `b${id++}`, start: s, end: s + len, color: pickColor(), row: r });
+        }
+      }
+      raw.sort((a, b) => a.start - b.start);
+      const chunk: TimelineChunk = {
+        key: 'k', from: -10, to: 50, carried: 0,
+        start: Float64Array.from(raw, b => b.start),
+        end: Float64Array.from(raw, b => b.end),
+        barId: i => raw[i]!.id,
+      };
+      const layout = layoutTimeline(
+        { revision: `e${trial}`, domain: [-10, 50], chunks: [chunk] },
+        { rows: Array.from({ length: cfg.rows }, (_, i) => ({ id: `r${i}`, label: `R${i}` })), placements: new Map([['k', { row: Uint32Array.from(raw, b => b.row) }]]) },
+      );
+      const paint: TimelinePaint = {
+        palette: Array.from({ length: 5 }, (_, i) => ({ colorToken: 'chart-series-1' as const, label: `c${i}`, emphasis: i > 0 })),
+        colorOf: new Map([['k', Uint8Array.from(raw, b => b.color)]]),
+      };
+      const at: StripFrame = { view, width, height, scroll: cfg.scroll, rowHeight: cfg.rowHeight, dpr: cfg.dpr };
+      const actual = drawStrip(layout, paint, at);
+      const ref = oldDrawStrip(layout, paint, at);
+      const size = ref.width * ref.lines.length;
+      expect(actual.lines).toEqual(ref.lines);
+      expect([...actual.pixels.subarray(0, size)]).toEqual([...ref.pixels.subarray(0, size)]);
+    }
+
+    // In a pixel an emphasised bar covers but does not light (trimmed end px 19), ordinary bars decide.
+    const trimmedEmph = withEmphasis(timeline(['emph', 0, 20, 3], ['ordLong', 19, 19.6, 0], ['ordShort', 19.6, 19.8, 1]), 3);
+    const at = frame({ rowHeight: 4 });
+    expect(picture(trimmedEmph, at)[0]?.text.slice(18, 21)).toBe('301');
+    expect(idAt(trimmedEmph, 19.5, 2, at)).toBe('ordLong');
+  });
+
+  it('picks the later bar on equal scores across split and unsplit lines', () => {
+    const wholeLater = timeline(['upper', 4, 5, 0], ['lower', 4.5, 5, 0], ['later', 5, 5, 0]);
+    expect(idAt(wholeLater, 5.5, 5, frame({ rowHeight: 24 }))).toBe('later');
+
+    const splitLater = timeline(['earlier', 3.5, 4, 0], ['splitA', 4, 4.1, 0], ['splitB', 4.05, 4.1, 0]);
+    expect(idAt(splitLater, 5.5, 5, frame({ rowHeight: 24 }))).toBe('splitA');
+  });
+
+  it('matches painted row edges in barAt at fractional row heights, while scrolled, and in unpainted row gaps', () => {
+    const rows = timeline(['r0', 0, 100, 0, 0], ['r1', 0, 100, 1, 1]);
+    const f1 = frame({ rowHeight: 4.5, dpr: 1, height: 12 });
+    expect(idAt(rows, 50, 4.5, f1)).toBe('r0');
+    expect(idAt(rows, 50, 5.0, f1)).toBe('r1');
+
+    const f2 = frame({ rowHeight: 4.25, dpr: 2, height: 12 });
+    expect(idAt(rows, 50, 4.25, f2)).toBe('r0');
+    expect(idAt(rows, 50, 4.5, f2)).toBe('r1');
+
+    const scrolled = frame({ rowHeight: 4.5, dpr: 1, scroll: 4.4, height: 12 });
+    expect(idAt(rows, 50, 0.05, scrolled)).toBe('r1');
+
+    const gapped = frame({ rowHeight: 24, dpr: 1, height: 48 });
+    expect(idAt(rows, 50, 0.5, gapped)).toBeNull();
+    expect(idAt(rows, 50, 1.5, gapped)).toBe('r0');
+    expect(idAt(rows, 50, 23.5, gapped)).toBeNull();
+    expect(idAt(rows, 50, 24.5, gapped)).toBeNull();
+    expect(idAt(rows, 50, 25.5, gapped)).toBe('r1');
+  });
+
+  it.each(['plain', 'open', 'folded'])('agrees between drawStrip and barAt at every device pixel centre in seeded %s scenes', mode => {
+    let seed = 0x4934b0;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const cases: { dpr: number; rowHeight: number; scroll: number; rows: number }[] = [
+      { dpr: 1, rowHeight: 4, scroll: 0, rows: 3 },
+      { dpr: 1, rowHeight: 4.5, scroll: 0, rows: 4 },
+      { dpr: 1, rowHeight: 4.5, scroll: 4.4, rows: 4 },
+      { dpr: 1.25, rowHeight: 4, scroll: 0, rows: 3 },
+      { dpr: 1.25, rowHeight: 12, scroll: 3.5, rows: 3 },
+      { dpr: 1.25, rowHeight: 24, scroll: 0, rows: 2 },
+      { dpr: 2, rowHeight: 4.25, scroll: 0, rows: 4 },
+      { dpr: 2, rowHeight: 4.25, scroll: 3.7, rows: 4 },
+      { dpr: 2, rowHeight: 8, scroll: 0, rows: 3 },
+      { dpr: 2, rowHeight: 13.5, scroll: 5.2, rows: 3 },
+      { dpr: 2, rowHeight: 24, scroll: 0, rows: 2 },
+    ];
+    for (let trial = 0; trial < cases.length * 2; trial++) {
+      const cfg = cases[trial % cases.length]!;
+      const width = 24;
+      const view: readonly [number, number] = [0, 24];
+      const raw: { id: string; start: number; end: number; color: number; row: number }[] = [];
+      let id = 0;
+      for (let r = 0; r < cfg.rows; r++) {
+        const pickColor = () => (r === 0 && trial % 2 === 0 ? 0 : Math.floor(rand() * 5));
+        // Left-clipped bar, right-clipped bar, touching pair, zero-length bar, crossing/overlapping cluster.
+        raw.push({ id: `b${id++}`, start: -8 + rand() * 4, end: rand() * 2.5 - 0.5, color: pickColor(), row: r });
+        if (mode !== 'plain') {
+          raw.push({ id: `b${id++}`, start: -1, end: 0, color: 4, row: r });
+          raw.push({ id: `b${id++}`, start: 24, end: 25, color: 2, row: r });
+        }
+        const tTouch = 4 + rand() * 5;
+        raw.push({ id: `b${id++}`, start: tTouch, end: tTouch + 2 + rand() * 3, color: pickColor(), row: r });
+        raw.push({ id: `b${id++}`, start: tTouch + 2 + rand() * 3, end: tTouch + 6 + rand() * 3, color: pickColor(), row: r });
+        const tZero = 2 + rand() * 19;
+        raw.push({ id: `b${id++}`, start: tZero, end: tZero, color: pickColor(), row: r });
+        const tCross = 9 + rand() * 7;
+        raw.push({ id: `b${id++}`, start: tCross - 1.5, end: tCross + 0.1, color: pickColor(), row: r });
+        raw.push({ id: `b${id++}`, start: tCross + 0.1, end: tCross + 4, color: pickColor(), row: r });
+        raw.push({ id: `b${id++}`, start: tCross + 0.5, end: tCross + 2.5, color: pickColor(), row: r });
+        if (rand() < 0.5) raw.push({ id: `b${id++}`, start: tCross + 1.0, end: tCross + 2.0, color: pickColor(), row: r });
+        for (let k = 0; k < 6; k++) {
+          const s = -2 + rand() * 28;
+          const len = rand() < 0.2 ? 0 : rand() < 0.5 ? rand() * 0.8 : rand() * 6;
+          raw.push({ id: `b${id++}`, start: s, end: s + len, color: pickColor(), row: r });
+        }
+      }
+      raw.sort((a, b) => a.start - b.start);
+      const chunk: TimelineChunk = {
+        key: 'k', from: -10, to: 40, carried: 0,
+        start: Float64Array.from(raw, b => b.start),
+        end: Float64Array.from(raw, b => b.end),
+        barId: i => raw[i]!.id,
+      };
+      const rows = Array.from({ length: cfg.rows }, (_, i) => ({ id: `r${i}`, label: `R${i}`, group: 'g' }));
+      const placements = new Map([['k', { row: Uint32Array.from(raw, b => b.row) }]]);
+      const fold = foldRows(rows, mode === 'plain' ? [] : [{ id: 'g', label: 'G', from: 0, to: 2 }], new Set(mode === 'folded' ? ['g'] : []));
+      const layout = layoutTimeline({ revision: `r${trial}`, domain: [-10, 40], chunks: [chunk] }, { rows: fold.rows, placements: foldPlacements(fold, placements) });
+      const height = Math.ceil(layout.rows.length * cfg.rowHeight);
+      const paint: TimelinePaint = {
+        palette: Array.from({ length: 5 }, (_, i) => ({ colorToken: 'chart-series-1' as const, label: `c${i}`, emphasis: i === 4 })),
+        colorOf: new Map([['k', Uint8Array.from(raw, b => b.color)]]),
+      };
+      const at: StripFrame = { view, width, height, scroll: cfg.scroll, rowHeight: cfg.rowHeight, dpr: cfg.dpr };
+      const strip = drawStrip(layout, paint, at);
+      const plotH = Math.round(height * cfg.dpr);
+      const painted = new Map<number, Uint8Array>();
+      for (const band of bandsOf(strip.lines)) {
+        const merged = new Uint8Array(strip.width);
+        for (let px = 0; px < strip.width; px++) {
+          let best = 0, bestScore = 0;
+          for (const l of band.lines) {
+            const idx = l * strip.width + px, v = strip.pixels[idx] ?? 0;
+            if (!v) continue;
+            const s = strip.scores[idx] ?? 0;
+            if (!best || s > bestScore || (s === bestScore && v > best)) { best = v; bestScore = s; }
+          }
+          merged[px] = best;
+        }
+        for (let py = Math.max(0, band.top), endY = Math.min(plotH, band.top + band.height); py < endY; py++) painted.set(py, merged);
+      }
+      const colors = paint.colorOf.get('k')!;
+      let mismatch: string | null = null;
+      for (let py = 0; py < plotH && !mismatch; py++) {
+        const line = painted.get(py);
+        const y = (py + 0.5) / cfg.dpr;
+        for (let px = 0; px < strip.width; px++) {
+          const drawn = line ? line[px]! : 0;
+          const hit = barAt(strip, (px + 0.5) / cfg.dpr, y);
+          const got = hit ? (colors[hit.bar] ?? 0) + 1 : 0;
+          if (got !== drawn) { mismatch = `trial=${trial} dpr=${cfg.dpr} rh=${cfg.rowHeight} scroll=${cfg.scroll} px=${px} py=${py} drawn=${drawn} got=${got}`; break; }
+        }
+      }
+      expect(mismatch).toBeNull();
+    }
   });
 });
 
@@ -265,7 +790,7 @@ it('keeps generated strip, hit, box and span equal before and after a move', () 
         const painted = strip.pixels.subarray(0, strip.width);
         const from = painted.indexOf(1), to = painted.lastIndexOf(1) + 1;
         const box = barBox(layout, at, place);
-        const hits = painted.map((_, x) => Number(barAt(layout, paint, at, (x + 0.5) / dpr, 12) !== null));
+        const hits = painted.map((_, x) => Number(barAt(strip, (x + 0.5) / dpr, 12) !== null));
         const label = `sample ${sample} at ${dpr} dpr, ${time.join('–')}`;
         expect(hits.every((hit, x) => hit === painted[x]), label).toBe(true);
         if (start <= time[1] && end >= time[0]) {

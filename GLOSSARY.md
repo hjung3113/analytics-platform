@@ -965,7 +965,7 @@ _Avoid_: 패널 레지스트리 — 별도 Registry로 읽힌다. 패널 카탈�
 받는 메뉴가 자신의 입력을 연결해 원본 메뉴에 선언된 패널을 재사용하는 방식. 원본의 데이터 접근 권한과 받는 메뉴에 적용된 조회 조건을 함께 따른다([ADR-0171](docs/adr/0171-registered-panel-lending.md)).
 
 **행 구성** (`TimelineRows`, `collapsedGroups`):
-분석용 시간선에서 어떤 행을 어떤 순서로 두고, 무엇으로 묶고, 어느 묶음을 접었는지를 함께 이르는 말. 보이는 시간과 행 높이 같은 보기(`TimelineView`)는 들어가지 않는다. 묶음은 이어진 행에 이름을 붙인 것이다. 접으면 묶음의 막대를 머리 줄에 모아 그린다([Chart §16.8](docs/contract/chart/16-08-timeline-row-groups.md)).
+분석용 시간선에서 어떤 행을 어떤 순서로 두고, 무엇으로 묶고, 어느 묶음을 접었는지를 함께 이르는 말. 보이는 시간과 행 높이 같은 보기(`TimelineView`)는 들어가지 않는다. 묶음은 이어진 행에 이름을 붙인 것이다. 접으면 묶음의 막대를 머리 줄에 모아 그린다([Chart §16.8](docs/contract/chart/16-08-timeline-row-groups.md)). 데이터를 거르지 않는다. 행의 기준은 메뉴가 정한다(예: [MCC 시간선 분석 설계](docs/design/mcc-timeline-analysis.md)).
 _Avoid_: 행 그룹 — 서버가 표의 행을 묶고 소계를 주는 기능이다(ADR-0104). 묶음(단독) — 작업 영역의 묶음과 섞이면 «행 묶음»이라 쓴다.
 
 **묶음**:
