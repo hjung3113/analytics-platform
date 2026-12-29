@@ -11,6 +11,7 @@ DockMenuItem | function | function DockMenuItem({ onSelect, children, disabled, 
 DockMenuSeparator | function | function DockMenuSeparator(): import("react").JSX.Element
 DockNode | type | type DockNode = { active: string; panels: string[]; type: 'group'; } | { children: @ap/components/dock#DockNode[]; dir: 'column' | 'row'; sizes: number[]; type: 'branch'; }
 DockPanel | type | type DockPanel = { analysisSelectionSourceId?: string; id: string; minHeight?: number; minWidth?: number; primary?: boolean; render: () => ReactNode; title: string; }
+DockPlace | type | type DockPlace = { height: number; left: number; lone: boolean; panelId: string; top: number; visible: boolean; width: number; }
 DockSeparatorInfo | type | type DockSeparatorInfo = { after: string[]; before: string[]; dir: 'column' | 'row'; }
 FocusOnUnmount | function | function FocusOnUnmount({ trigger, menu, held }: { held: RefObject<boolean>; menu: RefObject<HTMLElement | null>; trigger: RefObject<HTMLElement | null>; }): null
 MergedLayoutActions | function | function MergedLayoutActions({ register, takeCloseFocus, claimFocus, wrapGroup, children }: { children: ReactNode; claimFocus: NonNullable<@ap/components/dock#DockChartLayoutActions['claimFocus']>; register: (actions: @ap/components/dock#DockChartLayoutActions | undefined) => void; takeCloseFocus: @ap/components/dock#DockChartLayoutActions['takeCloseFocus']; wrapGroup?: boolean; }): null
@@ -28,6 +29,7 @@ isValidDockTree | function | function isValidDockTree(tree: unknown, panelIds: r
 movePanel | function | function movePanel(tree: @ap/components/dock#DockNode, panelId: string, target: { panelId: string; position: @ap/components/dock#DockDropPosition; }): @ap/components/dock#DockNode
 normalizeDockTree | function | function normalizeDockTree(raw: unknown, panelIds: readonly string[]): @ap/components/dock#DockNode
 panelOrder | function | function panelOrder(tree: @ap/components/dock#DockNode): string[]
+projectDock | function | function projectDock(tree: @ap/components/dock#DockNode, options: { box: DockSize; currentPanelId?: string; maximizedPanelId?: null | string; minPanelSize: DockSize; narrow?: boolean; panelIds?: readonly string[]; }): { places: ProjectedPlace[]; tree: @ap/components/dock#DockNode; visible: ReadonlySet<string>; }
 radioGroupsOf | function | function radioGroupsOf(commands: readonly @ap/components/dock#WorkspaceCommand[]): @ap/components/dock#WorkspaceCommand[][]
 removePanel | function | function removePanel(tree: @ap/components/dock#DockNode, panelId: string): @ap/components/dock#DockNode
 resizeBoundary | function | function resizeBoundary(tree: @ap/components/dock#DockNode, branchPath: readonly number[], index: number, deltaPercent: number, minPercent: [ number, number ]): @ap/components/dock#DockNode
@@ -35,4 +37,6 @@ useDockChartMerge | function | function useDockChartMerge(): { maximize: HTMLEle
 useDockMenuInline | function | function useDockMenuInline(): boolean
 useWorkspaceCommands | function | function useWorkspaceCommands(): readonly @ap/components/dock#WorkspaceCommand[]
 # reachable types
+DockSize | type | type DockSize = { height: number; width: number; }
 FocusOutcome | type | type FocusOutcome = 'cancelled' | 'focused' | 'gave-up' | 'interrupted' | 'stopped'
+ProjectedPlace | type | type ProjectedPlace = Pick<@ap/components/dock#DockPlace, 'lone' | 'panelId' | 'visible'> & { box: Pick<@ap/components/dock#DockPlace, 'height' | 'left' | 'top' | 'width'> | null; group: number; }

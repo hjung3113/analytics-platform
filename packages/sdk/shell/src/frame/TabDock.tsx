@@ -4,21 +4,19 @@ import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from 
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
 import { Button, cn, isFocusUnclaimed } from '@ap/ui';
-import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
+import { activateInTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
 import type { LayoutNode, Sheet } from '../board/boardModel';
-import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH, useShownWidth } from '../board/layout';
+import { useShownWidth } from '../board/layout';
 import { SHELL_MESSAGES } from '../messages';
 import type { ArrangementToken, PanePlaces } from '../tabs/menuPick';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
-import { GAP, LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
+import { dockBaseTree, enlargedPanel, followEnlarged, frameCardBox, isNarrowDock, MIN_PANEL_SIZE } from './tabDrawing';
+import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
 /** The dock's engine, without which a first drawing would have no places to tell. */
 export const ready = preloadDockEngine;
-/** Below this width the dock puts every pane in one group: two panes at their narrowest and the space between them. */
-const STACK_BELOW = 2 * PANE_MIN_WIDTH + GRID_GAP;
-const MIN_PANEL_SIZE = { width: PANE_MIN_WIDTH, height: PANE_HEADER_HEIGHT + PANE_BODY_MIN_HEIGHT };
 const TEXT = {
   ko: { panes: '한 탭의 화면', between: (a: string, b: string) => `${a} · ${b} 크기 조절` },
   en: { panes: 'Screens of this tab', between: (a: string, b: string) => `Resize ${a} and ${b}` },
@@ -33,19 +31,6 @@ const LONE_CARD = '[clip-path:polygon(evenodd,-6px_-6px,calc(100%+6px)_-6px,calc
 /** Under the tabs of a group, whose frame has the border and the working mark. */
 const GROUPED_CARD = 'rounded-t-none border-0 data-[working=true]:ring-0';
 export const placedCard = (lone: boolean | undefined) => cn(PLACED_CARD, lone ? LONE_CARD : GROUPED_CARD);
-
-/** The group of `tree` that has one of the cells `cells`. */
-const groupWith = (tree: LayoutNode, cells: readonly string[]) => groupsOf(tree).find(({ panes }) => panes.some(id => cells.includes(cellOf(id))));
-/**
- * The cells of the enlarged group, `was` until now, in the arrangement `tree`: null when none of them is there, or only one group is left. Where they stand in
- * several groups now, it is the one with `asked`, the screen to be shown. The same list while they are the same.
- */
-function followEnlarged(was: readonly string[], tree: LayoutNode, asked: string | null): readonly string[] | null {
-  const cells = asked !== null && was.includes(cellOf(asked)) ? [cellOf(asked)] : was;
-  const now = groupsOf(tree).length < 2 ? undefined : (groupWith(tree, cells) ?? groupWith(tree, was))?.panes.map(cellOf);
-  if (!now || (asked !== null && !now.includes(cellOf(asked)))) return null;
-  return now.join() === was.join() ? was : now;
-}
 
 /** The other panes of `node`, the nearest to `id` first: of its group, then of the groups beside it, those that follow it first. */
 function nearestTo(node: LayoutNode, id: string): string[] {
@@ -104,11 +89,10 @@ export function TabDock({ tab, shownTab, sheet, menus, working, hidden, requeste
   const idOf = (pane: string) => (pane === MAIN_PANE ? first : pane);
   const ids = sheet ? sheet.panes.map(({ id }) => id) : menus.map(({ pane }) => idOf(pane));
   const [own, setOwn] = useState<LayoutNode | null>(null);
-  const ownFits = own !== null && JSON.stringify(groupsOf(own).flatMap(({ panes }) => panes).sort()) === JSON.stringify([...ids].sort());
   const width = useShownWidth(root, !hidden);
-  const narrow = width !== null && width > 0 && width < STACK_BELOW;
+  const narrow = width !== null && isNarrowDock(width);
   const ready = width !== null;
-  const base = sheet ? effectiveTree(sheet) : own && ownFits ? own : defaultTree(ids);
+  const base = dockBaseTree(sheet, ids, own);
   const asked = requested === null ? null : idOf(requested);
   const tree = !sheet && ready && asked !== null ? activateInTree(base, asked) : base;
   if (tree !== base) setOwn(tree);
@@ -133,7 +117,7 @@ export function TabDock({ tab, shownTab, sheet, menus, working, hidden, requeste
   if (kept !== enlarged) setEnlarged(enlarged);
   const canMaximize = !narrow && groupsOf(tree).length > 1;
   /** The pane in front of the enlarged group, by the id of the list. */
-  const maximized = enlarged && (groupWith(tree, enlarged)?.active ?? null);
+  const maximized = enlargedPanel(tree, enlarged);
   const loseFocus = useContext(LoseFocusContext);
   /** The person has ended the maximize, with Escape or the button. */
   const restored = useRef(false);
@@ -173,7 +157,7 @@ export function TabDock({ tab, shownTab, sheet, menus, working, hidden, requeste
           const card = document.getElementById(paneElementId(paneOf(panelId)));
           if (!card || !visible) continue;
           // Before the classes that read them: a card that is for a moment as high as its content loses where it was scrolled to.
-          const box = { left: left + GAP, top: top + GAP, width, height };
+          const box = frameCardBox({ left, top, width, height });
           for (const [name, px] of Object.entries(box)) card.style.setProperty(`--pane-${name}`, `${px}px`);
         }
         onPlaces(token, Object.fromEntries(places.map(({ panelId, visible, lone }) => [paneOf(panelId), { visible, lone, group: groups.findIndex(panes => panes.includes(panelId)) }])), corner);

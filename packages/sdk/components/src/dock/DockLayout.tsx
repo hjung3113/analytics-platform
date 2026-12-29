@@ -10,14 +10,13 @@ import { canStartPointerPress } from '../workspace/pointerOwner';
 import { ChunkLoadBoundary, useLazyChunk } from '../lazyChunk';
 import { engineChunk } from './engineChunk';
 import { groupOf, preparePercentDockLayout } from './percent';
-import { stackedTree, visiblePanelIds } from './displayModel';
+import { projectDockLayout } from './dockProjection';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
 import { revealDockGroup } from '../visibleArea';
 import { outsideContentAround, skipForOneStep, useOutsideDock } from './outsideContent';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
 import { dockGroups } from './schema';
-import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
 import { dockTabById, dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
@@ -283,25 +282,17 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   }
   // The host's current panel wins over the display-only choice: it is the panel the host works on, so it is the one shown.
   const shown = currentPanelId !== undefined && known.has(currentPanelId) ? currentPanelId : stackedChoice;
-  const projection = useMemo<Layout>(() => narrow
-    ? { mode: 'fit', root: stackedTree(layout, shown, panels.map(panel => panel.id)) } : addressLayout,
-  [narrow, layout, shown, panels, addressLayout]);
-  const displayedLayout = useMemo(() => {
-    let displayed = projection;
-    if (!previewTabs) return displayed;
-    for (const group of dockGroups(dockRoot(projection))) {
-      const first = group.panels[0];
-      if (first === undefined) continue;
-      const selected = previewSelection.get(first);
-      if (selected && group.active !== selected && group.panels.includes(selected)) displayed = activateGroup(displayed, selected);
-    }
-    return displayed;
-  }, [projection, previewTabs, previewSelection]);
-  const display = useMemo(() => dockRoot(displayedLayout), [displayedLayout]);
-  const maximized = !narrow && maximizedPanelId !== null && known.has(maximizedPanelId) ? maximizedPanelId : null;
+  const stackedPanel = narrow ? shown : undefined;
+  const stackedPanels = narrow ? panels : undefined;
+  const selection = previewTabs ? previewSelection : undefined;
+  const projection = useMemo(() => projectDockLayout(addressLayout, {
+    narrow, panelIds: stackedPanels?.map(panel => panel.id),
+    currentPanelId: stackedPanel, maximizedPanelId, selection,
+  }), [addressLayout, narrow, stackedPanels, stackedPanel, maximizedPanelId, selection]);
+  const { layout: displayedLayout, tree: display, maximized } = projection;
   // Workspace edges have their own breakpoint; a compact dock can still host a peek above that edge breakpoint.
   const floating = props.floating;
-  const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
+  const visible = useMemo(() => new Set([...projection.visible, ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [projection.visible, floating]);
 
   const drawingRows = rowMode ? rows : undefined;
   const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
