@@ -36,21 +36,29 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
   const record = () => { drawn.current = [...controls.current].sort((a, b) => ((a.compareDocumentPosition(b) & FOLLOWING) ? -1 : 1)); };
   const last = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const rowOf = (target: EventTarget | null) => target instanceof Node
-      && [...controls.current].find(control => control.contains(target) || openedBy(control)?.contains(target)) || null;
-    /** The person is now on the row of `target`, or on none. */
-    const moveTo = (target: EventTarget | null) => {
-      last.current = rowOf(target);
-      if (last.current) record();
+    /** The row of `target`: of the controls and the regions they opened that hold it, the innermost one's. */
+    const rowOf = (target: EventTarget | null) => {
+      let row: HTMLElement | null = null, holds: Element | null = null;
+      for (const control of target instanceof Node ? controls.current : []) {
+        for (const part of [control, openedBy(control)]) {
+          if (part?.contains(target as Node) && (!holds || holds.contains(part))) { row = control; holds = part; }
+        }
+      }
+      return row;
     };
-    const onPress = () => { moveTo(null); };
-    const onKey = (event: KeyboardEvent) => { if (isKeyPress(event)) moveTo(null); };
-    const onClick = (event: MouseEvent) => { moveTo(event.target); };
+    /** The person is now on this row, or on none. */
+    const stand = (row: HTMLElement | null) => {
+      last.current = row;
+      if (row) record();
+    };
+    const onPress = () => { stand(null); };
+    const onKey = (event: KeyboardEvent) => { if (isKeyPress(event)) stand(null); };
+    const onClick = (event: MouseEvent) => { stand(rowOf(event.target)); };
     // The control that submits can be the row's own, in a form around the rows; a form that a row opened can be submitted by code.
-    const onSubmit = (event: SubmitEvent) => { moveTo(rowOf(event.submitter) ?? event.target); };
-    moveTo(document.activeElement);
+    const onSubmit = (event: SubmitEvent) => { stand(rowOf(event.submitter) ?? rowOf(event.target)); };
+    stand(rowOf(document.activeElement));
     // A press or key that claims a focus kept for nobody is no arrival.
-    const stopListening = listenForFocusClaim(document, (target, held) => { moveTo(held ? null : target); });
+    const stopListening = listenForFocusClaim(document, (target, held) => { stand(held ? null : rowOf(target)); });
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('click', onClick, true);

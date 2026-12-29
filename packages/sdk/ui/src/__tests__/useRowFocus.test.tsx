@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Activity, StrictMode, useLayoutEffect, useRef, useState } from 'react';
+import { Activity, StrictMode, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '../components/shadcn/dialog';
 import { useFocusHome } from '../useFocusHome';
@@ -289,6 +289,50 @@ describe('useRowFocus (#5063)', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  describe('a row inside what another row opened', () => {
+    /** Row b stands in the region of row a, and the form of b is drawn elsewhere in the document. */
+    function Nested({ rows }: { rows: string[] }) {
+      const control = useRowFocus();
+      const stop = (event: FormEvent) => { event.preventDefault(); };
+      const remove = (row: string, form?: string) => rows.includes(row)
+        && <button type={form ? 'submit' : 'button'} form={form} ref={control} aria-label={row} aria-controls={`form-${row}`} />;
+      return <>
+        {remove('z')}{remove('a')}
+        {rows.includes('a') && <form id="form-a" onSubmit={stop}>{remove('b', 'form-a')}</form>}
+        {remove('c')}
+        {rows.includes('b') && <form id="form-b" onSubmit={stop}><input aria-label="reason" /><button type="submit" aria-label="confirm" /></form>}
+        <button type="submit" form="form-b" aria-label="outside confirm" />
+        <form id="shared" onSubmit={stop} />
+      </>;
+    }
+    const at = (name: string) => document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
+    const formB = () => document.querySelector<HTMLFormElement>('#form-b')!;
+    const nothing = () => {};
+
+    it.each<[string, () => void, string | null]>([
+      ['its button, which submits the form of the outer row', () => { fireEvent.click(at('b')); }, 'c'],
+      ['the focus on its button', () => { at('b').focus(); }, 'c'],
+      ['the button of its form', () => { fireEvent.click(at('confirm')); }, 'c'],
+      ['a button of its form that stands outside', () => { fireEvent.click(at('outside confirm')); }, 'c'],
+      ['a shortcut that names the button', () => { formB().requestSubmit(at('confirm')); }, 'c'],
+      ['a shortcut that names no button', () => { formB().requestSubmit(); }, 'c'],
+      ['a submit of a form of no row', () => { fireEvent.click(at('b')); document.querySelector<HTMLFormElement>('#shared')!.requestSubmit(); }, null],
+      ['nothing', nothing, null],
+    ])('hands the focus to its own neighbour after %s', (_, act_, target) => {
+      const view = render(<Nested rows={['z', 'a', 'b', 'c']} />);
+      act(act_);
+      view.rerender(<Nested rows={['z', 'a', 'c']} />);
+      expect(document.activeElement?.getAttribute('aria-label') ?? null).toBe(target);
+    });
+
+    it('hands the focus past the outer row that leaves with it', () => {
+      const view = render(<Nested rows={['z', 'a', 'b', 'c']} />);
+      fireEvent.click(at('confirm'));
+      view.rerender(<Nested rows={['z', 'c']} />);
+      expect(document.activeElement).toBe(at('c'));
+    });
+  });
+
   /**
    * Every order of two things (`AP_ROW_FOCUS_ORDERS=3` for three) a browser reports while the server has not answered, after the
    * control of row a, or the form it opened, was used to remove it.
@@ -302,7 +346,7 @@ describe('useRowFocus (#5063)', () => {
       const home = useFocusHome<HTMLDivElement>();
       const inForm = useFocusHome<HTMLDivElement>();
       const control = useRowFocus();
-      return <><form id="rows"><div {...(inHome ? home : {})}>{rows.map(row => <button key={row} type="button" ref={control} aria-label={row} aria-controls={`form-${row}`} />)}</div></form>
+      return <><form id="rows" onSubmit={event => { event.preventDefault(); }}><div {...(inHome ? home : {})}>{rows.map(row => <button key={row} type={start === 'its submit button' ? 'submit' : 'button'} ref={control} aria-label={row} aria-controls={`form-${row}`} />)}</div></form>
         {rows.includes('a') && <form id="form-a"><div {...inForm}><input aria-label="reason" disabled={sending} /></div></form>}
         <form id="other"><button type="button" aria-label="elsewhere" /></form><p aria-label="empty" /></>;
     }
@@ -343,7 +387,6 @@ describe('useRowFocus (#5063)', () => {
         at('a').focus();
         fireEvent.keyDown(at('a'), { key: 'Enter' });
         fireEvent.click(at('a'));
-        if (start === 'its submit button') submit('rows', 'a');
       } else {
         const field = at('reason'), parent = field.parentNode!;
         field.focus();
