@@ -188,12 +188,13 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   useEffect(() => {
     if (isInList !== false || missing || pausedNow || concealed || superseded.current || autoClosed.current) return;
     autoClosed.current = true;
+    const wasInside = focusInside.current || (panel.current?.contains(document.activeElement) ?? false);
     const previousFocus = document.activeElement;
     onListLeave();
     toast?.(listClosedMessage);
     // An expanded drawer's list is inert until the closing commit.
     setTimeout(() => {
-      if (document.activeElement !== previousFocus && !isFocusUnclaimed()) return;
+      if (!isFocusUnclaimed() && (!wasInside || document.activeElement !== previousFocus)) return;
       const target = listFocusRef?.current;
       if (canHoldFocus(target ?? null)) {
         target?.focus({ preventScroll: true });

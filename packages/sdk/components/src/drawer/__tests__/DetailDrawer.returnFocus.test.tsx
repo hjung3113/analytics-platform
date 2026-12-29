@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState, type ReactNode } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPortal } from 'react-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
@@ -70,4 +71,85 @@ it('without a connected target the previous return focus behaviour stays', () =>
   fireEvent.click(screen.getByRole('button', { name: /닫기|Close/ }));
   vi.runAllTimers();
   expect(document.activeElement).toBe(first);
+});
+
+function ListLeaveHost({ isInList, onListLeave, withPortalDialog = false }: {
+  isInList: boolean;
+  onListLeave?: (close: () => void) => void;
+  withPortalDialog?: boolean;
+}) {
+  const [open, setOpen] = useState(true);
+  const list = useRef<HTMLDivElement>(null);
+  return <>
+    <input aria-label="outside search" />
+    <button type="button" data-testid="other">other control</button>
+    <div ref={list} tabIndex={-1} data-testid="list-target" />
+    <Slot name="list-leave">
+      {open && <DetailDrawer title="Detail" isInList={isInList} listFocusRef={list}
+        onClose={() => setOpen(false)}
+        onListLeave={() => (onListLeave ? onListLeave(() => setOpen(false)) : setOpen(false))}
+        tabs={[{ id: 'a', label: 'Body', content: <>
+          <button type="button">inside action</button>
+          {withPortalDialog && createPortal(
+            <div role="dialog" aria-label="drawer modal"><button type="button">modal action</button></div>,
+            document.body,
+          )}
+        </> }]} />}
+    </Slot>
+  </>;
+}
+
+describe('DetailDrawer list-leave focus (#4971)', () => {
+  it('keeps focus on an outside input when the drawer closes by itself', () => {
+    const view = render(tree(<ListLeaveHost isInList={true} />));
+    const outside = screen.getByLabelText('outside search');
+    fireEvent.pointerDown(outside);
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+
+    view.rerender(tree(<ListLeaveHost isInList={false} />));
+    vi.runAllTimers();
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('moves focus to the list when focus was inside the drawer', () => {
+    const view = render(tree(<ListLeaveHost isInList={true} />));
+    const inside = screen.getByRole('button', { name: 'inside action' });
+    inside.focus();
+    expect(document.activeElement).toBe(inside);
+
+    view.rerender(tree(<ListLeaveHost isInList={false} />));
+    vi.runAllTimers();
+    expect(document.activeElement).toBe(screen.getByTestId('list-target'));
+  });
+
+  it('moves focus to the list when nobody has focus', () => {
+    const view = render(tree(<ListLeaveHost isInList={true} />));
+    fireEvent.pointerDown(document.body);
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    view.rerender(tree(<ListLeaveHost isInList={false} />));
+    vi.runAllTimers();
+    expect(document.activeElement).toBe(screen.getByTestId('list-target'));
+  });
+
+  it('keeps focus on another control that claimed it in the same task', () => {
+    const view = render(tree(<ListLeaveHost isInList={true} />));
+    const other = screen.getByTestId('other');
+    view.rerender(tree(<ListLeaveHost isInList={false} onListLeave={close => { close(); other.focus(); }} />));
+    vi.runAllTimers();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('moves focus to the list when a dialog opened by the drawer had focus', () => {
+    const view = render(tree(<ListLeaveHost isInList={true} withPortalDialog />));
+    const modalButton = screen.getByRole('button', { name: 'modal action' });
+    modalButton.focus();
+    expect(document.activeElement).toBe(modalButton);
+
+    view.rerender(tree(<ListLeaveHost isInList={false} withPortalDialog />));
+    vi.runAllTimers();
+    expect(document.activeElement).toBe(screen.getByTestId('list-target'));
+  });
 });

@@ -234,3 +234,25 @@ test('탭 메뉴가 열려 있을 때 바깥 입력을 누르면 입력이 초�
   await expect(search).toBeFocused();
   await evidence(page, testInfo, 'screen-focus-tab-menu');
 });
+
+test('목록에서 빠져 스스로 닫히는 서랍이 바깥 검색 입력의 초점을 빼앗지 않는다 (#4971)', async ({ page }, testInfo) => {
+  await page.goto('/mars/equipment-master?v=1&scopeId=MEM');
+  const rows = page.getByLabel('스크롤 가능한 행 영역', { exact: true });
+  await rows.getByRole('button', { name: /보기$/ }).first().click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByRole('button', { name: '상세 닫기', exact: true })).toBeVisible();
+
+  const search = page.getByRole('searchbox', { name: '설비 ID 검색' });
+  await search.click();
+  await expect(search).toBeFocused();
+  await page.keyboard.type('NOMATCH');
+  await page.keyboard.press('Enter');
+
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByText('열린 항목이 목록에서 빠져 닫았습니다').first()).toBeVisible();
+  await expect(search).toBeFocused();
+  await page.keyboard.type('XYZ');
+  await expect(search).toHaveValue('NOMATCHXYZ');
+  await expect(search).toBeFocused();
+  await evidence(page, testInfo, 'screen-focus-drawer-list-leave');
+});
