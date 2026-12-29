@@ -270,7 +270,8 @@ describe('DetailDrawer list-leave focus (#4971)', () => {
     { how: 'a press in it', act: (home: HTMLElement) => { fireEvent.pointerDown(home); }, to: 'list-target' },
     { how: 'a press outside', act: () => { fireEvent.pointerDown(screen.getByTestId('other')); }, to: null },
   ])('decides whose focus a dialog of the drawer holds when $how claims it', async ({ act, to, early = false }) => {
-    const view = render(tree(<ListLeaveHost isInList={true} withPortalHome earlyFocus={early} {...(early && { focusOnOpen: false })} />));
+    const host = (isInList: boolean) => tree(<ListLeaveHost isInList={isInList} withPortalHome earlyFocus={early} {...(early && { focusOnOpen: false })} />);
+    const view = render(host(true));
     const action = screen.getByRole('button', { name: 'leaving action' });
     const home = screen.getByRole('dialog', { name: 'drawer home' });
     if (early) expect(document.activeElement).toBe(action);
@@ -283,7 +284,7 @@ describe('DetailDrawer list-leave focus (#4971)', () => {
     act(home);
     expect(document.activeElement).toBe(home);
     expect(isFocusUnclaimed()).toBe(false);
-    view.rerender(tree(<ListLeaveHost isInList={false} withPortalHome earlyFocus={early} />));
+    view.rerender(host(false));
     await vi.runAllTimersAsync();
     expect(document.activeElement).toBe(to === null ? document.body : screen.getByTestId(to));
   });
