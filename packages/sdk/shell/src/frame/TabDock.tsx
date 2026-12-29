@@ -13,7 +13,7 @@ import { tabsText } from '../tabs/text';
 import { enlargedPanel, frameCardBox, MIN_PANEL_SIZE, type draw } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
-export { draw, enlargedPanel, refit } from './tabDrawing';
+export { draw, refit } from './tabDrawing';
 
 /** Reveal a pane horizontally without touching its scroll position or any other ancestor. */
 export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Element = pane) {
@@ -146,8 +146,13 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
     if (before === null || maximized !== null) return;
     const byPerson = restored.current;
     restored.current = false;
+    if (!canMaximize) return;
     const pane = before === first ? MAIN_PANE : before;
-    if (byPerson && canMaximize) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
+    const card = document.getElementById(paneElementId(pane));
+    const button = card?.querySelector<HTMLElement>('[data-pane-maximize]');
+    const area = root.current?.parentElement;
+    if (byPerson) button?.focus({ preventScroll: true });
+    if (area && card && button && document.activeElement === button) revealPane(area, card, button);
   }, [maximized, canMaximize, first]);
   const outside = useMemo<DockOutside>(() => {
     const paneOf = (id: string) => id === first ? MAIN_PANE : id;

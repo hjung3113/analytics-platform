@@ -25,7 +25,7 @@ type Picture = Scope & (
   | { kind: 'one' }
   | { kind: 'pair'; side: string; share: number; box: Box }
   | { kind: 'dock'; box: Box; sheet: NonNullable<Arranged['dock']>['sheet'] | null;
-      ids: readonly string[]; requested: string | null; working: string; layout: DockView; part: typeof import('./TabDock') }
+      ids: readonly string[]; requested: string | null; working: string; layout: DockView; part: typeof import('./TabDock'); fitted?: true }
 );
 
 type Failure = { rollback: Picture; revision: number } & (
@@ -44,9 +44,10 @@ function answer(settled: PanePlaces, request: Request, reveal: (card: HTMLElemen
   if (!settled[request.pane]?.visible) return false;
   const card = document.getElementById(paneElementId(request.pane));
   if (!card || card.hidden) return false;
+  if (request.focus === 'keep') return true;
   const active = document.activeElement;
   const focused = active && card.contains(active) ? active : undefined;
-  if (request.focus === 'give' && !focused) {
+  if (!focused) {
     card.focus({ preventScroll: true });
     if (!card.contains(document.activeElement)) return false;
   }
@@ -115,8 +116,8 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       current = true;
     } else if (kind === 'dock' && part) {
       const sheet = listed?.sheet ?? null;
-      if (kept?.kind !== 'dock' || kept.box !== measured || kept.sheet !== sheet
-        || kept.requested !== requested || kept.working !== working || ids.some(id => !kept.layout.places[id])) {
+      if (kept?.kind !== 'dock' || kept.fitted || kept.box !== measured || kept.sheet !== sheet
+        || kept.requested !== requested || kept.working !== working) {
         const before = kept?.kind === 'dock' ? kept.layout : null;
         const paneIds = [MAIN_PANE, ...ids];
         view = { owner, tab, kind, box: measured, sheet, ids: paneIds, requested, working, part,
@@ -128,13 +129,14 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   if (view !== drawn.view || failure !== drawn.failure) setDrawn({ view, failure });
 
   const rollback = failure?.rollback;
-  const picture = useMemo(() => {
+  const picture = useMemo<Picture | null>(() => {
     if (!rollback) return view;
     if (rollback.kind !== 'dock') return rollback;
     // The committed dock supplies its arrangement and projector even if a download failed.
     const box = measured ?? rollback.box;
     const paneIds = [MAIN_PANE, ...ids];
-    return { ...rollback, box, ids: paneIds, requested, working, layout: rollback.part.refit(rollback, paneIds, box, requested, working) };
+    return { ...rollback, box, ids: paneIds, requested, working, fitted: true,
+      layout: rollback.part.refit(rollback, paneIds, box, requested, working) };
   }, [rollback, measured, view, ids, requested, working]);
   const dock = picture?.kind === 'dock' ? picture : null;
   const exposed = !covered && picture && (picture.kind === 'one' || box !== null) ? picture : null;
@@ -188,12 +190,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       return { ...now, view: { ...view, layout: part.draw({ sheet, paneIds: ids }, box, { ...layout, ...patch }, requested, working) } };
     });
   };
-  const onMaximized = (enlarged: readonly string[] | null) => {
-    redraw({ enlarged });
-    if (enlarged !== null || !canWrite || !dock) return;
-    const pane = dock.part.enlargedPanel(dock.layout.tree, dock.layout.enlarged);
-    if (pane !== null) sideFocus?.ask(pane === (dock.sheet?.panes[0].id ?? 'main') ? MAIN_PANE : pane);
-  };
+  const onMaximized = (enlarged: readonly string[] | null) => { redraw({ enlarged }); };
   const writeDock = canWrite && dock ? (tab: string | null, tree: LayoutNode) => {
     if (!dock.sheet) redraw({ tree });
     else if (tab === dock.sheet.id) arrange?.(tab, tree);
@@ -205,7 +202,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   } : exposed.kind === 'dock' ? {
     kind: exposed.kind, places: exposed.layout.places, width: exposed.layout.width, scrolls,
     cardBox: exposed.layout.cardBoxes, cardOf: (pane: string) => exposed.part.placedCard(exposed.layout.places[pane]?.lone),
-    corner: (!failure && part?.sizeButton(exposed, onMaximized)) || null, writeDock, onMaximized, closePane: canWrite ? closePane : undefined,
+    corner: (!exposed.fitted && part?.sizeButton(exposed, onMaximized)) || null, writeDock, onMaximized, closePane: canWrite ? closePane : undefined,
   } : { kind: exposed.kind, places: ALONE };
   const settled = shown && (!page || current || failure)
     ? Object.fromEntries(Object.entries(shown.places).filter(([pane]) => pane === MAIN_PANE || ids.includes(pane)))
@@ -286,7 +283,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
         setDrawn(now => now.failure === failure ? { view: picture, failure: null } : now);
       },
     }),
-    dock: part && !failure && dock && shownTab && menuId && createElement(ShellBoundary, {
+    dock: part && dock && !dock.fitted && shownTab && menuId && createElement(ShellBoundary, {
       onFailure: onDockBroke,
       children: createElement(part.TabDock, {
         tab, shownTab, drawing: dock, hidden: !liveDock, working, onShown: () => { committed.current = dock; },

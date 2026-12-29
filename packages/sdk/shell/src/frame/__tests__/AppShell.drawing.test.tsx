@@ -208,6 +208,28 @@ it('the restore button and Escape both bring back the dock places', async () => 
   expect(side('s2').hidden).toBe(false);
 });
 
+it('keeps focus where the restored size button passes it', async () => {
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  try {
+    seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+    await waitFor(() => { expect(first().querySelector('[data-pane-maximize]')).toBeTruthy(); });
+    const size = first().querySelector<HTMLButtonElement>('[data-pane-maximize]')!;
+    fireEvent.click(size);
+    const note = screen.getByRole('textbox', { name: 'a note' });
+    act(() => { note.focus(); });
+    const handOff = vi.fn(() => { outside.focus(); });
+    size.addEventListener('focus', handOff, { once: true });
+
+    fireEvent.keyDown(note, { key: 'Escape' });
+    expect(side('s2')).toBeVisible();
+    expect(handOff).toHaveBeenCalledOnce();
+    expect(document.activeElement === outside).toBe(true);
+  } finally {
+    outside.remove();
+  }
+});
+
 it('a narrow grouped pair mounts only the working screen even when the saved tree fronts its side', async () => {
   geometry.width = 500;
   seed(group(['p0', 's1'], 's1'), ['s1'], undefined, 's1');
@@ -804,6 +826,55 @@ function failDrawing(failure: 'render' | 'download') {
   } else probe.breakDock = true;
 }
 
+it('answers a late keep request without scrolling under a held press', async () => {
+  geometry.width = 810;
+  shell.inPage.draw = name => name === 'a' && <button type="button">Keep pressing</button>;
+  seed(split(group(['p0']), group(['s1']), group(['s2']), group(['s3'])), ['s1', 's2', 's3']);
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  const area = first().parentElement!;
+  Object.defineProperties(area, { clientWidth: { value: 810 }, scrollWidth: { value: 1400 } });
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return this === first() ? new DOMRect(8 - area.scrollLeft, 0, 338, 700) : new DOMRect(0, 0, geometry.width, 700);
+  });
+  act(() => { screen.getByRole('textbox', { name: 'a note' }).focus(); });
+  area.scrollLeft = 180;
+  probe.holdList = true;
+  await act(async () => { pushSides(shell.main.sides.slice(0, 2)); });
+  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  const button = screen.getByRole('button', { name: 'Keep pressing' });
+  fireEvent.pointerDown(button);
+  act(() => { button.focus(); });
+  expect(shell.main.focusRequest).toMatchObject({ pane: '', focus: 'keep' });
+  expect(area.scrollLeft).toBe(180);
+  expect(probe.releaseList).toBeTypeOf('function');
+
+  probe.holdList = false;
+  await act(async () => { probe.releaseList!(); });
+  expect(shell.main.focusRequest).toBeNull();
+  expect(button).toHaveFocus();
+  expect(first()).toBeVisible();
+  expect(area.scrollLeft).toBe(180);
+  fireEvent.pointerUp(button);
+});
+
+it('ends maximize when Retry succeeds in a narrow dock', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  fireEvent.click(side('s2').querySelector('[data-pane-maximize]')!);
+  expect(first()).not.toBeVisible();
+  failDrawing('render');
+  resize(1207);
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  resize(670);
+
+  probe.breakDock = false;
+  fireEvent.click(retry);
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  expect(first().querySelector('[data-pane-maximize]')).toBeNull();
+  resize(1208);
+  expect([first().hidden, side('s1').hidden, side('s2').hidden]).toEqual([false, false, false]);
+});
+
 it.each(['render', 'download'] as const)('keeps the edited card in front as a %s failure narrows', async failure => {
   geometry.width = 1140;
   seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
@@ -889,6 +960,47 @@ it('draws the new screen on Retry without a tab list', async () => {
   probe.breakDock = false;
   fireEvent.click(retry);
   await waitFor(() => { expect(dock()).toBeVisible(); });
+  expect(side('new')).toBeVisible();
+});
+
+it.each(['main', 'constructor'])('recovers the dock on Retry without a tab list with side id %s', async id => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  probe.breakList = true;
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  failDrawing('render');
+  resize(1140);
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  await act(async () => { pushSides([shell.main.sides[0], { id, screen: address('b-detail') }]); });
+  expect(shell.main.sides.map(side => side.id)).toEqual(['s1', id]);
+
+  probe.breakDock = false;
+  fireEvent.click(retry);
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  expect(first()).toBeVisible();
+  expect(side('s1')).toBeVisible();
+  if (id === 'constructor') expect(side(id)).toBeVisible();
+});
+
+it('shows only the fitted cards if Retry is waiting for the tab list', async () => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(dock()).toBeVisible(); });
+  failDrawing('render');
+  resize(1140);
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  probe.holdList = true;
+  await act(async () => { pushSides([shell.main.sides[0], { id: 'new', screen: address('b-detail') }]); });
+  expect(probe.releaseList).toBeTypeOf('function');
+
+  probe.breakDock = false;
+  fireEvent.click(retry);
+  expect(first()).toBeVisible();
+  expect(side('new')).not.toBeVisible();
+  expect(dock() === null).toBe(true);
+
+  probe.holdList = false;
+  await act(async () => { probe.releaseList!(); });
+  expect(dock()).toBeVisible();
   expect(side('new')).toBeVisible();
 });
 
