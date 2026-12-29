@@ -105,13 +105,13 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
     { body, version, key, cookie = admin }: {
       body?: object;
       version?: string;
-      key?: boolean;
+      key?: boolean | string;
       cookie?: string;
     } = {},
   ) {
     const headers: Record<string, string> = { cookie: `${SESSION_COOKIE_NAME}=${cookie}` };
     if (version !== undefined) headers['if-match'] = version;
-    if (key) headers['idempotency-key'] = randomUUID();
+    if (key) headers['idempotency-key'] = key === true ? randomUUID() : key;
     return app.inject({ method, url, headers, ...(body ? { payload: body } : {}) });
   }
 
@@ -484,20 +484,25 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
     if (mode === 'reorder') expect(response.json<DraftDetail>().updated_at).toBe(next.updated_at);
   });
 
-  it.each([true, false])('refuses a stale Open and accepts a current Open (version header: %s)', async (versioned) => {
+  it.each([true, false])('lets the same Open key succeed after a stale write (version header: %s)', async (versioned) => {
     const survey = await createDraft();
     await legacyQuestion(survey.id);
     const url = `/surveys/${survey.id}/open`;
-    const stale = await request('POST', url, { key: true, version: survey.updated_at });
+    const key = randomUUID();
+    const stale = await request('POST', url, { key, version: survey.updated_at });
     expect(stale.statusCode, stale.body).toBe(409);
     expect(stale.json()).toMatchObject({ code: 'conflict.stale_write' });
     const current = await get(survey.id);
     expect(current.status).toBe('draft');
     const opened = await request('POST', url, {
-      key: true, ...(versioned ? { version: current.updated_at } : {}),
+      key, ...(versioned ? { version: current.updated_at } : {}),
     });
     expect(opened.statusCode, opened.body).toBe(200);
     expect(opened.json<{ status: string }>().status).toBe('open');
+
+    const replay = await request('POST', url, { key, version: survey.updated_at });
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(opened.json());
   });
 
   it('returns the same permission-filtered Task projection as Entity Links in draft detail', async () => {

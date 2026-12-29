@@ -581,11 +581,8 @@ export const surveysRoutes: FastifyPluginAsync<SurveysRoutesOptions> = async (ap
           surveyId: id,
           idempotencyKey,
           ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
-          requestHash: hashRequestBody({
-            route: `survey.${target}`,
-            surveyId: id,
-            ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
-          }),
+          // Keep existing transition receipts compatible. If-Match applies only when executing Open.
+          requestHash: hashRequestBody({ route: `survey.${target}`, surveyId: id }),
         });
         return reply.code(r.status).send(r.body);
       },

@@ -351,9 +351,16 @@ Errors: `validation.failed`, `validation.malformed_idempotency_key`,
 `POST /surveys/:id/open` and `POST /surveys/:id/close` require
 `survey.manage`, an `Idempotency-Key`, and mutation rate limiting. Both return
 `200` with the Survey DTO. Open also accepts optional `If-Match` with the same
-timestamp and error format as the versioned draft save. For a new command it
-checks the version under the Survey lock before transitioning. An
-unconditional open of an already open Survey is an idempotent no-op
+timestamp and error format as the versioned draft save. A transition key binds
+the action and Survey ID. A matching retry returns the stored response subject to
+current Survey read access. Open replays with an omitted `If-Match` or any valid
+timestamp, including for keys stored before the versioned draft API. On first
+execution, Open checks any supplied version under the Survey lock before
+transitioning. A stale version returns
+`409 conflict.stale_write` and stores no receipt, so the same key can be retried
+with the current version.
+
+An unconditional open of an already open Survey is an idempotent no-op
 that returns its current DTO. Opening is otherwise valid only from `draft`, and
 closing only from `open`; an invalid transition returns `422 validation.failed`
 with `fields: [{ path: ['status'], code: 'invalid_transition' }]`. Opening with
