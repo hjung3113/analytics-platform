@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
@@ -14,6 +14,18 @@ import { draw, enlargedPanel, frameCardBox, MIN_PANEL_SIZE } from './tabDrawing'
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
 
 export { draw };
+
+/** Reveal a pane horizontally without touching its scroll position or any other ancestor. */
+export function revealPane(area: HTMLElement, pane: HTMLElement) {
+  if (area.scrollWidth <= area.clientWidth || pane.hidden) return;
+  const { left, right, width } = pane.getBoundingClientRect();
+  if (width === 0) return;
+  const start = area.getBoundingClientRect().left + area.clientLeft;
+  const end = start + area.clientWidth;
+  if (left < start) area.scrollLeft += left - start;
+  else if (right > end && width <= area.clientWidth) area.scrollLeft += right - end;
+}
+
 export function needsConfirmation(sheet: Sheet, pane: string) {
   const base = effectiveTree(sheet);
   return activateInTree(base, pane === MAIN_PANE ? sheet.panes[0].id : pane) !== base;
@@ -184,7 +196,14 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
     };
   }, [isShown, loseFocus]);
 
-  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
+  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden}
+    style={drawing.layout.scrolls ? { '--pane-dock-width': `${drawing.layout.width}px` } as CSSProperties : undefined}
+    onFocus={event => {
+      if (!drawing.layout.scrolls) return;
+      const area = event.currentTarget.parentElement;
+      const group = event.target.closest<HTMLElement>('[data-dock-group]');
+      if (area && group && event.currentTarget.contains(group)) revealPane(area, group);
+    }} className={cn('absolute inset-2', hidden && 'hidden', drawing.layout.scrolls && 'w-(--pane-dock-width)',
     // The floor shows between the groups, whose frames look like the cards.
     '[&_.ap-dock]:bg-transparent! [&_.dv-groupview]:rounded-lg! [&_.dv-groupview]:border-border-pane! [&_.dv-groupview]:shadow-none!',
     '[&_.dv-groupview:has([data-pane-working])]:border-accent-primary! [&_.dv-groupview:has([data-pane-working])]:ring-1 [&_.dv-groupview:has([data-pane-working])]:ring-accent-primary',

@@ -41,6 +41,8 @@ export const frameCardBox = ({ left, top, width, height }: CardBox): CardBox =>
 type TabDrawing = {
   tree: LayoutNode;
   narrow: boolean;
+  width: number;
+  scrolls: boolean;
   enlarged: readonly string[] | null;
   places: PanePlaces;
   cardBoxes: Readonly<Partial<Record<string, CardBox>>>;
@@ -66,12 +68,12 @@ export function draw(
   const enlarged = !narrow && before?.enlarged ? followEnlarged(before.enlarged, tree, asked) : null;
   const projection = projectDock(toDockTree(tree), {
     box: { width, height: Math.max(0, box.height - 2 * GAP) },
-    narrow, panelIds: ids, maximizedPanelId: enlargedPanel(tree, enlarged),
+    fitWidth: true, narrow, panelIds: ids, maximizedPanelId: enlargedPanel(tree, enlarged),
     currentPanelId: asked ?? idOf(working), minPanelSize: MIN_PANEL_SIZE,
   });
   const entries = projection.places.map(({ panelId, ...place }) => [panelId === first ? MAIN_PANE : panelId, place] as const);
   return {
-    tree, narrow, enlarged,
+    tree, narrow, enlarged, width: projection.width, scrolls: projection.width > width,
     places: Object.fromEntries(entries.map(([pane, { visible, lone, group }]) => [pane, { visible, lone, group }])),
     cardBoxes: Object.fromEntries(entries.flatMap(([pane, { visible, box }]) => visible && box
       ? [[pane, frameCardBox(box)]] : [])),

@@ -15,6 +15,28 @@ const grouped = row([40, 60], group(['a', 'b'], 'b'), c);
 afterEach(() => vi.restoreAllMocks());
 
 it.each([
+  { name: 'row', tree: row([30, 30, 40], a, b, c), width: 360 },
+  { name: 'row in a column', tree: column([50, 50], row([50, 50], a, b), c), width: 240 },
+  { name: 'column in a row', tree: row([50, 50], a, column([50, 50], b, c)), width: 240 },
+  { name: 'stacked', tree: row([30, 30, 40], a, b, c), narrow: true, width: 180 },
+  { name: 'maximized', tree: row([30, 30, 40], a, b, c), maximizedPanelId: 'c', width: 180 },
+])('fits external places in the projected width for $name', ({ tree, width, narrow, maximizedPanelId }) => {
+  const projection = projectDock(tree, { box: { ...box, width: 180 }, minPanelSize, fitWidth: true, narrow, maximizedPanelId });
+  expect(projection.width).toBe(width);
+  const right = Math.max(...projection.places.flatMap(({ box }) => box ? [box.left + box.width] : []));
+  expect(right).toBeLessThanOrEqual(width);
+});
+
+it('keeps the boxes of a row that already fits', () => {
+  const projection = projectDock(row([40, 60], a, b), { box, minPanelSize, fitWidth: true });
+  expect(projection.places.map(place => place.box)).toEqual([
+    { left: 0, top: 0, width: 356, height: 600 },
+    { left: 364, top: 0, width: 536, height: 600 },
+  ]);
+  expect(projection.width).toBe(box.width);
+});
+
+it.each([
   { name: 'row', tree: row([40, 60], a, b), panelIds: ['a', 'b'] },
   { name: 'column', tree: column([40, 60], a, b), panelIds: ['a', 'b'] },
   { name: 'nested', tree: row([10, 90], a, column([60, 40], b, c)), panelIds: ['a', 'b', 'c'] },

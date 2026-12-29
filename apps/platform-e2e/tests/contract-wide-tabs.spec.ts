@@ -204,6 +204,77 @@ async function busyFirst(page: Page) {
 }
 const closeOf = (page: Page, id: string) => card(page, id).getByRole('button', { name: '옆 화면 닫기', exact: true });
 
+const FOUR_ACROSS = split('row', group('p0'), group('p1'), group('p2'), group('p3'));
+const paneArea = (page: Page) => page.locator('[data-board-window-area]');
+
+async function openNarrowRow(page: Page, testInfo: Parameters<typeof evidence>[1]) {
+  await open(page, 4, FOUR_ACROSS);
+  await loaded(card(page, 'p3'));
+  await evidence(page, testInfo, 'four-sidebar-closed');
+  await page.keyboard.press('[');
+  await expect.poll(async () => (await box(paneArea(page))).width).toBeLessThan(1200);
+  await evidence(page, testInfo, 'four-sidebar-open-left');
+}
+
+test('네 화면이 있는 줄을 끝까지 스크롤하면 넷째 화면을 닫을 수 있다 (#5067)', async ({ page }, testInfo) => {
+  await openNarrowRow(page, testInfo);
+  const area = paneArea(page);
+  const close = closeOf(page, 'p3');
+  const left = await box(card(page, 'p3'));
+  await area.hover({ position: { x: 4, y: 80 } });
+  await page.mouse.wheel(1000, 0);
+  await expect.poll(() => area.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  await expect.poll(() => area.evaluate(element => element.scrollWidth - element.clientWidth - element.scrollLeft)).toBeLessThanOrEqual(1);
+  await expect.poll(async () => (await box(card(page, 'p3'))).x).toBeLessThan(left.x);
+  const lastGroup = dock(page).locator('[data-dock-group]').filter({ has: page.locator('[role="tab"][data-tab-panel-id="p3"]') });
+  await expect.poll(async () => {
+    const [pane, group] = await Promise.all([box(card(page, 'p3')), box(lastGroup)]);
+    return Math.max(Math.abs(pane.x - group.x), Math.abs(pane.width - group.width), Math.abs(pane.height - group.height));
+  }).toBeLessThanOrEqual(1);
+  const bottom = await area.evaluate(element => element.getBoundingClientRect().top + element.clientHeight);
+  const last = await box(card(page, 'p3'));
+  expect(last.y + last.height).toBeLessThanOrEqual(bottom);
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await evidence(page, testInfo, 'four-sidebar-open-right');
+  await close.click();
+  await expect(card(page, 'p3')).toHaveCount(0);
+});
+
+test('가로로 스크롤한 줄에서 Tab과 Shift+Tab이 이동한 화면 전체를 보인다 (#5067)', async ({ page }, testInfo) => {
+  await openNarrowRow(page, testInfo);
+  const area = paneArea(page);
+  const scroll = () => area.evaluate(element => element.scrollLeft);
+  const fullCard = async (id: string) => {
+    const [frame, pane] = await Promise.all([box(area), box(card(page, id))]);
+    return pane.x >= frame.x && pane.x + pane.width <= frame.x + frame.width;
+  };
+
+  // The dock handles Shift+Tab from the first control of a pane with preventScroll.
+  await paneTab(page, 'p3').focus();
+  await page.keyboard.press('Tab');
+  await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
+  await expect.poll(() => fullCard('p3')).toBe(true);
+  await expect.poll(scroll).toBeGreaterThan(0);
+  await area.evaluate(element => { element.scrollLeft = 0; });
+  await page.keyboard.press('Shift+Tab');
+  await expect(paneTab(page, 'p3')).toBeFocused();
+  await expect.poll(() => fullCard('p3')).toBe(true);
+
+  const close = closeOf(page, 'p3');
+  for (let press = 0; press < 300; press += 1) {
+    if (await close.evaluate(button => button === document.activeElement)) break;
+    await page.keyboard.press('Tab');
+  }
+  await expect(close).toBeFocused();
+  await expect(close).toBeInViewport({ ratio: 1 });
+
+  // Move focus with the same preventScroll option the shell uses while the frame is at its right end.
+  await expect.poll(scroll).toBeGreaterThan(0);
+  await card(page, '').evaluate(pane => pane.focus({ preventScroll: true }));
+  await expect(card(page, '')).toBeFocused();
+  await expect.poll(() => fullCard('p0')).toBe(true);
+});
+
 test('너비를 바꾼 두 화면이 셋이 되는 동안 첫 화면은 가려지지 않고 스크롤과 두 화면의 너비가 그대로다 (#4978)', async ({ page }) => {
   await open(page, 3, THREE);
   await closeOf(page, 'p2').click();
