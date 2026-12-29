@@ -1,6 +1,7 @@
 import { SESSION_ACTOR_HEADER } from '@ap/feature-shared';
 import { mintIdempotencyKey } from './idempotency';
 import { LazyApiParser } from './lazy-parser';
+import { assertRequestedId, isApiPathId } from './path';
 import {
   ApiError,
   type ApiErrorEnvelope,
@@ -374,6 +375,10 @@ export async function apiRequest<T>(
   let data: T;
   try {
     data = parse(json);
+    if (method.toUpperCase() === 'GET' && data && typeof data === 'object' && 'id' in data && typeof data.id === 'string') {
+      const requested = endpoint.slice(endpoint.lastIndexOf('/') + 1);
+      if (isApiPathId(requested)) assertRequestedId(data.id.toLowerCase(), requested.toLowerCase());
+    }
   } catch (cause) {
     throw new ApiParseError(raw.status, endpoint, parseIssuesFrom(cause), raw.requestId);
   }

@@ -1,4 +1,3 @@
-import { withdrawOnRefusal } from '../../lib/query/refused-read';
 import {
   DASHBOARD_HOP_ROUTES,
   type DashboardSummary,
@@ -86,7 +85,6 @@ export function useDashboardData(actorId: string | undefined, managedSystemId?: 
         ...(managedSystemId !== undefined ? { managedSystemId } : {}),
       }),
     retry: false,
-    behavior: withdrawOnRefusal<DashboardSummary>(),
   });
   const myTasks = useQuery({
     queryKey: ['home-my-tasks', actorId, managedSystemId] as const,
@@ -183,7 +181,10 @@ export function DashboardBody({
             <OpenRequestsPanel requests={permissionRequests} />
           )}
           {summary.isError && (
-            <p className="text-sm text-accent-danger">{HOME_COPY.summaryError}</p>
+            <div role="alert" className="flex items-center gap-2">
+              <p className="text-sm text-accent-danger">{HOME_COPY.summaryError}</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void summary.refetch()}>다시 시도</Button>
+            </div>
           )}
           {hasSummaryActivity && (
             <HomeSummary
@@ -207,7 +208,10 @@ export function DashboardBody({
             </div>
           )}
           {summary.isError && (
-            <p className="mb-5 text-sm text-accent-danger">{HOME_COPY.summaryError}</p>
+            <div role="alert" className="mb-5 flex items-center gap-2">
+              <p className="text-sm text-accent-danger">{HOME_COPY.summaryError}</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void summary.refetch()}>다시 시도</Button>
+            </div>
           )}
           {summary.data !== undefined && (
             <HomeSummary

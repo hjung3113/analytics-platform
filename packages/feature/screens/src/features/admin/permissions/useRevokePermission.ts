@@ -18,7 +18,6 @@ import { BATCH_WRITE_UNCONFIRMED_COPY, PERMISSION_BATCH_REVOKE_COPY } from '../.
 import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
 import type { PermissionGrantAdminItem, RevokePermissionResult } from '@ap/feature-shared';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 
 export const permissionGrantsListKey = ['permission-grants', 'admin'] as const;
@@ -84,7 +83,6 @@ export function permissionGrantsListQuery(client: QueryClient) {
           return [...missing.map(awaitingGrantListRead), ...items];
         } },
       ),
-    behavior: withdrawOnRefusal<GrantListItem[]>(),
     retry: false,
   });
 }

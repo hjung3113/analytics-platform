@@ -1,4 +1,3 @@
-import { withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
 import { ListLoadMore } from '../../../components/ListLoadMore';
@@ -167,7 +166,6 @@ export function useRecoveryQueueCore(
       search.managedSystem,
     ],
     queryFn: ({ signal }) => fetchRecoveryDetail(search.selected as string, signal),
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchRecoveryDetail>>>(),
     enabled: enabled && !!search.selected,
     retry: false,
     staleTime: 30_000,
@@ -361,14 +359,14 @@ export function useRecoveryQueueCore(
           action={{ label: COPY.retryQueue, onClick: () => void me.refetch() }}
         />
       ) : null}
-      {me.isSuccess && !denied && current.isError && !current.isFetchNextPageError && (
+      {me.data && !me.isError && !denied && current.isError && !current.isFetchNextPageError && (
         <ListStateMessage
           variant="error"
           title={COPY.error}
           action={{ label: COPY.retryQueue, onClick: () => void current.refetch() }}
         />
       )}
-      {me.isSuccess && !denied && (!current.isError || !withdrawsRecord(current.error)) && (items?.length ? (
+      {me.data && !denied && (items?.length ? (
         <>
           <div>
             {items.map((row) => {
@@ -432,7 +430,7 @@ export function useRecoveryQueueCore(
             onLoadMore={() => void current.fetchNextPage()}
           />
         </>
-      ) : current.isSuccess ? (
+      ) : current.isSuccess && !me.isError ? (
         <ListStateMessage
           variant="empty"
           title={

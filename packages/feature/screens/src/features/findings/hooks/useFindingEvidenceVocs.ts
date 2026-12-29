@@ -1,10 +1,9 @@
 import { apiRequest } from '../../../lib/api/client';
 import { fetchEntityLinksByTarget } from '../../../lib/api/entity-links';
-import { apiPath, withRequestedId } from '../../../lib/api/path';
+import { apiPath } from '../../../lib/api/path';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { normalizeVocId } from '../../../lib/cross-system/vocQueryKeys';
-import { type VocDetailResult, vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
 import { useCheckQueries, useCheckQuery } from '../../../lib/query/use-read';
 import type {
   EntityLinkDto,
@@ -48,11 +47,10 @@ export function useFindingEvidenceVocs(findingId: string) {
     queryFn: ({ signal }) => fetchEntityLinksByTarget('finding', findingId, { signal }),
     select: (response) => evidenceVocLinksFromEntityLinks(findingId, response),
     staleTime: EVIDENCE_LINKS_STALE_TIME_MS,
-    behavior: withdrawOnRefusal<ListEntityLinksResponse>(),
     retry: false,
   });
   // Each VOC read checks its own access even when the links re-read fails.
-  const links = linksQuery.data ?? [];
+  const links = linksQuery.shown ?? [];
   const allowedVocIds = [
     ...new Set(
       links
@@ -74,13 +72,12 @@ export function useFindingEvidenceVocs(findingId: string) {
         const res = await apiRequest(
           'GET',
           apiPath`/vocs/${vocId}`,
-          withRequestedId(vocDetailResultSchema, vocId),
+          vocDetailResultSchema,
           { signal },
         );
         return res.data;
       },
       staleTime: EVIDENCE_LINKS_STALE_TIME_MS,
-      behavior: withdrawOnRefusal<VocDetailResult>(),
       retry: shouldRetryDetailRead,
     })),
   });

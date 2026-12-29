@@ -198,7 +198,7 @@ export function TaskMilestoneEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending) return;
+        if (!canEdit || save.isPending) return;
         // A held pick whose read has failed terminally cannot ride; only an
         // explicit none is allowed through.
         if (choicesError !== null && value !== NO_MILESTONE) return;
@@ -246,7 +246,7 @@ export function TaskMilestoneEditor({
           </span>
         )}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" loading={save.isPending} disabled={save.isPending}>
+        <Button type="submit" size="sm" loading={save.isPending} disabled={!canEdit || save.isPending}>
           {TASK_MILESTONE_COPY.save}
         </Button>
         <Button type="button" variant="ghost" size="sm" disabled={save.isPending} onClick={cancel}>

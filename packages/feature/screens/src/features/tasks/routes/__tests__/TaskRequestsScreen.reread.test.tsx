@@ -1,5 +1,6 @@
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import type { HostSearch } from '../../../../lib/host/search';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import type { TaskRequestDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -204,6 +205,36 @@ afterEach(() => {
 });
 
 describe('TaskRequestsScreen temporary vs refused re-read while decision dialog is open (C26)', () => {
+  it('keeps the queue rows and totals withdrawn through an outage and remount after a refusal', async () => {
+    const server = makeServer();
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({ queries: { retry: false } });
+    const queue = <QueryClientProvider client={client}><ListViewHost selectedParam={REQUEST_1} /></QueryClientProvider>;
+    const view = render(queue);
+    await screen.findByText('Review the other candidate task');
+    for (const status of [403, 503]) {
+      server.setListResponse(() => json({ code: status === 403 ? 'permission.denied' : 'internal.unexpected' }, status));
+      await act(() => client.refetchQueries({ queryKey: ['task-requests'] }));
+    }
+    view.unmount();
+    render(queue);
+    await waitFor(() => expect(client.isFetching({ queryKey: ['task-requests'] })).toBe(0));
+    expect(screen.queryByText('Review the other candidate task')).toBeNull();
+    expect(client.getQueriesData({ queryKey: ['task-requests'] }).every(([, data]) => data === undefined)).toBe(true);
+  });
+  it('closes reviewer assignment after a temporary queue reread failure and reopens it after recovery', async () => {
+    const server = makeServer();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ListViewHost selectedParam={REQUEST_1} /></QueryClientProvider>);
+    const opener = await screen.findByRole('button', { name: '배정 수정' });
+    server.setListResponse(() => json({ code: 'internal.unexpected' }, 503));
+    await act(() => client.invalidateQueries({ queryKey: ['task-requests'] }));
+    await screen.findByText('Task 요청 목록을 불러오지 못했습니다');
+    expect(opener.isConnected && !opener.hasAttribute('disabled')).toBe(false);
+    server.setListResponse(() => json({ items: [taskRequest, otherTaskRequest], page: { has_more: false, total: 2 } }));
+    await act(() => client.invalidateQueries({ queryKey: ['task-requests'] }));
+    expect(await screen.findByRole('button', { name: '배정 수정' })).toBeEnabled();
+  });
   it.each([
     ['422 invalid_transition', INVALID_TRANSITION_422, '이미 처리된 요청이라 이 결정은 저장되지 않았습니다.'],
     ['409 conflict', () => json({ code: 'conflict.stale_write', message: 'conflict' }, 409), '다른 사용자가 먼저 변경했습니다.'],

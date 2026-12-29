@@ -1,11 +1,17 @@
 import type { Query, QueryClient, QueryKey, QueryOptions } from '@tanstack/react-query';
 
-import { ApiError } from '../api/types';
 import { UnauthenticatedError } from '../api/unauthenticated';
+
+/** Both the feature API and the bridge's system reads carry their HTTP status on the error. */
+function httpStatus(error: unknown): number | undefined {
+  return error instanceof Error && 'status' in error && typeof error.status === 'number'
+    ? error.status
+    : undefined;
+}
 
 /** A 401, in either form the reads throw it. */
 function isUnauthenticated(error: unknown): boolean {
-  return error instanceof UnauthenticatedError || (error instanceof ApiError && error.status === 401);
+  return error instanceof UnauthenticatedError || httpStatus(error) === 401;
 }
 
 /**
@@ -14,7 +20,8 @@ function isUnauthenticated(error: unknown): boolean {
  */
 export function isFinalAnswer(error: unknown): boolean {
   if (isUnauthenticated(error)) return true;
-  return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+  const status = httpStatus(error);
+  return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 /**
@@ -27,11 +34,24 @@ export function withdrawsRecord(error: unknown): boolean {
   return isFinalAnswer(error) && !isUnauthenticated(error);
 }
 
+/** Retire a refused response at the cache, for all readers of the key and future mounts. */
+export function retireRefusedAnswers(client: QueryClient): void {
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated') return;
+    const { action, query } = event;
+    if ((action.type !== 'error' && action.type !== 'failed') || !withdrawsRecord(action.error)) return;
+    const status = httpStatus(action.error);
+    if (query.state.fetchMeta?.fetchMore && status !== 403 && status !== 404) return;
+    if (action.type === 'failed') settleRefused(query, action.error);
+    else dropAnswer(query);
+  });
+}
+
 type CachedAnswer = Pick<Query, 'state' | 'setState'>;
 
 /** Takes the answer out of a cached query and leaves the query to its observers. A success without data is no state, so it becomes pending. */
 export function dropAnswer(query: CachedAnswer): void {
-  query.setState({ data: undefined, ...(query.state.status === 'success' ? { status: 'pending' as const } : {}) });
+  query.setState({ data: undefined, fetchMeta: null, ...(query.state.status === 'success' ? { status: 'pending' as const } : {}) });
 }
 
 /**
@@ -63,6 +83,7 @@ export function settleRefused(query: Query, error: unknown): void {
     errorUpdatedAt: Date.now(),
     errorUpdateCount: query.state.errorUpdateCount + 1,
     fetchStatus: 'idle',
+    fetchMeta: null,
     fetchFailureCount: 0,
     fetchFailureReason: null,
   });
@@ -97,23 +118,19 @@ export interface RefusalBehavior<TData> {
 }
 
 /**
- * Query option `behavior`: a refused read takes the cached answer with it, for every observer and every later mount (#4757). TanStack Query
- * keeps `data` when a re-read fails, so without this a transient failure after the refusal would show the withdrawn answer again. With it,
- * `isError` with `data` means a failure that may pass or a 401, and `isError` without `data` means there is nothing to show.
- * Pair it with a `retry` that does not ask again after a refusal (`isFinalAnswer`). It is an option, not a wrapper of `queryFn`, because
- * a `queryFn` is not given its query or client in this version of TanStack Query.
- * `alsoRefused` names the other cached answers that the same refusal covers.
+ * A refusal can also cover other keys. Name those keys here. The feature query
+ * client retires the answer of the read itself.
  * `TData` is always written out. Left to inference, the result depended on the order in which files are checked, so an omitted one is `never`
  * and does not compile where the option is given to a query (a bare `const` still does).
  */
-export function withdrawOnRefusal<TData = never>(alsoRefused?: (error: unknown) => Iterable<CachedAnswer>): RefusalBehavior<NoInfer<TData>> {
+export function withdrawOnRefusal<TData = never>(alsoRefused: (error: unknown) => Iterable<CachedAnswer>): RefusalBehavior<NoInfer<TData>> {
   return {
-    onFetch: (context, query) => {
+    onFetch: (context) => {
       const read = context.fetchFn;
       // Read `context.signal` lazily inside the refusal branch only: reading it eagerly in `onFetch`
       // marks TanStack Query's `#abortSignalConsumed` before `queryFn` runs (including while paused offline)
       // and changes unmount cancellation in `Query.removeObserver`.
-      context.fetchFn = () => withdrawAnswers(read, (error) => [query, ...(alsoRefused?.(error) ?? [])], () => context.signal);
+      context.fetchFn = () => withdrawAnswers(read, alsoRefused, () => context.signal);
     },
   };
 }

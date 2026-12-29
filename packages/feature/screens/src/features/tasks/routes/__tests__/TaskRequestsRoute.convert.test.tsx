@@ -1,3 +1,4 @@
+import { readResult } from '../../../../lib/query/use-read';
 import { resolveActors } from '../../../../lib/api';
 import * as barrel from '../../../../lib/api';
 import { fetchManagedSystems } from '../../../../lib/api/managed-systems';
@@ -183,10 +184,10 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('../../../findings/public', () => ({
-  useFindingDetail: api.useFindingDetail,
+  useFindingDetail: (...args: unknown[]) => readResult(api.useFindingDetail(...args)),
 }));
 vi.mock('../../../findings/hooks/useFindingDetail', () => ({
-  useFindingDetail: api.useFindingDetail,
+  useFindingDetail: (...args: unknown[]) => readResult(api.useFindingDetail(...args)),
 }));
 vi.mock('../../../../lib/api/milestones', () => ({
   listMilestones: vi.fn(),

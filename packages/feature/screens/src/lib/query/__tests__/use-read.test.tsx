@@ -1,9 +1,6 @@
 import {
   QueryClient,
   QueryClientProvider,
-  useInfiniteQuery as useTanStackInfiniteQuery,
-  useQueries as useTanStackQueries,
-  useQuery as useTanStackQuery,
 } from '@tanstack/react-query';
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
@@ -11,10 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { ReadContent, ReadContentRegion } from '../ReadContent';
 import { ApiError } from '../../api/types';
 import { UnauthenticatedError } from '../../api/unauthenticated';
-import { withdrawOnRefusal } from '../refused-read';
+import { retireRefusedAnswers } from '../refused-read';
 import {
   useCheckInfiniteQuery,
-  useCheckQueries,
   useCheckQuery,
 } from '../use-read';
 
@@ -26,6 +22,7 @@ function createWrapper() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  retireRefusedAnswers(client);
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -33,10 +30,31 @@ function createWrapper() {
 }
 
 describe('ReadContent and read hooks (#5016)', () => {
-  it('re-exports check hooks directly from @tanstack/react-query with identical references', () => {
-    expect(useCheckQuery).toBe(useTanStackQuery);
-    expect(useCheckInfiniteQuery).toBe(useTanStackInfiniteQuery);
-    expect(useCheckQueries).toBe(useTanStackQueries);
+  it('shows placeholder data without confirming it for writes', () => {
+    const { wrapper } = createWrapper();
+    function Reader() {
+      const read = useCheckQuery({
+        queryKey: ['placeholder'],
+        queryFn: () => Promise.resolve('Confirmed answer'),
+        enabled: false,
+        placeholderData: 'Placeholder answer',
+      });
+      return <ReadContent read={read}>{({ shown, confirmed }) =>
+        <button type="button" disabled={confirmed === undefined}>{shown}</button>
+      }</ReadContent>;
+    }
+    render(<Reader />, { wrapper });
+    expect(screen.getByRole('button', { name: 'Placeholder answer' })).toBeDisabled();
+  });
+
+  it('exposes shared answers through the narrower read result', async () => {
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useCheckQuery({
+      queryKey: ['result-shape'], queryFn: () => Promise.resolve('Answer'),
+    }), { wrapper });
+    await waitFor(() => expect(result.current.confirmed).toBe('Answer'));
+    expect(result.current.shown).toBe('Answer');
+    for (const key of ['data', 'status', 'isError', 'isSuccess']) expect(result.current).not.toHaveProperty(key);
   });
 
   it('keeps content on a failed reread, closes actions, and retries via one notice', async () => {
@@ -88,7 +106,7 @@ describe('ReadContent and read hooks (#5016)', () => {
       .mockRejectedValueOnce(apiErr(503, 'Outage after refusal'));
 
     function Reader() {
-      const read = useCheckQuery({ queryKey: key, queryFn: fn, behavior: withdrawOnRefusal<string>() });
+      const read = useCheckQuery({ queryKey: key, queryFn: fn });
       return (
         <ReadContent read={read} failed={<p>Read failed</p>}>
           {({ shown, confirmed }) => <button type="button" disabled={!confirmed}>{shown}</button>}
@@ -110,20 +128,19 @@ describe('ReadContent and read hooks (#5016)', () => {
     expect(client.getQueryData(key)).toBeUndefined();
   });
 
-  it('reports error on first-read 503 and returns raw error from refetch()', async () => {
+  it('reports error on first-read 503 and returns the failure from refetch()', async () => {
     const { wrapper } = createWrapper();
     const fn = vi.fn<() => Promise<string>>().mockRejectedValue(apiErr(503, 'Down'));
     const { result } = renderHook(
       () => useCheckQuery({ queryKey: ['content', 'first-fail'], queryFn: fn }),
       { wrapper },
     );
-    await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(result.current.data).toBeUndefined();
-    expect(result.current.status).toBe('error');
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    expect(result.current.shown).toBeUndefined();
+    expect(result.current.confirmed).toBeUndefined();
     expect(result.current.error).toBeInstanceOf(ApiError);
     await act(async () => {
       const refetched = await result.current.refetch();
-      expect(refetched.isError).toBe(true);
       expect(refetched.error).toBeInstanceOf(ApiError);
     });
   });

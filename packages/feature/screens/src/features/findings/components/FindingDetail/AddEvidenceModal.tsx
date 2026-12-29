@@ -48,7 +48,8 @@ import {
 import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
 import { surveyEvidenceCandidatesKey, useSurveyEvidenceCandidates } from '../../hooks/useSurveyEvidence';
 import { SurveyEvidencePicker } from './SurveyEvidencePicker';
-import { VocSourcePicker } from './VocSourcePicker';
+import { useVocSourceCandidates, VocSourceField } from './VocSourcePicker';
+import { armWrite } from '../../../../lib/query/armWrite';
 
 // ── Add Evidence modal ────────────────────────────────────────────────────────
 
@@ -56,7 +57,7 @@ interface AddEvidenceModalProps {
   findingId: string;
   managedSystemId: string;
   open: boolean;
-  canSubmit?: boolean;
+  canSubmit: boolean;
   onClose: () => void;
 }
 
@@ -91,7 +92,7 @@ export function AddEvidenceModal({
   managedSystemId,
   open,
   onClose,
-  canSubmit = true,
+  canSubmit,
 }: AddEvidenceModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
@@ -121,6 +122,13 @@ export function AddEvidenceModal({
   });
 
   const watchedSourceType = form.watch('source_type');
+  const vocId = form.watch('source_id') || null;
+  const voc = useVocSourceCandidates({
+    managedSystemId,
+    value: vocId,
+    active: open && watchedSourceType === 'voc',
+    onChange: (id) => form.setValue('source_id', id ?? '', { shouldValidate: true }),
+  });
   const surveyCandidates = useSurveyEvidenceCandidates(open && watchedSourceType === 'survey_response' ? surveyId : null);
   const canAttachSurveyExcerpt = surveyCandidates.isSuccess &&
     surveyCandidates.data.pages.every(page => page.response_state === 'visible') &&
@@ -156,7 +164,11 @@ export function AddEvidenceModal({
   }
 
   function handleSubmit(values: AddEvidenceHighlightRequest): void {
-    if (!canSubmit || isSubmitting) return;
+    if (values.source_type === 'voc') submitVoc?.(values);
+    else if (canSubmit && !isSubmitting) send(values);
+  }
+
+  function send(values: AddEvidenceHighlightRequest): void {
     mutation.mutate(values, {
       onSuccess: () => {
         if (isSessionCurrent()) closeAndReset();
@@ -230,6 +242,12 @@ export function AddEvidenceModal({
   }
 
   const isSubmitting = mutation.isPending || surveyMutation.isPending || recordReading;
+  const submitVoc = armWrite({ candidate: voc.confirmed }, ({ candidate }) =>
+    canSubmit && !isSubmitting ? (values: AddEvidenceHighlightRequest) => {
+      if (values.source_id === candidate.value) send(values);
+    } : undefined,
+  );
+
   useEffect(() => {
     if (!open || isSubmitting) return;
     if (surveyError) surveyErrorAlert.current?.focus();
@@ -302,11 +320,10 @@ export function AddEvidenceModal({
               <FieldLabel required htmlFor="evidence-source-voc">
                 {VOC_SOURCE_PICKER_COPY.label}
               </FieldLabel>
-              <VocSourcePicker
+              <VocSourceField
                 id="evidence-source-voc"
-                managedSystemId={managedSystemId}
-                value={form.watch('source_id') || null}
-                onChange={(vocId) => form.setValue('source_id', vocId ?? '', { shouldValidate: true })}
+                candidates={voc}
+                value={vocId}
                 invalid={Boolean(sourceIdError)}
                 {...(sourceIdError ? { describedBy: 'evidence-source-voc-error' } : {})}
               />
@@ -433,7 +450,8 @@ export function AddEvidenceModal({
             aria-busy={isSubmitting}
             disabled={
               !canSubmit || isSubmitting ||
-              (watchedSourceType === 'survey_response' && !canAttachSurveyExcerpt)
+              (watchedSourceType === 'survey_response' && !canAttachSurveyExcerpt) ||
+              (watchedSourceType === 'voc' && vocId !== null && submitVoc === undefined)
             }
             data-testid="add-evidence-submit"
           >

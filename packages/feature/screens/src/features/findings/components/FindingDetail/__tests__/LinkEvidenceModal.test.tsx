@@ -1,7 +1,7 @@
 import { type HostLinkProps, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { type VocListItem, linkEvidenceRequestSchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -46,6 +46,48 @@ afterEach(() => {
 });
 
 describe('LinkEvidenceModal', () => {
+  it.each(['list', 'exact'] as const)('closes the write during a selected VOC %s reread failure and reopens it after recovery', async (source) => {
+    let unavailable = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse({});
+      const path = new URL(String(input), 'https://test.example').pathname;
+      if (path === '/nav/resolve') return jsonResponse({
+        entity_type: 'voc', id: VOC_ID, display_id: VOC.display_id,
+        route_intent: { route: '/vocs', search: {} },
+      });
+      if (path === `/vocs/${VOC_ID}`) return unavailable
+        ? new Response('{}', { status: 503 }) : jsonResponse(VOC);
+      return unavailable && source === 'list'
+        ? new Response('{}', { status: 503 })
+        : jsonResponse({ items: source === 'list' ? [VOC] : [], page: { has_more: false } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <LinkEvidenceModal canSubmit findingId={FINDING_ID} managedSystemId={MANAGED_SYSTEM_ID} open onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByRole('combobox', { name: 'VOC 선택' }));
+    if (source === 'exact') {
+      fireEvent.change(await screen.findByPlaceholderText('VOC ID 또는 제목 검색'), {
+        target: { value: VOC.display_id },
+      });
+    }
+    await user.click(await screen.findByRole('option', { name: 'VOC-12 · 로그인 오류' }));
+    const submit = screen.getByTestId('link-evidence-submit');
+    const key = ['findings', source === 'list' ? 'voc-source-picker' : 'voc-source-picker-exact'];
+    unavailable = true;
+    await act(() => client.invalidateQueries({ queryKey: key }));
+    await waitFor(() => expect(submit).toBeDisabled());
+    await user.click(submit);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    unavailable = false;
+    await act(() => client.invalidateQueries({ queryKey: key }));
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+
   it('shows VOC-specific required copy when nothing is selected', async () => {
     const user = userEvent.setup();
     vi.stubGlobal(
@@ -58,7 +100,7 @@ describe('LinkEvidenceModal', () => {
 
     render(
       <QueryClientProvider client={client}>
-        <LinkEvidenceModal
+        <LinkEvidenceModal canSubmit
           findingId={FINDING_ID}
           managedSystemId={MANAGED_SYSTEM_ID}
           open
@@ -93,7 +135,7 @@ describe('LinkEvidenceModal', () => {
 
     render(
       <QueryClientProvider client={client}>
-        <LinkEvidenceModal
+        <LinkEvidenceModal canSubmit
           findingId={FINDING_ID}
           managedSystemId={MANAGED_SYSTEM_ID}
           open
@@ -129,7 +171,7 @@ describe('LinkEvidenceModal', () => {
 
     render(
       <QueryClientProvider client={client}>
-        <LinkEvidenceModal
+        <LinkEvidenceModal canSubmit
           findingId={FINDING_ID}
           managedSystemId={MANAGED_SYSTEM_ID}
           open
@@ -181,7 +223,7 @@ describe('LinkEvidenceModal', () => {
     render(
       <HostSeamProvider value={seam}>
         <QueryClientProvider client={client}>
-          <LinkEvidenceModal
+          <LinkEvidenceModal canSubmit
             findingId={FINDING_ID}
             managedSystemId={MANAGED_SYSTEM_ID}
             open

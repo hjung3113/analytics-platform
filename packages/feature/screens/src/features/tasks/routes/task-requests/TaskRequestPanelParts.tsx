@@ -1,3 +1,5 @@
+import { assignTaskRequestReviewer } from '../../../../lib/api/task-requests';
+import { armWrite } from '../../../../lib/query/armWrite';
 import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
@@ -64,7 +66,7 @@ export interface TaskRequestPanelProps extends DetailPartsOptions {
   getCompletedFocusTarget?: (result: TaskRequestDto) => HTMLElement | null;
   onDecisionCloseComplete?: () => void;
   decisionRecovery?: React.ReactNode;
-  decisionReadFailed?: boolean;
+  readReady: boolean;
   detailRetry?: (() => void) | null;
   /**
    * #2530: the open request is not a row of the shown list (another status tab, a reviewer filter, a page not loaded
@@ -108,7 +110,7 @@ export function TaskRequestPanelBody({
   getCompletedFocusTarget,
   onDecisionCloseComplete,
   decisionRecovery,
-  decisionReadFailed,
+  readReady,
   detailRetry,
   titleInHeader,
   outsideList = false,
@@ -135,6 +137,7 @@ export function TaskRequestPanelBody({
 
   const decision = useTaskRequestDecision({
     item,
+    readReady: readReady && !outsideList,
     currentActorId,
     currentRole,
     onReopen: onReopenRequest,
@@ -155,7 +158,12 @@ export function TaskRequestPanelBody({
 
   const system = names.managedSystemsById[item.primary_managed_system_id];
   const { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome } =
-    useTaskRequestPanelController({ item, currentRole });
+    useTaskRequestPanelController({ item, currentRole, readReady: readReady && !outsideList });
+  const assign = armWrite({ request: readReady && conversion.canAssign ? item : undefined }, ({ request }) =>
+    (actorId: string | null, teamId: string | null, key: string) => assignTaskRequestReviewer(request.id, {
+      assigned_reviewer_actor_id: actorId, assigned_reviewer_team_id: teamId,
+    }, key),
+  );
   const showDecisionSummary = item.status === 'converted' || item.status === 'rejected';
   // Known-team candidates for the conversion form's team picker: the Managed
   // System defaults plus every team the queue context already names (FO ADR-0067).
@@ -238,13 +246,13 @@ export function TaskRequestPanelBody({
           />
         )}
 
-        <TaskRequestSourceSection item={item} sourceFinding={sourceFindingQuery.data} />
+        <TaskRequestSourceSection item={item} sourceFinding={sourceFindingQuery.shown} />
 
         <TaskRequestPropertiesSection
           item={item}
           names={names}
           reviewer={reviewer}
-          {...(conversion.canAssign === undefined ? {} : { canAssign: conversion.canAssign })}
+          assign={assign}
         />
 
         <section data-anchor="audit" className="border-t border-border-subtle px-4 py-4">
@@ -295,7 +303,6 @@ export function TaskRequestPanelBody({
         request={item}
         isSelfApproval={decision.isSelfApproval}
         isSubmitting={decision.isSubmitting}
-        submitDisabled={decisionReadFailed === true}
         onChange={decision.changeValue}
         onClose={decision.close}
         onSubmit={decision.submitDecision}

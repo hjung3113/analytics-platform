@@ -630,6 +630,8 @@ export function Reader() {
     ['direct useQuery', "import { useQuery } from '@tanstack/react-query';\nexport const f = () => useQuery({ queryKey: ['a'] });\n"],
     ['direct useInfiniteQuery', "import { useInfiniteQuery } from '@tanstack/react-query';\nexport const f = () => useInfiniteQuery({ queryKey: ['a'] });\n"],
     ['direct useQueries', "import { useQueries } from '@tanstack/react-query';\nexport const f = () => useQueries({ queries: [] });\n"],
+    ['direct usePrefetchQuery', "import { usePrefetchQuery } from '@tanstack/react-query';\nexport const f = () => usePrefetchQuery({ queryKey: ['a'] });\n"],
+    ['direct usePrefetchInfiniteQuery', "import { usePrefetchInfiniteQuery } from '@tanstack/react-query';\nexport const f = () => usePrefetchInfiniteQuery({ queryKey: ['a'] });\n"],
     ['direct useSuspenseQuery', "import { useSuspenseQuery } from '@tanstack/react-query';\nexport const f = () => useSuspenseQuery({ queryKey: ['a'] });\n"],
     ['aliased useQuery', "import { useQuery as uq } from '@tanstack/react-query';\nexport const f = () => uq({ queryKey: ['a'] });\n"],
     ['namespace import', "import * as RQ from '@tanstack/react-query';\nexport const x = RQ.useQuery;\n"],

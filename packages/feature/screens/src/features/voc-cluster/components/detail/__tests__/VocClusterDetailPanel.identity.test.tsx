@@ -53,7 +53,7 @@ const clusterState = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../hooks/useVocClusterDetail', () => ({
-  useVocClusterDetail: () => ({ data: clusterState.data, isLoading: false, isError: false }),
+  useVocClusterDetail: () => ({ shown: clusterState.data, confirmed: clusterState.data, isPending: false, failed: false }),
 }));
 vi.mock('../../../hooks/useConfirmCluster', () => ({
   useConfirmCluster: () => ({ mutate: vi.fn(), isPending: false }),

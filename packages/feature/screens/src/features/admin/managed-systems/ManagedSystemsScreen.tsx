@@ -130,6 +130,8 @@ function ManagedSystemsBody({
     diagnosticsQuery,
     invalidate,
   } = useManagedSystemsRegistry(includeArchived);
+  const shownEditTarget = systems.find((system) => system.id === editTarget?.id);
+  const confirmedEditTarget = listQuery.isSuccess ? shownEditTarget : undefined;
   const armFocusFallback = useRestoreFocusAfterRefetch(listQuery.isFetching);
   if (editTarget && withdrawsRecord(listQuery.error)) setEditTarget(null);
 
@@ -314,8 +316,8 @@ function ManagedSystemsBody({
         }}
       />
       <EditDialog
-        canWrite={listQuery.isSuccess}
-        target={editTarget ? (systems.find((s) => s.id === editTarget.id) ?? editTarget) : null}
+        confirmedTarget={confirmedEditTarget}
+        target={shownEditTarget ?? editTarget}
         resolvedActors={resolved?.actors}
         actorsPending={actorsPending}
         onOpenChange={(open) => {

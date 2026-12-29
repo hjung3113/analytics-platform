@@ -28,7 +28,6 @@ import {
 import { permissionScopeCandidatesKey, usePermissionScopeCandidates } from '../../../lib/api/permission-scope-candidates';
 import { fetchManagedSystems } from '../../../lib/api/registry-reads';
 import { ApiError } from '../../../lib/api/types';
-import { withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
 import { rejectedPermissionItem } from '../../../lib/api/permission-batch-error';
 import { declaredSelectionItem, groupPermissionItems, permissionSelectionItem } from '../../../lib/copy/permission-selection';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
@@ -177,7 +176,6 @@ function useMyRequestsQuery() {
     queryKey: permissionRequestsMineAllKey,
     queryFn: ({ signal }) => fetchPermissionRequestsMine({ status: 'all', signal }),
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestsMine>>>(),
   });
 }
 
@@ -847,7 +845,7 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
               <Skeleton key={k} className="h-9 w-full" />
             ))}
           </output>
-        ) : !list.data || withdrawsRecord(list.error) ? null : list.data.requests.length === 0 ? (
+        ) : !list.data ? null : list.data.requests.length === 0 ? (
           list.isSuccess && <ListStateMessage variant="empty" title={COPY.empty} />
         ) : (
           // A reason can run over many lines, so every cell starts at the top of its row.
@@ -997,7 +995,6 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     enabled: eager || revealed,
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
   if (!eager && !revealed) {
     return <div className="pt-1" data-row-actions=""><Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonShow}: ${label}`} onClick={() => setRevealed(true)}>{COPY.refusalReasonShow}</Button></div>;
@@ -1025,7 +1022,6 @@ function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.Reac
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
   const question = detail.data?.latest_admin_question?.note;
   // A batch is answered in the field below, so only a single request needs the hint.

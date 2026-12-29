@@ -1,5 +1,6 @@
 import { Button, Callout } from '@ap/ui';
 import type { UseQueryResult } from '@tanstack/react-query';
+import type { ReadResult } from '../lib/query/use-read';
 import { TriangleAlert } from 'lucide-react';
 import * as React from 'react';
 import { useFocusHandOver } from './useFocusHandOver';
@@ -14,14 +15,19 @@ export interface RereadFailure {
 
 export type RereadNoticeCopy = { message: string; retry: string };
 
-export type RereadQuery = Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'> &
-  Partial<Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isRefetchError'>>;
+export type RereadQuery =
+  | Pick<ReadResult<unknown, unknown>, 'shown' | 'failed' | 'rereadFailed' | 'isFetching' | 'errorUpdateCount' | 'refetch' | 'error'>
+  | (Pick<UseQueryResult<unknown>, 'isError' | 'isFetching' | 'errorUpdateCount' | 'refetch'> &
+    Partial<Pick<UseQueryResult<unknown>, 'data' | 'error' | 'isRefetchError'>>);
 
 /** The failure of the reads behind a detail that is on screen, or null when none of them failed. */
 export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
   // Exclude paging errors (next/previous page): when data is present, TanStack Query sets `isRefetchError` to false
   // only for directional page fetches, keeping whole re-read failures and data-less secondary read failures included.
-  const failed = reads.filter((read) => read.isError && (read.data === undefined || read.isRefetchError !== false));
+  const failed = reads.filter((read) =>
+    'shown' in read ? read.failed || read.rereadFailed :
+      read.isError && (read.data === undefined || read.isRefetchError !== false),
+  );
   if (failed.length === 0) return null;
   return {
     count: reads.reduce((sum, read) => sum + (read.errorUpdateCount ?? 0), 0),

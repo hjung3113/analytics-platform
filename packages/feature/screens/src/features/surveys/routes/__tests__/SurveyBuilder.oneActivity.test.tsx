@@ -2,6 +2,7 @@ import { ApiError } from '../../../../lib/api/types';
 import { MS_1, S1, installSurveysFetch } from '../../__tests__/surveys-seam-fixtures';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EntityLinkDto } from '@ap/feature-shared';
@@ -303,6 +304,7 @@ beforeEach(() => {
   client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  retireRefusedAnswers(client);
   onBack = vi.fn<() => void>();
   hostSeam = {
     canLink: () => false,

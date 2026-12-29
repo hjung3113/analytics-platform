@@ -81,8 +81,8 @@ export function useOutcomeTaskPicker({
   });
 
   // A key switch can expose that key's old success while its replacement read is running.
-  const settled = ready && query.fetchStatus === 'idle' && !query.isPlaceholderData;
-  const failure = settled && query.isError ? query.error : null;
+  const settled = ready && query.fetchStatus === 'idle';
+  const failure = settled && (query.failed || query.rereadFailed) ? query.error : null;
   // Only the current showing can reset the current selection's exact read.
   React.useLayoutEffect(() => {
     if (taskId && isPermissionDenied(failure) && failure.detail?.reason === 'role_required') {
@@ -90,8 +90,8 @@ export function useOutcomeTaskPicker({
     }
   }, [client, failure, taskId]);
 
-  const candidates = settled && query.isSuccess
-    ? query.data.items.filter((task) => task.primary_managed_system_id === systemId && task.id !== taskId)
+  const candidates = settled && query.confirmed
+    ? query.confirmed.items.filter((task) => task.primary_managed_system_id === systemId && task.id !== taskId)
     : [];
   const loading = enabled && (!settled || query.isPending);
   return {
@@ -104,7 +104,7 @@ export function useOutcomeTaskPicker({
         selectionError={selectionError}
         loading={loading}
         failed={failure !== null}
-        empty={settled && query.isSuccess && candidates.length === 0}
+        empty={settled && query.confirmed !== undefined && candidates.length === 0}
       />
     ),
   };

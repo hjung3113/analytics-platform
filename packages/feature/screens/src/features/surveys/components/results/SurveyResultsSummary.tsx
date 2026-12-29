@@ -161,7 +161,7 @@ function SelectedFindingRequest({
   leave: FormExitRef;
 }) {
   const finding = useFindingDetail(findingId);
-  const loaded = finding.data?.id === findingId ? finding.data : undefined;
+  const loaded = finding.shown?.id === findingId ? finding.shown : undefined;
   const draftRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -169,15 +169,15 @@ function SelectedFindingRequest({
   }, [findingId, loaded, onReady]);
 
   useEffect(() => {
-    if (finding.isError && !finding.isFetching && !loaded) onLoadError(findingId);
-  }, [finding.isError, finding.isFetching, findingId, loaded, onLoadError]);
+    if (finding.failed && !finding.isFetching && !loaded) onLoadError(findingId);
+  }, [finding.failed, finding.isFetching, findingId, loaded, onLoadError]);
 
   return (
     <ReadContentRegion reads={[finding]} detailRef={draftRef}>
       <FindingRequestTaskDraftHost
         findingId={findingId}
         finding={loaded}
-        canSubmit={actionAllowed && finding.isSuccess}
+        canSubmit={actionAllowed && finding.confirmed !== undefined}
         open
         onClose={onClose}
         leave={leave}

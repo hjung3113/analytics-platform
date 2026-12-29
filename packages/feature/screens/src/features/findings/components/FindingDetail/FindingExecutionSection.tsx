@@ -1,9 +1,8 @@
-import type { UseQueryResult } from '@tanstack/react-query';
 import { ReadContent } from '../../../../lib/query/ReadContent';
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
-import { useCheckQuery } from '../../../../lib/query/use-read';
+import { type ReadResult, useCheckQuery } from '../../../../lib/query/use-read';
 import type {
   EntityLinkTargetSummary,
   FindingDto,
@@ -49,7 +48,7 @@ export interface FindingExecutionSectionController {
   requestTaskOpen: boolean;
   setRequestTaskOpen: (open: boolean) => void;
   taskRequestRegionRef: React.RefObject<HTMLDivElement | null>;
-  requestedTaskRequestQuery: UseQueryResult<RequestedTaskRequestSummary[]>;
+  requestedTaskRequestQuery: ReadResult<RequestedTaskRequestSummary[]>;
   retryInProgress: boolean;
   pendingTaskRequest: RequestedTaskRequestSummary | undefined;
   handleRetryRequestedTaskRequests: (event: React.MouseEvent<HTMLButtonElement>) => void;
@@ -85,14 +84,14 @@ export function useFindingExecutionSection(findingId: string): FindingExecutionS
     const focusStillBelongsToRetry =
       document.activeElement === retryButtonAtActivationRef.current ||
       isFocusUnclaimed();
-    if (requestedTaskRequestQuery.isSuccess && focusStillBelongsToRetry) {
+    if (requestedTaskRequestQuery.confirmed !== undefined && focusStillBelongsToRetry) {
       const region = taskRequestRegionRef.current;
       const requestLink = region?.querySelector<HTMLAnchorElement>('a');
       (requestLink ?? region)?.focus();
     }
     retryHadFocusRef.current = false;
     retryButtonAtActivationRef.current = null;
-  }, [retryInProgress, requestedTaskRequestQuery.isFetching, requestedTaskRequestQuery.isSuccess]);
+  }, [retryInProgress, requestedTaskRequestQuery.isFetching, requestedTaskRequestQuery.confirmed]);
 
   function handleRetryRequestedTaskRequests(event: React.MouseEvent<HTMLButtonElement>): void {
     if (retryInProgressRef.current) return;
@@ -104,7 +103,7 @@ export function useFindingExecutionSection(findingId: string): FindingExecutionS
     void requestedTaskRequestQuery.refetch();
   }
 
-  const confirmed = requestedTaskRequestQuery.isSuccess ? requestedTaskRequestQuery.data : undefined;
+  const confirmed = requestedTaskRequestQuery.confirmed;
 
   return {
     requestTaskOpen,
@@ -234,7 +233,7 @@ export function FindingExecutionRequestActions({
 }): React.ReactElement | null {
   const { canLink } = useHostSeam();
   const { requestedTaskRequestQuery, pendingTaskRequest, setRequestTaskOpen } = controller;
-  if (!requestedTaskRequestQuery.isSuccess) return null;
+  if (requestedTaskRequestQuery.confirmed === undefined) return null;
 
   if (linkedTaskId !== null) {
     const to = searchHref('/tasks', { view: 'backlog', param: linkedTaskId });

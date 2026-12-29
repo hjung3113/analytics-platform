@@ -1,4 +1,5 @@
 import { TaskBoardCardPreview } from '../../components/task-board/TaskBoardCard';
+import { ME_QUERY_KEY } from '../../../../lib/api/me';
 import { ApiError } from '../../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
@@ -214,8 +215,9 @@ vi.mock('sonner', () => ({
   toast: { error: vi.fn(), warning: vi.fn() },
 }));
 
-function renderBoard(selectedParam?: string, managedSystem?: string) {
+function renderBoard(selectedParam?: string, managedSystem?: string, admin = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (admin) client.setQueryData(ME_QUERY_KEY, { actor: { role_level: 'admin' } });
   const route = (
     <TaskBoardRoute
       {...(selectedParam !== undefined ? { selectedParam } : {})}
@@ -933,7 +935,7 @@ describe('TaskBoardRoute', () => {
       .mockResolvedValueOnce({ ...releasedTask, source: null });
     api.updateTaskStatus.mockResolvedValue(releasedTask);
 
-    renderBoard(doneTask.id);
+    renderBoard(doneTask.id, undefined, true);
     const footerAction = await screen.findByRole('button', { name: '다음 상태로 이동' });
     expect(screen.getAllByText('완료').length).toBeGreaterThan(0);
 
@@ -960,7 +962,7 @@ describe('TaskBoardRoute', () => {
       .mockResolvedValueOnce({ ...todoTask, source: null });
     api.updateTaskStatus.mockResolvedValue(todoTask);
 
-    renderBoard(backlogTask.id);
+    renderBoard(backlogTask.id, undefined, true);
     const footerAction = await screen.findByRole('button', { name: '다음 상태로 이동' });
 
     fireEvent.click(footerAction);

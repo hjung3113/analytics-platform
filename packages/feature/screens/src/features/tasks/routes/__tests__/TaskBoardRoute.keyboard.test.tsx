@@ -1,4 +1,5 @@
 import { getTask, listTasks, updateTaskStatus } from '../../../../lib/api/tasks';
+import { ME_QUERY_KEY } from '../../../../lib/api/me';
 import { ApiError } from '../../../../lib/api/types';
 import { TaskBoardRoute } from '../../../../test/screen-host/features/tasks/routes/TaskBoardRoute';
 import type { TaskStatus } from '@ap/feature-shared';
@@ -919,6 +920,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
       );
     vi.mocked(getTask).mockResolvedValue({ ...other, source: null });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(ME_QUERY_KEY, { actor: { role_level: 'admin' } });
     render(
       <QueryClientProvider client={client}>
         <TaskBoardRoute selectedParam={other.id} />
@@ -987,6 +989,7 @@ describe('TaskBoardRoute keyboard dragging', () => {
       }),
     );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(ME_QUERY_KEY, { actor: { role_level: 'admin' } });
     render(
       <QueryClientProvider client={client}>
         <TaskBoardRoute selectedParam={task.id} />

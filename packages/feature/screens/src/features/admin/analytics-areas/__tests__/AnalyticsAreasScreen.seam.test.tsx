@@ -330,6 +330,22 @@ test.each(['detail', 'draft'] as const)('closes Analytics Area writes from a kep
   }
 });
 
+test('keeps the same Analytics Area row through a temporary list failure and retry', async () => {
+  let status = 200;
+  const { client } = renderBridge({
+    areasResponse: () => status === 200
+      ? jsonResponse({ items: [AREA_ONE, AREA_TWO], total: 2 })
+      : jsonResponse({ code: 'test.unavailable', message: 'unavailable' }, status),
+  });
+  const row = await screen.findByTestId('aa-detail-area-one');
+  status = 503;
+  await act(() => client.invalidateQueries({ queryKey: ['analytics-areas'] }));
+  expect(row).toBeVisible();
+  status = 200;
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  await waitFor(() => expect(screen.getByTestId('aa-detail-area-one')).toBe(row));
+});
+
 
 test.each(['opener', 'draft'] as const)('closes Analytics Area creation from a kept system in the %s', async (stage) => {
   const { client } = renderBridge();

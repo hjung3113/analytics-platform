@@ -198,7 +198,7 @@ describe('FindingDetail', () => {
   it.each([
     {
       name: 'loading',
-      state: { isLoading: true, isError: false },
+      state: { isLoading: true, isPending: true, isFetching: true, isError: false },
       kind: 'loading',
       title: 'Finding',
       text: null,

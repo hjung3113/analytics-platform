@@ -7,6 +7,7 @@ import { type ReactElement, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { VocSourcePicker } from '../VocSourcePicker';
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 import { jsonResponse } from '../../../../../test/json-response';
 
 const MANAGED_SYSTEM_ID = '30000000-0000-0000-0000-000000000003';
@@ -143,6 +144,7 @@ describe('VocSourcePicker', () => {
   it('withdraws the options and remembered label when a list re-read is refused', async () => {
     const fetchMock = installFetch((q) => q ? [VOC_12] : [VOC_13]);
     const client = new QueryClient();
+    retireRefusedAnswers(client);
     function Harness() {
       const [value, setValue] = useState<string | null>(null);
       return (

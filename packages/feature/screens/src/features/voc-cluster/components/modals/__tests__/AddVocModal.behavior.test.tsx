@@ -59,10 +59,10 @@ vi.mock('../../../hooks/useVocClusterDetail', async () => {
   };
   return {
     useVocClusterDetail: () => ({
-      data,
-      isLoading: false,
-      isError: false,
-      isSuccess: true,
+      shown: data,
+      confirmed: data,
+      isPending: false,
+      failed: false,
       isFetching: false,
       error: null,
     }),

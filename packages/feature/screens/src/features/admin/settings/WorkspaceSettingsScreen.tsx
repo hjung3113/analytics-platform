@@ -277,7 +277,7 @@ export function WorkspaceSettingsScreen({ section }: { section?: string | null }
   const screenRef = useRef<HTMLDivElement | null>(null);
   const [saveSuccessCount, setSaveSuccessCount] = useState(0);
   const refused = settingsQuery.isError && withdrawsRecord(settingsQuery.error);
-  const settingsData = !settingsQuery.isPending && !refused ? settingsQuery.data : undefined;
+  const settingsData = settingsQuery.data;
   const rereadFailed = settingsData !== undefined && settingsQuery.isError;
   const [layoutShown, setLayoutShown] = useState(settingsData !== undefined);
 
@@ -382,7 +382,7 @@ export function WorkspaceSettingsForm({
     !!me?.actor,
   );
   const suggestionsAvailable =
-    suggestionsQuery.isSuccess && suggestionsQuery.data?.available === true;
+    suggestionsQuery.confirmed?.available === true;
   const serverSettings = initialSettings;
   const [formState, setFormState] = useState<FormState>({
     edits: {},

@@ -137,7 +137,7 @@ function setup(
   const close = vi.fn();
   const view = render(
     <QueryClientProvider client={client}>
-      <AddEvidenceModal
+      <AddEvidenceModal canSubmit
         findingId={IDS.finding}
         managedSystemId={IDS.managedSystem}
         open
@@ -272,12 +272,12 @@ describe('AddEvidenceModal approved 설문 attachment', () => {
     });
     function Highlights() {
       const query = useEvidenceHighlights(IDS.finding);
-      return <output>{query.data?.map((item) => item.quote_or_summary).join('')}</output>;
+      return <output>{query.shown?.map((item) => item.quote_or_summary).join('')}</output>;
     }
     context.view.rerender(
       <QueryClientProvider client={context.client}>
         <Highlights />
-        <AddEvidenceModal
+        <AddEvidenceModal canSubmit
           findingId={IDS.finding}
           managedSystemId={IDS.managedSystem}
           open
@@ -484,7 +484,7 @@ describe('AddEvidenceModal approved 설문 attachment', () => {
             <button type="button" onClick={() => setOpen(true)}>
               다시 열기
             </button>
-            <AddEvidenceModal
+            <AddEvidenceModal canSubmit
               findingId={IDS.finding}
               managedSystemId={IDS.managedSystem}
               open={open}

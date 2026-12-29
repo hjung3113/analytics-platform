@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('../../../hooks/useVocClusterDetail', () => ({
   useVocClusterDetail: () => ({
-    data: {
+    shown: {
       id: '10000000-0000-0000-0000-000000000001',
       workspace_id: '90000000-0000-0000-0000-000000000009',
       display_id: 'CLU-9',
@@ -31,8 +31,8 @@ vi.mock('../../../hooks/useVocClusterDetail', () => ({
       created_at: '2026-07-10T00:00:00.000Z',
       updated_at: '2026-07-10T00:00:00.000Z',
     },
-    isLoading: false,
-    isError: false,
+    isPending: false,
+    failed: false,
   }),
 }));
 vi.mock('../../../hooks/useConfirmCluster', () => ({

@@ -160,6 +160,23 @@ afterEach(() => {
 });
 
 describe('Task detail parts through the host seam', () => {
+  it('keeps the open assignment editor and closes writes until a Task reread recovers', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderParts(makeSeam().seam, {}, client);
+    fireEvent.click(await screen.findByRole('button', { name: '배정 수정' }));
+    const draft = screen.getByRole('combobox', { name: '배정 방식' });
+    api.getTask.mockRejectedValue(new ApiError(503, { code: 'internal.unexpected', message: 'unavailable' }));
+    await act(() => client.invalidateQueries({ queryKey: ['task', task.id] }));
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(screen.getByTestId('title')).toHaveTextContent(task.title);
+    expect(screen.getByRole('combobox', { name: '배정 방식' })).toBe(draft);
+    expect(screen.getByTestId('task-status-select')).toBeDisabled();
+    api.getTask.mockResolvedValue(task);
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByTestId('task-status-select')).toBeEnabled());
+    expect(draft).toBeVisible();
+  });
+
   it('offers only Developers the Task Managed System can assign', async () => {
     const eligible = {
       id: '70000000-0000-4000-8000-000000000007',

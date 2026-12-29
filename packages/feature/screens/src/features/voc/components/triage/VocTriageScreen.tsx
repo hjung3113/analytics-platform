@@ -170,6 +170,7 @@ export function VocTriageScreen({
       ? (publicUpdateDetailQuery.data as VocDetailEnvelope)
       : null;
   const mayPublishPublicUpdate = canUsePublicComposer(me);
+  const retainPublicUpdate = mayPublishPublicUpdate || me === undefined;
   const closePublicUpdate = useCallback((sessionId?: number): void => {
     if (sessionId !== undefined && publicUpdateSessionRef.current?.id !== sessionId) return;
     publicUpdateSessionRef.current = null;
@@ -184,7 +185,7 @@ export function VocTriageScreen({
   const publicUpdateDialogOpen =
     publicUpdateSession !== null &&
     pendingFocus === null &&
-    mayPublishPublicUpdate &&
+    retainPublicUpdate &&
     (keepPublicUpdateOnStatusChange ||
       publicUpdateDetailQuery.isPending ||
       publicUpdateDetailQuery.isFetching ||
@@ -401,7 +402,7 @@ export function VocTriageScreen({
   }, [publicUpdateSession]);
   useEffect(() => {
     if (publicUpdateSession === null) return;
-    if (!mayPublishPublicUpdate) {
+    if (!retainPublicUpdate) {
       closePublicUpdate(publicUpdateSession.id);
       return;
     }
@@ -442,7 +443,7 @@ export function VocTriageScreen({
   }, [
     closePublicUpdate,
     keepPublicUpdateOnStatusChange,
-    mayPublishPublicUpdate,
+    retainPublicUpdate,
     publicUpdateDetailQuery.data?.reporter_facing_status,
     publicUpdateDetailQuery.isFetching,
     publicUpdateDetailQuery.isPending,
@@ -488,7 +489,7 @@ export function VocTriageScreen({
         voc={publicUpdateVoc}
         me={me}
         submissionBlocked={
-          !publicUpdateDetailQuery.isFetchedAfterMount || publicUpdateDetailQuery.isFetching
+          !mayPublishPublicUpdate || !publicUpdateDetailQuery.isFetchedAfterMount || publicUpdateDetailQuery.isFetching
         }
         initialNextStatus="reviewing"
         initialDraftDoc={initialDraftDoc}

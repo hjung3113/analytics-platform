@@ -90,6 +90,7 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
     markNotActionableDisabled,
     notActionableHistory,
     rereadQueries: controllerRereadQueries,
+    manageRead,
   } = useFindingDetailController(finding, confirmed);
   const creatorName = actorsById.get(finding.created_by);
   const creatorRateLimited = !creatorName && isRateLimited(actorsError);
@@ -136,14 +137,14 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
       : finding.source_type === 'voc'
         ? searchHref('/vocs', { view: 'inbox', selected: sourceId })
         : `/voc-clusters/${sourceId}`;
-  function sourceLabel(to: string, title: string, displayId: string) {
+  function sourceLabel(to: string | null, title: string, displayId: string) {
     const label = (
       <>
         <span>{title}</span>
         <span className="font-mono text-xs text-text-muted">{displayId}</span>
       </>
     );
-    return canLink(to) ? (
+    return to !== null && canLink(to) ? (
       <HostLink to={to} className={LINKED_SOURCE_CLASS}>{label}</HostLink>
     ) : (
       <span className={LINKED_SOURCE_CLASS}>{label}</span>
@@ -158,6 +159,7 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
         <ReadContentRegion
           detailRef={scrollRef}
           reads={drawnReads}
+          failedSecondaryReads={manageRead ? [manageRead] : []}
           className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-6 outline-hidden"
         >
           {/* Summary */}
@@ -221,7 +223,7 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
             <FieldList>
               <FieldRow label={GLOSSARY.linkedTask} inset="none">
                 {finding.linked_task_id !== null ? (
-                  canLink(linkedTaskTo) ? (
+                  linkedTaskQuery.shown !== undefined && canLink(linkedTaskTo) ? (
                     <HostLink to={linkedTaskTo} className={LINKED_TASK_CHIP_CLASS}>
                       {linkedTaskLabel}
                       <span className="shrink-0 whitespace-nowrap text-xs text-text-muted">이동</span>
@@ -239,7 +241,7 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
           <FindingExecutionRequestDraftSlot
             finding={finding}
             controller={executionController}
-            canSubmit={canManage && (confirmed?.linked_task_id !== null || executionController.requestedTaskRequestQuery.isSuccess)}
+            canSubmit={canManage && (confirmed?.linked_task_id !== null || executionController.requestedTaskRequestQuery.confirmed !== undefined)}
           />
 
           <SectionDivider />
@@ -298,8 +300,8 @@ export function FullFindingDetail(props: FullFindingDetailProps): React.ReactEle
                 {linkedSourceTo !== null && sourceId !== null && finding.source_type === 'voc' ? (
                   <ReadContent
                     read={linkedVocQuery}
-                    pending={sourceLabel(linkedSourceTo, GLOSSARY.linkedVoc, shortId(sourceId))}
-                    failed={sourceLabel(linkedSourceTo, GLOSSARY.linkedVoc, shortId(sourceId))}
+                    pending={sourceLabel(null, GLOSSARY.linkedVoc, shortId(sourceId))}
+                    failed={sourceLabel(null, GLOSSARY.linkedVoc, shortId(sourceId))}
                   >
                     {({ shown }) => sourceLabel(
                       linkedSourceTo,

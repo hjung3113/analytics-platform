@@ -19,7 +19,7 @@ import {
 } from '@ap/feature-shared';
 
 import { apiRequest } from './client';
-import { apiPath, segment, withRequestedId } from './path';
+import { apiPath, segment } from './path';
 import { permissionRequestAdminDetailKey } from './permission-requests';
 
 export { permissionRequestAdminDetailKey };
@@ -131,7 +131,7 @@ export async function fetchPermissionRequestAdminDetail(id: string, signal?: Abo
     await apiRequest(
       'GET',
       apiPath`/permissions/requests/${id}`,
-      withRequestedId(permissionRequestAdminDetailSchema, id),
+      permissionRequestAdminDetailSchema,
       signal ? { signal } : {},
     )
   ).data;

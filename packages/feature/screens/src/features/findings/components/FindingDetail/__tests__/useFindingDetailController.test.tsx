@@ -1,3 +1,4 @@
+import type { ReadResult } from '../../../../../lib/query/use-read';
 // useFindingDetailController.test.tsx — #399 step B controller coverage.
 //
 // renderHook + QueryClientProvider; cross-system hooks and @/lib/api are
@@ -177,7 +178,7 @@ describe('useFindingDetailController', () => {
     vi.mocked(useVocClusterDetail).mockClear();
     vi.mocked(useVocClusterDetail).mockReturnValue({
       data: undefined,
-    } as unknown as UseQueryResult<VocClusterDto>);
+    } as unknown as ReadResult<VocClusterDto>);
     mockPermissionGate({ role: 'user', state: 'approved' });
   });
 
@@ -211,17 +212,17 @@ describe('useFindingDetailController', () => {
       expect(result.current.managedSystemsById.get(IDS.managedSystem)).toBe('Billing Ops'),
     );
     expect(getTask).not.toHaveBeenCalled();
-    expect(result.current.linkedTaskQuery.data).toBeUndefined();
+    expect(result.current.linkedTaskQuery.shown).toBeUndefined();
   });
 
   it('linked-task query is issued once and fills display data when linked_task_id is set', async () => {
     const { result } = renderController(FINDING_LINKED);
     await waitFor(() =>
-      expect(result.current.linkedTaskQuery.data?.title).toBe('매출 리포트 쿼리 플랜 개선'),
+      expect(result.current.linkedTaskQuery.shown?.title).toBe('매출 리포트 쿼리 플랜 개선'),
     );
     expect(getTask).toHaveBeenCalledTimes(1);
     expect(getTask).toHaveBeenCalledWith(IDS.task, expect.anything());
-    expect(result.current.linkedTaskQuery.data?.display_id).toBe('TASK-901');
+    expect(result.current.linkedTaskQuery.shown?.display_id).toBe('TASK-901');
   });
 
   it('linked-task fetch is id-gated, not permission-gated (preserved semantics)', async () => {
@@ -245,24 +246,23 @@ describe('useFindingDetailController', () => {
     vi.mocked(useVocClusterDetail).mockReturnValue({
       // #1174 FIX1: the controller projects identity only from a successful
       // read, so the fixture models the query state it represents.
-      data: { id: IDS.cluster, title: '결제 실패 클러스터', display_id: 'CLU-9001' },
-      isSuccess: true,
-    } as unknown as UseQueryResult<VocClusterDto>);
+      shown: { id: IDS.cluster, title: '결제 실패 클러스터', display_id: 'CLU-9001' },
+    } as unknown as ReadResult<VocClusterDto>);
     const { result } = renderController({
       ...FINDING_LINKED,
       source_type: 'voc_cluster',
       source_id: IDS.cluster,
     });
-    await waitFor(() => expect(result.current.linkedClusterQuery.data?.title).toBe('결제 실패 클러스터'));
-    expect(result.current.linkedClusterQuery.data?.display_id ?? null).toBe('CLU-9001');
+    await waitFor(() => expect(result.current.linkedClusterQuery.shown?.title).toBe('결제 실패 클러스터'));
+    expect(result.current.linkedClusterQuery.shown?.display_id ?? null).toBe('CLU-9001');
     expect(useVocClusterDetail).toHaveBeenCalledWith(IDS.cluster);
   });
 
   it('issues no cluster read for a VOC-sourced Finding and leaves cluster fields null', () => {
     const { result } = renderController(FINDING_FROM_VOC);
     expect(useVocClusterDetail).toHaveBeenCalledWith(null);
-    expect(result.current.linkedClusterQuery.data?.title ?? null).toBeNull();
-    expect(result.current.linkedClusterQuery.data?.display_id ?? null).toBeNull();
+    expect(result.current.linkedClusterQuery.shown?.title ?? null).toBeNull();
+    expect(result.current.linkedClusterQuery.shown?.display_id ?? null).toBeNull();
   });
 
   it.each([

@@ -5,7 +5,6 @@ import {
   useWorkspaceAdmin,
   writeAdminList,
 } from '../../../lib/api/admin-read-denial';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { fetchPermissionDenies } from '../../../lib/api/permission-admin';
 import { classifyActorDirectory } from '../../../lib/cross-system/actorDirectoryState';
 import { type WorkspaceActor, useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
@@ -78,7 +77,6 @@ export function usePermissionGrantsConsole({ autoSelect = true }: { autoSelect?:
       readAdminList<PermissionDenyAdminItem[]>(queryClient, permissionDeniesListKey, () =>
         fetchPermissionDenies(signal),
       { signal }),
-    behavior: withdrawOnRefusal<PermissionDenyAdminItem[]>(),
     retry: false,
   });
   const actors = useWorkspaceActors({ retry: false, staleTime: 0 });

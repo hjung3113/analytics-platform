@@ -3,6 +3,7 @@ import { QueryClient, type Query } from '@tanstack/react-query';
 import { registerSurveyQueryDefaults } from '../../features/surveys/policy/resultsReadDenial';
 import { registerNotificationAdminRecheck } from '../api/notifications';
 import { ApiError, isRateLimited } from '../api/types';
+import { retireRefusedAnswers } from './refused-read';
 import { queryRetryDelay, shouldRetryRateLimit } from './retry-policy';
 
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
@@ -32,6 +33,7 @@ export function createFeatureQueryClient(): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: shouldRetryQuery, retryDelay: queryRetryDelay } },
   });
+  retireRefusedAnswers(queryClient);
   // Sticky Survey results-read denial markers must never be garbage-collected
   // while the payloads they protect stay cached; see registerSurveyQueryDefaults.
   registerSurveyQueryDefaults(queryClient);

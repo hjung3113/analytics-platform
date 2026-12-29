@@ -36,6 +36,12 @@ vi.mock('../../../../../lib/api/permission-reads', async (importOriginal) => ({
   fetchPermissionCheckViaClient: api.checkPermission,
 }));
 
+vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../../lib/api/registry-reads')>()),
+  fetchAnalyticsAreas: vi.fn(async () => ({ items: [] })),
+  fetchManagedSystems: vi.fn(async () => ({ items: [] })),
+}));
+
 const taskRequest = {
   id: '10000000-0000-0000-0000-000000000001',
   primary_managed_system_id: '30000000-0000-0000-0000-000000000003',
@@ -47,6 +53,7 @@ const task = {
   id: '50000000-0000-0000-0000-000000000005',
   display_id: 'TASK-901',
   title: '정산 배치',
+  primary_managed_system_id: taskRequest.primary_managed_system_id,
   assignee_actor_id: null,
   assignee_team_id: null,
 } as TaskDto;
@@ -74,6 +81,7 @@ const seam: HostSeam = {
 
 function wrapper({ children }: PropsWithChildren) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(['tasks', 'backlog-picker', taskRequest.primary_managed_system_id], { items: [task] });
   return (
     <QueryClientProvider client={queryClient}>
       <HostSeamProvider value={seam}>{children}</HostSeamProvider>
@@ -87,7 +95,8 @@ function renderDecision() {
   return renderHook(
     () =>
       useTaskRequestDecision({
-        item: taskRequest,
+        readReady: true,
+         item: taskRequest,
         currentActorId: '60000000-0000-0000-0000-000000000006',
         currentRole: 'admin',
       }),
@@ -114,7 +123,7 @@ describe('Task Request hooks through the host seam', () => {
   it('notifies the approval with a convert action that navigates to the request', async () => {
     const { result } = renderDecision();
     act(() => result.current.approve());
-    act(() => result.current.submitDecision(submitEvent));
+    act(() => result.current.submitDecision?.(submitEvent));
     await waitFor(() => expect(host.notify).toHaveBeenCalledTimes(1));
 
     const notice = host.notify.mock.calls[0]?.[0];
@@ -132,7 +141,7 @@ describe('Task Request hooks through the host seam', () => {
     host.canLink.mockReturnValue(false);
     const { result } = renderDecision();
     act(() => result.current.approve());
-    act(() => result.current.submitDecision(submitEvent));
+    act(() => result.current.submitDecision?.(submitEvent));
     await waitFor(() => expect(host.notify).toHaveBeenCalledTimes(1));
 
     expect(host.notify.mock.calls[0]?.[0]).toEqual({
@@ -147,7 +156,7 @@ describe('Task Request hooks through the host seam', () => {
       const { result } = renderDecision();
       act(() => result.current[action]());
       act(() => result.current.changeValue('검토 메모'));
-      act(() => result.current.submitDecision(submitEvent));
+      act(() => result.current.submitDecision?.(submitEvent));
       await waitFor(() => expect(host.notify).toHaveBeenCalledTimes(1));
 
       expect(host.notify.mock.calls[0]?.[0]).toEqual({
@@ -168,11 +177,11 @@ describe('Task Request hooks through the host seam', () => {
     );
     const { result, rerender } = renderHook(
       ({ item }: { item: TaskRequestDto }) =>
-        useTaskRequestDecision({ item, currentActorId: null, currentRole: 'admin' }),
+        useTaskRequestDecision({ readReady: true, item, currentActorId: null, currentRole: 'admin' }),
       { wrapper, initialProps: { item: taskRequest } },
     );
     act(() => result.current.approve());
-    act(() => result.current.submitDecision(submitEvent));
+    act(() => result.current.submitDecision?.(submitEvent));
     await waitFor(() => expect(result.current.isPending).toBe(true));
     // Selecting another request closes the dialog while the write is in flight.
     rerender({ item: { ...taskRequest, id: '10000000-0000-0000-0000-000000000002' } });
@@ -186,12 +195,14 @@ describe('Task Request hooks through the host seam', () => {
     const { result } = renderHook(
       () =>
         useTaskRequestDecision({
-          item: taskRequest,
+          readReady: true,
+           item: taskRequest,
           currentActorId: taskRequest.requester_actor_id,
           currentRole: 'developer',
         }),
       { wrapper },
     );
+    await waitFor(() => expect(result.current.canApprove).toBe(true));
     act(() => result.current.approve());
     expect(host.notifyError).toHaveBeenCalledWith('본인 승인에는 범위가 지정된 권한이 필요합니다.');
     expect(api.approveTaskRequest).not.toHaveBeenCalled();
@@ -201,11 +212,14 @@ describe('Task Request hooks through the host seam', () => {
     const { result } = renderHook(
       () =>
         useTaskRequestConversion({
-          item: { ...taskRequest, status: 'approved' },
+          readReady: true,
+           item: { ...taskRequest, status: 'approved' },
           currentRole: 'admin',
         }),
       { wrapper },
     );
+    act(() => result.current.setOpen(true));
+    await waitFor(() => expect(result.current.canSubmit).toBe(true));
     act(() => result.current.submit(submitEvent));
     await waitFor(() => expect(host.notify).toHaveBeenCalledTimes(1));
 
@@ -224,11 +238,14 @@ describe('Task Request hooks through the host seam', () => {
     const { result } = renderHook(
       () =>
         useTaskRequestConversion({
-          item: { ...taskRequest, status: 'approved' },
+          readReady: true,
+           item: { ...taskRequest, status: 'approved' },
           currentRole: 'admin',
         }),
       { wrapper },
     );
+    act(() => result.current.setOpen(true));
+    await waitFor(() => expect(result.current.canSubmit).toBe(true));
     act(() => result.current.submit(submitEvent));
     await waitFor(() => expect(host.notifyError).toHaveBeenCalledTimes(1));
     expect(host.notify).not.toHaveBeenCalled();
@@ -237,16 +254,16 @@ describe('Task Request hooks through the host seam', () => {
   it('raises link success and failure through notifySuccess and notifyError', async () => {
     const { result } = renderHook(
       () =>
-        useTaskRequestLink({ item: { ...taskRequest, status: 'approved' }, currentRole: 'admin' }),
+        useTaskRequestLink({ readReady: true, item: { ...taskRequest, status: 'approved' }, currentRole: 'admin' }),
       { wrapper },
     );
-    act(() => result.current.link(task.id));
+    act(() => result.current.link?.(task.id));
     await waitFor(() =>
       expect(host.notifySuccess).toHaveBeenCalledWith('Task TASK-901을 연결했습니다.'),
     );
 
     api.linkExistingTask.mockRejectedValue(new Error('boom'));
-    act(() => result.current.link(task.id));
+    act(() => result.current.link?.(task.id));
     await waitFor(() => expect(host.notifyError).toHaveBeenCalledTimes(1));
   });
 

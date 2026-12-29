@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { type MeResponse, useMeBridge } from '../../../lib/api/me';
 import { type CapabilityScope, fetchCapabilityScopeViaClient } from '../../../lib/api/permission-reads';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { type OutcomeRead, useReadOutcome } from '../../../lib/query/useReadOutcome';
 
 const admits = (scope: CapabilityScope | undefined): boolean =>
@@ -54,7 +53,6 @@ export function useTriageGate(managedSystemId: string | undefined) {
     queryFn: ({ signal }) => fetchCapabilityScopeViaClient('voc.triage', { signal }),
     enabled: needsScope,
     retry: false,
-    behavior: withdrawOnRefusal<{ scope: CapabilityScope }>(),
   });
   // A scope that is not needed is not read: a failure left in the cache is not the outcome of the read that starts once it is.
   const scoped = useReadOutcome(scope, needsScope ? 'needed' : 'unused');
@@ -64,14 +62,17 @@ export function useTriageGate(managedSystemId: string | undefined) {
   const held = needsScope && checked === 'answered' && (scoped === 'waiting' || scoped === 'failed') && openTarget === target;
 
   const allowed = held || checkAllows || (needsScope && admits(scope.data?.scope));
+  // The session read lets the workbench open. Once open, the independently
+  // authorized triage reads and the host session own its lifetime.
+  const sessionReady = session === 'answered' || openTarget === target;
   // Without a selected Managed System the scope has the last word; the point check then only tells what can be requested.
   const verdict = needsScope ? scoped : checked;
 
   let state: 'loading' | 'blocked' | 'failed' | 'open';
-  if (held && session === 'answered') state = 'open';
-  else if (session === 'waiting' || verdict === 'waiting') state = 'loading';
+  if (held && sessionReady) state = 'open';
+  else if ((!sessionReady && session === 'waiting') || verdict === 'waiting') state = 'loading';
   else if (!allowed && verdict !== 'failed') state = 'blocked';
-  else if (verdict === 'failed' || session !== 'answered') state = 'failed';
+  else if (verdict === 'failed' || !sessionReady) state = 'failed';
   else state = 'open';
   const nextOpenTarget = state === 'open' ? target : null;
   if (openTarget !== nextOpenTarget) setOpenTarget(nextOpenTarget);

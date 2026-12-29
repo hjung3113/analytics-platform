@@ -1,4 +1,3 @@
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { errorMapper, mapHostedError } from '../../../../lib/api/errorMapper';
 import {
   fetchAnalyticsAreas,
@@ -289,7 +288,7 @@ export function useVocComposeController({
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
 
-  const msOptions = (withdrawsRecord(msQuery.error) ? [] : managedSystems ?? []).map((ms) => ({
+  const msOptions = (managedSystems ?? []).map((ms) => ({
     id: ms.id,
     label: ms.name,
     slug: ms.slug,
@@ -306,7 +305,7 @@ export function useVocComposeController({
   const showCreateDenied = selectedDenied || (selectedMs !== '' && deniedSubmit?.systemId === selectedMs && !recovered);
   const hasDeniedOption = deniedIds.size > 0;
   const aaOptions = selectedMs
-    ? (withdrawsRecord(aaQuery.error) ? [] : aaQuery.data?.items ?? []).map((aa) => ({
+    ? (aaQuery.data?.items ?? []).map((aa) => ({
         id: aa.id,
         label: aa.name,
         archived: aa.archived_at !== null,

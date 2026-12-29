@@ -1,4 +1,3 @@
-import { withdrawOnRefusal } from '../query/refused-read';
 import {
   archivePermissionGroupSchema, archivePermissionGroupResultSchema,
   createPermissionGroupSchema, updatePermissionGroupSchema, sharePermissionGroupSchema,
@@ -23,7 +22,7 @@ export async function fetchPermissionGroups(query: ListPermissionGroupsQuery = {
   return (await apiRequest('GET', `/permission-groups${suffix}`, listPermissionGroupsResponseSchema, signal ? { signal } : {})).data.items;
 }
 export async function fetchPermissionGroup(id: string, signal?: AbortSignal) {
-  return (await apiRequest('GET', apiPath`/permission-groups/${id}`, withRequestedId(permissionGroupItemSchema, id), signal ? { signal } : {})).data;
+  return (await apiRequest('GET', apiPath`/permission-groups/${id}`, permissionGroupItemSchema, signal ? { signal } : {})).data;
 }
 export async function createPermissionGroup(body: CreatePermissionGroup, idempotencyKey: string) {
   return (await apiRequest('POST', '/permission-groups', permissionGroupItemSchema, { body: createPermissionGroupSchema.parse(body), idempotencyKey })).data;
@@ -44,7 +43,7 @@ export async function submitMoreInfoPermissionRequestBatch(id: string, body: Sub
   return (await apiRequest('POST', apiPath`/permission-requests/batch/${id}/submit-more-info`, submitMoreInfoPermissionRequestBatchResultSchema, { body: submitMoreInfoPermissionRequestBatchSchema.parse(body), idempotencyKey })).data;
 }
 export function usePermissionGroups(query: ListPermissionGroupsQuery = {}, enabled = true) {
-  return useQuery({ queryKey: [...permissionGroupsKey, query], queryFn: ({ signal }) => fetchPermissionGroups(query, signal), retry: false, enabled, behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionGroups>>>() });
+  return useQuery({ queryKey: [...permissionGroupsKey, query], queryFn: ({ signal }) => fetchPermissionGroups(query, signal), retry: false, enabled });
 }
 export function usePermissionGroupWrite<T, R>(write: (args: T) => Promise<R>) {
   const client = useQueryClient();

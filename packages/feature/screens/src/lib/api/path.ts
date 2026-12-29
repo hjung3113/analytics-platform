@@ -70,11 +70,15 @@ export function withRequestedId<T extends { id: string }>(
 ): (data: unknown) => T {
   return (data) => {
     const parsed = parser.parse(data);
-    if (parsed.id.toLowerCase() !== id.toLowerCase()) {
-      throw Object.assign(new Error('response id differs from the requested id'), {
-        issues: [{ path: ['id'], code: 'custom' }],
-      });
-    }
+    assertRequestedId(parsed.id.toLowerCase(), id.toLowerCase());
     return parsed;
   };
+}
+
+export function assertRequestedId(received: string, requested: string, field = 'id'): void {
+  if (received !== requested) {
+    throw Object.assign(new Error('response id differs from the requested id'), {
+      issues: [{ path: [field], code: 'custom' }],
+    });
+  }
 }

@@ -78,7 +78,7 @@ vi.mock('../../../findings/public', () => ({
 }));
 vi.mock('../../../findings/hooks/useFindingDetail', () => ({
   useFindingDetail: () => ({
-    data: {
+    shown: {
       id: '40000000-0000-0000-0000-000000000004',
       display_id: 'FIN-179',
       title: '리포트 속도 저하',

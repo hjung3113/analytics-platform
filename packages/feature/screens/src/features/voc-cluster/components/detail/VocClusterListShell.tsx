@@ -1,4 +1,3 @@
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 // VOC Cluster list shell: tab filter, visible cluster list, selection
 // reconciliation, and the detail slot. The list route (search `selected`) and the
 // detail route (path `clusterId`) both host this shell; selection storage is the
@@ -232,8 +231,6 @@ export function VocClusterListShell({
   const listPending = listQuery.isPending || listQuery.isPlaceholderData || checkingScope;
   const listUsable = listQuery.isSuccess && !listPending && !scopeUnverified && !denied;
   const suggestionsQuery = useClusterSuggestions(managedSystemId, actorContext, eligible && !denied);
-  const suggestionsAvailable =
-    suggestionsQuery.isSuccess && suggestionsQuery.data?.available === true;
   const sessionContext = `${managedSystemId ?? 'all'}:${actorContext}`;
   const [tab, setTab] = useState<{ active: ClusterTab; resetFor: string | undefined }>({
     active: 'all', resetFor: resetTabFor,
@@ -253,6 +250,8 @@ export function VocClusterListShell({
   // Keep a mounted session through verification of a newly empty list in its own context.
   const sessionInContext = suggestionTabActive && suggestionSlots.context === sessionContext &&
     suggestionSlots.count !== undefined;
+  const suggestionsAvailable = suggestionsQuery.shown?.available === true &&
+    (suggestionsQuery.confirmed !== undefined || sessionInContext);
   const awaitingScopedList = systemId !== undefined && listPending && !sessionInContext;
   const showSuggestionsTab = eligible && suggestionsAvailable && !denied &&
     !listQuery.isLoadingError && !awaitingScopedList && (!scopeUnverified || sessionInContext);
@@ -296,7 +295,7 @@ export function VocClusterListShell({
     // While the list is not read, the open detail's own read says what the cluster is.
     const selected =
       clusters.find((cluster) => cluster.id === selectedId) ??
-      selectedDetailQuery.data ??
+      selectedDetailQuery.shown ??
       queryClient.getQueryData<VocClusterDto>(['voc-cluster', selectedId]);
     // The suggestions put their own panel in the place of the detail. A cluster that is not read may be hidden once it is.
     const hidesDetail =
@@ -323,12 +322,12 @@ export function VocClusterListShell({
       return;
     }
 
-    if (!selectedDetailQuery.isSuccess || selectedDetailQuery.isFetching) return;
+    if (!selectedDetailQuery.confirmed || selectedDetailQuery.isFetching) return;
     const outsideManagedSystem =
       managedSystemId !== undefined &&
-      selectedDetailQuery.data.primary_managed_system_id !== managedSystemId;
+      selectedDetailQuery.confirmed.primary_managed_system_id !== managedSystemId;
     settleSelection(
-      outsideManagedSystem || !matchesActiveTab(selectedDetailQuery.data)
+      outsideManagedSystem || !matchesActiveTab(selectedDetailQuery.confirmed)
         ? { system: outsideManagedSystem, filter: activeTab }
         : null,
     );
@@ -339,8 +338,7 @@ export function VocClusterListShell({
     settleSelection,
     pauseClusterSelection,
     listUsable,
-    selectedDetailQuery.data,
-    selectedDetailQuery.isSuccess,
+    selectedDetailQuery.confirmed,
     selectedDetailQuery.isFetching,
     selectedId,
     selectedInList,
@@ -351,11 +349,11 @@ export function VocClusterListShell({
     selectedAbsentFromList &&
     (selectedDetailQuery.isPending ||
       selectedDetailQuery.isFetching ||
-      selectedDetailQuery.isError ||
-      (selectedDetailQuery.isSuccess &&
+      selectedDetailQuery.failed || selectedDetailQuery.rereadFailed ||
+      (selectedDetailQuery.confirmed !== undefined &&
         (managedSystemId === undefined ||
-          selectedDetailQuery.data.primary_managed_system_id === managedSystemId) &&
-        matchesActiveTab(selectedDetailQuery.data)));
+          selectedDetailQuery.confirmed.primary_managed_system_id === managedSystemId) &&
+        matchesActiveTab(selectedDetailQuery.confirmed)));
   const showClusterDetail =
     !denied && !scopeUnverified && !suggestionTabActive &&
     (selectedVisibleInList || resolvedAbsentDetailIsVisible);
@@ -406,7 +404,7 @@ export function VocClusterListShell({
           allClusters={clusters}
           isPending={listPending}
           isError={listQuery.isError || scopedPermission.state === 'error'}
-          showRows={scopedPermission.state !== 'error' && !withdrawsRecord(listQuery.error)}
+          showRows={scopedPermission.state !== 'error'}
           onRetry={scopedPermission.state === 'error' ? scopedPermission.retry : () => void listQuery.refetch()}
           selectedId={selectedId}
           onSelect={(id) => {
@@ -421,7 +419,7 @@ export function VocClusterListShell({
             suggestionMode && suggestionSlots.context === sessionContext
               ? suggestionSlots.count
               : showSuggestionsTab
-                ? suggestionsQuery.data?.items.length
+                ? suggestionsQuery.shown?.items.length
                 : undefined
           }
           suggestionList={

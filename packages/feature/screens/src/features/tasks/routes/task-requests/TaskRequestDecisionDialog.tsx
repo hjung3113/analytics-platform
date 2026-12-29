@@ -38,7 +38,6 @@ export function TaskRequestDecisionDialog({
   request,
   isSelfApproval,
   isSubmitting,
-  submitDisabled = false,
   onChange,
   onClose,
   onSubmit,
@@ -51,10 +50,9 @@ export function TaskRequestDecisionDialog({
   request: TaskRequestDto;
   isSelfApproval: boolean;
   isSubmitting: boolean;
-  submitDisabled?: boolean;
   onChange: (value: string) => void;
   onClose: () => void;
-  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  onSubmit: ((event: React.FormEvent<HTMLFormElement>) => void) | undefined;
 }) {
   const liveDialog = dialog?.requestId === request.id ? dialog : null;
   const [previousDialog, setPreviousDialog] = React.useState(liveDialog);
@@ -183,7 +181,7 @@ export function TaskRequestDecisionDialog({
       const error = decisionReasonError(content.action, isSelfApproval, reason);
       return error ? { reason: error } : {};
     },
-    onValid: (_values, event) => onSubmit(event),
+    onValid: (_values, event) => onSubmit?.(event),
   });
   React.useEffect(() => clearErrors(), [opening.key, clearErrors]);
   React.useLayoutEffect(() => {
@@ -267,7 +265,7 @@ export function TaskRequestDecisionDialog({
           <form
             {...surface.formProps}
             onSubmit={(event) => {
-              if (submitDisabled || isSubmitting || successfulClose || liveDialog?.blocked) {
+              if (!onSubmit || isSubmitting || successfulClose || liveDialog?.blocked) {
                 event.preventDefault();
                 return;
               }
@@ -323,7 +321,7 @@ export function TaskRequestDecisionDialog({
               <Button
                 ref={submitRef}
                 type="submit"
-                disabled={submitDisabled || successfulClose || Boolean(liveDialog?.blocked)}
+                disabled={!onSubmit || successfulClose || Boolean(liveDialog?.blocked)}
                 aria-busy={isSubmitting}
                 aria-disabled={isSubmitting || undefined}
               >

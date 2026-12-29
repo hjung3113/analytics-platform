@@ -1,4 +1,3 @@
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 // Link an existing Finding from the cluster Managed System. Without the cluster
 // system, disable the read instead of falling back to the unscoped inventory.
 
@@ -44,7 +43,7 @@ export function LinkExistingFindingModal({
   const [findingId, setFindingId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const findings = useFindingsList(managedSystemId, undefined, !!managedSystemId);
-  const shownFindings = managedSystemId && !withdrawsRecord(findings.error) ? findings.data : undefined;
+  const shownFindings = managedSystemId ? findings.data : undefined;
   const findingItems = shownFindings?.items ?? [];
   const canSubmit = findings.isSuccess && findingItems.some((finding) => finding.id === findingId);
   const { key, markConsumed } = useIdempotencyKey();
@@ -93,7 +92,10 @@ export function LinkExistingFindingModal({
         >
           <Label htmlFor="cluster-finding-picker">Finding</Label>
           {findings.isError && (
-            <p className="text-sm text-accent-danger">연결 가능한 Finding을 불러오지 못했습니다.</p>
+            <div role="alert" className="flex items-center gap-2">
+              <p className="text-sm text-accent-danger">연결 가능한 Finding을 불러오지 못했습니다.</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void findings.refetch()}>다시 시도</Button>
+            </div>
           )}
           {findings.isLoading ? (
             <Skeleton className="h-9 w-full" />

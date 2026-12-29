@@ -4,7 +4,7 @@ import path from 'node:path';
 // #5016: Direct TanStack Query read hook uses bypass the shared read contract.
 // Existing legacy files are pinned by exact per-file use count in a text allowlist
 // (same `<relative-path> <count>` format as `api-unparsed-allowlist.txt`) that may only shrink.
-const BANNED_IMPORTS = new Set(['useQuery', 'useInfiniteQuery', 'useQueries']);
+const BANNED_IMPORTS = new Set(['useQuery', 'useInfiniteQuery', 'useQueries', 'usePrefetchQuery', 'usePrefetchInfiniteQuery']);
 const SOURCE = '@tanstack/react-query';
 
 function isBannedName(name) {
@@ -68,19 +68,19 @@ const noDirectQueryHook = {
     },
     messages: {
       directHook:
-        "Do not use '{{name}}' from '@tanstack/react-query' directly (#5016). Use the read hooks in lib/query/use-read.ts.",
+        "Do not use '{{name}}' from '@tanstack/react-query' directly (#5016). Use the shared screen read hooks or delegate the read to its owning screen from the bridge.",
       hookReference:
-        "Call '{{name}}' from '@tanstack/react-query' directly in this file. Use lib/query/use-read.ts to share reads (#5016).",
+        "Do not pass '{{name}}' from '@tanstack/react-query' around (#5016). Use the shared screen read hooks or delegate the read to its owning screen from the bridge.",
       dynamicImport:
         "Import named helpers from '@tanstack/react-query' instead of loading the module object (#5016).",
       namespaceImport:
-        "Do not use a namespace import from '@tanstack/react-query' (#5016); import named non-read helpers or use lib/query/use-read.ts.",
+        "Do not use a namespace import from '@tanstack/react-query' (#5016). Import named non-read helpers.",
       defaultImport:
-        "Do not use a default import from '@tanstack/react-query' (#5016); import named non-read helpers or use lib/query/use-read.ts.",
+        "Do not use a default import from '@tanstack/react-query' (#5016). Import named non-read helpers.",
       reExport:
-        "Do not re-export '{{name}}' from '@tanstack/react-query' (#5016); use lib/query/use-read.ts.",
+        "Do not re-export '{{name}}' from '@tanstack/react-query' (#5016). Use the shared screen read hooks in the owning screen.",
       allowlistExceeded:
-        "'{{file}}' has {{actual}} direct '@tanstack/react-query' read hook use(s) ('{{name}}'), exceeding allowlisted {{pinned}} in {{allowlist}} (#5016). Use lib/query/use-read.ts instead of adding direct reads.",
+        "'{{file}}' has {{actual}} direct '@tanstack/react-query' read hook use(s) ('{{name}}'), exceeding allowlisted {{pinned}} in {{allowlist}} (#5016). Use the shared screen read hooks or delegate the read to its owning screen from the bridge.",
       allowlistStale:
         "'{{file}}' has {{actual}} direct '@tanstack/react-query' read hook use(s) but {{allowlist}} pins {{pinned}} (#5016). Shrink or remove the entry so the allowlist cannot grow back.",
     },

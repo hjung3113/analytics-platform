@@ -9,7 +9,7 @@ import type {
 import { resolvePublicUpdateReviewCandidateResponseSchema } from '@ap/feature-shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { normalizeVocId, vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
-import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { isFinalAnswer } from '../../../lib/query/refused-read';
 
 export function usePublicUpdateReviewCandidates(vocId: string, enabled: boolean) {
   const normalizedId = normalizeVocId(vocId);
@@ -26,7 +26,6 @@ export function usePublicUpdateReviewCandidates(vocId: string, enabled: boolean)
     enabled,
     staleTime: 15_000,
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    behavior: withdrawOnRefusal<ListPublicUpdateReviewCandidatesResponse>(),
   });
 }
 

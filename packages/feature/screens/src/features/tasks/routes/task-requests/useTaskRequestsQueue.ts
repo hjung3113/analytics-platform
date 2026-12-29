@@ -17,7 +17,7 @@ import {
 import * as React from 'react';
 
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
-import { withdrawOnRefusal, withdrawsRecord } from '../../../../lib/query/refused-read';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useTaskPanelSelection } from '../../hooks/useTaskPanelSelection';
 import type { NameMaps } from './TaskRequestRow';
 import { isPermissionDenied } from './predicates';
@@ -55,12 +55,14 @@ export interface UseTaskRequestsQueueResult {
   shown: TaskRequestDto[];
   names: NameMaps;
   selected: TaskRequestDto | null;
+  selectedReadReady: boolean;
   settledSelectedDetail: TaskRequestDto | undefined;
   retrySelectedDetail: (() => void) | null;
   currentActorId: string | null;
   currentRole: string | null;
   isLoading: boolean;
   queueSettled: boolean;
+  hasReadAnswer: boolean;
   permissionDeniedError: { message: string } | null;
   hasError: boolean;
   queueReadRefused: boolean;
@@ -164,6 +166,10 @@ export function useTaskRequestsQueue({
     },
     getNextPageParam: (last) => (last.page?.has_more ? last.page.cursor : undefined),
   });
+  const queueReadRefused =
+    (!taskRequestsQuery.isFetchNextPageError && withdrawsRecord(taskRequestsQuery.error)) ||
+    withdrawsRecord(summaryQuery.error);
+  if (completedDecision && queueReadRefused && !detailOnly) setCompletedDecision(null);
   const readStates = useTaskRequestReadStates();
   // Pages own row membership. After denial, carry the latest VOC source
   // projection across cached pages and the decision overlay.
@@ -200,7 +206,7 @@ export function useTaskRequestsQueue({
   const readState = keepMissingSelection && detailId !== null
     ? readStates?.[taskRequestReadStateKey(detailId)] : undefined;
   const detachedReadDenied = trackDetachedDenial && readState?.denied === true;
-  const canReadDetached = taskRequestsQuery.data !== undefined && !withdrawsRecord(taskRequestsQuery.error) &&
+  const canReadDetached = taskRequestsQuery.data !== undefined &&
     (listedItem === undefined || readState !== undefined);
   const selectedDetail = useQuery({
     queryKey: detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId],
@@ -225,10 +231,9 @@ export function useTaskRequestsQueue({
     ...(detailOnly ? { gcTime: 0 } : {}),
     staleTime: detachedReadDenied ? 0 : 30_000,
     retry: false,
-    behavior: withdrawOnRefusal<TaskRequestDto>(),
   });
   const recoveredItem = readState?.denied === false ? readState.latest.item : undefined;
-  const detailItem = withdrawsRecord(selectedDetail.error) ? null : selectedDetail.data ?? null;
+  const detailItem = selectedDetail.data ?? null;
   const availableItem = detailOnly ? detailItem : listedItem ?? detailItem;
   // Keep the freshest projection without opening a drawer from the session
   // cache alone when neither current query has a record.
@@ -339,10 +344,8 @@ export function useTaskRequestsQueue({
 
   const names = React.useMemo<NameMaps>(() => {
     const actorsById: NameMaps['actorsById'] = {};
-    if (!withdrawsRecord(actorsQuery.error)) {
-      for (const actor of actorsQuery.data?.actors ?? []) {
-        actorsById[actor.id] = actor;
-      }
+    for (const actor of actorsQuery.data?.actors ?? []) {
+      actorsById[actor.id] = actor;
     }
     const managedSystemsById: NameMaps['managedSystemsById'] = {};
     for (const ms of managedSystemsQuery.data?.items ?? []) {
@@ -355,7 +358,7 @@ export function useTaskRequestsQueue({
       };
     }
     const teamsById = Object.fromEntries(
-      (withdrawsRecord(actorsQuery.error) ? [] : actorsQuery.data?.teams ?? []).map((team) => [
+      (actorsQuery.data?.teams ?? []).map((team) => [
         team.id,
         { name: team.name },
       ]),
@@ -370,13 +373,12 @@ export function useTaskRequestsQueue({
     actorIds.length,
     actorsQuery.data?.actors,
     actorsQuery.data?.teams,
-    actorsQuery.error,
     actorsQuery.isPending,
     managedSystemsQuery.data?.items,
   ]);
 
   const badgeQuery = reviewerFiltersActive ? filteredSummaryQuery : summaryQuery;
-  const badgePage = withdrawsRecord(badgeQuery.error) ? undefined : badgeQuery.data?.page;
+  const badgePage = badgeQuery.data?.page;
   const tabs = React.useMemo<ListToolbarTab[]>(
     () =>
       TAB_ORDER.map((tab) => {
@@ -580,6 +582,8 @@ export function useTaskRequestsQueue({
     shown,
     names,
     selected,
+    selectedReadReady: !selectedDetail.isError && !detachedReadDenied &&
+      (detailOnly ? selectedDetail.isSuccess : listedItem !== undefined || selectedDetail.isSuccess),
     settledSelectedDetail: !detachedReadDenied && selectedDetail.isSuccess && !selectedDetail.isFetching
       ? recoveredItem ?? selectedDetail.data : undefined,
     retrySelectedDetail: selectedDetail.isError && !unavailable && !detachedReadDenied ? () => { void selectedDetail.refetch(); } : null,
@@ -590,17 +594,14 @@ export function useTaskRequestsQueue({
       taskRequestsQuery.isSuccess &&
       !taskRequestsQuery.isFetching &&
       !taskRequestsQuery.isPlaceholderData,
+    hasReadAnswer: taskRequestsQuery.data !== undefined,
     permissionDeniedError: isPermissionDenied(taskRequestsQuery.error ?? summaryQuery.error)
       ? { message: mapUnknownError(taskRequestsQuery.error ?? summaryQuery.error).message }
       : null,
     hasError:
       (taskRequestsQuery.error !== null && !taskRequestsQuery.isFetchNextPageError) ||
       summaryQuery.isError,
-    queueReadRefused:
-      (taskRequestsQuery.error !== null &&
-        !taskRequestsQuery.isFetchNextPageError &&
-        withdrawsRecord(taskRequestsQuery.error)) ||
-      withdrawsRecord(summaryQuery.error),
+    queueReadRefused,
     refetch: () => {
       void taskRequestsQuery.refetch();
       void summaryQuery.refetch();

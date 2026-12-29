@@ -314,9 +314,11 @@ vi.mock('../../../features/voc-cluster/hooks/useVocClusterList', () => ({
 
 vi.mock('../../../features/voc-cluster/hooks/useVocClusterDetail', () => ({
   useVocClusterDetail: () => ({
-    data: detailQueryState.status === 'success' ? clusters[0] : undefined,
-    isLoading: detailQueryState.status === 'loading',
-    isError: false,
+    shown: detailQueryState.status === 'success' ? clusters[0] : undefined,
+    confirmed: detailQueryState.status === 'success' ? clusters[0] : undefined,
+    isPending: detailQueryState.status === 'loading',
+    isFetching: detailQueryState.status === 'loading',
+    failed: false,
     error: null,
   }),
 }));

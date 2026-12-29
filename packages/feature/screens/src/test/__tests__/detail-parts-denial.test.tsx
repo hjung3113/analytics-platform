@@ -1,3 +1,4 @@
+import { createFeatureQueryClient } from '../../lib/query/query-client';
 import { VocClusterDetailPanel } from '../../features/voc-cluster/components/detail/VocClusterDetailPanel';
 import * as api from '../../lib/api';
 import { fetchTaskRequests } from '../../lib/api';
@@ -11,7 +12,7 @@ import { tanstackHost } from '../host-adapters/lib/host/tanstack-host';
 import { AppFrame } from '../detail-slot-host';
 import { TaskRequestsRoute } from '../screen-host/features/tasks/routes/TaskRequestsRoute';
 import type { TaskDetailDto, TaskRequestDto } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import {
   Outlet,
   RouterProvider,
@@ -249,7 +250,7 @@ function renderAtRoute(
     routeTree: root.addChildren([pageRoute]),
     history: createMemoryHistory({ initialEntries: [initialUrl] }),
   });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = testFeatureClient();
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -597,3 +598,9 @@ describe('production detail parts under a host that owns the title: denial, miss
     await waitFor(() => expect(detailSlot()).not.toHaveTextContent('REQ-'));
   });
 });
+
+function testFeatureClient() {
+  const client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  return client;
+}

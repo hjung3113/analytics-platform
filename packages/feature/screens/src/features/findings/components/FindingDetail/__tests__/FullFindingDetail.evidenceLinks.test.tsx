@@ -1,3 +1,4 @@
+import { retireRefusedAnswers } from '../../../../../lib/query/refused-read';
 import type * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -184,6 +185,7 @@ function renderWithSeam(ui: React.ReactElement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  retireRefusedAnswers(queryClient);
   const view = render(
     <QueryClientProvider client={queryClient}>
       <HostSeamProvider value={seam}>{ui}</HostSeamProvider>

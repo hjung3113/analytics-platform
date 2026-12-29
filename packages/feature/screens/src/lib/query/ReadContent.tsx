@@ -1,19 +1,15 @@
 import type { ReactNode, RefObject } from 'react';
 
 import { RereadFailedNotice, rereadFailure, type RereadNoticeCopy, type RereadQuery } from '../../components/RereadFailedNotice';
+import type { ReadResult } from './use-read';
 import { withdrawsRecord } from './refused-read';
 
-type ContentRead<T> = {
+type ContentRead<T> = Pick<ReadResult<T>, 'shown' | 'confirmed' | 'failed'> | {
   data: T | undefined;
   isError: boolean;
   isSuccess: boolean;
-  error: unknown;
-  isRefetchError?: boolean;
+  isPlaceholderData?: boolean;
 };
-
-function canShow<T>(read: ContentRead<T>): boolean {
-  return !read.isError || read.isRefetchError === false || !withdrawsRecord(read.error);
-}
 
 export function ReadContent<T>({
   read,
@@ -26,10 +22,12 @@ export function ReadContent<T>({
   failed?: ReactNode | (() => ReactNode);
   children: (content: { shown: T; confirmed: T | undefined }) => ReactNode;
 }): ReactNode {
-  if (read.data !== undefined && canShow(read)) {
-    return children({ shown: read.data, confirmed: read.isSuccess ? read.data : undefined });
+  if ('shown' in read) {
+    if (read.shown !== undefined) return children({ shown: read.shown, confirmed: read.confirmed });
+  } else if (read.data !== undefined) {
+    return children({ shown: read.data, confirmed: read.isSuccess && !read.isPlaceholderData ? read.data : undefined });
   }
-  const fallback = read.isError ? failed : pending;
+  const fallback = ('failed' in read ? read.failed : read.isError) ? failed : pending;
   return typeof fallback === 'function' ? fallback() : fallback;
 }
 
@@ -38,20 +36,22 @@ export function ReadContentRegion({
   reads,
   detailRef,
   noticeCopy,
+  failedSecondaryReads = [],
   className,
   children,
 }: {
   reads: RereadQuery[];
+  failedSecondaryReads?: RereadQuery[];
   noticeCopy?: RereadNoticeCopy | undefined;
   detailRef: RefObject<HTMLDivElement | null>;
   className?: string;
   children: ReactNode;
 }): ReactNode {
-  const keptFailures = reads.filter(
-    (read) => read.isError && read.data !== undefined &&
-      read.isRefetchError !== false && !withdrawsRecord(read.error),
+  const secondary = failedSecondaryReads.filter((read) => !withdrawsRecord(read.error));
+  const keptFailures = reads.filter((read) =>
+    'shown' in read ? read.rereadFailed : read.data !== undefined && read.isRefetchError !== false,
   );
-  const failure = rereadFailure(...keptFailures);
+  const failure = rereadFailure(...new Set([...keptFailures, ...secondary]));
   return (
     <div ref={detailRef} tabIndex={-1} className={className}>
       {failure && <RereadFailedNotice failure={failure} detailRef={detailRef} copy={noticeCopy} />}

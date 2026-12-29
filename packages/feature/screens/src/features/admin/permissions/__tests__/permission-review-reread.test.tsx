@@ -1,3 +1,4 @@
+import { retireRefusedAnswers } from '../../../../lib/query/refused-read';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
@@ -37,6 +38,7 @@ it.each([
   { kind: 'batch', lang: 'en', reject: 'Reject', approve: 'Approve', retryLabel: 'Try again' },
 ] as const)('keeps the $kind review draft ($lang) during a failed read, then withdraws a refused answer', async ({ kind, lang, reject, approve, retryLabel }) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  retireRefusedAnswers(client);
   const target = kind === 'single' ? first : second;
   let status = 200;
   fetchDetail.mockImplementation(async (id: string) => {
@@ -50,7 +52,7 @@ it.each([
   const props = { actorNames: {}, managedSystemNames: {}, onClose: vi.fn() };
   render(<QueryClientProvider client={client}>
     <HostSeamProvider value={{ lang, canLink: () => false, Link: ({ children }) => children, notifyError: vi.fn(), notifySuccess: vi.fn(), notify: () => 'notice', dismiss: vi.fn() }}>
-      {kind === 'single' ? <SelectedPermissionRequestDetail id={first.id} {...props} /> : <PermissionRequestBatchDetail id={batchId} rows={rows} {...props} />}
+      {kind === 'single' ? <SelectedPermissionRequestDetail id={first.id} {...props} /> : <PermissionRequestBatchDetail membershipConfirmed id={batchId} rows={rows} {...props} />}
     </HostSeamProvider>
   </QueryClientProvider>);
 

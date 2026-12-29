@@ -90,10 +90,10 @@ export function useClusterDetailParts({
 }): ClusterDetailParts {
   // Parts are embedded by the platform drawer; the standalone panel owns its own insets.
   const embedded = variant === 'embedded';
-  const { data, isLoading, isError, isSuccess, isFetching, error } = useVocClusterDetail(clusterId);
+  const { shown: data, confirmed, isPending, isFetching, error } = useVocClusterDetail(clusterId);
   useHostTitle(
-    isSuccess && !isFetching && data?.id === clusterId
-      ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
+    !isFetching && confirmed?.id === clusterId
+      ? formatRecordDocumentTitle({ displayId: confirmed.display_id, title: confirmed.title })
       : null,
   );
   const presentation = data as (typeof data & VocClusterDetailPresentation) | undefined;
@@ -130,7 +130,7 @@ export function useClusterDetailParts({
   });
   const sectionScrollRef = React.useRef<HTMLDivElement>(null);
 
-  if (isLoading) {
+  if (isPending && isFetching) {
     return {
       state: 'loading',
       title: null,
@@ -153,7 +153,7 @@ export function useClusterDetailParts({
     };
   }
 
-  if (isError || !data) {
+  if (!data) {
     const code = (error as { code?: string } | null)?.code;
     return {
       state: 'error',

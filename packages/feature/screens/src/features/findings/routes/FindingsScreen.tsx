@@ -247,7 +247,7 @@ function FindingsListShell({
     enabled:
       execution === 'none' &&
       selectedId !== null &&
-      selectedQuery.isSuccess &&
+      selectedQuery.confirmed !== undefined &&
       !findings.some((item) => item.id === selectedId),
   });
   const checkUnfiltered =
@@ -316,7 +316,7 @@ function FindingsListShell({
       onSelectionReconciled({ guard: false });
       return;
     }
-    const item = selectedQuery.data;
+    const item = selectedQuery.shown;
     if (item === undefined) return;
     const outsideSystem = managedSystemId !== undefined && item.primary_managed_system_id !== managedSystemId;
     const filteredOut =
@@ -332,7 +332,7 @@ function FindingsListShell({
             : item.analytics_area_id !== analyticsAreaId)) ||
         (execution === 'none' &&
           (item.status !== 'active' ||
-            (selectedLinks.isSuccess && selectedLinks.data.items.some(
+            (selectedLinks.confirmed?.items.some(
               (link) =>
                 link.source_type === 'finding' &&
                 // This read is source-scoped; restricted stubs omit endpoint IDs.
@@ -351,10 +351,9 @@ function FindingsListShell({
     listQuery.isFetching,
     scopeVerified,
     selectedId,
-    selectedQuery.data,
+    selectedQuery.shown,
     selectedQuery.error,
-    selectedLinks.data,
-    selectedLinks.isSuccess,
+    selectedLinks.confirmed,
     managedSystemId,
     analyticsAreaId,
     status,

@@ -1,4 +1,3 @@
-import { withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
 // HomeTodoPanel — the platform home's `내 할 일` section (platform ADR-0070 decision 8, #657): one count line for
 // accessible permission-review and VOC-triage queues, plus surveys to answer, my VOC updates, and my permission
 // requests. Existing groups hide when empty; the card hides when it has no visible work and no queue errors.
@@ -28,6 +27,7 @@ import {
   type PermissionRequestStatus,
 } from '@ap/feature-shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button } from '@ap/ui';
 import * as React from 'react';
 
 const MAX_ROWS = 5;
@@ -53,6 +53,7 @@ type Group = {
   title: string;
   state: 'pending' | 'error' | 'ready';
   error: unknown;
+  retry: () => void;
   rows: Row[];
   moreTo: string | null;
 };
@@ -65,6 +66,7 @@ function useSurveyGroup(): Group {
     id: 'surveys',
     title: COPY.surveys,
     error: query.error,
+    retry: () => void query.refetch(),
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: items.slice(0, MAX_ROWS).map((survey) => ({
       key: survey.survey_id,
@@ -104,13 +106,13 @@ function useVocGroup(): Group {
   const query = useQuery({
     queryKey: [...notificationsQueryKey, 'home-todo'] as const,
     queryFn: ({ signal, meta }) => fetchNotifications({ unread: true, limit: 100, signal, meta }),
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchNotifications>>>(),
     retry: false,
   });
   return {
     id: 'vocs',
     title: COPY.vocs,
     error: query.error,
+    retry: () => void query.refetch(),
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: query.data ? vocRows(query.data.items) : [],
     moreTo: query.data?.page.has_more === true ? NOTIFICATIONS_ALL : null,
@@ -150,6 +152,7 @@ function usePermissionGroup(): Group {
     id: 'permission-requests',
     title: COPY.permissionRequests,
     error: query.error,
+    retry: () => void query.refetch(),
     state: query.isError ? 'error' : query.isPending ? 'pending' : 'ready',
     rows: query.data ? permissionRows(query.data.requests, Date.now()) : [],
     moreTo: PERMISSION_REQUESTS_ALL,
@@ -161,9 +164,12 @@ function TodoGroup({ group }: { group: Group }): React.ReactElement {
     <div className="min-w-0" data-testid={`home-todo-${group.id}`}>
       <h3 className="mb-2 text-xs font-semibold text-text-muted">{group.title}</h3>
       {group.state === 'error' && (
-        <p className="text-sm text-text-muted">{readErrorMessage(group.error, COPY.loadError)}</p>
+        <div role="alert" className="flex items-center gap-2">
+          <p className="text-sm text-text-muted">{readErrorMessage(group.error, COPY.loadError)}</p>
+          <Button type="button" size="sm" variant="secondary" onClick={group.retry}>다시 시도</Button>
+        </div>
       )}
-      {group.rows.length > 0 && !withdrawsRecord(group.error) && (
+      {group.rows.length > 0 && (
         <ul className="divide-y divide-border-subtle">
           {group.rows.map((row) => (
             <li key={row.key}>

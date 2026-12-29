@@ -38,7 +38,7 @@ export function AnalyticsAreasFilter({
   onManagedSystemIdChange: (value: string | undefined) => void;
 }) {
   const systemsQuery = useManagedSystemsList(includeArchived);
-  const systems = systemsQuery.data?.items ?? [];
+  const systems = systemsQuery.shown?.items ?? [];
 
   return (
     <Popover>
@@ -93,9 +93,9 @@ export function AnalyticsAreasCatalog({
   guardrailTitle,
   guardrailBody,
   pending,
-  areasIsError,
-  areasError,
-  onRetryAreas,
+  catalogReady,
+  catalogError,
+  onRetryCatalog,
   canAddArea,
   systems,
   renderedSystems,
@@ -110,9 +110,9 @@ export function AnalyticsAreasCatalog({
   guardrailTitle: string;
   guardrailBody: string;
   pending: boolean;
-  areasIsError: boolean;
-  areasError: unknown;
-  onRetryAreas: () => void;
+  catalogReady: boolean;
+  catalogError: unknown;
+  onRetryCatalog: () => void;
   canAddArea: boolean;
   systems: ManagedSystemDto[];
   renderedSystems: ManagedSystemDto[];
@@ -138,23 +138,24 @@ export function AnalyticsAreasCatalog({
             카탈로그
           </PanelSectionTitle>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <span className="text-xs text-text-muted">
+            {catalogReady && <span className="text-xs text-text-muted">
               분석 영역 {renderedAreaCount}개 · 시스템 {renderedSystems.length}개
-            </span>
+            </span>}
             {actions}
           </div>
         </div>
 
-        {pending ? (
-          <p className="text-sm text-text-muted">불러오는 중…</p>
-        ) : areasIsError ? (
+        {catalogError != null && (
           <div className="flex items-center gap-2">
             <p role="alert" className="text-sm text-accent-danger" data-testid="aa-list-error">
-              오류: {envelopeMessage(areasError)}
+              오류: {envelopeMessage(catalogError)}
             </p>
-            <Button size="sm" variant="secondary" onClick={onRetryAreas}>다시 시도</Button>
+            <Button size="sm" variant="secondary" onClick={onRetryCatalog}>다시 시도</Button>
           </div>
-        ) : systems.length === 0 ? (
+        )}
+        {pending ? (
+          <p className="text-sm text-text-muted">불러오는 중…</p>
+        ) : !catalogReady ? null : systems.length === 0 ? (
           <div
             className="rounded-md border border-border-subtle bg-surface-card p-8 text-center text-sm text-text-muted"
             data-testid="aa-empty-state"

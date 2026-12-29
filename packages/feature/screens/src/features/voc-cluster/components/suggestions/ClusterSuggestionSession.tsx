@@ -73,7 +73,7 @@ export function ClusterSuggestionSession({
   const { mutateAsync: discardSuggestion } = useDiscardClusterSuggestion();
   const { mutateAsync: restoreSuggestion } = useRestoreClusterSuggestion();
   const refetch = query.refetch;
-  const readError = query.isError;
+  const readError = query.failed || query.rereadFailed;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [undos, setUndos] = useState<UndoRecord[]>([]);
   const [removed, setRemoved] = useState<Set<string>>(new Set());
@@ -96,10 +96,10 @@ export function ClusterSuggestionSession({
   const rowNodes = useRef(new Map<string, HTMLDivElement>());
   const undoNodes = useRef(new Map<string, HTMLButtonElement>());
   const listNode = useRef<HTMLDivElement>(null);
-  const readDenied = query.isError && denied(query.error);
+  const readDenied = readError && denied(query.error);
   const items = useMemo(
-    () => (readDenied ? [] : (query.data?.items ?? []).filter((item) => !removed.has(item.id))),
-    [readDenied, query.data, removed],
+    () => (query.shown?.items ?? []).filter((item) => !removed.has(item.id)),
+    [query.shown, removed],
   );
   const rows = useMemo(() => {
     const rows: SuggestionRow[] = items
@@ -131,14 +131,14 @@ export function ClusterSuggestionSession({
   }, [readDenied, query.error, setNotice]);
   useEffect(() => {
     if (
-      query.isSuccess &&
+      query.confirmed !== undefined &&
       selectedId &&
-      !query.data.items.some((entry) => entry.id === selectedId)
+      !query.confirmed.items.some((entry) => entry.id === selectedId)
     ) {
       setSelectedId(null);
       if (!locks.current.has(selectedId)) intents.current.delete(selectedId);
     }
-  }, [query.isSuccess, query.data, selectedId]);
+  }, [query.confirmed, selectedId]);
   useEffect(() => {
     const cancelTimers = undos.map((undo) => {
       let timer: ReturnType<typeof setTimeout>;
@@ -340,7 +340,7 @@ export function ClusterSuggestionSession({
 
   const list = (
     <div ref={listNode} tabIndex={-1} aria-label={COPY.tab}>
-      {query.isError && !readDenied && (
+      {readError && !readDenied && (
         <ListStateMessage
           variant="error"
           title={COPY.error}
@@ -357,7 +357,7 @@ export function ClusterSuggestionSession({
           reason={COPY.denied}
           className="m-4"
         />
-      ) : query.isError && rows.length === 0 ? null : query.data?.available === false ? (
+      ) : readError && rows.length === 0 ? null : query.shown?.available === false ? (
         <ListStateMessage variant="empty" title={COPY.unavailable} body={COPY.unavailableBody} />
       ) : rows.length === 0 ? (
         <ListStateMessage variant="empty" title={COPY.empty} body={COPY.emptyBody} />
@@ -443,7 +443,7 @@ export function ClusterSuggestionSession({
       ) : null,
     [item, notice, noticeId, readDenied, pending, blocked, readError, actOn, refetch, setNotice],
   );
-  const count = query.isSuccess
+  const count = query.shown?.available === true && !readDenied
     ? items.filter((entry) => !undos.some((undo) => undo.item.id === entry.id)).length
     : undefined;
   useEffect(() => {

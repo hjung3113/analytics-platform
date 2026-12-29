@@ -1,4 +1,3 @@
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
@@ -43,7 +42,6 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   const listQuery = useQuery({
     queryKey: [...managedSystemsQueryKey, { includeArchived }] as const,
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived, signal }),
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchManagedSystems>>>(),
     retry: false,
   });
   const areasQuery = useQuery({
@@ -162,7 +160,6 @@ function useDefaultDiagnostics() {
   return useQuery({
     queryKey: ['managed-system-default-diagnostics'],
     queryFn: ({ signal }) => fetchManagedSystemDefaultDiagnostics(signal),
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchManagedSystemDefaultDiagnostics>>>(),
     retry: false,
   });
 }

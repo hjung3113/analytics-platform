@@ -1,4 +1,3 @@
-import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { DETAIL_PANEL_KICKERS } from '../../../lib/copy/detail-panel';
 import { FeatureTimestamp, useFeatureTime } from '../../../components/FeatureTimestamp';
 import { ListStateMessage } from '../../../components/ListStateMessage';
@@ -62,11 +61,10 @@ export type RecoveryPanelParts = ClosableDetailParts & {
 export function buildRecoveryPanelParts(
   props: RecoveryPanelProps & { itemKey: string },
 ): RecoveryPanelParts {
-  const { item, detailError, sessionError, itemKey } = props;
-  const failed = !!(detailError || sessionError);
+  const { item, itemKey } = props;
   const source = item?.source;
   const sourceHeader =
-    source && source.type !== 'permission_request' && !failed
+    source && source.type !== 'permission_request'
       ? {
           kind: source.type,
           ...(source.display_id ? { displayId: source.display_id } : {}),
@@ -75,7 +73,7 @@ export function buildRecoveryPanelParts(
       : undefined;
   const title = sourceHeader
     ? sourceHeader.title
-    : !failed && item
+    : item
       ? item.source?.type === 'permission_request'
         ? `Permission Request · ${item.source.title}`
         : item.source?.title || item.reason
@@ -198,7 +196,7 @@ function RecoveryPanelBody({
           {...(itemMissing ? {} : { action: { label: COPY.retry, onClick: onRetry } })}
         />
       ) : null}
-      {item && !withdrawsRecord(detailError) && !withdrawsRecord(sessionError) && (
+      {item && (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap gap-2">
             <OutlineBadge>{COPY.state[item.state]}</OutlineBadge>

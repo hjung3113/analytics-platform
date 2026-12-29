@@ -1,3 +1,4 @@
+import { readResult } from '../../../../../lib/query/use-read';
 import { type HostLinkProps, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
@@ -38,11 +39,11 @@ const REQUEST = {
 } as unknown as RequestedTaskRequestSummary;
 
 function requestRead(initialData: RequestedTaskRequestSummary[]) {
-  return new QueryObserver<RequestedTaskRequestSummary[]>(new QueryClient(), {
+  return readResult(new QueryObserver<RequestedTaskRequestSummary[]>(new QueryClient(), {
     queryKey: ['requested-task-test'],
     initialData,
     enabled: false,
-  }).getCurrentResult();
+  }).getCurrentResult());
 }
 
 function makeController(

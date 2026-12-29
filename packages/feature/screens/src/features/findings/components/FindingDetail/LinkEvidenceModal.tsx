@@ -20,7 +20,8 @@ import type * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { useLinkEvidenceMutation } from '../../hooks/useEvidenceMutations';
 import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
-import { VocSourcePicker } from './VocSourcePicker';
+import { useVocSourceCandidates, VocSourceField } from './VocSourcePicker';
+import { armWrite } from '../../../../lib/query/armWrite';
 
 // ── Link Existing Evidence modal ──────────────────────────────────────────────
 
@@ -28,7 +29,7 @@ interface LinkEvidenceModalProps {
   findingId: string;
   managedSystemId: string;
   open: boolean;
-  canSubmit?: boolean;
+  canSubmit: boolean;
   onClose: () => void;
 }
 
@@ -37,7 +38,7 @@ export function LinkEvidenceModal({
   managedSystemId,
   open,
   onClose,
-  canSubmit = true,
+  canSubmit,
 }: LinkEvidenceModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
@@ -53,6 +54,13 @@ export function LinkEvidenceModal({
     mode: 'onBlur',
   });
 
+  const vocId = form.watch('source_id') || null;
+  const voc = useVocSourceCandidates({
+    managedSystemId,
+    value: vocId,
+    active: open,
+    onChange: (id) => form.setValue('source_id', id ?? '', { shouldValidate: true }),
+  });
   const mutation = useLinkEvidenceMutation({
     findingId,
     idempotencyKey,
@@ -72,7 +80,10 @@ export function LinkEvidenceModal({
   }
 
   function handleSubmit(values: LinkEvidenceRequest): void {
-    if (!canSubmit || isSubmitting) return;
+    submitVoc?.(values);
+  }
+
+  function send(values: LinkEvidenceRequest): void {
     mutation.mutate(values, {
       onSuccess: () => {
         if (isSessionCurrent()) closeAndReset();
@@ -90,6 +101,12 @@ export function LinkEvidenceModal({
   }
 
   const isSubmitting = mutation.isPending || recordReading;
+  const submitVoc = armWrite({ candidate: voc.confirmed }, ({ candidate }) =>
+    canSubmit && !isSubmitting ? (values: LinkEvidenceRequest) => {
+      if (values.source_id === candidate.value) send(values);
+    } : undefined,
+  );
+
 
   return (
     <Dialog
@@ -117,15 +134,10 @@ export function LinkEvidenceModal({
             <FieldLabel required htmlFor="link-source-voc">
               {VOC_SOURCE_PICKER_COPY.label}
             </FieldLabel>
-            <VocSourcePicker
+            <VocSourceField
               id="link-source-voc"
-              managedSystemId={managedSystemId}
-              value={form.watch('source_id') || null}
-              onChange={(vocId) =>
-                form.setValue('source_id', vocId ?? '', {
-                  shouldValidate: true,
-                })
-              }
+              candidates={voc}
+              value={vocId}
               invalid={Boolean(form.formState.errors.source_id)}
               {...(form.formState.errors.source_id ? { describedBy: 'link-source-voc-error' } : {})}
             />
@@ -147,7 +159,7 @@ export function LinkEvidenceModal({
             type="submit"
             form="link-evidence-form"
             aria-busy={isSubmitting}
-            disabled={!canSubmit || isSubmitting}
+            disabled={!canSubmit || isSubmitting || (vocId !== null && submitVoc === undefined)}
             data-testid="link-evidence-submit"
           >
             연결

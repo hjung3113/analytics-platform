@@ -1,3 +1,4 @@
+import { armWrite } from '../../../../lib/query/armWrite';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { fetchPermissionCheckViaClient } from '../../../../lib/api/permission-reads';
@@ -15,6 +16,7 @@ import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermiss
 
 export interface UseTaskRequestLinkArgs {
   item: TaskRequestDto;
+  readReady: boolean;
   currentRole: string | null;
 }
 
@@ -31,12 +33,13 @@ export interface UseTaskRequestLinkResult {
   /** Last link mutation's settled error, independent of toast state. */
   error: ApiError | null;
   canLinkExisting: boolean;
-  link: (taskId: string) => void;
+  link: ((taskId: string) => void) | undefined;
 }
 
 export function useTaskRequestLink({
   item,
   currentRole,
+  readReady,
 }: UseTaskRequestLinkArgs): UseTaskRequestLinkResult {
   const queryClient = useQueryClient();
   const { notifyError, notifySuccess } = useHostSeam();
@@ -59,7 +62,7 @@ export function useTaskRequestLink({
     enabled: currentRole !== 'admin',
     staleTime: 60 * 1000,
   });
-  const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
+  const canManage = currentRole === 'admin' || (manageCheck.isSuccess && manageCheck.data.state === 'approved');
 
   const tasksQuery = useQuery({
     queryKey: ['tasks', 'backlog-picker', item.primary_managed_system_id] as const,
@@ -95,6 +98,12 @@ export function useTaskRequestLink({
     },
   });
 
+  const allowed = readReady && canManage && canLinkExistingTaskRequest(item.status);
+  const link = armWrite({ request: allowed ? item : undefined, tasks: tasksQuery.isSuccess ? inScopeTasks : undefined },
+    ({ request, tasks }) => !linkMutation.isPending ? (taskId: string) => {
+      if (tasks.some(task => task.id === taskId)) linkMutation.mutate({ taskId, taskRequestId: request.id });
+    } : undefined,
+  );
   return {
     open: linkOpen,
     setOpen: setLinkOpen,
@@ -104,9 +113,7 @@ export function useTaskRequestLink({
     result: linkMutation.data ?? null,
     resultTaskRequestId: linkMutation.variables?.taskRequestId ?? null,
     error: linkMutation.error ?? null,
-    canLinkExisting: canLinkExistingTaskRequest(item.status) && canManage,
-    link: (taskId) => {
-      if (!linkMutation.isPending) linkMutation.mutate({ taskId, taskRequestId: item.id });
-    },
+    canLinkExisting: allowed,
+    link,
   };
 }

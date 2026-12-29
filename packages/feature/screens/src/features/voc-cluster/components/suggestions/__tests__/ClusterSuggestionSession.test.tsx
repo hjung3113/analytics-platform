@@ -499,7 +499,7 @@ it.each([403, 404])(
       const query = useClusterSuggestions(undefined, actorContext);
       return (
         <>
-          <span data-testid="badge">{query.data?.items.length}</span>
+          <span data-testid="badge">{query.shown?.items.length}</span>
           {active && (
             <ClusterSuggestionSession actorContext={actorContext}>
               {({ list, panel, count }) => (

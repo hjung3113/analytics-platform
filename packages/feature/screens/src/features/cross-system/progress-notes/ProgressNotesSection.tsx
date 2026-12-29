@@ -56,6 +56,7 @@ type FindingNotesProps = {
 type TaskNotesProps = {
   resource: { kind: 'task'; id: string };
   canCompose: boolean;
+  canSubmit?: boolean;
   actorNamesById?: ReadonlyMap<string, string>;
   actorsPending?: boolean | undefined;
   renderStatusBadge?: (status: TaskStatus) => React.ReactNode;
@@ -109,7 +110,7 @@ function ProgressNotesWithOwnRead(props: ProgressNotesSectionProps) {
         failed={<NotesError resource={props.resource} error={query.error} />}
       >
         {({ shown, confirmed }) => (
-          <ProgressNotesBody props={props} query={query} pages={shown.pages} canSubmit={confirmed !== undefined} />
+          <ProgressNotesBody props={props} query={query} pages={shown.pages} canSubmit={confirmed !== undefined && props.canSubmit !== false} />
         )}
       </ReadContent>
     </ReadContentRegion>
@@ -124,7 +125,7 @@ function ProgressNotesBody({
 }: {
   props: ProgressNotesSectionProps;
   query: ReturnType<typeof useProgressNotesList>;
-  pages: NonNullable<ReturnType<typeof useProgressNotesList>['data']>['pages'];
+  pages: NonNullable<ReturnType<typeof useProgressNotesList>['shown']>['pages'];
   canSubmit: boolean;
 }) {
   const { resource, canCompose, actorNamesById, actorsPending } = props;
@@ -160,7 +161,7 @@ function ProgressNotesBody({
             variant="ghost"
             size="sm"
             onClick={() => void query.fetchNextPage()}
-            disabled={(!query.isSuccess && !olderPageFailed) || query.isFetchingNextPage}
+            disabled={(query.confirmed === undefined && !olderPageFailed) || query.isFetchingNextPage}
           >
             {query.isFetchingNextPage ? copy.loadingMore : olderPageFailed ? '다시 시도' : copy.loadMore}
           </Button>

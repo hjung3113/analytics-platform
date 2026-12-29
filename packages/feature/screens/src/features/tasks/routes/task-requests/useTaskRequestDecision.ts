@@ -1,3 +1,4 @@
+import { armWrite } from '../../../../lib/query/armWrite';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { fetchPermissionCheckViaClient } from '../../../../lib/api/permission-reads';
@@ -28,6 +29,7 @@ import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermiss
 
 export interface UseTaskRequestDecisionArgs {
   item: TaskRequestDto;
+  readReady: boolean;
   currentActorId: string | null;
   currentRole: string | null;
   /** Called after the approve toast action navigates, so the queue follows the reopened request. */
@@ -50,7 +52,7 @@ export interface UseTaskRequestDecisionResult {
   approve: () => void;
   requestEvidence: () => void;
   reject: () => void;
-  submitDecision: (event: React.FormEvent<HTMLFormElement>) => void;
+  submitDecision: ((event: React.FormEvent<HTMLFormElement>) => void) | undefined;
   changeValue: (value: string) => void;
   close: () => void;
 }
@@ -58,6 +60,7 @@ export interface UseTaskRequestDecisionResult {
 export function useTaskRequestDecision({
   item,
   currentActorId,
+  readReady,
   currentRole,
   onReopen,
 }: UseTaskRequestDecisionArgs): UseTaskRequestDecisionResult {
@@ -114,7 +117,8 @@ export function useTaskRequestDecision({
     enabled: isSelfApproval && currentRole !== 'admin',
     staleTime: 60 * 1000,
   });
-  const canSelfApprove = currentRole === 'admin' || selfApprovalCheck.data?.state === 'approved';
+  const canSelfApprove = currentRole === 'admin' || (selfApprovalCheck.isSuccess && selfApprovalCheck.data.state === 'approved');
+  const approvalReadReady = readReady && (!isSelfApproval || currentRole === 'admin' || selfApprovalCheck.isSuccess);
   const canApprove = canApproveTaskRequest(item.status);
   const canReject = canRejectTaskRequest(item.status);
   const canRequestEvidence = canRequestEvidenceForTaskRequest(item.status);
@@ -222,6 +226,7 @@ export function useTaskRequestDecision({
   });
 
   function approve(): void {
+    if (!approvalReadReady || !canApprove) return;
     if (isSelfApproval && !canSelfApprove) {
       notifyError('본인 승인에는 범위가 지정된 권한이 필요합니다.');
       return;
@@ -232,6 +237,7 @@ export function useTaskRequestDecision({
   }
 
   function requestEvidence(): void {
+    if (!readReady || !canRequestEvidence) return;
     keyRef.current = mintIdempotencyKey();
     sentRef.current = null;
     setDecisionDialog({
@@ -243,6 +249,7 @@ export function useTaskRequestDecision({
   }
 
   function reject(): void {
+    if (!readReady || !canReject) return;
     keyRef.current = mintIdempotencyKey();
     sentRef.current = null;
     setDecisionDialog({ requestId: item.id, action: 'reject', value: '', error: null });
@@ -293,14 +300,18 @@ export function useTaskRequestDecision({
     result: decisionMutation.data ?? null,
     error: decisionMutation.error ?? null,
     isSelfApproval,
-    canApprove,
-    canReject,
-    canRequestEvidence,
+    canApprove: approvalReadReady && canApprove,
+    canReject: readReady && canReject,
+    canRequestEvidence: readReady && canRequestEvidence,
     canSelfApprove,
     approve,
     requestEvidence,
     reject,
-    submitDecision,
+    submitDecision: armWrite({ request: readReady ? item : undefined }, () =>
+      decisionDialog?.requestId === item.id && !decisionBlocked &&
+      (decisionDialog.action !== 'approve' || !isSelfApproval || canSelfApprove)
+        ? submitDecision : undefined,
+    ),
     changeValue,
     close,
   };

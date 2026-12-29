@@ -1,4 +1,3 @@
-import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { ListLoadMore } from '../../../components/ListLoadMore';
@@ -381,7 +380,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
             />
           )}
           {!tasksQuery.isLoading && !listPermissionDenied && !scopeUnverified &&
-            (!listFailed || (items.length > 0 && !withdrawsRecord(tasksQuery.error))) && (
+            (!listFailed || (items.length > 0)) && (
             <>
               {items.map((task) => {
                 const assignee = resolveTaskAssignee(task.assignee_actor_id, actorNamesById);

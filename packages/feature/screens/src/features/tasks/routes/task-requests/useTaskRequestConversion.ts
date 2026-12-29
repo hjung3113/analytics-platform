@@ -1,3 +1,4 @@
+import { armWrite } from '../../../../lib/query/armWrite';
 import { resolveActors } from '../../../../lib/api/actors';
 import { GENERIC_ERROR_MESSAGE, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
@@ -48,6 +49,7 @@ import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermiss
 
 export interface UseTaskRequestConversionArgs {
   item: TaskRequestDto;
+  readReady: boolean;
   currentRole: string | null;
   defaultAnalyticsAreaId?: string | null;
   defaultAnalyticsAreaResolved?: boolean;
@@ -159,6 +161,7 @@ export interface UseTaskRequestConversionResult {
 export function useTaskRequestConversion({
   item,
   currentRole,
+  readReady,
   defaultAnalyticsAreaId = null,
   defaultAnalyticsAreaResolved = true,
 }: UseTaskRequestConversionArgs): UseTaskRequestConversionResult {
@@ -222,7 +225,7 @@ export function useTaskRequestConversion({
     enabled: currentRole !== 'admin',
     staleTime: 60 * 1000,
   });
-  const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
+  const canManage = currentRole === 'admin' || (manageCheck.isSuccess && manageCheck.data.state === 'approved');
 
   const previewOpening = convertOpen && form.kind === 'automatic' &&
     form.managedSystemId === managedSystemId && canManage
@@ -233,9 +236,6 @@ export function useTaskRequestConversion({
   const managedSystemsQuery = useQuery({
     ...systemCatalog,
     queryKey: systemPreviewQueryKey,
-    initialData: () =>
-      queryClient.getQueryData<Awaited<ReturnType<typeof systemCatalog.queryFn>>>(systemCatalog.queryKey),
-    initialDataUpdatedAt: () => queryClient.getQueryState(systemCatalog.queryKey)?.dataUpdatedAt,
     enabled: false,
     retry: false,
   });
@@ -514,8 +514,18 @@ export function useTaskRequestConversion({
     responsibilityMode !== 'actor' ||
     (assigneeCandidates.kind === 'ready' && convertAssigneeId.trim() !== '' && !assigneeSelectionUnavailable);
 
-  function submit(event: React.FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
+  const convert = armWrite({ request: readReady && canManage ? item : undefined }, ({ request }) =>
+    canConvertTaskRequest(request.status) ? request : undefined,
+  );
+  const submitWrite = armWrite({ request: convert }, ({ request }) =>
+    assigneeReady && !convertMutation.isPending &&
+    (responsibilityMode !== 'team' || teamId.trim() !== '') && analyticsAreaChoiceInitialized &&
+    analyticsAreaSelection.kind !== 'unresolved' && !selectedAnalyticsAreaUnavailable &&
+    ((milestonesError === null && !milestoneSelectionUnavailable) || convertMilestoneId === '')
+      ? () => submitConversion(request) : undefined,
+  );
+
+  function submitConversion(request: TaskRequestDto): void {
     // R2 + R4 — a selection made from retained cache cannot ride once its
     // read has failed terminally, and a held id omitted from a successful
     // refreshed list is equally unavailable; only an explicit None ('') is
@@ -535,7 +545,7 @@ export function useTaskRequestConversion({
     setConvertTitleError(null);
     setAssigneeError(null);
     convertMutation.mutate({
-      requestId: item.id,
+      requestId: request.id,
       selectionKey: currentSelectionKey,
       refreshCandidates: responsibilityMode === 'actor' ? captureRefresh() : null,
       body: {
@@ -561,7 +571,7 @@ export function useTaskRequestConversion({
   return {
     open: convertOpen,
     setOpen: (open) => {
-      if (open === convertOpen) return;
+      if (open === convertOpen || (open && !convert)) return;
       if (!open) {
         setForm({ kind: 'closed', mode: responsibilityMode });
       } else if (responsibilityMode === 'automatic') {
@@ -627,15 +637,11 @@ export function useTaskRequestConversion({
     result: convertMutation.data ?? null,
     error: convertMutation.error ?? null,
     canAssign: canManage && (currentRole === 'admin' || currentRole === 'developer'),
-    canConvert: canConvertTaskRequest(item.status) && canManage,
-    canSubmit:
-      canConvertTaskRequest(item.status) &&
-      canManage &&
-      assigneeReady &&
-      (responsibilityMode !== 'team' || teamId.trim() !== '') &&
-      analyticsAreaChoiceInitialized &&
-      analyticsAreaSelection.kind !== 'unresolved' &&
-      !selectedAnalyticsAreaUnavailable,
-    submit,
+    canConvert: convert !== undefined,
+    canSubmit: submitWrite !== undefined,
+    submit: event => {
+      event.preventDefault();
+      submitWrite?.();
+    },
   };
 }

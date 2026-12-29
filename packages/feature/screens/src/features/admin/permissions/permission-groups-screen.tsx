@@ -16,7 +16,6 @@ import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities'
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError } from '../../../lib/api/types';
-import { withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
@@ -49,7 +48,7 @@ export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts
       {!list.isPending && !list.isError && !list.data.length ? (
         <div className="px-5 py-3"><ListStateMessage variant="empty" align="start" title={COPY.empty} /></div>
       ) : null}
-      {!withdrawsRecord(list.error) && list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { if (!creating && item.id === search.selected) return; requestFormExit(exitRef, () => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }); }} meta={<span>{COPY.count(item.capabilities.length)} · {groupPersonLabel(item.owner, COPY.nameUnavailable)} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />)}
+      {list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { if (!creating && item.id === search.selected) return; requestFormExit(exitRef, () => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }); }} meta={<span>{COPY.count(item.capabilities.length)} · {groupPersonLabel(item.owner, COPY.nameUnavailable)} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />)}
     </section>} {...(renderDetail ? {} : { detailPanel: detail })} />;
   return <>{hostOwnsTitle ? <HostPrimaryAction>{action}</HostPrimaryAction> : null}{shell}{renderDetail ? detail : null}</>;
 }
@@ -62,14 +61,13 @@ function SelectedGroupDrawer({ id, placeholder, exitRef, onClose, renderDetail }
   const [reloadingAfterConflict, setReloadingAfterConflict] = useState(false);
   const [conflictReset, setConflictReset] = useState(0);
   const [detailReady, setDetailReady] = useState(false);
-  const detail = useQuery({ queryKey: [...permissionGroupsKey, 'detail', id], queryFn: ({ signal }) => fetchPermissionGroup(id, signal), behavior: withdrawOnRefusal<PermissionGroupItem>(), retry: false, staleTime: 0, ...(placeholder ? { placeholderData: placeholder } : {}) });
-  const detailRefused = detail.isError && withdrawsRecord(detail.error);
-  if (detailReady && (detailRefused || !detail.data)) {
+  const detail = useQuery({ queryKey: [...permissionGroupsKey, 'detail', id], queryFn: ({ signal }) => fetchPermissionGroup(id, signal), retry: false, staleTime: 0, ...(placeholder ? { placeholderData: placeholder } : {}) });
+  if (detailReady && !detail.data) {
     setDetailReady(false);
   } else if (!detailReady && !reloadingAfterConflict && detail.isFetchedAfterMount && detail.isSuccess && detail.data) {
     setDetailReady(true);
   }
-  if (!detailReady || reloadingAfterConflict || detailRefused || !detail.data) {
+  if (!detailReady || reloadingAfterConflict || !detail.data) {
     const showError = !reloadingAfterConflict && detail.isFetchedAfterMount && detail.isError;
     const body = <div>{stale ? <p role="alert">{requestCopy.staleWrite}</p> : null}<p role={showError ? 'alert' : 'status'}>{showError ? COPY.error : COPY.loading}</p>{showError ? <Button onClick={() => void detail.refetch()}>{COPY.retry}</Button> : null}</div>;
     return renderDetail ? renderDetail({ title: COPY.title, body, requestClose: onClose }) : body;

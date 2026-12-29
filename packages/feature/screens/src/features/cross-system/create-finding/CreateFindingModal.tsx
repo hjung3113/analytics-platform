@@ -1,4 +1,3 @@
-import { withdrawsRecord } from '../../../lib/query/refused-read';
 // CreateFindingModal — small modal form for creating a Finding from a VOC.
 // Fields: title, summary, severity. Mirrors EditDescriptionModal pattern.
 // On success: selects the new Finding in /findings and keeps the VOC origin.
@@ -157,7 +156,7 @@ export function CreateFindingModal({
     ...analyticsAreasCatalogQuery(managedSystemId),
     enabled: open,
   });
-  const shownAreas = withdrawsRecord(analyticsAreasQuery.error) ? undefined : analyticsAreasQuery.data;
+  const shownAreas = analyticsAreasQuery.data;
   const selectedArea = form.watch('analytics_area_id');
   const analyticsAreaOptions = React.useMemo(
     () =>
@@ -331,7 +330,10 @@ export function CreateFindingModal({
           <div className="flex flex-col gap-1.5">
             <FieldLabel>분석 영역 (선택)</FieldLabel>
             {analyticsAreasQuery.isError && (
-              <p className="text-xs text-text-danger">분석 영역을 불러오지 못했습니다.</p>
+              <div role="alert" className="flex items-center gap-2">
+                <p className="text-xs text-text-danger">분석 영역을 불러오지 못했습니다.</p>
+                <Button type="button" size="sm" variant="secondary" onClick={() => void analyticsAreasQuery.refetch()}>다시 시도</Button>
+              </div>
             )}
             {analyticsAreasQuery.isLoading ? (
               <p className="text-xs text-text-muted">분석 영역을 불러오는 중입니다.</p>

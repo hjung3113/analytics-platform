@@ -200,7 +200,10 @@ export function VocComposeScreen({
             {VOC_CREATE_COPY.managedSystemField}
           </FieldLabel>
           {msQuery.isError && (
-            <p className="text-sm text-text-danger">{mapUnknownError(msQuery.error).message}</p>
+            <div role="alert" className="flex items-center gap-2">
+              <p className="text-sm text-text-danger">{mapUnknownError(msQuery.error).message}</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void msQuery.refetch()}>시스템 다시 시도</Button>
+            </div>
           )}
           {msQuery.isLoading ? (
             <div className="flex flex-wrap gap-2">
@@ -248,6 +251,12 @@ export function VocComposeScreen({
           >
             {VOC_CREATE_COPY.analyticsAreaField}
           </FieldLabel>
+          {selectedMs && aaQuery.isError && (
+            <div role="alert" className="flex items-center gap-2">
+              <p className="text-sm text-text-danger">{mapUnknownError(aaQuery.error).message}</p>
+              <Button type="button" size="sm" variant="secondary" onClick={() => void aaQuery.refetch()}>분석 영역 다시 시도</Button>
+            </div>
+          )}
           {!selectedMs ? (
             <p className="text-sm text-text-muted">{VOC_CREATE_COPY.selectSystemFirst}</p>
           ) : aaQuery.isLoading ? (

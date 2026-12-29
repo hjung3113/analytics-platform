@@ -9,14 +9,12 @@ import { PERMISSION_REVIEW_TEXT as COPY } from '../../../lib/copy/admin-permissi
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostLang } from '../../../lib/host/host-seam';
 import type { SystemNamesRead } from './permission-request-decision-form';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { PermissionRequestDetail } from './permission-request-detail';
 
 export function permissionReviewDetailOptions(id: string) {
   return queryOptions({
     queryKey: permissionRequestAdminDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestAdminDetail(id, signal),
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestAdminDetail>>>(),
     retry: false,
     staleTime: 0,
   });

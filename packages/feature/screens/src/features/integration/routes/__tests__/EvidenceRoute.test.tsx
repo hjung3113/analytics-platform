@@ -118,7 +118,7 @@ function installFetch(
 }
 async function mount(
   url = '/integration/evidence',
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  client = createFeatureQueryClient(),
 ) {
   const root = createRootRoute({ component: Outlet });
   const evidence = createRoute({
@@ -321,7 +321,7 @@ it.each(['success', 'failure'] as const)(
     expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull();
   },
 );
-it('keeps first-page rows on page-two failure and retries the failed cursor', async () => {
+it.each([500, 422])('keeps first-page rows on page-two %s and retries the failed cursor', async (status) => {
   let fail = true;
   const second = {
     ...item,
@@ -331,7 +331,7 @@ it('keeps first-page rows on page-two failure and retries the failed cursor', as
   installFetch((url) =>
     url.searchParams.has('cursor')
       ? fail
-        ? response({ code: 'internal.unexpected' }, 500)
+        ? response({ code: status === 422 ? 'validation.failed' : 'internal.unexpected' }, status)
         : response({ items: [second], page: { has_more: false } })
       : response({ items: [item], page: { has_more: true, cursor: 'next' } }),
   );
@@ -845,7 +845,8 @@ it.each(
           predicate: (query) => query.queryKey.includes('list'),
         });
       });
-      await screen.findByRole('status', { name: '근거 확인 중…' });
+      await waitFor(() => expect(settleList).toBeTypeOf('function'));
+      expect(screen.getByRole('button', { name: /다른 근거 메모/ })).toBeVisible();
       await act(async () => {
         settleList?.();
         await refetch;
@@ -1350,4 +1351,43 @@ it('keeps the selected Evidence and its Finding link when manual refresh fails o
   await screen.findByText('근거를 불러오지 못했습니다.');
   expect(screen.getByRole('link', { name: 'Finding 보기' })).toBe(parentLink);
   expect(parentLink).toBeVisible();
+});
+
+it.each([false, true])('refuses Evidence for a different id (reread: %s)', async (reread) => {
+  let wrong = !reread;
+  installFetch(
+    () => response({ items: [], page: { has_more: false } }),
+    () => response(wrong ? { ...item, id: PARENT, quote_or_summary: 'Another evidence record' } : item),
+  );
+  const { client } = await mount(`/integration/evidence?selected=${ID}`);
+  if (reread) {
+    await screen.findByRole('link', { name: 'Finding 보기' });
+    wrong = true;
+    await act(() => client.invalidateQueries({ predicate: (query) => query.queryKey.includes('detail') }));
+  }
+  await screen.findByText('근거를 불러오지 못했습니다.');
+  expect(screen.queryByText('Another evidence record')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Finding 보기' }) !== null).toBe(reread);
+});
+
+it('keeps the focused Evidence row when an automatic list refresh fails', async () => {
+  let status = 200;
+  installFetch(() => status === 200
+    ? response({ items: [item], page: { has_more: false } })
+    : response({ code: 'internal.unexpected' }, status));
+  const { client } = await mount();
+  const row = await screen.findByRole('button', { name: /월간 다운로드/ });
+  row.focus();
+  status = 503;
+  await act(() => client.invalidateQueries({ queryKey: ['evidence-inventory'] }));
+  await screen.findByRole('button', { name: '다시 시도' });
+  expect(row).toBeVisible();
+  expect(row).toHaveFocus();
+  status = 403;
+  await act(() => client.invalidateQueries({ queryKey: ['evidence-inventory'] }));
+  await screen.findByText('근거 목록을 볼 권한이 없습니다.');
+  status = 503;
+  await act(() => client.invalidateQueries({ queryKey: ['evidence-inventory'] }));
+  await screen.findByRole('button', { name: '다시 시도' });
+  expect(screen.queryByRole('button', { name: /월간 다운로드/ })).toBeNull();
 });

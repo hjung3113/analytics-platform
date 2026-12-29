@@ -5,7 +5,6 @@
 import { apiRequest } from '../../../lib/api/client';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
-import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { LIST_MAX_LIMIT, listFindingsResponseSchema } from '@ap/feature-shared';
 import type { ListFindingsResponse } from '@ap/feature-shared';
 import { type UseQueryResult, useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -34,7 +33,6 @@ export function useFindingsList(
       } while (cursor !== undefined);
       return { items, page: { has_more: false } };
     },
-    behavior: withdrawOnRefusal<ListFindingsResponse>(),
     staleTime: 30_000,
     retry: (failureCount, error) =>
       !(error instanceof ApiParseError) &&

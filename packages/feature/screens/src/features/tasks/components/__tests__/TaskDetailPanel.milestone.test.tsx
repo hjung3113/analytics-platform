@@ -25,7 +25,7 @@ vi.mock('../../../../lib/api/me', async (importOriginal) => ({
   useMeBridge: () => ({ data: meImpl.value }),
 }));
 vi.mock('../../../../lib/cross-system/usePermissionCheckBridge', () => ({
-  usePermissionCheckBridge: () => ({ data: permissionImpl.value }),
+  usePermissionCheckBridge: () => ({ data: permissionImpl.value, isSuccess: true }),
 }));
 vi.mock('../../../../lib/api/registry-reads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/registry-reads')>()),

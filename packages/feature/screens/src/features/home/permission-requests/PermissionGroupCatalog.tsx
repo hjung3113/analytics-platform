@@ -1,4 +1,3 @@
-import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button, Label, RadioGroup, RadioGroupItem, isFocusUnclaimed } from '@ap/ui';
 import { skipToken, useMutation, useQuery } from '@tanstack/react-query';
@@ -77,7 +76,7 @@ export function PermissionGroupCatalog({ selected, followLink = true, requestabl
     if (group) mutate({ group, version: generation.current });
   }, [scopeKey, appliedScope, list.data, selected, linkedGroup, mutate, followLink, linkId]);
   const exclusions = followLink && selected === linkId ? linkedSelection?.missing ?? [] : missing;
-  const items = withdrawsRecord(list.error) ? [] : list.data ?? [];
+  const items = list.data ?? [];
   const dialogFocus = {
     onOpenAutoFocus(event: Event) {
       const opener = document.activeElement;

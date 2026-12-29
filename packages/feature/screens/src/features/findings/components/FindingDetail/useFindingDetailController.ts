@@ -20,11 +20,10 @@ import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermis
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../../lib/host/host-seam';
-import { useCheckQuery } from '../../../../lib/query/use-read';
+import { type ReadResult, useCheckQuery } from '../../../../lib/query/use-read';
 import type { RereadQuery } from '../../../../components/RereadFailedNotice';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { createDecisionUndoToastAction } from '@ap/ui';
-import type { UseQueryResult } from '@tanstack/react-query';
 import * as React from 'react';
 import { useFindingStatusMutation } from '../../hooks/useFindingStatusMutation';
 import { useFindingReadBusy } from '../../hooks/useFindingReadBusy';
@@ -45,7 +44,7 @@ export interface FindingDetailController {
   analyticsAreasById: Map<string, string>;
   linkedVocQuery: ReturnType<typeof useVocDetail>;
   linkedClusterQuery: ReturnType<typeof useVocClusterDetail>;
-  linkedTaskQuery: UseQueryResult<TaskDetailDto>;
+  linkedTaskQuery: ReadResult<TaskDetailDto, unknown>;
   canManage: boolean;
   canWrite: boolean;
   recordReading: boolean;
@@ -54,6 +53,7 @@ export interface FindingDetailController {
   markNotActionableDisabled: boolean;
   notActionableHistory: string | null;
   rereadQueries: RereadQuery[];
+  manageRead: RereadQuery | undefined;
 }
 
 // FO ADR-0057 A2 amendment keeps navigation Korean and entity nouns English.
@@ -89,13 +89,13 @@ export function useFindingDetailController(
   );
   const managedSystemsQuery = useCheckQuery(managedSystemsCatalogQuery());
   const managedSystemsById = React.useMemo(
-    () => new Map((managedSystemsQuery.data?.items ?? []).map((ms) => [ms.id, ms.name])),
-    [managedSystemsQuery.data?.items],
+    () => new Map((managedSystemsQuery.shown?.items ?? []).map((ms) => [ms.id, ms.name])),
+    [managedSystemsQuery.shown?.items],
   );
   const analyticsAreasQuery = useCheckQuery(analyticsAreasCatalogQuery(finding.primary_managed_system_id));
   const analyticsAreasById = React.useMemo(
-    () => new Map((analyticsAreasQuery.data?.items ?? []).map((area) => [area.id, area.name])),
-    [analyticsAreasQuery.data?.items],
+    () => new Map((analyticsAreasQuery.shown?.items ?? []).map((area) => [area.id, area.name])),
+    [analyticsAreasQuery.shown?.items],
   );
   const linkedVocQuery = useVocDetail(finding.source_type === 'voc' ? finding.source_id : null);
   const linkedTaskQuery = useCheckQuery({
@@ -214,7 +214,7 @@ export function useFindingDetailController(
     notActionableHistory,
     rereadQueries: [
       managedSystemsQuery, linkedTaskQuery, linkedVocQuery, linkedClusterQuery, analyticsAreasQuery,
-      ...(isAdmin ? [] : [managePermissionQuery]),
     ],
+    manageRead: isAdmin ? undefined : managePermissionQuery,
   };
 }

@@ -1,3 +1,4 @@
+import { useCheckQuery } from '../../../../lib/query/use-read';
 import { isFocusUnclaimed, personFallbackLabel } from '@ap/ui';
 import { apiPath } from '../../../../lib/api/path';
 import { resolveActors } from '../../../../lib/api/actors';
@@ -99,7 +100,7 @@ export function FindingOwnerField({
   }
   const candidatesKey = ['finding-owner-candidates', finding.workspace_id, finding.id];
   // The FeatureBridge clears its QueryClient when the session changes.
-  const candidates = useQuery({
+  const candidates = useCheckQuery({
     queryKey: candidatesKey,
     queryFn: async ({ signal }) => {
       const response = await apiRequest(
@@ -115,11 +116,18 @@ export function FindingOwnerField({
     retry: false,
   });
   const candidatesLoading = candidates.fetchStatus !== 'idle' || candidates.isPending;
-  const eligibleOwners = canManage && !writeDenied && !candidatesLoading && candidates.isSuccess
-    ? candidates.data.actors
+  const eligibleOwners = canManage && !writeDenied && !candidatesLoading
+    ? candidates.confirmed?.actors ?? []
     : [];
+  const keptSelection = canManage && !writeDenied
+    ? candidates.shown?.actors.find(({ id }) => value === `actor:${id}`)
+    : undefined;
+  const keptSelectionLabel = keptSelection
+    ? actorsById.get(keptSelection.id) || personFallbackLabel({ id: keptSelection.id, displayName: keptSelection.display_name })
+    : undefined;
   const actorSelectionUnavailable =
-    value.startsWith('actor:') && !eligibleOwners.some(({ id }) => value === `actor:${id}`);
+    value.startsWith('actor:') &&
+    (candidates.confirmed === undefined || candidatesLoading || !eligibleOwners.some(({ id }) => value === `actor:${id}`));
   const teamId = finding.owner_team_id;
   const selectionUnavailable = actorSelectionUnavailable ||
     (value.startsWith('team:') && value !== `team:${teamId}`);
@@ -243,7 +251,7 @@ export function FindingOwnerField({
           }}
         >
           <Select
-            value={selectionUnavailable ? '' : value}
+            value={value}
             onValueChange={setValue}
             onOpenChange={setListOpen}
             disabled={mutation.isPending || writeDenied}
@@ -251,7 +259,7 @@ export function FindingOwnerField({
             <SelectTrigger ref={selectTriggerRef} aria-label={GLOSSARY.owner}>
               <SelectValue
                 placeholder={value === `actor:${finding.owner_actor_id}` ? label : COPY.selectOwner}
-              />
+              >{keptSelectionLabel}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="none">{GLOSSARY.unassigned}</SelectItem>
@@ -265,7 +273,7 @@ export function FindingOwnerField({
           </Select>
           {!canManage || writeDenied ? null : candidatesLoading ? (
             <output className="text-xs text-text-muted">{COPY.candidatesLoading}</output>
-          ) : candidates.isError ? (
+          ) : (candidates.failed || candidates.rereadFailed) ? (
             <div className="flex items-center gap-2">
               <p role="alert" className="text-xs text-accent-danger">
                 {readErrorMessage(candidates.error, COPY.candidatesLoadFailed)}

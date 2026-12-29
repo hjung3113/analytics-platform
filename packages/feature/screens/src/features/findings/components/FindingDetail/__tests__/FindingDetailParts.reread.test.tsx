@@ -10,7 +10,7 @@ import type {
   ListEntityLinksResponse,
   VocClusterDto,
 } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type * as React from 'react';
@@ -298,9 +298,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
   });
 
   function renderFinding(
-    client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    }),
+    client = testFeatureClient(),
     listMode?: 'unfiltered' | 'without execution',
   ) {
     const { seam, title } = makeSeam();
@@ -345,7 +343,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
       { status: 200, body: TASK_REQ_LINKS },
     ];
 
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = testFeatureClient();
     client.setQueryDefaults(['finding', FINDING_ID, 'evidence-highlights'], { retry: 1 });
     client.setQueryDefaults(['voc-cluster', CLUSTER_ID], { retry: 1 });
     const { title } = renderFinding(client);
@@ -508,7 +506,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
       { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
       { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
     ];
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
+    const client = testFeatureClient();
     renderFinding(client);
     expect(await screen.findByText(CLUSTER_DTO.title)).toBeInTheDocument();
     await act(async () => { await client.invalidateQueries({ queryKey: ['finding', FINDING_ID], exact: true }); });
@@ -624,7 +622,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     if (!read) throw new Error('Expected the scripted read transport');
     const write = deferResponse();
     vi.mocked(fetch).mockImplementation((input, init) => init?.method === 'PATCH' ? write.promise : read(input, init));
-    const { client } = renderFinding(new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } }));
+    const { client } = renderFinding(testFeatureClient());
     const user = userEvent.setup();
     await screen.findByRole('link', { name: /CLU-9001/ });
     if (surface === 'owner') await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
@@ -725,7 +723,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
   });
 
   it('announces the owner save at its write answer and shows a later read failure in the drawer', async () => {
-    const { client, seam } = renderFinding(new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } }));
+    const { client, seam } = renderFinding(testFeatureClient());
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: '담당자 변경' }));
     const save = screen.getByRole('button', { name: '저장' });
@@ -960,7 +958,7 @@ describe('FindingDetailParts reread contract (#5016)', () => {
       { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
       { status: 503, body: { code: 'internal.unexpected', message: 'Finding down' } },
     ];
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
+    const client = testFeatureClient();
     renderFinding(client);
     await waitFor(() => expect(screen.getByTestId(openId)).toBeEnabled());
     await userEvent.click(screen.getByTestId(openId));
@@ -1132,3 +1130,9 @@ describe('FindingDetailParts reread contract (#5016)', () => {
     expect(screen.queryByText('쿼리 플랜 개선 필요')).toBeNull();
   });
 });
+
+function testFeatureClient() {
+  const client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
+  return client;
+}

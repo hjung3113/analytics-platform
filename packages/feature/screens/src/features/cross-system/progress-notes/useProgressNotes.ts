@@ -19,7 +19,6 @@ import type { TipTapDoc } from '@ap/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useCheckInfiniteQuery } from '../../../lib/query/use-read';
-import { withdrawAnswers } from '../../../lib/query/refused-read';
 import { extractMentions } from '../mentions/extractMentions';
 
 export type ProgressNotesResource = { kind: 'finding'; id: string } | { kind: 'task'; id: string };
@@ -39,22 +38,13 @@ export function progressNotesQueryKey(resource: ProgressNotesResource) {
 }
 
 export function useProgressNotesList(resource: ProgressNotesResource) {
-  const client = useQueryClient();
-  const queryKey = progressNotesQueryKey(resource);
   return useCheckInfiniteQuery({
-    queryKey,
+    queryKey: progressNotesQueryKey(resource),
     queryFn: ({ pageParam, signal }): Promise<ProgressNotesPage> => {
       const options = pageParam ? { cursor: pageParam, signal } : { signal };
-      return withdrawAnswers<ProgressNotesPage>(
-        () => resource.kind === 'task'
-          ? listTaskComments(resource.id, options)
-          : listFindingComments(resource.id, options),
-        () => {
-          const query = client.getQueryCache().find({ queryKey, exact: true });
-          return query ? [query] : [];
-        },
-        signal,
-      );
+      return resource.kind === 'task'
+        ? listTaskComments(resource.id, options)
+        : listFindingComments(resource.id, options);
     },
     initialPageParam: '',
     getNextPageParam: (lastPage) =>

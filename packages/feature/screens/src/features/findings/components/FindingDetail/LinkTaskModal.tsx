@@ -22,24 +22,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@ap/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery } from '../../../../lib/query/use-read';
+import { armWrite } from '../../../../lib/query/armWrite';
 import * as React from 'react';
 
 interface LinkTaskModalProps {
   finding: FindingDto;
   open: boolean;
-  canSubmit?: boolean;
+  canSubmit: boolean;
   onClose: () => void;
 }
 
-export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: LinkTaskModalProps): React.ReactElement {
+export function LinkTaskModal({ finding, open, onClose, canSubmit }: LinkTaskModalProps): React.ReactElement {
   const { notifyError, notifySuccess } = useHostSeam();
   const queryClient = useQueryClient();
   const recordReading = useFindingReadBusy(finding.id);
   const isSessionCurrent = captureApiSession();
   const [selectedTaskId, setSelectedTaskId] = React.useState('');
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
-  const tasksQuery = useQuery({
+  const tasksQuery = useCheckQuery({
     queryKey: ['tasks', 'finding-link-picker', finding.primary_managed_system_id] as const,
     queryFn: ({ signal }) =>
       listAllTasks({ managed_system_id: finding.primary_managed_system_id, signal }),
@@ -48,10 +50,10 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
   });
   const candidates = React.useMemo(
     () =>
-      (tasksQuery.data?.items ?? []).filter(
+      (tasksQuery.shown?.items ?? []).filter(
         (task) => task.primary_managed_system_id === finding.primary_managed_system_id,
       ),
-    [finding.primary_managed_system_id, tasksQuery.data?.items],
+    [finding.primary_managed_system_id, tasksQuery.shown?.items],
   );
   const mutation = useMutation({
     mutationFn: (taskId: string) =>
@@ -70,8 +72,12 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
     },
   });
   const busy = mutation.isPending || recordReading;
-  const canLinkSelection = canSubmit && tasksQuery.isSuccess && !busy &&
-    candidates.some(task => task.id === selectedTaskId);
+  const submit = armWrite({ candidates: tasksQuery.confirmed }, ({ candidates }) =>
+    canSubmit && !busy && candidates.items.some(task =>
+      task.id === selectedTaskId && task.primary_managed_system_id === finding.primary_managed_system_id)
+      ? () => mutation.mutate(selectedTaskId, { onSuccess: () => { if (isSessionCurrent()) onClose(); } })
+      : undefined,
+  );
 
   React.useEffect(() => {
     if (!open) setSelectedTaskId('');
@@ -86,9 +92,7 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
           <DialogTitle>Task 연결</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-3">
-          {tasksQuery.isLoading ? (
-            <p className="text-sm text-text-muted">Task 불러오는 중...</p>
-          ) : tasksQuery.isError ? (
+          {(tasksQuery.failed || tasksQuery.rereadFailed) && (
             <div className="grid gap-2" role="alert">
               <p className="text-sm text-text-danger">Task 목록을 불러오지 못했습니다.</p>
               <Button
@@ -102,7 +106,10 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
                 다시 시도
               </Button>
             </div>
-          ) : candidates.length === 0 ? (
+          )}
+          {tasksQuery.isPending ? (
+            <p className="text-sm text-text-muted">Task 불러오는 중...</p>
+          ) : tasksQuery.shown === undefined ? null : candidates.length === 0 ? (
             <p className="text-sm text-text-muted">
               연결 가능한 같은 시스템 Task가 없습니다.
             </p>
@@ -130,17 +137,9 @@ export function LinkTaskModal({ finding, open, onClose, canSubmit = true }: Link
           </Button>
           <Button
             type="button"
-            onClick={() => {
-              if (canLinkSelection) {
-                mutation.mutate(selectedTaskId, {
-                  onSuccess: () => {
-                    if (isSessionCurrent()) onClose();
-                  },
-                });
-              }
-            }}
+            onClick={submit}
             aria-busy={busy}
-            disabled={!canLinkSelection}
+            disabled={submit === undefined}
             data-testid="link-task-submit"
           >
             연결

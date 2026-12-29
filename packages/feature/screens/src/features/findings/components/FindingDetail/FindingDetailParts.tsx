@@ -132,7 +132,7 @@ export function FindingDetail({
   return (
     <ReadContent
       read={findingQuery}
-      pending={() => findingQuery.isLoading ? frame(
+      pending={() => findingQuery.isPending && findingQuery.isFetching ? frame(
         { kind: 'loading' },
         <div className="h-full overflow-y-auto">
           <FindingDetailSkeleton />

@@ -20,7 +20,7 @@ import {
 } from '@ap/ui';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { isFinalAnswer, withdrawAnswers } from '../../../../lib/query/refused-read';
+import { isFinalAnswer } from '../../../../lib/query/refused-read';
 import { PUBLIC_VOC_PAGES_KEY, publicVocListsRefusedWith } from '../../hooks/publicVocRefusal';
 import { fetchPublicVocPage } from './public-voc-api';
 import { PUBLIC_VOC_QUERY_MAX, type PublicVocQuery } from './public-voc-query';
@@ -65,11 +65,14 @@ export function PublicVocListScreen({
   const list = useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ signal, pageParam }) =>
-      withdrawAnswers(
-        () => fetchPublicVocPage({ q, mine, systemId }, { signal, cursor: pageParam }),
-        (error) => publicVocListsRefusedWith(client, queryKey, error, signal),
-      ),
+    queryFn: async ({ signal, pageParam }) => {
+      try {
+        return await fetchPublicVocPage({ q, mine, systemId }, { signal, cursor: pageParam });
+      } catch (error) {
+        publicVocListsRefusedWith(client, queryKey, error, signal);
+        throw error;
+      }
+    },
     getNextPageParam: (last) => (last.page.has_more ? last.page.cursor : undefined),
     staleTime: 30_000,
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,

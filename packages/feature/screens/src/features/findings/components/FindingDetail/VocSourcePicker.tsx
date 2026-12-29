@@ -1,4 +1,4 @@
-import { apiPath, withRequestedId } from '../../../../lib/api/path';
+import { apiPath } from '../../../../lib/api/path';
 import { apiRequest } from '../../../../lib/api/client';
 import { fetchNavResolve } from '../../../../lib/api/nav';
 import { ApiError } from '../../../../lib/api/types';
@@ -7,8 +7,9 @@ import { VOC_SOURCE_PICKER_COPY } from '../../../../lib/copy/voc';
 import { searchDebounceMs } from '../../../../lib/forms/search-debounce';
 import { settleRefused, withdrawOnRefusal, withdrawsRecord } from '../../../../lib/query/refused-read';
 import { vocListItemSchema } from '@ap/feature-shared';
-import { Combobox } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button, Combobox } from '@ap/ui';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCheckQuery } from '../../../../lib/query/use-read';
 import { type ReactElement, useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 
@@ -48,14 +49,11 @@ interface PickerOption {
   displayId: string;
 }
 
-export function VocSourcePicker({
-  managedSystemId,
-  value,
-  onChange,
-  id,
-  invalid,
-  describedBy,
-}: VocSourcePickerProps): ReactElement {
+type CandidateReadProps = Pick<VocSourcePickerProps, 'managedSystemId' | 'value' | 'onChange'>;
+
+export function useVocSourceCandidates({
+  managedSystemId, value, onChange, active,
+}: CandidateReadProps & { active: boolean }) {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const client = useQueryClient();
@@ -64,6 +62,7 @@ export function VocSourcePicker({
   // its value, to keep the trigger label.
   const [selectedOption, setSelectedOption] = useState<(PickerOption & {
     managedSystemId: string;
+    source: { kind: 'list' | 'exact'; term: string };
   }) | null>(null);
 
   // #821: keystrokes settle for this long before the debounced text goes to the
@@ -77,17 +76,15 @@ export function VocSourcePicker({
     return () => window.clearTimeout(timeoutId);
   }, [search]);
 
-  const listKey = ['findings', 'voc-source-picker', managedSystemId, debouncedSearch] as const;
-  const vocsQuery = useQuery({
-    queryKey: listKey,
-    enabled: managedSystemId.length > 0,
-    queryFn: async ({ signal }) => {
+  const listOptions = (term: string) => ({
+    queryKey: ['findings', 'voc-source-picker', managedSystemId, term] as const,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const query = new URLSearchParams({
         view: 'inbox',
         managed_system_id: managedSystemId,
         limit: '100',
       });
-      if (debouncedSearch !== '') query.set('q', debouncedSearch);
+      if (term !== '') query.set('q', term);
       const response = await apiRequest(
         'GET',
         '/vocs?' + query.toString(),
@@ -102,7 +99,7 @@ export function VocSourcePicker({
         // A scope refusal applies to every search for this system. Retire
         // other reads before they can replay a withdrawn answer.
         const cache = client.getQueryCache();
-        const current = cache.find({ queryKey: listKey, exact: true });
+        const current = cache.find({ queryKey: ['findings', 'voc-source-picker', managedSystemId, term], exact: true });
         for (const query of [
           ...cache.findAll({ queryKey: ['findings', 'voc-source-picker', managedSystemId] }),
           ...cache.findAll({ queryKey: ['findings', 'voc-source-picker-exact', managedSystemId] }),
@@ -115,59 +112,88 @@ export function VocSourcePicker({
     staleTime: 30_000,
   });
 
+  const vocsQuery = useCheckQuery({ ...listOptions(debouncedSearch), enabled: active && managedSystemId.length > 0 });
+
   const normalizedSearch = debouncedSearch.toUpperCase();
   const displayId = EXACT_DISPLAY_ID_PATTERN.test(normalizedSearch) ? normalizedSearch : null;
 
   // #815 supplement: resolve the exact display ID after the same debounce. A
   // non-VOC entity, another Managed System, or any error adds nothing.
-  const exactQuery = useQuery({
+  const exactOptions = (displayId: string | null) => ({
     queryKey: ['findings', 'voc-source-picker-exact', managedSystemId, displayId],
-    enabled: displayId !== null && managedSystemId.length > 0,
-    queryFn: async ({ signal }): Promise<PickerOption | null> => {
+    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<PickerOption | null> => {
       if (displayId === null) return null;
-      const resolved = await fetchNavResolve(displayId, { signal });
-      if (resolved.entity_type !== 'voc') return null;
-      const detail = await apiRequest(
-        'GET',
-        apiPath`/vocs/${resolved.id}`,
-        withRequestedId(resolvedVocScopeSchema, resolved.id),
-        { signal },
-      );
-      if (detail.data.primary_managed_system_id !== managedSystemId) return null;
-      return { value: detail.data.id, displayId: detail.data.display_id, label: `${detail.data.display_id} · ${detail.data.title}` };
+      try {
+        const resolved = await fetchNavResolve(displayId, { signal });
+        if (resolved.entity_type !== 'voc') return null;
+        const { data } = await apiRequest(
+          'GET', apiPath`/vocs/${resolved.id}`, resolvedVocScopeSchema, { signal },
+        );
+        if (data.primary_managed_system_id !== managedSystemId) return null;
+        return { value: data.id, displayId: data.display_id, label: `${data.display_id} · ${data.title}` };
+      } catch (error) {
+        if (!signal.aborted && withdrawsRecord(error)) {
+          const lists = client.getQueriesData<z.infer<typeof vocSourceListResponseSchema>>({
+            queryKey: ['findings', 'voc-source-picker', managedSystemId],
+          });
+          for (const [queryKey, page] of lists) {
+            const items = page?.items.filter(item => item.display_id.toUpperCase() !== displayId);
+            if (page && items && items.length !== page.items.length) {
+              const query = client.getQueryCache().find({ queryKey, exact: true });
+              // Cancel the in-flight copy before changing the cached projection.
+              void query?.cancel({ revert: true });
+              query?.setState({ data: { ...page, items } });
+            }
+          }
+        }
+        throw error;
+      }
     },
     retry: false,
-    behavior: withdrawOnRefusal<PickerOption | null>(),
     staleTime: 30_000,
   });
+
+  const exactQuery = useCheckQuery({ ...exactOptions(displayId), enabled: active && displayId !== null && managedSystemId.length > 0 });
+  const selection = active && selectedOption?.value === value && selectedOption.managedSystemId === managedSystemId
+    ? selectedOption : undefined;
+  const selectedList = useCheckQuery({
+    ...listOptions(selection?.source.kind === 'list' ? selection.source.term : debouncedSearch),
+    enabled: selection?.source.kind === 'list',
+  });
+  const selectedExact = useCheckQuery({
+    ...exactOptions(selection?.displayId.toUpperCase() ?? null),
+    enabled: selection?.source.kind === 'exact',
+  });
+  const selectedRead = selection?.source.kind === 'exact' ? selectedExact : selectedList;
+  const confirmed = selection && selectedRead.confirmed !== undefined &&
+    (selection.source.kind === 'exact'
+      ? selectedExact.shown?.value === value
+      : selectedList.shown?.items.some(item => item.id === value && item.primary_managed_system_id === managedSystemId))
+    ? selection : undefined;
 
   // Server results are rendered as returned — the request is already scoped by
   // managed_system_id and searched by q. The exact-ID lookup result is only
   // prepended when the searched page lacks that display_id.
-  const listRefused = vocsQuery.isError && withdrawsRecord(vocsQuery.error);
-  const exactRefused = exactQuery.isError && withdrawsRecord(exactQuery.error);
-  const selectionRefused = listRefused || (
-    exactRefused && selectedOption?.displayId.toUpperCase() === displayId
+  const listRefused = withdrawsRecord(vocsQuery.error);
+  const exactRefused = withdrawsRecord(exactQuery.error);
+  const selectionRefused = listRefused || withdrawsRecord(selectedRead.error) || (
+    exactRefused && selection?.displayId.toUpperCase() === displayId
   );
   useEffect(() => {
     if (selectionRefused && value !== null) onChange(null);
   }, [selectionRefused, value, onChange]);
-  if (selectedOption !== null && (
-    selectedOption.value !== value || selectedOption.managedSystemId !== managedSystemId ||
-    listRefused
-  )) {
-    setSelectedOption(null);
-  }
+  if (selectedOption !== null && (!selection || selectionRefused)) setSelectedOption(null);
 
   const options = useMemo((): PickerOption[] => {
-    if (listRefused) return [];
-    const items = vocsQuery.data?.items ?? [];
+    const items = (vocsQuery.shown?.items ?? []).filter(voc =>
+      !exactRefused || voc.display_id.toUpperCase() !== displayId,
+    );
     const serverOptions = items.map((voc) => ({
       value: voc.id,
       displayId: voc.display_id,
       label: `${voc.display_id} · ${voc.title}`,
     }));
-    const exact = exactQuery.data;
+    const exact = exactRefused ? undefined : exactQuery.shown;
     if (
       displayId !== null &&
       exact != null &&
@@ -176,7 +202,7 @@ export function VocSourcePicker({
       return [exact, ...serverOptions];
     }
     return serverOptions;
-  }, [vocsQuery.data, exactQuery.data, displayId, listRefused]);
+  }, [vocsQuery.shown, exactQuery.shown, displayId, exactRefused]);
 
   // Keep the selected VOC's identity visible: when the current value is the
   // remembered selection and the server page no longer lists it, prepend it.
@@ -196,12 +222,43 @@ export function VocSourcePicker({
   const handleChange = (nextValue: string) => {
     const picked = options.find((option) => option.value === nextValue);
     if (picked !== undefined) {
-      setSelectedOption({ ...picked, managedSystemId });
+      setSelectedOption({
+        ...picked, managedSystemId,
+        source: exactQuery.shown === picked && displayId !== null
+          ? { kind: 'exact', term: displayId }
+          : { kind: 'list', term: debouncedSearch },
+      });
     }
     onChange(nextValue);
   };
 
-  const hasSearch = debouncedSearch !== '';
+  const selectedReadIsSeparate = selection?.source.kind === 'list'
+    ? selection.source.term !== debouncedSearch
+    : selection !== undefined && selection.displayId.toUpperCase() !== displayId;
+  return {
+    confirmed: selectionRefused ? undefined : confirmed,
+    options: optionsWithSelected,
+    handleChange,
+    setSearch,
+    searching: debouncedSearch !== '',
+    list: vocsQuery,
+    failedReads: [vocsQuery, exactQuery, ...(selectedReadIsSeparate ? [selectedRead] : [])]
+      .filter(read => (read.failed || read.rereadFailed) && !withdrawsRecord(read.error))
+      .map(read => read.refetch),
+  };
+}
+
+type CandidatePicker = ReturnType<typeof useVocSourceCandidates>;
+
+export function VocSourcePicker(props: VocSourcePickerProps): ReactElement {
+  const candidates = useVocSourceCandidates({ ...props, active: true });
+  return <VocSourceField {...props} candidates={candidates} />;
+}
+
+export function VocSourceField({
+  id, value, invalid, describedBy, candidates,
+}: Pick<VocSourcePickerProps, 'id' | 'value' | 'invalid' | 'describedBy'> & { candidates: CandidatePicker }) {
+  const { list: vocsQuery, options, handleChange, setSearch, searching, failedReads } = candidates;
   const hasPermissionListError =
     vocsQuery.error instanceof ApiError && vocsQuery.error.envelope.code.startsWith('permission.');
   const listErrorText = hasPermissionListError
@@ -214,7 +271,7 @@ export function VocSourcePicker({
         id={id}
         aria-invalid={invalid}
         {...(describedBy ? { 'aria-describedby': describedBy } : {})}
-        options={optionsWithSelected}
+        options={options}
         value={value}
         onChange={handleChange}
         onSearchChange={setSearch}
@@ -223,29 +280,34 @@ export function VocSourcePicker({
         searchPlaceholder={VOC_SOURCE_PICKER_COPY.searchPlaceholder}
         listboxLabel={VOC_SOURCE_PICKER_COPY.listboxLabel}
         emptyText={
-          vocsQuery.isLoading
+          vocsQuery.isPending && vocsQuery.isFetching
             ? VOC_SOURCE_PICKER_COPY.loading
-            : vocsQuery.isError
+            : (vocsQuery.failed || vocsQuery.rereadFailed)
               ? listErrorText
               : VOC_SOURCE_PICKER_COPY.emptyText
         }
-        {...(vocsQuery.data?.page.has_more
+        {...(vocsQuery.shown?.page.has_more
           ? {
-              footerText: hasSearch
+              footerText: searching
                 ? VOC_SOURCE_PICKER_COPY.searchLimitHint
                 : VOC_SOURCE_PICKER_COPY.limitHint,
             }
           : {})}
       />
-      {vocsQuery.isLoading && (
+      {vocsQuery.isPending && vocsQuery.isFetching && (
         <output className="text-xs text-text-muted">{VOC_SOURCE_PICKER_COPY.loading}</output>
       )}
-      {vocsQuery.isError && (
+      {(vocsQuery.failed || vocsQuery.rereadFailed) && (
         <p className="text-xs text-text-danger" role="alert">
           {listErrorText}
         </p>
       )}
-      {vocsQuery.isSuccess && options.length === 0 && (
+      {failedReads.length > 0 && (
+        <Button type="button" size="sm" variant="secondary" onClick={() => {
+          for (const retry of failedReads) void retry();
+        }}>다시 시도</Button>
+      )}
+      {vocsQuery.confirmed !== undefined && options.length === 0 && (
         <output className="text-xs text-text-muted">{VOC_SOURCE_PICKER_COPY.empty}</output>
       )}
     </div>

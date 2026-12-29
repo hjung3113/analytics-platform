@@ -1,4 +1,3 @@
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { RereadFailedNotice, rereadFailure, type RereadFailure } from '../../../../components/RereadFailedNotice';
 // SurveyDetailParts — the Survey detail as the parts a host frames itself (`DetailParts`).
 // States: loading skeleton → not-found → permission-blocked → error → full detail.
@@ -391,7 +390,7 @@ export function useSurveyDetailParts({
   }
 
   // Also without an error: a first read that waits for the network (`paused`) has no answer yet, which says nothing about the Survey.
-  if (!data || withdrawsRecord(error)) {
+  if (!data) {
     return frame(
       { kind: 'error' },
       <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">

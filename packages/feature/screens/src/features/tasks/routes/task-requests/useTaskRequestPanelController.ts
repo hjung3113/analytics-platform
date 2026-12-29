@@ -8,27 +8,30 @@ import { useTaskRequestLink } from './useTaskRequestLink';
 export function useTaskRequestPanelController({
   item,
   currentRole,
+  readReady,
 }: {
   item: TaskRequestDto;
   currentRole: string | null;
+  readReady: boolean;
 }) {
   const sourceFindingQuery = useFindingDetail(
     item.source_type === 'finding' ? item.source_id : null,
   );
   const sourceAnalyticsAreaId =
-    sourceFindingQuery.data?.id === item.source_id
-      ? sourceFindingQuery.data.analytics_area_id
+    sourceFindingQuery.shown?.id === item.source_id
+      ? sourceFindingQuery.shown.analytics_area_id
       : null;
   const conversion = useTaskRequestConversion({
     item,
     currentRole,
+    readReady,
     defaultAnalyticsAreaId: sourceAnalyticsAreaId,
     defaultAnalyticsAreaResolved:
       item.source_type !== 'finding' ||
-      (sourceFindingQuery.isSuccess && sourceFindingQuery.data?.id === item.source_id) ||
-      sourceFindingQuery.isError,
+      (sourceFindingQuery.confirmed?.id === item.source_id) ||
+      sourceFindingQuery.failed || sourceFindingQuery.rereadFailed,
   });
-  const link = useTaskRequestLink({ item, currentRole });
+  const link = useTaskRequestLink({ item, currentRole, readReady });
   const resultingTask: TaskDto | null =
     conversion.result?.source_task_request_id === item.id
       ? conversion.result

@@ -43,6 +43,12 @@ vi.mock('../../api/client', async (importOriginal) => ({
   apiRequest: apiRequestMock,
 }));
 
+vi.mock('../../api/registry-reads', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/registry-reads')>()),
+  fetchAnalyticsAreas: vi.fn(async () => ({ items: [] })),
+  fetchManagedSystems: vi.fn(async () => ({ items: [] })),
+}));
+
 vi.mock('../../../features/voc/lib/triage-transport', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../features/voc/lib/triage-transport')>()),
   patchVocTriage: triageMutationMock,
@@ -273,7 +279,8 @@ describe('nav count mutation invalidation', () => {
       const { result } = renderHook(
         () =>
           useTaskRequestDecision({
-            item,
+            readReady: true,
+             item,
             currentActorId: 'reviewer-1',
             currentRole: 'admin',
           }),
@@ -282,7 +289,7 @@ describe('nav count mutation invalidation', () => {
 
       act(() => result.current.approve());
       await act(async () => {
-        result.current.submitDecision({
+        result.current.submitDecision?.({
           preventDefault: () => undefined,
         } as unknown as FormEvent<HTMLFormElement>);
       });
@@ -303,7 +310,8 @@ describe('nav count mutation invalidation', () => {
       const { result } = renderHook(
         () =>
           useTaskRequestConversion({
-            item: {
+            readReady: true,
+             item: {
               id: 'request-1',
               status: 'approved',
               requested_outcome: 'Finish the requested work',
@@ -314,6 +322,8 @@ describe('nav count mutation invalidation', () => {
         { wrapper: createWrapper(queryClient) },
       );
 
+      act(() => result.current.setOpen(true));
+      await waitFor(() => expect(result.current.canSubmit).toBe(true));
       act(() => {
         result.current.submit({
           preventDefault: () => undefined,
@@ -331,10 +341,14 @@ describe('nav count mutation invalidation', () => {
   it.each(mutationOutcomes)('Task Request link refreshes counts on $outcome', async ({ fails }) => {
     if (fails) taskRequestMutationMock.mockRejectedValue(new Error('link failed'));
     const queryClient = createQueryClient();
+    queryClient.setQueryData(['tasks', 'backlog-picker', 'managed-system-1'], {
+      items: [{ id: 'task-1', primary_managed_system_id: 'managed-system-1' }],
+    });
     const { result } = renderHook(
       () =>
         useTaskRequestLink({
-          item: {
+          readReady: true,
+           item: {
             id: 'request-1',
             status: 'approved',
             requester_actor_id: 'requester-1',
@@ -345,7 +359,7 @@ describe('nav count mutation invalidation', () => {
       { wrapper: createWrapper(queryClient) },
     );
 
-    act(() => result.current.link('task-1'));
+    act(() => result.current.link?.('task-1'));
     await waitFor(() => {
       if (fails) expect(result.current.error).not.toBeNull();
       else expect(result.current.result).not.toBeNull();

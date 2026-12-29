@@ -48,6 +48,8 @@ import {
   SkeletonBlocks,
 } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ReadContentRegion } from '../../../lib/query/ReadContent';
+import { useCheckQuery } from '../../../lib/query/use-read';
 import { ArrowRight } from 'lucide-react';
 import * as React from 'react';
 import { useTaskManagedSystems } from '../adapters/taskDisplayAdapters';
@@ -187,20 +189,20 @@ export function useTaskDetailParts({
     label: string | null;
     at: number;
   } | null>(null);
-  const taskQuery = useQuery({
+  const taskQuery = useCheckQuery({
     ...taskDetailQueryOptions(taskId),
   });
   const documentTitle =
-    taskQuery.isSuccess && !taskQuery.isFetching && taskQuery.data?.id === taskId
+    !taskQuery.isFetching && taskQuery.confirmed?.id === taskId
       ? formatRecordDocumentTitle({
-          displayId: taskQuery.data.display_id,
-          title: taskQuery.data.title,
+          displayId: taskQuery.confirmed.display_id,
+          title: taskQuery.confirmed.title,
         })
       : null;
   useHostTitle(documentTitle);
   // #514 B3b + #1181: the Milestone row reads GET /milestones/:id, and
   // TaskMilestoneEditor below owns the assign/move/clear POST.
-  const milestoneId = taskQuery.data?.milestone_id ?? null;
+  const milestoneId = taskQuery.shown?.milestone_id ?? null;
   const milestoneQuery = useQuery({
     queryKey: ['milestone', milestoneId] as const,
     queryFn: ({ signal }) => getMilestone(milestoneId as string, signal),
@@ -216,16 +218,18 @@ export function useTaskDetailParts({
   // and is superseded by the scoped key (display hint only, backend authoritative).
   const notesManageQuery = usePermissionCheckBridge({
     capability: 'finding.manage',
-    ...(taskQuery.data !== undefined
-      ? { managedSystemId: taskQuery.data.primary_managed_system_id }
+    ...(taskQuery.shown !== undefined
+      ? { managedSystemId: taskQuery.shown.primary_managed_system_id }
       : {}),
   });
   const canManageNotes =
     me?.actor.role_level === 'admin' || notesManageQuery.data?.state === 'approved';
+  const canWriteNotes = taskQuery.confirmed !== undefined &&
+    (me?.actor.role_level === 'admin' || (notesManageQuery.isSuccess && canManageNotes));
   // Status-PATCH authority: Admin, or Developer with finding.manage on the
   // Task's Managed System — the same rule behind the responsibility editor.
   const canManageAssignment =
-    me?.actor.role_level === 'admin' || (me?.actor.role_level === 'developer' && canManageNotes);
+    canWriteNotes && (me?.actor.role_level === 'admin' || me?.actor.role_level === 'developer');
   const statusPermissionReasonId = React.useId();
   const showStatusPermissionReason =
     me !== undefined && notesManageQuery.isSuccess && !canManageAssignment;
@@ -236,7 +240,7 @@ export function useTaskDetailParts({
 
   const base = { requestClose: onClose };
 
-  if (taskQuery.isLoading) {
+  if (taskQuery.isPending && taskQuery.isFetching) {
     return {
       ...base,
       view: { kind: 'loading' },
@@ -278,7 +282,7 @@ export function useTaskDetailParts({
       ),
     };
   }
-  if (taskQuery.error || !taskQuery.data) {
+  if (!taskQuery.shown) {
     return {
       ...base,
       view: { kind: 'error' },
@@ -301,7 +305,7 @@ export function useTaskDetailParts({
     };
   }
 
-  const task: TaskDetailDto = taskQuery.data;
+  const task: TaskDetailDto = taskQuery.shown;
   const source = task.source;
   const sourceFinding = source?.finding;
   const sourceVoc = source?.voc;
@@ -321,7 +325,8 @@ export function useTaskDetailParts({
   // A failed save must not pin the row, so the label is recorded on success
   // only; entries from another Task are inert.
   const savedMilestone = savedLabel !== null && savedLabel.taskId === task.id ? savedLabel : null;
-  const taskSaveSettled = savedMilestone === null || taskQuery.dataUpdatedAt >= savedMilestone.at;
+  const taskSaveSettled = savedMilestone === null ||
+    (queryClient.getQueryState(['task', taskId])?.dataUpdatedAt ?? 0) >= savedMilestone.at;
   const destinationPending =
     savedMilestone !== null &&
     savedMilestone.id !== null &&
@@ -330,7 +335,7 @@ export function useTaskDetailParts({
   const milestoneLabel =
     savedMilestone !== null && (!taskSaveSettled || destinationPending)
       ? savedMilestone.label
-      : milestoneQuery.data && milestoneQuery.error === null
+      : milestoneQuery.data
         ? `${milestoneQuery.data.display_id} ${milestoneQuery.data.title}`
         : null;
   const overviewBadges = (
@@ -358,7 +363,12 @@ export function useTaskDetailParts({
         <DetailPanelSectionNav sections={TASK_DETAIL_SECTIONS} scrollRef={scrollRef} />
         {/* #862: first-section top spacing mirrors the sibling detail panels
           (Milestone/VOC scroll bodies carry pt-7 under the section nav). */}
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto pt-7">
+        <ReadContentRegion
+          detailRef={scrollRef}
+          className="min-h-0 flex-1 overflow-y-auto pt-7"
+          reads={[taskQuery, milestoneQuery]}
+          failedSecondaryReads={me?.actor.role_level === 'admin' ? [] : [notesManageQuery]}
+        >
           <div data-anchor="overview">
             <PanelSectionTitle inset="panel">요약</PanelSectionTitle>
             {titleInHeader ? (
@@ -377,9 +387,9 @@ export function useTaskDetailParts({
                   <Select
                     value={task.status}
                     disabled={!canManageAssignment || statusTransition.isPending}
-                    onValueChange={(status) =>
-                      statusTransition.mutate({ task, status: status as TaskStatus })
-                    }
+                    onValueChange={(status) => {
+                      if (canManageAssignment) statusTransition.mutate({ task, status: status as TaskStatus });
+                    }}
                   >
                     <SelectTrigger
                       className="w-fit"
@@ -610,13 +620,14 @@ export function useTaskDetailParts({
               <ProgressNotesSection
                 resource={{ kind: 'task', id: task.id }}
                 canCompose={canManageNotes}
+                canSubmit={canWriteNotes}
                 actorNamesById={actorNamesById}
                 actorsPending={actorsPending}
                 renderStatusBadge={(status: TaskStatus) => <InternalTaskBadge status={status} />}
               />
             </div>
           </div>
-        </div>
+        </ReadContentRegion>
       </>
     ),
     ...(view === 'board' && task.status !== 'released' && onMoveToNextStatus
@@ -627,7 +638,8 @@ export function useTaskDetailParts({
                 type="button"
                 variant="primary"
                 className="w-full"
-                onClick={() => onMoveToNextStatus(task.id)}
+                disabled={!canManageAssignment}
+                onClick={() => { if (canManageAssignment) onMoveToNextStatus(task.id); }}
               >
                 <ArrowRight className="h-4 w-4" />
                 다음 상태로 이동

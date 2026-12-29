@@ -27,7 +27,7 @@ export function SurveyOutcomeTaskSection({
   });
   const outcomeLink = hasDetailLink
     ? outcomeTaskLink ?? undefined
-    : (links.data?.items ?? []).find(
+    : (links.shown?.items ?? []).find(
         (link) =>
           link.source_type === 'survey' &&
           link.target_type === 'task' &&
@@ -41,7 +41,7 @@ export function SurveyOutcomeTaskSection({
         <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
       </section>
     );
-  if (!hasDetailLink && links.isError)
+  if (!hasDetailLink && links.failed)
     return (
       <section className={className}>
         <h2 className="mb-2 text-sm font-medium">{OUTCOME_LINK_COPY.taskHeading}</h2>

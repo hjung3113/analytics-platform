@@ -65,7 +65,7 @@ const dialogs = [
   {
     name: 'AddEvidenceModal',
     render: () => (
-      <AddEvidenceModal
+      <AddEvidenceModal canSubmit
         findingId={FINDING.id}
         managedSystemId={FINDING.primary_managed_system_id}
         open
@@ -76,7 +76,7 @@ const dialogs = [
   {
     name: 'LinkEvidenceModal',
     render: () => (
-      <LinkEvidenceModal
+      <LinkEvidenceModal canSubmit
         findingId={FINDING.id}
         managedSystemId={FINDING.primary_managed_system_id}
         open
@@ -86,7 +86,7 @@ const dialogs = [
   },
   {
     name: 'LinkTaskModal',
-    render: () => <LinkTaskModal finding={FINDING} open onClose={vi.fn()} />,
+    render: () => <LinkTaskModal canSubmit finding={FINDING} open onClose={vi.fn()} />,
   },
 ] as const;
 
