@@ -20,7 +20,7 @@ import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, ty
 
 export type OverviewEnvironment = {
   ratio: number;
-  color: (token: ThemeColorToken) => string;
+  pixelColor: (token: ThemeColorToken) => number;
 };
 
 export type OverviewDisplay = {
@@ -118,13 +118,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
   let colors: { bars: Uint32Array; ground: number } | null = null;
-  function pixelColor(token: ThemeColorToken) {
+  function pixelColor(color: string) {
     if (!swatchContext) return 0;
-    swatchContext.clearRect(0, 0, 1, 1); swatchContext.fillStyle = host.color(token); swatchContext.fillRect(0, 0, 1, 1);
+    swatchContext.clearRect(0, 0, 1, 1); swatchContext.fillStyle = color; swatchContext.fillRect(0, 0, 1, 1);
     return itemAt(new Uint32Array(swatchContext.getImageData(0, 0, 1, 1).data.buffer), 0);
   }
   function pixelColors() {
-    colors ??= { bars: Uint32Array.from([0, ...state.paint.palette.map(({ colorToken }) => pixelColor(colorToken))]), ground: pixelColor(GROUND) };
+    colors ??= { bars: Uint32Array.from([0, ...state.paint.palette.map(({ colorToken }) => pixelColor(host.color(colorToken)))]), ground: pixelColor(host.color(GROUND)) };
     return colors;
   }
   /** Stretches the px [from, to) of the strip to the rows; `empty` is the pixel where there is no bar. */
@@ -587,7 +587,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let overviewDisplay: OverviewDisplay | undefined;
   let lastPlotWidth: number | undefined;
   function publishOverviewEnvironment(color: (token: ThemeColorToken) => string, ratio: number) {
-    overviewDisplay = { environment: { ratio, color }, view: initialView, frame: frameSource };
+    overviewDisplay = { environment: { ratio, pixelColor: token => pixelColor(color(token)) }, view: initialView, frame: frameSource };
     state.onOverviewDisplay?.(overviewDisplay);
   }
   function readPlot() {

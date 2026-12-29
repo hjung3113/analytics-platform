@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
+import type { ThemeColorToken } from '@ap/ui/theme';
 import { CHART_MESSAGES } from '../messages';
 import type { TimelineData, TimelinePaint, TimelineRows } from '../timelineTypes';
 import { countOverview, overviewDeviceRow, paintOverview } from './timelineOverviewPixels';
@@ -34,6 +35,7 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const counts = useRef<ReturnType<typeof countOverview>>(undefined);
+  const scratch = useRef<ImageData>(undefined);
   const { t } = useI18n();
   const m = useMessages(CHART_MESSAGES);
   const { ratio } = environment;
@@ -48,12 +50,24 @@ export const TimelineOverviewPicture = memo(function TimelineOverviewPicture({ d
     if (!context || backingHeight <= 0 || to <= from) {
       if (counts.current) element.width = 0;
       counts.current = undefined;
+      scratch.current = undefined;
       return;
     }
     counts.current = countOverview(data, rows, paint, { height: backingHeight, ratio }, counts.current);
     if (element.width !== backingWidth) element.width = backingWidth;
     if (element.height !== backingHeight) element.height = backingHeight;
-    paintOverview(context, counts.current, backingWidth, paint.palette.map(({ colorToken }) => environment.color(colorToken)), environment.color('chart-remainder'));
+    if (backingWidth === 0) return;
+    const { pixelColor } = environment;
+    const fallback = pixelColor('chart-remainder');
+    const colors = new Map<ThemeColorToken, number>([['chart-remainder', fallback]]);
+    scratch.current = paintOverview(context, counts.current, backingWidth,
+      paint.palette.map(({ colorToken }) => {
+        const previous = colors.get(colorToken);
+        if (previous !== undefined) return previous;
+        const color = pixelColor(colorToken);
+        colors.set(colorToken, color);
+        return color;
+      }), fallback, scratch.current);
   }, [data, rows, paint, backingWidth, backingHeight, from, to, ratio, environment, onUnavailable]);
 
   const parts = useMemo(() => {
