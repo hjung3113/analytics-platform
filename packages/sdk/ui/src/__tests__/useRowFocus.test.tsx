@@ -107,6 +107,18 @@ describe('useRowFocus (#5063)', () => {
     expect(focused()).toBe('remove c');
   });
 
+  it('keeps a focus that moved without an event, as in a window that is not active', async () => {
+    render(<><List rows={['a', 'b', 'c']} /><button type="button">outside</button></>);
+    button('remove b').focus();
+    const silence = (event: Event) => { event.stopImmediatePropagation(); };
+    window.addEventListener('focusin', silence, true);
+    try {
+      button('outside').focus();
+      await act(async () => { fireEvent.click(button('remove b')); });
+    } finally { window.removeEventListener('focusin', silence, true); }
+    expect(document.activeElement).toBe(button('outside'));
+  });
+
   it('skips rows that leave together', async () => {
     const view = render(<List rows={['a', 'b', 'c', 'd']} keep />);
     button('remove b').focus();
