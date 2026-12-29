@@ -55,6 +55,9 @@ const DOCK_ENTRY_MESSAGE = `${PACKAGE_PREFIX}components/dock is a host-only entr
 const HOST_ENTRY_SUBPATH = 'kernel/host';
 const HOST_ENTRY_MESSAGE = `${PACKAGE_PREFIX}kernel/host is the shell, components and app surface; menus use usePlatform() from ${PACKAGE_PREFIX}kernel (ADR-0076).`;
 
+// #4934: the chart engine and the chart action list. In the shell only the personal settings read it.
+const COMPONENTS_HOST_ENTRY_SUBPATH = 'components/host';
+
 const MENU_ALLOW = ['contracts', 'kernel', 'components', 'ui'];
 // #153 (ADR-0009): the production graph carries no mock. src/main.tsx gets its adapter from `#platform-assembly`
 // and sees neither mock-server nor any menu `/mock` subpath; the mock assembly and DevTools live in src/dev/**,
@@ -596,6 +599,8 @@ const COMPONENTS_RESTRICTION = { allow: ['contracts', 'kernel', 'ui'], denyReact
 const ABOVE_COMPONENTS_TEST_ENTRIES = [TEST_ENTRY_SUBPATH, COMPONENTS_TEST_ENTRY_SUBPATH, COMPONENTS_ENGINES_TEST_ENTRY_SUBPATH];
 const SHELL_RESTRICTION = { allow: ['contracts', 'kernel', 'ui', 'components'], denyReact: false, denyQueryEngine: true, mockAllowed: false, allowSubpaths: [...UI_THEME_SUBPATHS, DOCK_ENTRY_SUBPATH, HOST_ENTRY_SUBPATH] };
 
+const SHELL_SETTINGS_RESTRICTION = { ...SHELL_RESTRICTION, allowSubpaths: [...SHELL_RESTRICTION.allowSubpaths, COMPONENTS_HOST_ENTRY_SUBPATH] };
+
 /** @param {string[]} files @param {object[]} extra */
 function dockImportBoundary(files, extra) {
   const [, restrictions] = importRestrictions(COMPONENTS_RESTRICTION);
@@ -651,6 +656,9 @@ export const shell = [
   // The one place that gives the focus to a screen of the tab, and tests, which move it as a person does.
   { files: ['src/frame/usePanes.ts', '**/__tests__/**'], rules: { 'ap/no-direct-pane-focus': 'off' } },
   testEntryOverride(SHELL_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES),
+  testEntryOverride(SHELL_SETTINGS_RESTRICTION, [], ['src/settings/**/*.{ts,tsx}']),
+  // Both patterns of a pair have to match.
+  testEntryOverride(SHELL_SETTINGS_RESTRICTION, ABOVE_COMPONENTS_TEST_ENTRIES, TEST_ENTRY_FILES.map(pattern => ['src/settings/**', pattern])),
   designSystem(),  LANG_COPY,
   IME_ENTER_GUARD,
   focusUnclaimed(),

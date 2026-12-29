@@ -46,6 +46,8 @@ export type TimelinePlotBox = {
   plotLeft: number;
   plotWidth: number;
 };
+/** What Escape ends in a mounted timeline; each returns whether there was something to end. */
+export type EscapeTarget = { endDrag: () => boolean; /** The chosen bar and the place of the keyboard, while the focus is in the timeline. */ endPlace: () => boolean };
 type Listener = (state: TimelineViewState) => void;
 type PlotListener = (plot: TimelinePlotBox | null) => void;
 
@@ -120,6 +122,7 @@ export class TimelineViewStore implements TimelineView {
   #place: { part: number; wanted: string | null } = { part: 0, wanted: null };
   #run: Run | null = null;
   #handHeight: number;
+  readonly #escapes = new Set<EscapeTarget>();
   readonly steps = new ViewSteps();
   readonly initial: TimelineViewState;
   constructor(initial: Partial<TimelineViewState> = {}) {
@@ -341,6 +344,16 @@ export class TimelineViewStore implements TimelineView {
   subscribePlot(listener: PlotListener): () => void {
     return this.#plotListeners.subscribe(listener);
   }
+  /** Every mounted timeline of the view, for as long as it is mounted. Returns the way to leave. */
+  onEscape(target: EscapeTarget): () => void {
+    this.#escapes.add(target);
+    return () => { this.#escapes.delete(target); };
+  }
+  /** For a host that takes Escape before a timeline sees it: ends one thing, a drag before anything else. False when there was nothing to end. */
+  escape(): boolean {
+    const mounted = [...this.#escapes];
+    return mounted.some(target => target.endDrag()) || mounted.some(target => target.endPlace());
+  }
   /** What the last frame showed. */
   report(state: TimelineViewState): void {
     const told = sameView(this.#reported, state);
@@ -380,3 +393,5 @@ export function storeOf(view: TimelineView): TimelineViewStore {
   if (view instanceof TimelineViewStore) return view;
   throw new Error('Timeline: `view` must come from useTimelineView');
 }
+/** Escape for a timeline inside a part of the shell that takes the key first; see `TimelineViewStore.escape`. */
+export const escapeTimeline = (view: TimelineView): boolean => storeOf(view).escape();
