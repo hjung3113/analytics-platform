@@ -5,8 +5,7 @@
   "ap": { "sdk": ">=0.69.0 <0.70.0" },
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./mock": "./src/mock/index.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
@@ -17,7 +16,6 @@
     "@ap/components": "workspace:*",
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
-    "@ap/mock-server": "workspace:*",
     "lucide-react": "^1.96.0"
   },
   "peerDependencies": {
@@ -26,6 +24,7 @@
   },
   "devDependencies": {
     "@ap/eslint-config": "workspace:*",
+    "@ap/mock-server": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

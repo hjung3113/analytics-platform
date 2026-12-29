@@ -1,13 +1,15 @@
 /**
  * Mock server endpoints for `@ap/menu-mcc` (#4934).
- * Registered only in tests; the app wires it with the first MCC screen; menu screens never import this module.
+ * Only tests use it, so it lives here. The first MCC screen moves it to `src/mock`, whose endpoints the app must register,
+ * and registering them needs the Context that screen declares.
  */
 import { wallClockEpochMs } from '@ap/contracts';
+// eslint-disable-next-line no-restricted-imports -- the source of this menu's tests until the first screen moves it to src/mock; nothing outside __tests__ imports it.
 import { MockRequestError, defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
-import { mcc, type MccBarRow, type MccSummaryRow } from '../endpoints';
-import { baseChunkVersion, generateMccBars, generateMccSummary } from './synthetic';
+import { mcc, type MccBarRow, type MccSummaryRow } from '../../endpoints';
+import { baseChunkVersion, generateMccBars, generateMccSummary } from './test-support';
 
-export { generateMccBars, generateMccSummary, splitMccChunks, SYNTHETIC_MCC_MODULES } from './synthetic';
+export { generateMccBars, generateMccSummary, splitMccChunks, SYNTHETIC_MCC_MODULES } from './test-support';
 
 const versionGeneration = new Map<string, number>();
 

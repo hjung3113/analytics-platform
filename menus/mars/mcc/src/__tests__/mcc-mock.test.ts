@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { wallClockEpochMs } from '@ap/contracts';
-import { mcc } from '../../endpoints';
+import { mcc } from '../endpoints';
 import {
   bumpMccChunkVersion,
   currentMccChunkVersion,
   generateMccBars,
   generateMccSummary,
   resetMccChunkVersions,
-} from '../index';
+} from './mock';
 
 const EQ_ID = 'EQP0001';
 const FROM = '2026-09-25T00:15:00';

@@ -25,8 +25,7 @@ import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server'
 import { MCC_BARS_DICTIONARY, MCC_CONTEXT, MCC_PERMISSION, mcc, type MccBarRow, type MccBarsParams, type MccSummaryRow } from '../endpoints';
 import { mccRowBasis } from '../rowBases';
 import { decodeMccBars, readMccSummary, type MccSummary } from '../summary';
-// eslint-disable-next-line ap/no-menu-mock-import -- this test joins the mock server, the Kernel hook and the decoding; pages still never import the mock.
-import { bumpMccChunkVersion, generateMccBars, mccMock, resetMccChunkVersions } from '../mock';
+import { bumpMccChunkVersion, generateMccBars, mccMock, resetMccChunkVersions } from './mock';
 
 const FROM = '2026-09-25T00:00:00';
 const TO = '2026-09-25T02:00:00';

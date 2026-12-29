@@ -12,7 +12,7 @@ import {
   type MccBarRow,
   type MccChunkWindow,
   type MccSummaryRow,
-} from '../endpoints';
+} from '../../endpoints';
 
 export { splitMccChunks, type MccChunkWindow };
 
