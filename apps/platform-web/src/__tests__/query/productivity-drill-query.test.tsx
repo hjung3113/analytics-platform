@@ -11,9 +11,6 @@ import { registry } from '../../menus';
 // guard (the Kernel query gate closes on a drill gap, 06 §6.4) and not an unvalidated Scope.
 const BASE = '/analytics/productivity?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00&roomNames=PHOTO';
 
-// Per-test timeout must exceed the waitFor readiness cap (10s), or the package default (15s, `tooling/test-support/test-limits.mjs`) ends the test before waitFor leaves its diagnosis.
-const DRILL_TEST_TIMEOUT_MS = 15_000;
-
 const session = testSession(['analytics:view', 'platform:view'], {
   user: { id: 'analyst', name: 'analyst', title: { ko: '분석가', en: 'Analyst' } },
   scopes: [{ id: 'MEM', label: 'MEM · 메모리', grantedRooms: 1, totalRooms: 1 }],
@@ -52,6 +49,7 @@ async function mount(drill: string, ready: (calls: MenuQuery[]) => boolean): Pro
       <Suspense fallback={null}><Page params={{}} /></Suspense>
     </PlatformProvider>
   </I18nProvider>);
+  // Stays under the package's test limit, so a page that never gets ready fails here with its diagnosis.
   await waitFor(() => { expect(ready(calls)).toBe(true); }, { timeout: 10_000 });
   await act(async () => { await Promise.resolve(); });
   return calls;
@@ -63,14 +61,14 @@ afterEach(() => {
 });
 
 describe('productivity drill menuQuery (06 §6.4)', () => {
-  it('calls menuQuery for drillRoom=PHOTO after Scope is valid', { timeout: DRILL_TEST_TIMEOUT_MS }, async () => {
+  it('calls menuQuery for drillRoom=PHOTO after Scope is valid', async () => {
     const calls = await mount('&drillRoom=PHOTO',
       readyCalls => readyCalls.length > 0 && screen.queryByRole('button', { name: '공정: PHOTO' }) !== null);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every(call => call.endpoint.startsWith('analytics.productivity.'))).toBe(true);
   });
 
-  it('does not call menuQuery when the URL has only drillStgroup', { timeout: DRILL_TEST_TIMEOUT_MS }, async () => {
+  it('does not call menuQuery when the URL has only drillStgroup', async () => {
     const calls = await mount('&drillStgroup=STG-PHOTO-A', () => screen.queryAllByRole('alert')
       .some(node => node.textContent?.includes('StGroup 값 “STG-PHOTO-A”: 앞 단계 없이 쓸 수 없습니다.') === true));
     expect(calls).toHaveLength(0);

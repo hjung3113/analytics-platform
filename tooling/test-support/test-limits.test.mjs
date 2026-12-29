@@ -6,7 +6,10 @@
 //    `vitest.*.config.*` beside it and every config a script names with `--config` or `-c`. A config Vitest cannot load fails.
 //    Vitest merges an extended base itself (`vitest.k11.config.ts` gets the limit from `vitest.config.ts`).
 // 3. No tracked `package.json` script, shell file or workflow gives Vitest a test limit on the command line.
-// 4. Fixtures prove 2 and 3 catch: no config; no spread; a project with its own limit; a project extending another file's
+//    Comment lines and `node --test`, whose own flag has the same name, are left out.
+// 4. A config that picks its projects from the environment is read in that environment too: `apps/platform-api` with a
+//    test database (`clone`, `serial`).
+// 5. Fixtures prove 2 and 3 catch: no config; no spread; a project with its own limit; a project extending another file's
 //    limit; a script naming a nested config; a script with the flag. A plain spread, a directory project and a glob pass.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -73,8 +76,8 @@ async function packageViolations(dir, scripts) {
   return violations;
 }
 
-/** Lines of a file that give Vitest a test limit on the command line. */
-const limitLines = (text) => text.split('\n').flatMap((line, i) => (CLI_LIMIT.test(line) ? [i + 1] : []));
+/** Lines of a file that give a test limit on a command line. Comment lines and Node's own runner, which has the same flag, do not count. */
+const limitLines = (text) => text.split('\n').flatMap((line, i) => (CLI_LIMIT.test(line) && !/^\s*#|\bnode\b.*\s--test\s/.test(line) ? [i + 1] : []));
 
 /** Workspace members: the directories the `packages:` globs of `pnpm-workspace.yaml` name (`*` is one directory) that hold a package. */
 function workspacePackages() {
@@ -208,7 +211,8 @@ test('a script with the command-line limit is named by its line; the config chec
       script,
     );
   }
-  assert.deepEqual(limitLines('vitest run\nnode --test --test-timeout=1\n'), [2]);
+  assert.deepEqual(limitLines('vitest run\n  --test-timeout=1\n'), [2]);
+  assert.deepEqual(limitLines('node --test --test-timeout=1 a.test.mjs\n# vitest --test-timeout 5000\n'), []);
 });
 
 test('every workspace package running Vitest has a testTimeout >= 15 s in every project, on every config its scripts reach', async () => {
@@ -222,6 +226,23 @@ test('every workspace package running Vitest has a testTimeout >= 15 s in every 
     [],
     `Spread tooling/test-support/test-limits.mjs first in \`test\`, or after it raise \`testTimeout\` with a comment:\n${violations.join('\n')}`,
   );
+});
+
+test('the projects platform-api runs only with a test database have the limit too', async () => {
+  const saved = { ...process.env };
+  try {
+    // Synthetic values: the config picks its projects from their presence, and resolving it connects to nothing.
+    for (const name of ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'CI_PG_ADMIN_URL']) process.env[name] = 'postgres://synthetic.invalid/x';
+    process.env.WORKSPACE_ID = 'synthetic';
+    delete process.env.TEST_DB_NO_RESET;
+    delete process.env.TEST_DB_RESET_TARGET;
+    const { limits } = await resolvedLimits(path.join(repoRoot, 'apps/platform-api'));
+    assert.deepEqual(limits.map(([project]) => project).sort(), ['clone', 'serial']);
+    for (const [project, timeout] of limits) assert.ok(timeout >= FLOOR_MS, `${project}: testTimeout=${timeout} ms`);
+  } finally {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+  }
 });
 
 test('no tracked package script, shell file or workflow gives Vitest a test limit on the command line', () => {
