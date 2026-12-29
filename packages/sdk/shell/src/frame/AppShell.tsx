@@ -11,7 +11,7 @@ import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
 import { LoseFocusContext, MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD } from './sideSplit';
-import { PaneLayoutFocus, usePanes } from './usePanes';
+import { usePanes } from './usePanes';
 import { useSideFocus } from './useSideFocus';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { AppRail } from './AppRail';
@@ -189,14 +189,13 @@ function ShellLayout({ children }: { children: ReactNode }) {
     wasOpen.current = surfaceOpen;
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
-  const layoutFocus = useRef<PaneLayoutFocus>(null);
   const loadingCover = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
   const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
   const panes = usePanes({ mainTab, owner: menuTabs.owner, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, page: drawn !== null,
-    area: mainArea, layoutFocus, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
+    area: mainArea, working, resize: menuTabs.resize, arrange: menuTabs.arrange, closePane, onWork: setWorking,
     main: children, shownTab: drawnTab, menuId: route?.menu.id, revision, reportDownload: reportShellError });
-  const { lastInputIsKey, held } = useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs, layoutFocus });
+  const { lastInputIsKey } = useSideFocus({ mainTab, drawn, working, onPersonActs: panes.onPersonActs });
   const { shown } = panes;
   const pair = shown?.kind === 'pair' ? shown : null;
   const dock = shown?.kind === 'dock' ? shown : null;
@@ -248,9 +247,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
       {menuTabs.strip(pair?.stacked ?? false, inFront)}
       {panes.notice}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
-      <PaneLayoutFocus ref={layoutFocus} area={mainArea} picture={panes.picture} held={held} dockPart={panes.dockPart} dockCommitted={panes.dockCommitted}>
-      <div ref={mainArea} data-board-window-area onBlurCapture={event => layoutFocus.current?.leaveFocus(event.target)}
-        {...dockPicture?.part.focusEvents(dockPicture, layoutFocus, lastInputIsKey)} style={{
+      <div ref={mainArea} data-board-window-area
+        {...(dock?.scrollArea && dockPicture?.part.focusEvents(lastInputIsKey))} style={{
         '--split-basis': pair?.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px`,
         '--pane-scroll-width': dock?.scrollArea?.width,
       } as CSSProperties}
@@ -284,7 +282,6 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {panes.loading && <div ref={loadingCover} data-pane-loading tabIndex={-1} role="group" aria-label={t('loading')}
           className="absolute inset-0 z-30 bg-surface-canvas focus-visible:-outline-offset-2"><ScreenLoading /></div>}
       </div>
-      </PaneLayoutFocus>
       <BoardRestoreChip />
       {/* The toast anchor: a zero-height positioned strip at the column's bottom edge, so the stack centres on the content column and never reaches the detail aside or the VOC drawer (06 Toast). */}
       <div data-toast-anchor className="relative h-0"><Toasts bottom={platformScreen === 'board' ? 'bottom-14' : board.minimized ? 'bottom-16' : 'bottom-4'} /></div>

@@ -338,9 +338,18 @@ test('가로로 스크롤한 줄에서 Tab과 Shift+Tab이 이동한 화면 전�
 
   // Move focus with the same preventScroll option the shell uses while the frame is at its right end.
   await expect.poll(scroll).toBeGreaterThan(0);
-  await card(page, '').evaluate(pane => pane.focus({ preventScroll: true }));
-  await expect(card(page, '')).toBeFocused();
+  const first = card(page, '');
+  await first.evaluate(pane => {
+    const spacer = document.createElement('div');
+    spacer.style.minHeight = '2000px';
+    pane.append(spacer);
+    pane.scrollTop = 800;
+  });
+  expect(await first.evaluate(pane => pane.scrollTop)).toBe(800);
+  await first.evaluate(pane => pane.focus({ preventScroll: true }));
+  await expect(first).toBeFocused();
   await expect.poll(() => fullCard('')).toBe(true);
+  expect(await first.evaluate(pane => pane.scrollTop)).toBe(800);
 });
 
 classicScrollbars('막대 위에 화면을 놓고 최대화와 사이드바 접기에서 스크롤을 없앤다 (#5067)', async ({ page }, testInfo) => {
@@ -416,11 +425,13 @@ test('가로 스크롤 끝에서 경계를 움직이고 두 화면을 한 칸에
   const separator = dock(page).getByRole('separator').and(page.locator('[aria-orientation="horizontal"]'));
   const sash = await box(separator);
   const height = (await box(card(page, 'p2'))).height;
+  const offset = await area.evaluate(el => el.scrollLeft);
   await page.mouse.move(sash.x + sash.width / 2, sash.y + sash.height / 2);
   await page.mouse.down();
   await page.mouse.move(sash.x + sash.width / 2, sash.y + sash.height / 2 + 64, { steps: 8 });
   await page.mouse.up();
   await expect.poll(async () => (await box(card(page, 'p2'))).height).toBeGreaterThan(height + 32);
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(offset);
 
   const [grip, to] = await Promise.all([box(paneTab(page, 'p3').locator('[data-dock-grip-icon]')), box(card(page, 'p2'))]);
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
@@ -465,17 +476,24 @@ test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이
   await expect(right).toBeFocused();
   await expect(right).toBeInViewport({ ratio: 1 });
 
-  // Back can also restore the wide row while the right card keeps the same focus.
+  // Back restores the row. A letter reveals the same focused card.
   await closeOf(page, 'p2').click();
   await expect(card(page, 'p2')).toHaveCount(0);
-  await right.focus();
+  await page.setViewportSize({ width: 1170, height: 900 });
+  await expect.poll(async () => (await box(area)).width).toBeLessThan(900);
+  await area.evaluate(el => { el.scrollLeft = 0; });
+  await right.evaluate(el => el.focus({ preventScroll: true }));
   await page.goBack();
   await expect(card(page, 'p2')).toBeVisible();
+  await expect(right).toBeFocused();
+  await expect(right).not.toBeInViewport({ ratio: 1 });
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
+  await page.keyboard.press('a');
   await expect(right).toBeFocused();
   await expect(right).toBeInViewport({ ratio: 1 });
 });
 
-test('뒤로 가기로 넷째 화면의 크기 단추가 밀려나면 포커스를 유지하며 다시 보인다 (#5067 C11)', async ({ page }, testInfo) => {
+test('뒤로 가기로 가려진 넷째 화면의 크기 단추는 키를 누르면 다시 보인다 (#5067 C11)', async ({ page }, testInfo) => {
   await open(page, 4, FOUR_ACROSS);
   await page.keyboard.press('[');
   const area = paneArea(page);
@@ -487,16 +505,83 @@ test('뒤로 가기로 넷째 화면의 크기 단추가 밀려나면 포커스�
   await size.evaluate(element => (element as HTMLElement).focus({ preventScroll: true }));
   await expect(size).toBeFocused();
   await expect(size).toBeInViewport({ ratio: 1 });
+  const before = await area.evaluate(el => el.scrollLeft);
 
   await page.goBack();
   await expect(card(page, 'p2')).toBeVisible();
   await expect(size).toBeFocused();
+  await expect(size).not.toBeInViewport();
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(before);
+  await page.keyboard.press('a');
   await expect(size).toBeInViewport({ ratio: 1 });
+  await expect(size).toBeFocused();
   await expect.poll(() => area.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
   await evidence(page, testInfo, '5067-back-revealed-focus');
 });
 
-test('경계 끌기를 취소하고 너비가 줄면 마우스를 놓은 뒤에 포커스가 다시 보인다 (#5067 C13)', async ({ page }, testInfo) => {
+test('방향키로 스크롤할 수 있고 글자 키는 카드 안의 스크롤을 지킨다 (#5067 C24)', async ({ page }) => {
+  await open(page, 4, FOUR_ACROSS);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const area = paneArea(page);
+  const first = card(page, '');
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(200);
+  await first.evaluate(pane => {
+    // Give this card only vertical overflow so the horizontal arrows reach the area.
+    for (const child of pane.children) if (child instanceof HTMLElement) child.hidden = true;
+    pane.style.overflowX = 'hidden';
+    const button = document.createElement('button');
+    button.textContent = '스크롤 확인';
+    button.style.cssText = 'position: absolute; left: 0; top: 880px';
+    const spacer = document.createElement('div');
+    spacer.style.minHeight = '2000px';
+    pane.append(button, spacer);
+    pane.scrollTop = 800;
+    button.focus({ preventScroll: true });
+  });
+  const button = first.getByRole('button', { name: '스크롤 확인' });
+  const left = () => area.evaluate(el => el.scrollLeft);
+  const top = () => first.evaluate(el => el.scrollTop);
+  const scrollByKey = async (target: Locator, key: string) => {
+    await target.evaluate(el => {
+      el.removeAttribute('data-test-scroll-ended');
+      el.addEventListener('scrollend', () => { el.setAttribute('data-test-scroll-ended', ''); }, { once: true });
+    });
+    await page.keyboard.press(key);
+    await expect(target).toHaveAttribute('data-test-scroll-ended', '');
+  };
+  await area.evaluate(el => {
+    if (el.scrollLeft === 140) return;
+    return new Promise<void>(resolve => {
+      el.addEventListener('scrollend', () => { resolve(); }, { once: true });
+      el.scrollTo({ left: 140, behavior: 'instant' });
+    });
+  });
+  await expect(button).toBeFocused();
+  await expect(button).not.toBeInViewport();
+  expect(await top()).toBe(800);
+
+  await scrollByKey(area, 'ArrowLeft');
+  const leftAfterArrow = await left();
+  expect(leftAfterArrow).toBeLessThan(140);
+  await expect(button).not.toBeInViewport();
+  await scrollByKey(area, 'ArrowRight');
+  const offset = await left();
+  expect(offset).toBeGreaterThan(leftAfterArrow);
+  await expect(button).not.toBeInViewport();
+
+  await scrollByKey(first, 'ArrowDown');
+  expect(await top()).toBeGreaterThan(800);
+  expect(await left()).toBe(offset);
+
+  await first.evaluate(pane => { pane.scrollTo({ top: 800, behavior: 'instant' }); });
+  await page.keyboard.press('a');
+  await expect.poll(left).toBeLessThan(offset);
+  await expect(button).toBeInViewport({ ratio: 1 });
+  expect(await top()).toBe(800);
+  await expect(button).toBeFocused();
+});
+
+test('경계 끌기를 취소하고 너비가 줄어도 마우스를 놓을 때 가로 위치를 지킨다 (#5067 C13)', async ({ page }, testInfo) => {
   await open(page, 4, FOUR_ACROSS);
   await page.keyboard.press('[');
   await page.setViewportSize({ width: 1720, height: 900 });
@@ -522,11 +607,12 @@ test('경계 끌기를 취소하고 너비가 줄면 마우스를 놓은 뒤에 
   expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
   await page.mouse.up();
   await expect(size).toBeFocused();
-  await expect(size).toBeInViewport({ ratio: 1 });
-  await evidence(page, testInfo, '5067-release-revealed-focus');
+  await expect(size).not.toBeInViewport({ ratio: 1 });
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
+  await evidence(page, testInfo, '5067-release-keeps-scroll');
 });
 
-test('너비가 줄어도 누른 단추가 클릭을 받은 뒤에 화면을 가로로 스크롤한다 (#5067)', async ({ page }) => {
+test('너비가 줄어도 누른 단추가 클릭을 받고 가로 위치가 그대로다 (#5067)', async ({ page }) => {
   await open(page, 4, FOUR_ACROSS);
   await page.keyboard.press('[');
   await page.setViewportSize({ width: 1720, height: 900 });
@@ -557,7 +643,8 @@ test('너비가 줄어도 누른 단추가 클릭을 받은 뒤에 화면을 가
   await page.mouse.up();
   await expect(target).toHaveAttribute('data-clicked-at', '0');
   await expect(size).toBeFocused();
-  await expect(size).toBeInViewport({ ratio: 1 });
+  await expect(size).not.toBeInViewport({ ratio: 1 });
+  expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
 });
 
 test('다른 메뉴를 옆에 열면 새 화면이 포커스를 받고 오른쪽에 보인다 (#5067 C3)', async ({ page }) => {

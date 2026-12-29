@@ -107,7 +107,7 @@ it.each([[0, true], [1, true], [2, true], [0, false]])('uses the last input afte
   read();
   fireEvent.blur(window);
   read();
-  expect(onFocus.mock.calls.flat()).toEqual([true, false, false, false, false, false, true, false]);
+  expect(onFocus.mock.calls.flat()).toEqual([false, false, false, false, false, false, true, false]);
 });
 
 it('does not end a following request, nor tell that the person acts, when a focus home holds lost focus', async () => {

@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type RefObject, type UIEvent } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyEvent, type RefObject } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
@@ -12,8 +12,7 @@ import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
 import { enlargedPanel, frameCardBox, MIN_PANEL_SIZE, type draw } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
-import { checkRevealScroll, horizontallyVisible, paneAround, type LayoutReveal } from './paneReveal';
-import type { PaneLayoutFocus, Picture } from './usePanes';
+import { MODIFIERS } from './useSideFocus';
 
 export { dockHeight, draw, drawPicture, fitPicture, refit, showPicture } from './tabDrawing';
 
@@ -35,50 +34,70 @@ export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Elemen
   else if (right >= end + 1) area.scrollLeft += Math.ceil(right - end);
 }
 
-export function revealLayout(area: HTMLElement, picture: Extract<Picture, { kind: 'dock' }>, dockCommitted: () => boolean, at: Element | null) {
-  if (!at || !picture.layout.scrolls || !dockCommitted() || area.ownerDocument.activeElement !== at
-    || horizontallyVisible(area, at)) return;
-  const pane = paneAround(area, at);
-  if (pane && !pane.closest('[hidden], [inert]')) revealPane(area, pane, at);
+function paneAround(area: HTMLElement, element: Element) {
+  const card = element.closest<HTMLElement>('#platform-main, [data-side-screen]');
+  if (card?.parentElement === area) return card;
+  const dock = element.closest('[data-pane-dock]');
+  if (dock?.parentElement === area) return element.closest<HTMLElement>('[data-dock-separator], [data-dock-group]');
+  return null;
 }
 
-export function revealForFocus(area: HTMLElement, pending: LayoutReveal | null, pane: HTMLElement, focused?: Element) {
-  if (pending) checkRevealScroll(area, pending);
-  revealPane(area, pane, focused);
-  if (pending) pending.offset = area.scrollLeft;
+function horizontallyVisible(area: HTMLElement, element: Element) {
+  const width = area.clientWidth;
+  const start = area.getBoundingClientRect().left + area.clientLeft;
+  const end = start + width;
+  const rect = element.getBoundingClientRect();
+  return rect.width > width
+    ? rect.right > start && rect.left < end
+    : rect.left > start - 1 && rect.right < end + 1;
 }
 
-export function focusEvents(picture: Extract<Picture, { kind: 'dock' }>, focus: RefObject<PaneLayoutFocus | null>, lastInputIsKey: () => boolean) {
-  return {
-    onScroll: ({ currentTarget }: UIEvent<HTMLElement>) => {
-      const pending = focus.current?.pending;
-      if (pending) checkRevealScroll(currentTarget, pending);
-    },
-    onFocusCapture: picture.layout.scrolls ? ({ currentTarget, target }: FocusEvent<HTMLElement>) => {
-      if (!lastInputIsKey()) return;
-      const pane = paneAround(currentTarget, target);
-      if (pane) revealForFocus(currentTarget, focus.current?.pending ?? null, pane, target);
-    } : undefined,
+const SIDE_ARROWS = ['ArrowLeft', 'ArrowRight'];
+const UP_DOWN = ['ArrowUp', 'ArrowDown'];
+const ARROWS = [...SIDE_ARROWS, ...UP_DOWN];
+const EDGES = ['Home', 'End'];
+const PAGES = ['PageUp', 'PageDown'];
+const SCROLL_KEYS = new Set([...ARROWS, ...EDGES, ...PAGES, ' ']);
+const TEXT_INPUTS = ['text', 'search', 'email', 'password', 'tel', 'url', 'number'];
+const DATE_INPUTS = ['date', 'datetime-local', 'time', 'month', 'week'];
+const SPACE_INPUTS = ['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'color'];
+
+/** Only a key that goes to the control that has the focus reveals retained focus. */
+function keyGoesToControl(event: KeyboardEvent, target: Element) {
+  const { key } = event;
+  if (event.ctrlKey || event.metaKey || event.altKey || MODIFIERS.has(key)) return false;
+  if (!SCROLL_KEYS.has(key) || event.defaultPrevented) return true;
+  if (target.matches(':disabled')) return false;
+  if (target instanceof HTMLSelectElement) {
+    return !(target.multiple || target.size > 1) || !SIDE_ARROWS.includes(key);
+  }
+  const input = target instanceof HTMLInputElement ? target.type : '';
+  const editable = target instanceof HTMLElement && target.isContentEditable;
+  if (input === 'range') return key !== ' ';
+  // Radio arrows that select another radio move focus. Date segments handle up/down and Space.
+  if (DATE_INPUTS.includes(input)) return target.matches(':read-write') && (UP_DOWN.includes(key) || key === ' ');
+  if (editable || target instanceof HTMLTextAreaElement || TEXT_INPUTS.includes(input)) {
+    return key === ' ' ? editable || target.matches(':read-write') : !PAGES.includes(key);
+  }
+  return key === ' ' && (target.matches('button, details > summary:first-of-type') || SPACE_INPUTS.includes(input));
+}
+
+export function focusEvents(lastInputIsKey: () => boolean) {
+  const later = (area: HTMLElement, target: EventTarget, key?: KeyboardEvent) => {
+    if (!lastInputIsKey() || !(target instanceof Element)) return;
+    setTimeout(() => {
+      if (!lastInputIsKey() || target !== document.activeElement || !area.contains(target)) return;
+      if (key && (!keyGoesToControl(key, target) || horizontallyVisible(area, target))) return;
+      const pane = paneAround(area, target);
+      // The outer area can show a card sideways. The card still clips and scrolls its own contents.
+      if (pane) revealPane(area, pane, target);
+    }, 0);
   };
-}
-
-export function finishReveal(area: HTMLElement, picture: Extract<Picture, { kind: 'dock' }>, dockCommitted: () => boolean, pending: LayoutReveal) {
-  checkRevealScroll(area, pending);
-  revealLayout(area, picture, dockCommitted, pending.target);
-}
-
-export function trackNativeDrag(event: DragEvent, endDrag: () => void) {
-  const source = event.target;
-  if (!(source instanceof HTMLElement) || !source.draggable || !source.closest('[data-pane-dock] [data-dock-group]')) return;
-  let active = true;
-  // Native dragstart is followed by pointercancel. Dragend can target the detached source.
-  source.addEventListener('dragend', endDrag);
-  document.addEventListener('drop', endDrag, true);
-  queueMicrotask(() => { if (active && event.defaultPrevented) endDrag(); });
-  return () => {
-    active = false;
-    source.removeEventListener('dragend', endDrag);
-    document.removeEventListener('drop', endDrag, true);
+  return {
+    onFocusCapture: ({ currentTarget, target }: FocusEvent<HTMLElement>) => later(currentTarget, target),
+    onKeyDownCapture: ({ currentTarget, target, nativeEvent }: ReactKeyEvent<HTMLElement>) => {
+      if (target === document.activeElement) later(currentTarget, target, nativeEvent);
+    },
   };
 }
 
@@ -155,12 +174,13 @@ export function sizeButton({ sheet, layout }: Drawing, change: (cells: readonly 
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
  * follows the same drawing. The dock sends user edits back to the frame.
  */
-export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaximized, onArrange, onWork, onClose, onShown }: {
+export function TabDock({ tab, shownTab, drawing, menus, working, hidden, restoreFocus, onMaximized, onArrange, onWork, onClose, onShown }: {
   /** The tab this draws, for as long as it is mounted, and the one that the page has shown since its last commit. */
   tab: string | null; shownTab: RefObject<string | null>;
   drawing: Drawing;
   menus: readonly { pane: string; menuId: string }[];
   working: string; hidden: boolean;
+  restoreFocus: RefObject<string | null>;
   onMaximized: (cells: readonly string[] | null) => void;
   onArrange: ((tab: string | null, tree: LayoutNode) => void) | undefined;
   onWork: (pane: string) => void;
@@ -189,7 +209,6 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
   const canMaximize = !narrow && groupsOf(tree).length > 1;
   const maximized = enlargedPanel(tree, enlarged);
   const loseFocus = useContext(LoseFocusContext);
-  const restoreFocus = useRef<string | null>(null);
   // Runs after the dock's own effect, which gives a lost focus, and one in the dock, to the pane's tab.
   useEffect(() => {
     const pane = restoreFocus.current;
@@ -200,7 +219,7 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
     const area = root.current?.parentElement;
     button?.focus({ preventScroll: true });
     if (area && card && button && document.activeElement === button) revealPane(area, card, button);
-  }, [maximized, canMaximize, first]);
+  }, [maximized, canMaximize, first, restoreFocus]);
   const outside = useMemo<DockOutside>(() => {
     const paneOf = (id: string) => id === first ? MAIN_PANE : id;
     return {
@@ -275,7 +294,6 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
         onClose(id, () => { closing.current = id; });
       }}
       maximizedPanelId={maximized} onMaximizedChange={id => {
-        restoreFocus.current = id === null ? maximized : null;
         const group = groupsOf(tree).find(({ panes }) => id !== null && panes.includes(id));
         onMaximized(group ? group.panes.map(cellOf) : null);
       }}

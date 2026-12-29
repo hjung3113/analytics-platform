@@ -1,4 +1,5 @@
 import { projectDock, removePanel } from '@ap/components/dock';
+import type { RefObject } from 'react';
 import { cellOf } from '@ap/kernel/host';
 import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupHolding, groupsOf, toDockTree } from '../board/boardDockTree';
 import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from '../board/layout';
@@ -45,7 +46,6 @@ type TabDrawing = {
   width: number;
   scrolls: boolean;
   enlarged: readonly string[] | null;
-  placesKey: string;
   places: PanePlaces;
   cardBoxes: Readonly<Partial<Record<string, CardBox>>>;
 };
@@ -119,7 +119,7 @@ export function fitPicture(rollback: DockPicture, measured: FrameBox | null, ids
 }
 
 export function showPicture(dock: DockPicture, part: DockPicture['part'] | null, canWrite: boolean,
-  setDrawn: (update: (now: Drawn) => Drawn) => void, arrange?: (tab: string, tree: LayoutNode) => void,
+  restoreFocus: RefObject<string | null>, setDrawn: (update: (now: Drawn) => Drawn) => void, arrange?: (tab: string, tree: LayoutNode) => void,
   closePane?: (pane: string, onWritten?: () => void) => void) {
   const redraw = (patch: Partial<Pick<DockPicture['layout'], 'tree' | 'enlarged'>>) => {
     if (!part || !canWrite) return;
@@ -130,7 +130,11 @@ export function showPicture(dock: DockPicture, part: DockPicture['part'] | null,
       return { ...now, view: { ...view, layout: draw({ sheet, paneIds: ids }, box, { ...layout, ...patch }, requested, working) } };
     });
   };
-  const onMaximized = (enlarged: readonly string[] | null) => { redraw({ enlarged }); };
+  const onMaximized = (enlarged: readonly string[] | null) => {
+    if (!part || !canWrite) return;
+    restoreFocus.current = enlarged === null ? enlargedPanel(dock.layout.tree, dock.layout.enlarged) : null;
+    redraw({ enlarged });
+  };
   const writeDock = canWrite ? (tab: string | null, tree: LayoutNode) => {
     if (!dock.sheet) redraw({ tree });
     else if (tab === dock.sheet.id) arrange?.(tab, tree);
@@ -168,8 +172,6 @@ function project(first: string, ids: readonly string[], box: Box, arrangement: A
   const entries = projection.places.map(({ panelId, ...place }) => [panelId === first ? MAIN_PANE : panelId, place] as const);
   return {
     tree, narrow, enlarged, width: projection.width, scrolls: projection.width > width,
-    // Keep tab order as well as the geometry of the groups that are drawn.
-    placesKey: JSON.stringify(projection.places.filter(place => place.box !== null)),
     places: Object.fromEntries(entries.map(([pane, { visible, lone, group }]) => [pane, { visible, lone, group }])),
     cardBoxes: Object.fromEntries(entries.flatMap(([pane, { visible, box }]) => visible && box
       ? [[pane, frameCardBox(box)]] : [])),

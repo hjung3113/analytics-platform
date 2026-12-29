@@ -230,6 +230,50 @@ it('keeps focus where the restored size button passes it', async () => {
   }
 });
 
+it.each(['opening', 'choosing'] as const)('ends maximize without focusing its old size button when %s another pane', async action => {
+  seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  const size = await within(side('s2')).findByRole('button', { name: '최대화' });
+  fireEvent.click(size);
+  expect(first()).not.toBeVisible();
+  const refocused = vi.fn();
+  side('s2').addEventListener('focusin', refocused);
+
+  if (action === 'opening') expect(await shell.beside('a')).toBe(true);
+  else await act(async () => { shell.main.sideFocus.ask('s1'); });
+
+  const destination = action === 'opening' ? shell.main.sides.find(({ id }) => id !== 's1' && id !== 's2')!.id : 's1';
+  expect(side(destination)).toHaveFocus();
+  expect(first()).toBeVisible();
+  expect(refocused).not.toHaveBeenCalled();
+});
+
+it('leaves no size-button focus for Back or the next pane choice after a refused restore', async () => {
+  const { size } = await wideFocusFixture();
+  fireEvent.click(size);
+  expect(first()).not.toBeVisible();
+  probe.holdList = true;
+  await act(async () => { shell.main.closeSide('s2'); });
+  expect(probe.releaseList).toBeTypeOf('function');
+  expect(size).toHaveAccessibleName('원래 크기로');
+  const note = within(side('s3')).getByRole('textbox');
+  act(() => { note.focus({ preventScroll: true }); });
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  fireEvent(note, escape);
+  expect(escape.defaultPrevented).toBe(true);
+  expect(size).toHaveAccessibleName('원래 크기로');
+  expect(note).toHaveFocus();
+  const refocused = vi.fn();
+  side('s3').addEventListener('focusin', refocused);
+
+  probe.holdList = false;
+  await shell.go(() => { history.back(); });
+  expect(note).toHaveFocus();
+  await act(async () => { shell.main.sideFocus.ask('s1'); });
+  expect(side('s1')).toHaveFocus();
+  expect(first()).toBeVisible();
+  expect(refocused).not.toHaveBeenCalled();
+});
+
 it('a narrow grouped pair mounts only the working screen even when the saved tree fronts its side', async () => {
   geometry.width = 500;
   seed(group(['p0', 's1'], 's1'), ['s1'], undefined, 's1');
@@ -764,7 +808,7 @@ it('restores the previous drawing when only the incoming dock throws', async () 
   await waitFor(() => { expect(side('new')).toBeVisible(); });
 });
 
-it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window refocus', 'Tab', 'right button then Tab', 'request'])(
+it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window refocus', 'Tab', 'right button then Tab', 'click with Shift held', 'late keyboard focus', 'request'])(
   'scrolls on focus according to the last input or shell request: %s', async action => {
     shell.inPage.draw = name => name === 'a' && <>
       <label htmlFor="focus-field">Focus field</label>
@@ -791,6 +835,10 @@ it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window 
       act(() => { field.focus(); });
     } else if (action === 'sibling focus') {
       pointer(screen.getByRole('button', { name: 'Focus sibling' }), 'pointerdown');
+    } else if (action === 'click with Shift held') {
+      pointer(area, 'pointerdown');
+      fireEvent.keyDown(area, { key: 'Shift', repeat: true });
+      act(() => { field.focus(); });
     } else if (action === 'label click') {
       const label = screen.getByText('Focus field');
       pointer(label, 'pointerdown');
@@ -806,43 +854,43 @@ it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window 
       fireEvent.keyDown(area, { key: 'Tab' });
       fireEvent.blur(window);
       act(() => { field.focus(); });
-    } else if (action === 'Tab' || action === 'right button then Tab') {
+    } else if (action === 'Tab' || action === 'right button then Tab' || action === 'late keyboard focus') {
       const target = action === 'Tab' ? field : area;
       pointer(target, 'pointerdown', action === 'Tab' ? 0 : 2);
       fireEvent.keyDown(target, { key: 'Tab' });
+      if (action === 'late keyboard focus') await shell.settle();
       act(() => { field.focus(); });
     } else {
       pointer(area, 'pointerdown');
       await act(async () => { shell.main.sideFocus.ask(''); });
       expect(first()).toHaveFocus();
     }
+    await shell.settle();
     if (action !== 'request' && action !== 'toast close') expect(field).toHaveFocus();
     if (action === 'right button then Tab') {
       const { left, right } = field.getBoundingClientRect();
       expect(left).toBeGreaterThanOrEqual(0);
       expect(right).toBeLessThanOrEqual(area.clientWidth);
     } else {
-      expect(area.scrollLeft).toBe(action === 'Tab' || action === 'request' ? 80 : 200);
+      expect(area.scrollLeft).toBe(['Tab', 'late keyboard focus', 'request'].includes(action) ? 80 : 200);
     }
   },
 );
 
 async function wideFocusFixture(sizeAtStart = false) {
   geometry.width = sizeAtStart ? 1090 : 1060;
-  let moveWithWorking = false;
   vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
     if (this.closest('[data-pane-dock]')) return new DOMRect();
     const card = this.closest<HTMLElement>('[data-side-screen="s3"]');
     if (card && (this === card || this.hasAttribute('data-pane-maximize'))) {
       const area = card.parentElement!;
-      const offset = moveWithWorking && first().dataset.working === 'true' ? 300 : 0;
-      const left = Number.parseFloat(card.style.getPropertyValue('--pane-left')) - (area.scrollLeft || 0) + offset;
+      const left = Number.parseFloat(card.style.getPropertyValue('--pane-left')) - (area.scrollLeft || 0);
       const width = Number.parseFloat(card.style.getPropertyValue('--pane-width'));
       return this === card ? new DOMRect(left, 0, width, 700) : new DOMRect(left + (sizeAtStart ? 0 : width - 36), 0, 28, 24);
     }
     return new DOMRect(0, 0, geometry.width, 700);
   });
-  const view = seed(split(group(['p0']), group(['s1']), group(['s2']), group(['s3'])), ['s1', 's2', 's3']);
+  seed(split(group(['p0']), group(['s1']), group(['s2']), group(['s3'])), ['s1', 's2', 's3']);
   const card = side('s3');
   await waitFor(() => { expect(card.querySelector('[data-pane-maximize]')).toBeTruthy(); });
   const area = first().parentElement!;
@@ -856,7 +904,7 @@ async function wideFocusFixture(sizeAtStart = false) {
     const { left, right } = size.getBoundingClientRect();
     return left >= 0 && right <= area.clientWidth;
   };
-  return { area, size, visible, view, moveWithWorking: () => { moveWithWorking = true; } };
+  return { area, size, visible };
 }
 
 it.each(['visible focus', 'scrolled away', 'held pointer', 'still visible'] as const)(
@@ -880,16 +928,78 @@ it.each(['visible focus', 'scrolled away', 'held pointer', 'still visible'] as c
     await shell.go(() => { history.back(); });
     expect(side('s2')).toBeVisible();
     expect(size).toHaveFocus();
-    expect(visible()).toBe(condition === 'visible focus' || condition === 'still visible');
-    if (condition !== 'visible focus') expect(area.scrollLeft).toBe(before);
+    expect(visible()).toBe(condition === 'still visible');
+    expect(area.scrollLeft).toBe(before);
+    if (condition === 'visible focus') {
+      fireEvent.keyDown(size, { key: 'a' });
+      await shell.settle();
+      expect(size).toHaveFocus();
+      expect(visible()).toBe(true);
+    }
     if (condition === 'held pointer') {
       fireEvent.pointerUp(size, { pointerId: 1 });
-      await waitFor(() => { expect(visible()).toBe(true); });
+      await shell.settle();
+      expect(area.scrollLeft).toBe(before);
+      expect(visible()).toBe(false);
     }
   },
 );
 
-it('reveals retained focus on release after Escape cancels a divider drag', async () => {
+it.each([
+  { name: 'letter', key: 'a', reveal: true },
+  { name: 'Enter', key: 'Enter', reveal: true },
+  { name: 'Escape', key: 'Escape', reveal: true },
+  { name: 'IME', key: 'Process', isComposing: true, reveal: true },
+  { name: 'repeated letter', key: 'a', repeat: true, reveal: true },
+  { name: 'Ctrl+C', key: 'c', ctrlKey: true, reveal: false },
+  { name: 'Meta+C', key: 'c', metaKey: true, reveal: false },
+  { name: 'Alt+A', key: 'a', altKey: true, reveal: false },
+  ...['Control', 'Shift', 'Alt', 'Meta', 'ArrowDown', 'PageDown', ' '].map(key => ({
+    name: `untaken ${JSON.stringify(key)}`, key, reveal: false,
+  })),
+  { name: 'taken ArrowDown', key: 'ArrowDown', taken: true, reveal: true },
+  { name: 'Space on a button', key: ' ', button: true, reveal: true },
+  { name: 'visible control in a cut card', key: 'a', visible: true, reveal: false },
+  { name: 'control clipped inside its card', key: 'a', innerClip: true, reveal: true },
+  { name: 'press before reveal timer', key: 'a', press: true, reveal: false },
+])('reveals only for a key that goes to off-side focus: $name', async row => {
+  const { area } = await wideFocusFixture();
+  const card = side('s3');
+  const clip = document.createElement('div');
+  clip.style.overflow = 'auto';
+  // A focusable div leaves native Space scrolling to the browser.
+  const target = document.createElement('button' in row ? 'button' : 'div');
+  target.tabIndex = 0;
+  clip.append(target);
+  card.append(clip);
+  const measure = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    if (this === clip) return new DOMRect(980 - area.scrollLeft, 0, 300, 40);
+    if (this === target) return new DOMRect(('visible' in row ? 1010 : 1200) - area.scrollLeft, 'innerClip' in row ? 100 : 0, 28, 24);
+    if (this === card) return new DOMRect(980 - area.scrollLeft, 0, 300, 700);
+    return measure.call(this);
+  });
+  if ('taken' in row) target.addEventListener('keydown', event => { event.preventDefault(); }, { once: true });
+  act(() => { target.focus({ preventScroll: true }); });
+  expect(area.scrollLeft).toBe(0);
+  const { key } = row;
+  fireEvent.keyDown(target, {
+    key, ctrlKey: 'ctrlKey' in row, metaKey: 'metaKey' in row, altKey: 'altKey' in row,
+    repeat: 'repeat' in row, isComposing: 'isComposing' in row,
+  });
+  expect(area.scrollLeft).toBe(0);
+  if ('press' in row) fireEvent.pointerDown(target);
+  await shell.settle();
+  expect(target).toHaveFocus();
+  expect(area.scrollLeft).toBe(row.reveal ? 220 : 0);
+  if ('innerClip' in row) {
+    // The shell shows the card sideways. The card still clips its own control.
+    expect(target.getBoundingClientRect().top).toBeGreaterThan(clip.getBoundingClientRect().bottom);
+    expect(clip.scrollTop).toBe(0);
+  }
+});
+
+it('keeps scroll on release after Escape cancels a divider drag and the area narrows', async () => {
   const { area, size, visible } = await wideFocusFixture();
   await act(async () => { shell.main.closeSide('s2'); });
   act(() => { size.focus({ preventScroll: true }); });
@@ -905,263 +1015,10 @@ it('reveals retained focus on release after Escape cancels a divider drag', asyn
   expect(area.scrollLeft).toBe(0);
   expect(visible()).toBe(false);
   pointer(handle, 'pointerup', 380);
-  await waitFor(() => { expect(visible()).toBe(true); });
-  expect(size).toHaveFocus();
-});
-
-it.each([
-  { type: 'touch', key: false },
-  { type: 'touch', key: true },
-  { type: 'pen', key: false },
-  { type: 'pen', key: true },
-])('holds the layout through a $type tab drag with earlier key=$key', async ({ type, key }) => {
-  const { area, size, visible } = await wideFocusFixture();
-  await act(async () => { shell.main.closeSide('s2'); });
-  act(() => { size.focus({ preventScroll: true }); });
-  expect(visible()).toBe(true);
-  const source = dockTab('s1');
-  const shield = () => dock()!.querySelector('[data-dock-shield]');
-  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
-  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null });
-  try {
-    pointer(source, 'pointerdown', 350, type);
-    pointer(source, 'pointermove', 351, type);
-    expect(shield()).toBeNull();
-    if (key) {
-      fireEvent.keyDown(size, { key: 'x' });
-      await shell.settle();
-    }
-    pointer(source, 'pointermove', 380, type);
-    expect(shield()).toBeTruthy();
-    resize(850);
-    expect(size).toHaveFocus();
-    expect(area.scrollLeft).toBe(0);
-    expect(visible()).toBe(false);
-    pointer(source, 'pointerup', 380, type);
-    await waitFor(() => { expect(visible()).toBe(true); });
-    expect(shield()).toBeNull();
-    expect(size).toHaveFocus();
-  } finally {
-    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
-    else Reflect.deleteProperty(document, 'elementFromPoint');
-  }
-});
-
-it.each([
-  { clipped: false, pairChanges: false },
-  { clipped: true, pairChanges: false },
-  { clipped: false, pairChanges: true },
-  { clipped: true, pairChanges: true },
-])('uses visibility before the first held change when clipped=$clipped and the pair changes first=$pairChanges', async ({ clipped, pairChanges }) => {
-  geometry.width = pairChanges && !clipped ? 900 : 850;
-  const ready = tabDockModule.status();
-  const status = vi.spyOn(tabDockModule, 'status').mockReturnValue({ status: 'loading' });
-  let notify = () => {};
-  vi.spyOn(tabDockModule, 'subscribe').mockImplementation(listener => {
-    notify = listener;
-    return () => { notify = () => {}; };
-  });
-  const replace = history.replaceState.bind(history);
-  const install = vi.spyOn(history, 'replaceState').mockImplementationOnce((state, unused, url) => {
-    replace(state, unused, url);
-    history.pushState({ ...state, apIdx: 1, apTab: { ...state.apTab, side: state.apTab.side.slice(0, 1) } }, unused, url);
-  });
-  try {
-    seed(split(group(['p0']), group(['s2']), group(['s1'])), ['s1', 's2'], [split(group(['p0']), group(['s1']))]);
-  } finally {
-    install.mockRestore();
-  }
-  await screen.findByRole('separator', { name: '두 화면 너비 조절' });
-  const card = side('s1');
-  const field = await within(card).findByRole('textbox');
-  const area = first().parentElement!;
-  Object.defineProperties(area, {
-    clientWidth: { get: () => geometry.width },
-    offsetWidth: { get: () => geometry.width },
-    scrollWidth: { get: () => Math.max(geometry.width, Number.parseFloat(area.style.getPropertyValue('--pane-scroll-width')) || 0) },
-  });
-  const simpleLeft = clipped || pairChanges ? 870 : 810;
-  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-    if (this.closest('[data-pane-dock]')) return new DOMRect();
-    const left = Number.parseFloat(card.style.getPropertyValue('--pane-left')) - area.scrollLeft;
-    const width = Number.parseFloat(card.style.getPropertyValue('--pane-width'));
-    if (this === field) return new DOMRect(Number.isFinite(left) ? left + width - 40 : simpleLeft, 0, 28, 24);
-    if (this === card && Number.isFinite(left)) return new DOMRect(left, 0, width, 700);
-    return new DOMRect(0, 0, geometry.width, 700);
-  });
-  const visible = () => field.getBoundingClientRect().right <= area.clientWidth;
-  act(() => { field.focus({ preventScroll: true }); });
-  expect(visible()).toBe(!clipped);
-  pointer(field, 'pointerdown', 800);
-  if (pairChanges) {
-    resize(clipped ? 900 : 850);
-    expect(visible()).toBe(clipped);
-    expect(dock()).toBeNull();
-  }
-  await shell.go(() => { history.back(); });
-  expect(dock()).toBeNull();
-  expect(field).toHaveFocus();
-  status.mockReturnValue(ready);
-  act(() => { notify(); });
-  await waitFor(() => { expect(dock()).toBeVisible(); });
-  expect(field).toHaveFocus();
-  expect(area.scrollLeft).toBe(0);
-  expect(visible()).toBe(false);
-  pointer(field, 'pointerup', 800);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-  expect(field).toHaveFocus();
-  expect(visible()).toBe(!clipped);
-  if (clipped) expect(area.scrollLeft).toBe(0);
-  else expect(area.scrollLeft).toBeGreaterThan(0);
-});
-
-it.each(['cancel', 'blur', 'key then release', 'native drop', 'detached native dragend'] as const)(
-  'reveals the original focus when the hold ends by %s',
-  async end => {
-    const { area, size, visible } = await wideFocusFixture();
-    if (end === 'detached native dragend') resize(1500);
-    else await act(async () => { shell.main.closeSide('s2'); });
-    act(() => { size.focus({ preventScroll: true }); });
-    expect(visible()).toBe(true);
-    const native = end === 'native drop' || end === 'detached native dragend';
-    const source = dockTab('s1');
-    pointer(source, 'pointerdown', 350);
-    if (native) {
-      expect(source).toHaveAttribute('draggable', 'true');
-      fireEvent.dragStart(source);
-      pointer(source, 'pointercancel', 350);
-    }
-    resize(940);
-    resize(850);
-    fireEvent.keyDown(size, { key: 'Shift' });
-    expect(area.scrollLeft).toBe(0);
-    expect(visible()).toBe(false);
-    if (end === 'cancel') pointer(source, 'pointercancel', 350);
-    else if (end === 'blur') {
-      fireEvent.blur(size);
-      fireEvent.focusOut(size);
-      expect(size).toHaveFocus();
-      fireEvent.blur(window);
-    }
-    else if (end === 'key then release') {
-      fireEvent.keyDown(size, { key: 'Tab' });
-      await shell.settle();
-      expect(area.scrollLeft).toBe(0);
-      expect(visible()).toBe(false);
-      pointer(source, 'pointerup', 350);
-    }
-    else if (end === 'native drop') fireEvent.drop(source);
-    else {
-      await act(async () => { shell.main.closeSide('s1'); });
-      expect(source.isConnected).toBe(false);
-      expect(size).toHaveFocus();
-      fireEvent.dragEnd(source);
-    }
-    await waitFor(() => { expect(visible()).toBe(true); });
-    expect(size).toHaveFocus();
-  },
-);
-
-it('reveals retained focus after the next press when a detached tab sends no dragend', async () => {
-  const { area, size, visible } = await wideFocusFixture();
-  resize(1500);
-  act(() => { size.focus({ preventScroll: true }); });
-  const source = dockTab('s1');
-  pointer(source, 'pointerdown', 350);
-  expect(source).toHaveAttribute('draggable', 'true');
-  fireEvent.dragStart(source);
-  pointer(source, 'pointercancel', 350);
-  await act(async () => { shell.main.closeSide('s1'); });
-  expect(source.isConnected).toBe(false);
-  expect(size).toHaveFocus();
-  expect(visible()).toBe(true);
-
-  pointer(size, 'pointerdown', 350);
-  resize(850);
-  expect(area.scrollLeft).toBe(0);
-  expect(visible()).toBe(false);
-  pointer(size, 'pointerup', 350);
-  await waitFor(() => { expect(visible()).toBe(true); });
-  expect(size).toHaveFocus();
-});
-
-it('keeps deferring layout reveals while an operation key leaves the divider drag running', async () => {
-  const { area, size, visible } = await wideFocusFixture();
-  await act(async () => { shell.main.closeSide('s2'); });
-  act(() => { size.focus({ preventScroll: true }); });
-  const handle = dock()!.querySelector<HTMLElement>('[data-dock-separator]')!;
-  pointer(handle, 'pointerdown', 350);
-  pointer(handle, 'pointermove', 375);
-  fireEvent.keyDown(size, { key: 'x' });
-  expect(handle.closest('[data-dock-resizing]')).toBeTruthy();
-  resize(850);
-  expect(area.scrollLeft).toBe(0);
-  expect(visible()).toBe(false);
-  pointer(handle, 'pointerup', 375);
-  await waitFor(() => { expect(visible()).toBe(true); });
-  expect(size).toHaveFocus();
-});
-
-it.each(['manual scroll', 'focus moved', 'already clipped', 'visible again'] as const)(
-  'discards the held layout reveal for %s',
-  async reason => {
-    const { area, size, visible } = await wideFocusFixture();
-    await act(async () => { shell.main.closeSide('s2'); });
-    if (reason === 'already clipped') resize(940);
-    pointer(size, 'pointerdown', 100);
-    act(() => { size.focus({ preventScroll: true }); });
-    expect(visible()).toBe(reason !== 'already clipped');
-    if (reason === 'already clipped') resize(1060);
-    resize(850);
-    expect(visible()).toBe(false);
-    if (reason === 'manual scroll') {
-      area.scrollLeft = 20;
-      fireEvent.scroll(area);
-      area.scrollLeft = 0;
-      fireEvent.scroll(area);
-    } else if (reason === 'focus moved') {
-      act(() => { first().querySelector('input')!.focus(); size.focus({ preventScroll: true }); });
-    } else if (reason === 'visible again') resize(1060);
-    pointer(size, 'pointerup', 100);
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(area.scrollLeft).toBe(0);
-    expect(visible()).toBe(reason === 'visible again');
-  },
-);
-
-it.each(['owner', 'tab'] as const)('retires a held layout reveal when the %s changes', async scope => {
-  const { area, size, visible, view } = await wideFocusFixture();
-  await act(async () => { shell.main.closeSide('s2'); });
-  pointer(area, 'pointerdown', 100);
-  act(() => { size.focus({ preventScroll: true }); });
-  expect(visible()).toBe(true);
-  resize(850);
-  expect(visible()).toBe(false);
-  if (scope === 'owner') {
-    view.rerender(shell.app(shell.otherPerson));
-    await waitFor(() => { expect(side('s3')).toBeNull(); });
-  } else {
-    await act(async () => { shell.main.open('other', '/mars/a?v=1', { side: shell.main.sides }); });
-    expect(shell.main.tab).toBe('other');
-    await waitFor(() => { expect(dock()).toBeVisible(); });
-  }
-  pointer(area, 'pointerup', 100);
   await shell.settle();
   expect(area.scrollLeft).toBe(0);
-  expect(size).not.toHaveFocus();
-});
-
-it('does not query the scroll area or measure its focused control on a same-layout commit', async () => {
-  const { area, size, view } = await wideFocusFixture();
-  act(() => { size.focus({ preventScroll: true }); });
-  const query = vi.spyOn(area, 'querySelector');
-  const bounds = vi.fn(size.getBoundingClientRect.bind(size));
-  Object.defineProperty(size, 'getBoundingClientRect', { value: bounds });
-  const before = probe.shellCommits;
-  view.rerender(shell.app());
-  expect(probe.shellCommits).toBeGreaterThan(before);
-  expect(query).not.toHaveBeenCalled();
-  expect(bounds).not.toHaveBeenCalled();
+  expect(visible()).toBe(false);
+  expect(size).toHaveFocus();
 });
 
 it('reveals the whole chosen card when its focused control is already visible', async () => {
@@ -1180,7 +1037,7 @@ it('reveals the whole chosen card when its focused control is already visible', 
   expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(area.clientWidth);
 });
 
-it('reveals keyboard focus during a lost press and defers the layout reveal through the next press', async () => {
+it('reveals keyboard focus after a right press without a release', async () => {
   const { area, size, visible } = await wideFocusFixture();
   await act(async () => { shell.main.closeSide('s2'); });
   resize(850);
@@ -1189,21 +1046,9 @@ it('reveals keyboard focus during a lost press and defers the layout reveal thro
   fireEvent(area, Object.assign(new MouseEvent('pointerdown', { bubbles: true, button: 2, buttons: 2 }), { pointerId: 1 }));
   fireEvent.keyDown(area, { key: 'Tab', shiftKey: true });
   act(() => { size.focus({ preventScroll: true }); });
+  await shell.settle();
   expect(size).toHaveFocus();
   expect(visible()).toBe(true);
-  const before = area.scrollLeft;
-
-  await shell.go(() => { history.back(); });
-  expect(side('s2')).toBeVisible();
-  expect(size).toHaveFocus();
-  expect(visible()).toBe(false);
-  expect(area.scrollLeft).toBe(before);
-  pointer(area, 'pointerdown', 100, 'touch');
-  expect(area.scrollLeft).toBe(before);
-  pointer(area, 'pointerup', 100, 'touch');
-  await waitFor(() => { expect(visible()).toBe(true); });
-  expect(size).toHaveFocus();
-  expect(area.scrollLeft).toBeGreaterThan(before);
 });
 
 it('focuses and reveals the restore button when click itself does not give focus', async () => {
@@ -1219,47 +1064,6 @@ it('focuses and reveals the restore button when click itself does not give focus
   expect(size).toHaveFocus();
   expect(visible()).toBe(true);
   expect(area.scrollLeft).toBeGreaterThan(0);
-});
-
-it('leaves scroll alone if focus moves during the new drawing', async () => {
-  let handOff = false;
-  function ReturningScreen() {
-    useLayoutEffect(() => {
-      if (handOff) first().querySelector('input')?.focus({ preventScroll: true });
-    }, []);
-    return null;
-  }
-  shell.inPage.draw = name => name === 'c' && <ReturningScreen />;
-  const { area, size, visible } = await wideFocusFixture();
-  await act(async () => { shell.main.closeSide('s2'); });
-  fireEvent.pointerDown(size, { pointerId: 1 });
-  act(() => { size.focus({ preventScroll: true }); });
-  fireEvent.pointerUp(size, { pointerId: 1 });
-  expect(visible()).toBe(true);
-
-  handOff = true;
-  await shell.go(() => { history.back(); });
-  await waitFor(() => { expect(first().querySelector('input')).toHaveFocus(); });
-  expect(visible()).toBe(false);
-  expect(area.scrollLeft).toBe(0);
-});
-
-it('does not reveal focus on a same-layout rerender when only content moves', async () => {
-  const { area, size, visible, moveWithWorking } = await wideFocusFixture();
-  area.scrollLeft = area.scrollWidth - area.clientWidth;
-  fireEvent.pointerDown(size, { pointerId: 1 });
-  act(() => { size.focus({ preventScroll: true }); });
-  fireEvent.pointerUp(size, { pointerId: 1 });
-  expect(visible()).toBe(true);
-  const before = area.scrollLeft;
-  moveWithWorking();
-  act(() => {
-    fireEvent.pointerDown(first(), { pointerId: 1 });
-    fireEvent.pointerUp(first(), { pointerId: 1 });
-  });
-  expect(size).toHaveFocus();
-  expect(visible()).toBe(false);
-  expect(area.scrollLeft).toBe(before);
 });
 
 function failDrawing(failure: 'render' | 'download') {

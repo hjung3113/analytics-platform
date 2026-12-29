@@ -1,11 +1,10 @@
-import { Component, cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { cloneElement, createElement, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { programmaticFocus } from '@ap/components';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
 import type { LayoutNode } from '../board/boardModel';
 import { isFocusUnclaimed, TransientOverlayScope } from '@ap/ui';
 import { observeBox } from '../board/layout';
 import { setKeyOf, type Arranged, type PanePlaces } from '../tabs/menuPick';
-import { checkRevealScroll, clampOffset, horizontallyVisible, paneAround, type LayoutReveal } from './paneReveal';
 import { ALONE, heirOf, pairPlaces } from './settled';
 import { MAIN_PANE, paneElementId, sideSplit, type LoseFocus } from './sideSplit';
 import { RegionRetry, ShellBoundary } from './ShellBoundary';
@@ -28,77 +27,6 @@ export type Picture = Scope & (
   | { kind: 'dock'; box: Box; sheet: NonNullable<Arranged['dock']>['sheet'] | null;
       ids: readonly string[]; requested: string | null; working: string; layout: DockView; part: typeof import('./TabDock'); fitted?: true }
 );
-
-type FocusFrameProps = {
-  area: RefObject<HTMLElement | null>;
-  picture: Picture | null;
-  held: RefObject<boolean>;
-  dockPart: typeof import('./TabDock') | undefined;
-  dockCommitted: () => boolean;
-  children: ReactNode;
-};
-
-/** Reads the live scroll position just before the draw, then checks focus after cards and dock have been placed. */
-export class PaneLayoutFocus extends Component<FocusFrameProps, object, LayoutReveal | null> {
-  pending: LayoutReveal | null = null;
-
-  getSnapshotBeforeUpdate(previous: FocusFrameProps) {
-    const { area: { current: area }, picture: next, held } = this.props;
-    const before = previous.picture;
-    if (!area || !before || !next || before.owner !== next.owner || before.tab !== next.tab) {
-      this.pending = null;
-      return null;
-    }
-    if (before === next || (before.kind === 'one' && next.kind === 'one')) return null;
-    if (before.kind === 'pair' && next.kind === 'pair' && before.box.width === next.box.width
-      && before.share === next.share && before.side === next.side) return null;
-    if (before.kind === 'dock' && next.kind === 'dock' && before.box.width === next.box.width
-      && before.layout.width === next.layout.width && before.layout.placesKey === next.layout.placesKey) return null;
-    if (!held.current && (next.kind !== 'dock' || !next.layout.scrolls)) return null;
-    if (this.pending) {
-      checkRevealScroll(area, this.pending);
-      return this.pending;
-    }
-    const at = area.ownerDocument.activeElement;
-    const pane = at && paneAround(area, at);
-    // ResizeObserver can report the new viewport before the old cards have been placed again.
-    const width = before.kind !== 'one' && before.box.width > 0 && area.offsetWidth > 0
-      ? area.clientWidth + before.box.width - area.offsetWidth : area.clientWidth;
-    const target = at && pane && !pane.closest('[hidden], [inert]') && horizontallyVisible(area, at, width) ? at : null;
-    return { target, offset: area.scrollLeft };
-  }
-
-  componentDidUpdate(_previous: FocusFrameProps, _state: object, snapshot: LayoutReveal | null) {
-    const { area: { current: area }, picture, held, dockCommitted } = this.props;
-    if (!snapshot || !area) return;
-    if (held.current) {
-      this.pending = snapshot;
-      if (area.ownerDocument.activeElement !== snapshot.target) snapshot.target = null;
-      // Resizing can clamp scrollLeft without a manual scroll.
-      snapshot.offset = clampOffset(area, snapshot.offset);
-    } else if (picture?.kind === 'dock') picture.part.revealLayout(area, picture, dockCommitted, snapshot.target);
-  }
-
-  leaveFocus = (at: Element) => {
-    // A window losing focus sends focusout while its active element stays put.
-    if (this.pending?.target === at && at.ownerDocument.activeElement !== at) this.pending.target = null;
-  };
-
-  componentWillUnmount() { this.pending = null; }
-
-  trackNativeDrag(event: DragEvent, endDrag: () => void) {
-    return this.props.dockPart?.trackNativeDrag(event, endDrag);
-  }
-
-  finishHold = () => {
-    const { area: { current: area }, picture, dockCommitted } = this.props;
-    const pending = this.pending;
-    this.pending = null;
-    if (area && pending && picture?.kind === 'dock') picture.part.finishReveal(area, picture, dockCommitted, pending);
-  };
-
-  render() { return this.props.children; }
-}
 
 type Failure = { rollback: Picture; revision: number } & (
   | { kind: 'download'; error: unknown }
@@ -133,13 +61,13 @@ function answer(settled: PanePlaces, request: Request, reveal: (card: HTMLElemen
  * Until both are there the same tab stays as it was drawn before, and another one is `loading`: nothing is drawn in a place it does not have.
  * All that is done to the focus for an address uses the places of the current drawing.
  */
-export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, layoutFocus, working, resize, arrange, closePane, onWork, main, shownTab, menuId, revision = 0, reportDownload }: {
+export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area, working, resize, arrange, closePane, onWork, main, shownTab, menuId, revision = 0, reportDownload }: {
   main?: ReactNode; shownTab?: RefObject<string | null>; menuId?: string; revision?: number; reportDownload?: (error: unknown) => void;
   mainTab: ReturnType<typeof useMainTabOptional>; owner: string; arranged: Arranged;
   /** An approval review stands over the panes. */ covered: boolean;
   /** The code of the tab list could not be loaded. */ gaveUp: boolean;
   /** The address has a menu screen. */ page: boolean;
-  area: RefObject<HTMLElement | null>; layoutFocus?: RefObject<PaneLayoutFocus | null>; working: string;
+  area: RefObject<HTMLElement | null>; working: string;
   resize?: ((tab: string, side: string, share: number) => void) | null;
   arrange?: (tab: string, tree: LayoutNode) => void;
   onWork?: (pane: string) => void;
@@ -234,19 +162,21 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   // A dock layout effect acknowledges its actual commit. Capture moves that proof into the
   // failure before parent effects run. A concealed rollback is still available to the next draw.
   const committed = useRef<Picture | null>(null);
-  useInsertionEffect(() => { committed.current = null; }, [owner, tab]);
+  const restoreFocus = useRef<string | null>(null);
+  useInsertionEffect(() => { committed.current = null; restoreFocus.current = null; }, [owner, tab]);
   useLayoutEffect(() => {
     if (rollback || (exposed && !dock)) committed.current = rollback ?? picture;
   }, [rollback, exposed, dock, picture]);
   const onDockBroke = (reload: boolean) => {
     const rollback = committed.current ?? alone();
     committed.current = null;
+    restoreFocus.current = null;
     setDrawn(now => now.view !== view ? now : { view: null, failure: { kind: 'render', reload, revision, rollback } });
   };
   const shown = !exposed ? null : exposed.kind === 'pair' ? {
     kind: exposed.kind, places: pairPlaces(exposed.side), share: exposed.share,
     ...sideSplit(exposed.box.width, exposed.tab === null ? null : { tab: exposed.tab, side: exposed.side }, exposed.share, resize ? (canWrite ? resize : ignoreLayoutWrite) : null),
-  } : exposed.kind === 'dock' ? exposed.part.showPicture(exposed, part, !!canWrite, setDrawn, arrange, closePane)
+  } : exposed.kind === 'dock' ? exposed.part.showPicture(exposed, part, !!canWrite, restoreFocus, setDrawn, arrange, closePane)
     : { kind: exposed.kind, places: ALONE };
   const settled = shown && (!page || current || failure)
     ? Object.fromEntries(Object.entries(shown.places).filter(([pane]) => pane === MAIN_PANE || ids.includes(pane)))
@@ -256,7 +186,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   const dockCommitted = () => !dock || failure !== null || committed.current === dock;
   const reveal = (pane: HTMLElement, focused?: Element) => {
     if (!scrolls || !dock || !area.current) return;
-    dock.part.revealForFocus(area.current, layoutFocus?.current?.pending ?? null, pane, focused);
+    dock.part.revealPane(area.current, pane, focused);
   };
 
   /** The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. */
@@ -299,7 +229,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   if ((mainVisible || earlyMain) && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const liveDock = shown?.kind === 'dock' ? shown : null;
   return {
-    shown, loseFocus, onPersonActs, picture: exposed, dockPart: dock?.part, dockCommitted,
+    shown, loseFocus, onPersonActs, picture: exposed,
     loading,
     skipToContent: (cover: HTMLElement | null) => {
       if (cover) {
@@ -325,7 +255,7 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
     dock: part && dock && !dock.fitted && shownTab && menuId && createElement(ShellBoundary, {
       onFailure: onDockBroke,
       children: createElement(part.TabDock, {
-        tab, shownTab, drawing: dock, hidden: !liveDock, working, onShown: () => { committed.current = dock; },
+        tab, shownTab, drawing: dock, hidden: !liveDock, working, restoreFocus, onShown: () => { committed.current = dock; },
         menus: [{ pane: MAIN_PANE, menuId }, ...(mainTab?.sides ?? []).map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))],
         onMaximized: liveDock?.onMaximized ?? ignoreLayoutWrite, onArrange: liveDock?.writeDock,
         onWork: onWork ?? ignoreLayoutWrite, onClose: liveDock?.closePane ?? ignoreLayoutWrite,
