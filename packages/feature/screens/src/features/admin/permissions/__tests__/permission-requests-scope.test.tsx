@@ -4,6 +4,7 @@
 import { declaredCapabilitiesKey } from '../../../../lib/api/declared-capabilities';
 import type { AdminPermissionRequestRow } from '../../../../lib/api/permission-reads';
 import { permissionScopeCandidatesKey } from '../../../../lib/api/permission-scope-candidates';
+import { permissionRequestAdminDetailKey } from '../../../../lib/api/permission-admin';
 import {
   scopeAdminCoveredDetailBody,
   scopeAdminDetailBody,
@@ -42,6 +43,7 @@ vi.mock('../../../../lib/api/me', () => ({
 }));
 
 import { PermissionRequestDetail } from '../permission-request-detail.js';
+import { PermissionRequestBatchDetail } from '../permission-request-batch-detail';
 import { PermissionRequestsScreen } from '../permission-requests-screen.js';
 
 const SITE_ROW = scopeAdminRowBody('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', 'site', 'SITE-A');
@@ -173,6 +175,15 @@ describe('review console — Site·공정 requests', () => {
 
 const APPROVAL_REASON = '검토를 마쳤습니다.';
 const APPROVAL_SCOPE_FAILURE = 'Site·공정 후보를 불러오지 못했습니다.';
+const PICK_DECISION = '결정을 선택하세요';
+
+function withoutSite(detail: ReturnType<typeof scopeAdminDetailBody>) {
+  return {
+    ...detail,
+    approval_scope_candidates: [],
+    allowed_actions: detail.allowed_actions.filter(action => action !== 'approve'),
+  };
+}
 
 async function openSiteApproval(narrow: boolean) {
   const detail = scopeAdminDetailBody(SITE_ROW);
@@ -195,24 +206,24 @@ async function openSiteApproval(narrow: boolean) {
   }
   const submit = screen.getByTestId('permission-decision-submit');
   expect(submit).toBeEnabled();
-  return { client, submit, scope, reason, user, dropSite: () => view.rerender(wrap({ ...detail, approval_scope_candidates: [] })) };
+  return {
+    client, submit, scope, reason, user,
+    dropSite: () => view.rerender(wrap(withoutSite(detail))),
+    restoreSite: () => view.rerender(wrap(detail)),
+    dropCandidates: () => view.rerender(wrap({ ...detail, approval_scope_candidates: [] })),
+  };
 }
 
 it.each([
   ['failed read', APPROVAL_SCOPE_FAILURE, 'Site SITE-A · 공정 RA2'],
   ['room removed', '공정을 선택하세요.', '공정 선택'],
-  ['Site removed from the detail', '선택한 승인 범위를 더 이상 사용할 수 없습니다. 승인 범위를 다시 선택하세요.', '공정 선택'],
 ] as const)('holds a narrowed approval after %s', async (change, notice, choice) => {
-  const { client, submit, scope, reason, user, dropSite } = await openSiteApproval(true);
-  if (change === 'Site removed from the detail') {
-    dropSite();
-  } else {
-    const sites = scopeCandidatesBody().sites.map(site => ({ ...site, rooms: site.rooms.filter(room => room.room !== 'RA2') }));
-    vi.mocked(fetch).mockResolvedValueOnce(change === 'failed read'
-      ? new Response('{}', { status: 500 })
-      : Response.json({ sites }));
-    await act(async () => { await client.invalidateQueries({ queryKey: permissionScopeCandidatesKey }); });
-  }
+  const { client, submit, scope, reason, user } = await openSiteApproval(true);
+  const sites = scopeCandidatesBody().sites.map(site => ({ ...site, rooms: site.rooms.filter(room => room.room !== 'RA2') }));
+  vi.mocked(fetch).mockResolvedValueOnce(change === 'failed read'
+    ? new Response('{}', { status: 500 })
+    : Response.json({ sites }));
+  await act(async () => { await client.invalidateQueries({ queryKey: permissionScopeCandidatesKey }); });
   await waitFor(() => expect(scope).toHaveTextContent(choice));
   if (change === 'failed read') expect(await screen.findByRole('alert')).toHaveTextContent(notice);
   await user.click(submit);
@@ -226,6 +237,118 @@ it.each([
     await waitFor(() => expect(submit).toBeEnabled());
     expect(scope).toHaveTextContent(choice);
   }
+});
+
+it('holds a narrowed approval after Site removed from the detail', async () => {
+  const { submit, scope, reason, user, dropSite } = await openSiteApproval(true);
+  scope.focus();
+  dropSite();
+  // Run the review's write sequence if the old scope picker survives.
+  if (scope.isConnected) {
+    await user.keyboard('{Enter}');
+    const wholeSite = screen.queryByRole('option', { name: 'Site SITE-A 전체' });
+    if (wholeSite) await user.click(wholeSite);
+    else await user.keyboard('{Escape}');
+  } else {
+    await waitFor(() => expect(screen.getByTestId('permission-decision-section')).toHaveFocus());
+  }
+  await user.click(submit);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.queryByRole('radio', { name: '승인' })).not.toBeInTheDocument();
+  expect(scope).not.toBeInTheDocument();
+  expect(screen.queryByTestId('permission-approval-expiration')).not.toBeInTheDocument();
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAccessibleName(PICK_DECISION);
+  expect(reason).toHaveValue(APPROVAL_REASON);
+
+  for (const name of ['거절', '추가 정보 요청']) {
+    await user.click(screen.getByRole('radio', { name }));
+    await user.clear(reason);
+    await user.click(submit);
+  }
+  expect(mocks.mutate).not.toHaveBeenCalled();
+});
+
+it('restores the picked approval and its draft when the same detail offers it again', async () => {
+  const { scope, reason, submit, user, dropSite, restoreSite } = await openSiteApproval(true);
+  await user.click(screen.getByRole('radio', { name: /^만료 없음$/ }));
+  reason.focus();
+  dropSite();
+  expect(reason).toHaveFocus();
+  expect(scope).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '패널 닫기' }));
+  await user.click(screen.getByRole('button', { name: '계속 작성' }));
+  restoreSite();
+  expect(screen.getByRole('radio', { name: '승인' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: /^만료 없음$/ })).toBeChecked();
+  expect(screen.getByRole('combobox', { name: '승인 범위' })).toHaveTextContent('Site SITE-A · 공정 RA2');
+  expect(reason).toHaveValue(APPROVAL_REASON);
+  await user.click(submit);
+  expect(mocks.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    action: 'approve',
+    reason: APPROVAL_REASON,
+    grantedScope: { site: 'SITE-A', room: 'RA2' },
+  }));
+});
+
+it.each([false, true])('blocks Site approval with no detail candidate (narrowed: %s)', async narrow => {
+  const { submit, scope, user, dropCandidates } = await openSiteApproval(narrow);
+  dropCandidates();
+  if (scope.isConnected) {
+    scope.focus();
+    await user.keyboard('{Enter}');
+    const wholeSite = screen.queryByRole('option', { name: 'Site SITE-A 전체' });
+    if (wholeSite) await user.click(wholeSite);
+    else await user.keyboard('{Escape}');
+    expect(wholeSite === null).toBe(true);
+  }
+  await user.click(submit);
+  expect(submit).toBeDisabled();
+  expect(mocks.mutate).not.toHaveBeenCalled();
+});
+
+it('only submits the batch approval while current rows offer it and sends the current approvable IDs', async () => {
+  const batch = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const rows = [SITE_ROW, ROOM_ROW].map(row => ({ ...row, batch_id: batch }));
+  const items = rows.map(scopeAdminDetailBody);
+  const [first, second] = items;
+  if (!first || !second) throw new Error('Expected two batch details');
+  vi.mocked(fetch).mockImplementation(async input => {
+    const item = items.find(detail => String(input).endsWith(detail.id));
+    return item ? Response.json(item) : new Response('not mocked', { status: 500 });
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <PermissionRequestBatchDetail rows={rows} id={batch} managedSystemNames={{}} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('radio', { name: '승인' }));
+  const submit = screen.getByTestId('permission-decision-submit');
+  const reason = screen.getByRole('textbox', { name: /사유/ });
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+  act(() => {
+    for (const item of items) client.setQueryData(permissionRequestAdminDetailKey(item.id), withoutSite(item));
+  });
+  await waitFor(() => expect(screen.queryByRole('radio', { name: '승인' })).not.toBeInTheDocument());
+  await user.click(submit);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAccessibleName(PICK_DECISION);
+  await user.click(screen.getByRole('button', { name: '패널 닫기' }));
+  await user.click(screen.getByRole('button', { name: '계속 작성' }));
+  act(() => { client.setQueryData(permissionRequestAdminDetailKey(second.id), second); });
+  expect(await screen.findByRole('radio', { name: '승인' })).toBeChecked();
+  expect(screen.getAllByRole('checkbox').filter(box => box.getAttribute('aria-checked') === 'true')).toHaveLength(1);
+  fireEvent.change(reason, { target: { value: APPROVAL_REASON } });
+  await user.click(submit);
+  expect(mocks.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    action: 'approve',
+    reason: APPROVAL_REASON,
+    batch: expect.objectContaining({ approveIds: [second.id] }),
+  }));
 });
 
 it('approves the whole requested Site when the narrowing-options read fails', async () => {
