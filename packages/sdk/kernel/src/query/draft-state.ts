@@ -2,7 +2,7 @@ import { decodePageConditions, PageConditionError } from './page-conditions';
 import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './condition-preset';
 import { useLayoutEffect } from 'react';
 import { buildQuery, calendarPeriod, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, missingRequiredContext, pageConditionKeys, parseQuery, sameGlobal, shift, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair, type PlatformAdapter, type Session } from '@ap/contracts';
-import { createHistoryState, deriveScreenHistory, useScreenHistoryEffects, canonicalHistoryQuery, historyChanged, historyFailed, historyOwner } from './query-history';
+import { createHistoryState, deriveScreenHistory, useScreenHistoryEffects, canonicalHistoryQuery, historyChanged } from './query-history';
 import { queryHistoryId, type QueryHistoryStore, type QueryHistoryKey, type QueryHistoryEntry } from '@ap/contracts';
 import { classifyMetricInit } from '../registry/metric-init';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
@@ -13,6 +13,7 @@ import { firstDrillProblem, hasDrillBasis } from '../context/drillReset';
 import { parseAnalysisSelection } from '../context/analysisSelectionCodec';
 import type { QueryDraft, QueryMissing } from './query-draft';
 import type { ScopeState } from '../platform/platform';
+import type { ScreenVisit } from '../platform/visit';
 import type { HostPlatform } from '../platform/types';
 import { QUERY_TARGET_LABEL } from '../i18n';
 import { shallowEqual } from '../stable';
@@ -80,6 +81,7 @@ export function createTabDrafts() {
 }
 
 export type DraftInputs = {
+  visit: ScreenVisit;
   hiddenKeys: readonly string[];
   history?: QueryHistoryStore; revision: number; currentRevision: () => number; allowed: boolean;
   store?: DraftStore; menu: MenuEntry | null; identity: string; session: Session; url: string;
@@ -235,8 +237,7 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
       const event = pending.record;
       void Promise.resolve().then(async () => {
         if (input.adapter.session() !== input.session) return;
-        const owner = historyOwner(store.history);
-        try { await event.port.record(event.key, event.entry); historyChanged(event.port, event.key); } catch { historyFailed(store.history, owner); }
+        try { await event.port.record(event.key, event.entry); historyChanged(event.port, event.key); } catch { historyState.refused(); }
       });
     }
   }

@@ -1,9 +1,10 @@
+import { Activity, StrictMode, useState } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildQuery, defineEndpoint, emptyGlobal, groupId, spaceId, type QueryHistoryEntry, type QueryHistoryStore } from '@ap/contracts';
 import { useMenuQuery } from '../query';
-import { PlatformProvider, useHostPlatform } from '../../platform/platform';
+import { PaneQueryDraftProvider, PaneScreenProvider, PlatformProvider, useHostPlatform } from '../../platform/platform';
 import { historyChanged, useQueryHistory } from '../query-history';
 import { createRegistry } from '../../registry/registry';
 import { noContext, testAdapter, testSession, testSpace } from '../../testing';
@@ -27,6 +28,7 @@ async function open(scope = 'MEM', mem = [saved('MEM', 'mem-1', 2), saved('MEM',
   const held = { reads: [] as Call[], records: [] as Call[], removes: [] as Call[], clears: [] as Call[] };
   let free = true;
   let scopeAnswer: Promise<void> | null = null;
+  let checks = 0;
   const grant = { rooms: ['PHOTO'] };
   const listeners = new Set<() => void>();
   let session = testSession(['platform:view']);
@@ -40,13 +42,14 @@ async function open(scope = 'MEM', mem = [saved('MEM', 'mem-1', 2), saved('MEM',
     clear: ({ scopeId }) => hold(held.clears, scopeId, () => undefined),
   };
   window.history.replaceState(null, '', '/' + buildQuery(global(scope)));
-  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, validateScope: async () => { await scopeAnswer; return { status: 'valid', grantedRooms: grant.rooms }; } })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, validateScope: async () => { checks++; await scopeAnswer; return { status: 'valid', grantedRooms: grant.rooms }; } })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
   await waitFor(() => expect(screen.scope.status).toBe('valid'));
   await act(async () => { history.open(); });
   await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: (lists[scope] ?? []).map(row => row.id) }));
   free = false;
   return {
     held, grant,
+    checked: () => checks,
     /** The same Scope is validated again; the answer waits for the returned function. */
     recheck: async () => {
       let answer!: () => void;
@@ -211,4 +214,168 @@ it('a failure told while a row is being restored does not stop it (#5092)', asyn
   act(() => { restored = history.restore(row); });
   await call.settle('fail');
   expect(await restored).toBe(true);
+});
+
+describe('an action and its failure belong to the visit they came from (#5092)', () => {
+  it.each(['record', 'remove', 'clear'] as const)('a refused %s is not told after Back to the same address', async write => {
+    const page = await open();
+    // An Apply writes its own entry; the others need one more entry of this address to come back from.
+    if (write !== 'record') await act(async () => { window.history.pushState(window.history.state, '', window.location.href); window.dispatchEvent(new PopStateEvent('popstate')); });
+    const call = await start(page, write);
+    const { visit } = screen;
+    await act(async () => {
+      if (write === 'record') window.dispatchEvent(new PopStateEvent('popstate'));
+      else await new Promise<void>(resolve => { window.addEventListener('popstate', () => { resolve(); }, { once: true }); window.history.back(); });
+    });
+    expect(visit.isCurrent()).toBe(false);
+    await call.settle('fail');
+    expect(shown()).toEqual({ status: 'ready', rows: ['mem-1', 'mem-2'] });
+  });
+
+  it.each(['remove', 'clear'] as const)('a held %s of an earlier visit sends nothing', async write => {
+    const page = await open();
+    const old = history;
+    await page.go('DIE');
+    await page.go('MEM');
+    await last(page.held.reads).settle('ok');
+    await act(async () => { void (write === 'remove' ? old.remove('mem-1') : old.clear()); });
+    expect(write === 'remove' ? page.held.removes : page.held.clears).toHaveLength(0);
+  });
+
+  it('a held restore takes no row of the next answer about the Scope, and asks nothing for it', async () => {
+    const page = await open('MEM', [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')]);
+    const { restore } = history;
+    const answer = await page.recheck();
+    const [row] = history.entries;
+    if (!row) throw new Error('no row');
+    const asked = page.checked();
+    await act(async () => { expect(await restore(row)).toBe(false); });
+    expect(page.checked()).toBe(asked);
+    await answer();
+    expect(screen.queryDraft.draft.page).toEqual([]);
+  });
+});
+
+it('opening joins the first read, and opening again tries a failed one again (#5092)', async () => {
+  const reads: ((how: 'ok' | 'fail') => void)[] = [];
+  const session = testSession(['platform:view']);
+  const store: QueryHistoryStore = { list: () => new Promise((resolve, reject) => { reads.push(how => { if (how === 'ok') resolve([saved('MEM', 'a', 2), saved('MEM', 'b')]); else reject(new Error('refused')); }); }), record: async () => {}, remove: async () => {}, clear: async () => {} };
+  window.history.replaceState(null, '', '/' + buildQuery(global('MEM')));
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: [] }) })} queryHistory={store}><Probe /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(screen.scope.status).toBe('valid'));
+  const before = reads.length;
+  await act(async () => { history.open(); });
+  expect(reads).toHaveLength(before);
+  await act(async () => { reads.forEach(answer => { answer('fail'); }); });
+  expect(shown()).toEqual({ status: 'unavailable', rows: [] });
+  await act(async () => { history.open(); });
+  expect(reads).toHaveLength(before + 1);
+  await act(async () => { reads.at(-1)?.('ok'); });
+  await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['a', 'b'] }));
+});
+
+type Seen = { history: ReturnType<typeof useQueryHistory>; screen: ReturnType<typeof useHostPlatform> };
+type Side = 'first' | 'second';
+const statuses = (seen: Seen) => seen.history.entries.map(row => row.status);
+
+describe('two providers of one pane share the stored rows and nothing else (#5092)', () => {
+  /** The body of a board pane and its Context bar: one draft store, two answers about the Scope. `validate` gets the number of the call. */
+  async function pane(validate: (call: number) => Promise<string[]>) {
+    let calls = 0;
+    const seen: Partial<Record<Side, Seen>> = {};
+    let show!: (first: boolean) => void;
+    const session = testSession(['platform:view']);
+    const store: QueryHistoryStore = { list: async () => [saved('MEM', 'photo', 2, ['PHOTO']), saved('MEM', 'plain')], record: async () => {}, remove: async () => {}, clear: async () => {} };
+    const shownScreen = { menuId: 'home', params: {}, query: buildQuery(global('MEM')) };
+    function Watch({ side }: { side: Side }) { seen[side] = { history: useQueryHistory(), screen: useHostPlatform() }; return null; }
+    function Two() {
+      const [first, setFirst] = useState(true);
+      show = setFirst;
+      const one = (side: Side) => <PaneScreenProvider paneId="p" screen={shownScreen} onChange={() => {}} onLeave={() => {}}><Watch side={side} /></PaneScreenProvider>;
+      return <PaneQueryDraftProvider screens={{ p: shownScreen }}>{first && one('first')}{one('second')}</PaneQueryDraftProvider>;
+    }
+    window.history.replaceState(null, '', '/' + buildQuery(global('MEM')));
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session, validateScope: async () => ({ status: 'valid', grantedRooms: await validate(++calls) }) })} queryHistory={store}><Two /></PlatformProvider></I18nProvider>);
+    const of = (side: Side) => { const now = seen[side]; if (!now) throw new Error(`no ${side}`); return now; };
+    const scopes = () => [of('first').screen.scope.status, of('second').screen.scope.status];
+    await waitFor(() => { expect(scopes()).not.toContain('validating'); expect(of('second').history.status).toBe('ready'); });
+    return {
+      of, scopes,
+      open: (side: Side) => act(async () => { of(side).history.open(); }),
+      show: (first: boolean) => act(async () => { show(first); }),
+    };
+  }
+  const refuseFirst = async (call: number) => { if (call === 1) throw new Error('network'); return ['PHOTO']; };
+  const sides = (page: Awaited<ReturnType<typeof pane>>): { valid: Side; refused: Side } => page.scopes()[0] === 'valid' ? { valid: 'first', refused: 'second' } : { valid: 'second', refused: 'first' };
+
+  it('a provider whose Scope was refused does not decide for the other', async () => {
+    const page = await pane(refuseFirst);
+    expect(page.scopes().sort()).toEqual(['error', 'valid']);
+    const { valid } = sides(page);
+    await page.open(valid);
+    await waitFor(() => expect(statuses(page.of(valid))).toEqual(['ready', 'ready']));
+  });
+
+  it('each keeps what its own answer found when both check', async () => {
+    const page = await pane(refuseFirst);
+    const { valid, refused } = sides(page);
+    await page.open(refused);
+    await waitFor(() => expect(statuses(page.of(refused))).toEqual(['unavailable', 'unavailable']));
+    await page.open(valid);
+    await waitFor(() => expect(statuses(page.of(valid))).toEqual(['ready', 'ready']));
+    expect(statuses(page.of(refused))).toEqual(['unavailable', 'unavailable']);
+  });
+
+  it('one that leaves during a check that never ends does not stop the other', async () => {
+    let hold = false;
+    const page = await pane(async () => { if (hold) await new Promise(() => {}); return ['PHOTO']; });
+    hold = true;
+    await page.open('first');
+    hold = false;
+    await page.show(false);
+    await page.open('second');
+    await waitFor(() => expect(statuses(page.of('second'))).toEqual(['ready', 'ready']));
+  });
+
+  it('one that comes back after a room was taken away shows no value of that room', async () => {
+    let rooms = ['PHOTO'];
+    const page = await pane(async () => rooms);
+    await page.open('first');
+    await waitFor(() => expect(statuses(page.of('first'))).toEqual(['ready', 'ready']));
+    await page.show(false);
+    rooms = [];
+    await page.show(true);
+    await waitFor(() => expect(page.of('first').screen.scope).toMatchObject({ status: 'valid', grantedRooms: [] }));
+    await page.open('first');
+    await waitFor(() => expect(statuses(page.of('first'))).toEqual(['unavailable', 'ready']));
+  });
+});
+
+it.each(['Strict Mode', 'a hidden screen shown again'] as const)('a menu without a Scope checks and restores its rows under %s (#5092)', async how => {
+  const session = testSession(['platform:view']);
+  let setMode!: (mode: 'visible' | 'hidden') => void;
+  const free = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: menu.label, icon: House, space: spaceId('mars') }], menus: [{ ...menu, requiresScope: false }] });
+  const values = { ...global('MEM'), scopeId: null };
+  const row = (id: string, lastAppliedAt: number): QueryHistoryEntry => ({ id, query: buildQuery(values, [['filter', id]]), schemaVersion: 1, count: 1, lastAppliedAt });
+  const store: QueryHistoryStore = { list: async () => [row('a', 2), row('b', 1)], record: async () => {}, remove: async () => {}, clear: async () => {} };
+  const shownScreen = { menuId: 'home', params: {}, query: buildQuery(values) };
+  function One() {
+    const [mode, set] = useState<'visible' | 'hidden'>('visible');
+    setMode = set;
+    return <Activity mode={mode}><PaneQueryDraftProvider screens={{ p: shownScreen }}><PaneScreenProvider paneId="p" screen={shownScreen} onChange={() => {}} onLeave={() => {}}><Probe /></PaneScreenProvider></PaneQueryDraftProvider></Activity>;
+  }
+  window.history.replaceState(null, '', '/' + buildQuery(values));
+  const tree = <I18nProvider><PlatformProvider registry={free} adapter={testAdapter({ session: () => session })} queryHistory={store}><One /></PlatformProvider></I18nProvider>;
+  render(how === 'Strict Mode' ? <StrictMode>{tree}</StrictMode> : tree);
+  const openRows = async () => { await act(async () => { history.open(); }); await waitFor(() => expect(shown()).toEqual({ status: 'ready', rows: ['a', 'b'] })); };
+  await act(async () => {});
+  await openRows();
+  if (how !== 'Strict Mode') {
+    await act(async () => { setMode('hidden'); });
+    await act(async () => { setMode('visible'); });
+    await openRows();
+  }
+  const [first] = history.entries;
+  if (!first) throw new Error('no row');
+  await act(async () => { expect(await history.restore(first)).toBe(true); });
 });
