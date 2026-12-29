@@ -20,7 +20,7 @@ import { createVocUpdateTriageCommands } from './commands/update-triage.js';
 import type { VocEmbeddingEnqueuer } from './embedding/enqueue.js';
 import type { VocReadService } from './read-service.js';
 import type { ReporterFacingStatus } from './transitions.js';
-import type { RoleLevel } from '@ap/feature-shared';
+import type { RoleLevel, VocScreenContext } from '@ap/feature-shared';
 
 export interface CreateVocActor {
   role_level?: RoleLevel;
@@ -51,6 +51,7 @@ export interface VocEnvelope {
   owner_team_id?: string | null;
   source_context: VocSourceContext;
   trace_id?: string | null;
+  screen_context?: VocScreenContext | null;
   created_at: string;
   updated_at: string;
   next_actions: never[];
