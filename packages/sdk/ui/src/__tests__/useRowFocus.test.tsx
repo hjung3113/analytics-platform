@@ -276,12 +276,12 @@ describe('useRowFocus (#5063)', () => {
       return <>{rows.map(row => <button key={row} type="button" ref={control} aria-label={`remove ${row}`} aria-controls={asking === row ? 'ask' : undefined} />)}
         {asking && <div id="ask"><button type="button">yes</button><button type="button">no</button></div>}</>;
     }
-    const view = render(<Asked rows={['a', 'b', 'c']} asking="b" />);
+    const view = render(<Asked rows={['a', 'b', 'c', 'd']} asking="b" />);
     button('yes').focus();
-    await act(async () => { view.rerender(<Asked rows={['a', 'c']} asking="b" />); });
+    await act(async () => { view.rerender(<Asked rows={['a', 'c', 'd']} asking="b" />); });
     expect(focused()).toBe('yes');
     act(does);
-    await act(async () => { view.rerender(<Asked rows={['a', 'c']} asking={null} />); });
+    await act(async () => { view.rerender(<Asked rows={['a', 'c', 'd']} asking={null} />); });
     if (target) expect(focused()).toBe(target);
     else expect(document.activeElement).toBe(document.body);
   });
