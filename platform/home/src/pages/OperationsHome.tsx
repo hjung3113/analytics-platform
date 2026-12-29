@@ -6,7 +6,7 @@ import { groupHomeSpaces, type HomeLauncherGroup, type HomeLauncherSpaceNames } 
 import { noticesEndpoint } from '../endpoints';
 import { dismissNotice, useDismissedNotices } from './dismissed-notices';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { Button, cn, InfoTip, isFocusUnclaimed } from '@ap/ui';
+import { Button, cn, InfoTip, useRowFocus } from '@ap/ui';
 
 /** Platform home (ADR-0102, 15 §3.1): personal work, system rows and notices. */
 const NO_LAUNCHER_GROUPS: readonly HomeLauncherGroup[] = [];
@@ -44,25 +44,8 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
     return space ? tx(space.label) : m('operationsHomePlatform');
   };
 
-  // 06 §26 (#398): the row's remove button disappears with the row it removes. Only from that
-  // button's own click, while focus is still on it, focus goes to the next row's remove button,
-  // else the previous row's, else the empty-state paragraph. The header star removes rows without
-  // disappearing itself, so a list-level effect would steal focus from it — no effect.
-  function removeFavoriteRow(menuId: string, button: HTMLButtonElement) {
-    const row = button.closest('li');
-    const neighbor = row?.nextElementSibling ?? row?.previousElementSibling ?? null;
-    const target = neighbor?.querySelector<HTMLButtonElement>('button') ?? null;
-    const hadFocus = document.activeElement === button;
-    toggleFavorite(menuId);
-    if (!hadFocus) return;
-    if (target) target.focus();
-    else requestAnimationFrame(() => { // the empty state mounts after the state update
-      const active = document.activeElement;
-      // Focus is still where the click left it (the removed button, or BODY after it unmounted); otherwise the user moved it.
-      if (!isFocusUnclaimed() && active !== button) return;
-      noFavoritesRef.current?.focus();
-    });
-  }
+  // 06 §26 (#398): only a remove button that had the focus hands it over; the header star removes rows without disappearing itself.
+  const removeControl = useRowFocus(noFavoritesRef);
 
   const launcherSections = groupHomeSpaces(launcherGroups, accessibleSpaces);
   const todoRef = useRef<HTMLDivElement>(null);
@@ -152,7 +135,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
               </PlatformLink>
               <span className="shrink-99 truncate text-xs row-meta">{affiliation(menu)}</span>
               <Button type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label={t('removeFavorite')} title={t('removeFavorite')}
-                onClick={event => removeFavoriteRow(menu.id, event.currentTarget)}><X className="size-3.5" aria-hidden /></Button>
+                ref={removeControl} onClick={() => toggleFavorite(menu.id)}><X className="size-3.5" aria-hidden /></Button>
             </li>)}</ul>}
         </Panel>
       </div>
