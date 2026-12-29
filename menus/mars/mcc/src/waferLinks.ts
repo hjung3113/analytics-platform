@@ -1,4 +1,4 @@
-/** Pure MCC wafer reads: the visit list, one chunk of wafer links, one visit-motions batch, and Module stays (#4934, #4922). */
+/** Pure MCC wafer reads: the visit list, one chunk of wafer links, and one visit-motions batch (#4934, #4922). */
 import { isValidColumnarRows, type ColumnarRows } from '@ap/contracts';
 import type { TimelineChunk } from '@ap/components';
 import {
@@ -6,7 +6,6 @@ import {
   MCC_WAFER_LINKS_DICTIONARY,
   MCC_WAFER_VISITS_DICTIONARY,
   mccVisitIdsProblem,
-  type MccBarRow,
   type MccVisitMotionRowType,
   type MccWaferVisitRow,
   type MccWaferVisitState,
@@ -219,66 +218,6 @@ export function decodeMccWaferLinks(rows: ColumnarRows, bars: MccLinkBars, visit
   return { kind: 'links', links: { barCount, state, visitOffset, visitOf } };
 }
 
-export type MccStayBar = Pick<MccBarRow, 'id' | 'start' | 'end' | 'fromId' | 'toId'>;
-export type MccStayGap = { readonly from: number; readonly to: number; readonly moduleId: string | null };
-
-export type MccModuleStay = {
-  /** `stay`: the source's transfers confirm the wafer was in `moduleId` from `from` to `to`; `unknown`: something between could hide a leave and a return. */
-  readonly state: 'stay' | 'unknown';
-  /** null when the arriving and the leaving transfer name different Modules. */
-  readonly moduleId: string | null;
-  /** End of the transfer that brought the wafer; null when the period cut it away. */
-  readonly from: number | null;
-  /** Start of the transfer that took the wafer; null when the period cut it away. */
-  readonly to: number | null;
-  /** `to - from` in ms, only for a confirmed stay between two received transfers. */
-  readonly ms: number | null;
-};
-
-/**
- * Builds the Module stays of one visit from its transfer bars, in `start`, `id` order (a bar received in two chunks counts once).
- * A stay runs from the transfer whose `toId` is the Module to the next one whose `fromId` is it; coming back is a new stay.
- * Between transfers that do not meet nothing is built and the stretch is returned as unknown, as is a stay with a `gap` or `unknown` row of
- * its Module, or a transfer through it whose link is unknown, in between. A stay that misses one transfer at the period's start or end has no length.
- */
-export function mccModuleStays(bars: readonly MccStayBar[], gaps: readonly MccStayGap[], unknownTransfers: readonly MccStayBar[]): MccModuleStay[] {
-  const transfers: { id: string; start: number; end: number; fromId: string; toId: string }[] = [];
-  const seen = new Set<string>();
-  for (const bar of bars) {
-    if (bar.id === null || bar.fromId === null || bar.toId === null || seen.has(bar.id)) continue;
-    seen.add(bar.id);
-    transfers.push({ id: bar.id, start: bar.start, end: bar.end, fromId: bar.fromId, toId: bar.toId });
-  }
-  if (transfers.length === 0) return [];
-  transfers.sort((a, b) => a.start - b.start || compareCodeUnits(a.id, b.id));
-
-  const between = (
-    arriving: { id: string; start: number; end: number; fromId: string; toId: string },
-    leaving: { id: string; start: number; end: number; fromId: string; toId: string },
-  ): MccModuleStay => {
-    if (arriving.toId !== leaving.fromId || leaving.start < arriving.end) {
-      return { state: 'unknown', moduleId: null, from: arriving.end, to: leaving.start, ms: null };
-    }
-    const moduleId = arriving.toId;
-    const hidden =
-      gaps.some(gap => (gap.moduleId === null || gap.moduleId === moduleId) && gap.from < leaving.start && gap.to > arriving.end) ||
-      unknownTransfers.some(bar => (bar.fromId === moduleId || bar.toId === moduleId) && bar.start < leaving.start && bar.end > arriving.end);
-    return { state: hidden ? 'unknown' : 'stay', moduleId, from: arriving.end, to: leaving.start, ms: hidden ? null : leaving.start - arriving.end };
-  };
-
-  const first = transfers[0];
-  const last = transfers[transfers.length - 1];
-  if (!first || !last) return [];
-  const stays: MccModuleStay[] = [{ state: 'stay', moduleId: first.fromId, from: null, to: first.start, ms: null }];
-  for (let i = 1; i < transfers.length; i++) {
-    const prev = transfers[i - 1];
-    const curr = transfers[i];
-    if (prev && curr) stays.push(between(prev, curr));
-  }
-  stays.push({ state: 'stay', moduleId: last.toId, from: last.end, to: null, ms: null });
-  return stays;
-}
-
 /** Codes of `MccVisitMotionRowType` in `MccVisitMotions.type`. */
 export const MCC_VISIT_MOTION_TYPE = { bar: 0, unlinked: 1, gap: 2, unknown: 3 } as const;
 const VISIT_MOTION_TYPES: Record<MccVisitMotionRowType, number> = {
@@ -293,19 +232,24 @@ export type MccVisitMotions = {
   readonly visitIds: readonly string[];
   /** Index into `visitIds` by `visitId`. */
   readonly visitIndexOf: ReadonlyMap<string, number>;
-  /** Total decoded rows (bars + unlinked + gaps + unknowns). */
+  /** Requested visit IDs (in requested order) that received no `bar` row ("읽지 못함"). */
+  readonly missing: readonly string[];
+  /** Total decoded rows (bars + shared not-known rows + per-visit holes). */
   readonly rowCount: number;
   /** Per-visit CSR slices of bar rows (`type === bar`) in `start`, `id` order: `barRows[barOffset[v] .. barOffset[v + 1])`. */
   readonly barOffset: Uint32Array;
   /** Row indices into the typed columns for each visit's own bars. */
   readonly barRows: Uint32Array;
-  /** Per-visit CSR slices of not-known rows (`unlinked`, `gap`, `unknown`) in `start`, `id` order. */
-  readonly notKnownOffset: Uint32Array;
-  /** Row indices into the typed columns for each visit's not-known intervals. */
+  /** Per-visit CSR slices of declared hole rows (`type === unknown`, `visitId !== null`, `moduleId === null`) in `start` order. */
+  readonly holeOffset: Uint32Array;
+  /** Row indices into the typed columns for each visit's declared holes. */
+  readonly holeRows: Uint32Array;
+  /** Row indices into the typed columns for shared (`visitId === null`) not-known rows (`unlinked`, `gap`, `unknown`) in `start`, `id` order. */
   readonly notKnownRows: Uint32Array;
-  /** Typed columns of length `rowCount` (no object per bar). */
+  /** Typed columns of length `rowCount` (no object per bar or not-known row). */
   readonly type: Uint8Array;
-  readonly visitIndex: Uint16Array;
+  /** Index into `visitIds` (`0..visitIds.length - 1`) for `bar` and hole rows; `-1` for shared `visitId === null` rows. */
+  readonly visitIndex: Int16Array;
   readonly start: Float64Array;
   readonly end: Float64Array;
   readonly id: readonly (string | null)[];
@@ -323,8 +267,9 @@ export type MccVisitMotionsResult =
   | { readonly kind: 'missing_module' };
 
 /**
- * Decodes one `mcc.visitMotions` answer into typed columns with per-visit bar and not-known CSR slices.
- * Refuses malformed shape, invalid requested visits, unasked visits, out-of-order rows, duplicate `(id, visitId)` pairs,
+ * Decodes one `mcc.visitMotions` answer into typed columns with per-visit bar slices, per-visit hole slices,
+ * shared (`visitId: null`) not-known rows, and `missing` for requested visits with no bar row.
+ * Refuses malformed shape, invalid requested visits, unasked visits, out-of-order rows, duplicate or conflicting bar ids,
  * reversed times, invalid types, or invalid route/null fields without echoing values.
  * After structural checks pass, returns `{ kind: 'missing_module' }` if any non-null Module ID is absent from `summary.modules`.
  */
@@ -352,7 +297,7 @@ export function decodeMccVisitMotions(
 
   const visitCount = visitIds.length;
   const barOffset = new Uint32Array(visitCount + 1);
-  const notKnownOffset = new Uint32Array(visitCount + 1);
+  const holeOffset = new Uint32Array(visitCount + 1);
 
   if (count === 0) {
     return {
@@ -360,13 +305,15 @@ export function decodeMccVisitMotions(
       motions: {
         visitIds,
         visitIndexOf,
+        missing: [...visitIds],
         rowCount: 0,
         barOffset,
         barRows: new Uint32Array(0),
-        notKnownOffset,
+        holeOffset,
+        holeRows: new Uint32Array(0),
         notKnownRows: new Uint32Array(0),
         type: new Uint8Array(0),
-        visitIndex: new Uint16Array(0),
+        visitIndex: new Int16Array(0),
         start: new Float64Array(0),
         end: new Float64Array(0),
         id: [],
@@ -391,7 +338,7 @@ export function decodeMccVisitMotions(
   const toCol = columns.toId as Dictionary;
 
   const type = new Uint8Array(count);
-  const visitIndex = new Uint16Array(count);
+  const visitIndex = new Int16Array(count);
   const start = new Float64Array(count);
   const end = new Float64Array(count);
   const id = new Array<string | null>(count);
@@ -424,21 +371,38 @@ export function decodeMccVisitMotions(
   };
 
   const seenBarPairs = new Set<string>();
+  const seenBarIds = new Set<string>();
+  const seenUnlinkedIds = new Set<string>();
+  let sharedNotKnownCount = 0;
   let prevStart = -Infinity;
   let prevId: string | null = null;
-  let prevVisitId = '';
+  let prevVisitId: string | null = null;
 
   for (let i = 0; i < count; i++) {
-    const rawVisit = visitCol.values[visitCol.at[i] ?? -1];
-    if (!isNonBlank(rawVisit)) throw new Error(`decodeMccVisitMotions: row ${i}: visit id is missing`);
-    const vIdx = visitIndexOf.get(rawVisit);
-    if (vIdx === undefined) throw new Error(`decodeMccVisitMotions: row ${i}: visit was not requested`);
-
     const rawType = typeCol.values[typeCol.at[i] ?? -1];
     const typeCode = typeof rawType === 'string' && Object.hasOwn(VISIT_MOTION_TYPES, rawType)
       ? VISIT_MOTION_TYPES[rawType as MccVisitMotionRowType]
       : undefined;
     if (typeCode === undefined) throw new Error(`decodeMccVisitMotions: row ${i}: invalid row type`);
+
+    const rawVisit = visitCol.values[visitCol.at[i] ?? -1];
+    let rowVisit: string | null = null;
+    let vIdx = -1;
+    if (typeCode === MCC_VISIT_MOTION_TYPE.bar) {
+      if (!isNonBlank(rawVisit)) throw new Error(`decodeMccVisitMotions: row ${i}: bar row requires a non-blank visit id`);
+      const resolved = visitIndexOf.get(rawVisit);
+      if (resolved === undefined) throw new Error(`decodeMccVisitMotions: row ${i}: visit was not requested`);
+      rowVisit = rawVisit;
+      vIdx = resolved;
+    } else if (typeCode === MCC_VISIT_MOTION_TYPE.unlinked || typeCode === MCC_VISIT_MOTION_TYPE.gap) {
+      if (rawVisit !== null) throw new Error(`decodeMccVisitMotions: row ${i}: unlinked or gap row must have null visitId`);
+    } else if (rawVisit !== null) {
+      if (!isNonBlank(rawVisit)) throw new Error(`decodeMccVisitMotions: row ${i}: hole row visit id must be non-blank or null`);
+      const resolved = visitIndexOf.get(rawVisit);
+      if (resolved === undefined) throw new Error(`decodeMccVisitMotions: row ${i}: visit was not requested`);
+      rowVisit = rawVisit;
+      vIdx = resolved;
+    }
 
     const rawStart = startCol[i];
     const rawEnd = endCol[i];
@@ -466,11 +430,25 @@ export function decodeMccVisitMotions(
       if (hasFrom && (!isNonBlank(rawFrom) || !isNonBlank(rawTo))) {
         throw new Error(`decodeMccVisitMotions: row ${i}: route module ids must be non-blank strings`);
       }
-      const pairKey = `${vIdx}\u0000${rawId}`;
-      if (seenBarPairs.has(pairKey)) {
-        throw new Error(`decodeMccVisitMotions: row ${i}: duplicate bar id and visit pair`);
+      if (typeCode === MCC_VISIT_MOTION_TYPE.bar) {
+        if (seenUnlinkedIds.has(rawId)) {
+          throw new Error(`decodeMccVisitMotions: row ${i}: bar id conflicts with unlinked row`);
+        }
+        const pairKey = `${vIdx}\u0000${rawId}`;
+        if (seenBarPairs.has(pairKey)) {
+          throw new Error(`decodeMccVisitMotions: row ${i}: duplicate bar id and visit pair`);
+        }
+        seenBarPairs.add(pairKey);
+        seenBarIds.add(rawId);
+      } else {
+        if (seenBarIds.has(rawId)) {
+          throw new Error(`decodeMccVisitMotions: row ${i}: unlinked id conflicts with bar row`);
+        }
+        if (seenUnlinkedIds.has(rawId)) {
+          throw new Error(`decodeMccVisitMotions: row ${i}: duplicate unlinked bar id`);
+        }
+        seenUnlinkedIds.add(rawId);
       }
-      seenBarPairs.add(pairKey);
       rowId = rawId;
       moduleId[i] = internModule(rawMod);
       motion[i] = internMotion(rawMotion);
@@ -482,6 +460,9 @@ export function decodeMccVisitMotions(
       if (rawId !== null) throw new Error(`decodeMccVisitMotions: row ${i}: gap or unknown row must have null id`);
       if (rawMotion !== null) throw new Error(`decodeMccVisitMotions: row ${i}: gap or unknown row must have null motion`);
       if (rawFrom !== null || rawTo !== null) throw new Error(`decodeMccVisitMotions: row ${i}: gap or unknown row must have null route`);
+      if (vIdx >= 0 && rawMod !== null) {
+        throw new Error(`decodeMccVisitMotions: row ${i}: visit-scoped unknown hole row must have null moduleId`);
+      }
       if (rawMod !== null) {
         if (!isNonBlank(rawMod)) throw new Error(`decodeMccVisitMotions: row ${i}: gap or unknown moduleId must be non-blank or null`);
         moduleId[i] = internModule(rawMod);
@@ -489,12 +470,12 @@ export function decodeMccVisitMotions(
     }
 
     if (i > 0) {
-      const cmp = rawStart - prevStart || compareNullableId(rowId, prevId) || compareCodeUnits(rawVisit, prevVisitId);
+      const cmp = rawStart - prevStart || compareNullableId(rowId, prevId) || compareNullableId(rowVisit, prevVisitId);
       if (cmp < 0) throw new Error(`decodeMccVisitMotions: row ${i}: rows are out of order`);
     }
     prevStart = rawStart;
     prevId = rowId;
-    prevVisitId = rawVisit;
+    prevVisitId = rowVisit;
 
     type[i] = typeCode;
     visitIndex[i] = vIdx;
@@ -502,8 +483,13 @@ export function decodeMccVisitMotions(
     end[i] = rawEnd;
     id[i] = rowId;
 
-    if (typeCode === MCC_VISIT_MOTION_TYPE.bar) barOffset[vIdx + 1] = (barOffset[vIdx + 1] ?? 0) + 1;
-    else notKnownOffset[vIdx + 1] = (notKnownOffset[vIdx + 1] ?? 0) + 1;
+    if (typeCode === MCC_VISIT_MOTION_TYPE.bar) {
+      barOffset[vIdx + 1] = (barOffset[vIdx + 1] ?? 0) + 1;
+    } else if (vIdx >= 0) {
+      holeOffset[vIdx + 1] = (holeOffset[vIdx + 1] ?? 0) + 1;
+    } else {
+      sharedNotKnownCount += 1;
+    }
   }
 
   // Only after every row passes structural and ordering checks: verify all referenced Modules exist in summary.
@@ -512,25 +498,32 @@ export function decodeMccVisitMotions(
     if (!knownModules.has(modId)) return { kind: 'missing_module' };
   }
 
+  const missing: string[] = [];
   for (let v = 0; v < visitCount; v++) {
+    const vid = visitIds[v];
+    if ((barOffset[v + 1] ?? 0) === 0 && vid !== undefined) missing.push(vid);
     barOffset[v + 1] = (barOffset[v + 1] ?? 0) + (barOffset[v] ?? 0);
-    notKnownOffset[v + 1] = (notKnownOffset[v + 1] ?? 0) + (notKnownOffset[v] ?? 0);
+    holeOffset[v + 1] = (holeOffset[v + 1] ?? 0) + (holeOffset[v] ?? 0);
   }
   const barRows = new Uint32Array(barOffset[visitCount] ?? 0);
-  const notKnownRows = new Uint32Array(notKnownOffset[visitCount] ?? 0);
+  const holeRows = new Uint32Array(holeOffset[visitCount] ?? 0);
+  const notKnownRows = new Uint32Array(sharedNotKnownCount);
   const barCursor = barOffset.slice(0, visitCount);
-  const notKnownCursor = notKnownOffset.slice(0, visitCount);
+  const holeCursor = holeOffset.slice(0, visitCount);
+  let sharedCursor = 0;
 
   for (let i = 0; i < count; i++) {
-    const vIdx = visitIndex[i] ?? 0;
+    const vIdx = visitIndex[i] ?? -1;
     if (type[i] === MCC_VISIT_MOTION_TYPE.bar) {
       const pos = barCursor[vIdx] ?? 0;
       barRows[pos] = i;
       barCursor[vIdx] = pos + 1;
+    } else if (vIdx >= 0) {
+      const pos = holeCursor[vIdx] ?? 0;
+      holeRows[pos] = i;
+      holeCursor[vIdx] = pos + 1;
     } else {
-      const pos = notKnownCursor[vIdx] ?? 0;
-      notKnownRows[pos] = i;
-      notKnownCursor[vIdx] = pos + 1;
+      notKnownRows[sharedCursor++] = i;
     }
   }
 
@@ -539,10 +532,12 @@ export function decodeMccVisitMotions(
     motions: {
       visitIds,
       visitIndexOf,
+      missing,
       rowCount: count,
       barOffset,
       barRows,
-      notKnownOffset,
+      holeOffset,
+      holeRows,
       notKnownRows,
       type,
       visitIndex,

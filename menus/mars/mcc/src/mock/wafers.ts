@@ -344,16 +344,16 @@ function parsePoolVisitId(equipment: string, visitId: string): { lock: string; c
   return { lock: lock!, cycle, index };
 }
 
-/** Lot visits of one pool cycle pass on the measuring equipment, or `null` if not found on `equipment`. */
-export function generatePoolLotVisits(equipment: string, visitId: string, source: MccWaferSource): MccWaferVisitRow[] | null {
+/** Lot visits of one pool cycle pass on the measuring equipment, or `[]` if not found on `equipment`. */
+export function generatePoolLotVisits(equipment: string, visitId: string, source: MccWaferSource): MccWaferVisitRow[] {
   const parsed = parsePoolVisitId(equipment, visitId);
-  if (!parsed) return null;
+  if (!parsed) return [];
   const center = parsed.cycle * source.lockCycleMs;
   const story = trace(equipment, center, center + source.lockCycleMs, source);
   const robot = story.byLock.get(parsed.lock);
   const lot = robot?.lots.get(parsed.cycle);
   const asked = lot?.[parsed.index];
-  if (!robot || !lot || !asked) return null;
+  if (!robot || !lot || !asked) return [];
   const askedRow = buildPoolVisitRow(equipment, asked, robot, story.cycleMs, null).row;
   if (askedRow.lotId === null) return [askedRow];
   const rows = lot
@@ -362,42 +362,40 @@ export function generatePoolLotVisits(equipment: string, visitId: string, source
   return rows.sort((a, b) => (a.enteredAt ?? 0) - (b.enteredAt ?? 0) || compareCodeUnits(a.visitId, b.visitId));
 }
 
-/** Whole motions of requested visits on the measuring equipment, or `null` if any visit is not found on `equipment`. */
+/**
+ * Whole motions of requested visits on the measuring equipment.
+ * Missing or cross-equipment visits are silently left out; shared `unlinked`/`gap`/`unknown` rows appear once with `visitId: null`.
+ */
 export function generatePoolVisitMotions(
   equipment: string,
   visitIds: readonly string[],
   source: MccWaferSource,
-): MccVisitMotionRow[] | null {
-  const parsed = visitIds.map(id => parsePoolVisitId(equipment, id));
-  if (parsed.some(p => p === null)) return null;
+): MccVisitMotionRow[] {
+  const parsedEntries: { visitId: string; lock: string; cycle: number; index: number }[] = [];
+  for (const visitId of visitIds) {
+    const p = parsePoolVisitId(equipment, visitId);
+    if (p) parsedEntries.push({ visitId, ...p });
+  }
+  if (parsedEntries.length === 0) return [];
   let minCycle = Infinity;
   let maxCycle = -Infinity;
-  for (const p of parsed) {
-    if (p!.cycle < minCycle) minCycle = p!.cycle;
-    if (p!.cycle > maxCycle) maxCycle = p!.cycle;
+  for (const p of parsedEntries) {
+    if (p.cycle < minCycle) minCycle = p.cycle;
+    if (p.cycle > maxCycle) maxCycle = p.cycle;
   }
   const from = minCycle * source.lockCycleMs;
   const to = (maxCycle + 2) * source.lockCycleMs;
   const story = trace(equipment, from, to, source);
 
-  const requested = new Map<string, { wafer: Wafer; leftAt: number; stays: { moduleId: string; from: number; to: number }[] }>();
-  for (let i = 0; i < visitIds.length; i++) {
-    const p = parsed[i]!;
+  const requested = new Map<string, { wafer: Wafer; leftAt: number }>();
+  for (const p of parsedEntries) {
     const robot = story.byLock.get(p.lock);
     const wafer = robot?.lots.get(p.cycle)?.[p.index];
-    if (!robot || !wafer) return null;
+    if (!robot || !wafer) continue;
     const { leftAt } = buildPoolVisitRow(equipment, wafer, robot, story.cycleMs, null);
-    const endAt = leftAt ?? to;
-    const stays: { moduleId: string; from: number; to: number }[] = [];
-    let lockSince = wafer.enteredAt;
-    for (const trip of wafer.trips) {
-      stays.push({ moduleId: wafer.lock, from: lockSince, to: trip.out });
-      stays.push({ moduleId: trip.chamber, from: trip.arrive, to: trip.leave ?? endAt });
-      lockSince = trip.back ?? endAt;
-    }
-    stays.push({ moduleId: wafer.lock, from: lockSince, to: endAt });
-    requested.set(visitIds[i]!, { wafer, leftAt: endAt, stays });
+    requested.set(p.visitId, { wafer, leftAt: leftAt ?? to });
   }
+  if (requested.size === 0) return [];
 
   let spanFrom = Infinity;
   let spanTo = -Infinity;
@@ -407,7 +405,12 @@ export function generatePoolVisitMotions(
   }
 
   const rows: MccVisitMotionRow[] = [];
+  const namedModules = new Set<string>();
+  const unlinkedCandidates: MccBarRow[] = [];
+  const gapCandidates: MccBarRow[] = [];
   const seenBar = new Set<string>();
+  const seenGap = new Set<string>();
+
   for (const chunk of splitMccChunks(spanFrom, spanTo)) {
     for (const bar of source.generateBars(equipment, chunk.fromMs, chunk.toMs)) {
       if (bar.type === 'bar' && bar.id !== null) {
@@ -417,6 +420,9 @@ export function generatePoolVisitMotions(
         if (links[0]?.state === 'wafer') {
           for (const link of links) {
             if (link.visitId !== null && requested.has(link.visitId)) {
+              if (bar.moduleId !== null) namedModules.add(bar.moduleId);
+              if (bar.fromId !== null) namedModules.add(bar.fromId);
+              if (bar.toId !== null) namedModules.add(bar.toId);
               rows.push({
                 visitId: link.visitId,
                 type: 'bar',
@@ -430,48 +436,56 @@ export function generatePoolVisitMotions(
               });
             }
           }
-        } else if (links[0]?.state === 'unknown') {
-          for (const [vid, info] of requested) {
-            const touches = info.stays.some(
-              s => (s.moduleId === bar.moduleId || s.moduleId === bar.fromId || s.moduleId === bar.toId) && bar.start < s.to && bar.end > s.from,
-            );
-            if (touches) {
-              rows.push({
-                visitId: vid,
-                type: 'unlinked',
-                id: bar.id,
-                start: bar.start,
-                end: bar.end,
-                moduleId: bar.moduleId,
-                motion: bar.motion,
-                fromId: bar.fromId,
-                toId: bar.toId,
-              });
-            }
-          }
+        } else if (links[0]?.state === 'unknown' && bar.start < spanTo && bar.end > spanFrom) {
+          unlinkedCandidates.push(bar);
         }
-      } else if (bar.type === 'gap' || bar.type === 'unknown') {
-        if (bar.start < chunk.fromMs) continue;
-        for (const [vid, info] of requested) {
-          const applies = bar.moduleId === null
-            ? bar.start < info.leftAt && bar.end > info.wafer.enteredAt
-            : info.stays.some(s => s.moduleId === bar.moduleId && bar.start < s.to && bar.end > s.from);
-          if (applies) {
-            rows.push({
-              visitId: vid,
-              type: bar.type,
-              id: null,
-              start: bar.start,
-              end: bar.end,
-              moduleId: bar.moduleId,
-              motion: null,
-              fromId: null,
-              toId: null,
-            });
-          }
+      } else if ((bar.type === 'gap' || bar.type === 'unknown') && bar.start < spanTo && bar.end > spanFrom) {
+        const gKey = `${bar.type}\u0000${bar.moduleId ?? ''}\u0000${bar.start}\u0000${bar.end}`;
+        if (!seenGap.has(gKey)) {
+          seenGap.add(gKey);
+          gapCandidates.push(bar);
         }
       }
     }
   }
-  return rows.sort((a, b) => a.start - b.start || compareNullableId(a.id, b.id) || compareCodeUnits(a.visitId, b.visitId));
+
+  for (const bar of unlinkedCandidates) {
+    const touches =
+      (bar.moduleId !== null && namedModules.has(bar.moduleId)) ||
+      (bar.fromId !== null && namedModules.has(bar.fromId)) ||
+      (bar.toId !== null && namedModules.has(bar.toId));
+    if (touches) {
+      rows.push({
+        visitId: null,
+        type: 'unlinked',
+        id: bar.id,
+        start: bar.start,
+        end: bar.end,
+        moduleId: bar.moduleId,
+        motion: bar.motion,
+        fromId: bar.fromId,
+        toId: bar.toId,
+      });
+    }
+  }
+
+  for (const bar of gapCandidates) {
+    if (bar.moduleId === null || namedModules.has(bar.moduleId)) {
+      rows.push({
+        visitId: null,
+        type: bar.type as 'gap' | 'unknown',
+        id: null,
+        start: bar.start,
+        end: bar.end,
+        moduleId: bar.moduleId,
+        motion: null,
+        fromId: null,
+        toId: null,
+      });
+    }
+  }
+
+  return rows.sort(
+    (a, b) => a.start - b.start || compareNullableId(a.id, b.id) || compareNullableId(a.visitId, b.visitId),
+  );
 }

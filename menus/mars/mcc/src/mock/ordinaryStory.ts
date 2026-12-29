@@ -43,8 +43,6 @@ const LANES: readonly Lane[] = [
 
 const LANE_BY_LOCK = new Map<string, Lane>(LANES.map(lane => [lane.lock, lane]));
 
-type StayInterval = { readonly moduleId: string; readonly from: number; readonly to: number };
-
 type SimBar = {
   readonly id: string;
   readonly start: number;
@@ -54,8 +52,10 @@ type SimBar = {
   readonly fromId: string | null;
   readonly toId: string | null;
   readonly state: 'wafer' | 'none' | 'unknown';
-  /** Wafer indices `0..24` linked when `state === 'wafer'`; `-1` means all 25 wafers of the Lot. */
+  /** Wafer indices `0..24` linked when `state === 'wafer'`; `-1` means all 25 wafers of the Lot except bits in `excludeMask`. */
   readonly waferIndex: number;
+  /** Bitmask of wafer indices excluded when `waferIndex === ALL_WAFERS`. */
+  readonly excludeMask?: number;
 };
 
 type SimVisit = {
@@ -64,10 +64,11 @@ type SimVisit = {
   readonly waferName: string | null;
   readonly lotId: string | null;
   readonly enteredAt: number;
-  readonly leftAt: number;
+  /** `null` when the wafer is still inside at the end of the data (`leftState: 'outside'`). */
+  readonly leftAt: number | null;
   readonly enteredUnknown: boolean;
   readonly leftUnknown: boolean;
-  readonly stays: readonly StayInterval[];
+  readonly stillInside: boolean;
 };
 
 type SimulatedSlot = {
@@ -144,6 +145,11 @@ function simulateSlot(
   const slotSeed = seed ^ Math.imul(slot + 17, 0x27d4eb2d) ^ Math.imul(lane.index + 1, 0x165667b1);
   // One Lot out of every 5 has a clearly longer Purge in its second stay in pmB.
   const isSlowPurgeLot = ((slot % 5) + 5) % 5 === 2;
+  // Deterministic synthetic edge cases: entry-to-first-bar hole, last-bar-to-exit hole, and a wafer still inside.
+  const slotMod9 = ((slot % 9) + 9) % 9;
+  const entryHoleWafer = slotMod9 === 3 ? 0 : -1;
+  const exitHoleWafer = slotMod9 === 4 ? 1 : -1;
+  const stillInsideWafer = ((slot % 7) + 7) % 7 === 0 ? WAFERS_PER_LOT - 1 : -1;
   const bars: SimBar[] = [];
 
   const pumpingEnd = slotStart + LOCK_PUMPING_MS;
@@ -157,6 +163,7 @@ function simulateSlot(
     toId: null,
     state: 'wafer',
     waferIndex: ALL_WAFERS,
+    excludeMask: entryHoleWafer >= 0 ? 1 << entryHoleWafer : 0,
   });
 
   // Plan each wafer's route: most take 2 stays (pmA -> pmB), ~3 take 1 stay (pmA), ~2 take 3 stays (pmA -> pmB -> pmA).
@@ -170,11 +177,6 @@ function simulateSlot(
     extraPurgeStay[w] = draw(slotSeed, w * 7 + 2, 8) === 0 ? 0 : -1;
   }
 
-  const staysByWafer: StayInterval[][] | null = needVisits
-    ? Array.from({ length: WAFERS_PER_LOT }, () => [])
-    : null;
-  const chamberStayFrom: Record<string, number> = {};
-
   type Resident = { wafer: number; stayIdx: number; readyAt: number };
   let resA: Resident | null = null;
   let resB: Resident | null = null;
@@ -182,7 +184,6 @@ function simulateSlot(
   let robotFreeAt = pumpingEnd;
   let moveSeq = 0;
   let maxReturnEnd = pumpingEnd;
-  const lockReturnAt = needVisits ? new Float64Array(WAFERS_PER_LOT) : null;
 
   const scheduleChamberMotions = (chamber: string, wafer: number, stayIdx: number, arriveAt: number): number => {
     const baseKey = wafer * 31 + stayIdx * 11;
@@ -190,7 +191,7 @@ function simulateSlot(
     const procDur = processDuration(slotSeed, baseKey + 1);
     const procEnd = procStart + procDur;
     const procId = `${equipment}:${chamber}:Process:${slot}:${wafer}:${stayIdx}`;
-    const procUnknown = draw(slotSeed, baseKey + 2, 100) < 3;
+    const procUnknown = draw(slotSeed, baseKey + 2, 100) < 2;
     bars.push({
       id: procId,
       start: procStart,
@@ -206,7 +207,7 @@ function simulateSlot(
     const purgeStart = procEnd + 2_500;
     const purgeDur = isSlowPurgeLot && stayIdx === 1 && chamber === lane.pmB ? 16_500 : 2_500;
     const purgeEnd = purgeStart + purgeDur;
-    const purgeUnknown = draw(slotSeed, baseKey + 3, 100) < 3;
+    const purgeUnknown = draw(slotSeed, baseKey + 3, 100) < 2;
     bars.push({
       id: `${equipment}:${chamber}:Purge:${slot}:${wafer}:${stayIdx}:0`,
       start: purgeStart,
@@ -223,7 +224,7 @@ function simulateSlot(
     if (extraPurgeStay[wafer] === stayIdx) {
       const p2Start = purgeEnd + 1_500;
       const p2End = p2Start + 2_500;
-      const p2Unknown = draw(slotSeed, baseKey + 4, 100) < 3;
+      const p2Unknown = draw(slotSeed, baseKey + 4, 100) < 2;
       bars.push({
         id: `${equipment}:${chamber}:Purge:${slot}:${wafer}:${stayIdx}:1`,
         start: p2Start,
@@ -240,7 +241,7 @@ function simulateSlot(
 
     const stabStart = afterPurge + 2_000;
     const stabEnd = stabStart + 2_000;
-    const stabUnknown = draw(slotSeed, baseKey + 5, 100) < 3;
+    const stabUnknown = draw(slotSeed, baseKey + 5, 100) < 2;
     bars.push({
       id: `${equipment}:${chamber}:Stabilize:${slot}:${wafer}:${stayIdx}`,
       start: stabStart,
@@ -293,63 +294,65 @@ function simulateSlot(
     const end = start + duration;
     const seq = moveSeq++;
     robotFreeAt = end;
+    const randomTransferUnknown = draw(slotSeed, 20_000 + seq, 200) < 3;
 
     if (chosenKind === 0 && resA !== null) {
       const w = resA.wafer;
-      if (staysByWafer) staysByWafer[w]!.push({ moduleId: lane.pmA, from: chamberStayFrom[lane.pmA]!, to: start });
-      if (lockReturnAt) lockReturnAt[w] = end;
+      const unlinked = w === exitHoleWafer || randomTransferUnknown;
       bars.push({
         id: `${equipment}:${lane.robot}:Get:${slot}:${seq}`,
-        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.pmA, toId: lane.lock, state: 'wafer', waferIndex: w,
+        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.pmA, toId: lane.lock,
+        state: unlinked ? 'unknown' : 'wafer', waferIndex: unlinked ? NO_WAFER : w,
       });
       resA = null;
       if (end > maxReturnEnd) maxReturnEnd = end;
     } else if (chosenKind === 1 && resB !== null) {
       const w = resB.wafer;
-      if (staysByWafer) staysByWafer[w]!.push({ moduleId: lane.pmB, from: chamberStayFrom[lane.pmB]!, to: start });
-      if (lockReturnAt) lockReturnAt[w] = end;
+      const unlinked = w === exitHoleWafer || randomTransferUnknown;
       bars.push({
         id: `${equipment}:${lane.robot}:Get:${slot}:${seq}`,
-        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.pmB, toId: lane.lock, state: 'wafer', waferIndex: w,
+        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.pmB, toId: lane.lock,
+        state: unlinked ? 'unknown' : 'wafer', waferIndex: unlinked ? NO_WAFER : w,
       });
       resB = null;
       if (end > maxReturnEnd) maxReturnEnd = end;
     } else if (chosenKind === 2 && resA !== null) {
       const w: number = resA.wafer;
       const nextStay: number = resA.stayIdx + 1;
-      if (staysByWafer) staysByWafer[w]!.push({ moduleId: lane.pmA, from: chamberStayFrom[lane.pmA]!, to: start });
+      const unlinked = randomTransferUnknown;
       bars.push({
         id: `${equipment}:${lane.robot}:Get:${slot}:${seq}`,
-        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.pmA, toId: lane.pmB, state: 'wafer', waferIndex: w,
+        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.pmA, toId: lane.pmB,
+        state: unlinked ? 'unknown' : 'wafer', waferIndex: unlinked ? NO_WAFER : w,
       });
       resA = null;
-      chamberStayFrom[lane.pmB] = end;
       resB = { wafer: w, stayIdx: nextStay, readyAt: scheduleChamberMotions(lane.pmB, w, nextStay, end) };
     } else if (chosenKind === 3 && resB !== null) {
       const w: number = resB.wafer;
       const nextStay: number = resB.stayIdx + 1;
-      if (staysByWafer) staysByWafer[w]!.push({ moduleId: lane.pmB, from: chamberStayFrom[lane.pmB]!, to: start });
+      const unlinked = randomTransferUnknown;
       bars.push({
         id: `${equipment}:${lane.robot}:Get:${slot}:${seq}`,
-        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.pmB, toId: lane.pmA, state: 'wafer', waferIndex: w,
+        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.pmB, toId: lane.pmA,
+        state: unlinked ? 'unknown' : 'wafer', waferIndex: unlinked ? NO_WAFER : w,
       });
       resB = null;
-      chamberStayFrom[lane.pmA] = end;
       resA = { wafer: w, stayIdx: nextStay, readyAt: scheduleChamberMotions(lane.pmA, w, nextStay, end) };
     } else {
       const w = nextLoad++;
-      if (staysByWafer) staysByWafer[w]!.push({ moduleId: lane.lock, from: slotStart, to: start });
+      const unlinked = w === entryHoleWafer || randomTransferUnknown;
       bars.push({
         id: `${equipment}:${lane.robot}:Get:${slot}:${seq}`,
-        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.lock, toId: lane.pmA, state: 'wafer', waferIndex: w,
+        start, end, moduleId: lane.robot, motion: 'Get', fromId: lane.lock, toId: lane.pmA,
+        state: unlinked ? 'unknown' : 'wafer', waferIndex: unlinked ? NO_WAFER : w,
       });
-      chamberStayFrom[lane.pmA] = end;
       resA = { wafer: w, stayIdx: 0, readyAt: scheduleChamberMotions(lane.pmA, w, 0, end) };
     }
   }
 
   const ventStart = maxReturnEnd + 2_000;
   const ventEnd = ventStart + LOCK_VENTING_MS;
+  const ventExcludeMask = (exitHoleWafer >= 0 ? 1 << exitHoleWafer : 0) | (stillInsideWafer >= 0 ? 1 << stillInsideWafer : 0);
   bars.push({
     id: `${equipment}:${lane.lock}:Vent:${slot}`,
     start: ventStart,
@@ -360,6 +363,7 @@ function simulateSlot(
     toId: null,
     state: 'wafer',
     waferIndex: ALL_WAFERS,
+    excludeMask: ventExcludeMask,
   });
 
   // Confirmed empty-chamber Purge after all wafers returned to the lock (`state: 'none'`).
@@ -376,23 +380,23 @@ function simulateSlot(
   });
 
   const visits: SimVisit[] = [];
-  if (needVisits && staysByWafer && lockReturnAt) {
+  if (needVisits) {
     // Every eleventh slot brings back the Lot of four slots before: same Lot & wafer names, new visitIds.
     const nameSlot = ((slot % 11) + 11) % 11 === 5 ? slot - 4 : slot;
     const lotHex = `LOT-${hex(mccSeed(`${equipment}|${lane.lock}|${nameSlot}`), 8)}`;
     for (let w = 0; w < WAFERS_PER_LOT; w++) {
-      staysByWafer[w]!.push({ moduleId: lane.lock, from: lockReturnAt[w]!, to: ventEnd });
       const keySeed = mccSeed(`${equipment}|${lane.lock}|${slot}|${w}`);
+      const stillInside = w === stillInsideWafer;
       visits.push({
         index: w,
         visitId: `${equipment}:${lane.lock}:S${slot}:W${w}`,
         waferName: draw(keySeed, 1, 37) === 0 ? null : `WF-${hex(mccSeed(`${equipment}|${lane.lock}|${nameSlot}|${w}`), 6)}`,
         lotId: draw(keySeed, 2, 37) === 0 ? null : lotHex,
         enteredAt: slotStart,
-        leftAt: ventEnd,
-        enteredUnknown: draw(keySeed, 3, 29) === 0,
-        leftUnknown: draw(keySeed, 4, 31) === 0,
-        stays: staysByWafer[w]!,
+        leftAt: stillInside ? null : ventEnd,
+        enteredUnknown: w !== entryHoleWafer && draw(keySeed, 3, 29) === 0,
+        leftUnknown: !stillInside && w !== exitHoleWafer && draw(keySeed, 4, 31) === 0,
+        stillInside,
       });
     }
   }
@@ -475,7 +479,9 @@ export function generateOrdinaryWaferLinks(
         if (bar.state !== 'wafer') {
           rows.push({ barId: bar.id, state: bar.state, visitId: null });
         } else if (bar.waferIndex === ALL_WAFERS) {
+          const mask = bar.excludeMask ?? 0;
           for (let w = 0; w < WAFERS_PER_LOT; w++) {
+            if ((mask & (1 << w)) !== 0) continue;
             rows.push({ barId: bar.id, state: 'wafer', visitId: `${prefix}${w}` });
           }
         } else {
@@ -497,11 +503,13 @@ function toVisitRow(
     : period !== null && visit.enteredAt < period.from && draw(keySeed, 11, 2) === 0
       ? 'outside'
       : 'known';
-  const leftState: MccWaferVisitState = visit.leftUnknown
-    ? 'unknown'
-    : period !== null && visit.leftAt > period.to && draw(keySeed, 12, 2) === 0
-      ? 'outside'
-      : 'known';
+  const leftState: MccWaferVisitState = visit.stillInside
+    ? 'outside'
+    : visit.leftUnknown
+      ? 'unknown'
+      : period !== null && visit.leftAt !== null && visit.leftAt > period.to && draw(keySeed, 12, 2) === 0
+        ? 'outside'
+        : 'known';
   return {
     visitId: visit.visitId,
     waferName: visit.waferName,
@@ -528,7 +536,7 @@ export function generateOrdinaryWaferVisits(
       const sim = simulateSlot(equipment, seed, lane, slot, true);
       if (sim.slotEnd < from || sim.slotStart >= to) continue;
       for (const visit of sim.visits) {
-        if (visit.enteredAt < to && visit.leftAt >= from) {
+        if (visit.enteredAt < to && (visit.leftAt ?? sim.slotEnd) >= from) {
           rows.push(toVisitRow(visit, { from, to }));
         }
       }
@@ -559,14 +567,14 @@ function parseOrdinaryVisitId(
 
 /**
  * Generates `mcc.lotVisits` for ordinary equipment: all visits of the same Lot in the same pass, not cut by the period.
- * Returns `null` when `visitId` does not exist on `equipment`.
+ * Returns `[]` when `visitId` does not exist on `equipment` (same as hidden/unauthorized).
  */
-export function generateOrdinaryLotVisits(equipment: string, visitId: string): MccWaferVisitRow[] | null {
+export function generateOrdinaryLotVisits(equipment: string, visitId: string): MccWaferVisitRow[] {
   const parsed = parseOrdinaryVisitId(equipment, visitId);
-  if (!parsed) return null;
+  if (!parsed) return [];
   const sim = simulateSlot(equipment, mccSeed(equipment), parsed.lane, parsed.slot, true);
   const asked = sim.visits[parsed.waferIndex];
-  if (!asked) return null;
+  if (!asked) return [];
   if (asked.lotId === null) return [toVisitRow(asked, null)];
   const rows = sim.visits
     .filter(v => v.lotId === asked.lotId)
@@ -575,21 +583,25 @@ export function generateOrdinaryLotVisits(equipment: string, visitId: string): M
 }
 
 /**
- * Generates `mcc.visitMotions` for ordinary equipment: every bar of each requested visit from entry to exit,
- * plus `gap` and `unlinked` rows during its stays. Returns `null` if any `visitId` does not exist on `equipment`.
+ * Generates `mcc.visitMotions` for ordinary equipment:
+ * - `bar` rows per found asked visit (with `visitId`); missing/other-equipment visits are silently left out.
+ * - Declared holes (`type: 'unknown'`, `moduleId: null`, `visitId`) where the source cannot say where a visit was
+ *   between entry and first bar, between non-meeting transfers, or between last bar and exit.
+ * - Shared not-known rows (`gap`, `unlinked`) ONCE with `visitId: null` for the time spanning earliest entry/first bar
+ *   to latest exit/last bar of the found visits, on Modules named in their `bar` rows (and whole equipment for `gap`).
  */
 export function generateOrdinaryVisitMotions(
   equipment: string,
   visitIds: readonly string[],
   missingTimes: MissingTimesOf,
-): MccVisitMotionRow[] | null {
+): MccVisitMotionRow[] {
   const seed = mccSeed(equipment);
   const slotCache = new Map<string, SimulatedSlot>();
   const resolved: { visit: SimVisit; sim: SimulatedSlot }[] = [];
 
   for (const visitId of visitIds) {
     const parsed = parseOrdinaryVisitId(equipment, visitId);
-    if (!parsed) return null;
+    if (!parsed) continue;
     const key = `${parsed.lane.index}:${parsed.slot}`;
     let sim = slotCache.get(key);
     if (!sim) {
@@ -597,45 +609,158 @@ export function generateOrdinaryVisitMotions(
       slotCache.set(key, sim);
     }
     const visit = sim.visits[parsed.waferIndex];
-    if (!visit) return null;
+    if (!visit) continue;
     resolved.push({ visit, sim });
   }
+  if (resolved.length === 0) return [];
 
   const rows: MccVisitMotionRow[] = [];
+  const namedModules = new Set<string>();
+  let spanFrom = Infinity;
+  let spanTo = -Infinity;
+
   for (const { visit, sim } of resolved) {
-    const gaps = missingTimes(visit.enteredAt - 2 * MINUTE, visit.leftAt + 2 * MINUTE);
-    const stays = visit.stays;
-    const overlapsStay = (moduleId: string, start: number, end: number): boolean => {
-      for (let i = 0; i < stays.length; i++) {
-        const s = stays[i]!;
-        if (s.moduleId === moduleId && start < s.to && end > s.from) return true;
-      }
-      return false;
-    };
+    const visitEndApprox = visit.leftAt ?? sim.slotEnd;
+    const gaps = missingTimes(visit.enteredAt - 2 * MINUTE, visitEndApprox + 2 * MINUTE);
+    const visitBars: SimBar[] = [];
 
     for (let i = 0; i < sim.bars.length; i++) {
       const bar = sim.bars[i]!;
+      if (bar.state !== 'wafer') continue;
+      const belongs = bar.waferIndex === ALL_WAFERS
+        ? ((bar.excludeMask ?? 0) & (1 << visit.index)) === 0
+        : bar.waferIndex === visit.index;
+      if (!belongs) continue;
       if (suppressedByGap(gaps, bar.start, bar.end, bar.moduleId, bar.fromId, bar.toId)) continue;
-      if (bar.state === 'wafer' && (bar.waferIndex === ALL_WAFERS || bar.waferIndex === visit.index)) {
+      visitBars.push(bar);
+      namedModules.add(bar.moduleId);
+      if (bar.fromId !== null) namedModules.add(bar.fromId);
+      if (bar.toId !== null) namedModules.add(bar.toId);
+      rows.push({
+        visitId: visit.visitId,
+        type: 'bar',
+        id: bar.id,
+        start: bar.start,
+        end: bar.end,
+        moduleId: bar.moduleId,
+        motion: bar.motion,
+        fromId: bar.fromId,
+        toId: bar.toId,
+      });
+    }
+
+    if (visitBars.length === 0) continue;
+    visitBars.sort((a, b) => a.start - b.start || compareCodeUnits(a.id, b.id));
+    const firstBar = visitBars[0]!;
+    const lastBar = visitBars[visitBars.length - 1]!;
+    const vStart = !visit.enteredUnknown ? Math.min(visit.enteredAt, firstBar.start) : firstBar.start;
+    const vEnd = !visit.leftUnknown && visit.leftAt !== null ? Math.max(visit.leftAt, lastBar.end) : lastBar.end;
+    if (vStart < spanFrom) spanFrom = vStart;
+    if (vEnd > spanTo) spanTo = vEnd;
+
+    // Declared holes (`type: 'unknown'`, `moduleId: null`, `visitId`):
+    // 1. Entry to first bar when source has no bar at entry lock before first bar.
+    if (!visit.enteredUnknown && firstBar.moduleId !== sim.lane.lock && firstBar.start > visit.enteredAt) {
+      rows.push({
+        visitId: visit.visitId,
+        type: 'unknown',
+        id: null,
+        start: visit.enteredAt,
+        end: firstBar.start,
+        moduleId: null,
+        motion: null,
+        fromId: null,
+        toId: null,
+      });
+    }
+    // 2. Between two consecutive linked transfers that do not meet.
+    const transfers = visitBars.filter(b => b.fromId !== null && b.toId !== null);
+    for (let i = 1; i < transfers.length; i++) {
+      const prev = transfers[i - 1]!;
+      const curr = transfers[i]!;
+      if (prev.toId !== curr.fromId && curr.start > prev.end) {
         rows.push({
           visitId: visit.visitId,
-          type: 'bar',
-          id: bar.id,
-          start: bar.start,
-          end: bar.end,
-          moduleId: bar.moduleId,
-          motion: bar.motion,
-          fromId: bar.fromId,
-          toId: bar.toId,
+          type: 'unknown',
+          id: null,
+          start: prev.end,
+          end: curr.start,
+          moduleId: null,
+          motion: null,
+          fromId: null,
+          toId: null,
         });
-      } else if (bar.state === 'unknown') {
-        const touchesStay =
-          overlapsStay(bar.moduleId, bar.start, bar.end) ||
-          (bar.fromId !== null && overlapsStay(bar.fromId, bar.start, bar.end)) ||
-          (bar.toId !== null && overlapsStay(bar.toId, bar.start, bar.end));
-        if (touchesStay) {
+      }
+    }
+    // 3. Last bar to exit when source has no bar at exit lock after last bar.
+    if (!visit.leftUnknown && visit.leftAt !== null && lastBar.moduleId !== sim.lane.lock && visit.leftAt > lastBar.end) {
+      rows.push({
+        visitId: visit.visitId,
+        type: 'unknown',
+        id: null,
+        start: lastBar.end,
+        end: visit.leftAt,
+        moduleId: null,
+        motion: null,
+        fromId: null,
+        toId: null,
+      });
+    }
+  }
+
+  // Emit shared not-known rows (`gap`, `unlinked`) ONCE with `visitId: null`.
+  if (namedModules.size > 0 && spanFrom < spanTo) {
+    const gaps = missingTimes(spanFrom - 2 * MINUTE, spanTo + 2 * MINUTE);
+    for (let i = 0; i < gaps.length; i++) {
+      const gap = gaps[i]!;
+      if (gap.start < spanTo && gap.end > spanFrom && (gap.moduleId === null || namedModules.has(gap.moduleId))) {
+        rows.push({
+          visitId: null,
+          type: 'gap',
+          id: null,
+          start: gap.start,
+          end: gap.end,
+          moduleId: gap.moduleId,
+          motion: null,
+          fromId: null,
+          toId: null,
+        });
+      }
+    }
+
+    const seenUnlinked = new Set<string>();
+    for (const lane of LANES) {
+      if (
+        !namedModules.has(lane.lock) &&
+        !namedModules.has(lane.robot) &&
+        !namedModules.has(lane.pmA) &&
+        !namedModules.has(lane.pmB)
+      ) {
+        continue;
+      }
+      const [firstSlot, lastSlot] = slotRange(spanFrom, spanTo, lane.offsetMs);
+      for (let slot = firstSlot; slot <= lastSlot; slot++) {
+        const key = `${lane.index}:${slot}`;
+        let sim = slotCache.get(key);
+        if (!sim) {
+          sim = simulateSlot(equipment, seed, lane, slot, false);
+          slotCache.set(key, sim);
+        }
+        if (sim.slotEnd <= spanFrom || sim.slotStart >= spanTo) continue;
+        for (let i = 0; i < sim.bars.length; i++) {
+          const bar = sim.bars[i]!;
+          if (bar.state !== 'unknown') continue;
+          if (bar.start >= spanTo || bar.end <= spanFrom) continue;
+          if (seenUnlinked.has(bar.id)) continue;
+          const touchesModule =
+            namedModules.has(bar.moduleId) ||
+            (bar.fromId !== null && namedModules.has(bar.fromId)) ||
+            (bar.toId !== null && namedModules.has(bar.toId));
+          if (!touchesModule) continue;
+          if (suppressedByGap(gaps, bar.start, bar.end, bar.moduleId, bar.fromId, bar.toId)) continue;
+          seenUnlinked.add(bar.id);
           rows.push({
-            visitId: visit.visitId,
+            visitId: null,
             type: 'unlinked',
             id: bar.id,
             start: bar.start,
@@ -648,27 +773,9 @@ export function generateOrdinaryVisitMotions(
         }
       }
     }
-
-    for (let i = 0; i < gaps.length; i++) {
-      const gap = gaps[i]!;
-      const applies = gap.moduleId === null
-        ? gap.start < visit.leftAt && gap.end > visit.enteredAt
-        : overlapsStay(gap.moduleId, gap.start, gap.end);
-      if (applies) {
-        rows.push({
-          visitId: visit.visitId,
-          type: 'gap',
-          id: null,
-          start: gap.start,
-          end: gap.end,
-          moduleId: gap.moduleId,
-          motion: null,
-          fromId: null,
-          toId: null,
-        });
-      }
-    }
   }
 
-  return rows.sort((a, b) => a.start - b.start || compareNullableId(a.id, b.id) || compareCodeUnits(a.visitId, b.visitId));
+  return rows.sort(
+    (a, b) => a.start - b.start || compareNullableId(a.id, b.id) || compareNullableId(a.visitId, b.visitId),
+  );
 }

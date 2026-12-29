@@ -6,8 +6,8 @@ import {
   type MccVisitMotionRow, type MccWaferLinkRow, type MccWaferVisitRow,
 } from '../endpoints';
 import {
-  decodeMccVisitMotions, decodeMccWaferLinks, MCC_LINK_STATE, MCC_VISIT_MOTION_TYPE, mccModuleStays, readMccWaferVisits,
-  type MccStayBar, type MccVisitMotions, type MccWaferLinks, type MccWaferVisits,
+  decodeMccVisitMotions, decodeMccWaferLinks, MCC_LINK_STATE, MCC_VISIT_MOTION_TYPE, readMccWaferVisits,
+  type MccVisitMotions, type MccWaferLinks, type MccWaferVisits,
 } from '../waferLinks';
 
 const at = (text: string) => Date.parse(`${text}Z`);
@@ -182,75 +182,6 @@ describe('decodeMccWaferLinks', () => {
   });
 });
 
-describe('mccModuleStays', () => {
-  const second = (minute: number, seconds = 0) => Date.UTC(2026, 8, 25, 9, minute, seconds) - Date.UTC(2026, 8, 25, 9, 0, 0);
-  const transfer = (id: string, start: number, end: number, fromId: string, toId: string): MccStayBar => ({ id, start, end, fromId, toId });
-  const get = transfer('get', second(0), second(0, 10), 'LL1', 'PM1');
-  const put = transfer('put', second(2), second(2, 10), 'PM1', 'LL1');
-  const gap = { from: second(1), to: second(1, 30), moduleId: 'PM1' };
-
-  it('makes one stay from the transfer that brought the wafer to the next that took it, in start and id order whatever the order received', () => {
-    expect(mccModuleStays([put, get], [], [])).toEqual([
-      { state: 'stay', moduleId: 'LL1', from: null, to: second(0), ms: null },
-      { state: 'stay', moduleId: 'PM1', from: second(0, 10), to: second(2), ms: 110_000 },
-      { state: 'stay', moduleId: 'LL1', from: second(2, 10), to: null, ms: null },
-    ]);
-  });
-
-  it('starts a new stay when the wafer comes back to the same Module', () => {
-    const get2 = transfer('get-2', second(3), second(3, 10), 'LL1', 'PM1');
-    const put2 = transfer('put-2', second(5), second(5, 10), 'PM1', 'LL1');
-    expect(mccModuleStays([get, put, get2, put2], [], []).map(stay => [stay.state, stay.moduleId, stay.from, stay.to, stay.ms])).toEqual([
-      ['stay', 'LL1', null, second(0), null],
-      ['stay', 'PM1', second(0, 10), second(2), 110_000],
-      ['stay', 'LL1', second(2, 10), second(3), 50_000],
-      ['stay', 'PM1', second(3, 10), second(5), 110_000],
-      ['stay', 'LL1', second(5, 10), null, null],
-    ]);
-  });
-
-  it('leaves the stretch between transfers that do not meet as unknown, without a Module or a length', () => {
-    const other = transfer('other', second(2), second(2, 10), 'PM2', 'LL1');
-    expect(mccModuleStays([get, other], [], [])).toEqual([
-      { state: 'stay', moduleId: 'LL1', from: null, to: second(0), ms: null },
-      { state: 'unknown', moduleId: null, from: second(0, 10), to: second(2), ms: null },
-      { state: 'stay', moduleId: 'LL1', from: second(2, 10), to: null, ms: null },
-    ]);
-  });
-
-  it('makes a stay unknown when a gap or missing row of that Module, or of all Modules, lies between the two transfers', () => {
-    const stays = mccModuleStays([get, put], [gap, { from: second(0, 50), to: second(0, 55), moduleId: null }], []);
-    expect(stays[1]).toEqual({ state: 'unknown', moduleId: 'PM1', from: second(0, 10), to: second(2), ms: null });
-    // A gap of another Module, or one outside the stay, changes nothing.
-    expect(mccModuleStays([get, put], [{ ...gap, moduleId: 'PM2' }, { ...gap, from: second(2, 5), to: second(2, 20) }], [])[1])
-      .toEqual({ state: 'stay', moduleId: 'PM1', from: second(0, 10), to: second(2), ms: 110_000 });
-  });
-
-  it('makes a stay unknown when a transfer whose link is unknown passes through the Module between the two transfers', () => {
-    const unknownOut = transfer('unknown-out', second(1), second(1, 8), 'PM1', 'LL1');
-    const unknownIn = transfer('unknown-in', second(1, 20), second(1, 28), 'LL1', 'PM1');
-    expect(mccModuleStays([get, put], [], [unknownOut])[1]).toEqual({ state: 'unknown', moduleId: 'PM1', from: second(0, 10), to: second(2), ms: null });
-    expect(mccModuleStays([get, put], [], [unknownIn])[1]?.state).toBe('unknown');
-    // A transfer through other Modules, or the visit's own transfers, changes nothing.
-    expect(mccModuleStays([get, put], [], [transfer('elsewhere', second(1), second(1, 8), 'LL1', 'PM2'), get])[1])
-      .toEqual({ state: 'stay', moduleId: 'PM1', from: second(0, 10), to: second(2), ms: 110_000 });
-  });
-
-  it('gives a stay cut by the period no length, and reads a carried transfer received twice once', () => {
-    expect(mccModuleStays([get, get], [], [])).toEqual([
-      { state: 'stay', moduleId: 'LL1', from: null, to: second(0), ms: null },
-      { state: 'stay', moduleId: 'PM1', from: second(0, 10), to: null, ms: null },
-    ]);
-    expect(mccModuleStays([], [], [])).toEqual([]);
-    expect(mccModuleStays([transfer('process', second(0, 20), second(1), 'null-as-never' as never, null as never)], [], [])).toEqual([]);
-  });
-
-  it('leaves overlapping transfers of the same visit as unknown without a negative length', () => {
-    const overlap = transfer('overlap', second(0, 5), second(0, 15), 'PM1', 'LL1');
-    expect(mccModuleStays([get, overlap], [], [])[1]).toEqual({ state: 'unknown', moduleId: null, from: second(0, 10), to: second(0, 5), ms: null });
-  });
-});
-
 describe('decodeMccVisitMotions', () => {
   const motionsPacked = (rows: readonly MccVisitMotionRow[]) => packColumnarRows(rows, { dictionary: MCC_VISIT_MOTIONS_DICTIONARY })!;
   const summaryModules = {
@@ -277,48 +208,77 @@ describe('decodeMccVisitMotions', () => {
     const v = decoded.visitIndexOf.get(visitId)!;
     return Array.from(decoded.barRows.subarray(decoded.barOffset[v]!, decoded.barOffset[v + 1]!), row => decoded.id[row]!);
   };
-  const notKnownTypesOf = (decoded: MccVisitMotions, visitId: string): number[] => {
+  const holesOf = (decoded: MccVisitMotions, visitId: string): { start: number; end: number }[] => {
     const v = decoded.visitIndexOf.get(visitId)!;
-    return Array.from(decoded.notKnownRows.subarray(decoded.notKnownOffset[v]!, decoded.notKnownOffset[v + 1]!), row => decoded.type[row]!);
+    return Array.from(decoded.holeRows.subarray(decoded.holeOffset[v]!, decoded.holeOffset[v + 1]!), row => ({
+      start: decoded.start[row]!,
+      end: decoded.end[row]!,
+    }));
   };
 
-  it('decodes per-visit bars and not-known intervals into typed columns without objects per bar', () => {
+  it('decodes per-visit bars, shared visitId-null not-known rows (keeping Motion and route), and per-visit holes into typed columns', () => {
     const rows: MccVisitMotionRow[] = [
-      // Shared Pumping bar on two visits, ordered by visitId
+      // Shared Pumping bar on two asked visits, ordered by visitId
       motionRow({ visitId: 'v1', id: 'b-pump', start: DAY_FROM, end: DAY_FROM + 22_000, moduleId: 'LL1', motion: 'Pumping' }),
       motionRow({ visitId: 'v2', id: 'b-pump', start: DAY_FROM, end: DAY_FROM + 22_000, moduleId: 'LL1', motion: 'Pumping' }),
       // Transfer for v1
       motionRow({ visitId: 'v1', id: 'b-get', start: DAY_FROM + 25_000, end: DAY_FROM + 33_000, moduleId: 'VTM1', motion: 'Get', fromId: 'LL1', toId: 'PM1' }),
-      // Gap (id: null) sorts before non-null id at same start
-      motionRow({ visitId: 'v1', type: 'gap', id: null, start: DAY_FROM + 35_000, end: DAY_FROM + 40_000, moduleId: 'PM1', motion: null }),
-      motionRow({ visitId: 'v1', type: 'unlinked', id: 'b-unlinked', start: DAY_FROM + 35_000, end: DAY_FROM + 38_000, moduleId: 'PM1', motion: 'Purge' }),
-      // Whole-equipment unknown interval on v2
-      motionRow({ visitId: 'v2', type: 'unknown', id: null, start: DAY_FROM + 50_000, end: DAY_FROM + 60_000, moduleId: null, motion: null }),
+      // Shared gap (id: null, visitId: null) sorts before hole (id: null, visitId: 'v1') and before non-null id at same start
+      motionRow({ visitId: null, type: 'gap', id: null, start: DAY_FROM + 35_000, end: DAY_FROM + 40_000, moduleId: 'PM1', motion: null }),
+      motionRow({ visitId: 'v1', type: 'unknown', id: null, start: DAY_FROM + 35_000, end: DAY_FROM + 39_000, moduleId: null, motion: null }),
+      // Shared unlinked transfer (visitId: null), keeping Motion and route
+      motionRow({ visitId: null, type: 'unlinked', id: 'b-unlinked', start: DAY_FROM + 35_000, end: DAY_FROM + 38_000, moduleId: 'VTM1', motion: 'Get', fromId: 'PM1', toId: 'LL1' }),
+      // Whole-equipment shared unknown interval (visitId: null, moduleId: null)
+      motionRow({ visitId: null, type: 'unknown', id: null, start: DAY_FROM + 50_000, end: DAY_FROM + 60_000, moduleId: null, motion: null }),
     ];
     const result = decodeMccVisitMotions(motionsPacked(rows), ['v2', 'v1'], summaryModules);
     expect(result.kind).toBe('motions');
     if (result.kind !== 'motions') return;
     const { motions } = result;
-    expect(motions.rowCount).toBe(6);
+    expect(motions.rowCount).toBe(7);
     expect(motions.visitIds).toEqual(['v2', 'v1']);
+    expect(motions.missing).toEqual([]);
     expect(barIdsOf(motions, 'v1')).toEqual(['b-pump', 'b-get']);
     expect(barIdsOf(motions, 'v2')).toEqual(['b-pump']);
-    expect(notKnownTypesOf(motions, 'v1')).toEqual([MCC_VISIT_MOTION_TYPE.gap, MCC_VISIT_MOTION_TYPE.unlinked]);
-    expect(notKnownTypesOf(motions, 'v2')).toEqual([MCC_VISIT_MOTION_TYPE.unknown]);
-    // Check route dictionary indices on b-get (row 2)
+    // Shared not-known rows (visitId: null) appear once with typed columns intact
+    expect(Array.from(motions.notKnownRows, r => motions.type[r])).toEqual([
+      MCC_VISIT_MOTION_TYPE.gap,
+      MCC_VISIT_MOTION_TYPE.unlinked,
+      MCC_VISIT_MOTION_TYPE.unknown,
+    ]);
+    for (const r of motions.notKnownRows) expect(motions.visitIndex[r]).toBe(-1);
+    const unlinkedRowIdx = motions.notKnownRows[1]!;
+    expect(motions.moduleDict[motions.moduleId[unlinkedRowIdx]!]).toBe('VTM1');
+    expect(motions.motionDict[motions.motion[unlinkedRowIdx]!]).toBe('Get');
+    expect(motions.moduleDict[motions.fromId[unlinkedRowIdx]!]).toBe('PM1');
+    expect(motions.moduleDict[motions.toId[unlinkedRowIdx]!]).toBe('LL1');
+    // Declared per-visit hole
+    expect(holesOf(motions, 'v1')).toEqual([{ start: DAY_FROM + 35_000, end: DAY_FROM + 39_000 }]);
+    expect(holesOf(motions, 'v2')).toEqual([]);
+    // Check route dictionary indices on b-get (row 2) and null slots on shared unknown (row 6)
     expect(motions.moduleDict[motions.fromId[2]!]).toBe('LL1');
     expect(motions.moduleDict[motions.toId[2]!]).toBe('PM1');
-    expect(motions.moduleId[5]).toBe(-1);
-    expect(motions.motion[5]).toBe(-1);
+    expect(motions.moduleId[6]).toBe(-1);
+    expect(motions.motion[6]).toBe(-1);
   });
 
-  it('reads an empty answer as zero rows for every requested visit', () => {
-    const result = decodeMccVisitMotions({ count: 0, columns: {} }, ['v1', 'v2'], summaryModules);
-    expect(result.kind).toBe('motions');
-    if (result.kind !== 'motions') return;
-    expect(result.motions.rowCount).toBe(0);
-    expect(barIdsOf(result.motions, 'v1')).toEqual([]);
-    expect(notKnownTypesOf(result.motions, 'v2')).toEqual([]);
+  it('names requested visits without any bar row in missing instead of throwing', () => {
+    const empty = decodeMccVisitMotions({ count: 0, columns: {} }, ['v1', 'v2'], summaryModules);
+    expect(empty.kind).toBe('motions');
+    if (empty.kind !== 'motions') return;
+    expect(empty.motions.rowCount).toBe(0);
+    expect(empty.motions.missing).toEqual(['v1', 'v2']);
+    expect(barIdsOf(empty.motions, 'v1')).toEqual([]);
+
+    const partial = decodeMccVisitMotions(
+      motionsPacked([motionRow({ visitId: 'v2', id: 'b1' })]),
+      ['v1', 'v2', 'v3'],
+      summaryModules,
+    );
+    expect(partial.kind).toBe('motions');
+    if (partial.kind !== 'motions') return;
+    expect(partial.motions.missing).toEqual(['v1', 'v3']);
+    expect(barIdsOf(partial.motions, 'v2')).toEqual(['b1']);
   });
 
   it('returns missing_module when a row names a Module absent from the summary, but still refuses a malformed answer first', () => {
@@ -349,21 +309,28 @@ describe('decodeMccVisitMotions', () => {
     { label: 'more than 50 requested visitIds', requested: Array.from({ length: 51 }, (_, i) => `v${i}`), rows: () => ({ count: 0, columns: {} }), pattern: /50|visit/i },
     { label: 'duplicate requested visitIds', requested: ['SECRET_DUP', 'SECRET_DUP'], rows: () => ({ count: 0, columns: {} }), pattern: /duplicate/i, secret: 'SECRET_DUP' },
     { label: 'blank requested visitId', requested: [' '], rows: () => ({ count: 0, columns: {} }), pattern: /visit/i },
-    { label: 'a visit not asked for', rows: () => motionsPacked([motionRow({ visitId: 'SECRET_OTHER' })]), pattern: /requested|asked|visit/i, secret: 'SECRET_OTHER' },
+    { label: 'a visit not asked for on a bar', rows: () => motionsPacked([motionRow({ visitId: 'SECRET_OTHER' })]), pattern: /requested|asked|visit/i, secret: 'SECRET_OTHER' },
+    { label: 'a visit not asked for on a hole', rows: () => motionsPacked([motionRow({ visitId: 'SECRET_OTHER', type: 'unknown', id: null, moduleId: null, motion: null })]), pattern: /requested|asked|visit/i, secret: 'SECRET_OTHER' },
+    { label: 'bar with null visitId', rows: () => motionsPacked([motionRow({ visitId: null })]), pattern: /visit/i },
+    { label: 'unlinked row with non-null visitId', rows: () => motionsPacked([motionRow({ visitId: 'v1', type: 'unlinked', id: 'b-u' })]), pattern: /visit|null/i },
+    { label: 'gap row with non-null visitId', rows: () => motionsPacked([motionRow({ visitId: 'v1', type: 'gap', id: null, motion: null })]), pattern: /visit|null/i },
+    { label: 'visit-scoped unknown hole with non-null moduleId', rows: () => motionsPacked([motionRow({ visitId: 'v1', type: 'unknown', id: null, moduleId: 'PM1', motion: null })]), pattern: /module|null|hole/i },
     { label: 'end before start', rows: () => motionsPacked([motionRow({ start: DAY_FROM + 100, end: DAY_FROM })]), pattern: /end|start|before/i },
     { label: 'fractional start', rows: () => motionsPacked([motionRow({ start: DAY_FROM + 0.5 })]), pattern: /whole|integer/i },
     { label: 'out-of-order start', rows: () => motionsPacked([motionRow({ id: 'b1', start: DAY_FROM + 10 }), motionRow({ id: 'b2', start: DAY_FROM })]), pattern: /order/i },
     { label: 'out-of-order id at same start', rows: () => motionsPacked([motionRow({ id: 'b2' }), motionRow({ id: 'b1' })]), pattern: /order/i },
     { label: 'out-of-order visitId at same start and id', requested: ['v1', 'v2'], rows: () => motionsPacked([motionRow({ visitId: 'v2' }), motionRow({ visitId: 'v1' })]), pattern: /order/i },
+    { label: 'non-null visitId before null visitId at same start and id', rows: () => motionsPacked([motionRow({ visitId: 'v1', type: 'unknown', id: null, moduleId: null, motion: null }), motionRow({ visitId: null, type: 'gap', id: null, moduleId: null, motion: null })]), pattern: /order/i },
     { label: 'same bar id and visit twice', rows: () => motionsPacked([motionRow({ id: 'SECRET_BAR' }), motionRow({ id: 'SECRET_BAR' })]), pattern: /duplicate|twice/i, secret: 'SECRET_BAR' },
-    { label: 'same bar id as bar and unlinked for one visit', rows: () => motionsPacked([motionRow({ id: 'SECRET_BAR', type: 'bar' }), motionRow({ id: 'SECRET_BAR', type: 'unlinked' })]), pattern: /duplicate|twice/i, secret: 'SECRET_BAR' },
+    { label: 'same unlinked bar id twice', rows: () => motionsPacked([motionRow({ visitId: null, type: 'unlinked', id: 'SECRET_UNL' }), motionRow({ visitId: null, type: 'unlinked', id: 'SECRET_UNL' })]), pattern: /duplicate|twice/i, secret: 'SECRET_UNL' },
+    { label: 'same bar id as bar and unlinked', rows: () => motionsPacked([motionRow({ visitId: null, type: 'unlinked', id: 'SECRET_BAR' }), motionRow({ visitId: 'v1', type: 'bar', id: 'SECRET_BAR' })]), pattern: /duplicate|twice|conflict/i, secret: 'SECRET_BAR' },
     { label: 'invalid row type', rows: () => motionsPacked([motionRow({ type: 'SECRET_TYPE' as never })]), pattern: /type/i, secret: 'SECRET_TYPE' },
     { label: 'bar without id', rows: () => motionsPacked([motionRow({ id: null })]), pattern: /id/i },
-    { label: 'unlinked without moduleId', rows: () => motionsPacked([motionRow({ type: 'unlinked', moduleId: null })]), pattern: /module/i },
+    { label: 'unlinked without moduleId', rows: () => motionsPacked([motionRow({ visitId: null, type: 'unlinked', moduleId: null })]), pattern: /module/i },
     { label: 'bar without motion', rows: () => motionsPacked([motionRow({ motion: null })]), pattern: /motion/i },
     { label: 'incomplete route (fromId without toId)', rows: () => motionsPacked([motionRow({ fromId: 'LL1', toId: null })]), pattern: /route/i },
-    { label: 'gap with non-null id', rows: () => motionsPacked([motionRow({ type: 'gap', id: 'SECRET_ID', motion: null })]), pattern: /gap|unknown|id|null/i, secret: 'SECRET_ID' },
-    { label: 'unknown with non-null motion', rows: () => motionsPacked([motionRow({ type: 'unknown', id: null, motion: 'SECRET_MOTION' })]), pattern: /gap|unknown|motion|null/i, secret: 'SECRET_MOTION' },
+    { label: 'gap with non-null id', rows: () => motionsPacked([motionRow({ visitId: null, type: 'gap', id: 'SECRET_ID', motion: null })]), pattern: /gap|unknown|id|null/i, secret: 'SECRET_ID' },
+    { label: 'unknown with non-null motion', rows: () => motionsPacked([motionRow({ visitId: null, type: 'unknown', id: null, motion: 'SECRET_MOTION' })]), pattern: /gap|unknown|motion|null/i, secret: 'SECRET_MOTION' },
     { label: 'missing column', rows: () => { const { visitId: _v, ...columns } = motionsPacked([motionRow()]).columns; return { count: 1, columns }; }, pattern: /column/i },
   ])('refuses $label without echoing values', ({ requested = ['v1'], rows, pattern, secret }) => {
     const error = refusal(() => decodeMccVisitMotions(rows() as ColumnarRows, requested, summaryModules));

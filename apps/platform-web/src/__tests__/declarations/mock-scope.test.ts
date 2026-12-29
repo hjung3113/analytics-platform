@@ -267,21 +267,85 @@ it('enforces permission, Scope, equipment-in-Scope, and per-equipment visitId on
     expect(motionsOutside.outcome).not.toBe('ok');
   });
 
-  // 5. Visit ID of another equipment answers the exact same visit_not_found error as a nonexistent visit, without echoing the ID.
-  await asRole('engineer', async () => {
-    const lotOther = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: otherEquipmentVisitId } });
-    const lotMissing = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: 'NO_SUCH_VISIT' } });
-    expect(lotOther.outcome).toBe('error');
-    expect(lotOther.message).toBe('visit_not_found');
-    expect(lotMissing.outcome).toBe(lotOther.outcome);
-    expect(lotMissing.message).toBe(lotOther.message);
+  // 5. Nonexistent visit, visit of another equipment, and visit on an unauthorized/out-of-Scope equipment
+  // all produce byte-equal `empty` answers (apart from correlationId and response timestamps), with no message, id, or count.
+  const normalizeEnvelope = (res: unknown): string => {
+    const obj = JSON.parse(JSON.stringify(res)) as Record<string, unknown>;
+    delete obj.correlationId;
+    if (obj.trust && typeof obj.trust === 'object') {
+      delete (obj.trust as Record<string, unknown>).updatedAt;
+      delete (obj.trust as Record<string, unknown>).dataThrough;
+    }
+    if (Array.isArray(obj.assessments)) {
+      for (const a of obj.assessments as Record<string, unknown>[]) delete a.observedAt;
+    }
+    return JSON.stringify(obj);
+  };
 
-    const motionsOther = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [otherEquipmentVisitId] } });
+  await asRole('engineer', async () => {
+    const forbiddenEqVisitId = `${outsideEq!.equipmentId}:LL1:S663084:W0`;
+
+    const lotMissing = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: 'NO_SUCH_VISIT' } });
+    const lotOther = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: otherEquipmentVisitId } });
+    const lotHidden = await adapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: forbiddenEqVisitId } });
+    expect(lotMissing.outcome).toBe('empty');
+    expect(lotMissing.message).toBeUndefined();
+    expect(normalizeEnvelope(lotOther)).toBe(normalizeEnvelope(lotMissing));
+    expect(normalizeEnvelope(lotHidden)).toBe(normalizeEnvelope(lotMissing));
+
     const motionsMissing = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: ['NO_SUCH_VISIT'] } });
-    expect(motionsOther.outcome).toBe('error');
-    expect(motionsOther.message).toBe('visit_not_found');
-    expect(motionsMissing.outcome).toBe(motionsOther.outcome);
-    expect(motionsMissing.message).toBe(motionsOther.message);
+    const motionsOther = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [otherEquipmentVisitId] } });
+    const motionsHidden = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [forbiddenEqVisitId] } });
+    expect(motionsMissing.outcome).toBe('empty');
+    expect(motionsMissing.message).toBeUndefined();
+    expect(normalizeEnvelope(motionsOther)).toBe(normalizeEnvelope(motionsMissing));
+    expect(normalizeEnvelope(motionsHidden)).toBe(normalizeEnvelope(motionsMissing));
+
+    // Partial visitMotions leaves out missing/other-equipment/hidden visits without message, id, or count.
+    const motionsSolo = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    const motionsPartial = await adapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId, 'NO_SUCH_VISIT', otherEquipmentVisitId, forbiddenEqVisitId] } });
+    expect(motionsPartial.outcome).toBe('ok');
+    expect(motionsPartial.message).toBeUndefined();
+    expect(normalizeEnvelope(motionsPartial)).toBe(normalizeEnvelope(motionsSolo));
+  });
+
+  // 6. Order of checks: permission and per-row Scope filtering run BEFORE maxRows cap,
+  // so `too_large` never reveals hidden rows.
+  const tightEndpoints = MOCK_ENDPOINTS
+    .filter(ep => ep.spec.menuId === 'mcc')
+    .map(ep =>
+      ep.spec.id === 'mcc.lotVisits' || ep.spec.id === 'mcc.visitMotions'
+        ? { ...ep, spec: { ...ep.spec, limits: { ...ep.spec.limits, maxRows: 5 } } }
+        : ep,
+    );
+  const tightAdapter = createMockAdapter({ endpoints: tightEndpoints, registry, equipmentAxes: EQUIPMENT_AXES });
+  await asRole('engineer', async () => {
+    // Authorized request exceeds tight cap -> too_large.
+    const lotCap = await tightAdapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: validVisitId } });
+    expect(lotCap.outcome).toBe('too_large');
+    const motionsCap = await tightAdapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    expect(motionsCap.outcome).toBe('too_large');
+
+    // Hidden visit (from out-of-Scope equipment whose unfiltered Lot/motions also exceed 5 rows) answers empty, never too_large.
+    const hiddenVisitId = `${outsideEq!.equipmentId}:LL1:S663084:W0`;
+    const lotHiddenCap = await tightAdapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: hiddenVisitId } });
+    expect(lotHiddenCap.outcome).toBe('empty');
+    const motionsHiddenCap = await tightAdapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [hiddenVisitId] } });
+    expect(motionsHiddenCap.outcome).toBe('empty');
+
+    // Out-of-Scope equipment selection answers forbidden (never too_large).
+    const outsideCtx = { ...validContext, selection: [outsideEq!.equipmentId] };
+    const lotOutsideCap = await tightAdapter.menuQuery({ endpoint: 'mcc.lotVisits', context: outsideCtx, params: { visitId: hiddenVisitId } });
+    expect(lotOutsideCap.outcome).toBe('forbidden');
+    const motionsOutsideCap = await tightAdapter.menuQuery({ endpoint: 'mcc.visitMotions', context: outsideCtx, params: { visitIds: [hiddenVisitId] } });
+    expect(motionsOutsideCap.outcome).toBe('forbidden');
+  });
+  await asRole('viewer', async () => {
+    // Missing permission answers forbidden, never too_large.
+    const lotForbiddenCap = await tightAdapter.menuQuery({ endpoint: 'mcc.lotVisits', context: validContext, params: { visitId: validVisitId } });
+    expect(lotForbiddenCap.outcome).toBe('forbidden');
+    const motionsForbiddenCap = await tightAdapter.menuQuery({ endpoint: 'mcc.visitMotions', context: validContext, params: { visitIds: [validVisitId] } });
+    expect(motionsForbiddenCap.outcome).toBe('forbidden');
   });
 });
 

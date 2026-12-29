@@ -139,7 +139,7 @@ export type MccVisitMotionsParams = {
 export type MccVisitMotionRowType = 'bar' | 'unlinked' | 'gap' | 'unknown';
 
 export type MccVisitMotionRow = {
-  visitId: string;
+  visitId: string | null;
   type: MccVisitMotionRowType;
   id: string | null;
   start: number;
@@ -168,8 +168,8 @@ export const MCC_WAFER_VISITS_MAX_ROWS = 100_000;
  */
 export const MCC_LOT_VISITS_MAX_ROWS = 500;
 /**
- * Measured on synthetic 25 / 50 visits: PHOTO0103 265 / 524 rows (41 KiB raw / 6.5 KiB gzip);
- * PHOTO0108 691 / 1,411 rows (106 KiB raw / 15.8 KiB gzip). 10,000 leaves ~7.1x headroom over 50 visits on PHOTO0108.
+ * Measured on synthetic 25 / 50 visits: PHOTO0103 381 / 962 rows (72 KiB raw / 14.6 KiB gzip);
+ * PHOTO0108 2,575 / 5,947 rows (423 KiB raw / 74.5 KiB gzip). 10,000 leaves ~1.68x headroom over 50 visits on PHOTO0108.
  */
 export const MCC_VISIT_MOTIONS_MAX_ROWS = 10_000;
 

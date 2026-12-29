@@ -156,19 +156,15 @@ export function generateMccWaferVisits(equipment: string, from: number, to: numb
 }
 
 export function generateMccLotVisits(equipment: string, visitId: string, source: MccWaferSource): MccWaferVisitRow[] {
-  const rows = source.usesPool(equipment)
+  return source.usesPool(equipment)
     ? generatePoolLotVisits(equipment, visitId, source)
     : generateOrdinaryLotVisits(equipment, visitId);
-  if (rows === null) throw new MockRequestError('visit_not_found');
-  return rows;
 }
 
 export function generateMccVisitMotions(equipment: string, visitIds: readonly string[], source: MccWaferSource): MccVisitMotionRow[] {
-  const rows = source.usesPool(equipment)
+  return source.usesPool(equipment)
     ? generatePoolVisitMotions(equipment, visitIds, source)
     : generateOrdinaryVisitMotions(equipment, visitIds, missingTimes);
-  if (rows === null) throw new MockRequestError('visit_not_found');
-  return rows;
 }
 
 export const mccMock: readonly AnyMockEndpoint[] = [
@@ -229,7 +225,7 @@ export const mccMock: readonly AnyMockEndpoint[] = [
     },
     handle: ({ equipment, params }): readonly MccWaferVisitRow[] => {
       const target = equipment[0];
-      if (!target) throw new MockRequestError('visit_not_found');
+      if (!target) return [];
       return generateMccLotVisits(target.equipmentId, params.visitId, mccWaferSource);
     },
     source: 'synthetic.mcc',
@@ -238,7 +234,7 @@ export const mccMock: readonly AnyMockEndpoint[] = [
     validate: ({ params }) => mccVisitIdsProblem(params.visitIds),
     handle: ({ equipment, params }): readonly MccVisitMotionRow[] => {
       const target = equipment[0];
-      if (!target) throw new MockRequestError('visit_not_found');
+      if (!target) return [];
       return generateMccVisitMotions(target.equipmentId, params.visitIds, mccWaferSource);
     },
     source: 'synthetic.mcc',
