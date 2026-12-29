@@ -1,3 +1,4 @@
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 // VOC Cluster list shell: tab filter, visible cluster list, selection
 // reconciliation, and the detail slot. The list route (search `selected`) and the
 // detail route (path `clusterId`) both host this shell; selection storage is the
@@ -405,6 +406,7 @@ export function VocClusterListShell({
           allClusters={clusters}
           isPending={listPending}
           isError={listQuery.isError || scopedPermission.state === 'error'}
+          showRows={scopedPermission.state !== 'error' && !withdrawsRecord(listQuery.error)}
           onRetry={scopedPermission.state === 'error' ? scopedPermission.retry : () => void listQuery.refetch()}
           selectedId={selectedId}
           onSelect={(id) => {
@@ -477,6 +479,7 @@ function ClusterListBody({
   allClusters,
   isPending,
   isError,
+  showRows,
   onRetry,
   selectedId,
   onSelect,
@@ -490,6 +493,7 @@ function ClusterListBody({
   allClusters: VocClusterListPresentation[];
   isPending: boolean;
   isError: boolean;
+  showRows: boolean;
   onRetry: () => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -561,13 +565,7 @@ function ClusterListBody({
         role="tabpanel"
         aria-labelledby={`cluster-tab-${activeTab}`}
       >
-        {activeTab === 'suggestions' && suggestionList ? (
-          suggestionList
-        ) : isPending ? (
-          <div className="space-y-2 p-4" data-testid="cluster-list-skeleton">
-            <SkeletonRows count={3} size="compact" />
-          </div>
-        ) : isError ? (
+        {isError && !(activeTab === 'suggestions' && suggestionList) && (
           <div data-testid="cluster-list-error">
             <ListStateMessage
               variant="error"
@@ -576,7 +574,14 @@ function ClusterListBody({
               action={{ label: '다시 시도', onClick: onRetry }}
             />
           </div>
-        ) : allClusters.length === 0 ? (
+        )}
+        {activeTab === 'suggestions' && suggestionList ? (
+          suggestionList
+        ) : isPending ? (
+          <div className="space-y-2 p-4" data-testid="cluster-list-skeleton">
+            <SkeletonRows count={3} size="compact" />
+          </div>
+        ) : !showRows || (isError && allClusters.length === 0) ? null : allClusters.length === 0 ? (
           <div data-testid="cluster-empty-state">
             <ListStateMessage
               variant="empty"

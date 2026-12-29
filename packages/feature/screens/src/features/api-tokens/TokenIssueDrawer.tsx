@@ -1,3 +1,4 @@
+import { withdrawsRecord } from '../../lib/query/refused-read';
 import { type ReactNode, type RefObject, useId, useRef, useState } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { type ActorListItem, visibleApiTokenScopeBundles } from '@ap/feature-shared';
@@ -99,7 +100,7 @@ export function TokenIssueDrawer({ service, actors, renderDrawer, onClose, onIss
     } catch { setCopyMessage(COPY.copyFailed); }
   }
   async function submit() {
-    if (lock.current || secret) return;
+    if (lock.current || secret || (service && !actors.isSuccess)) return;
     const errors: Field[] = [];
     if (!name.trim()) errors.push({ path: 'name', message: COPY.requiredName });
     if (selected.length === 0) errors.push({ path: 'scopes', message: COPY.requiredScopes });
@@ -132,8 +133,9 @@ export function TokenIssueDrawer({ service, actors, renderDrawer, onClose, onIss
     <p className="text-xs text-text-secondary">{COPY.session}</p>
     <div className="space-y-2"><Label htmlFor="token-name">{COPY.name}</Label><Input id="token-name" value={name} onChange={event => setName(event.target.value)} maxLength={100} autoComplete="off" disabled={pending} aria-invalid={fieldError('name').length > 0} aria-describedby="token-name-error" />{errorsFor('name')}</div>
     {service ? <fieldset className="space-y-2" disabled={pending}><legend className="text-sm font-medium">{COPY.actor}</legend>
-      {actors.isPending ? <p role="status">{COPY.loading}</p> : actors.isError ? <Callout tone="red" title={mapUnknownError(actors.error).message} action={<Button type="button" variant="secondary" size="sm" onClick={() => void actors.refetch()}>{COPY.retry}</Button>}>{null}</Callout>
-        : <RadioGroup value={actorId} onValueChange={setActorId} aria-label={COPY.actor} aria-describedby="token-actorId-error">
+      {actors.isPending && <p role="status">{COPY.loading}</p>}
+      {actors.isError && <Callout tone="red" title={mapUnknownError(actors.error).message} action={<Button type="button" variant="secondary" size="sm" onClick={() => void actors.refetch()}>{COPY.retry}</Button>}>{null}</Callout>}
+      {actors.data && !withdrawsRecord(actors.error) && <RadioGroup value={actorId} onValueChange={setActorId} aria-label={COPY.actor} aria-describedby="token-actorId-error">
           {actors.data?.filter(actor => actor.actor_type === 'system').map(actor => <label key={actor.id} htmlFor={`token-actor-${actor.id}`} className="flex items-center gap-2 text-sm"><RadioGroupItem id={`token-actor-${actor.id}`} value={actor.id} />{actor.display_name}</label>)}
         </RadioGroup>}
       {actors.isSuccess && actors.data.length === 0 ? <p className="text-sm text-text-muted">{COPY.noActors}</p> : null}{errorsFor('actorId')}

@@ -140,6 +140,52 @@ afterEach(() => {
 });
 
 describe('VocSourcePicker', () => {
+  it('withdraws the options and remembered label when a list re-read is refused', async () => {
+    const fetchMock = installFetch((q) => q ? [VOC_12] : [VOC_13]);
+    const client = new QueryClient();
+    function Harness() {
+      const [value, setValue] = useState<string | null>(null);
+      return (
+        <VocSourcePicker
+          managedSystemId={MANAGED_SYSTEM_ID}
+          value={value}
+          onChange={setValue}
+          id="voc-source-picker"
+          invalid={false}
+        />
+      );
+    }
+    render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+
+    const trigger = screen.getByRole('combobox');
+    await userEvent.click(trigger);
+    await screen.findByRole('option', { name: 'VOC-13 · 결제 화면이 느림' });
+    fireEvent.change(screen.getByPlaceholderText('VOC ID 또는 제목 검색'), {
+      target: { value: '로그인 오류' },
+    });
+    await userEvent.click(await screen.findByRole('option', { name: 'VOC-12 · 로그인 오류' }));
+    expect(trigger).toHaveTextContent('VOC-12 · 로그인 오류');
+    await userEvent.click(trigger);
+    await screen.findByRole('option', { name: 'VOC-13 · 결제 화면이 느림' });
+
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({ code: 'permission.scope_required', message: 'forbidden' }, 403),
+    );
+    await act(() => client.refetchQueries({ queryKey: ['findings', 'voc-source-picker'] }));
+    await screen.findByRole('alert');
+    expect(trigger).not.toHaveTextContent('VOC-12 · 로그인 오류');
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({ code: 'internal.unexpected', message: 'Unavailable' }, 503),
+    );
+    fireEvent.change(screen.getByPlaceholderText('VOC ID 또는 제목 검색'), {
+      target: { value: '로그인 오류' },
+    });
+    await waitFor(() => expect(searchedFetchUrls(fetchMock.mock.calls)).toHaveLength(2));
+    expect(screen.queryByRole('option', { name: 'VOC-12 · 로그인 오류' })).not.toBeInTheDocument();
+  });
+
   it.each([
     ['VOC-12', 'VOC-12 · 로그인 오류'],
     ['결제 화면', 'VOC-13 · 결제 화면이 느림'],

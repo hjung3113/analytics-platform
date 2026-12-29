@@ -5,6 +5,7 @@
 import { apiRequest } from '../../../lib/api/client';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { LIST_MAX_LIMIT, listFindingsResponseSchema } from '@ap/feature-shared';
 import type { ListFindingsResponse } from '@ap/feature-shared';
 import { type UseQueryResult, useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -16,7 +17,7 @@ export function useFindingsList(
 ): UseQueryResult<ListFindingsResponse> {
   return useQuery({
     queryKey: ['findings', { managedSystemId, execution }] as const,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }): Promise<ListFindingsResponse> => {
       // Callers pick from the whole set, so follow the cursor of the paged endpoint (cap 100).
       const items: ListFindingsResponse['items'] = [];
       let cursor: string | undefined;
@@ -33,6 +34,7 @@ export function useFindingsList(
       } while (cursor !== undefined);
       return { items, page: { has_more: false } };
     },
+    behavior: withdrawOnRefusal<ListFindingsResponse>(),
     staleTime: 30_000,
     retry: (failureCount, error) =>
       !(error instanceof ApiParseError) &&

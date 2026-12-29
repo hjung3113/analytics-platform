@@ -58,6 +58,7 @@ export function VocComposeScreen({
     msOptions,
     aaOptions,
     selectedDenied,
+    canSubmit,
     showCreateDenied,
     hasDeniedOption,
     isSubmitting,
@@ -198,14 +199,15 @@ export function VocComposeScreen({
           >
             {VOC_CREATE_COPY.managedSystemField}
           </FieldLabel>
+          {msQuery.isError && (
+            <p className="text-sm text-text-danger">{mapUnknownError(msQuery.error).message}</p>
+          )}
           {msQuery.isLoading ? (
             <div className="flex flex-wrap gap-2">
               <Skeleton className="h-8 w-24" />
               <Skeleton className="h-8 w-32" />
             </div>
-          ) : msQuery.isError ? (
-            <p className="text-sm text-text-danger">{mapUnknownError(msQuery.error).message}</p>
-          ) : msOptions.length === 0 ? (
+          ) : msQuery.isError && msOptions.length === 0 ? null : msOptions.length === 0 ? (
             <p className="text-sm text-text-muted">선택할 수 있는 시스템이 없습니다</p>
           ) : (
             <Controller
@@ -340,7 +342,7 @@ export function VocComposeScreen({
               : missingRequired.length > 0
                 ? { 'aria-describedby': 'voc-compose-missing' }
                 : {})}
-            disabled={!valid || isSubmitting || attachmentsUploading || hasAttachmentErrors || defaultStatus !== 'ready' || selectedDenied}
+            disabled={!canSubmit || !valid || isSubmitting || attachmentsUploading || hasAttachmentErrors || defaultStatus !== 'ready' || selectedDenied}
           >
             VOC 제출
           </Button>

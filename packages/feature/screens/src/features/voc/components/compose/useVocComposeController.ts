@@ -1,3 +1,4 @@
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { errorMapper, mapHostedError } from '../../../../lib/api/errorMapper';
 import {
   fetchAnalyticsAreas,
@@ -288,7 +289,7 @@ export function useVocComposeController({
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
 
-  const msOptions = (managedSystems ?? []).map((ms) => ({
+  const msOptions = (withdrawsRecord(msQuery.error) ? [] : managedSystems ?? []).map((ms) => ({
     id: ms.id,
     label: ms.name,
     slug: ms.slug,
@@ -305,7 +306,7 @@ export function useVocComposeController({
   const showCreateDenied = selectedDenied || (selectedMs !== '' && deniedSubmit?.systemId === selectedMs && !recovered);
   const hasDeniedOption = deniedIds.size > 0;
   const aaOptions = selectedMs
-    ? (aaQuery.data?.items ?? []).map((aa) => ({
+    ? (withdrawsRecord(aaQuery.error) ? [] : aaQuery.data?.items ?? []).map((aa) => ({
         id: aa.id,
         label: aa.name,
         archived: aa.archived_at !== null,
@@ -313,7 +314,11 @@ export function useVocComposeController({
     : [];
 
   // `contextBlock` is read when the form is submitted, so a chip removed after typing leaves the typed values alone.
+  const canSubmit = msQuery.isSuccess && msOptions.some((option) => option.id === selectedMs) &&
+    !selectedDenied && (!areaId || (aaQuery.isSuccess && aaOptions.some((option) => option.id === areaId)));
+
   function handleSubmit(body: CreateVocRequest): void {
+    if (!canSubmit) return;
     const { doc, ids: editorIds } = normalizeAttachmentRefs(body.description_rich_content);
     const mergedIds = mergeAttachmentIds(editorIds, attachmentIds);
     if (mergedIds.length > MAX_ATTACHMENT_IDS_PER_PARENT) {
@@ -345,6 +350,7 @@ export function useVocComposeController({
     msOptions,
     aaOptions,
     selectedDenied,
+    canSubmit,
     showCreateDenied,
     hasDeniedOption,
     isSubmitting: mutation.isPending,

@@ -1,3 +1,4 @@
+import { withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
 import { PermissionDeniedCard } from '../../../components/PermissionDeniedCard';
 import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { ListStateMessage } from '../../../components/ListStateMessage';
@@ -158,7 +159,6 @@ function EvidenceSession({
     queryKey: [
       ...evidenceInventoryQueryKey(),
       viewer,
-      refresh,
       'detail',
       search.managedSystem,
       search.source,
@@ -167,6 +167,7 @@ function EvidenceSession({
       search.selected,
     ],
     queryFn: ({ signal }) => fetchEvidenceDetail(search.selected as string, signal),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchEvidenceDetail>>>(),
     enabled: Boolean(search.selected),
     retry: false,
     gcTime: 0,
@@ -179,9 +180,8 @@ function EvidenceSession({
       setPages({ refresh, root: search.cursor ?? '', entries: new Map() });
   }
   const pageKey = search.cursor ?? '';
-  // Keep successful earlier pages for a load-more retry. No previous session/scope
-  // state survives the keyed session, and failed reauthorization hides all content.
-  if (pages.refresh !== refresh && !manualRefresh)
+  // Keep the last pages until a refresh has either replaced them or refused them.
+  if (withdrawsRecord(list.error) && pages.entries.size > 0)
     setPages({ refresh, root: pageKey, entries: new Map() });
   else if (
     list.isSuccess &&
@@ -278,7 +278,7 @@ function EvidenceSession({
   }
   const lastPage = visiblePages.at(-1)?.response.page;
   const items =
-    blocked || (pages.refresh !== refresh && !manualRefresh)
+    blocked || withdrawsRecord(list.error)
       ? []
       : [
           ...new Map(
@@ -308,7 +308,7 @@ function EvidenceSession({
     (row ?? searchRef.current?.querySelector<HTMLInputElement>('input'))?.focus();
     origin.current = null;
   }, [search.selected]);
-  const safeDetail = !blocked && !detail.isFetching && !detail.isError ? detail.data : undefined;
+  const safeDetail = !blocked && !withdrawsRecord(detail.error) ? detail.data : undefined;
   return (
     <>
       <ListShell
@@ -357,6 +357,7 @@ function EvidenceSession({
                         onClick={() => {
                           setManualRefresh(true);
                           setRefresh((value) => value + 1);
+                          if (search.selected) void detail.refetch();
                         }}
                       >
                         <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -476,7 +477,7 @@ function EvidenceSession({
                     key={item.id}
                     item={item.id === search.selected && safeDetail ? safeDetail : item}
                     loading={
-                      !manualRefresh &&
+                      !manualRefresh && !safeDetail &&
                       item.id === search.selected &&
                       (detail.isPending || detail.isFetching || detail.isError)
                     }
@@ -519,7 +520,7 @@ function EvidenceSession({
         ? renderDetail(
             buildEvidencePanelParts({
               item: safeDetail,
-              loading: !blocked && (detail.isPending || detail.isFetching),
+              loading: !blocked && !safeDetail && (detail.isPending || detail.isFetching),
               error: blocked ? (list.error ?? detail.error) : detail.error,
               mismatch: Boolean(safeDetail && !matches(safeDetail, search)),
               onClose: close,

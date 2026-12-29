@@ -371,6 +371,7 @@ function RegisterDialog({
 
 function EditDialog({
   target,
+  canWrite = true,
   resolvedActors,
   actorsPending,
   onOpenChange,
@@ -380,6 +381,7 @@ function EditDialog({
   onSaved,
 }: {
   target: ManagedSystemDto | null;
+  canWrite?: boolean;
   resolvedActors: readonly ResolvedActor[] | undefined;
   actorsPending: boolean;
   onOpenChange: (v: boolean) => void;
@@ -389,11 +391,12 @@ function EditDialog({
   onSaved: () => Promise<void>;
 }) {
   if (!target) return null;
-  return <EditForm key={target.id} {...{ target, resolvedActors, actorsPending, onOpenChange, onCloseAutoFocus, onReregister, onStale, onSaved }} />;
+  return <EditForm key={target.id} {...{ target, canWrite, resolvedActors, actorsPending, onOpenChange, onCloseAutoFocus, onReregister, onStale, onSaved }} />;
 }
 
 function EditForm({
   target,
+  canWrite,
   resolvedActors,
   actorsPending,
   onOpenChange,
@@ -403,6 +406,7 @@ function EditForm({
   onSaved,
 }: {
   target: ManagedSystemDto;
+  canWrite: boolean;
   resolvedActors: readonly ResolvedActor[] | undefined;
   actorsPending: boolean;
   onOpenChange: (open: boolean) => void;
@@ -552,11 +556,13 @@ function EditForm({
     onClose: () => onOpenChange(false),
     values: { name, externalKey, owner, reviewer },
     dirty,
-    disabledReason: staleReload !== 'idle'
-      ? { describedBy: errorId }
-      : name.trim()
-        ? undefined
-        : ADMIN_REGISTRY_COPY.nameRequired,
+    disabledReason: !canWrite
+      ? '시스템을 불러오지 못했습니다.'
+      : staleReload !== 'idle'
+        ? { describedBy: errorId }
+        : name.trim()
+          ? undefined
+          : ADMIN_REGISTRY_COPY.nameRequired,
     validate: (values) => (values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
     onSubmitAttempt: () => {
       if (staleReload === 'idle') {
@@ -713,8 +719,8 @@ function EditForm({
           ) : (
             <ArchiveConfirmButton
               name={target.name}
-              disabled={archiveMutation.isPending || edit.pending}
-              onConfirm={() => archiveMutation.mutate()}
+              disabled={!canWrite || archiveMutation.isPending || edit.pending}
+              onConfirm={() => { if (canWrite) archiveMutation.mutate(); }}
               testId={`archive-${target.slug}`}
             />
           )}
@@ -723,6 +729,7 @@ function EditForm({
             // by contract (FO ADR-0019 §A), so offering it can only fail.
             <Button
               type="button"
+              disabled={!canWrite}
               onClick={() => onReregister(base)}
               data-testid={`reregister-${target.slug}`}
             >

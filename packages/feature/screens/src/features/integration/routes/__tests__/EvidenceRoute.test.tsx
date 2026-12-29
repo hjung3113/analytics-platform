@@ -1335,3 +1335,19 @@ it.each([false, true])(
     expect(screen.queryByText(item.quote_or_summary as string)).toBeNull();
   },
 );
+
+it('keeps the selected Evidence and its Finding link when manual refresh fails on the detail', async () => {
+  let failDetail = false;
+  installFetch(
+    () => response({ items: [item], page: { has_more: false } }),
+    () => failDetail ? response({ code: 'internal.unexpected' }, 503) : response(item),
+  );
+  await mount(`/integration/evidence?selected=${ID}`);
+  const parentLink = await screen.findByRole('link', { name: 'Finding 보기' });
+
+  failDetail = true;
+  fireEvent.click(screen.getByRole('button', { name: '새로고침' }));
+  await screen.findByText('근거를 불러오지 못했습니다.');
+  expect(screen.getByRole('link', { name: 'Finding 보기' })).toBe(parentLink);
+  expect(parentLink).toBeVisible();
+});

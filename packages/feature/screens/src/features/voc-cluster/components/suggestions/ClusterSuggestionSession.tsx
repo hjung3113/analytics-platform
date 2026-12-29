@@ -340,6 +340,14 @@ export function ClusterSuggestionSession({
 
   const list = (
     <div ref={listNode} tabIndex={-1} aria-label={COPY.tab}>
+      {query.isError && !readDenied && (
+        <ListStateMessage
+          variant="error"
+          title={COPY.error}
+          body={COPY.retryBody}
+          action={{ label: COPY.retry, onClick: () => void refetch() }}
+        />
+      )}
       {query.isPending ? (
         <SkeletonRows count={3} size="compact" />
       ) : readDenied ? (
@@ -349,14 +357,7 @@ export function ClusterSuggestionSession({
           reason={COPY.denied}
           className="m-4"
         />
-      ) : query.isError ? (
-        <ListStateMessage
-          variant="error"
-          title={COPY.error}
-          body={COPY.retryBody}
-          action={{ label: COPY.retry, onClick: () => void refetch() }}
-        />
-      ) : query.data?.available === false ? (
+      ) : query.isError && rows.length === 0 ? null : query.data?.available === false ? (
         <ListStateMessage variant="empty" title={COPY.unavailable} body={COPY.unavailableBody} />
       ) : rows.length === 0 ? (
         <ListStateMessage variant="empty" title={COPY.empty} body={COPY.emptyBody} />

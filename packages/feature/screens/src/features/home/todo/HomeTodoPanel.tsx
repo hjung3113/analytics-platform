@@ -1,3 +1,4 @@
+import { withdrawOnRefusal, withdrawsRecord } from '../../../lib/query/refused-read';
 // HomeTodoPanel — the platform home's `내 할 일` section (platform ADR-0070 decision 8, #657): one count line for
 // accessible permission-review and VOC-triage queues, plus surveys to answer, my VOC updates, and my permission
 // requests. Existing groups hide when empty; the card hides when it has no visible work and no queue errors.
@@ -103,6 +104,7 @@ function useVocGroup(): Group {
   const query = useQuery({
     queryKey: [...notificationsQueryKey, 'home-todo'] as const,
     queryFn: ({ signal, meta }) => fetchNotifications({ unread: true, limit: 100, signal, meta }),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchNotifications>>>(),
     retry: false,
   });
   return {
@@ -158,9 +160,10 @@ function TodoGroup({ group }: { group: Group }): React.ReactElement {
   return (
     <div className="min-w-0" data-testid={`home-todo-${group.id}`}>
       <h3 className="mb-2 text-xs font-semibold text-text-muted">{group.title}</h3>
-      {group.state === 'error' ? (
+      {group.state === 'error' && (
         <p className="text-sm text-text-muted">{readErrorMessage(group.error, COPY.loadError)}</p>
-      ) : (
+      )}
+      {group.rows.length > 0 && !withdrawsRecord(group.error) && (
         <ul className="divide-y divide-border-subtle">
           {group.rows.map((row) => (
             <li key={row.key}>

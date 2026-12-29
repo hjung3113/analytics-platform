@@ -86,7 +86,6 @@ export function useTaskRequestsQueue({
   autoSelect = true,
   keepMissingSelection = false,
   detailOnly = false,
-  decisionDialogOpen = false,
 }: {
   reviewer?: string | undefined;
   reviewerTeam?: string | undefined;
@@ -100,7 +99,6 @@ export function useTaskRequestsQueue({
   /** Full-page entry gets its own record read even when the queue already has the item. */
   detailOnly?: boolean;
   /** Keeps the detail record mounted across a temporary re-read failure while a decision dialog is open. */
-  decisionDialogOpen?: boolean;
 }): UseTaskRequestsQueueResult {
   const queryClient = useQueryClient();
   const entryId = React.useId();
@@ -202,7 +200,8 @@ export function useTaskRequestsQueue({
   const readState = keepMissingSelection && detailId !== null
     ? readStates?.[taskRequestReadStateKey(detailId)] : undefined;
   const detachedReadDenied = trackDetachedDenial && readState?.denied === true;
-  const canReadDetached = taskRequestsQuery.isSuccess && (listedItem === undefined || readState !== undefined);
+  const canReadDetached = taskRequestsQuery.data !== undefined && !withdrawsRecord(taskRequestsQuery.error) &&
+    (listedItem === undefined || readState !== undefined);
   const selectedDetail = useQuery({
     queryKey: detailOnly ? ['task-request', detailId, 'entry', entryId] : ['task-request', detailId],
     queryFn: async ({ signal }) => {
@@ -229,15 +228,7 @@ export function useTaskRequestsQueue({
     behavior: withdrawOnRefusal<TaskRequestDto>(),
   });
   const recoveredItem = readState?.denied === false ? readState.latest.item : undefined;
-  const keepDetailOnTemporaryError =
-    decisionDialogOpen &&
-    selectedDetail.isError &&
-    selectedDetail.data !== undefined &&
-    !withdrawsRecord(selectedDetail.error);
-  const detailItem =
-    detailOnly && !selectedDetail.isSuccess && !keepDetailOnTemporaryError
-      ? null
-      : selectedDetail.data ?? null;
+  const detailItem = withdrawsRecord(selectedDetail.error) ? null : selectedDetail.data ?? null;
   const availableItem = detailOnly ? detailItem : listedItem ?? detailItem;
   // Keep the freshest projection without opening a drawer from the session
   // cache alone when neither current query has a record.
@@ -348,7 +339,7 @@ export function useTaskRequestsQueue({
 
   const names = React.useMemo<NameMaps>(() => {
     const actorsById: NameMaps['actorsById'] = {};
-    if (!actorsQuery.isError) {
+    if (!withdrawsRecord(actorsQuery.error)) {
       for (const actor of actorsQuery.data?.actors ?? []) {
         actorsById[actor.id] = actor;
       }
@@ -364,7 +355,7 @@ export function useTaskRequestsQueue({
       };
     }
     const teamsById = Object.fromEntries(
-      (actorsQuery.data?.teams ?? []).map((team) => [
+      (withdrawsRecord(actorsQuery.error) ? [] : actorsQuery.data?.teams ?? []).map((team) => [
         team.id,
         { name: team.name },
       ]),
@@ -379,13 +370,13 @@ export function useTaskRequestsQueue({
     actorIds.length,
     actorsQuery.data?.actors,
     actorsQuery.data?.teams,
-    actorsQuery.isError,
+    actorsQuery.error,
     actorsQuery.isPending,
     managedSystemsQuery.data?.items,
   ]);
 
   const badgeQuery = reviewerFiltersActive ? filteredSummaryQuery : summaryQuery;
-  const badgePage = badgeQuery.isSuccess ? badgeQuery.data.page : undefined;
+  const badgePage = withdrawsRecord(badgeQuery.error) ? undefined : badgeQuery.data?.page;
   const tabs = React.useMemo<ListToolbarTab[]>(
     () =>
       TAB_ORDER.map((tab) => {

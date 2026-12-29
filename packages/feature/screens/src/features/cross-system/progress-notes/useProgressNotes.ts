@@ -45,9 +45,10 @@ export function useProgressNotesList(resource: ProgressNotesResource) {
     queryKey,
     queryFn: ({ pageParam, signal }): Promise<ProgressNotesPage> => {
       const options = pageParam ? { cursor: pageParam, signal } : { signal };
-      if (resource.kind === 'task') return listTaskComments(resource.id, options);
-      return withdrawAnswers(
-        () => listFindingComments(resource.id, options),
+      return withdrawAnswers<ProgressNotesPage>(
+        () => resource.kind === 'task'
+          ? listTaskComments(resource.id, options)
+          : listFindingComments(resource.id, options),
         () => {
           const query = client.getQueryCache().find({ queryKey, exact: true });
           return query ? [query] : [];

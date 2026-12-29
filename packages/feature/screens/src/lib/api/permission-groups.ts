@@ -1,3 +1,4 @@
+import { withdrawOnRefusal } from '../query/refused-read';
 import {
   archivePermissionGroupSchema, archivePermissionGroupResultSchema,
   createPermissionGroupSchema, updatePermissionGroupSchema, sharePermissionGroupSchema,
@@ -43,7 +44,7 @@ export async function submitMoreInfoPermissionRequestBatch(id: string, body: Sub
   return (await apiRequest('POST', apiPath`/permission-requests/batch/${id}/submit-more-info`, submitMoreInfoPermissionRequestBatchResultSchema, { body: submitMoreInfoPermissionRequestBatchSchema.parse(body), idempotencyKey })).data;
 }
 export function usePermissionGroups(query: ListPermissionGroupsQuery = {}, enabled = true) {
-  return useQuery({ queryKey: [...permissionGroupsKey, query], queryFn: ({ signal }) => fetchPermissionGroups(query, signal), retry: false, enabled });
+  return useQuery({ queryKey: [...permissionGroupsKey, query], queryFn: ({ signal }) => fetchPermissionGroups(query, signal), retry: false, enabled, behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionGroups>>>() });
 }
 export function usePermissionGroupWrite<T, R>(write: (args: T) => Promise<R>) {
   const client = useQueryClient();

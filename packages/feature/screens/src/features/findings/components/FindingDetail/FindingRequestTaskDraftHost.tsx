@@ -17,7 +17,7 @@ export interface FindingRequestTaskDraftHostProps {
   findingId: string;
   finding: FindingDto | undefined;
   open: boolean;
-  canSubmit?: boolean;
+  canSubmit: boolean;
   onClose: () => void;
   /** Holds the draft's exit request, for an owner that can replace the draft itself. */
   leave?: FormExitRef | undefined;
@@ -97,7 +97,7 @@ export function FindingRequestTaskDraftHost({
   open,
   onClose,
   leave,
-  canSubmit = true,
+  canSubmit,
 }: FindingRequestTaskDraftHostProps): React.ReactElement | null {
   const { key, markConsumed } = useIdempotencyKey();
 

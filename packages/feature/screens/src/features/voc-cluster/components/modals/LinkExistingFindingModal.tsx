@@ -1,3 +1,4 @@
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 // Link an existing Finding from the cluster Managed System. Without the cluster
 // system, disable the read instead of falling back to the unscoped inventory.
 
@@ -43,7 +44,9 @@ export function LinkExistingFindingModal({
   const [findingId, setFindingId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const findings = useFindingsList(managedSystemId, undefined, !!managedSystemId);
-  const findingItems = managedSystemId ? (findings.data?.items ?? []) : [];
+  const shownFindings = managedSystemId && !withdrawsRecord(findings.error) ? findings.data : undefined;
+  const findingItems = shownFindings?.items ?? [];
+  const canSubmit = findings.isSuccess && findingItems.some((finding) => finding.id === findingId);
   const { key, markConsumed } = useIdempotencyKey();
   const mutation = useLinkExistingFindingToVocCluster({ idempotencyKey: key });
   function closeAndReset() {
@@ -54,6 +57,7 @@ export function LinkExistingFindingModal({
   }
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (!canSubmit || mutation.isPending) return;
     setError(null);
     mutation.mutate(
       { clusterId, findingId },
@@ -88,11 +92,12 @@ export function LinkExistingFindingModal({
           className="flex flex-col gap-4"
         >
           <Label htmlFor="cluster-finding-picker">Finding</Label>
+          {findings.isError && (
+            <p className="text-sm text-accent-danger">연결 가능한 Finding을 불러오지 못했습니다.</p>
+          )}
           {findings.isLoading ? (
             <Skeleton className="h-9 w-full" />
-          ) : findings.isError ? (
-            <p className="text-sm text-accent-danger">연결 가능한 Finding을 불러오지 못했습니다.</p>
-          ) : (
+          ) : (shownFindings || !managedSystemId) && (
             <Select
               value={findingId || NO_FINDING}
               onValueChange={(value) => setFindingId(value === NO_FINDING ? '' : value)}
@@ -134,7 +139,7 @@ export function LinkExistingFindingModal({
           <Button
             type="submit"
             form="link-existing-finding-form"
-            disabled={mutation.isPending || !managedSystemId || !findingId}
+            disabled={mutation.isPending || !canSubmit}
             data-testid="link-existing-finding-submit"
           >
             연결

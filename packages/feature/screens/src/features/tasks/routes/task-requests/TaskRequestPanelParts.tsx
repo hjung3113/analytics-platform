@@ -13,6 +13,7 @@ import { useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import type { TaskRequestDto } from '@ap/feature-shared';
 import {
+  Button,
   DetailPanelFullscreenContext,
   DetailPanelHeader,
   DetailPanelHeaderActions,
@@ -63,6 +64,8 @@ export interface TaskRequestPanelProps extends DetailPartsOptions {
   getCompletedFocusTarget?: (result: TaskRequestDto) => HTMLElement | null;
   onDecisionCloseComplete?: () => void;
   decisionRecovery?: React.ReactNode;
+  decisionReadFailed?: boolean;
+  detailRetry?: (() => void) | null;
   /**
    * #2530: the open request is not a row of the shown list (another status tab, a reviewer filter, a page not loaded
    * yet). The panel stays readable, but its decision actions are replaced by this notice, so no decision acts on a row
@@ -105,6 +108,8 @@ export function TaskRequestPanelBody({
   getCompletedFocusTarget,
   onDecisionCloseComplete,
   decisionRecovery,
+  decisionReadFailed,
+  detailRetry,
   titleInHeader,
   outsideList = false,
 }: TaskRequestPanelProps) {
@@ -183,6 +188,12 @@ export function TaskRequestPanelBody({
     <>
       <DetailPanelSectionNav sections={sections} scrollRef={scrollRef} />
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        {detailRetry && (
+          <div role="alert" className="flex items-center gap-2 px-4 py-2">
+            <p>Task 요청을 불러오지 못했습니다.</p>
+            <Button type="button" variant="secondary" size="sm" onClick={detailRetry}>다시 시도</Button>
+          </div>
+        )}
         <div data-anchor="overview">
           {titleInHeader ? (
             // The drawer header already shows `ID · requested_outcome` (#1168 C-1); keep the badges row.
@@ -284,6 +295,7 @@ export function TaskRequestPanelBody({
         request={item}
         isSelfApproval={decision.isSelfApproval}
         isSubmitting={decision.isSubmitting}
+        submitDisabled={decisionReadFailed === true}
         onChange={decision.changeValue}
         onClose={decision.close}
         onSubmit={decision.submitDecision}

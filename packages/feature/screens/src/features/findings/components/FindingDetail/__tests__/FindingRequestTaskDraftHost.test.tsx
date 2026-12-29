@@ -83,6 +83,7 @@ async function submitDraft(seam: HostSeam) {
         <FindingRequestTaskDraftHost
           findingId={FINDING.id}
           finding={FINDING}
+          canSubmit
           open
           onClose={() => {}}
         />

@@ -124,7 +124,6 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     onSelectionChange: replaceSelection,
     autoSelect,
     keepMissingSelection: renderMissingDetail !== undefined,
-    decisionDialogOpen,
     ...(detailOnly ? { detailOnly } : {}),
   });
   useDenialFocusReturn(!detailOnly && !queue.isLoading && queue.permissionDeniedError !== null, denialCard);
@@ -332,7 +331,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     : !detailOnly &&
         queue.hasError &&
         !retainedPanel &&
-        !(decisionDialogOpen && !queue.queueReadRefused) &&
+        queue.queueReadRefused &&
         isInList !== false &&
         (queue.permissionDeniedError !== null || !recentlyApproved)
       ? null
@@ -347,7 +346,9 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                 outsideList:
                   !recentlyApproved &&
                   retainedPanel === null &&
-                  (!selectedInQueue || (detailOnly === true && queue.hasError)),
+                  (!selectedInQueue || queue.hasError || queue.retrySelectedDetail !== null),
+                decisionReadFailed: queue.hasError || (!selectedInQueue && queue.retrySelectedDetail !== null),
+                detailRetry: queue.retrySelectedDetail,
                 ...(titleInHeader ? { titleInHeader } : {}),
                 recentlyApproved,
                 hasNextRequest: queue.hasNextRequest,
@@ -480,14 +481,17 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                     reason={PERMISSION_BLOCKED_REASONS.taskRequestQueue}
                   />
                 </ListDenialFocus>
-              ) : queue.hasError ? (
+              ) : null}
+              {queue.hasError && !queue.isLoading && !queue.permissionDeniedError && (
                 <ListStateMessage
                   variant="error"
                   title="Task 요청 목록을 불러오지 못했습니다"
                   body="잠시 후 다시 시도하세요."
                   action={{ label: '다시 시도', onClick: queue.refetch }}
                 />
-              ) : (
+              )}
+              {!queue.isLoading && !queue.permissionDeniedError && !queue.queueReadRefused &&
+                (!queue.hasError || queue.shown.length > 0) && (
                 <div
                   key={JSON.stringify([context, phase])}
                   ref={listMotion}
@@ -515,7 +519,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                     failed={queue.loadMoreError}
                     onLoadMore={queue.loadMore}
                   />
-                  {queue.shown.length === 0 &&
+                  {!queue.hasError && queue.shown.length === 0 &&
                     !queue.hasMore &&
                     (!retainedPanel || queue.queueSettled) &&
                     (isReviewFilteredEmpty ? (

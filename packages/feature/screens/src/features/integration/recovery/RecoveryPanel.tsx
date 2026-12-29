@@ -1,3 +1,4 @@
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { DETAIL_PANEL_KICKERS } from '../../../lib/copy/detail-panel';
 import { FeatureTimestamp, useFeatureTime } from '../../../components/FeatureTimestamp';
 import { ListStateMessage } from '../../../components/ListStateMessage';
@@ -196,7 +197,8 @@ function RecoveryPanelBody({
           title={itemMissing ? COPY.missing : COPY.error}
           {...(itemMissing ? {} : { action: { label: COPY.retry, onClick: onRetry } })}
         />
-      ) : item ? (
+      ) : null}
+      {item && !withdrawsRecord(detailError) && !withdrawsRecord(sessionError) && (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap gap-2">
             <OutlineBadge>{COPY.state[item.state]}</OutlineBadge>
@@ -264,7 +266,7 @@ function RecoveryPanelBody({
                   <>
                     <p>{action.blocked_reason}</p>
                     <PermissionBlockedPanel state="denied" category={COPY.title} />
-                    {action.availability === 'blocked_requestable' &&
+                    {!failed && action.availability === 'blocked_requestable' &&
                       action.requestable_permission &&
                       renderRequestAccess?.(action.requestable_permission, returnTo)}
                   </>
@@ -279,24 +281,24 @@ function RecoveryPanelBody({
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={mutation.isPending}
-                    onClick={() => mutation.mutate({ action: 'snooze', days: 1 })}
+                    disabled={failed || mutation.isPending}
+                    onClick={() => { if (!failed) mutation.mutate({ action: 'snooze', days: 1 }); }}
                   >
                     {COPY.snooze1}
                   </Button>
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={mutation.isPending}
-                    onClick={() => mutation.mutate({ action: 'snooze', days: 7 })}
+                    disabled={failed || mutation.isPending}
+                    onClick={() => { if (!failed) mutation.mutate({ action: 'snooze', days: 7 }); }}
                   >
                     {COPY.snooze7}
                   </Button>
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={mutation.isPending}
-                    onClick={() => mutation.mutate({ action: 'mute' })}
+                    disabled={failed || mutation.isPending}
+                    onClick={() => { if (!failed) mutation.mutate({ action: 'mute' }); }}
                   >
                     {COPY.mute}
                   </Button>
@@ -305,8 +307,8 @@ function RecoveryPanelBody({
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={mutation.isPending}
-                  onClick={() => mutation.mutate({ action: 'restore' })}
+                  disabled={failed || mutation.isPending}
+                  onClick={() => { if (!failed) mutation.mutate({ action: 'restore' }); }}
                 >
                   {COPY.restore}
                 </Button>
@@ -321,7 +323,7 @@ function RecoveryPanelBody({
             </p>
           )}
         </div>
-      ) : null}
+      )}
     </div>
   );
 }

@@ -376,7 +376,7 @@ describe('useTaskRequestsQueue tab counts (#706)', () => {
     expect(badgeFor(result.current.tabs, 'rejected')).toBe(0);
   });
 
-  it('keeps settled team names and conversion candidates through a failed background refetch on the same key while gating person labels', async () => {
+  it('keeps settled person and team names and conversion candidates through a failed background refetch on the same key', async () => {
     const assignedTeamId = '50000000-0000-0000-0000-000000000001';
     const candidateTeamId = '50000000-0000-0000-0000-000000000002';
     const firstRequest: TaskRequestDto = {
@@ -432,7 +432,7 @@ describe('useTaskRequestsQueue tab counts (#706)', () => {
     await waitFor(() => expect(activeResolveQuery()?.state.status).toBe('error'));
     expect(activeResolveQuery()?.queryKey).toEqual(sameKey);
     expect(resolveActorsMock).toHaveBeenCalledTimes(2);
-    expect(result.current.names.actorsById).toEqual({});
+    expect(result.current.names.actorsById[taskRequest.requester_actor_id]?.display_name).toBe('김요청');
     expect(result.current.names.teamsById).toEqual({
       [assignedTeamId]: { name: '담당팀' },
       [candidateTeamId]: { name: '후보팀' },

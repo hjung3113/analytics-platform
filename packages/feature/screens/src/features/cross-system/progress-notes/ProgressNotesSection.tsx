@@ -10,7 +10,7 @@
 // Task panel is English. Manage permission opens the composer. For a Finding,
 // an open composer follows the notes read and submission checks permission.
 
-import { ReadContent } from '../../../lib/query/ReadContent';
+import { ReadContent, ReadContentRegion } from '../../../lib/query/ReadContent';
 import { ApiError } from '../../../lib/api/types';
 import { personFallbackLabel } from '@ap/ui';
 import type { FindingStatus, TaskStatus } from '@ap/feature-shared';
@@ -100,9 +100,20 @@ function NotesError({ resource, error }: { resource: ProgressNotesSectionProps['
 
 function ProgressNotesWithOwnRead(props: ProgressNotesSectionProps) {
   const query = useProgressNotesList(props.resource);
-  if (query.isPending) return <NotesLoading resource={props.resource} />;
-  if (query.isError) return <NotesError resource={props.resource} error={query.error} />;
-  return <ProgressNotesBody props={props} query={query} pages={query.data?.pages ?? []} canSubmit />;
+  const detailRef = React.useRef<HTMLDivElement>(null);
+  return (
+    <ReadContentRegion reads={[query]} detailRef={detailRef}>
+      <ReadContent
+        read={query}
+        pending={<NotesLoading resource={props.resource} />}
+        failed={<NotesError resource={props.resource} error={query.error} />}
+      >
+        {({ shown, confirmed }) => (
+          <ProgressNotesBody props={props} query={query} pages={shown.pages} canSubmit={confirmed !== undefined} />
+        )}
+      </ReadContent>
+    </ReadContentRegion>
+  );
 }
 
 function ProgressNotesBody({

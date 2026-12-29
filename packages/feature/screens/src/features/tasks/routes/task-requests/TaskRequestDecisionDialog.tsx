@@ -38,6 +38,7 @@ export function TaskRequestDecisionDialog({
   request,
   isSelfApproval,
   isSubmitting,
+  submitDisabled = false,
   onChange,
   onClose,
   onSubmit,
@@ -50,6 +51,7 @@ export function TaskRequestDecisionDialog({
   request: TaskRequestDto;
   isSelfApproval: boolean;
   isSubmitting: boolean;
+  submitDisabled?: boolean;
   onChange: (value: string) => void;
   onClose: () => void;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
@@ -265,7 +267,7 @@ export function TaskRequestDecisionDialog({
           <form
             {...surface.formProps}
             onSubmit={(event) => {
-              if (isSubmitting || successfulClose || liveDialog?.blocked) {
+              if (submitDisabled || isSubmitting || successfulClose || liveDialog?.blocked) {
                 event.preventDefault();
                 return;
               }
@@ -321,7 +323,7 @@ export function TaskRequestDecisionDialog({
               <Button
                 ref={submitRef}
                 type="submit"
-                disabled={successfulClose || Boolean(liveDialog?.blocked)}
+                disabled={submitDisabled || successfulClose || Boolean(liveDialog?.blocked)}
                 aria-busy={isSubmitting}
                 aria-disabled={isSubmitting || undefined}
               >

@@ -78,7 +78,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
   const deleting = useRef(false);
   const close = () => { if (!deleting.current) onClose(); };
   function remove(id: string) {
-    if (deleting.current) return;
+    if (deleting.current || failed || pending || denied) return;
     deleting.current = true;
     writes.mutate(id, {
       onSuccess: (_result, _args, boundary) => {
@@ -112,7 +112,7 @@ export function DepartmentRuleDetail({ rule, creator, scope, pending, failed, de
     <p className="text-xs text-text-secondary">{COPY.removeNote}</p>
     <div className="flex justify-end gap-2">
       <Button size="toolbar" variant="secondary" disabled={writes.isPending} onClick={close}>{COPY.cancel}</Button>
-      <Button size="toolbar" variant="destructive" disabled={writes.isPending} onClick={() => remove(rule.id)}>{COPY.remove}</Button>
+      <Button size="toolbar" variant="destructive" disabled={writes.isPending || failed || pending || denied} onClick={() => remove(rule.id)}>{COPY.remove}</Button>
     </div>
   </div>;
   return renderDetail({ title: rule.department, body, footer, requestClose: close });

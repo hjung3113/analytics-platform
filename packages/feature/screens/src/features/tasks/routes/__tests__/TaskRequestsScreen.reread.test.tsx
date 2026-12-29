@@ -239,11 +239,12 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
       expect(textbox).toHaveValue('보존할 반려 사유');
       expect(screen.getByRole('button', { name: '다시 시도', hidden: true })).toBeInTheDocument();
 
-      // Closing the dialog returns to today's list error screen without the detail.
+      // Closing the dialog leaves the read-only request and the list retry.
       fireEvent.click(within(dialog).getByTestId('task-request-decision-cancel'));
       fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      expect(screen.queryByRole('heading', { name: '검토 결정' })).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '검토 결정' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
     },
   );
@@ -283,11 +284,13 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
       expect(within(dialog).getByRole('textbox', { name: '반려 사유' })).toBe(textbox);
       expect(textbox).toHaveValue('전체 페이지 사유');
 
-      // Closing the dialog shows today's full-page detail error with retry.
+      // Closing the dialog leaves the retained full-page detail and its retry.
       fireEvent.click(within(dialog).getByTestId('task-request-decision-cancel'));
       fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
-      await waitFor(() => expect(screen.getByTestId('full-page-detail-error')).toBeInTheDocument());
-      expect(screen.queryByTestId('full-page-detail')).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getByTestId('full-page-detail')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();
     },
   );
 
@@ -414,7 +417,7 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     expect(screen.queryByDisplayValue('요청 1 전용 사유')).not.toBeInTheDocument();
   });
 
-  it('shows today error screens when no decision dialog is open on 503 (list view and full page)', async () => {
+  it('keeps the request readable and closes decision actions on 503 with no open dialog', async () => {
     const server = makeServer();
     const listClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { unmount } = render(
@@ -430,7 +433,8 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     await waitFor(() =>
       expect(screen.getByText('Task 요청 목록을 불러오지 못했습니다')).toBeInTheDocument(),
     );
-    expect(screen.queryByRole('heading', { name: '검토 결정' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '검토 결정' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();
     unmount();
 
     const fullClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -445,7 +449,9 @@ describe('TaskRequestsScreen temporary vs refused re-read while decision dialog 
     await act(async () => {
       await fullClient.refetchQueries({ queryKey: ['task-request'] });
     });
-    await waitFor(() => expect(screen.getByTestId('full-page-detail-error')).toBeInTheDocument());
-    expect(screen.queryByTestId('full-page-detail')).not.toBeInTheDocument();
+    await screen.findByText('Task 요청을 불러오지 못했습니다.');
+    expect(screen.getByTestId('full-page-detail')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '반려' })).not.toBeInTheDocument();
   });
 });

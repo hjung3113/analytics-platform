@@ -306,7 +306,7 @@ export function AddEvidenceModal({
                 id="evidence-source-voc"
                 managedSystemId={managedSystemId}
                 value={form.watch('source_id') || null}
-                onChange={(vocId) => form.setValue('source_id', vocId, { shouldValidate: true })}
+                onChange={(vocId) => form.setValue('source_id', vocId ?? '', { shouldValidate: true })}
                 invalid={Boolean(sourceIdError)}
                 {...(sourceIdError ? { describedBy: 'evidence-source-voc-error' } : {})}
               />

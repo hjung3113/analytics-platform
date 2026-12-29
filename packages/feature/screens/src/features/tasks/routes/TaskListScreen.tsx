@@ -1,3 +1,4 @@
+import { withdrawsRecord } from '../../../lib/query/refused-read';
 import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 import { personFallbackLabel } from '@ap/ui';
 import { ListLoadMore } from '../../../components/ListLoadMore';
@@ -367,7 +368,8 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
               capability={capability}
               recoverToMyVocs
             />
-          ) : listUnavailable ? (
+          ) : null}
+          {listUnavailable && !listPermissionDenied && scopedPermission.state !== 'checking' && (
             <ListStateMessage
               variant="error"
               title="Task 목록을 불러오지 못했습니다"
@@ -377,7 +379,9 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
                 onClick: scopeCheckFailed ? scopedPermission.retry : () => void tasksQuery.refetch(),
               }}
             />
-          ) : (
+          )}
+          {!tasksQuery.isLoading && !listPermissionDenied && !scopeUnverified &&
+            (!listFailed || (items.length > 0 && !withdrawsRecord(tasksQuery.error))) && (
             <>
               {items.map((task) => {
                 const assignee = resolveTaskAssignee(task.assignee_actor_id, actorNamesById);

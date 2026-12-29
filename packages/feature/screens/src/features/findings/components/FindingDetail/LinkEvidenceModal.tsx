@@ -122,7 +122,7 @@ export function LinkEvidenceModal({
               managedSystemId={managedSystemId}
               value={form.watch('source_id') || null}
               onChange={(vocId) =>
-                form.setValue('source_id', vocId, {
+                form.setValue('source_id', vocId ?? '', {
                   shouldValidate: true,
                 })
               }

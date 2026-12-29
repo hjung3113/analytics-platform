@@ -379,6 +379,7 @@ vi.mock('../../../features/findings/hooks/useFindingsList', () => ({
         },
       ],
     },
+    isSuccess: true,
     isLoading: false,
     isError: false,
   }),

@@ -1,3 +1,4 @@
+import { withdrawOnRefusal } from '../../lib/query/refused-read';
 import {
   DASHBOARD_HOP_ROUTES,
   type DashboardSummary,
@@ -85,6 +86,7 @@ export function useDashboardData(actorId: string | undefined, managedSystemId?: 
         ...(managedSystemId !== undefined ? { managedSystemId } : {}),
       }),
     retry: false,
+    behavior: withdrawOnRefusal<DashboardSummary>(),
   });
   const myTasks = useQuery({
     queryKey: ['home-my-tasks', actorId, managedSystemId] as const,
@@ -204,9 +206,10 @@ export function DashboardBody({
               <MyWorkPanel tasks={assignedTasks} requests={assignedRequests} />
             </div>
           )}
-          {summary.isError ? (
+          {summary.isError && (
             <p className="mb-5 text-sm text-accent-danger">{HOME_COPY.summaryError}</p>
-          ) : (
+          )}
+          {summary.data !== undefined && (
             <HomeSummary
               summary={summary.data}
               {...(managedSystemId !== undefined ? { managedSystemId } : {})}
