@@ -37,6 +37,7 @@ async function buildTransport(over: Partial<AppConfig> = {}, logger = createRoot
   await installCoreRequestGates({
     app,
     pool,
+    workspaceId: 'syn-workspace',
     apiTokenService: { authenticate: async () => ({ ok: false, reason: 'not_found' }) as never },
     sessionService: { lookupActorIdByToken: async () => null },
   });

@@ -31,6 +31,14 @@ const limitsSchema = z.strictObject({
   maxEquipment: z.number().int().positive().optional(),
 });
 
+const chunkSchema = z.strictObject({
+  maxMinutes: z.number().int().positive(),
+});
+
+const columnsSchema = z.strictObject({
+  dictionary: z.array(z.string()),
+});
+
 /** The limits a string-owner row keeps: its upstream judges everything else. */
 export function legacyLimits({ maxHours, maxEquipment }: z.infer<typeof limitsSchema>): { maxHours?: number; maxEquipment?: number } {
   return { ...(maxHours === undefined ? {} : { maxHours }), ...(maxEquipment === undefined ? {} : { maxEquipment }) };
@@ -54,6 +62,8 @@ const endpointSchema = z.strictObject({
   requiredAnyContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
   limits: limitsSchema.optional(),
   mergeTimeDomain: z.boolean(),
+  chunk: chunkSchema.optional(),
+  columns: columnsSchema.optional(),
 });
 
 /**
@@ -64,6 +74,7 @@ const endpointSchema = z.strictObject({
 const endpointRowSchema = endpointSchema.partial({
   menuId: true, paramKeys: true, kinds: true, permission: true, requiresScope: true,
   context: true, requiredContext: true, requiredAnyContext: true, mergeTimeDomain: true,
+  chunk: true, columns: true,
 });
 
 const actionSchema = z.strictObject({
@@ -107,6 +118,12 @@ const timeDomainAssertionSchema = z.strictObject({
 
 const ownerPathSchema = z.string().regex(/^\/.*/, 'an upstream path must start with /');
 
+/**
+ * Owner table: every declared endpoint exactly once → the upstream path the forwarder posts to (ADR-0148). The exported
+ * types name this schema, not `bundleSchema`: the whole bundle's inferred type is too long for a declaration file.
+ */
+const endpointOwnersSchema = z.record(z.string().min(1), z.union([ownerPathSchema, routingSchema]));
+
 const bundleSchema = z.strictObject({
   endpoints: z.array(endpointSchema),
   /** Snapshot endpoints this deployment leaves out on purpose (#4459): answered `endpoint_not_implemented` instead of refusing the boot. */
@@ -114,8 +131,7 @@ const bundleSchema = z.strictObject({
   actions: z.array(actionSchema),
   permissions: z.array(permissionSchema),
   capabilities: z.array(capabilitySchema).optional(),
-  /** Owner table: every declared endpoint exactly once → the upstream path the forwarder posts to (ADR-0148). */
-  endpointOwners: z.record(z.string().min(1), z.union([ownerPathSchema, routingSchema])),
+  endpointOwners: endpointOwnersSchema,
   targets: targetsSchema.optional(),
   scopeCatalog: z.unknown().optional(),
   timeDomainAssertions: z.array(timeDomainAssertionSchema).optional(),
@@ -140,7 +156,7 @@ export type DeclarationBundle = {
   readonly unimplementedEndpoints?: readonly string[] | undefined;
   readonly actions: readonly DeclaredAction[];
   readonly permissions: readonly DeclaredPermission[];
-  readonly endpointOwners: Readonly<z.infer<typeof bundleSchema>['endpointOwners']>;
+  readonly endpointOwners: Readonly<z.infer<typeof endpointOwnersSchema>>;
   readonly targets?: z.infer<typeof targetsSchema> | undefined;
   /** Site-wide time-domain guarantees (step 7); absent or `[]` = none, and `mergeTimeDomain` endpoints are refused. */
   readonly timeDomainAssertions?: readonly z.infer<typeof timeDomainAssertionSchema>[] | undefined;
@@ -149,7 +165,7 @@ export type DeclarationBundle = {
 export type DeclarationBundleInput = Omit<DeclarationBundle, 'endpoints'> & { readonly endpoints: readonly DeclaredEndpointRow[] };
 export type { Binding, ParamType } from './bundle/bindings.js';
 export type { Call } from './bundle/calls.js';
-export type { Route, Routing, ScopeCheck } from './bundle/routing.js';
+export type { Route, Routing, ScopeCheck, VersionCheck } from './bundle/routing.js';
 export type { Target, ValueMap } from './bundle/targets.js';
 
 export class DeclarationBundleError extends Error {
@@ -247,7 +263,7 @@ function schemaProblems(error: z.ZodError): string[] {
  */
 export type BundleSnapshotCheck = {
   readonly fill: (endpoints: readonly DeclaredEndpointRow[]) => { endpoints: readonly DeclaredEndpointRow[]; problems: readonly string[] };
-  readonly problems: (bundle: Pick<z.infer<typeof bundleSchema>, 'endpoints' | 'actions' | 'unimplementedEndpoints'>) => string[];
+  readonly problems: (bundle: Pick<DeclarationBundle, 'endpoints' | 'actions' | 'unimplementedEndpoints'>) => string[];
 };
 
 /** Reads and validates the declaration bundle. Throws `DeclarationBundleError` on every failure mode; never logs contents. */
@@ -288,7 +304,7 @@ export async function loadDeclarationBundle(path: string, snapshotCheck?: Bundle
 }
 
 /** Shared file/programmatic boundary: schema first, then all semantic cross-checks. */
-export function validateDeclarationBundle(input: unknown, schemaMessage = 'declaration bundle failed its schema', snapshotCheck?: BundleSnapshotCheck): Omit<z.infer<typeof bundleSchema>, 'scopeCatalog'> & { scopeCatalog?: ScopeCatalog } {
+export function validateDeclarationBundle(input: unknown, schemaMessage = 'declaration bundle failed its schema', snapshotCheck?: BundleSnapshotCheck): DeclarationBundle {
   // Loaded bundles also pass this boundary during routed contribution assembly.
   const candidate = input as { scopeCatalog?: ScopeCatalog } | null;
   let normalized: unknown = candidate?.scopeCatalog && typeof candidate.scopeCatalog.roomsOf === 'function'

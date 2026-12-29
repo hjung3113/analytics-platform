@@ -15,6 +15,7 @@ Four small but load-bearing decisions that the engineering skills and reviewers 
 
 ```text
 - Per-Actor (when authenticated):     100 requests / minute
+- Per-Actor session menu-query:       600 requests / minute (POST /api/v1/menu-query, session cookie only)
 - Per-IP   (when unauthenticated):     50 requests / minute
 - Per-Actor mutation tier:             10 requests / minute on POST/PUT/PATCH/DELETE
 - Per-Actor VOC triage commit:          60 requests / minute (PATCH /vocs/:id)
@@ -210,4 +211,16 @@ fresh executions. The owner accepted this window for the MVP (2026-10-16). The
 post-MVP fix: on a cache hit, recheck current entitlement and redact or reject
 the cached VOC envelope without re-running writes or audits
 (`docs/design/14-post-mvp-backlog.md`).
+
+## Amended 2026-12-28 — session menu-query bucket (#4934)
+
+Authenticated session calls to `POST /api/v1/menu-query` use a separate
+per-actor bucket of 600 requests per minute (`<workspace_id>:<actor_id>:menu-query`
+in the global route group), because reading one day in 30-minute chunks sends
+49 queries and downstream sources are bounded by per-target concurrency. Menu
+queries do not consume the actor's 100/minute general bucket and vice versa.
+API token calls, unauthenticated calls, unknown or revoked sessions, and failed
+session lookups keep their existing key, route group, and limit (100/minute per
+token or 50/minute per IP). `POST /api/v1/menu-action` and all other routes are
+unchanged.
 
