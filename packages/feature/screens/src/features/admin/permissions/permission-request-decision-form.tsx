@@ -55,7 +55,12 @@ import { useHostLang, useHostSeam } from '../../../lib/host/host-seam';
 import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
 import { ReviewCapabilityName } from './declared-capability-name.js';
 import { hasPermissionDecisionActions } from './permission-decision-actions';
-import { judgeSelfTargetedPermissionAction } from './self-targeted-permission-policy.js';
+import {
+  judgeSelfTargetedPermissionAction,
+  readSnapshotFromQuery,
+  useOptionalQueryClient,
+  WORKSPACE_SETTINGS_QUERY_KEY,
+} from './self-targeted-permission-policy.js';
 import { useDecidePermissionRequest } from './useDecidePermissionRequest.js';
 
 const ACTION_CONFIG: Array<{
@@ -346,6 +351,7 @@ export function PermissionRequestDecisionForm({
     return () => { exitRef.current = null; };
   }, [exitRef]);
 
+  const queryClient = useOptionalQueryClient();
   const me = useMeBridge();
   const siteCandidateOffered = approvalScopeCandidates.some(
     (candidate) => candidate.scope_kind === 'site' && candidate.scope_site === siteRequest,
@@ -370,9 +376,12 @@ export function PermissionRequestDecisionForm({
     { kind: 'known', isSelf: isSelfApproval },
     {
       recordPolicy: request.administrative_authority.permission_self_approval,
-      currentPolicy: workspaceSettings.data?.permission_self_approval,
-      policyPending: workspaceSettings.isPending || workspaceSettings.isFetching,
-      policyFailed: workspaceSettings.isError && !workspaceSettings.isFetching,
+      currentPolicy: readSnapshotFromQuery(
+        workspaceSettings,
+        (settings) => settings.permission_self_approval,
+        queryClient,
+        WORKSPACE_SETTINGS_QUERY_KEY,
+      ),
     },
   );
   const selfApprovalBlockedByPolicy = selfApprovalDecision.verdict !== 'allowed';

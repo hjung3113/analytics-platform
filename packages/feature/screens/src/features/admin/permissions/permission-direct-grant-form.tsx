@@ -61,7 +61,10 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { HostLink, useHostLang, useHostSeam, useOptionalHostNavigate } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
 
-import { judgeSelfTargetedPermissionAction } from './self-targeted-permission-policy.js';
+import {
+  judgeSelfTargetedPermissionAction,
+  useConfirmedSessionActor,
+} from './self-targeted-permission-policy.js';
 import { useDirectPermissionGrant, useDirectPermissionGrantBatch } from './useDirectPermissionGrant.js';
 import { PermissionGrantScopeSelect, type GrantScopeKind } from './permission-grant-scope-selects';
 
@@ -629,6 +632,7 @@ function DirectGrantFields({
 }) {
   const client = useQueryClient();
   const me = useMeBridge();
+  const { signedInActorId, identityPending } = useConfirmedSessionActor(me);
   const { canLink, lang = 'ko' } = useHostSeam();
   const copy = PERMISSION_GRANTS_COPY[lang];
   const directGrant = copy.directGrant;
@@ -743,14 +747,16 @@ function DirectGrantFields({
     {
       kind: 'compare',
       targetActorId: options.recipient.id,
-      signedInActorId: me.data?.actor.id,
-      identityPending: me.isPending || me.isFetching,
-      identityFailed: me.isError && !me.isFetching,
+      signedInActorId,
+      identityPending,
     },
     {
-      currentPolicy: selfPolicyConfirmed ? options.self_policy : undefined,
-      policyPending: false,
-      policyFailed: !selfPolicyConfirmed,
+      currentPolicy: {
+        status: selfPolicyConfirmed ? 'success' : 'error',
+        fetchStatus: 'idle',
+        isInvalidated: false,
+        data: selfPolicyConfirmed ? options.self_policy : undefined,
+      },
     },
   );
   const isSelfGrant = selfGrantDecision.isSelf === true;

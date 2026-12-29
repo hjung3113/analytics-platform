@@ -134,6 +134,7 @@ describe('PermissionRequestDecisionForm self-approval policy gate (C11, #4989)',
       </QueryClientProvider>,
     );
 
+    await waitFor(() => expect(screen.getByRole('radio', { name: '승인' })).toBeEnabled());
     fireEvent.click(screen.getByRole('radio', { name: '승인' }));
     fireEvent.change(screen.getByLabelText(/정책 근거/), {
       target: { value: '운영 정책 §4.3 긴급 승인 근거' },
@@ -277,5 +278,92 @@ describe('PermissionRequestDecisionForm self-approval policy gate (C11, #4989)',
     });
     expect(approveToggle).toBeEnabled();
     expect(screen.getByTestId('permission-decision-submit')).toBeEnabled();
+  });
+
+  it('keeps self-approval disabled while Retry is held after a failed background settings read, and offers Retry when cached forbidden fails (C12)', async () => {
+    const heldRetry = createDeferred<Response>();
+    let settingsMode: 'allowed' | 'error' | 'hold' = 'allowed';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (settingsMode === 'allowed') {
+            return jsonResponse(makeSettings({ permission_self_approval: 'allowed' }));
+          }
+          if (settingsMode === 'error') {
+            return jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+          }
+          return heldRetry.promise;
+        }
+        if (url.includes('/me')) return meResponse();
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const ownRequest = makeRequest(true, 'allowed');
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionRequestDecisionForm
+          request={ownRequest}
+          actorName="Admin One"
+        />
+      </QueryClientProvider>,
+    );
+
+    const approveToggle = screen.getByRole('radio', { name: '승인' });
+    await waitFor(() => expect(approveToggle).toBeEnabled());
+    fireEvent.click(approveToggle);
+    fireEvent.change(screen.getByLabelText(/정책 근거/), {
+      target: { value: '운영 정책 §4.3 긴급 승인 근거' },
+    });
+    fireEvent.change(screen.getByLabelText(/동료 검토자 부재 사유/), {
+      target: { value: '같은 범위 검토자 전원 부재로 긴급 승인 필요' },
+    });
+    const submit = screen.getByTestId('permission-decision-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    // Background settings refetch fails with 500 while cache still holds 'allowed'.
+    settingsMode = 'error';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['workspace-settings'] });
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '다시 확인' })).toBeInTheDocument());
+    expect(submit).toBeDisabled();
+
+    // Press Retry and hold the next GET -> must stay disabled, never temporarily re-enabled.
+    settingsMode = 'hold';
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    await waitFor(() =>
+      expect(submit).toHaveAccessibleDescription(/직접 승인 정책을 확인하는 중입니다\./),
+    );
+    expect(submit).toBeDisabled();
+
+    // Release Retry with 'forbidden' -> stays disabled with forbidden description.
+    await act(async () => {
+      heldRetry.resolve(jsonResponse(makeSettings({ permission_self_approval: 'forbidden' })));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(submit).toHaveAccessibleDescription(
+        /운영 정책에서 직접 승인을 금지합니다\. 다른 관리자가 이 요청을 승인해야 합니다\./,
+      ),
+    );
+    expect(submit).toBeDisabled();
+
+    // Background refetch fails while cache holds 'forbidden' -> offers Retry instead of hiding it.
+    settingsMode = 'error';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['workspace-settings'] });
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '다시 확인' })).toBeInTheDocument());
+    expect(submit).toBeDisabled();
+
+    // Retry succeeds with 'allowed' -> enables self-approval.
+    settingsMode = 'allowed';
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    await waitFor(() => expect(submit).toBeEnabled());
   });
 });

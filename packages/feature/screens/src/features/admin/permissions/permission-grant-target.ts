@@ -45,7 +45,14 @@ export function grantTargetOf(search: GrantTargetSearch, rawKeys: readonly strin
 export function grantTargetRefusal(target: GrantTarget, options: PermissionGrantOptions): 'self_forbidden' | 'not_candidate' | null {
   const decision = judgeSelfTargetedPermissionAction(
     { kind: 'known', isSelf: true },
-    { currentPolicy: options.self_policy, policyPending: false, policyFailed: false },
+    {
+      currentPolicy: {
+        status: 'success',
+        fetchStatus: 'idle',
+        isInvalidated: false,
+        data: options.self_policy,
+      },
+    },
   );
   if (decision.verdict !== 'allowed') return 'self_forbidden';
   const scope = target.scope;

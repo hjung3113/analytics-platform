@@ -9,7 +9,12 @@ import { useHostSeam } from '../../../lib/host/host-seam';
 import { Button, DecisionImpactConfirmDialog, PanelSectionTitle, Textarea, useFormSurface, type FormExitRef } from '@ap/ui';
 
 import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
-import { judgeSelfTargetedPermissionAction } from './self-targeted-permission-policy.js';
+import {
+  judgeSelfTargetedPermissionAction,
+  readSnapshotFromQuery,
+  useConfirmedSessionActor,
+  WORKSPACE_SETTINGS_QUERY_KEY,
+} from './self-targeted-permission-policy.js';
 import { useRevokePermission } from './useRevokePermission.js';
 
 export function PermissionGrantActionForm({
@@ -37,6 +42,7 @@ export function PermissionGrantActionForm({
   const { key: idempotencyKey, markConsumed } = useIdempotencyKey();
   const mutation = useRevokePermission(onGrantRevoked);
   const me = useMeBridge();
+  const { signedInActorId, identityPending } = useConfirmedSessionActor(me);
   const workspaceSettings = useWorkspaceSettings();
   const submitLabel =
     kind === 'grants' ? copy.revokeGrant : copy.liftDeny;
@@ -46,14 +52,16 @@ export function PermissionGrantActionForm({
           {
             kind: 'compare',
             targetActorId: actorId,
-            signedInActorId: me.data?.actor.id,
-            identityPending: me.isPending || me.isFetching,
-            identityFailed: me.isError && !me.isFetching,
+            signedInActorId,
+            identityPending,
           },
           {
-            currentPolicy: workspaceSettings.data?.permission_self_approval,
-            policyPending: workspaceSettings.isPending || workspaceSettings.isFetching,
-            policyFailed: workspaceSettings.isError && !workspaceSettings.isFetching,
+            currentPolicy: readSnapshotFromQuery(
+              workspaceSettings,
+              (settings) => settings.permission_self_approval,
+              client,
+              WORKSPACE_SETTINGS_QUERY_KEY,
+            ),
           },
         )
       : { verdict: 'allowed' as const, isSelf: false };

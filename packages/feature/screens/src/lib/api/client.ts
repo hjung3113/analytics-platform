@@ -72,6 +72,8 @@ function createTransport(config: {
 
 /** The mounted session's transport: what a new request, link or save binds to. */
 let mounted = createTransport({ basePath: '' });
+let sessionVersion = 0;
+const sessionListeners = new Set<() => void>();
 
 /** Use for completion effects that belong to the exact session generation hosting the screen. */
 export function captureApiSession(): () => boolean {
@@ -84,9 +86,39 @@ export function captureApiSessionUser(): () => boolean {
   return () => mounted.actorId === origin.actorId && !origin.isSessionOver() && !mounted.isSessionOver();
 }
 
+/** Subscribe to session generation changes triggered by {@link configureApiClient}. */
+export function subscribeApiSession(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
+/** Monotonic version incremented whenever {@link configureApiClient} switches to a different session. */
+export function getApiSessionVersion(): number {
+  return sessionVersion;
+}
+
+/** Whether the currently configured transport belongs to an active, non-retired session. */
+export function isApiSessionActive(): boolean {
+  return mounted.isSessionCurrent() && !mounted.isSessionOver() && !mounted.isSuperseded();
+}
+
 /** The bridge configures the transport for the mounted feature session. */
 export function configureApiClient(config: Parameters<typeof createTransport>[0]): void {
-  mounted = createTransport(config);
+  const previous = mounted;
+  const next = createTransport(config);
+  mounted = next;
+  const sessionChanged =
+    !previous.isSessionCurrent() ||
+    previous.isSessionOver() ||
+    previous.isSuperseded() ||
+    previous.actorId !== next.actorId ||
+    previous.basePath !== next.basePath;
+  if (sessionChanged) {
+    sessionVersion += 1;
+    for (const listener of [...sessionListeners]) listener();
+  }
 }
 
 /** An API path prefixed with the configured base path, for links the browser follows itself (e.g. downloads). */

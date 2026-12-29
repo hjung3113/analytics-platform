@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { configureApiClient } from '../../../../lib/api/client';
+import { ME_QUERY_KEY } from '../../../../lib/api/me';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { WorkspaceSettingsScreen } from '../../settings/WorkspaceSettingsScreen';
 import type { WorkspaceSettings } from '../../settings/use-workspace-settings';
@@ -335,5 +336,168 @@ describe('PermissionGrantActionForm self-deny policy gate (C8, #4989)', () => {
     meFails = false;
     fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
     await waitFor(() => expect(submit).toBeEnabled());
+  });
+
+  it('keeps self-deny lift disabled while Retry is held after a failed background settings read, and offers Retry when cached forbidden fails (C12)', async () => {
+    const heldRetry = createDeferred<Response>();
+    let settingsMode: 'allowed' | 'error' | 'hold' = 'allowed';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (settingsMode === 'allowed') {
+            return jsonResponse(makeSettings({ permission_self_approval: 'allowed' }));
+          }
+          if (settingsMode === 'error') {
+            return jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+          }
+          return heldRetry.promise;
+        }
+        if (url.includes('/me')) {
+          return jsonResponse({
+            workspace_id: 'ws-1',
+            actor: {
+              id: ADMIN_ID,
+              external_id: 'admin-1',
+              display_name: 'Admin One',
+              email: 'admin@example.test',
+              role_level: 'admin',
+            },
+          });
+        }
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionGrantActionForm
+          kind="denies"
+          id={DENY_ID}
+          actorId={ADMIN_ID}
+          impactText=""
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('사유 · 필수'), {
+      target: { value: '차단 해제 사유를 입력합니다.' },
+    });
+    const submit = screen.getByTestId('permission-grants-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    // Background settings refetch fails with 500 while cache still holds 'allowed'.
+    settingsMode = 'error';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['workspace-settings'] });
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '다시 확인' })).toBeInTheDocument());
+    expect(submit).toBeDisabled();
+
+    // Press Retry and hold the next GET -> must stay disabled, never temporarily re-enabled.
+    settingsMode = 'hold';
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    await waitFor(() =>
+      expect(submit).toHaveAccessibleDescription('직접 승인 정책을 확인하는 중입니다.'),
+    );
+    expect(submit).toBeDisabled();
+
+    // Release Retry with 'forbidden' -> stays disabled with forbidden description.
+    await act(async () => {
+      heldRetry.resolve(jsonResponse(makeSettings({ permission_self_approval: 'forbidden' })));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(submit).toHaveAccessibleDescription(
+        '관리자는 본인에게 걸린 차단도 직접 해제할 수 없습니다.',
+      ),
+    );
+    expect(submit).toBeDisabled();
+
+    // Background refetch fails while cache holds 'forbidden' -> offers Retry instead of hiding it.
+    settingsMode = 'error';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['workspace-settings'] });
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '다시 확인' })).toBeInTheDocument());
+    expect(submit).toBeDisabled();
+
+    // Retry succeeds with 'allowed' -> enables self-deny lift.
+    settingsMode = 'allowed';
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+
+  it('keeps another person deny lift enabled across a failed background /me refresh, and drops identity at once when session changes (C14)', async () => {
+    const heldNewSessionMe = createDeferred<Response>();
+    let meMode: 'ok' | 'error' | 'hold' = 'ok';
+    configureApiClient({ basePath: '', actorId: ADMIN_ID });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          return jsonResponse(makeSettings({ permission_self_approval: 'forbidden' }));
+        }
+        if (url.includes('/me')) {
+          if (meMode === 'error') {
+            return jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+          }
+          if (meMode === 'hold') return heldNewSessionMe.promise;
+          return jsonResponse({
+            workspace_id: 'ws-1',
+            actor: {
+              id: ADMIN_ID,
+              external_id: 'admin-1',
+              display_name: 'Admin One',
+              email: 'admin@example.test',
+              role_level: 'admin',
+            },
+          });
+        }
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionGrantActionForm
+          kind="denies"
+          id={DENY_ID}
+          actorId={OTHER_ID}
+          impactText=""
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('사유 · 필수'), {
+      target: { value: '다른 사용자 차단 해제 사유입니다.' },
+    });
+    const submit = screen.getByTestId('permission-grants-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    // Background /me refresh fails with HTTP 500 -> confirmed identity stays for this session.
+    meMode = 'error';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ME_QUERY_KEY });
+    });
+    expect(client.getQueryState(ME_QUERY_KEY)?.status).toBe('error');
+    expect(submit).toBeEnabled();
+
+    // Session changes -> confirmed identity is dropped at once and submit immediately disables.
+    meMode = 'hold';
+    act(() => {
+      configureApiClient({ basePath: '', actorId: OTHER_ID });
+    });
+    expect(submit).toBeDisabled();
   });
 });
