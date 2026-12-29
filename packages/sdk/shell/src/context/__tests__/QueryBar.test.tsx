@@ -756,7 +756,7 @@ it.each([
     act(() => { draft.setDraftGlobal({ prcGroups: ['P1'] }); });
     expect(screen.getByRole('button', { name: /PRC 그룹 1개/ })).toBeVisible();
     expect(within(idleBody()).getByText(guidance)).toBeVisible();
-    expect(within(idleBody()).queryByRole('button', { name: /필요합니다/ })).toBeNull();
+    expect(within(idleBody()).queryByRole('button', { name: /필요합니다|선택하세요/ })).toBeNull();
   } else {
     expect(within(idleBody()).getByRole('button', { name: guidance })).toBeVisible();
   }
@@ -807,7 +807,7 @@ it('idle: describes the seeded period as staged alongside a missing process (#11
   const idle = screen.getAllByRole('status').find(node => node.textContent?.includes('아직 조회하지 않았습니다'))!;
   expect(idle).toHaveTextContent('선택한 기간이 아직 적용되지 않았습니다.');
   expect(within(idle).getByRole('button', { name: '공정이 필요합니다' })).toBeVisible();
-  expect(idle).not.toHaveTextContent('기간이 필요합니다');
+  expect(idle).not.toHaveTextContent(/기간(을 선택하세요|이 필요합니다)/);
   expect(idle).not.toHaveTextContent('위 조회 조건의 안내를 확인하세요.');
 });
 it('idle: a draft that fixed the missing item but is not applied no longer covers the applied list, so the list stays (#1170)', async () => {
