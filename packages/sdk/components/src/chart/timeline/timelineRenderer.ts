@@ -13,10 +13,11 @@ import type { GestureOf } from './timelineGestures';
 import { fitBar, fitRange, NAME_PITCH } from './timelineFit';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { barAt, barBox, drawStrip, enoughInView, nearestOwnedPoint, winningPixel, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { barAt, barBox, drawStrip, enoughInView, nearestOwnedPoint, stretchBandHeight, winningPixel, type BarPlace, type RowStretches, type Strip, type StripFrame } from './timelineStrip';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
 import { namedTicks, timelineTicks, type NamedTicks } from './timelineTicks';
 import { createRowValueColumn, rowValuesWidth, type RowValues } from './timelineRowValues';
+import { drawRowStretches } from './timelineRowStretches';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, handRowHeight, LEAST_HAND_ROW, LEAST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
@@ -77,7 +78,7 @@ export type TimelineState = {
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
   describe: (place: BarPlace) => string; formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
-  rowValues?: RowValues; rowKey?: (id: string) => string | undefined;
+  rowValues?: RowValues; rowStretches?: RowStretches; rowKey?: (id: string) => string | undefined;
   ticks?: NamedTicks; formatTimes?: (from: number, to: number) => string;
   gestureOf: GestureOf;
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
@@ -118,7 +119,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (height !== 'all') return height;
     return Math.max(LEAST_ROW, Math.min(DEFAULT_ROW, plotHeight(state.height) / Math.max(1, state.layout.rows.length)));
   }
-  const stripFrame = ({ view: time, plotWidth, height, scroll: top, ratio }: TimelineFrame): StripFrame => ({ view: time, width: plotWidth, height, scroll: top, rowHeight: rowHeight(), dpr: ratio });
+  const stripFrame = ({ view: time, plotWidth, height, scroll: top, ratio }: TimelineFrame): StripFrame => ({
+    view: time, width: plotWidth, height, scroll: top, rowHeight: rowHeight(), dpr: ratio, rowStretches: state.rowStretches,
+  });
 
   // The bars as pixel lines on a sheet that is stretched to the rows. An opaque sheet takes the browser less time, so only
   // the times with a mark under the bars are drawn from one that can be seen through.
@@ -287,6 +290,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       stretch(ctx, frame, strip, clear ??= newSheet(true), 0, from, to); done = Math.max(done, to);
     }
     write();
+    const band = stretchBandHeight(strip.frame.rowHeight);
+    if (band && state.rowStretches?.size) {
+      /* eslint-disable shadcn/no-raw-colors -- Canvas resolves theme tokens by name. */
+      drawRowStretches(ctx, frame, strip.frame.rowHeight, band, state.rowStretches, host.font(), host.color('text-secondary'), host.color('border-strong'));
+      /* eslint-enable shadcn/no-raw-colors */
+    }
     // After the texts: they make the browser work out the styles of the page there and then, also those of names written before them.
     drawNames(frame);
     drawn = {
@@ -297,6 +306,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     };
     return last !== null && (last.strip.layout !== strip.layout || last.strip.paint !== strip.paint
       || last.strip.frame.rowHeight !== strip.frame.rowHeight || last.strip.frame.dpr !== strip.frame.dpr || last.emptyTimes !== drawn.emptyTimes
+      || last.strip.frame.rowStretches !== strip.frame.rowStretches
       || last.emptyNames.gap !== drawn.emptyNames.gap || last.formatTimes !== drawn.formatTimes || last.rowValues !== drawn.rowValues);
   }
 
@@ -412,27 +422,34 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const wide = Math.max(0, LEAST_MARK - box.width), high = Math.max(0, LEAST_MARK - box.height);
     return [{ x: frame.gutter + box.x - wide / 2, y: box.y - high / 2, width: box.width + wide, height: box.height + high }];
   });
-  let marks: { overlays: readonly ValidOverlay[]; layout: TimelineLayout; resolved: ResolvedOverlays<BarPlaces> } | null = null;
+  let marks: { overlays: readonly ValidOverlay[]; layout: TimelineLayout; resolved: ResolvedOverlays<BarPlaces>; outlined: ReadonlySet<string> } | null = null;
   function drawMarks(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const { overlays, layout } = state; if (!overlays.length) return;
     if (marks?.overlays !== overlays || marks.layout !== layout) {
       const bars = findBars(layout, overlays.flatMap(overlay => overlay.kind === 'segments' ? overlay.segmentIds : []));
       // One that names a folded row marks the heading.
       const shownOn = !state.headings.length ? overlays : overlays.map(overlay => overlay.kind === 'segments' || overlay.laneId === undefined ? overlay : { ...overlay, laneId: layout.rows[rowNumber(overlay.laneId) ?? -1]?.id ?? overlay.laneId });
-      marks = { overlays, layout, resolved: resolveOverlays(shownOn, layout.rows, id => bars.get(id)) };
+      const outlined = new Set(overlays.flatMap(mark => mark.kind === 'segments' && mark.style === 'outline' ? mark.segmentIds : []));
+      marks = { overlays, layout, resolved: resolveOverlays(shownOn, layout.rows, id => bars.get(id)), outlined };
     }
     drawOverlays(ctx, marks.resolved, { ...frame, row: { height: rowHeight(), inset: 0 }, boxes: bar => boxesOf(bar, frame), resolve: host.color, font: host.font() });
   }
-  function outline(ctx: CanvasRenderingContext2D, frame: TimelineFrame, bar: BarPlaces, token: ThemeColorToken, width: number, dash: number[]) {
+  function outline(ctx: CanvasRenderingContext2D, frame: TimelineFrame, bar: BarPlaces, token: ThemeColorToken, width: number, dash: number[], outer: number) {
     ctx.strokeStyle = host.color(token); ctx.lineWidth = width; ctx.setLineDash(dash);
-    for (const box of boxesOf(bar, frame)) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2);
+    for (const box of boxesOf(bar, frame)) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2 - outer);
   }
   function drawSelection(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const chosen = state.selectedId === null ? undefined : placesOf(state.layout, state.selectedId), at = focus;
     if (chosen || at) inPlot(ctx, frame, () => {
       ctx.save();
-      if (chosen) outline(ctx, frame, chosen, 'chart-selection-outline', CHART_MARKS.rangeOutlineWidth, []);
-      if (at) outline(ctx, frame, { ...at, rows: [at.row] }, 'focus-ring', 2, [4, 2]);
+      const outlines = marks?.overlays === state.overlays ? marks.outlined : undefined;
+      if (chosen) outline(ctx, frame, chosen, 'chart-selection-outline', CHART_MARKS.rangeOutlineWidth, [],
+        outlines?.has(chosen.chunk.barId(chosen.bar)) ? CHART_MARKS.rangeOutlineWidth : 0);
+      if (at) {
+        const id = at.chunk.barId(at.bar);
+        outline(ctx, frame, { ...at, rows: [at.row] }, 'focus-ring', 2, [4, 2],
+          outlines?.has(id) ? (id === state.selectedId ? 4 : 2) : 0);
+      }
       ctx.restore();
     });
   }
@@ -813,6 +830,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       host.schedule();
     }
     if (next.rowValues && next.nameOf !== last.nameOf) values.restyle();
+    if (next.rowStretches !== last.rowStretches) host.schedule();
     if (next.emptyNames.gap !== last.emptyNames.gap || next.formatTimes !== last.formatTimes) host.schedule();
     if (revised) owner?.settle(read());
     else if (timeBoundsChanged || next.layout !== last.layout || next.height !== last.height) owner?.keep(read());

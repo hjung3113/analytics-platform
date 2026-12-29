@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { LoadingBlock, Timeline, useTimelineView, type TimelineProps } from '@ap/components';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Search } from 'lucide-react';
+import { LoadingBlock, PanelOptions, SegmentedRadio, Timeline, useTimelineView, type PanelOption, type TimelineProps } from '@ap/components';
 import { formatDateTime, formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Button, Combobox, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
-  DropdownMenuTrigger, useFocusHome,
+  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+  IconButton, Popover, PopoverContent, PopoverTrigger, useFocusHome,
 } from '@ap/ui';
 import { MCC_COMPARE_MESSAGES, MCC_MESSAGES } from '../messages';
 import type { MccWaferVisitRow } from '../endpoints';
@@ -48,7 +49,17 @@ type Props = {
   opening: boolean;
 };
 
-const orders = ['entry', 'route', 'total', 'value'] as const;
+const labels = MCC_COMPARE_MESSAGES;
+const sortOptions: PanelOption[] = [{
+  id: 'sort', pageKey: 'sort', kind: 'choice', label: labels.sort, default: 'entry',
+  choices: (['entry', 'route', 'total', 'value'] as const).map(value => ({ value, label: labels[value] })),
+}];
+const viewOptions: PanelOption[] = [
+  { id: 'minMax', pageKey: 'minMax', kind: 'toggle', label: labels.minMax, on: labels.on, off: labels.off },
+  { id: 'zoom', pageKey: 'zoom', kind: 'choice', label: labels.zoomLabel, default: '1',
+    choices: [{ value: '1', label: labels.zoom1 }, { value: '2', label: labels.zoom2 }, { value: '4', label: labels.zoom4 }] },
+];
+const steps = { prevMotion: ChevronLeft, nextMotion: ChevronRight, prevWafer: ChevronUp, nextWafer: ChevronDown };
 const groupId = (seed: string) => `pass:${seed}`;
 const sortFor = (mode: CompareState['mode']) => mode === 'lot' ? 'route' : 'entry';
 const toRow = (row: CompareLayerRow): CompareRow[] => row.row ? [row.row] : [];
@@ -62,11 +73,15 @@ export default function ComparePanel({
   const { align, count, chosen, minMax, mode, out, sort } = state;
   const pitch = mode === 'lot' ? 8 : 32;
   const view = useTimelineView({ initial: { rowHeight: pitch } });
+  const [zoomTime, setZoomTime] = useState(view.get().time);
+  useEffect(() => view.subscribe(({ time }) => setZoomTime(current =>
+    current?.[0] === time?.[0] && current?.[1] === time?.[1] ? current : time), { when: 'settled' }), [view]);
   const focusHome = useFocusHome<HTMLDivElement>();
   const chips = useRef<HTMLDivElement>(null);
   const addField = useRef<HTMLButtonElement>(null);
   const chipToFocus = useRef<string | null>(null);
   const [search, setSearch] = useState('');
+  const [findOpen, setFindOpen] = useState(false);
   const visibleSeeds = state.lots;
   const cards = useMemo(() => visibleSeeds.flatMap((seed, index) => {
     const lot = lots[index];
@@ -118,7 +133,8 @@ export default function ComparePanel({
   const groups = useMemo(() => mode === 'lot' ? cards.map(({ group: id, label }) => ({ id, label })) : [], [cards, mode]);
   const layers = useMemo(() => buildCompareLayers(rows, {
     revision: owner, align, groups, palette, kinds: summary.kinds, other: m('other'),
-  }), [rows, owner, summary.kinds, align, groups, palette, m]);
+    modules: mode === 'wafer' ? summary.modules : undefined,
+  }), [rows, owner, summary.kinds, summary.modules, align, groups, palette, m, mode]);
   const overlays = useMemo(() => compareOverlays(rows, place, count, stats, minMax, align),
     [rows, place, count, stats, minMax, align]);
   const axis = layers.data.domain;
@@ -229,6 +245,7 @@ export default function ComparePanel({
   const knownSource = source.status === 'linked';
   const addLotKey = state.lots.length === 0 ? 'addFirstLot' : state.lots.length === 1 ? 'addLot' : 'replaceLot';
   const inLots = knownSource && (state.lots.includes(source.visit.visitId) || lots.some(lot => lot.all.some(visit => visit.visitId === source.visit.visitId)));
+  const canAddSelection = knownSource && !inLots && !opening;
   const names = [];
   const needle = search.trim().toLocaleLowerCase(lang);
   if (needle) for (const visit of knownVisits) {
@@ -248,76 +265,94 @@ export default function ComparePanel({
   ] as const;
   const outside = selectedBar && (selectedBar.end < domain[0] || selectedBar.start >= domain[1]);
   const firstOnly = rows.some(row => row.row) && !rows.some(row => row.row?.originIsEntry);
+  const zoomScale = zoomTime ? (axis[1] - axis[0]) / (zoomTime[1] - zoomTime[0]) : 1;
+  const zoom = (value: string | boolean) => {
+    const scale = Number(value);
+    const [start, end] = axis;
+    const width = Math.max(1_000, (end - start) / scale);
+    const [left, right] = view.get().time ?? axis;
+    const from = Math.max(start, Math.min((left + right - width) / 2, end - width));
+    view.set({ time: scale === 1 ? null : [from, from + width] }, { by: 'person' });
+  };
+  const removeLot = (seed: string) => setState(current => ({
+    ...current, lots: current.lots.filter(id => id !== seed),
+    chosen: activeLot?.seed === seed ? (place ? { place } : null) : current.chosen,
+  }));
+  const setWaferIncluded = (id: string, included: boolean) => setState(current => {
+    const next = new Set(current.out);
+    if (included) next.delete(id);
+    else next.add(id);
+    return { ...current, out: next };
+  });
+  const difference = a != null && b != null && (b === a ? m('equalLots') : m('medianDiff', { delta: seconds(b - a, true) }));
+  const waferResult = selectedRow && selectedBar && (activeValue?.kind === 'value' && activeMedian != null && activeLot && activeValue.ms !== activeMedian
+    ? m('waferDiff', { wafer: selectedRow.label, module: moduleName, time: valueText(activeValue),
+      lot: activeLot.label, delta: seconds(activeValue.ms - activeMedian, true) })
+    : [m('waferValue', { wafer: selectedRow.label, module: moduleName, time: place ? valueText(activeValue) : seconds(selectedBar.durationMs) }),
+      activeValue?.kind === 'value' && activeValue.ms === activeMedian && m('equalMedian')].filter(Boolean).join(' · '));
   return <div className="flex h-full min-h-0 flex-col" {...focusHome}>
-    <div className="flex flex-wrap items-center gap-1 border-b border-border-subtle px-2 py-1">
-      {(['wafer', 'lot'] as const).map(value => <Button key={value} type="button" size="toolbar" variant={mode === value ? 'secondary' : 'ghost'}
-        aria-pressed={mode === value} onClick={() => field('mode', value)}>{m(value)}</Button>)}
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild><Button type="button" size="toolbar" variant="ghost">{m('view')}</Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuRadioGroup aria-label={m('sort')} value={sort ?? sortFor(mode)} onValueChange={value => field('sort', value as CompareSortBy)}>
-            {orders.map(order => <DropdownMenuRadioItem key={order} value={order}>{m(order)}</DropdownMenuRadioItem>)}
-          </DropdownMenuRadioGroup>
-          <DropdownMenuCheckboxItem checked={align} onCheckedChange={value => field('align', value)}>{m('align')}</DropdownMenuCheckboxItem>
-          <DropdownMenuCheckboxItem checked={minMax} onCheckedChange={value => field('minMax', value)}>{m('minMax')}</DropdownMenuCheckboxItem>
-          {[1, 2, 4].map(scale => <DropdownMenuItem key={scale} onSelect={() => {
-            const [start, end] = axis;
-            const width = Math.max(1_000, (end - start) / scale);
-            const [left, right] = view.get().time ?? axis;
-            const from = Math.max(start, Math.min((left + right - width) / 2, end - width));
-            view.set({ time: scale === 1 ? null : [from, from + width] }, { by: 'person' });
-          }}>{m('zoom', { scale })}</DropdownMenuItem>)}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-    <div ref={chips} className="flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1">
-      {cards.map(({ seed, label }) => <Button key={seed} data-compare-chip={seed} type="button" size="toolbar" variant="outline"
-        aria-label={m('remove', { name: label })} onClick={() => onChip(seed, () => setState(current => ({
-          ...current, lots: current.lots.filter(id => id !== seed),
-          chosen: activeLot?.seed === seed ? (place ? { place } : null) : current.chosen,
-        })))}>{label} ×</Button>)}
-      {visible.map(({ id, label, missing }) => <Button key={id} data-compare-chip={compareTimelineRowId(id)}
-        type="button" size="toolbar" variant="outline" aria-label={m('remove', { name: label })}
-        aria-description={missing ? m('readMissing') : undefined}
-        onClick={() => onChip(compareTimelineRowId(id), () => setState(current => ({
-          ...current, out: new Set([...current.out, id]),
-        })))}>{label}{missing && <> · {m('readMissing')}</>} ×</Button>)}
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild><Button ref={addField} type="button" size="toolbar" variant="outline">{m('restoreWafer')}</Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          {all.filter(row => out.has(row.id)).map(row => <DropdownMenuItem key={row.id}
-            onSelect={() => setState(current => ({ ...current, out: new Set([...current.out].filter(id => id !== row.id)) }))}>{row.label}</DropdownMenuItem>)}
-          {knownSource && !inLots && <DropdownMenuItem onSelect={() => onAdd(source.visit.visitId, source.barId)}>
-            {m(addLotKey)}
-          </DropdownMenuItem>}
-          {!all.some(row => out.has(row.id)) && (!knownSource || inLots) && <DropdownMenuItem disabled>{m('chooseBar')}</DropdownMenuItem>}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {knownSource && !inLots && !opening && <Button type="button" variant="outline" size="toolbar" onClick={() => onAdd(source.visit.visitId, source.barId)}>
-        {m(addLotKey)}
-      </Button>}
-      {knownVisits.length > 0 && <Combobox density="compact" value={null} filterOptions={false}
-        options={names.slice(0, 30)} onSearchChange={setSearch}
-        onChange={id => { onAdd(id); setSearch(''); }} placeholder={m('findLot')} searchLabel={m('findLot')}
-        emptyText={needle ? m('none') : m('findLot')} footerText={names.length > 30 ? m('fewerNames') : undefined} />}
-    </div>
-    <div aria-live="polite" className="flex flex-col gap-1 border-y border-border-subtle bg-surface-sunken px-2 py-1 text-xs">
-      <div className="flex flex-wrap items-center gap-1">
-        <strong>{place ? placeText(place) : selectedBar ? m('unknownPlace', { motion: selectedBar.motion }) : m('chooseMotion')}</strong>
-        {place && (['same-place', 'all-occurrences'] as const).map(value => <Button key={value} type="button" size="toolbar"
-          variant={count === value ? 'secondary' : 'ghost'} aria-pressed={count === value} onClick={() => field('count', value)}>{m(value)}</Button>)}
+    <div data-compare-controls className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-2">
+      <SegmentedRadio label={m('title')} value={mode} onChange={value => field('mode', value)}
+        options={(['wafer', 'lot'] as const).map(value => ({ value, label: m(value) }))} />
+      <PanelOptions options={sortOptions} values={{ sort: order }} onChange={(_, value) => field('sort', value as CompareSortBy)} collapsed={false} />
+      <SegmentedRadio label={m('timeBasis')} value={align ? 'align' : 'elapsed'} onChange={value => field('align', value === 'align')}
+        options={(['elapsed', 'align'] as const).map(value => ({ value, label: m(value) }))} />
+      <PanelOptions options={viewOptions} values={{ minMax, zoom: String(zoomScale) }}
+        onChange={(id, value) => id === 'minMax' ? field('minMax', value === true) : zoom(value)} collapsed />
+      <div ref={chips} className="ms-auto flex min-w-0 items-center gap-1">
+        {mode === 'lot' ? cards.map(({ seed, label, rows: lotRows, lot }) => <Button key={seed} data-compare-chip={seed}
+          type="button" size="toolbar" variant="outline" className="min-w-0 shrink"
+          aria-label={m('remove', { name: label })} title={label} onClick={() => onChip(seed, () => removeLot(seed))}>
+          <span className="truncate">{lot.loading && !lotRows.length ? `${label} · ${m('loading')}` : lot.failed || lot.limited ? label :
+            m('lotCount', { lot: label, count: lotRows.filter(row => !out.has(row.id)).length })}</span> ×
+        </Button>) : <>
+          {visible.slice(0, 2).map(({ id, label, missing }) => <Button key={id} data-compare-chip={compareTimelineRowId(id)}
+            type="button" size="toolbar" variant="outline" className="min-w-0 shrink"
+            aria-label={m('remove', { name: label })} title={label} aria-description={missing ? m('readMissing') : undefined}
+            onClick={() => onChip(compareTimelineRowId(id), () => setWaferIncluded(id, false))}>
+            <span className="truncate">{label}{missing && <> · {m('readMissing')}</>}</span> ×
+          </Button>)}
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild><Button ref={addField} type="button" size="toolbar" variant="outline">
+              {m('waferCount', { count: visible.length })}<ChevronDown className="size-3.5" aria-hidden />
+            </Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
+              {all.map(({ id, label, missing }) => <DropdownMenuCheckboxItem key={id} checked={!out.has(id)}
+                onSelect={event => event.preventDefault()} onCheckedChange={included => setWaferIncluded(id, included)}>
+                {label}{missing && <> · {m('readMissing')}</>}
+              </DropdownMenuCheckboxItem>)}
+              {!all.length && <DropdownMenuItem disabled>{m('chooseBar')}</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>}
+        {canAddSelection && <Button ref={mode === 'lot' ? addField : undefined} type="button" variant="outline"
+          size="toolbar" onClick={() => onAdd(source.visit.visitId, source.barId)}>{m(addLotKey)}</Button>}
+        {knownVisits.length > 0 && <Popover open={findOpen} onOpenChange={setFindOpen}>
+          <PopoverTrigger asChild>{mode === 'lot' && !canAddSelection
+            ? <Button ref={addField} type="button" variant="outline" size="toolbar">{m(addLotKey)}</Button>
+            : <IconButton label={m('findLot')} variant="ghost" size="icon-sm"><Search className="size-4" aria-hidden /></IconButton>}
+          </PopoverTrigger>
+          <PopoverContent align="end" aria-label={m('findLot')}>
+            <Combobox density="compact" value={null} filterOptions={false} options={names.slice(0, 30)}
+              onSearchChange={setSearch} onChange={id => { onAdd(id); setSearch(''); setFindOpen(false); }}
+              placeholder={m('findLot')} searchLabel={m('findLot')}
+              emptyText={needle ? m('none') : m('findLot')} footerText={names.length > 30 ? m('fewerNames') : undefined} />
+          </PopoverContent>
+        </Popover>}
       </div>
-      {place && cards.length > 0 && <span>{a != null && b != null && <>{m('medianDiff', { delta: seconds(b - a, true) })} · </>}
-        {cards.map(medianText).join(' · ')}</span>}
-      {selectedRow && selectedBar && <span>{activeValue?.kind === 'value' && activeMedian != null && activeLot
-        ? m('waferDiff', { wafer: selectedRow.label, module: moduleName, time: valueText(activeValue),
-          lot: activeLot.label, delta: seconds(activeValue.ms - activeMedian, true) })
-        : m('waferValue', { wafer: selectedRow.label, module: moduleName, time: place ? valueText(activeValue) : seconds(selectedBar.durationMs) })}
-        {selectedRow.row && !selectedRow.row.originIsEntry && <> · {m('entryUnknown')}</>}
-      </span>}
-      <div className="flex flex-wrap gap-1">
-        {stepButtons.map(({ id, target }) => <Button key={id} type="button" variant="ghost" size="toolbar"
-          disabled={!target} onClick={() => target && choose(target, true)}>{m(id)}</Button>)}
+    </div>
+    <div aria-live="polite" className="shrink-0 border-b border-border-subtle bg-surface-sunken px-2 text-xs">
+      <div data-compare-motion className="flex min-h-7 flex-wrap items-center gap-1">
+        <strong>{place ? placeText(place) : selectedBar ? m('unknownPlace', { motion: selectedBar.motion }) : m('chooseMotion')}</strong>
+        {place && <SegmentedRadio label={m('countBasis')} value={count} onChange={value => field('count', value)}
+          options={(['same-place', 'all-occurrences'] as const).map(value => ({ value, label: m(value) }))} />}
+        {stepButtons.map(({ id, target }) => {
+          const Icon = steps[id];
+          return <IconButton key={id} type="button" label={m(id)} variant="ghost" size="icon-xs"
+            disabledReason={target ? undefined : m('endOfChoices')} onClick={() => target && choose(target, true)}>
+            <Icon className="size-4" aria-hidden />
+          </IconButton>;
+        })}
         {rows.some(row => row.row?.bars.length) && <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="toolbar">{m('candidate')}</Button></DropdownMenuTrigger>
           <DropdownMenuContent className="max-h-64 overflow-y-auto" align="start">
@@ -332,9 +367,15 @@ export default function ComparePanel({
             </DropdownMenuSub>)}
           </DropdownMenuContent>
         </DropdownMenu>}
-        {selectedBar && !outside && <Button type="button" variant="link" size="toolbar" onClick={event => onJump(selectedBar, event.currentTarget)}>{m('jump')}</Button>}
-        {outside && <span>{m('outside')}</span>}
+        {selectedBar && !outside && <Button type="button" className="ms-auto self-stretch" variant="link" size="toolbar"
+          onClick={event => onJump(selectedBar, event.currentTarget)}>{m('jump')}</Button>}
+        {outside && <span className="ms-auto">{m('outside')}</span>}
       </div>
+      {(place && cards.length > 0 || waferResult) && <div data-compare-result className="flex min-h-5 flex-wrap items-center gap-x-2">
+        {difference && <strong>{difference}</strong>}
+        {place && cards.map(card => <span key={card.seed}>{medianText(card)}</span>)}
+        {waferResult && <span>{waferResult}{selectedRow?.row && !selectedRow.row.originIsEntry && <> · {m('entryUnknown')}</>}</span>}
+      </div>}
       {(opening || !cards.length || (!knownSource && source.status !== 'choose')) && !knownSource && <span>{m(sourceMessage[source.status])}
         {source.status === 'failed' && <> <Button type="button" variant="link" size="toolbar" onClick={source.retry}>{m('retry')}</Button></>}
         {(source.status === 'none' || source.status === 'unknown') && <> · {m('chooseAnotherBar')}</>}
@@ -350,16 +391,16 @@ export default function ComparePanel({
         {lot.all.length > lot.visits.length && <span>{m('lotLimit', { lot: label, count: lot.all.length - lot.visits.length })}</span>}
       </div>)}
     </div>
-    {ready && <p className="px-2 py-1 text-xs text-text-secondary">
-      {m(align ? 'alignment' : 'waiting')}
-      {minMax && place && <> · {m('extrema')}</>}
-      {layers.outOfOrder.size > 0 && <> · {m('otherOrder', { count: layers.outOfOrder.size })}</>}
-      {layers.omitted > 0 && <> · {m('omittedBars', { count: layers.omitted })}</>}
-    </p>}
-    {rows.length > 0 && <div className="min-h-0 flex-1">
+    {rows.length > 0 && <div className="flex min-h-0 flex-1 flex-col">
       <Timeline ariaLabel={m('title')} data={data} rows={layers.rows} paint={layers.paint} rowKey={layers.rowKey}
         rowValues={of.size ? { name: place ? `0–${seconds(max)}` : m('selectedMotion'), of } : undefined} overlays={overlays}
-        gapName={m('unknown')} view={view} selectedBarId={mark}
+        gapName={m('unknown')} view={view} selectedBarId={mark} rowStretches={layers.rowStretches}
+        legendNote={ready && <>
+          {m(align ? 'alignment' : 'waiting')}
+          {minMax && place && <> · {m('extrema')}</>}
+          {layers.outOfOrder.size > 0 && <> · {m('otherOrder', { count: layers.outOfOrder.size })}</>}
+          {layers.omitted > 0 && <> · {m('omittedBars', { count: layers.omitted })}</>}
+        </>}
         onSelectBar={id => choose(id === null ? null : readCompareTimelineId(id))}
         formatTick={seconds} formatTimes={align ? () => '' : (from, to) => `${seconds(from)} – ${seconds(to)}`}
         ticks={ticks} rowHeader={!align && m(firstOnly ? 'fromFirst' : 'fromEntry')}
@@ -370,9 +411,11 @@ export default function ComparePanel({
           if (!bar) return;
           const module = summary.modules.find(module => module.id === bar.moduleId)?.name;
           const name = bar.place ? placeText(bar.place) : m('unknownPlace', { motion: bar.motion });
-          return [row?.label, module, name, seconds(bar.durationMs)].filter(Boolean).join(' · ');
-        }} describeBarAsName leastSpan={1_000} fill showBarTable={false} />
+          const rowValueRepeatsDuration = count === 'same-place' && place && bar.place &&
+            placeKey(place) === placeKey(bar.place) && stats?.values.get(ref.visitId)?.kind === 'value';
+          return [row?.label, module, name, !rowValueRepeatsDuration && seconds(bar.durationMs)].filter(Boolean).join(' · ');
+        }} describeBarAsName leastSpan={1_000} fill showBarTable={false} showSelectionSummary={false} />
     </div>}
-    {lots.some(lot => lot.loading) && <LoadingBlock />}
+    {!rows.length && lots.some(lot => lot.loading) && <LoadingBlock />}
   </div>;
 }

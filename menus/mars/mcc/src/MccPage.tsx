@@ -376,7 +376,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
       layout: tabs('timeline'),
       panels, add: true,
       bodies: { compare: {
-        title: MCC_COMPARE_MESSAGES.title, placement: { below: 55 },
+        title: MCC_COMPARE_MESSAGES.title, placement: { below: 60 },
         render: () => refused || denied
           ? <p role="alert" className="p-3 text-text-warning-label">{c('forbidden')}</p>
           : !visits.read.requestReady ? <LoadingBlock /> : <Suspense fallback={<LoadingBlock />}>

@@ -37,6 +37,7 @@ import { foldEmptyTimes, foldPlacements, foldRows, groupRuns, type GroupHeading 
 import { barsIn, colorAt, layoutTimeline, MOST_COLORS, placedRows, placesOf, timelineAvailability, type TimelineBar } from './timeline/timelineLayout';
 import { HEADER_HEIGHT } from './laneTimelineGeometry';
 import { createTimelineRenderer, NAME_GUTTER, type OverviewDisplay, type TimelineState } from './timeline/timelineRenderer';
+import type { RowStretch } from './timeline/timelineStrip';
 import type { BarPlace } from './timeline/timelineStrip';
 import { exactTime, exactTimes, secondTimes, type NamedTicks } from './timeline/timelineTicks';
 import { rowValueText, type RowValues } from './timeline/timelineRowValues';
@@ -84,6 +85,12 @@ export type TimelineProps = {
   rowHeader?: ReactNode;
   /** Show an adjustable overview below the plot. Pass rows and placements to give it a fixed basis of its own. */
   overview?: boolean | TimelineRows;
+  /** Optional text after the legend samples, in the same row when it fits. */
+  legendNote?: ReactNode;
+  /** Show the visible bar summary. Defaults to true. Range actions and keyboard announcements remain available. */
+  showSelectionSummary?: boolean;
+  /** Named time spans above bars, by row ID. Provide spans in start order and memoize the map. */
+  rowStretches?: ReadonlyMap<string, readonly RowStretch[]>;
   /** Expose the accessible bar table in the toolbar. Defaults to true. */
   showBarTable?: boolean;
   formatTick?: (time: number) => string;
@@ -147,6 +154,7 @@ export function Timeline(props: TimelineProps) {
   const canvas = useRef<HTMLCanvasElement>(null), overlay = useRef<HTMLCanvasElement>(null), axis = useRef<HTMLCanvasElement>(null);
   const engine = useRef<ReturnType<typeof createTimelineRenderer> | null>(null);
   const plotBox = useRef<HTMLDivElement>(null);
+  const warnedFill = useRef(false);
   const [fittedHeight, setFittedHeight] = useState<number>();
   const [plotWidth, setPlotWidth] = useState<number>();
   const [overviewDisplay, setOverviewDisplay] = useState<OverviewDisplay>();
@@ -158,7 +166,13 @@ export function Timeline(props: TimelineProps) {
     if (!props.fill || !box || typeof ResizeObserver === 'undefined') return;
     const measure = () => { if (box.clientHeight > 0) setFittedHeight(box.clientHeight); };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => {
+      measure();
+      if (process.env.NODE_ENV !== 'production' && !warnedFill.current && box.clientHeight === 0 && box.clientWidth > 0) {
+        warnedFill.current = true;
+        console.warn('Timeline: fill has no plot height. Give it space in a bounded flex column.');
+      }
+    });
     observer.observe(box);
     return () => observer.disconnect();
   }, [props.fill, data.revision]);
@@ -203,6 +217,15 @@ export function Timeline(props: TimelineProps) {
   const emptyNames: Record<EmptyTime['kind'], string> = { loading: m('intervalLoading'), failed: m('timelineFailed'), gap: props.gapName ?? m('chartNoData') };
   const countOf = useCallback((heading: GroupHeading) => formatText(CHART_MESSAGES.timelineGroupCount, lang, { count: formatNumber(heading.rows.length, lang) }), [lang]);
   const nameOf = useRowNames(layout.rows, NAME_ROOM.width, NAME_ROOM.height, countOf);
+  const rowStretches = useMemo(() => {
+    if (!props.rowStretches?.size) return undefined;
+    const shown = new Map<number, readonly RowStretch[]>();
+    layout.rows.forEach(({ id }, row) => {
+      const spans = props.rowStretches?.get(id);
+      if (spans?.length) shown.set(row, spans);
+    });
+    return shown;
+  }, [layout.rows, props.rowStretches]);
   const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
   const overlayLines = useMemo(() => overlaySummaries(overlays, props.formatTimes), [overlays, props.formatTimes]);
   const brush = useRangeBrush({ value: props.range, onChange: props.onRangeChange, minSpan: LEAST_RANGE_MS });
@@ -245,7 +268,7 @@ export function Timeline(props: TimelineProps) {
     [chosen, fold, rows.placements, rows.rows.length],
   );
   const state: TimelineState = {
-    data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
+    data, layout, paint, nameOf, selectedId, range: brush.range, overlays, rowStretches, height: props.fill ? fittedHeight : props.height, leastSpan: props.leastSpan,
     onPlotWidth: props.overview ? setPlotWidth : undefined,
     onOverviewDisplay: props.overview ? setOverviewDisplay : undefined,
     onViewChange: next => setLocal(next === view ? undefined : { of: view, view: next }),
@@ -418,6 +441,7 @@ export function Timeline(props: TimelineProps) {
       {!unavailable && (['gap', 'failed', 'loading'] as const)
         .filter(kind => overviewTimes.some(time => time.kind === kind) || picturedEmpty.some(time => time.kind === kind))
         .map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{overviewRows && kind === 'loading' ? m('timelineOverviewLoading') : emptyNames[kind]}</span>)}
+      {props.legendNote && <span>{props.legendNote}</span>}
     </div>
     {dockToolbar && description && <div className="px-4">{description}</div>}
     <div className={cn('scrollbar-panel overflow-x-auto', props.fill && 'flex min-h-0 flex-1 flex-col overflow-y-hidden')}>
@@ -454,14 +478,14 @@ export function Timeline(props: TimelineProps) {
       </div>
     </div>
     {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
-    <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
+    {(props.showSelectionSummary !== false || range) && <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">
         <span>{t('selectedRange')}{rangeWords && <>: {wholeDays(rangeWords)}</>}</span>
         <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={() => engine.current?.showRange(range)}><ZoomIn className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
         <Button type="button" size="toolbar" variant={chartToolVariant(false)} onClick={clearRange}><X className="size-3.5" aria-hidden /><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
       </span>}
-      {chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : !range && m('chartNoSelection')}
-    </section>
+      {props.showSelectionSummary !== false && (chosenText ? <span className="min-w-0 break-words">{wholeDays(chosenText)}</span> : !range && m('chartNoSelection'))}
+    </section>}
     {table && <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows} page={pageOf.page} onPage={page => { setPageOf({ revision: data.revision, page }); }} />}
     {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
     <p id={summaryId} role="status" aria-live="polite" className="sr-only">{focusText}</p>

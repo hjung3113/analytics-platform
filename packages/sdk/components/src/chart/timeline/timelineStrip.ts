@@ -3,6 +3,10 @@ import { pieceGapTrim, timelineRowInset } from '../chartMarks';
 import { MOST_COLORS, type TimelineLayout } from './timelineLayout';
 import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
 
+export type RowStretch = { from: number; to: number; text: string };
+export type RowStretches = ReadonlyMap<number, readonly RowStretch[]>;
+export const stretchBandHeight = (rowHeight: number) => rowHeight >= 32 ? 14 : 0;
+
 /** Rows go down to this height, and an overlapped bar gets a line of its own while the line is at least this high. */
 export const LEAST_LINE = 4;
 
@@ -15,7 +19,7 @@ export type RowBars = {
   /** A bar that meets others takes line `line` of `lines`; one that stands alone has 1 line. */
   line: Uint8Array; lines: Uint8Array;
 };
-export type StripFrame = { view: readonly [number, number]; /** Width and height of the plot, scroll and row height in CSS px. */ width: number; height: number; scroll: number; rowHeight: number; dpr: number };
+export type StripFrame = { view: readonly [number, number]; /** Width and height of the plot, scroll and row height in CSS px. */ width: number; height: number; scroll: number; rowHeight: number; dpr: number; rowStretches?: RowStretches };
 /** One line of pixels and the place it is stretched to, in device px. */
 export type StripLine = { row: number; /** The part of the row it is, of `count`. */ line: number; count: number; top: number; height: number };
 export type Strip = {
@@ -144,10 +148,12 @@ export function firstAt({ count, latest }: RowBars, time: number) {
 }
 
 /** Top and height of a row's painted area in device px. */
-function rowBox({ rowHeight, scroll, dpr }: StripFrame, row: number) {
+function rowBox(frame: StripFrame, row: number) {
+  const { rowHeight, scroll, dpr, rowStretches } = frame;
+  const band = rowStretches?.has(row) ? stretchBandHeight(rowHeight) : 0;
   const inset = Math.round(timelineRowInset(rowHeight) * dpr);
-  const top = Math.round((row * rowHeight - scroll) * dpr) + inset;
-  return { top, height: Math.max(1, Math.round(((row + 1) * rowHeight - scroll) * dpr) - inset - top) };
+  const top = Math.round((row * rowHeight - scroll + band) * dpr) + inset;
+  return { top, height: Math.max(1, Math.round(((row + 1) * rowHeight - scroll) * dpr) - inset - top), pitch: rowHeight - band };
 }
 /** Where a row, or line `line` of its `lines`, stands in device px. */
 function lineBox(frame: StripFrame, row: number, line: number, lines: number) {
@@ -191,7 +197,7 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
   const spareScores = past?.spareScores; let scores = spareScores && spareScores.length >= room ? spareScores : new Int32Array(room);
   const spareOwners = past?.spareOwners; let owners = spareOwners && spareOwners.length >= room ? spareOwners : new Uint32Array(room);
   const same = past && past.layout === layout && past.paint === paint && past.width === width && past.frame.dpr === frame.dpr && past.frame.rowHeight === frame.rowHeight
-    && past.frame.view[0] === frame.view[0] && past.frame.view[1] === frame.view[1] ? past : null;
+    && past.frame.rowStretches === frame.rowStretches && past.frame.view[0] === frame.view[0] && past.frame.view[1] === frame.view[1] ? past : null;
   let copied = 0;
   const add = (row: number, line: number, count: number) => {
     const at = lines.length * width;
@@ -221,7 +227,8 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
         continue;
       }
     }
-    const bars = rowBars(layout, row), whole = add(row, 0, 1), splits = frame.rowHeight >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
+    const bars = rowBars(layout, row), whole = add(row, 0, 1), { pitch } = rowBox(frame, row);
+    const splits = pitch >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
     const { count, start: starts, end: ends, chunk: chunks, bar: numbers, lines: shares } = bars;
     let color: Uint8Array | undefined, chunkOfColor = -1;
     // The px the bar before this one covered on the whole row, and its uniform score/value: a bar inside them that cannot beat it changes nothing.
@@ -235,7 +242,7 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
       const at = Math.round(sPx), length = Math.round(ePx) - at, from = at < edge ? at : edge;
       const to = Math.min(width, Math.max(least, Math.ceil(from + Math.max(least, length - pieceGapTrim(length / dpr) * dpr)))), left = Math.max(0, from);
       let line = whole;
-      const isLineSplit = splits && isSplit(frame.rowHeight, shares[i] ?? 1);
+      const isLineSplit = splits && isSplit(pitch, shares[i] ?? 1);
       if (isLineSplit) {
         const share = shares[i] ?? 1, key = share * 256 + itemAt(bars.line, i); split ??= new Map();
         line = split.get(key) ?? add(row, itemAt(bars.line, i), share); split.set(key, line);
@@ -384,7 +391,7 @@ export function barBox(layout: TimelineLayout, frame: StripFrame, place: BarPlac
   for (let i = firstAt(bars, start); i < bars.count && itemAt(bars.start, i) <= start; i++) {
     if (itemAt(bars.bar, i) === bar && itemAt(layout.chunks, itemAt(bars.chunk, i)).chunk === chunk) { line = itemAt(bars.line, i); lines = itemAt(bars.lines, i); break; }
   }
-  const box = isSplit(frame.rowHeight, lines) ? lineBox(frame, row, line, lines) : lineBox(frame, row, 0, 1);
+  const box = isSplit(rowBox(frame, row).pitch, lines) ? lineBox(frame, row, line, lines) : lineBox(frame, row, 0, 1);
   if (box.top + box.height <= 0 || box.top >= frame.height * dpr) return null;
   const { from, to } = span;
   return { x: from / dpr, y: box.top / dpr, width: (to - from) / dpr, height: box.height / dpr };

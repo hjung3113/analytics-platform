@@ -33,6 +33,19 @@ it('uses one coordinate for the same aligned place and hatches a missing visit',
   expect(layers.data.gaps).toEqual([{ from: 0, to: 1000, rowIds: ['visit:missing'] }]);
 });
 
+it.each([false, true])('projects physical Module names to the row’s displayed time (aligned=%s)', align => {
+  const layers = buildCompareLayers([
+    { id: 'a', label: 'A', row: row('a', 10_000) },
+    { id: 'missing', label: 'Missing', missing: true },
+  ], {
+    revision: '1', align, groups: [], palette: { palette: [], colors: new Uint8Array() },
+    kinds: [], other: 'Other Motion', modules: [{ id: 'pm', name: 'PM1', type: 'PM' }],
+  });
+  expect([...layers.rowStretches]).toEqual([
+    ['visit:a', [{ from: align ? 0 : 2_000, to: align ? 200 : 2_200, text: 'PM1' }]],
+  ]);
+});
+
 it('outlines all and only the selected Motion places, with tied extremes marked together', () => {
   const compared = [100, 400, 400, 300].map((duration, i) => {
     const input = row(String(i), 10_000).input;

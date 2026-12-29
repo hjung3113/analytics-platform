@@ -32,6 +32,7 @@ type Options = {
   palette: ReturnType<typeof motionPalette>;
   kinds: MccSummary['kinds'];
   other: string;
+  modules?: MccSummary['modules'];
 };
 
 type Placed = { id: string; row: number; start: number; end: number; motion: string; place: ComparePlace | null };
@@ -53,10 +54,14 @@ export function buildCompareLayers(rows: readonly CompareLayerRow[], options: Op
   let from = 0;
   let end = 0;
   const placed: Placed[] = [];
+  type Stretch = { from: number; to: number; text: string };
+  const rowStretches = new Map<string, Stretch[]>();
+  const moduleNames = options.modules && new Map(options.modules.map(({ id, name }) => [id, name]));
   const gaps: NonNullable<TimelineProps['data']['gaps']>[number][] = [];
   for (const [index, { id: visitId, row, gaps: rowGaps }] of rows.entries()) {
     if (!row) continue;
     const positions = laneRows.get(visitId);
+    const stretches = moduleNames && new Map<string, Stretch>();
     if (!options.align) {
       end = Math.max(end, row.elapsedMs);
       const origin = row.originMs;
@@ -76,7 +81,19 @@ export function buildCompareLayers(rows: readonly CompareLayerRow[], options: Op
       end = Math.max(end, finish);
       placed.push({ id: compareTimelineId({ visitId, barId: bar.id }), row: index, start, end: finish,
         motion: bar.motion, place: bar.place });
+      const module = stretches && moduleNames?.get(bar.moduleId);
+      if (stretches && module && bar.place) {
+        const key = JSON.stringify([bar.place.moduleType, bar.place.visit]);
+        const span = stretches.get(key);
+        if (span) {
+          span.from = Math.min(span.from, start);
+          span.to = Math.max(span.to, finish);
+        } else {
+          stretches.set(key, { from: start, to: finish, text: module });
+        }
+      }
     }
+    if (stretches?.size) rowStretches.set(compareTimelineRowId(visitId), [...stretches.values()].sort((a, b) => a.from - b.from));
   }
   const to = Math.max(from + 1_000, end + 1);
   for (const row of rows) {
@@ -114,7 +131,7 @@ export function buildCompareLayers(rows: readonly CompareLayerRow[], options: Op
     paint: { palette, colorOf: new Map([[key, Uint8Array.from(placed, bar => color.get(bar.motion) ?? remainder)]]) },
     rowKey: (id: string) => keys.get(id),
   } satisfies Pick<TimelineProps, 'data' | 'rows' | 'paint' | 'rowKey'>;
-  return { ...timeline, omitted, outOfOrder, lanes: aligned?.lanes ?? [] };
+  return { ...timeline, rowStretches, omitted, outOfOrder, lanes: aligned?.lanes ?? [] };
 }
 
 export function compareValueColumn(

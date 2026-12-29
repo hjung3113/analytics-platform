@@ -26,6 +26,7 @@ const logs = new Map<HTMLCanvasElement, Op[]>();
 const pictures = new Map<HTMLCanvasElement, ImageData>();
 const pictureBuffers = new WeakMap<HTMLCanvasElement, ArrayBufferLike>();
 let plotUpload: ((image: ImageData, rect: number[]) => void) | undefined;
+let plotDraw: ((target: HTMLCanvasElement, rect: number[]) => void) | undefined;
 function picturePixels(canvas: HTMLCanvasElement) {
   const image = pictures.get(canvas);
   const data = image?.width === canvas.width && image.height === canvas.height ? image.data : new Uint8ClampedArray();
@@ -47,7 +48,7 @@ function picturePixels(canvas: HTMLCanvasElement) {
 let queue: Map<number, FrameRequestCallback>; let counter: number;
 function flush() { act(() => { for (let turn = 0; queue.size && turn < 5; turn++) { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => { run(0); }); } }); }
 beforeEach(() => {
-  logs.clear(); pictures.clear(); plotUpload = undefined; counter = 0; queue = new Map();
+  logs.clear(); pictures.clear(); plotUpload = undefined; plotDraw = undefined; counter = 0; queue = new Map();
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('PointerEvent', class extends MouseEvent {
@@ -75,7 +76,8 @@ beforeEach(() => {
     const log = logs.get(this)!;
     return new Proxy(recordingContext(log) as object, {
       get: (target, key) => {
-        if (key === 'drawImage') return (image: HTMLCanvasElement) => {
+        if (key === 'drawImage') return (image: HTMLCanvasElement, ...rect: number[]) => {
+          plotDraw?.(this, rect);
           if (logs.get(image)?.some(([op, , , width, height]) => op === 'rect' && width === 2 && height === 2)) log.push(['drawDots']);
         };
         if (key === 'putImageData') return (image: ImageData, ...args: number[]) => {
@@ -312,6 +314,44 @@ describe('compared rows', () => {
     shown({ overlays: [{ kind: 'segments', id: 'mark', segmentIds: ['a'], style: 'outline', dash }] });
     const dashes = [...logs.values()].flatMap(ops => ops.filter(([op]) => op === 'setLineDash'));
     expect(dashes).toEqual(dash === undefined ? [] : [['setLineDash', dash === true ? [4, 3] : dash]]);
+  });
+
+  it.each([false, true])('keeps a selected bar outline beside a segment outline (dash=%s)', dash => {
+    shown({ selectedBarId: 'a', view: new TimelineViewStore({ rowHeight: 8 }),
+      overlays: [{ kind: 'segments', id: 'extreme', segmentIds: ['a'], style: 'outline', dash }] });
+    const strokes = [...logs.values()].flatMap(ops => ops.filter(([op]) => op === 'strokeRect'));
+    expect(strokes).toHaveLength(2);
+    expect(Number(strokes[1]?.[2])).toBeLessThan(Number(strokes[0]?.[2]));
+    expect(Number(strokes[1]?.[4])).toBeGreaterThan(Number(strokes[0]?.[4]));
+  });
+
+  it.each([8, 16, 32, 48])('reserves a named stretch above both the painted and selectable bar at %s px', height => {
+    const onSelectBar = vi.fn();
+    const onBarMenu = vi.fn();
+    const labels = new Map([['r0', [{ from: 10 * S, to: 140 * S, text: 'PM1' }]]]);
+    const options = { view: new TimelineViewStore({ rowHeight: height }), onSelectBar, onBarMenu, rowStretches: labels };
+    const draws: { target: HTMLCanvasElement; rect: number[] }[] = [];
+    plotDraw = (target, rect) => draws.push({ target, rect });
+    shown(options);
+    const band = logs.get(plot())?.find(([op, text]) => op === 'fillText' && text === 'PM1');
+    expect(!!band).toBe(height >= 32);
+    expect(draws.some(({ target, rect: [, , , , , top, , size] }) =>
+      target === plot() && (top ?? Infinity) <= 6 && 6 < (top ?? 0) + (size ?? 0))).toBe(height < 32);
+    const press = (y: number) => {
+      const at = { ...point(20), clientY: y };
+      fireEvent.pointerDown(plot(), at); fireEvent.pointerUp(plot(), at);
+    };
+    press(6);
+    expect(onSelectBar.mock.calls.some(([id]) => id === 'a')).toBe(height < 32);
+    onSelectBar.mockClear();
+    press(Math.floor(height * .75));
+    expect(onSelectBar).toHaveBeenLastCalledWith('a');
+    arrow('Home');
+    expect(read()).toContain('Row 0');
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', expect.objectContaining({ y: expect.any(Number) }));
+    const [, at] = onBarMenu.mock.lastCall ?? [];
+    expect(at?.y).toBeGreaterThan(height >= 32 ? 14 : 0);
   });
 
   it.each(['absent', 'unkeyed', 'matching'])('uses the vertical key if supplied (%s)', key => {
@@ -1984,6 +2024,29 @@ it('can fill the panel, put a control at the row names and show the full time wi
   expect(screen.getByRole('button', { name: 'Row basis' }).compareDocumentPosition(screen.getByRole('img', { name: 'Bars' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole('slider', { name: /1970-01-01 00:00 – 1970-01-01 00:07:04/u })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '표로 보기' }) === null).toBe(true);
+});
+
+it('warns once when a visible fill plot gets zero height', () => {
+  const resize: (() => void)[] = [];
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  shown({ fill: true });
+  act(() => { resize.forEach(callback => callback()); resize.forEach(callback => callback()); });
+  expect(warn.mock.calls.filter(([text]) => String(text).includes('fill has no plot height'))).toHaveLength(1);
+});
+
+it('keeps a note on the legend and omits the duplicate visible bar summary', () => {
+  shown({ legendNote: 'Elapsed time note', showSelectionSummary: false, selectedBarId: 'a' });
+  expect(screen.getByText('Elapsed time note').parentElement?.textContent).toContain('Rest');
+  expect(screen.queryByRole('region', { name: '선택 요약' }) === null).toBe(true);
+  fireEvent.keyDown(region(), { key: 'Home' });
+  expect(screen.getByRole('status').textContent).toContain('Row 0');
 });
 
 it('passes the original chunk and bar index to the keyboard detail', () => {
