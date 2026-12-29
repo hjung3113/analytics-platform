@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fieldRows, pairRow, wideRow } from '../../../../test/field-rows';
 import {
   Outlet,
@@ -14,6 +14,8 @@ import type React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { readAdminList } from '../../../../lib/api/admin-read-denial';
+import { permissionGrantOptionsKey } from '../../../../lib/api/permission-admin';
+import { permissionCheckQueryOptions } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { ApiError } from '../../../../lib/api/types';
 import { HeadTargetHost } from '../../../../test/primary-action-host';
 import { parseWith } from '../../../../test/parse-with';
@@ -292,6 +294,7 @@ function installApi(
   let grantListCalls = 0;
   let adminAllowed = true;
   const listFailures: { grants?: Error; denies?: Error } = {};
+  let grantOptionsFailure: Error | undefined;
   let directGrantCalls = 0;
   let resolveGrants: (() => void) | undefined;
   let resolveDenies: (() => void) | undefined;
@@ -377,6 +380,7 @@ function installApi(
         const actorId = new URLSearchParams(path.slice(path.indexOf('?') + 1)).get('actor_id');
         if (!actorId) throw new Error('Grant options request did not include actor_id');
         if (options.deferGrantOptionsFor?.includes(actorId)) await grantOptionsWaiter;
+        if (grantOptionsFailure) throw grantOptionsFailure;
         const grantOptions = options.grantOptionsByActor?.[actorId] ?? grantOptionsFor(actorId);
         return { data: await parseWith(parser, permissionGrantOptionsSchema.parse(grantOptions)) };
       }
@@ -470,6 +474,9 @@ function installApi(
     failList(kind: 'grants' | 'denies', error: Error | undefined) {
       if (error) listFailures[kind] = error;
       else delete listFailures[kind];
+    },
+    failGrantOptions(error: Error | undefined) {
+      grantOptionsFailure = error;
     },
     releaseLists() {
       resolveGrants?.();
@@ -2853,6 +2860,7 @@ describe('/admin/permissions/grants prefilled direct grant from a blocked place'
     vi.useFakeTimers({ toFake: ['Date'], now: PINNED_NOW });
   });
   afterEach(() => {
+    onlineManager.setOnline(true);
     vi.useRealTimers();
   });
 
@@ -2882,6 +2890,151 @@ describe('/admin/permissions/grants prefilled direct grant from a blocked place'
     expect(await screen.findByText(notice)).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
     await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+
+  test.each([
+    {
+      name: 'cached allowed, then fresh forbidden',
+      cached: 'allowed' as const,
+      invalidated: false,
+      fresh: 'forbidden' as const,
+      outcome: 'notice' as const,
+    },
+    {
+      name: 'cached allowed and invalidated, then fresh allowed',
+      cached: 'allowed' as const,
+      invalidated: true,
+      fresh: 'allowed' as const,
+      outcome: 'open' as const,
+    },
+    {
+      name: 'cached forbidden, then fresh allowed',
+      cached: 'forbidden' as const,
+      invalidated: false,
+      fresh: 'allowed' as const,
+      outcome: 'open' as const,
+    },
+  ])('waits for the options read to finish with a warm cache ($name)', async ({ cached, invalidated, fresh, outcome }) => {
+    const api = installApi({
+      deferGrantOptionsFor: [SELF_ACTOR_ID],
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: fresh, candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const optionsKey = permissionGrantOptionsKey(SELF_ACTOR_ID);
+    queryClient.setQueryData(
+      optionsKey,
+      grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: cached, candidates: [DEFAULT_GRANT_CANDIDATE] }),
+    );
+    if (invalidated) {
+      await queryClient.invalidateQueries({ queryKey: optionsKey, refetchType: 'none' });
+    }
+
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+      queryClient,
+    );
+
+    await waitFor(() =>
+      expect(api.requests.some((request) => request.path === `/permissions/grant-options?actor_id=${SELF_ACTOR_ID}`)).toBe(true),
+    );
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    expect(screen.queryByText(/자기 승인을 허용하지 않아/)).toBeNull();
+    expect(grantKeys(router).sort()).toEqual(['grantCapability', 'grantSystem']);
+
+    api.releaseGrantOptions();
+
+    if (outcome === 'open') {
+      const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+      expect(await within(dialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+    } else {
+      expect(await screen.findByText(/자기 승인을 허용하지 않아/)).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    }
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+
+  test.each([
+    ['cached forbidden', 'forbidden' as const],
+    ['cached allowed', 'allowed' as const],
+  ])('keeps the target while offline with %s and opens once the resumed read ends', async (_label, cached) => {
+    const api = installApi({
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(
+      permissionCheckQueryOptions({ capability: 'workspace.admin' }).queryKey,
+      { state: 'approved', decision: { allow: true } },
+    );
+    queryClient.setQueryData(
+      permissionGrantOptionsKey(SELF_ACTOR_ID),
+      grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: cached, candidates: [DEFAULT_GRANT_CANDIDATE] }),
+    );
+
+    onlineManager.setOnline(false);
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+      queryClient,
+    );
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(permissionGrantOptionsKey(SELF_ACTOR_ID))?.fetchStatus).toBe('paused'),
+    );
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    expect(screen.queryByText(/자기 승인을 허용하지 않아/)).toBeNull();
+    expect(grantKeys(router).sort()).toEqual(['grantCapability', 'grantSystem']);
+
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+
+    const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    expect(await within(dialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(posted(api)).toBe(false);
+  });
+
+  test.each([
+    ['cold cache', false],
+    ['warm cache', true],
+  ] as const)('keeps the target and offers retry when the options read fails (%s)', async (_label, warm) => {
+    const api = installApi({
+      grantOptionsByActor: {
+        [SELF_ACTOR_ID]: grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      },
+    });
+    api.failGrantOptions(new Error('grant options failed'));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    if (warm) {
+      queryClient.setQueryData(
+        permissionGrantOptionsKey(SELF_ACTOR_ID),
+        grantOptionsFor(SELF_ACTOR_ID, { selfPolicy: 'allowed', candidates: [DEFAULT_GRANT_CANDIDATE] }),
+      );
+    }
+
+    const { router } = renderScreen(
+      `/admin/permissions/grants?grantCapability=finding.manage&grantSystem=${MANAGED_SYSTEM_ID}`,
+      queryClient,
+    );
+
+    const notice = await screen.findByText(/부여할 수 있는 권한을 확인하지 못해/);
+    const statusRegion = notice.closest('[role="status"]');
+    expect(statusRegion).not.toBeNull();
+    expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull();
+    expect(grantKeys(router).sort()).toEqual(['grantCapability', 'grantSystem']);
+
+    api.failGrantOptions(undefined);
+    fireEvent.click(within(statusRegion as HTMLElement).getByRole('button', { name: '다시 확인' }));
+
+    const dialog = await screen.findByRole('dialog', { name: '권한 부여' });
+    expect(await within(dialog).findByRole('checkbox', { name: /Finding 관리.*Payments/ })).toHaveAttribute('aria-checked', 'true');
+    await waitFor(() => expect(grantKeys(router)).toEqual([]));
+    expect(screen.queryByText(/부여할 수 있는 권한을 확인하지 못해/)).toBeNull();
     expect(posted(api)).toBe(false);
   });
 });

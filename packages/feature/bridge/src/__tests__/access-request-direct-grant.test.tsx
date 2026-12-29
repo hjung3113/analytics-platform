@@ -1,8 +1,10 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { focusManager, onlineManager } from '@tanstack/react-query';
 import { House, KeyRound } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlatformPage } from '@ap/components';
 import { groupId, spaceId } from '@ap/contracts';
+import { permissionGrantOptionsKey } from '@ap/feature-screens/global-screens/core';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { accessRequestSlot } from '../access-request-slot';
@@ -35,7 +37,7 @@ const optionsBody = (selfPolicy: 'allowed' | 'forbidden') => ({
 let releaseOptions: (() => void) | null = null;
 const calls: string[] = [];
 
-function mount(reads: Reads) {
+function mount(reads: Reads, existingAdapter?: ReturnType<typeof testAdapter>) {
   vi.stubGlobal('localStorage', memoryStorage());
   window.history.replaceState(null, '', `/?v=1&scopeId=${SITE}`);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -56,15 +58,20 @@ function mount(reads: Reads) {
   }));
   setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
   const session = { ...testSession(['platform:view'], { scopes: [] }), requestableScopes: [{ id: SITE, label: SITE, totalRooms: 3 }] };
-  const adapter = testAdapter({ session: () => session, validateScope: async () => ({ status: 'forbidden', grantedRooms: [] }) });
-  return render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} slots={{ accessRequest: accessRequestSlot }}>
-    <PlatformPage><p>page body</p></PlatformPage>
-  </PlatformProvider></I18nProvider>);
+  const adapter = existingAdapter ?? testAdapter({ session: () => session, validateScope: async () => ({ status: 'forbidden', grantedRooms: [] }) });
+  return {
+    adapter,
+    ...render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} slots={{ accessRequest: accessRequestSlot }}>
+      <PlatformPage><p>page body</p></PlatformPage>
+    </PlatformProvider></I18nProvider>),
+  };
 }
 const grantLink = () => screen.queryByRole('link', { name: '운영 콘솔에서 직접 부여' });
 const requestReady = () => waitFor(() => expect(screen.getByRole('button', { name: '권한 요청' }).getAttribute('aria-disabled')).not.toBe('true'));
 
 afterEach(() => {
+  onlineManager.setOnline(true);
+  focusManager.setFocused(true);
   cleanup();
   featureQueryClient.clear();
   setFeatureApi(null);
@@ -116,5 +123,93 @@ describe('access request slot: the direct-grant link for a self-approving admin 
     await waitFor(() => expect(calls.some(path => path.includes('/me/permissions/check'))).toBe(true));
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(calls.some(path => path.includes('/permissions/grant-options'))).toBe(false);
+  });
+
+  it.each([
+    ['fresh forbidden', 'forbidden' as const, false],
+    ['fresh allowed', 'allowed' as const, true],
+  ])('waits for a warm-cache options read to finish before showing the link (%s)', async (_label, fresh, expectLink) => {
+    const first = mount({ admin: true, selfPolicy: 'allowed', options: 'ok' });
+    expect(await screen.findByRole('link', { name: '운영 콘솔에서 직접 부여' })).toBeTruthy();
+    first.unmount();
+
+    releaseOptions = null;
+    mount({ admin: true, options: 'hold', selfPolicy: fresh }, first.adapter);
+    await waitFor(() => expect(releaseOptions).not.toBeNull());
+    expect(grantLink()).toBeNull();
+
+    releaseOptions!();
+    if (expectLink) {
+      expect(await screen.findByRole('link', { name: '운영 콘솔에서 직접 부여' })).toBeTruthy();
+    } else {
+      await waitFor(() => expect(featureQueryClient.isFetching({ queryKey: permissionGrantOptionsKey(ME) })).toBe(0));
+      expect(grantLink()).toBeNull();
+    }
+  });
+
+  it('holds off on showing the link while offline with a warm cache until the resumed read ends', async () => {
+    featureQueryClient.mount();
+    try {
+      const first = mount({ admin: true, selfPolicy: 'allowed', options: 'ok' });
+      expect(await screen.findByRole('link', { name: '운영 콘솔에서 직접 부여' })).toBeTruthy();
+      first.unmount();
+
+      onlineManager.setOnline(false);
+      mount({ admin: true, selfPolicy: 'allowed', options: 'ok' }, first.adapter);
+      await waitFor(() =>
+        expect(featureQueryClient.getQueryState(permissionGrantOptionsKey(ME))?.fetchStatus).toBe('paused'),
+      );
+      expect(grantLink()).toBeNull();
+
+      act(() => {
+        onlineManager.setOnline(true);
+      });
+      expect(await screen.findByRole('link', { name: '운영 콘솔에서 직접 부여' })).toBeTruthy();
+    } finally {
+      featureQueryClient.unmount();
+    }
+  });
+
+  it('keeps the link mounted and focused during a tab-return refresh, then updates when the refresh ends', async () => {
+    featureQueryClient.mount();
+    try {
+      const reads: Reads = { admin: true, selfPolicy: 'allowed', options: 'ok' };
+      mount(reads);
+      const link = await screen.findByRole('link', { name: '운영 콘솔에서 직접 부여' });
+      link.focus();
+      expect(document.activeElement).toBe(link);
+
+      releaseOptions = null;
+      reads.options = 'hold';
+      reads.selfPolicy = 'allowed';
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(releaseOptions).not.toBeNull());
+      expect(grantLink()).toBe(link);
+      expect(document.activeElement).toBe(link);
+
+      releaseOptions!();
+      await waitFor(() => expect(featureQueryClient.isFetching({ queryKey: permissionGrantOptionsKey(ME) })).toBe(0));
+      expect(grantLink()).toBe(link);
+      expect(document.activeElement).toBe(link);
+
+      releaseOptions = null;
+      reads.options = 'hold';
+      reads.selfPolicy = 'forbidden';
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(releaseOptions).not.toBeNull());
+      expect(grantLink()).toBe(link);
+      expect(document.activeElement).toBe(link);
+
+      releaseOptions!();
+      await waitFor(() => expect(grantLink()).toBeNull());
+    } finally {
+      featureQueryClient.unmount();
+    }
   });
 });

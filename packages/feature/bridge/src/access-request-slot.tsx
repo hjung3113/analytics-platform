@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'r
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
+import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold, useSettledQuery } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
 import { permissionRequestsHistoryPage } from './feature/links';
 import { isReachable } from './feature/reachable';
@@ -49,13 +49,13 @@ function useDirectGrantHref(target: GrantTarget | null): string | undefined {
   const isAdmin = ready && admin.isSuccess && workspaceAdminApproved(admin.data);
   const me = useQuery({ ...meBridgeQueryOptions(), enabled: isAdmin, retry: false }, featureQueryClient);
   const meId = isAdmin ? me.data?.actor.id : undefined;
-  const options = useQuery({
+  const options = useSettledQuery({
     queryKey: permissionGrantOptionsKey(meId ?? ''),
     queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
     enabled: meId !== undefined,
     retry: false,
   }, featureQueryClient);
-  if (target === null || meId === undefined || !options.isSuccess || grantTargetRefusal(target, options.data) !== null) return undefined;
+  if (target === null || meId === undefined || options.outcome.status !== 'settled' || grantTargetRefusal(target, options.outcome.data) !== null) return undefined;
   const page: Record<string, string> = { grantCapability: target.capability };
   if (target.managedSystemId !== null) page.grantSystem = target.managedSystemId;
   if (target.scope !== null) {

@@ -2,10 +2,11 @@ import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
+import { useSettledQuery } from '../../../lib/query/useSettledQuery';
 import { useMeBridge } from '../../../lib/api/me';
 import { grantTargetRefusal } from './permission-grant-target';
 import { canReadAdminLists } from '../../../lib/api/admin-read-denial';
@@ -152,7 +153,7 @@ export function PermissionGrantsScreen({
   const me = useMeBridge();
   const meId = me.data?.actor.id ?? null;
   const prefillTarget = grantTarget !== null && grantTarget !== 'invalid' ? grantTarget : null;
-  const prefillOptions = useQuery({
+  const prefillOptions = useSettledQuery({
     queryKey: permissionGrantOptionsKey(meId ?? ''),
     queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
     enabled: admin.allowed && prefillTarget !== null && meId !== null,
@@ -167,8 +168,12 @@ export function PermissionGrantsScreen({
       clearGrantTarget();
       return;
     }
-    if (!admin.allowed || meId === null || prefillOptions.isPending) return;
-    const refusal = prefillOptions.isError ? 'unavailable' : grantTargetRefusal(grantTarget, prefillOptions.data);
+    if (!admin.allowed || meId === null || prefillOptions.outcome.status === 'waiting') return;
+    if (prefillOptions.outcome.status === 'failed') {
+      setGrantNotice('unavailable');
+      return;
+    }
+    const refusal = grantTargetRefusal(grantTarget, prefillOptions.outcome.data);
     clearGrantTarget();
     if (refusal !== null) {
       setGrantNotice(refusal);
@@ -182,7 +187,7 @@ export function PermissionGrantsScreen({
     setDirectGrantOpen(true);
     // grantTargetKey stands for grantTarget; clearGrantTarget is a fresh closure each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: the effect runs per target, not per render
-  }, [grantTargetKey, admin.allowed, meId, prefillOptions.isPending, prefillOptions.isError, prefillOptions.data]);
+  }, [grantTargetKey, admin.allowed, meId, prefillOptions.outcome]);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
     if (!admin.allowed) setDirectGrantOpen(false);
@@ -401,7 +406,37 @@ export function PermissionGrantsScreen({
         >
           {grantNotice !== null && (
             <div role="status" className="p-4">
-              <Callout tone="amber" size="compact" action={<Button type="button" size="sm" variant="ghost" onClick={() => setGrantNotice(null)}>{copy.directGrant.prefillDismiss}</Button>}>
+              <Callout
+                tone="amber"
+                size="compact"
+                action={
+                  <div className="flex items-center gap-1">
+                    {grantNotice === 'unavailable' && prefillTarget !== null ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          void prefillOptions.refetch();
+                        }}
+                      >
+                        {copy.directGrant.retry}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setGrantNotice(null);
+                        if (prefillTarget !== null) clearGrantTarget();
+                      }}
+                    >
+                      {copy.directGrant.prefillDismiss}
+                    </Button>
+                  </div>
+                }
+              >
                 {copy.directGrant.prefill[grantNotice]}
               </Callout>
             </div>
