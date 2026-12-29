@@ -1,8 +1,9 @@
 /**
  * Times the shipped Timeline + paired time scatter before and after a change, in one browser (#4934).
- *   node apps/platform-e2e/scripts/timeline-pair/run.mjs [--before=<path-to-other-checkout>]
- * A step runs from a page's first input to that page's next step. The browser's own main-thread counters are read
- * back to back, so every ms of work lands in exactly one step, however the page scheduled it.
+ *   node apps/platform-e2e/scripts/timeline-pair/run.mjs --before=<path-to-other-checkout>   (--before=. compares this checkout with itself)
+ * A step runs from a page's first input to that page's next step; the last one of a gesture ends after a wait. The browser's
+ * own main-thread counters are read back to back, so within a gesture every ms of work lands in exactly one step, however the
+ * page scheduled it.
  *   input task / input script — TaskDuration / ScriptDuration from the first input until one frame after the release.
  *   rest task / rest script   — the same counters from there until the page's next step.
  *   busiest input             — the largest task time between one input and the next.
@@ -43,6 +44,7 @@ for (const arg of process.argv.slice(2)) {
   beforeArg = arg.slice('--before='.length);
   if (!beforeArg) fail('Missing path for --before=');
 }
+if (beforeArg === null) fail('Missing --before=<path-to-other-checkout>');
 const checkCheckout = (dir, label) => {
   const abs = resolve(dir), web = join(abs, 'apps/platform-web');
   if (!existsSync(abs) || !existsSync(join(web, 'package.json'))) fail(`${label} checkout path not found: ${dir}`);
@@ -55,7 +57,7 @@ const checkCheckout = (dir, label) => {
   return { root: abs, web, viteBin };
 };
 const afterCheckout = checkCheckout(root, 'Current');
-const beforeCheckout = beforeArg !== null ? checkCheckout(beforeArg, '--before') : null;
+const beforeCheckout = checkCheckout(beforeArg, '--before');
 
 const t0 = performance.now(), loadStart = loadavg();
 checkData();
@@ -193,7 +195,6 @@ const GESTURES = [
 const q = (values, p) => { const s = [...values].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(s.length * p))] ?? 0; };
 const fmt = v => v.toFixed(2);
 const reportLine = (prefix, after, before) => {
-  if (!before) return `${prefix} n=${after.length} | p50=${fmt(q(after, 0.5))} p95=${fmt(q(after, 0.95))}`;
   const diff = after.map((v, i) => v - before[i]);
   return `${prefix} n=${after.length} | before p50=${fmt(q(before, 0.5))} p95=${fmt(q(before, 0.95))} | after p50=${fmt(q(after, 0.5))} p95=${fmt(q(after, 0.95))} | diff p25=${fmt(q(diff, 0.25))} p50=${fmt(q(diff, 0.5))} p75=${fmt(q(diff, 0.75))}`;
 };
@@ -219,7 +220,7 @@ try {
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
   });
   const [built, browser] = await guard(Promise.all([
-    Promise.all(beforeCheckout ? [buildSide(beforeCheckout, 'before', true), buildSide(afterCheckout, 'after', false)] : [buildSide(afterCheckout, 'after', false)]),
+    Promise.all([buildSide(beforeCheckout, 'before', true), buildSide(afterCheckout, 'after', false)]),
     browserLaunch,
   ]));
   const buildSec = (performance.now() - tBuild0) / 1000;
@@ -302,8 +303,7 @@ try {
   for (const gesture of GESTURES) {
     const items = DATASETS.map(d => {
       const rec = rows.get(`${d}:${gesture.name}`);
-      const a = fmt(q(rec.get('after').afterWait, 0.95)), b = rec.get('before') ? fmt(q(rec.get('before').afterWait, 0.95)) : null;
-      return b !== null ? `${d} before=${b} after=${a}` : `${d}=${a}`;
+      return `${d} before=${fmt(q(rec.get('before').afterWait, 0.95))} after=${fmt(q(rec.get('after').afterWait, 0.95))}`;
     });
     console.log(`after-wait p95(ms) ${gesture.name.padEnd(6)} | ${items.join(' | ')}`);
   }
@@ -312,7 +312,7 @@ try {
       const rec = rows.get(`${dataset}:${gesture.name}`);
       const a = rec.get('after'), b = rec.get('before');
       for (const [key, label] of METRICS) {
-        console.log(reportLine(`${dataset.padEnd(4)} ${gesture.name.padEnd(6)} ${label.padEnd(17)}`, a[key], b?.[key]));
+        console.log(reportLine(`${dataset.padEnd(4)} ${gesture.name.padEnd(6)} ${label.padEnd(17)}`, a[key], b[key]));
       }
     }
   }
