@@ -84,13 +84,13 @@ lists yield empty arrays. Response:
 The BE contract includes `coverage_thresholds` in the full resolved settings response and
 strict nonempty partial PATCH (#1087). The Settings editor and rendered consumer compatibility
 ship with #1088 in the same PR as #1087 so `no_data` is never exposed unhandled. Its exact metric IDs and pairs are in
-`docs/product/features/15-data-contracts.md`; unknown/reserved IDs, incomplete pairs, nonintegers,
-and cutoffs outside `0 <= warn < good <= 100` reject `validation.failed` without writes.
+`docs/product/features/15-data-contracts.md`; unknown/reserved IDs, empty metric objects, nonintegers,
+and cutoffs (including a single-cutoff update merged with the stored pair under the lock) outside `0 <= warn < good <= 100` reject `validation.failed` without writes.
 Missing rows/keys resolve every pair to 75/40. Labels follow the shipped metric names;
 `집계 대상 없음` is the neutral denominator-zero label, not an unavailable-permission label.
 
 Both routes remain `workspace.admin`-gated, including explicitly denied Admins. PATCH
-merges supplied complete pairs under the existing singleton lock, preserves unrelated
+merges supplied complete pairs or single-cutoff updates with the stored pair under the existing singleton lock, preserves unrelated
 settings, and returns every effective pair. `workspace_settings_updated.detail.changes`
 adds per-metric effective `{ from, to }` pairs, once for changes and none for no-op.
 Bands only change presentation; ratios, queues, links, severity and anonymity are untouched.

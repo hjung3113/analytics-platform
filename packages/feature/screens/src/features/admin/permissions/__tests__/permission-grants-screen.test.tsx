@@ -1309,10 +1309,11 @@ describe('/admin/permissions/grants screen', () => {
   test('blocks lifting your own deny when workspace policy forbids it', async () => {
     installApi();
     useMeMock.mockReturnValue({ data: { actor: { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } } });
-    useWorkspaceSettingsMock.mockReturnValue({
-      data: { permission_self_approval: 'forbidden', survey_anonymity_threshold: 5 },
-    });
-    renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`);
+    const settings = { permission_self_approval: 'forbidden', survey_anonymity_threshold: 5 };
+    useWorkspaceSettingsMock.mockReturnValue({ data: settings });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(['workspace-settings'], settings);
+    renderScreen(`/admin/permissions/grants?tab=denies&selected=${DENY_ID}`, queryClient);
 
     const detail = await screen.findByTestId('permission-grants-detail-panel');
     const submit = within(detail).getByRole('button', { name: '차단 해제' });
