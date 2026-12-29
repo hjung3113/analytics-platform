@@ -146,7 +146,7 @@ describe.skipIf(!runIntegration)('platform port preferences (#1104)', () => {
   // The web app can be rolled back, or an older server can still answer: a key this server does not know may already be stored (ADR-0098).
   it('a stored key it does not know is read back, survives a write of another key, and blocks nothing', async () => {
     const who = await newPerson();
-    const later = { v: 1, set: 'ctrl', own: { 'view.back': 'Shift+KeyB' } };
+    const later = { v: 1, set: 'ctrl', own: { 'view.all': 'Shift+KeyB' } };
     await patch(who, { set: { lang: 'ko' } });
     await migrateHandle.pool.query(
       `update platform.preferences set values = values || jsonb_build_object('laterKey', $2::jsonb) where actor_id = $1`,

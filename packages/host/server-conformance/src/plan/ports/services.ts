@@ -47,7 +47,7 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       const bad = snapshotProblem(first, 'patchPreferences');
       if (bad) return bad;
       const theme = { version: 1, from: 'violet', chart: { set: 'sample' } };
-      const chartKeys = { v: 1, set: 'letters', own: { 'view.back': 'Shift+KeyB', 'future.action': 'Alt+KeyQ', 'future.off': null } };
+      const chartKeys = { v: 1, set: 'letters', own: { 'view.all': 'Shift+KeyB', 'future.action': 'Alt+KeyQ', 'future.off': null } };
       const merged = await adapter.patchPreferences({ remove: [b], set: { lang: 'ko', motion: 'reduce', theme, chartKeys } });
       const mergedBad = snapshotProblem(merged, 'patchPreferences (merge)');
       if (mergedBad) return mergedBad;
