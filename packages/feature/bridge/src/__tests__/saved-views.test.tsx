@@ -6,8 +6,9 @@ import { NO_FEATURES, contextCapabilities, carrySetId, groupId, spaceId } from '
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession, useToastsForTest } from '@ap/kernel/testing';
 import { featureApi, setFeatureApi } from '../feature-api';
-import { featureQueryClient } from '../feature/session';
+import { featureQueryClient, retireFeatureSession } from '../feature/session';
 import { inboxRoute, triageRoute } from '../feature/voc-routes';
+import { resetDeletedViewsForTests } from '../pages/deleted-views';
 import { savedViewsSlot } from '../saved-views';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -103,6 +104,7 @@ beforeAll(async () => { await import('../pages/SavedViews'); }, 60_000);
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   featureQueryClient.clear();
+  resetDeletedViewsForTests();
   deleteGates.clear();
   rows = []; posted = []; calls = []; failPost = null; failDelete = false; deleteGate = null; getGate = null; unauthorized = false;
   setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
@@ -495,6 +497,57 @@ describe('delete and focus recovery', () => {
     expect(state().dataUpdateCount).toBe(before.writes + 1);
     expect(applyButton('A')).not.toBeNull();
     expect(applyButton('B')).toBeNull();
+  });
+
+  it('a view deleted before the session changed leaves a list the next session had already read', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter, renew } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    await act(async () => { renew(); });
+    await settle();
+    expect(applyButton('B')).not.toBeNull();
+    await act(async () => { release(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a read from before the delete does not bring the view back', async () => {
+    rows = three();
+    await mount('/flow/dashboard');
+    await settle();
+    const early = json({ items: three() });
+    let answerRead!: () => void;
+    const held = new Promise<void>(resolve => { answerRead = resolve; });
+    vi.mocked(fetch).mockImplementationOnce(async () => { await held; return early; });
+    await act(async () => { void featureQueryClient.invalidateQueries({ queryKey: ['saved-views', 'voc'] }); });
+    await act(async () => { removeButton('B')!.click(); });
+    await settle();
+    expect(applyButton('B')).toBeNull();
+    await act(async () => { answerRead(); });
+    await settle();
+    expect(applyButton('A')).not.toBeNull();
+    expect(applyButton('B')).toBeNull();
+  });
+
+  it('a delete answered after the session ended leaves the emptied cache empty', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter } = oneHost();
+    await mount('/flow/dashboard', adapter);
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    await act(async () => { retireFeatureSession(adapter); });
+    await settle();
+    expect(featureQueryClient.getQueryCache().getAll()).toHaveLength(0);
+    await act(async () => { release(); });
+    await settle();
+    expect(featureQueryClient.getQueryCache().getAll()).toHaveLength(0);
   });
 
   it('keeps focus the user moved to another row in the same list while delete is in flight', async () => {

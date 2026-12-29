@@ -34,9 +34,6 @@ export function isSessionOver(api: FeatureApi, identity?: SessionIdentity): bool
   return identity === undefined || sameIdentity(identity, [lastReady.adapter, lastReady.revision, lastReady.userId]);
 }
 
-/** The generation that is ready now, to compare by identity: what an earlier one started must not touch the cache of a later one. */
-export function featureGeneration(): object | null { return lastReady; }
-
 /** Retires the matching feature generation once the host confirms the loss. A feature 401 only starts the host's check (#4342), unless the assembly has none. */
 export function retireFeatureSession(adapter: PlatformAdapter): void {
   const ready = lastReady;
