@@ -30,7 +30,7 @@ test.describe('Configuration', () => {
     await expect(grid(page)).toHaveCount(0);
     await expect(page.getByRole('button', { name: '비교 실행', exact: true })).toHaveCount(0);
     const bar = queryBar(page);
-    await queryEditor(page, bar).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요', exact: true }).click();
+    await queryEditor(page, bar).getByRole('button', { name: '조회할 설비나 그룹이 필요합니다', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '대상', exact: true });
     const process = dialog.getByRole('button', { name: /^공정 / });
     if (await process.getAttribute('aria-expanded') !== 'true') await process.click();

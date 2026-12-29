@@ -116,31 +116,61 @@ export function calendarPeriod(anchor: string | null, preset: CalendarPeriodPres
   return periodFromDates({ start: start.slice(0, 10), end: end.slice(0, 10) });
 }
 
-/** Calendar summary showing the last included day for date-grain ranges, e.g. `2026-09-19 → 2026-09-25 (7일)` (06 §6.3).
- * Each end is the calendar date `YYYY-MM-DD` — the date part of `formatWallClock` — so different years never read alike (#4386).
- * `short` leaves the year and the number of days out, for a label whose full text is one step away. */
+/**
+ * Length of a period for display, in hours and never in days (#5059): `24시간`, `168시간`, `1시간 30분`, `45분`, and seconds only when there are
+ * some; English `24h`, `1h 30m`. Takes two wall clocks, or a length in seconds, of which a fraction is dropped. Null when there is no length to
+ * show: an open, empty or reversed range, less than one whole second, or seconds that are not a finite number. Another rule than `periodSpan` (a relative period) and the charts' `formatDurationMs`.
+ */
+export function formatPeriodLength(range: { from: string | null; to: string | null } | { seconds: number }, lang: 'ko' | 'en'): string | null {
+  let seconds = 'seconds' in range ? range.seconds : Number.NaN;
+  if (!('seconds' in range) && range.from !== null && range.to !== null) {
+    // The parser stores naive calendar digits on the UTC axis; the difference of the two is the length.
+    seconds = (parseDateTime(range.to, 'to').getTime() - parseDateTime(range.from, 'from').getTime()) / 1_000;
+  }
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  const whole = Math.floor(seconds);
+  const [hours, minutes, rest] = [Math.floor(whole / 3_600), Math.floor(whole / 60) % 60, whole % 60];
+  const part = (value: number, ko: string, en: string) => (value > 0 ? `${value}${lang === 'ko' ? ko : en}` : '');
+  return [part(hours, '시간', 'h'), part(minutes, '분', 'm'), part(rest, '초', 's')].filter(Boolean).join(' ') || null;
+}
+
+/**
+ * A period as the person chose it (#5059). Whole days, midnight at both ends, are the calendar summary showing the last included day,
+ * e.g. `2026-09-19 → 2026-09-25 (7일)` (06 §6.3): each end is the calendar date `YYYY-MM-DD` — the date part of `formatWallClock` — so different
+ * years never read alike (#4386). Any other range is `formatExactPeriod` with its length in hours (`2026-09-25 09:00 ~ 2026-09-26 09:00 (24시간)`);
+ * an open end is `—` and has no length, with an end at midnight after an open start showing the last included day (`— → 2026-09-30`), and no
+ * non-midnight date is rounded up. `short` leaves the year and the length out, for a label whose full text is one step away.
+ */
 export function formatPeriod(from: string | null, to: string | null, lang: 'ko' | 'en', { short = false }: { short?: boolean } = {}): string {
-  const start = from === null ? null : parseDateTime(from, 'from');
-  const end = to === null ? null : parseDateTime(to, 'to');
-  // The parser stores naive calendar digits on the UTC axis; keep display arithmetic on that axis.
-  start?.setUTCHours(0, 0, 0, 0);
-  if (end && !to?.endsWith(MIDNIGHT)) {
-    end.setUTCHours(0, 0, 0, 0);
-    end.setUTCDate(end.getUTCDate() + 1);
+  if (from !== null && to !== null && from.endsWith(MIDNIGHT) && to.endsWith(MIDNIGHT)) {
+    // The parser stores naive calendar digits on the UTC axis; keep display arithmetic on that axis.
+    const start = parseDateTime(from, 'from');
+    const end = parseDateTime(to, 'to');
+    start.setUTCHours(0, 0, 0, 0);
+    const days = (end.getTime() - start.getTime()) / (HOURS_PER_DAY * 3_600_000);
+    const span = days > 0 && !short ? ` (${days}${lang === 'ko' ? '일' : 'd'})` : '';
+    if (days > 0) end.setUTCDate(end.getUTCDate() - 1);
+    const dateLabel = (date: Date) => {
+      const year = String(date.getUTCFullYear()).padStart(4, '0');
+      const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(date.getUTCDate()).padStart(2, '0');
+      return short ? `${month}-${day}` : `${year}-${month}-${day}`;
+    };
+    return `${dateLabel(start)} → ${dateLabel(end)}${span}`;
   }
-  const days = start && end ? (end.getTime() - start.getTime()) / (HOURS_PER_DAY * 3_600_000) : 0;
-  const span = days > 0 && !short ? ` (${days}${lang === 'ko' ? '일' : 'd'})` : '';
-  if (end && to?.endsWith(MIDNIGHT) && (from === null || (from.endsWith(MIDNIGHT) && days > 0))) {
-    end.setUTCDate(end.getUTCDate() - 1);
+  if (from !== null && to !== null) {
+    const range = formatExactPeriod(from, to, lang, { short });
+    const length = short ? null : formatPeriodLength({ from, to }, lang);
+    return length === null ? range : `${range} (${length})`;
   }
-  const dateLabel = (date: Date | null) => {
-    if (!date) return '—';
-    const year = String(date.getUTCFullYear()).padStart(4, '0');
-    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(date.getUTCDate()).padStart(2, '0');
-    return short ? `${month}-${day}` : `${year}-${month}-${day}`;
+  // An open end shows its hours when it is not midnight; a midnight end after an open start is the half-open upper bound, so show the last included day.
+  const openEnd = (value: string | null, exclusive: boolean) => {
+    if (value === null) return '—';
+    const clock = formatWallClock(value, 'minute');
+    const shown = value.endsWith(MIDNIGHT) ? (exclusive ? shift(value, -HOURS_PER_DAY) : clock).slice(0, 10) : clock;
+    return short ? shown.slice(5) : shown;
   };
-  return `${dateLabel(start)} → ${dateLabel(end)}${span}`;
+  return `${openEnd(from, false)} → ${openEnd(to, true)}`;
 }
 
 /**

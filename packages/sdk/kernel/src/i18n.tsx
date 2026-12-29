@@ -152,7 +152,7 @@ const dict = {
   stateIdle: { ko: '아직 조회하지 않았습니다', en: 'No query has run yet' },
   statePeriodAwaitingApply: { ko: '선택한 기간이 아직 적용되지 않았습니다.', en: 'The selected period has not been applied yet.' },
   stateIdleSeeQueryBar: { ko: '위 조회 조건의 안내를 확인하세요.', en: 'See the notes in the query conditions above.' },
-  queryMissing: { ko: '{label}{particle} 선택하세요', en: 'Select {label}' },
+  queryMissing: { ko: '{label}{particle} 필요합니다', en: '{label} is required' },
   lentPanelPermission: { ko: '{menu}의 {panel} 패널을 볼 권한이 없습니다.', en: 'You don’t have permission to view the {panel} panel of {menu}.' },
   lentPanelMissingInput: { ko: '패널에 필요한 입력을 확인하세요.', en: 'Check the panel’s required input.' },
   lentPanelRejectedHeldTime: { ko: '유지하던 기간을 적용할 수 없습니다.', en: 'The held period could not be applied.' },
@@ -477,6 +477,11 @@ export function objectParticle(name: string): '을' | '를' {
   return hangulFinalIndex(name) !== 0 ? '을' : '를';
 }
 
+/** Korean subject particle by the final-consonant of the last character; anything that is not a Hangul syllable takes 가. */
+export function subjectParticle(name: string): '이' | '가' {
+  return hangulFinalIndex(name) !== 0 ? '이' : '가';
+}
+
 /** Korean directional particle. Vowels, final ㄹ and non-Hangul endings take 로. */
 function directionParticle(name: string): '으로' | '로' {
   const rieulIndex = 8;
@@ -484,12 +489,12 @@ function directionParticle(name: string): '으로' | '로' {
   return final === 0 || final === rieulIndex ? '로' : '으로';
 }
 
-/** Missing-condition line shared by the query bar and the result area, so both name the field and particle the same way. */
+/** Missing-condition sentence shared by the query bar, the result area and the page-conditions footer (#5059), so each names the field and particles it the same way. */
 export function queryMissingSentence(lang: Lang, label: Text): string {
   return dict.queryMissing[lang].replace(/\{(label|particle)\}/g, (_token, name: string) => {
     if (name === 'label') return label[lang];
     // eslint-disable-next-line ap/no-lang-copy-ternary -- grammar, not copy: only Korean takes a particle after the label
-    return lang === 'ko' ? objectParticle(label.ko) : '';
+    return lang === 'ko' ? subjectParticle(label.ko) : '';
   });
 }
 
