@@ -80,6 +80,7 @@ export function stackFixture(tree: DockNode): Extract<Layout, { mode: 'stack' }>
 }
 
 export type Controls = {
+  setNarrow: (narrow: boolean) => void;
   setLayout: (next: DockNode) => void;
   setMaximized: (id: string | null) => void;
   /** Re-titles every panel (a new `panels` array), the way a locale change does. */
@@ -106,10 +107,12 @@ export function mountDock(options: {
   const panels = build('');
   function Harness() {
     const [suffix, setSuffix] = useState('');
+    const [narrow, setNarrow] = useState(options.props?.narrow);
     const current = useMemo(() => (suffix === '' ? panels : build(suffix)), [suffix]);
     const [layout, setLayout] = useState(options.layout);
     const [maximized, setMaximized] = useState<string | null>(options.maximized ?? null);
     useLayoutEffect(() => {
+      controls.setNarrow = next => { act(() => { setNarrow(next); }); };
       controls.setLayout = next => { act(() => { setLayout(next); }); };
       controls.setMaximized = id => { act(() => { setMaximized(id); }); };
       controls.setTitleSuffix = next => { act(() => { setSuffix(next); }); };
@@ -120,7 +123,7 @@ export function mountDock(options: {
       onActivate={id => { calls.activate.push(id); }}
       onMaximizedChange={id => { calls.maximized.push(id); setMaximized(id); }}
       separatorLabel={({ dir, before, after }) => `${dir}:${before.join(',')}|${after.join(',')}`}
-      label="테스트 배치" minPanelSize={{ width: 20, height: 20 }} {...options.props} />;
+      label="테스트 배치" minPanelSize={{ width: 20, height: 20 }} {...options.props} narrow={narrow} />;
   }
   const app = <Harness />;
   const view = render(<I18nProvider>{options.onRender ? <Profiler id="DockLayout" onRender={options.onRender}>{app}</Profiler> : app}</I18nProvider>);

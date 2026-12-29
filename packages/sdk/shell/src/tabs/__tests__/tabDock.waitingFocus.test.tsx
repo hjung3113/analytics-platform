@@ -406,3 +406,28 @@ it('L39: another tab shown meanwhile has the focus, and the dock does not take i
   await shell.settle();
   expect(focused()).toBe('본문으로 건너뛰기');
 });
+
+
+it('keeps the pair beside the dock download failure and draws all three screens after retry reloads', async () => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'));
+  expect(pane('p1')).toBeVisible();
+  await show(beside('p1', 'b'), beside('p2', 'c'));
+  await fail();
+  expect(document.getElementById('platform-main')).toBeVisible();
+  expect(pane('p1')).toBeVisible();
+  expect(pane('p2')).not.toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  expect(reloadApp).toHaveBeenCalledTimes(1);
+  cleanup();
+  vi.resetModules();
+  vi.doUnmock('../../frame/TabDock');
+  shell = await import('./test-support');
+  shell.mount();
+  await waitFor(() => {
+    expect(document.getElementById('platform-main')).toBeVisible();
+    expect(pane('p1')).toBeVisible();
+    expect(pane('p2')).toBeVisible();
+  });
+  expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+});

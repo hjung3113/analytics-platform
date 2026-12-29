@@ -64,8 +64,8 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   const onlySide = main?.sides.length === 1 ? main.sides[0]?.id ?? null : null;
   /** What the list will say of a pair, where what is stored makes that certain: side by side, so nothing about the pair is still open. */
   const foreseen = useMemo<Arranged>(() => {
-    const kind = hasList || tab === null || onlySide === null ? undefined : readStoredPairArrangement(owner, tab, onlySide)?.kind;
-    return onlySide !== null && (kind === 'pair' || kind === 'new') ? { ...NOT_ARRANGED, tab, sides: setKeyOf([onlySide]) } : NOT_ARRANGED;
+    const stored = hasList || tab === null || onlySide === null ? null : readStoredPairArrangement(owner, tab, onlySide);
+    return onlySide !== null && (stored?.kind === 'pair' || stored?.kind === 'new') ? { ...NOT_ARRANGED, tab, sides: setKeyOf([onlySide]), share: stored.kind === 'pair' ? stored.share : 50 } : NOT_ARRANGED;
   }, [hasList, owner, tab, onlySide]);
   const arranged = fromList ?? foreseen;
   const onArranged = useCallback((next: Arranged) => { setTold({ owner, arranged: next }); }, [owner]);
@@ -135,7 +135,7 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
     </ScreenPartBody>
   </ShellBoundary>}</>;
   /** `resize` and `Splitter` are null until there is a list to keep a width in. */
-  return { value, strip, arranged, resize: Splitter ? resize : null, Splitter, arrange, gaveUp };
+  return { owner, value, strip, arranged, resize: Splitter ? resize : null, Splitter, arrange, gaveUp };
 }
 
 function GiveUp({ onGiveUp }: { onGiveUp: () => void }) {

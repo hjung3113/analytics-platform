@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { formatPeriod } from '@ap/contracts';
 import { MAX_LIVE_TABS } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests } from '../liveTabsSession';
@@ -267,11 +267,13 @@ describe('the tab strip (#4523)', () => {
   });
 
   it('shows a tab where it was left, by a click, by Back and from the board, and leaves a move inside a tab to Kernel', async () => {
+    const width = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 700));
+    onTestFinished(() => { width.mockRestore(); });
     await start('/mars/a?v=1');
     await act(async () => { main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
     await search('b');
     await waitFor(() => { expect(cards()).toHaveLength(2); });
-    // Without a width the two screens of the first tab stand over each other, so all three scroll.
+    // In a narrow window the two screens stand over each other, so all three scroll.
     const scrollers = () => ['#platform-main', '[data-side-scroll]', '[data-board-window-area]'].flatMap(selector => document.querySelector(selector) ?? []);
     const down = (to: number) => { for (const element of scrollers()) { fireEvent.wheel(element); element.scrollTop = to; fireEvent.scroll(element); } };
     const tops = () => scrollers().map(({ scrollTop }) => scrollTop);
