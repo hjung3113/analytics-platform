@@ -172,6 +172,16 @@ function nativeFocus(target: HTMLElement) {
   target.focus({ preventScroll: true });
 }
 
+const stopSelector = 'a[href], button:enabled, input:enabled, [tabindex="0"]';
+
+/** Where a step out of the panes lands: the stop of the page right before the area, or right after it. */
+function pageStop(area: HTMLElement, shiftKey: boolean): HTMLElement | undefined {
+  const side = shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+  const stops = [...document.querySelectorAll<HTMLElement>(stopSelector)]
+    .filter(stop => visible(stop) && stop.tabIndex >= 0 && !area.contains(stop) && Boolean(area.compareDocumentPosition(stop) & side));
+  return shiftKey ? stops.at(-1) : stops[0];
+}
+
 /**
  * Where Tab goes by the contract (07 «포커스 순서»): the tab of a pane, the screen it shows, the next pane, and back with Shift. `to` is null where the
  * step leaves the panes. The browser takes the steps inside a screen, the dock all others. Undefined outside the panes. Cards tell the reading order by
@@ -183,7 +193,7 @@ function tabStep(from: Element | null, area: HTMLElement, shiftKey: boolean): { 
   const left = (card: HTMLElement) => card.getBoundingClientRect().left;
   const cards = [...area.querySelectorAll<HTMLElement>(cardSelector)].filter(visible).sort((a, b) => left(a) - left(b));
   const tabOf = (card: HTMLElement) => root.querySelector<HTMLElement>(`[role="tab"][aria-controls="${card.id}"]`);
-  const stopsIn = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>('a[href], button:enabled, input:enabled, [tabindex="0"]')].filter(visible);
+  const stopsIn = (card: HTMLElement) => [...card.querySelectorAll<HTMLElement>(stopSelector)].filter(visible);
   const onTab = cards.findIndex(card => tabOf(card) === from);
   const at = onTab === -1 ? cards.findIndex(card => card.contains(from)) : onTab;
   const card = cards[at];
@@ -402,6 +412,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               focusIntent = stops[to];
               // The dock moves the focus itself where the page order is not the reading order. Else the browser does, and shows it.
               const step = tabStep(before.active, area, shiftKey);
+              const leaving = step?.to === null ? pageStop(area, shiftKey) : undefined;
               dockMovedFocus = !fireEvent.keyDown(before.active ?? document.body, { key: 'Tab', shiftKey });
               if (step?.to) {
                 focusIntent = step.to;
@@ -410,8 +421,9 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               if (!dockMovedFocus) nativeFocus(focusIntent);
               else if (step?.to) expect(document.activeElement, `Tab went to the wrong place: ${trace.join(' → ')}`).toBe(step.to);
               else {
-                expect(area.contains(document.activeElement), `Tab stayed in the panes: ${trace.join(' → ')}`).toBe(false);
-                focusIntent = document.activeElement as HTMLElement;
+                expect(leaving, `the dock took a Tab with nowhere to go: ${trace.join(' → ')}`).toBeDefined();
+                expect(document.activeElement, `Tab left the panes for the wrong place: ${trace.join(' → ')}`).toBe(leaving);
+                focusIntent = leaving!;
               }
               detail = `${focusIntent.closest(cardSelector)?.id ?? 'outside'}${shiftKey ? ' backwards' : ''}`;
               break;
