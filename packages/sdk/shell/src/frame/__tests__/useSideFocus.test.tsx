@@ -1,5 +1,5 @@
 import { StrictMode, type ComponentProps } from 'react';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { programmaticFocus } from '@ap/components';
 import type { useMainTab } from '@ap/kernel/host';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -7,17 +7,17 @@ import { useSideFocus } from '../useSideFocus';
 
 type MainTab = ReturnType<typeof useMainTab>;
 type Reader = Parameters<MainTab['sideFocus']['attach']>[0];
-const FOLLOWS = { tab: 't', pane: 'x~1', follows: true }, OPENED = { ...FOLLOWS, follows: false };
+const FOLLOWS = { tab: 't', pane: 'x~1', follows: true, focus: 'give' as const }, OPENED = { ...FOLLOWS, follows: false };
 let request: typeof FOLLOWS | null;
 const readers = new Set<Reader>();
-const end = vi.fn();
+const end = vi.fn(), onPersonActs = vi.fn();
 const sideFocus = { get: () => request, end, attach: (reader: Reader) => { readers.add(reader); return () => { readers.delete(reader); }; } };
 function Host({ drawn = 't', drawnRequest = null }: { drawn?: string | null; drawnRequest?: typeof request }) {
-  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2' });
+  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2', onPersonActs });
   return null;
 }
 const mount = (props: ComponentProps<typeof Host> = {}) => render(<Host {...props} />, { wrapper: StrictMode });
-const read = (tab = 't') => [...readers].map(reader => reader.focusedPane(tab));
+const read = (tab = 't', orWorking = true) => [...readers].map(reader => reader.focusedPane(tab, orWorking));
 const at = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 
 let page: HTMLElement;
@@ -45,6 +45,18 @@ it.each<[string, string | null, string | null]>([
   mount();
   if (focused !== null) at(focused).focus();
   expect(read()).toEqual([pane]);
+  // Asked for the real focus only, nothing focused is no pane.
+  expect(read('t', false)).toEqual([focused === null ? null : pane]);
+});
+
+it.each([['side', 'y'], ['the first screen, which the tab list calls by an id of its own', '']])('tells the pane whose dock tab has the focus: %s', (_name, pane) => {
+  mount();
+  const card = pane === '' ? null : Object.assign(document.querySelector<HTMLElement>('[data-side-screen="y"]')!, { id: 'platform-side-y' });
+  const dock = document.createElement('div');
+  dock.innerHTML = `<div data-pane-dock><div data-tab-panel-id="${card ? 'y' : 'p0'}" tabindex="0"></div></div>`;
+  page.append(dock);
+  at('[data-tab-panel-id]').focus();
+  expect(read()).toEqual([pane]);
 });
 
 it.each(['other', null])('tells no pane for a tab whose screens are not on the page (%s)', drawn => {
@@ -62,4 +74,14 @@ it.each<[string, typeof request, typeof request, boolean, boolean]>([
   const move = () => { at('a').focus(); };
   if (marked) programmaticFocus(move); else move();
   expect(end.mock.calls).toEqual(ends ? [[asked]] : []);
+});
+
+it('tells that the person acts, by a press, a key or a move of the focus, not by a held key or a modifier', () => {
+  mount();
+  onPersonActs.mockClear();
+  const told = (act: () => void) => { act(); const count = onPersonActs.mock.calls.length; onPersonActs.mockClear(); return count; };
+  expect([
+    told(() => { fireEvent.pointerDown(document.body); }), told(() => { fireEvent.keyDown(document.body, { key: 'Tab' }); }), told(() => { fireEvent.focusIn(document.body); }),
+    told(() => { fireEvent.keyDown(document.body, { key: 'Enter', repeat: true }); }), told(() => { fireEvent.keyDown(document.body, { key: 'Shift' }); }),
+  ]).toEqual([1, 1, 1, 0, 0]);
 });

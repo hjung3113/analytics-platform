@@ -3,7 +3,7 @@ import { Bookmark, X } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMessages, usePlatform } from '@ap/kernel';
 import { mapUnknownError, createSavedView, deleteSavedView, fetchSavedViews, isVocTabAllowedForView, type SavedView, savedViewFilterToVocSearch, vocSearchToSavedViewFilter, searchHref } from '@ap/feature-screens/global-screens/saved-views';
-import { Button, Input } from '@ap/ui';
+import { Button, Input, isFocusUnclaimed } from '@ap/ui';
 import { SAVED_VIEWS_MESSAGES } from './saved-views-messages';
 import { featureQueryClient } from '../feature/session';
 import { isReachable } from '../feature/reachable';
@@ -65,7 +65,7 @@ export default function SavedViews() {
     if (target === null && inputFallback) target = inputRef.current;
     if (next !== null) setRecovery(next);
     const active = document.activeElement;
-    const free = active === null || active === document.body || (section?.contains(active) ?? false);
+    const free = isFocusUnclaimed() || (section?.contains(active) ?? false);
     if (target !== null && free) target.focus();
   }, [recovery, views]);
 

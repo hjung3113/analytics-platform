@@ -49,7 +49,8 @@
         "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs",
-        "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs"
+        "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs",
+        "$TURBO_ROOT$/tooling/test-support/chunk-columns.json"
       ]
     },
     "build": {
@@ -91,6 +92,7 @@
         "$TURBO_ROOT$/packages/sdk/contracts/src/adapter/data-file-policy.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/adapter/log-archive*.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/adapter/uuid-shape.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/menu/columnar.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/round-log-entry-preview.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/round-log-preview-policy.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/round-workspace.ts",

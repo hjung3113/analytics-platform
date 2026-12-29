@@ -5,7 +5,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, us
 import { AppWindow, HardDrive, Minus, X } from 'lucide-react';
 import { UNDO_WINDOW_MS, useI18n, type MenuEntry } from '@ap/kernel';
 import { paneHref, useArrivalFocus, useHostPlatform, type PaneScreen } from '@ap/kernel/host';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, cn, DetailPanelFullscreenContext, Popover, PopoverContent, PopoverTrigger, SurfacePauseScope, ToggleGroup, ToggleGroupItem, TransientOverlayScope } from '@ap/ui';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, cn, DetailPanelFullscreenContext, Popover, PopoverContent, PopoverTrigger, SurfacePauseScope, ToggleGroup, ToggleGroupItem, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { BoardContextBar } from './BoardContextBar';
 import { BoardDock, type DockPaneProps } from './BoardDock';
 import { BoardPane } from './BoardPane';
@@ -485,7 +485,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     if (dock) return;
     const previous = focusPresentation.current;
     const stackingRestore = stacked && previous?.owner === owner && previous.trigger === lastGridFocus.current
-      && document.activeElement === document.body;
+      && isFocusUnclaimed();
     const index = maximized ?? (previous !== null && (previous.identity === identity || stackingRestore) ? previous.index : null);
     if (index !== null) {
       const trigger = grid.current?.querySelector<HTMLElement>(`[data-pane-index="${index}"] [data-pane-maximize]`);

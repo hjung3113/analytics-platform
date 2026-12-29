@@ -80,6 +80,29 @@ describe('menu declaration snapshot', () => {
     expect(weaker.digest).not.toBe(snapshot.digest);
   });
 
+  it('pins the digest of a populated snapshot without chunk or columns', () => {
+    expect(menuDeclarationSnapshot(input).digest).toBe('sha256:a77c5de9c3be12b9d2d5697e971989562d0cb0b39bac5f8650d378fb2a8482c1');
+  });
+
+  it.each([
+    { chunk: { maxMinutes: 30 } },
+    { columns: { dictionary: ['state'] } },
+  ])('includes %j in the digest for an otherwise identical endpoint', (field) => {
+    const endpoint = defineEndpoint<{ from: string; to: string; version: string }, unknown>({
+      ...rows,
+      id: 'syn.bars',
+      paramKeys: { from: true, to: true, version: true },
+    });
+    const before = menuDeclarationSnapshot({ ...input, endpoints: [sum, rows, endpoint] });
+    const after = menuDeclarationSnapshot({ ...input, endpoints: [sum, rows, { ...endpoint, ...field }] });
+    expect(menuDeclarationSnapshotSchema.parse(after)).toEqual(after);
+    expect(after.endpoints.find((row) => row.id === 'syn.bars')).toEqual({
+      ...before.endpoints.find((row) => row.id === 'syn.bars'),
+      ...field,
+    });
+    expect(after.digest).not.toBe(before.digest);
+  });
+
   it.each([
     ['menu', { ...input, menus: [...menus, menus[0]!] }, 'menu syn'],
     ['endpoint', { ...input, endpoints: [rows, { ...rows }] }, 'endpoint syn.rows'],

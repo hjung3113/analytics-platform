@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 import { watchNearScreen } from '../workspace/onScreen';
 import { PanelRestContext } from '../workspace/panelContext';
 import { wakeBeforePaint } from './wakeBeforePaint';
@@ -48,7 +49,7 @@ export function PanelRest({ ref, host, shown, geometry, children }: {
     if (!follows()) return;
     const element = host.current;
     const active = element?.ownerDocument.activeElement;
-    setInside(!!active && active !== element.ownerDocument.body && (element.contains(active) || active === lastFocus.current));
+    setInside(!!element && !!active && !isFocusUnclaimed(element.ownerDocument) && (element.contains(active) || active === lastFocus.current));
   }, [host, follows, setInside]);
   useImperativeHandle(ref, () => ({
     focused: target => {

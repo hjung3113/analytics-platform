@@ -261,6 +261,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   await installCoreRequestGates({
     app,
     pool: dbHandle.pool,
+    workspaceId,
     apiTokenService,
     sessionService,
   });

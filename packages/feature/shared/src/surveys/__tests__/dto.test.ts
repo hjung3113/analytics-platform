@@ -196,6 +196,26 @@ describe('listSurveysResponseSchema', () => {
 });
 
 describe('surveyDetailDtoSchema', () => {
+  it('lets the deployed detail reader parse a draft with an outcome Task link', () => {
+    const draft = { ...SURVEY, status: 'draft', type: 'outcome', opened_at: null, questions: [] };
+    const outcome_task_link = {
+      id: 'ac0f24ef-6952-44ca-99d2-b707df906faf',
+      source_type: 'survey',
+      source_id: draft.id,
+      target_type: 'task',
+      target_id: 'd491aa4a-ab22-4e36-9636-4df19fa463d5',
+      relation_type: 'measures_outcome_of',
+      visibility: 'internal_only',
+      status: 'active',
+      managed_system_id: draft.primary_managed_system_id,
+      created_by: draft.created_by,
+      created_at: draft.created_at,
+      updated_at: null,
+      visibility_state: 'allowed',
+    };
+    expect(surveyDetailDtoSchema.parse({ ...draft, outcome_task_link })).toEqual(draft);
+  });
+
   it('requires the questions array that GET /surveys/:id always emits', () => {
     // Valid twin: with questions the detail parses.
     expect(surveyDetailDtoSchema.safeParse({ ...SURVEY, questions: [] }).success).toBe(true);

@@ -1,5 +1,5 @@
 import { useMessages } from '@ap/kernel';
-import { cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, useIsTruncated } from '@ap/ui';
+import { cn, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, useIsTruncated, isFocusUnclaimed } from '@ap/ui';
 import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useCtrlPrimaryPress } from '../selectionGesture';
@@ -217,7 +217,7 @@ export function FilePreviewGrid({ rows, dialog, selection, onPick, onCopy, copyM
 
   useLayoutEffect(() => {
     // Moving row one between table sections replaces its button.
-    if (focused?.index === 0 && document.activeElement === document.body) {
+    if (focused?.index === 0 && isFocusUnclaimed()) {
       viewport.current?.querySelector<HTMLButtonElement>('button[data-source-row="1"]')?.focus({ preventScroll: true });
     }
   }, [focused, pinFirst]);

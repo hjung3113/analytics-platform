@@ -1,7 +1,7 @@
 import { DeferredStatusChangeControl, OutcomeView, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { disambiguateLabels, isUuid, personChoice, personFallbackLabel, preferDistinctLabels, type AnyActionSpec, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
-import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
+import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption, isFocusUnclaimed } from '@ap/ui';
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ISSUE_STATE_TEXT, type Action } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actionNamed, type IssueActivityPage, type IssueOccurrence, type ValidationIssueDetail } from '../../endpoints';
@@ -212,8 +212,8 @@ export function IssueStateControl({ api, issue, action, actorId, binding, occurr
     const node = root.current;
     if (hidden || !restoreFocus.current || !node) return;
     restoreFocus.current = false;
-    const { activeElement, body } = node.ownerDocument;
-    if (activeElement !== body && activeElement !== node.closest('[role="dialog"]')) return;
+    const { activeElement } = node.ownerDocument;
+    if (!isFocusUnclaimed(node.ownerDocument) && activeElement !== node.closest('[role="dialog"]')) return;
     const next = node.querySelector<HTMLElement>('button[type="submit"]')
       ?? node.querySelector<HTMLElement>('button[aria-expanded]') ?? node.querySelector<HTMLElement>('[tabindex="-1"]');
     next?.focus();

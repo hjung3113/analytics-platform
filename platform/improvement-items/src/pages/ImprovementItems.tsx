@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { encodeFilterParam, personFallbackLabel, type ColumnFilterSpec, type Pair } from '@ap/contracts';
 import { ManagementLayout, PageKeyWarning, PlatformDataTable, PlatformPage, TableUrlWarning, focusPageFallback, useTableUrlState, type PlatformColumn, type TableFilterField, type TableUrlState } from '@ap/components';
-import { Button, InfoTip, Input, SearchInput, Tabs, TabsContent, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
+import { Button, InfoTip, Input, SearchInput, Tabs, TabsContent, TabsList, TabsTrigger, useImeEnterGuard, isFocusUnclaimed } from '@ap/ui';
 import { MANAGE_PERMISSION, SORT_IDS, filterSpecs, itemsEndpoint, type ItemRow, type Origin } from '../endpoints';
 import { filtersForView, formatTarget, type View } from '../model';
 import { parseOriginPage, snapshotOrigin } from '../origin';
@@ -145,7 +145,7 @@ export default function ImprovementItems() {
   const wasOpen = useRef(false);
   useEffect(() => {
     // Only a focus the drawer took with it: a screen the same move brings beside this one has taken its own.
-    if (wasOpen.current && !drawerOpen && (document.activeElement ?? document.body) === document.body) focusCreate();
+    if (wasOpen.current && !drawerOpen && isFocusUnclaimed()) focusCreate();
     wasOpen.current = drawerOpen;
   }, [drawerOpen]);
   const lookUnderAll = () => { setChecks(n => n + 1); clear(); };

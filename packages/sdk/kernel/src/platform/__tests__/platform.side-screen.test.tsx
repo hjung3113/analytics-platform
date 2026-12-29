@@ -408,6 +408,33 @@ describe('unsaved input in the side screen (#4523)', () => {
       expect(asked()).toEqual([true, ids()[0], true]);
     });
 
+    it('S4: a screen that stays in the cell with the focus is to be shown, without the focus being given, where the screens beside it change', async () => {
+      start();
+      act(() => { left().navigate('/mars/first?v=1&q=x'); });
+      opened(third);
+      done();
+      focused = '';
+      await go(-1);
+      expect([ids(), tabs.focusRequest]).toEqual([[], { tab: tabs.tab, pane: '', follows: true, focus: 'keep' }]);
+      await go(1);
+      expect(tabs.focusRequest).toEqual({ tab: tabs.tab, pane: '', follows: true, focus: 'keep' });
+      // The screens are the same ones, so nothing is asked.
+      await go(-1);
+      await go(-1);
+      expect([ids(), tabs.focusRequest]).toEqual([[], null]);
+    });
+
+    it('S4: with nothing focused there is no screen to keep in sight', async () => {
+      focused = null;
+      window.history.replaceState(null, '', '/mars/first?v=1');
+      load();
+      act(() => { leaveShell = tabs.sideFocus.attach({ focusedPane: (_tab, orWorking) => (orWorking ? '' : null) }); });
+      opened(third);
+      done();
+      await go(-1);
+      expect([ids(), tabs.focusRequest]).toEqual([[], null]);
+    });
+
     it('S3: `ask` is for a screen that is there, and for the first one', () => {
       start();
       const first = opened(third);

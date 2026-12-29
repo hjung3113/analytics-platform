@@ -8,6 +8,7 @@ import { StatusBadge, type Tone } from '../components/StatusBadge';
 import { cn } from '../utils/cn';
 import { RequiredMark } from './FieldLabel';
 import { SearchInput } from './SearchInput';
+import { isFocusUnclaimed } from '../focusHome';
 
 export type GroupedSelectionItem = {
   id: string;
@@ -129,7 +130,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     // A rejected change (`value` still holds the chip) ends the request here, so a later unrelated update never moves focus. An
     // owner that leaves focus somewhere after the change keeps that move.
     if (props.mode !== 'multiple' || props.value.includes(removedChip.id)
-      || (document.activeElement !== null && document.activeElement !== document.body)) { setRemovedChip(null); return; }
+      || !isFocusUnclaimed()) { setRemovedChip(null); return; }
     // Selection order: the next chip after the removed one, else the previous one, among the chips rendered (enabled, not folded)
     // in the order held at activation; a chip added in the same change has no place in it.
     const index = removedChip.order.indexOf(removedChip.id);
@@ -168,7 +169,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
             toggle([item.id], false);
             // A held button that lost its focus during onChange (the owner blurred it) ends the request; a focus move to
             // another control is kept after the change renders.
-            if (event.detail === 0 && held && document.activeElement === document.body) setRemovedChip(null);
+            if (event.detail === 0 && held && isFocusUnclaimed()) setRemovedChip(null);
           }}
           className={cn(chipClass, 'pr-1 text-text-primary hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring')}>
           <span className="truncate">{item.label}</span><X className="size-3 shrink-0 text-text-muted" aria-hidden /></button>

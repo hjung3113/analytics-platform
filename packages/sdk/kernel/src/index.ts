@@ -26,6 +26,7 @@ export { useEndpointRefreshEpoch, useEntityAudit, useEntityQuery, useMenuFetch, 
 export { useProtectedPlatformQuery, type ProtectedPlatformQueryOptions } from './query/protected-query';
 export { useProtectedRead, type ProtectedRead, type ProtectedReadOptions } from './query/protected-read';
 export { useProtectedCursorList, type ProtectedCursorList, type ProtectedCursorListOptions } from './query/cursor-paging';
+export { useProtectedChunks, type ProtectedChunkDescriptor, type ProtectedChunkPart, type ProtectedChunks, type ProtectedChunksOptions } from './query/chunks';
 export { CONTEXT_LABELS } from './context/contextLabels';
 export {
   CUSTOM_GROUP_LABELS, createRegistry, isBoardPath, PAGE_TYPE_LABELS, pathFor, routeParamNames, RegistryError,

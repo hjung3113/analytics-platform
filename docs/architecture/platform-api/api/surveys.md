@@ -11,6 +11,7 @@ GET /surveys/templates
 GET /surveys/copy-sources
 GET /surveys/:id/copy-source
 GET /surveys/:id
+PUT /surveys/:id/draft
 PATCH /surveys/:id
 POST /surveys/:id/questions
 PATCH /surveys/:id/questions/:question_id
@@ -256,6 +257,51 @@ source type is informational until the create request explicitly matches it;
 the frontend must use these dedicated schemas, not the symbolic built-in preview
 schema. #1075's creation dialog consumes this private snapshot for its read-only preview.
 
+### PUT /surveys/:id/draft — versioned draft save
+
+Send `If-Match` with the exact `updated_at` timestamp from the last draft
+detail or save response (ISO timestamp with milliseconds). A missing or
+malformed header returns `422 validation.failed` at `['headers', 'if-match']`.
+The command uses the mutation rate limit and requires Survey read access and
+`survey.manage` for the Survey's Managed System. An unreadable Survey returns
+`404 not_found.record`. An open or closed Survey returns
+`422 validation.failed` with `fields: [{ path: ['status'], code: 'not_draft' }]`.
+An authorized request for a draft whose version has changed returns
+`409 conflict.stale_write` with `detail.current_updated_at`.
+
+The optional `Idempotency-Key` is a UUIDv4. An omitted or empty key uses the
+version check alone. A malformed key returns `422 validation.malformed_idempotency_key`.
+A stored key binds the Survey ID, `If-Match` version, and request body.
+Reusing it with different input returns `409 conflict.idempotency_key_reuse`.
+An exact retry returns the stored success before the draft and version checks,
+subject to current Survey read and management access. The replay filters
+the stored Task link through current Entity Link visibility and clears it in
+the response if the link is no longer active. The shared idempotency retention
+period applies. The draft save stores full success responses for accepted request
+sizes, including responses over the shared default cache limit.
+
+The strict body contains `title`, `description` (string or null), and
+`questions` in their complete desired order. Each question has a UUID `id`,
+`kind`, `prompt`, and the applicable question fields from the existing
+question commands. The array assigns dense `sort_order` values. A known ID
+updates that question, a fresh UUID creates a question, and a stored question
+omitted from the array is deleted. Duplicate IDs and IDs already used by
+another Survey return a plain `422 validation.failed`. The final question set
+must satisfy the choice, rating, and branch rules.
+
+Omit `outcome_task_id` to preserve the measured Task, send `null` to clear
+it, or send its UUID to set or replace it. The same Task type, Scope, and read
+checks apply as for `PATCH /surveys/:id`. Only send this field for an intended
+Task link change.
+
+A successful response is `200` with the draft detail described below. A
+successful save advances `updated_at` by at least one millisecond, including
+when every submitted value matches the stored draft. The Survey, question
+set, measured Task link, and the existing Survey, question, and Entity Link
+audit events are committed together. A save or matched replay checks Survey
+read and management access once, after locking the Survey, Managed System, and
+Actor in that order, using the current Role Level from the locked Actor row.
+
 ### Existing Survey list and mutation commands
 
 `GET /surveys` accepts the optional query
@@ -293,6 +339,8 @@ Errors: `validation.failed`, `validation.malformed_idempotency_key`,
 The three question commands require `survey.manage`, an `Idempotency-Key`, and
 mutation rate limiting; they are draft-only. They create, update, or delete a
 question at the listed Survey/question IDs. A missing or empty `Idempotency-Key` returns `422 validation.failed` with `fields: [{ path: ['headers', 'idempotency-key'], code: 'required' }]`; a malformed one returns `422 validation.malformed_idempotency_key`.
+An accepted question command advances the draft's `updated_at` in the same
+transaction. An idempotency replay returns its original response.
 
 `PATCH /surveys/:id/questions/reorder` requires the same `survey.manage`,
 Idempotency-Key, mutation-rate-limit, and draft guard. Its strict body is
@@ -302,14 +350,24 @@ without changing any order. The command locks the Survey and all of its
 questions, then atomically assigns dense `sort_order` values `0..n-1` in body
 order. It returns `200` with the Survey DTO including reordered questions and
 writes `survey_questions_reordered` in the same transaction with audit detail
-`{ survey_id }` only.
+`{ survey_id }` only. The returned `updated_at` is the advanced draft version.
 Errors: `validation.failed`, `validation.malformed_idempotency_key`,
 `permission.denied`, `not_found.record`, `conflict.idempotency_key_reuse`, and
 `rate_limited.actor`. A missing or empty `Idempotency-Key` returns `422 validation.failed` with `fields: [{ path: ['headers', 'idempotency-key'], code: 'required' }]`; a malformed one returns `422 validation.malformed_idempotency_key`.
 
 `POST /surveys/:id/open` and `POST /surveys/:id/close` require
 `survey.manage`, an `Idempotency-Key`, and mutation rate limiting. Both return
-`200` with the Survey DTO. Opening an already open Survey is an idempotent no-op
+`200` with the Survey DTO. Open also accepts optional `If-Match` with the same
+timestamp and error format as the versioned draft save. A transition key binds
+the action and Survey ID. A matching retry returns the stored response subject to
+current Survey read access. Open replays with an omitted `If-Match` or any timestamp
+in that format, including for keys stored before the versioned draft API. On first
+execution, Open checks any supplied version under the Survey lock before
+transitioning. A stale version returns
+`409 conflict.stale_write` and stores no receipt, so the same key can be retried
+with the current version.
+
+An unconditional open of an already open Survey is an idempotent no-op
 that returns its current DTO. Opening is otherwise valid only from `draft`, and
 closing only from `open`; an invalid transition returns `422 validation.failed`
 with `fields: [{ path: ['status'], code: 'invalid_transition' }]`. Opening with
@@ -318,6 +376,12 @@ zero questions returns `422 validation.failed` with
 questions. A successful open/close updates the status and records respectively
 `survey_opened` (with `survey_id`, `display_id`, `question_count`) or
 `survey_closed` (with `survey_id`, `display_id`). A missing or empty `Idempotency-Key` returns `422 validation.failed` with `fields: [{ path: ['headers', 'idempotency-key'], code: 'required' }]`; a malformed one returns `422 validation.malformed_idempotency_key`.
+
+Enable a builder that sends versioned Open and draft PUT only on a server
+release that includes the #4989 Survey draft API. This is the first release
+that serves draft PUT, enforces Open's `If-Match`, and advances the draft
+version on legacy question writes. Keep the versioned builder disabled
+before rolling back to an older server, including for already loaded tabs.
 
 `GET /surveys/:id/form` is the respondent form read surface. Any authenticated
 Actor in the same Workspace may read an open Survey without `survey.read`; a
@@ -409,6 +473,10 @@ returns the Survey DTO and its questions. Open and closed Surveys also return
 `result_availability` with the same per-actor value as Results' `response_state`,
 including the personal-holder exception. Drafts omit the field. The availability
 projection contains no counts or excerpt data and writes no personal-read audit.
+Drafts also return `outcome_task_link`, the permission-filtered Entity Links
+projection of the active measured Task or `null` if there is no such link.
+An unreadable Task uses the Entity Links hidden projection. The draft's
+`updated_at`, questions, and link are read in a single database snapshot.
 
 ### GET /surveys/:id/results — aggregate-only safe result summary
 

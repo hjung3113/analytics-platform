@@ -1,7 +1,9 @@
 import { I18nProvider } from '@ap/kernel';
-import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { LaneTimeline, type TimelineLane } from '../LaneTimeline';
+import { setChartTextMeasurer } from '../chartTextMeasure';
+import { HEADER_HEIGHT, ROW_HEIGHT } from '../laneTimelineGeometry';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 
 // Two canvases, two logs: the data canvas (role=img) and the overlay canvas (aria-hidden, no role).
@@ -66,6 +68,60 @@ it('opens a token-sized gap between painted rows while retaining the label pitch
   expect(logs.get(overlayCanvas())).toContainEqual(['strokeRect', 113, 27, expect.any(Number), 18]);
   expect(screen.getByText('A').closest('.w-28')).toHaveClass('h-6');
   expect(screen.getByText('B').closest('.w-28')).toHaveClass('h-6');
+});
+
+it.each(['이미지 복사', '인쇄'])('C47 uses the painted rows for %s even with a scroll frame pending', async action => {
+  setChartTextMeasurer(text => text.length * 8);
+  onTestFinished(() => setChartTextMeasurer(undefined));
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const lanes = Array.from({ length: 4 }, (_, row) => ({
+    id: `lane-${row}`, label: `L${row}`, segments: [{ id: `seg-${row}`, start: 0, end: 10 + 10 * row }],
+  }));
+  const { container } = render(<I18nProvider>
+    <LaneTimeline lanes={lanes} ariaLabel="Timeline" height={HEADER_HEIGHT + 2 * ROW_HEIGHT}
+      imageCopy imagePrint exportActions={{ exportAllowed: true }} />
+  </I18nProvider>);
+  const scroll = container.querySelector<HTMLElement>('[data-lane-scroll]')!;
+  Object.defineProperty(scroll, 'clientHeight', { value: 2 * ROW_HEIGHT });
+  const cells = lanes.map(({ label }) => screen.getByText(label).closest<HTMLElement>('div.h-6')!);
+  cells.forEach((cell, row) => {
+    Object.defineProperties(cell, { offsetTop: { value: row * ROW_HEIGHT }, offsetHeight: { value: ROW_HEIGHT } });
+  });
+  const captures: Op[][] = [];
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, callback) {
+    captures.push(logs.get(this)!);
+    callback(new Blob(['png'], { type: 'image/png' }));
+  });
+
+  flush();
+  const plot = dataCanvas();
+  const firstBar = (from = 0) => logs.get(plot)!.slice(from).find(op =>
+    op[0] === 'fillRect' && op[1] === 112 && Number(op[2]) < ROW_HEIGHT)?.[3];
+  const firstWidth = firstBar(), painted = logs.get(plot)!.length;
+  expect(firstWidth).toEqual(expect.any(Number));
+  scroll.scrollTop = ROW_HEIGHT; fireEvent.scroll(scroll);
+  fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })); });
+  try {
+    expect(logs.get(plot)!).toHaveLength(painted);
+    expect(captures).toHaveLength(1);
+    expect(captures[0]).toContainEqual(['drawImage', plot, 0, HEADER_HEIGHT]);
+    const firstName = captures[0]?.find(op => op[0] === 'fillText' && op[3] === HEADER_HEIGHT + ROW_HEIGHT / 2);
+    expect(firstName).toEqual(['fillText', 'L0', 8, HEADER_HEIGHT + ROW_HEIGHT / 2]);
+    flush();
+    expect(firstBar(painted)).toBeCloseTo(Number(firstWidth) * 2);
+  } finally {
+    if (action === '인쇄') {
+      const frame = () => document.querySelector<HTMLIFrameElement>('iframe[data-chart-print]');
+      await waitFor(() => expect(frame()?.contentDocument?.querySelector('img')).toBeTruthy());
+      const win = frame()!.contentWindow!;
+      vi.spyOn(win, 'focus').mockImplementation(() => {});
+      vi.spyOn(win, 'print').mockImplementation(() => {});
+      frame()!.contentDocument!.querySelector('img')!.dispatchEvent(new Event('load'));
+      await waitFor(() => expect(win.print).toHaveBeenCalledOnce());
+      win.dispatchEvent(new Event('afterprint'));
+    }
+  }
 });
 
 it('spaces rows without opening a seam between touching intervals', () => {

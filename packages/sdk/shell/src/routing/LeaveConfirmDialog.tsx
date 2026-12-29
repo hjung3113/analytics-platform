@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useContext, useRef } from 'react';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatformSelector, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES } from '@ap/ui';
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES, isFocusUnclaimed } from '@ap/ui';
+import { LoseFocusContext } from '../frame/sideSplit';
 
 // Shell-owned copy, localized through the same tx port as Registry/menu text.
 const copy = {
@@ -14,7 +15,7 @@ const copy = {
 
 /** A menu item disappears when its menu closes; follow Radix's `aria-labelledby` chain out to the control that opened it. */
 function starterOf(active: Element | null): HTMLElement | null {
-  if (!(active instanceof HTMLElement) || active === document.body) return null;
+  if (!(active instanceof HTMLElement) || isFocusUnclaimed()) return null;
   let control: HTMLElement = active;
   const seen = new Set<HTMLElement>();
   for (;;) {
@@ -36,6 +37,7 @@ export function LeaveConfirmDialog() {
 
 function PendingLeave({ request }: { request: LeaveRequest }) {
   const { tx } = useI18n();
+  const loseFocus = useContext(LoseFocusContext);
   const { setPaletteOpen, route } = useHostPlatformSelector(({ setPaletteOpen, route }) => ({ setPaletteOpen, route }), 'shallow');
   const { paletteSession, paletteOpen } = useOverlayState();
   const safe = useRef<HTMLButtonElement>(null);
@@ -65,17 +67,17 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
       onOpenAutoFocus={event => {
         event.preventDefault();
         // §26: the control that started the move, whatever usage `via` it carries (a link, a button, a drawer control). A
-        // history move and a move nothing focused started fall back to main.
+        // history move and a move nothing focused started have none.
         opener.current = request.via !== 'history' ? starterOf(document.activeElement) : null;
         safe.current?.focus();
       }}
       onCloseAutoFocus={event => {
         event.preventDefault();
         if (confirmed.current) return;
-        // A starter that is gone, hidden or disabled cannot take focus back; main takes it then.
+        // A starter that is gone, hidden or disabled cannot take focus back; a screen in front takes it then.
         const starter = opener.current;
         starter?.focus({ preventScroll: true });
-        if (!starter || document.activeElement !== starter) document.getElementById('platform-main')?.focus({ preventScroll: true });
+        if (!starter || document.activeElement !== starter) loseFocus();
       }}>
       <AlertDialogHeader>
         <AlertDialogTitle>{tx(question.title)}</AlertDialogTitle>

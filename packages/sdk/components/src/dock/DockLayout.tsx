@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { RotateCw, ServerCrash } from 'lucide-react';
 import { useI18n } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
-import { Button } from '@ap/ui';
+import { Button, isFocusUnclaimed } from '@ap/ui';
 import { LoadingBlock, StateMessage } from '../StateView';
 import { Panel } from '../archetypes/Panel';
 import { canStartPointerPress } from '../workspace/pointerOwner';
@@ -136,7 +136,7 @@ function returnToTab(trigger: HTMLElement, tab: HTMLElement, root: HTMLElement, 
       if (focus === trigger) {
         const target = tab.isConnected ? tab : Array.from(root.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]')).find(item => item.dataset.tabPanelId === tab.dataset.tabPanelId && tabOf(item, root));
         if (target) programmaticFocus(() => { focusRevealing(target, root, rowMode); }, 'recovery');
-      } else if ((focus === document.body || focus === null || focus.closest('[role="menu"]')) && attempt < 10) {
+      } else if ((isFocusUnclaimed() || focus?.closest('[role="menu"]')) && attempt < 10) {
         pending.later(() => { settle(attempt + 1); }, 30);
       }
     };
@@ -355,7 +355,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     if (!previous.maximized || maximized || previous.layoutScope !== layoutScope || previous.scrollScope !== scrollScope) return;
     if (reveal && (reveal.seq !== previous.reveal?.seq || reveal.panelId !== previous.reveal.panelId)) return;
     const focus = document.activeElement;
-    if (!focus || focus === document.body || focus.closest('[data-dock-layout]') === container.current) focusTab(previous.maximized, 'recovery');
+    if (isFocusUnclaimed() || focus?.closest('[data-dock-layout]') === container.current) focusTab(previous.maximized, 'recovery');
   }, [maximized, reveal, layoutScope, scrollScope, focusTab]);
 
   /**

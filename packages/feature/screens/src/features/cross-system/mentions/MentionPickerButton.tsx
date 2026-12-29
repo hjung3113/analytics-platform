@@ -15,7 +15,7 @@
 import { SCOPE_SELECTOR_COPY } from '../../../lib/copy/managed-system-scope';
 import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
 import { type WorkspaceActor, useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
-import { Popover, PopoverContent, PopoverTrigger, cn, personFallbackLabel, useImeEnterGuard } from '@ap/ui';
+import { Popover, PopoverContent, PopoverTrigger, cn, personFallbackLabel, useImeEnterGuard, isFocusUnclaimed } from '@ap/ui';
 import { AtSign } from 'lucide-react';
 import * as React from 'react';
 
@@ -196,8 +196,7 @@ export function MentionPickerButton({
             return;
           }
           latestOpening.current = null;
-          const { activeElement, body } = trigger.ownerDocument;
-          if (activeElement && activeElement !== body) {
+          if (!isFocusUnclaimed(trigger.ownerDocument)) {
             event.preventDefault();
             return;
           }

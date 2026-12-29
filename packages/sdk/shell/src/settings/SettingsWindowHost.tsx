@@ -3,7 +3,7 @@ import { ArrowLeft, ServerCrash } from 'lucide-react';
 import { StateMessage } from '@ap/components';
 import { useI18n } from '@ap/kernel';
 import { createScreenModule, useHostPlatformSelector, useOverlayState } from '@ap/kernel/host';
-import { Button, Dialog, DialogContentBare, DialogTitle, TransientOverlayScope } from '@ap/ui';
+import { Button, Dialog, DialogContentBare, DialogTitle, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { ScreenLoading } from '../frame/ScreenLoading';
 import { ScreenPartBody } from '../frame/screenPart';
 import { useSessionKey } from '../frame/sessionKey';
@@ -80,7 +80,7 @@ function WindowFrame({ covered, onClose }: { covered: RefObject<HTMLDivElement |
         if (!opener) return;
         event.preventDefault();
         // A screen that opened instead may have taken the focus already.
-        if (document.activeElement === null || document.activeElement === document.body) opener.focus();
+        if (isFocusUnclaimed()) opener.focus();
       }}
       onEscapeKeyDown={event => {
         // This key is used up here: the covered screen closes its own drawer on Escape. `onKeyDown` below is too late when the window is gone by then.

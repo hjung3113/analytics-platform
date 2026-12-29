@@ -11,12 +11,18 @@ export const scopeCheckSchema = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('resolve-keys'), lookup: callSchema, keys: bindingSchema, siteField: jsonPointerSchema, roomField: jsonPointerSchema }),
 ]);
 export type ScopeCheck = z.infer<typeof scopeCheckSchema>;
+export const versionCheckSchema = z.strictObject({
+  lookup: callSchema,
+  field: jsonPointerSchema,
+});
+export type VersionCheck = z.infer<typeof versionCheckSchema>;
 export const routeSchema = z.strictObject({
   sites: z.array(z.string().min(1)).nonempty().optional(), rooms: z.array(z.string().min(1)).nonempty().optional(),
   targets: z.array(z.string().min(1)).nonempty(), call: callSchema.optional(), valueMap: valueMapSchema.optional(),
 });
 export const routingSchema = z.strictObject({
   routes: z.array(routeSchema).nonempty(), call: callSchema.optional(), scopeCheck: scopeCheckSchema.optional(),
+  versionCheck: versionCheckSchema.optional(),
   merge: z.strictObject({
     sort: z.array(z.strictObject({ field: z.string().min(1), direction: z.enum(['asc', 'desc']), unique: z.boolean().optional() })).nonempty().optional(),
     partial: z.literal('coverage').optional(), maxWindow: z.number().int().positive().optional(),

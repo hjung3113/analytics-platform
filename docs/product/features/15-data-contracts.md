@@ -655,7 +655,7 @@ See `apps/platform-api/docs/04-database-and-migrations.md` for rollout and rollb
 consumers shipped #1088 in the same PR): JSON object with exactly `voc-task`,
 `finding-execution`, `high-followup`, `released-update`, `analytics-area`; each pair has
 integer `good_min_percent`/`warn_min_percent`, 75/40 defaults, `0 <= warn < good <= 100`.
-Resolved missing row/keys default; PATCH accepts partial maps of complete pairs.
+Resolved missing row/keys default; PATCH accepts partial maps of complete pairs or single-cutoff updates (merged with the stored pair and validated against `0 <= warn < good <= 100` under the singleton lock).
 Coverage DTO status adds `no_data` only for total zero; unreadable keys remain absent.
 Summary DTO adds server `computed_at`; it is not an atomic database snapshot time.
 

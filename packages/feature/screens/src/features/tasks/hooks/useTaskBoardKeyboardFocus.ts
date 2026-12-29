@@ -1,6 +1,7 @@
 import type { TaskDto, TaskStatus } from '@ap/feature-shared';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 import type { TaskBoardGroupBy } from '../components/task-board/TaskBoardGroupByButton';
 import { TASK_BOARD_KEY } from './useTaskBoardData';
 
@@ -90,7 +91,7 @@ export function useTaskBoardKeyboardFocus({
       setPendingKeyboardFocus(null);
     }
     // Optimistic cache writes can commit after drag end. Respect focus moved elsewhere meanwhile.
-    if (document.activeElement === document.body || board.contains(document.activeElement)) {
+    if (isFocusUnclaimed() || board.contains(document.activeElement)) {
       card.focus();
     }
   }, [tasks, scope, pendingKeyboardFocus, boardScroller, isFetching, isReconciling, queryClient]);

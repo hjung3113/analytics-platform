@@ -1,7 +1,7 @@
 import { Suspense, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Check, CircleHelp, Minus, Undo2 } from 'lucide-react';
 import { formatText, useI18n, type Text } from '@ap/kernel';
-import { Badge, Button, cn } from '@ap/ui';
+import { Badge, Button, cn, isFocusUnclaimed } from '@ap/ui';
 import { PANEL_RECIPE_ITEM, type PanelRecipe, type PanelRecipeFeatureState, type PanelRecipeKey } from './panelRecipe';
 
 const FEATURE_STATES = { on: { ko: '제공', en: 'On' }, off: { ko: '미사용', en: 'Off' }, unknown: { ko: '미확인', en: 'Unknown' } } satisfies Record<PanelRecipeFeatureState, Text>;
@@ -102,7 +102,7 @@ export function PanelRecipeFrame({ open, onClose, back, children }: { open: bool
     if (open || !returnFocus.current) return;
     returnFocus.current = false;
     const target = root.current;
-    if (target && (document.activeElement === document.body || target.contains(document.activeElement))) target.focus({ preventScroll: true });
+    if (target && (isFocusUnclaimed() || target.contains(document.activeElement))) target.focus({ preventScroll: true });
   }, [open]);
   const close = () => {
     returnFocus.current = root.current?.contains(document.activeElement) ?? false;

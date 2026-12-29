@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 
 export function getListDenialFocusTarget(card: HTMLDivElement | null) {
   return card?.querySelector<HTMLElement>('a[href], button:not([disabled])') ?? card;
@@ -35,7 +36,7 @@ export function useDenialFocusReturn(denied: boolean, cardRef: RefObject<HTMLDiv
     if (!denied) return;
     const previous = lastFocused.current;
     lastFocused.current = null;
-    if (previous && !previous.isConnected && document.activeElement === document.body) {
+    if (previous && !previous.isConnected && isFocusUnclaimed()) {
       focusListDenialCard(cardRef.current);
     }
   }, [cardRef, denied]);

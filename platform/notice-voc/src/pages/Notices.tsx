@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, Inbox, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Notice, NoticeListPage } from '@ap/contracts';
 import { PlatformPage, QueryView, StateMessage } from '@ap/components';
-import { Button, cn } from '@ap/ui';
+import { Button, cn, isFocusUnclaimed } from '@ap/ui';
 import { groupNotices, longDate, pickText, seoulWallClock, shortDate } from '../notice-model';
 import { FailureMessage, NoticeDeleteDialog, NoticeFormDialog, type WriteDone } from './NoticeDialogs';
 import { noticeDeleteFailure, useNoticeDelete } from './useNoticeDelete';
@@ -65,7 +65,7 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
     afterDelete.current = null;
     setFocusAfterRead(null);
     const holder = document.activeElement;
-    if (holder && holder !== document.body && holder.isConnected && !paneRef.current?.contains(holder)) return;
+    if (!isFocusUnclaimed() && holder?.isConnected && !paneRef.current?.contains(holder)) return;
     (target?.isConnected ? target : regionRef.current)?.focus();
   }, [focusAfterRead, status, completedAt]);
 

@@ -1,16 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
-import { MAIN_PANE } from '../frame/sideSplit';
+import { LoseFocusContext, MAIN_PANE } from '../frame/sideSplit';
 import { useForPerson } from './forPerson';
 import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
-import type { Arranged, LiveTabsHandle, MenuPick, PickOutcome } from './menuPick';
+import { PaneSplitter } from '../board/PaneSplitter';
+import { setKeyOf, type Arranged, type LiveTabsHandle, type MenuPick, type PickOutcome } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
@@ -59,6 +60,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     if (pane) main.sideFocus.ask(spot.side);
     setLanding(pane ? null : spot);
   };
+  const loseFocus = useContext(LoseFocusContext);
   const strip = useRef<{ focus: (id: string) => boolean }>(null);
   const layoutMenu = useRef<{ focus: () => void }>(null);
 
@@ -89,9 +91,9 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
     setLanding(null);
     if (landing !== 'title' && strip.current?.focus(landing.card)) return;
     pageNavigation.requestPage();
-    // A share address has no title that takes it.
-    if (document.activeElement === document.body) document.getElementById('platform-main')?.focus({ preventScroll: true });
-  }, [landing, pageNavigation]);
+    // A share address has no title that takes it, and the title can be of a first screen that stands behind another.
+    loseFocus();
+  }, [landing, pageNavigation, loseFocus]);
   const onScreen = shown.screens.length > 0;
   useLayoutEffect(() => {
     if (flash === null) return;
@@ -107,7 +109,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   useLayoutEffect(() => {
     if (!active) return;
     const sheet = dockSheetOf(active);
-    onArranged({ tab: active.id, share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
+    onArranged({ tab: active.id, sides: setKeyOf(active.panes.slice(1).map(({ id }) => id)), share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
   }, [active, onArranged]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
@@ -200,11 +202,13 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
 
   useLayoutEffect(() => {
     attach({
+      Splitter: PaneSplitter,
       pick: picked => actions.current.pick(picked),
       openLayouts: () => { actions.current.openLayouts(); },
       focusLayouts: () => { layoutMenu.current?.focus(); },
-      resize: next => { update(held => withShare(held ?? startTabs(null, shown), shown.tab, next)); },
-      arrange: tree => { update(held => withTree(held ?? startTabs(null, shown), shown.tab, tree)); },
+      // Reports carry the tab (and side, for a plain pair) they were made in, so late or queued reports land on their own set.
+      resize: (tab, side, next) => { update(held => (held === null && tab !== shown.tab ? null : withShare(held ?? startTabs(null, shown), tab, next, side))); },
+      arrange: (tab, tree) => { update(held => (held === null && tab !== shown.tab ? null : withTree(held ?? startTabs(null, shown), tab, tree))); },
     });
     return () => { attach(null); };
   }, [attach, update, shown]);

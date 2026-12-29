@@ -10,6 +10,9 @@ import { ADDRESS_STATE_PORT_METHODS } from './ports/address-states';
 import { SHARE_SNAPSHOT_PORT_METHODS } from './ports/share-snapshots';
 import { planSelectionPortChecks } from './ports/selection-ports';
 
+const shiftWallClockSeconds = (value: string, deltaSeconds: number): string =>
+  new Date(new Date(`${value}Z`).getTime() + deltaSeconds * 1000).toISOString().slice(0, 19);
+
 /** Context that decides which equipment is read, so clearing it can raise the count `limits.maxEquipment` is judged on. */
 const EQUIPMENT_FIELDS: readonly (keyof GlobalContext)[] = ['lineNames', 'prcGroups', 'roomNames', 'condition', 'selection'];
 
@@ -144,6 +147,48 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         uses: ['menuQuery'],
         run: expectOutcome(send({ ...base, context: { ...base.context, from: null } }), 'error', 'an applied period must be absolute'),
       });
+    }
+    if (spec.chunk !== undefined && typeof base.context.from === 'string' && typeof base.context.to === 'string') {
+      // These refusals are judged before data. A fixed valid period leaves room for both boundary probes.
+      const ctxFrom = '2030-01-01T00:00:00';
+      const ctxTo = '2030-01-01T00:00:01';
+      const baseParams = (typeof c.params === 'object' && c.params !== null ? c.params : {}) as Record<string, unknown>;
+      const valid = { ...baseParams, from: ctxFrom, to: ctxTo, version: 'v1' };
+      const outside = 'chunk window must lie within context.from and context.to';
+      const version = 'chunk param version must be a non-blank string of at most 200 characters';
+      const chunkRefusals: [string, Record<string, unknown>, string, Partial<GlobalContext>?][] = [
+        ['chunk from before context.from → error', { ...valid, from: shiftWallClockSeconds(ctxFrom, -1), to: ctxFrom }, outside],
+        ['chunk to after context.to → error', { ...valid, from: ctxTo, to: shiftWallClockSeconds(ctxTo, 1) }, outside],
+        ['chunk reversed window (from >= to) → error', { ...valid, from: ctxTo, to: ctxFrom }, 'chunk param from must be before to'],
+        ['chunk impossible calendar date → error', { ...valid, from: '2026-02-30T00:00:00' }, 'chunk params from and to must be calendar times YYYY-MM-DDTHH:mm:ss'],
+        ['chunk blank version → error', { ...valid, version: '   ' }, version],
+        ['chunk version over 200 chars → error', { ...valid, version: 'v'.repeat(201) }, version],
+      ];
+      // A cap beyond the calendar's representable range cannot be exceeded by any well-formed part.
+      const earliest = '0100-01-01T00:00:00';
+      const latest = '9999-12-31T23:59:59';
+      const availableSeconds = (Date.parse(`${latest}Z`) - Date.parse(`${earliest}Z`)) / 1000;
+      const overCapSeconds = spec.chunk.maxMinutes * 60 + 1;
+      if (overCapSeconds <= availableSeconds) {
+        const to = shiftWallClockSeconds(earliest, overCapSeconds);
+        chunkRefusals.splice(2, 0, ['chunk window longer than maxMinutes → error',
+          { ...valid, from: earliest, to }, 'chunk window exceeds chunk.maxMinutes', { from: earliest, to }]);
+      }
+      for (const [label, params, message, contextOver] of chunkRefusals) {
+        const request = { ...base, context: { ...base.context, from: ctxFrom, to: ctxTo, ...contextOver }, params };
+        checks.push({
+          id: name(label),
+          mode: 'granted',
+          uses: ['menuQuery'],
+          run: async () => {
+            const result = await send(request)();
+            if (result.outcome !== 'error' || result.message !== message) {
+              return `expected error with ${message}, got ${describeResponse(result)}`;
+            }
+            return result.data === null ? null : 'a chunk refusal must carry no data';
+          },
+        });
+      }
     }
     if (spec.context.metric === 'apply') {
       checks.push({

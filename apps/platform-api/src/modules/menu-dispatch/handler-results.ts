@@ -9,6 +9,8 @@ type QueryRecovery = NonNullable<z.output<ReturnType<typeof apiResponseSchema>>[
 export interface EndpointResult<T, Outcome extends EndpointOutcome = EndpointOutcome> {
   /** Internal read count, including rows discarded by Scope enforcement; never serialized. */
   rowsRead?: number;
+  /** Internal: envelope upstream already returned the validated columnar block; never serialized. */
+  preColumnar?: true;
   outcome: Outcome;
   data: T;
   /** One per kind the endpoint declares (06 §19); the module owns them. Default `[]`. */

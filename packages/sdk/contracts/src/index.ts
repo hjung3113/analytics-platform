@@ -53,6 +53,15 @@ export {
 } from './values/theme-preference.js';
 export * from './menu/menu.js';
 export * from './menu/menu-query.js';
+export {
+  chunkParamsProblem,
+  packColumnarRows,
+  type ChunkSpec,
+  type ColumnarColumn,
+  type ColumnarDictionaryColumn,
+  type ColumnarRows,
+  type ColumnsSpec,
+} from './menu/columnar.js';
 export * from './values/measure.js';
 export * from './adapter/paging.js';
 export type { MatrixNode, MatrixColumn, MatrixWindowQuery, MatrixWindow, MatrixEmphasisRule, MatrixCell } from './adapter/matrix.js';

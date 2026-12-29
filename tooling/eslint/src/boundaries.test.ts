@@ -301,6 +301,16 @@ const rows: Row[] = [
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `if (r.menuId === 'home') render();`, rule: 'ap/no-shell-id-literal-comparison', token: 'Registry' },
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `const g = registry.groupById(route.menu.group);`, rule: '' },
   { file: 'packages/sdk/shell/src/frame/AppSidebar.tsx', code: `if (tst.tone === 'danger') render();`, rule: '' },
+  // Only `usePanes` gives the focus to a screen of the tab (#4523).
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-main')?.focus({ preventScroll: true });`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const card = document.getElementById(paneElementId(id)); card?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.querySelector<HTMLElement>('#platform-main')?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: 'document.getElementById(`platform-side-${id}`)?.focus();', rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `const target = opener?.isConnected ? opener : document.getElementById('platform-main'); target?.focus();`, rule: 'ap/no-direct-pane-focus', token: 'loseFocus' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById(paneElementId(id))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus();`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/AppShell.tsx', code: `document.getElementById('platform-nav')?.focus();`, rule: '' },
+  { file: 'packages/sdk/shell/src/frame/usePanes.ts', code: `document.getElementById(paneElementId(id))?.focus();`, rule: '' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import { x } from '@ap/kernel';`, rule: 'no-restricted-imports' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import type { X } from 'react';`, rule: 'no-restricted-imports' },
   { file: 'packages/host/mock-server/src/x.ts', code: `import { x } from '@ap/contracts';`, rule: '' },
@@ -1196,6 +1206,27 @@ rows.push(
   { file: 'packages/sdk/contracts/src/values/number.ts', code: `export const a = (n: number) => n.toLocaleString('ko-KR');`, rule: '' },
   { file: 'packages/sdk/components/src/table/zonedInstant.ts', code: `export const a = new Intl.DateTimeFormat('en-US');`, rule: '' },
   { file: 'packages/sdk/components/src/table/other.ts', code: `export const a = new Intl.DateTimeFormat('en-US');`, rule: LOCALE },
+);
+
+// #4971: «nobody holds the focus» is asked of the ui package, however the comparison is written.
+const RAW_FOCUS = 'ap/no-raw-focus-body';
+rows.push(
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = () => document.activeElement === document.body;`, rule: RAW_FOCUS, token: 'isFocusUnclaimed()' },
+  { file: 'packages/sdk/ui/src/x.ts', code: `export const a = (e: Element) => e.ownerDocument.body !== e.ownerDocument.activeElement;`, rule: RAW_FOCUS },
+  { file: 'packages/sdk/shell/src/x.ts', code: `export const a = (e: Element) => { const { activeElement, body } = e.ownerDocument; return activeElement === body; };`, rule: RAW_FOCUS },
+  { file: 'platform/voc/src/x.ts', code: `export const a = () => { const { activeElement: held } = document; return () => held !== document.body; };`, rule: RAW_FOCUS },
+  { file: 'menus/bravo/metrics/src/x.ts', code: `export const a = () => { const held = document.activeElement; const last = held; return last === document.body; };`, rule: RAW_FOCUS },
+  { file: 'packages/feature/bridge/src/x.ts', code: `export const a = (e?: Element) => e?.ownerDocument.activeElement === e?.ownerDocument.body;`, rule: RAW_FOCUS },
+  { file: 'apps/platform-web/src/x.ts', code: `export const a = () => document['activeElement'] == document.body;`, rule: RAW_FOCUS },
+  { file: 'menus/mars/hw-time/src/x.ts', code: `export const a = (e: Element) => [e, document.body].includes(document.activeElement as HTMLElement);`, rule: RAW_FOCUS },
+  { file: 'platform/voc/src/x.ts', code: `export const a = () => (document.activeElement ?? document.body) === document.body;`, rule: RAW_FOCUS },
+  { file: 'packages/host/app-host/src/x.ts', code: `export const a = () => document.activeElement === document.body;`, rule: RAW_FOCUS },
+  // A variable that is set again may hold any element.
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element) => { let held = document.activeElement; held = e; return held === document.body; };`, rule: '' },
+  // Another element, `null`, a request body and tests pass; so does the definition.
+  { file: 'packages/sdk/components/src/x.ts', code: `export const a = (e: Element, r: { body: unknown }) => document.activeElement === e || document.activeElement === null || r.body === e;`, rule: '' },
+  { file: 'packages/sdk/components/src/__tests__/support.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
+  { file: 'packages/sdk/ui/src/focusHome.ts', code: `export const a = () => document.activeElement === document.body;`, rule: '' },
 );
 
 describe('boundary + contract fixtures', () => {
