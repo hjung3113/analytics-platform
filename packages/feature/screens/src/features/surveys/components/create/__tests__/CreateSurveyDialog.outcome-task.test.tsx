@@ -61,8 +61,8 @@ vi.mock('@tanstack/react-query', () => ({
             },
           ],
         },
-        isLoading: false,
-        isFetching: false,
+        fetchStatus: 'idle',
+        isSuccess: true,
         isError: false,
       };
     }

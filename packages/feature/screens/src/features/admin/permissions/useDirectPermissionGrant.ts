@@ -4,6 +4,7 @@ import { adminDataBoundary, adminWriteDenied, canAcceptAdminWrite, isCurrentAdmi
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { createDirectPermissionGrant, createDirectPermissionGrantBatch } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
+import { permissionScopeCandidatesKey } from '../../../lib/api/permission-scope-candidates';
 import { permissionRequestsMineKey } from '../../../lib/api/permission-requests';
 import type { ApiError } from '../../../lib/api/types';
 import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
@@ -17,7 +18,7 @@ import { permissionCheckRootKey } from '../../../lib/cross-system/usePermissionC
 function invalidateGrantQueries(queryClient: QueryClient) {
   return Promise.all([
     permissionGrantsListKey, permissionDeniesListKey, permissionRequestsMineKey, permissionRequestsReviewKey,
-    permissionCheckRootKey, ['managed-system-scope'], permissionScopeKey, ['permission-grant-options'],
+    permissionCheckRootKey, ['managed-system-scope'], permissionScopeKey, permissionScopeCandidatesKey, ['permission-grant-options'],
   ].map(queryKey => queryClient.invalidateQueries({ queryKey })));
 }
 
@@ -31,6 +32,8 @@ export function useDirectPermissionGrantBatch(cacheReturnedGrant: (item: Permiss
   const { notify } = useHostNotice();
   const copy = PERMISSION_GRANTS_COPY[useHostLang()].directGrant;
   return useMutation({
+    // A write that waited for the connection would go out after the review behind it changed.
+    networkMode: 'always',
     mutationFn: ({ body, idempotencyKey }: { body: DirectPermissionGrantBatch; idempotencyKey: string }) =>
       createDirectPermissionGrantBatch(body, idempotencyKey),
     retry: false,
@@ -57,6 +60,8 @@ export function useDirectPermissionGrant(
   const copy = PERMISSION_GRANTS_COPY[lang].directGrant;
 
   return useMutation({
+    // A write that waited for the connection would go out after the review behind it changed.
+    networkMode: 'always',
     mutationFn: ({ body, idempotencyKey }) => createDirectPermissionGrant(body, idempotencyKey),
     retry: false,
     onMutate: () => adminDataBoundary(queryClient),

@@ -352,6 +352,20 @@ it('says that the focus is lost when the saved opener is removed, and names no s
   parent.insertBefore(opener, sibling);
 });
 
+it('reports lost focus when the saved opener is inside the covered main', async () => {
+  const loseFocus = vi.fn();
+  mount(<main><button type="button">main action</button></main>, undefined, undefined, loseFocus);
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+  await waitForClose();
+  const main = screen.getByRole('main');
+  screen.getByRole('button', { name: 'main action' }).focus();
+  fireEvent.click(screen.getByRole('button', { name: 'open palette' }));
+  main.setAttribute('inert', '');
+  loseFocus.mockClear();
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+  await waitForClose();
+  await waitFor(() => expect(loseFocus.mock.calls).toEqual([[]]));
+});
 
 it('restores the opener when the chosen result has the current URL', async () => {
   mount();

@@ -71,6 +71,12 @@ describe('GroupedSelectionList opt-in options (#2405)', () => {
     expect(screen.getByRole('checkbox', { name: 'Beta' })).toHaveFocus();
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
+  it('compact rows wrap a name that does not fit, so no part of it is cut (#4873)', () => {
+    render(<Multiple density="compact" />);
+    for (const label of document.querySelectorAll('label')) expect(label).not.toHaveClass('truncate');
+    expect(document.querySelectorAll('label.wrap-anywhere').length).toBeGreaterThan(0);
+  });
+
   it('compact row descriptions wrap a long token inside the tooltip width bound (#3764)', async () => {
     const user = userEvent.setup();
     render(<Multiple density="compact" />);

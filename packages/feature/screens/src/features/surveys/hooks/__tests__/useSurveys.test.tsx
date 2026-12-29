@@ -13,8 +13,8 @@ import type { Survey } from '../../types';
 import {
   surveyKeys,
   useCreateSurvey,
+  useSaveSurveyDraft,
   useSurvey,
-  useSurveyQuestionMutations,
   useSurveys,
 } from '../useSurveys';
 
@@ -228,18 +228,28 @@ it('invalidates Entity Links after creating a Survey', async () => {
   );
 });
 
-it('invalidates Entity Links after updating a Survey draft', async () => {
+it('invalidates Entity Links after saving a Survey draft', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   for (const key of linkCacheKeys()) client.setQueryData(key, { items: [] });
-  global.fetch = mockFetch({ status: 200, jsonBody: SURVEY });
+  global.fetch = mockFetch({
+    status: 200,
+    jsonBody: { ...SURVEY, status: 'draft', outcome_task_link: null },
+  });
   const { result } = renderHookWithQueryClient(
-    () => useSurveyQuestionMutations(SURVEY.id),
+    () => useSaveSurveyDraft(SURVEY.id),
     client,
   );
 
-  await result.current.updateSurvey.mutateAsync({ title: 'Updated outcome survey' });
+  await result.current.mutateAsync({
+    ifMatch: SURVEY.updated_at,
+    body: {
+      title: 'Updated outcome survey',
+      description: null,
+      questions: [],
+    },
+  });
 
   await waitFor(() =>
     expect(linkCacheKeys().every((key) => client.getQueryState(key)?.isInvalidated)).toBe(true),

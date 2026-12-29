@@ -185,6 +185,7 @@ export const declaredCapabilityItemSchema = z
     display_name: z.string().min(1).max(DECLARED_CAPABILITY_DISPLAY_NAME_MAX),
     sensitive: z.boolean(),
     requestable: z.boolean(),
+    grant_scope: z.enum(['workspace', 'site_room']).optional(),
   })
   .strict();
 export type DeclaredCapabilityItem = z.infer<typeof declaredCapabilityItemSchema>;

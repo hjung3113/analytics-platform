@@ -11,6 +11,7 @@ import {
 } from '../../../lib/api/permission-requests';
 import type { ApiError } from '../../../lib/api/types';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
+import { permissionScopeCandidatesKey } from '../../../lib/api/permission-scope-candidates';
 import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import { decidePermissionRequestBatch } from '../../../lib/api/permission-groups';
@@ -49,6 +50,8 @@ export function useDecidePermissionRequest(
   const decisionCopy = PERMISSION_DECISION_TEXT[lang];
 
   return useMutation({
+    // A write that waited for the connection would go out after the review behind it changed.
+    networkMode: 'always',
     mutationFn: async ({
       batch,
       id,
@@ -108,6 +111,7 @@ export function useDecidePermissionRequest(
         invalidateRecovery(queryClient),
         queryClient.invalidateQueries({ queryKey: ['managed-system-scope'] }),
         queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
+        queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
       ]);
     },
     onError: async (error: ApiError, args, boundary) => {
@@ -125,6 +129,7 @@ export function useDecidePermissionRequest(
           queryClient.invalidateQueries({ queryKey: permissionCheckRootKey }),
           queryClient.invalidateQueries({ queryKey: ['managed-system-scope'] }),
           queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
+          queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
           invalidateRecovery(queryClient),
         ]);
       }

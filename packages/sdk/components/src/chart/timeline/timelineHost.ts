@@ -79,7 +79,7 @@ export type TimelineScene = {
   /** A frame was drawn. */
   painted?: (frame: TimelineFrame) => void;
   /** The timeline container resized or its scrollbar changed. */
-  onResize?: () => void;
+  onResize?: (plotWidth: number) => void;
   /** The offset supplied by the scene. `null` means there is no box to draw. */
   look?: (restore?: boolean) => number | null;
   box?: { visible: () => boolean; restore: () => number | null };
@@ -157,15 +157,17 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
   function resize() {
-    const nextWidth = Math.max(352, scroll.clientWidth || scroll.getBoundingClientRect().width || 600);
     const contentHeight = scene.contentHeight(); const nextHeight = plotHeight(scene.boxHeight());
+    // Layout of the rows can add or remove the scrollbar before the outer box changes.
+    if (nextHeight !== height || !sizeKey) scroll.style.height = `${nextHeight}px`;
+    if (spacer.style.height !== `${contentHeight}px`) spacer.style.height = `${contentHeight}px`;
+    const nextWidth = Math.max(352, scroll.clientWidth || scroll.getBoundingClientRect().width || 600);
     const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${contentHeight}`;
     if (key === sizeKey) return;
     sizeKey = key; width = nextWidth; height = nextHeight;
-    scroll.style.height = `${height}px`; spacer.style.height = `${contentHeight}px`;
     // Rows that fit leave nothing to scroll here: the wheel goes on to the panel or page instead of stopping at this box.
     scroll.style.overscrollBehavior = contentHeight > height ? '' : 'auto';
-    scene.onResize?.();
+    scene.onResize?.(width - gutter);
     restyle();
   }
   let resting: ReturnType<typeof setTimeout> | null = null;
@@ -449,6 +451,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   resize();
   return {
     color, font, schedule,
+    plotWidth: () => width - gutter,
     /** Paint synchronously when an export needs the first frame. */
     drawNow() {
       if (raf !== null) cancelAnimationFrame(raf);

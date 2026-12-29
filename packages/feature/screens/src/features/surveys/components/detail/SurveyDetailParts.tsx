@@ -24,7 +24,7 @@ import type { Survey } from '../../types';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge } from '../SurveyStatusBadge';
 import { SurveyStatusConfirmationDialog } from '../SurveyStatusConfirmationDialog';
-import { SurveyOutcomeTaskSection } from './SurveyOutcomeTaskSection';
+import { SurveyOutcomeTaskSection } from '../SurveyOutcomeTaskSection';
 
 export type SurveyDetailView =
   | { kind: 'loading' }
@@ -176,6 +176,9 @@ export function surveyDetailPieces({
         <SurveyOutcomeTaskSection
           surveyId={survey.id}
           managedSystemId={survey.primary_managed_system_id}
+          {...(survey.status === 'draft' && survey.outcome_task_link !== undefined
+            ? { outcomeTaskLink: survey.outcome_task_link }
+            : {})}
         />
       ) : null}
       <section className="mt-6 px-5">

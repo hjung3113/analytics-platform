@@ -33,10 +33,12 @@ export function rereadFailure(...reads: RereadQuery[]): RereadFailure | null {
 /** The one «다시 시도» of a failed detail read. It keeps its focus while the read runs, asks once, and hands focus back if it unmounts while focused. */
 export function ReadAgainButton({
   failure: { retrying, onRetry },
+  label = '다시 시도',
   returnFocus,
   ref,
 }: {
   failure: RereadFailure;
+  label?: string;
   /** Where focus moves if this button unmounts while focused; defaults to the nearest focusable frame (`[tabindex="-1"]`). */
   returnFocus?: React.RefObject<HTMLElement | null>;
   ref?: React.Ref<HTMLButtonElement>;
@@ -65,7 +67,7 @@ export function ReadAgainButton({
         if (!retrying) onRetry();
       }}
     >
-      다시 시도
+      {label}
     </Button>
   );
 }

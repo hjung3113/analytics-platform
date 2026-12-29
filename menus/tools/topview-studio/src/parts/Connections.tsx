@@ -1,8 +1,8 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { MATERIAL_KINDS, PHYSICAL_INTERFACE_KINDS, type Component, type LayoutDocument, type MaterialKind, type PhysicalInterfaceEdge } from '@eqv/core';
 import { isPortFree, type AddPhysicalInterfaceSpec, type AddTransferCapabilitySpec } from '@eqv/editor';
-import { Button, Checkbox, FieldLabel, Label, PanelSectionTitle, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@ap/ui';
+import { Button, Checkbox, FieldLabel, Label, PanelSectionTitle, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, useRowFocus } from '@ap/ui';
 
 const NEW_PORT = '__new__';
 
@@ -22,16 +22,16 @@ function Choice({ label, value, onChange, children }: { label: string; value: st
     <Select value={value} onValueChange={onChange}><SelectTrigger id={id} density="compact"><SelectValue placeholder={label} /></SelectTrigger><SelectContent>{children}</SelectContent></Select></div>;
 }
 
-function Row({ id, label, onDelete }: { id: string; label: string; onDelete?: () => void }) {
+function Row({ id, label, onDelete, removeRef }: { id: string; label: string; onDelete?: () => void; removeRef?: Ref<HTMLButtonElement> }) {
   return <li className="flex items-start justify-between gap-2 py-2 text-xs">
     <span className="min-w-0 space-y-1"><span className="block break-all font-mono">{id}</span><span className="block break-all text-text-muted">{label}</span></span>
-    {onDelete && <Button size="icon-xs" variant="ghost" aria-label={`${id} 삭제`} onClick={onDelete}><Trash2 className="size-3.5" aria-hidden /></Button>}
+    {onDelete && <Button ref={removeRef} size="icon-xs" variant="ghost" aria-label={`${id} 삭제`} onClick={onDelete}><Trash2 className="size-3.5" aria-hidden /></Button>}
   </li>;
 }
 
-function Section({ title, count, children, empty }: { title: string; count: number; children: ReactNode; empty?: ReactNode }) {
+function Section({ title, count, children, empty, emptyRef }: { title: string; count: number; children: ReactNode; empty?: ReactNode; emptyRef?: Ref<HTMLParagraphElement> }) {
   return <section aria-label={title} className="space-y-2"><PanelSectionTitle>{title} · {count}</PanelSectionTitle>
-    {count > 0 ? <ul className="divide-y divide-border-subtle">{children}</ul> : empty ?? <p className="text-xs text-text-muted">선언된 항목 없음</p>}</section>;
+    {count > 0 ? <ul className="divide-y divide-border-subtle">{children}</ul> : empty ?? <p ref={emptyRef} tabIndex={-1} className="rounded-sm forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring text-xs text-text-muted">선언된 항목 없음</p>}</section>;
 }
 
 /**
@@ -39,15 +39,21 @@ function Section({ title, count, children, empty }: { title: string; count: numb
  * selected Component — removal buttons and add forms (ported from the dev tool's connection panel, single column for the narrow pane).
  */
 export function Connections({ layout, selected, actions }: { layout: LayoutDocument; selected: Component | undefined; actions: ConnectionActions | null }) {
+  const piEmpty = useRef<HTMLParagraphElement>(null);
+  const piFocus = useRowFocus(piEmpty);
+  const hsEmpty = useRef<HTMLParagraphElement>(null);
+  const hsFocus = useRowFocus(hsEmpty);
+  const tcEmpty = useRef<HTMLParagraphElement>(null);
+  const tcFocus = useRowFocus(tcEmpty);
   return <div className="space-y-4">
-    <Section title="Physical Interface" count={layout.physicalInterfaces.length}>
-      {layout.physicalInterfaces.map(edge => <Row key={edge.id} id={edge.id} label={`${edge.a.componentId} ↔ ${edge.b.componentId} · ${edge.kind}`} onDelete={actions ? () => actions.removePhysicalInterface(edge.id) : undefined} />)}
+    <Section title="Physical Interface" count={layout.physicalInterfaces.length} emptyRef={piEmpty}>
+      {layout.physicalInterfaces.map(edge => <Row key={edge.id} id={edge.id} label={`${edge.a.componentId} ↔ ${edge.b.componentId} · ${edge.kind}`} onDelete={actions ? () => actions.removePhysicalInterface(edge.id) : undefined} removeRef={piFocus} />)}
     </Section>
-    <Section title="Holding Site" count={layout.components.reduce((n, c) => n + c.holdingSites.length, 0)}>
-      {layout.components.flatMap(c => c.holdingSites.map(site => <Row key={`${c.id}/${site.id}`} id={`${c.id}/${site.id}`} label={site.materialKinds.join(', ')} onDelete={actions ? () => actions.removeHoldingSite(c.id, site.id) : undefined} />))}
+    <Section title="Holding Site" count={layout.components.reduce((n, c) => n + c.holdingSites.length, 0)} emptyRef={hsEmpty}>
+      {layout.components.flatMap(c => c.holdingSites.map(site => <Row key={`${c.id}/${site.id}`} id={`${c.id}/${site.id}`} label={site.materialKinds.join(', ')} onDelete={actions ? () => actions.removeHoldingSite(c.id, site.id) : undefined} removeRef={hsFocus} />))}
     </Section>
-    <Section title="Transfer Capability" count={layout.transferCapabilities.length}>
-      {layout.transferCapabilities.map(edge => <Row key={edge.id} id={edge.id} label={`${edge.a.componentId} ↔ ${edge.b.componentId} · ${edge.handlerComponentId}`} onDelete={actions ? () => actions.removeTransferCapability(edge.id) : undefined} />)}
+    <Section title="Transfer Capability" count={layout.transferCapabilities.length} emptyRef={tcEmpty}>
+      {layout.transferCapabilities.map(edge => <Row key={edge.id} id={edge.id} label={`${edge.a.componentId} ↔ ${edge.b.componentId} · ${edge.handlerComponentId}`} onDelete={actions ? () => actions.removeTransferCapability(edge.id) : undefined} removeRef={tcFocus} />)}
     </Section>
     {actions && (selected
       ? <AddForms key={selected.id} layout={layout} component={selected} actions={actions} />
@@ -57,6 +63,8 @@ export function Connections({ layout, selected, actions }: { layout: LayoutDocum
 
 function AddForms({ layout, component, actions }: { layout: LayoutDocument; component: Component; actions: ConnectionActions }) {
   const checkboxId = useId();
+  const portEmpty = useRef<HTMLParagraphElement>(null);
+  const portFocus = useRowFocus(portEmpty);
   const [partnerId, setPartnerId] = useState('');
   const [kind, setKind] = useState('');
   const [portId, setPortId] = useState(NEW_PORT);
@@ -94,7 +102,7 @@ function AddForms({ layout, component, actions }: { layout: LayoutDocument; comp
     </section>
     <section aria-label="포트" className="space-y-2">
       <PanelSectionTitle>포트 · {component.ports.length}</PanelSectionTitle>
-      {component.ports.length === 0 ? <p className="text-xs text-text-muted">포트가 없습니다.</p> : <ul className="divide-y divide-border-subtle">{component.ports.map(p => <Row key={p.id} id={p.id} label={component.id} onDelete={() => actions.removePort(component.id, p.id)} />)}</ul>}
+      {component.ports.length === 0 ? <p ref={portEmpty} tabIndex={-1} className="rounded-sm forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring text-xs text-text-muted">포트가 없습니다.</p> : <ul className="divide-y divide-border-subtle">{component.ports.map(p => <Row key={p.id} id={p.id} label={component.id} onDelete={() => actions.removePort(component.id, p.id)} removeRef={portFocus} />)}</ul>}
     </section>
     <section aria-label="Holding Site 추가" className="space-y-2">
       <PanelSectionTitle>Holding Site 추가</PanelSectionTitle>

@@ -41,10 +41,7 @@ src/features/integration/routes/CoverageScreen.tsx 4
 src/features/integration/routes/EvidenceScreen.tsx 2
 src/features/integration/routes/IntegrationDashboardScreen.tsx 2
 src/features/integration/routes/LinksScreen.tsx 2
-src/features/surveys/components/builder/hooks/useSurveyBuilderController.ts 1
-src/features/surveys/components/builder/SurveySettings.tsx 1
-src/features/surveys/components/create/CreateSurveyDialog.tsx 4
-src/features/surveys/components/detail/SurveyOutcomeTaskSection.tsx 1
+src/features/surveys/components/create/CreateSurveyDialog.tsx 3
 src/features/surveys/hooks/useOutcomeFollowUp.ts 1
 src/features/surveys/hooks/useSelectedOutcomeTask.ts 1
 src/features/surveys/hooks/useSurveys.ts 8

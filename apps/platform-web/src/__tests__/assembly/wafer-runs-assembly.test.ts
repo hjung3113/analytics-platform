@@ -30,7 +30,7 @@ describe('Wafer run count assembly', () => {
 });
 
 // The real snapshot loads the Registry and all declaration modules through Vite.
-it('emits real endpoints and actions and omits the mock-only sample', { timeout: 60_000 }, async () => {
+it('emits real endpoints and actions and omits mock-only reads', { timeout: 60_000 }, async () => {
   const { menuDeclarationSnapshot } = await import('../../../scripts/menu-declaration-snapshot');
   const emitted: string[] = [];
   await menuDeclarationSnapshot().generateBundle.call({
@@ -44,6 +44,8 @@ it('emits real endpoints and actions and omits the mock-only sample', { timeout:
   expect(snapshot.menus.some(menu => menu.id === 'hw-time')).toBe(true);
   expect(snapshot.menus.some(menu => menu.id === 'wafer-run-count')).toBe(false);
   expect(snapshot.endpoints.some(endpoint => endpoint.menuId === 'wafer-run-count')).toBe(false);
+  expect(snapshot.menus.some(menu => menu.id === 'mcc')).toBe(true);
+  expect(snapshot.endpoints.filter(endpoint => endpoint.menuId === 'mcc')).toEqual([]);
   expect(snapshot.endpoints).toContainEqual(expect.objectContaining({ id: 'hwTime.levelRows', menuId: 'hw-time' }));
   expect(snapshot.actions).toContainEqual(expect.objectContaining({
     id: 'improvement.itemCreate',

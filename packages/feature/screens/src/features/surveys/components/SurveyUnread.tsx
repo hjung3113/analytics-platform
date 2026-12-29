@@ -21,9 +21,23 @@ type SurveyRead = Pick<
  * reports a first read, and a loading text would take the button away under the focus. After a change of the Survey `isFetchedAfterMount`
  * is false until the new one settles, so the failure of the former Survey is not told about it.
  */
-export function useSurveyUnread(query: SurveyRead): boolean {
-  const failed = useReadOutcome(query, '') === 'failed' && query.isFetchedAfterMount;
-  return query.data === undefined && (query.isError || failed);
+export function useSurveyUnread(
+  query: SurveyRead,
+  options?: { target?: string; admitted?: boolean },
+): boolean {
+  const admitted = options?.admitted ?? query.data !== undefined;
+  const target = options?.target ?? '';
+  const failed =
+    useReadOutcome(
+      {
+        data: admitted ? (query.data ?? true) : undefined,
+        isError: query.isFetchedAfterMount && query.isError,
+        error: query.error,
+      },
+      target,
+    ) === 'failed';
+  if (!admitted && query.data === undefined && query.isError) return true;
+  return !admitted && failed;
 }
 
 /** Nobody answered yet: it says nothing about the record or the permission, and offers to read again. The button stays through every retry. */

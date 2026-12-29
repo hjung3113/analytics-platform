@@ -1,3 +1,4 @@
+import { SurveyQuestionsPreview } from '../SurveyQuestionsPreview';
 import { ReadAgainButton } from '../../../../components/RereadFailedNotice';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { fetchCapabilityScopeViaClient } from '../../../../lib/api/permission-reads';
@@ -14,7 +15,6 @@ import {
 } from '../../../../lib/cross-system/analyticsAreasCatalog';
 import { searchDebounceMs } from '../../../../lib/forms/search-debounce';
 import {
-  type SurveyCopySourceQuestion,
   type SurveyStartingPoint,
   surveyTypeSchema,
 } from '@ap/feature-shared';
@@ -44,14 +44,9 @@ import {
   useValidatedSubmit,
 } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
-import { listTasks } from '../../../../lib/api/tasks';
-import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import * as React from 'react';
-import { useOutcomeTaskSearch } from '../../hooks/useOutcomeTaskSearch';
-import {
-  SURVEY_OUTCOME_PICKER_QUERY_KEY,
-  useSelectedOutcomeTask,
-} from '../../hooks/useSelectedOutcomeTask';
+import { useOutcomeTaskPicker } from '../../hooks/useOutcomeTaskPicker';
+import { useSelectedOutcomeTask } from '../../hooks/useSelectedOutcomeTask';
 import {
   useCreateSurvey,
   useSurveyCopySource,
@@ -114,7 +109,6 @@ export function CreateSurveyDialog({
     taskId: string;
     dataUpdatedAt: number;
   } | null>(null);
-  const [taskSearch, setTaskSearch] = useOutcomeTaskSearch(system);
   const [description, setDescription] = React.useState('');
   const [analyticsArea, setAnalyticsArea] = React.useState('');
   const [identityProtected, setIdentityProtected] = React.useState<'true' | 'false' | ''>('');
@@ -170,25 +164,18 @@ export function CreateSurveyDialog({
     enabled: open && Boolean(system),
     retry: false,
   });
-  const tasks = useQuery({
-    queryKey: [...SURVEY_OUTCOME_PICKER_QUERY_KEY, system, taskSearch],
-    queryFn: ({ signal }) =>
-      listTasks({
-        managed_system_id: system,
-        ...(taskSearch.trim() ? { q: taskSearch.trim() } : {}),
-        limit: 20,
-        signal,
-      }),
-    enabled: open && type === 'outcome' && Boolean(system),
-    retry: false,
-    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof listTasks>>>(),
-  });
   const selectedOutcomeTask = useSelectedOutcomeTask(outcomeTaskId, {
     enabled: open && canManage && type === 'outcome' && Boolean(system),
     systemId: system,
   });
   const hasChosenOutcomeTask = type === 'outcome' && outcomeTaskId !== null;
   const confirmedOutcomeTask = hasChosenOutcomeTask ? selectedOutcomeTask.task : null;
+  const { candidates, loading, onSearchChange: setTaskSearch, emptyContent } = useOutcomeTaskPicker({
+    enabled: open && canManage && type === 'outcome' && Boolean(system),
+    scope: system,
+    systemId: system,
+    taskId: outcomeTaskId,
+  });
   const outcomeTaskUnconfirmed = hasChosenOutcomeTask && confirmedOutcomeTask === null;
   if (
     rejectedTaskRead !== null &&
@@ -623,35 +610,26 @@ export function CreateSurveyDialog({
                     {(control) => (
                       <Combobox
                         {...control}
+                        key={system}
                         value={confirmedOutcomeTask?.id ?? null}
+                        getLabel={() => confirmedOutcomeTask
+                          ? `${confirmedOutcomeTask.display_id} · ${confirmedOutcomeTask.title}`
+                          : undefined}
                         onChange={(id) => {
                           setOutcomeTaskId(id);
                         }}
                         onSearchChange={setTaskSearch}
                         filterOptions={false}
-                        options={[
-                          ...(confirmedOutcomeTask
-                            ? [
-                                {
-                                  value: confirmedOutcomeTask.id,
-                                  label: `${confirmedOutcomeTask.display_id} · ${confirmedOutcomeTask.title}`,
-                                },
-                              ]
-                            : []),
-                          ...(!tasks.isError && !tasks.isPending ? (tasks.data?.items ?? []) : [])
-                            .filter(
-                              (task) =>
-                                task.primary_managed_system_id === system &&
-                                task.id !== outcomeTaskId,
-                            )
-                            .map((task) => ({ value: task.id, label: `${task.display_id} · ${task.title}` })),
-                        ]}
+                        options={candidates.map((task) => ({
+                          value: task.id,
+                          label: `${task.display_id} · ${task.title}`,
+                        }))}
                         disabled={!system}
-                        loading={tasks.isLoading || tasks.isFetching || selectedOutcomeTask.isFetching}
+                        loading={loading}
                         placeholder={OUTCOME_LINK_COPY.taskPickerPlaceholder}
                         searchPlaceholder={OUTCOME_LINK_COPY.taskSearchPlaceholder}
                         listboxLabel={OUTCOME_LINK_COPY.taskPickerLabel}
-                        emptyText={tasks.isError ? OUTCOME_LINK_COPY.taskLoadError : OUTCOME_LINK_COPY.taskUnlinked}
+                        emptyContent={emptyContent}
                       />
                     )}
                   </FormField>
@@ -821,58 +799,7 @@ export function CreateSurveyDialog({
                         <p className="text-xs font-medium text-text-muted">{COPY.preview}</p>
                       )}
                       {template && definition && <p className="text-sm">{template.description}</p>}
-                      {definition && (
-                        <ol className="flex max-h-40 flex-col gap-2 overflow-y-auto text-sm">
-                          {definition.questions.map((question, index) => (
-                            <li key={'key' in question ? question.key : question.id}>
-                              <p>
-                                {index + 1}. {question.prompt} ·{' '}
-                                {question.is_required ? COPY.required : COPY.optional}
-                              </p>
-                              {'options' in question && question.options && (
-                                <p>{question.options.map((option) => option.label).join(' / ')}</p>
-                              )}
-                              {question.kind === 'rating' && (
-                                <p>
-                                  {question.rating_min}–{question.rating_max}
-                                  {(question.rating_low_label || question.rating_high_label) && (
-                                    <>
-                                      {' · '}
-                                      {question.rating_low_label}
-                                      {question.rating_low_label &&
-                                        question.rating_high_label &&
-                                        ' / '}
-                                      {question.rating_high_label}
-                                    </>
-                                  )}
-                                </p>
-                              )}
-                              {'branch_parent_question_id' in question &&
-                                question.branch_parent_question_id && (
-                                  <p>
-                                    {COPY.branch(
-                                      definition.questions.find(
-                                        (parent) =>
-                                          'id' in parent &&
-                                          parent.id === question.branch_parent_question_id,
-                                      )?.prompt ?? '',
-                                      definition.questions
-                                        .find(
-                                          (parent): parent is SurveyCopySourceQuestion =>
-                                            'id' in parent &&
-                                            parent.id === question.branch_parent_question_id,
-                                        )
-                                        ?.options?.find(
-                                          (option) =>
-                                            option.key === question.branch_trigger_option_key,
-                                        )?.label ?? '',
-                                    )}
-                                  </p>
-                                )}
-                            </li>
-                          ))}
-                        </ol>
-                      )}
+                      {definition && <SurveyQuestionsPreview questions={definition.questions} />}
                     </>
                   )}
                 </section>

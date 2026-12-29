@@ -39,7 +39,7 @@ describe('readMccSummary & decodeMccBars', () => {
       { key: '2026-09-25T00:00:00/2026-09-25T00:30:00', params: { from: '2026-09-25T00:00:00', to: '2026-09-25T00:30:00', version: 'v1-a' } },
       { key: '2026-09-25T00:30:00/2026-09-25T01:00:00', params: { from: '2026-09-25T00:30:00', to: '2026-09-25T01:00:00', version: 'v1-b' } },
     ]);
-    expect(summary.modules.map(m => m.id)).toEqual(['m-ll1', 'm-pm1', 'm-vtm']);
+    expect(summary.modules.map(m => m.id)).toEqual(['m-vtm', 'm-ll1', 'm-pm1']);
     expect(summary.kinds).toHaveLength(2);
 
     const basis = mccRowBasis('module-motion', { modules: summary.modules, kinds: summary.kinds, wafers: [] });
@@ -57,7 +57,7 @@ describe('readMccSummary & decodeMccBars', () => {
     expect(decoded.columns.kind[0]).toBe(summary.kindOf(['m-pm1', 'Process', null, null]));
   });
 
-  it('sorts modules by name with numeric comparison then by id, regardless of answer order', () => {
+  it('keeps module rows in order of first appearance in the summary', () => {
     const rows: MccSummaryRow[] = [
       row({ moduleId: 'm-pm10', moduleName: 'PM10', moduleType: 'PM', motion: 'Process' }),
       row({ moduleId: 'm-pm2-b', moduleName: 'PM2', moduleType: 'PM', motion: 'Process' }),
@@ -66,15 +66,15 @@ describe('readMccSummary & decodeMccBars', () => {
     ];
 
     const summary = readMccSummary(rows, { period: HALF_HOUR_PERIOD, previous: null });
-    expect(summary.modules.map(m => m.name)).toEqual(['PM1', 'PM2', 'PM2', 'PM10']);
-    expect(summary.modules.map(m => m.id)).toEqual(['m-pm1', 'm-pm2-a', 'm-pm2-b', 'm-pm10']);
+    expect(summary.modules.map(m => m.name)).toEqual(['PM10', 'PM2', 'PM1', 'PM2']);
+    expect(summary.modules.map(m => m.id)).toEqual(['m-pm10', 'm-pm2-b', 'm-pm1', 'm-pm2-a']);
 
     const basis = mccRowBasis('module', { modules: summary.modules, kinds: summary.kinds, wafers: [] });
     expect(basis.rows.map(r => r.id)).toEqual([
+      JSON.stringify(['module', 'm-pm10']),
+      JSON.stringify(['module', 'm-pm2-b']),
       JSON.stringify(['module', 'm-pm1']),
       JSON.stringify(['module', 'm-pm2-a']),
-      JSON.stringify(['module', 'm-pm2-b']),
-      JSON.stringify(['module', 'm-pm10']),
     ]);
   });
 

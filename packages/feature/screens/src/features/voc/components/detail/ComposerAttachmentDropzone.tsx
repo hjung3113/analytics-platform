@@ -18,9 +18,9 @@
 // composer POST body (widened from legacy `attachments: AttachmentRef[]` —
 // schema is reconciled in C7b).
 
-import { cn } from '@ap/ui';
+import { cn, useRowFocus } from '@ap/ui';
 import { Check, Paperclip, X } from 'lucide-react';
-import type * as React from 'react';
+import * as React from 'react';
 
 import { formatFileSize } from '../../lib/format-file-size';
 import {
@@ -85,6 +85,8 @@ export function ComposerAttachmentDropzone({
     inputRef,
     removeRow,
   } = queue;
+  const addButtonRef = React.useRef<HTMLButtonElement>(null);
+  const removeFocus = useRowFocus(addButtonRef);
 
   return (
     <div data-testid={testId} className="flex flex-col gap-1.5 px-3 pb-2">
@@ -101,6 +103,7 @@ export function ComposerAttachmentDropzone({
         data-testid={`${testId}-drop`}
       >
         <button
+          ref={addButtonRef}
           type="button"
           onClick={() => inputRef.current?.click()}
           className="flex flex-1 cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
@@ -124,7 +127,7 @@ export function ComposerAttachmentDropzone({
       {rows.length > 0 && (
         <ul className="mt-1 flex flex-col gap-1" data-testid={`${testId}-rows`}>
           {rows.map((row) => (
-            <AttachmentRow key={row.rowId} row={row} onRemove={() => removeRow(row.rowId)} />
+            <AttachmentRow key={row.rowId} row={row} onRemove={() => removeRow(row.rowId)} removeButtonRef={removeFocus} />
           ))}
         </ul>
       )}
@@ -135,9 +138,10 @@ export function ComposerAttachmentDropzone({
 interface AttachmentRowProps {
   row: AttachmentUploadQueueRow;
   onRemove: () => void;
+  removeButtonRef?: React.Ref<HTMLButtonElement>;
 }
 
-function AttachmentRow({ row, onRemove }: AttachmentRowProps): React.ReactElement {
+function AttachmentRow({ row, onRemove, removeButtonRef }: AttachmentRowProps): React.ReactElement {
   const sizeText = formatFileSize(row.file.size);
   let statusText: React.ReactNode;
   if (row.state.kind === 'uploading') {
@@ -169,6 +173,7 @@ function AttachmentRow({ row, onRemove }: AttachmentRowProps): React.ReactElemen
       </div>
       {showRemove && (
         <button
+          ref={removeButtonRef}
           type="button"
           onClick={onRemove}
           className="rounded p-0.5 text-text-muted hover:bg-surface-raised"

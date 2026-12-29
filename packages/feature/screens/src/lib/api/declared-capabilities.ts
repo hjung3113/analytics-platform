@@ -21,16 +21,20 @@ export async function fetchDeclaredCapabilities(signal?: AbortSignal): Promise<D
   return response.data.items;
 }
 
-/** Empty until loaded (or on failure): a declared name then shows its id, which is still accurate. */
-export function useDeclaredCapabilities(enabled = true): readonly DeclaredCapabilityItem[] {
-  const query = useQuery({
+/** The read itself, for a screen where the list decides what is offered and a failure must not look like «none declared». */
+export function useDeclaredCapabilitiesQuery(enabled = true) {
+  return useQuery({
     queryKey: declaredCapabilitiesKey,
     queryFn: ({ signal }) => fetchDeclaredCapabilities(signal),
     enabled,
     retry: false,
     staleTime: 60_000,
   });
-  return query.data ?? EMPTY;
 }
 
-const EMPTY: readonly DeclaredCapabilityItem[] = Object.freeze([]);
+/** Empty until loaded (or on failure): a declared name then shows its id, which is still accurate. */
+export function useDeclaredCapabilities(enabled = true): readonly DeclaredCapabilityItem[] {
+  return useDeclaredCapabilitiesQuery(enabled).data ?? NO_DECLARED_CAPABILITIES;
+}
+
+export const NO_DECLARED_CAPABILITIES: readonly DeclaredCapabilityItem[] = Object.freeze([]);

@@ -22,8 +22,6 @@ describe('grantTargetOf: the prefilled direct-grant target from the grants page 
   it.each([
     ['a key without the capability', { grantSystem: SYSTEM }],
     ['a room without its site', { grantCapability: 'scope.read', grantRoom: 'RB4' }],
-    ['scope.read without a site', { grantCapability: 'scope.read' }],
-    ['a site on another capability', { grantCapability: 'voc.read', grantSite: 'SITE-B' }],
     ['a site with a Managed System', { grantCapability: 'scope.read', grantSite: 'SITE-B', grantSystem: SYSTEM }],
   ])('refuses %s', (_name, search) => {
     expect(grantTargetOf(search)).toBe('invalid');
@@ -46,6 +44,15 @@ describe('grantTargetRefusal: the server grant options decide whether the form o
     ],
     ...overrides,
   } as PermissionGrantOptions);
+
+  it.each([
+    { grantCapability: 'scope.read' },
+    { grantCapability: 'voc.read', grantSite: 'SITE-B' },
+  ])('refuses a well-shaped target with the wrong grant unit: %o', (search) => {
+    const target = grantTargetOf(search);
+    if (!target || target === 'invalid') throw new Error('Expected a well-shaped grant target');
+    expect(grantTargetRefusal(target, options())).toBe('not_candidate');
+  });
 
   it('opens for a candidate of the reader under an allowed self policy', () => {
     expect(grantTargetRefusal({ capability: 'voc.read', managedSystemId: SYSTEM, scope: null }, options())).toBeNull();

@@ -107,7 +107,7 @@ describe('useSurveyDetailParts', () => {
     const fetch = globalThis.fetch;
     const detailFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (new URL(String(input), 'http://localhost').pathname === `/surveys/${S1_ID}`) {
-        return new Response(JSON.stringify({ ...S1, status: 'draft' }), {
+        return new Response(JSON.stringify({ ...S1, status: 'draft', outcome_task_link: null }), {
           headers: { 'content-type': 'application/json' },
         });
       }
@@ -261,9 +261,16 @@ describe('useSurveyDetailParts', () => {
       const fetch = globalThis.fetch;
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         if (new URL(String(input), 'http://localhost').pathname === `/surveys/${S1_ID}`) {
-          return new Response(JSON.stringify({ ...S1, status }), {
-            headers: { 'content-type': 'application/json' },
-          });
+          return new Response(
+            JSON.stringify({
+              ...S1,
+              status,
+              ...(status === 'draft' ? { outcome_task_link: null } : {}),
+            }),
+            {
+              headers: { 'content-type': 'application/json' },
+            },
+          );
         }
         return fetch(input, init);
       });
