@@ -2,7 +2,7 @@ import { AppShell } from '../../frame/AppShell';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
-import { StrictMode } from 'react';
+import { Profiler, StrictMode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { defineEndpoint, type PlatformAdapter, type Session, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useMenuQuery } from '@ap/kernel';
@@ -32,6 +32,7 @@ const engine = await vi.hoisted(async () => (await import('@ap/components/testin
 // jsdom has no layout. Report the shared viewport size, plus any width set explicitly for a group strip.
 function installResizeObserver() {
   const size = { width: 900, height: 600 };
+  let deferred = false;
   const observers = new Set<{ callback: ResizeObserverCallback; targets: Set<Element> }>();
   const report = (observer: { callback: ResizeObserverCallback }, target: Element) => {
     const stripWidth = target.classList.contains('dv-tabs-and-actions-container') ? target.getBoundingClientRect().width : 0;
@@ -42,13 +43,14 @@ function installResizeObserver() {
   class FakeResizeObserver {
     private entry = { callback: undefined as unknown as ResizeObserverCallback, targets: new Set<Element>() };
     constructor(callback: ResizeObserverCallback) { this.entry.callback = callback; observers.add(this.entry); }
-    observe(target: Element) { this.entry.targets.add(target); report(this.entry, target); }
+    observe(target: Element) { this.entry.targets.add(target); if (!deferred) report(this.entry, target); }
     unobserve(target: Element) { this.entry.targets.delete(target); }
     disconnect() { this.entry.targets.clear(); observers.delete(this.entry); }
   }
   const previous = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
   return {
+    defer(next: boolean) { deferred = next; },
     resize(width: number, height = size.height) {
       size.width = width; size.height = height;
       act(() => { observers.forEach(observer => { observer.targets.forEach(target => { report(observer, target); }); }); });
@@ -103,12 +105,12 @@ const menuQuery = vi.fn(async () => {
   queries += 1;
   return { outcome: 'ok' as const, data: { text: `ROW-${queries}` }, assessments: [{ kind: 'collection' as const, state: 'clear' as const }], trust: null, correlationId: `c${queries}` };
 });
-function mount(url = '/board', permissions: Session['user']['permissions'] = ['platform:view', 'console:access'], adapterOver: Partial<PlatformAdapter> = {}, strict = false) {
+function mount(url = '/board', permissions: Session['user']['permissions'] = ['platform:view', 'console:access'], adapterOver: Partial<PlatformAdapter> = {}, strict = false, onRender?: () => void) {
   window.history.replaceState(null, '', url);
   session = testSession(permissions);
   const adapter = testAdapter({ session: () => session, subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; }, menuQuery: menuQuery as unknown as PlatformAdapter['menuQuery'], ...adapterOver });
   const tree = <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider>;
-  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
+  return render(onRender ? <Profiler id="board" onRender={onRender}>{tree}</Profiler> : strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 30)));
 const openMenu = (trigger: HTMLElement) => { act(() => { trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 })); }); };
@@ -156,6 +158,70 @@ beforeEach(() => {
   menuQuery.mockClear();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); listeners.clear(); window.history.replaceState(null, '', '/'); });
+
+describe('dock renderer: first and restored width', () => {
+  const strips = () => document.querySelectorAll('[data-board-dock] [role="tablist"]');
+  const seedPair = () => seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+
+  function box(width: number) {
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-board-dock') ? new DOMRect(0, 0, width, 600) : original.call(this);
+    });
+    onTestFinished(() => { spy.mockRestore(); observer.defer(false); observer.resize(900); resetBoardPresentationForTests(); });
+  }
+
+  it('keeps two strips through minimization with a zero observation and wide restore', async () => {
+    box(900);
+    const areaWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-board-window-area') ? 1600 : 0;
+    });
+    const areaHeight = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-board-window-area') ? 900 : 0;
+    });
+    onTestFinished(() => { areaWidth.mockRestore(); areaHeight.mockRestore(); });
+    seedPair();
+    const shown: number[] = [];
+    mount('/board?sheet=a', undefined, {}, false, () => {
+      const [first] = strips();
+      if (first && !first.closest('[hidden]')) shown.push(strips().length);
+    });
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '창으로 보기' }));
+    await ready();
+    expect(document.querySelector('[data-board-host]')).toHaveAttribute('data-board-display', 'window');
+    expect(strips()).toHaveLength(2);
+    const before = Array.from(strips());
+
+    fireEvent.click(screen.getByRole('button', { name: '최소화' }));
+    observer.resize(0);
+    expect(strips()).toHaveLength(2);
+    strips().forEach((strip, index) => { expect(strip).toBe(before[index]); });
+    fireEvent.click(screen.getByRole('button', { name: '분석 보드(최소화됨, 눌러 복원)' }));
+    expect(strips()).toHaveLength(2);
+    observer.resize(0);
+    expect(strips()).toHaveLength(2);
+    expect(shown).not.toContain(1);
+  });
+
+  it('starts with one strip in a narrow board before the observer delivers', async () => {
+    box(600);
+    observer.defer(true);
+    seedPair();
+    const shown: number[] = [];
+    const projections: string[] = [];
+    mount('/board?sheet=a', undefined, {}, false, () => {
+      const narrow = document.querySelector('[data-board-dock] [data-dock-narrow]')?.getAttribute('data-dock-narrow');
+      if (narrow) projections.push(narrow);
+      if (strips().length) shown.push(strips().length);
+    });
+    await waitFor(() => { expect(strips().length).toBeGreaterThan(0); });
+    expect(shown[0]).toBe(1);
+    expect(projections).not.toContain('false');
+    observer.resize(600);
+    expect(shown).not.toContain(2);
+  });
+});
 
 describe('dock renderer: tabs, selection and the Context bar', () => {
   it('joins a single Frame into the pane head: one More, one maximize, the chart tools in the strip (#3052)', async () => {

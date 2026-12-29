@@ -133,7 +133,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
 
   /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */
   const act = (action: TabAction, { picked, callerGone = false, onDone }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void } = {}): PickOutcome => {
-    const { write, ...move } = planMove({ tabs, shown, last: last.current, firstBehind: !hidden && inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
+    const { write, ...move } = planMove({ tabs, shown, last: last.current, firstBehind: inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
     if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
     if (move.removed) toast(text.layouts.noneOpens, { tone: 'warning' });
     let gone = callerGone;

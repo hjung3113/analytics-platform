@@ -35,8 +35,8 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
   const finishFor = (event: PointerEvent) => { if (drag.current?.pointerId === event.pointerId) finish(); };
   // Runs before setup effects below when `target` changes (and on unmount), so an active drag reports to the target it began in.
   useLayoutEffect(() => () => { finish(); }, [target]);
-  // Keeps the active drag's callback current while the same target re-renders (e.g. board rows).
-  useLayoutEffect(() => { if (drag.current) drag.current.report = onChange; }, [onChange]);
+  // Board rows need their latest callback. An addressed pair keeps the writer it pressed with.
+  useLayoutEffect(() => { if (target === undefined && drag.current) drag.current.report = onChange; }, [onChange, target]);
   // Covering the board ends a drag in progress where it stopped: the pointer can no longer reach the handle.
   const paused = useSurfacePaused();
   useEffect(() => { if (paused) finish(); }, [paused]);
@@ -72,7 +72,8 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
       if (!active || active.pointerId !== event.pointerId) return;
       // The first button can come up while another one is held: that is a move, not a pointerup.
       if ((event.buttons & 1) === 0) { finish(); return; }
-      active.last = change(active.value + ((horizontal ? event.clientY : event.clientX) - active.start) / active.extent * 100, false);
+      active.last = clamp(active.value + ((horizontal ? event.clientY : event.clientX) - active.start) / active.extent * 100);
+      active.report([active.last, 100 - active.last], false);
     }}
     onPointerUp={finishFor} onPointerCancel={finishFor} onLostPointerCapture={finishFor} onBlur={finish}
     className={cn('absolute left-(--split-left) top-(--split-top) h-(--split-height) w-(--split-width) z-20 flex touch-none select-none items-center justify-center rounded-xs forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring', horizontal ? 'cursor-row-resize' : 'cursor-col-resize')}>

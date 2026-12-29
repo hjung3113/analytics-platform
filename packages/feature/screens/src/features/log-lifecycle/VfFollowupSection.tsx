@@ -316,6 +316,7 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
   applyShortcut?: { trigger: HTMLElement | null; seq: number } | null | undefined;
   onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
+  /** Watched from outside: every answer to a follow-up reads the list again, which rebuilds this section. */
 }) {
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();

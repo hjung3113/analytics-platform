@@ -1458,6 +1458,87 @@ describe('hosted timeline', () => {
   });
 });
 
+it('runs only one of a key and a wheel that share a held letter', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  window.history.replaceState(null, '', '/mars/first?v=1');
+  const view = new TimelineViewStore();
+  const values = { chartKeys: { v: 1, set: 'letters', own: { 'view.all': 'KeyZ' } } };
+  const adapter = testAdapter({
+    session: () => session,
+    readPreferences: async () => ({ outcome: 'ok', data: { values, importedAt: '2026-11-01T00:00:00Z' }, assessments: [], trust: null, correlationId: 'c' }),
+  });
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} serverPreferences><Timeline ariaLabel="Bars" data={data} rows={rows} paint={paint} view={view} /></PlatformProvider></I18nProvider>);
+  await settleHost(); flush();
+  const whole = view.get();
+  fireEvent.click(zoomTool('확대')); flush();
+  act(() => { region().focus(); });
+  fireEvent.keyDown(region(), { key: 'z', code: 'KeyZ' }); flush();
+  expect(view.get()).toEqual(whole);
+  fireEvent.wheel(canvas(), { deltaY: -100, clientX: 350, clientY: 12 }); flush();
+  expect(view.get()).toEqual(whole);
+  window.history.replaceState(null, '', '/');
+});
+
+describe('Escape asked for by the host', () => {
+  it('gives a drag back wherever the focus is, and says that it did', () => {
+    const view = new TimelineViewStore(), onRangeChange = vi.fn(); shown({ view, onRangeChange });
+    expect(view.escape()).toBe(false);
+    fireEvent.pointerDown(canvas(), point(20)); fireEvent.pointerMove(canvas(), point(60));
+    let ended = false; act(() => { ended = view.escape(); });
+    expect(ended).toBe(true); expect(onRangeChange).toHaveBeenLastCalledWith(null);
+    expect(view.escape()).toBe(false);
+  });
+  it('clears the chosen bar and the keyboard place only while the timeline has the focus', () => {
+    const view = new TimelineViewStore(), onSelectBar = vi.fn(); shown({ view, onSelectBar }); click(60); act(() => { region().blur(); });
+    expect(view.escape()).toBe(false); expect(summary()).toContain('Row 0, Row 2');
+    act(() => { region().focus(); });
+    let ended = false; act(() => { ended = view.escape(); });
+    expect(ended).toBe(true); expect(onSelectBar).toHaveBeenLastCalledWith(null);
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); expect(screen.getByRole('status').textContent).not.toBe('');
+    act(() => { ended = view.escape(); }); expect(ended).toBe(true); expect(screen.getByRole('status').textContent).toBe('');
+  });
+  it('has nothing to end once the timeline is gone', () => {
+    const view = new TimelineViewStore(), { unmount } = shown({ view }); click(60); act(() => { region().focus(); });
+    unmount(); expect(view.escape()).toBe(false);
+  });
+  it('counts the focus on a control inside the timeline, whose own key handling stays as it is', () => {
+    const view = new TimelineViewStore(); shown({ view });
+    fireEvent.keyDown(region(), { key: 'ArrowRight' });
+    act(() => { zoomTool('확대').focus(); });
+    fireEvent.keyDown(zoomTool('확대'), { key: 'Escape' }); expect(screen.getByRole('status').textContent).not.toBe('');
+    let ended = false; act(() => { ended = view.escape(); });
+    expect(ended).toBe(true); expect(screen.getByRole('status').textContent).toBe('');
+  });
+  describe('of two timelines on one view', () => {
+    const both = (view: TimelineViewStore, names: string[]) => <>{names.map(name => <div key={name}>{tree({ view, ariaLabel: name })}</div>)}</>;
+    const named = (name: string) => screen.getByRole('region', { name });
+    const place = (name: string) => within(named(name)).getByRole('status').textContent;
+    const ask = (view: TimelineViewStore) => { let ended = false; act(() => { ended = view.escape(); }); return ended; };
+    it('ends the drag first, then the place of the one with the focus, one a time', () => {
+      const view = new TimelineViewStore(), { rerender } = render(both(view, ['A'])); flush();
+      act(() => { named('A').focus(); }); fireEvent.keyDown(named('A'), { key: 'ArrowRight' });
+      rerender(both(view, ['A', 'B'])); flush();
+      fireEvent.keyDown(named('B'), { key: 'ArrowRight' });
+      const plot = within(named('B')).getByRole('img');
+      fireEvent.pointerDown(plot, point(20)); fireEvent.pointerMove(plot, point(60));
+      expect(within(named('B')).queryByRole('button', { name: '구간 지우기' })).not.toBeNull();
+      act(() => { named('A').focus(); });
+      expect(ask(view)).toBe(true);
+      expect(within(named('B')).queryByRole('button', { name: '구간 지우기' })).toBeNull(); expect(place('A')).not.toBe('');
+      expect(ask(view)).toBe(true);
+      expect(place('A')).toBe(''); expect(place('B')).not.toBe('');
+      expect(ask(view)).toBe(false);
+    });
+    it.each([['A', 'B'], ['B', 'A']])('still asks the other one when %s goes away', (_, left) => {
+      const view = new TimelineViewStore(), { rerender } = render(both(view, ['A', 'B'])); flush();
+      act(() => { named(left).focus(); }); fireEvent.keyDown(named(left), { key: 'ArrowRight' });
+      rerender(both(view, [left])); flush();
+      expect(ask(view)).toBe(true); expect(place(left)).toBe('');
+    });
+  });
+});
+
 it('shows the wheel action only after the focused timeline has a held combination for 200 ms', () => {
   vi.useFakeTimers();
   try {

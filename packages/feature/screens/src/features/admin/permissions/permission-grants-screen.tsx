@@ -1,7 +1,7 @@
 import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed, useDetachFocusFallback } from '@ap/ui';
+import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow, isFocusUnclaimed } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -18,6 +18,7 @@ import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
 import { PERMISSION_SCOPE_COPY, scopeTargetLabelOf } from '../../../lib/copy/permission-scope';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
+import { useFocusHandOver } from '../../../components/useFocusHandOver';
 import { formatDateOnly } from '../../../lib/format/datetime';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostNotice, useHostSeam } from '../../../lib/host/host-seam';
@@ -149,19 +150,6 @@ export function PermissionGrantsScreen({
   } | null>(null);
   const directGrantTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const prefillDismissRef = React.useRef<HTMLButtonElement | null>(null);
-  const watchPrefillRetry = useDetachFocusFallback(() => {
-    prefillDismissRef.current?.focus({ preventScroll: true });
-  });
-  const watchPrefillDismiss = useDetachFocusFallback(() => {
-    directGrantTriggerRef.current?.focus({ preventScroll: true });
-  });
-  const attachPrefillDismiss = React.useCallback(
-    (node: HTMLButtonElement | null) => {
-      prefillDismissRef.current = node;
-      watchPrefillDismiss(node);
-    },
-    [watchPrefillDismiss],
-  );
   // The prefilled direct grant a blocked place links to (#3764): the reader is the recipient, the server's grant options decide whether
   // the form opens (a candidate under an allowed self policy), and nothing is submitted for the reader. Otherwise a notice says why.
   const me = useMeBridge();
@@ -433,8 +421,8 @@ export function PermissionGrantsScreen({
                 action={
                   <div className="flex items-center gap-1">
                     {grantNotice === 'unavailable' && pendingPrefill !== null ? (
-                      <Button
-                        ref={watchPrefillRetry}
+                      <NoticeButton
+                        returnFocus={prefillDismissRef}
                         type="button"
                         size="sm"
                         variant="secondary"
@@ -446,10 +434,11 @@ export function PermissionGrantsScreen({
                         }}
                       >
                         {copy.directGrant.retry}
-                      </Button>
+                      </NoticeButton>
                     ) : null}
-                    <Button
-                      ref={attachPrefillDismiss}
+                    <NoticeButton
+                      ref={prefillDismissRef}
+                      returnFocus={directGrantTriggerRef}
                       type="button"
                       size="sm"
                       variant="ghost"
@@ -458,7 +447,7 @@ export function PermissionGrantsScreen({
                       }}
                     >
                       {copy.directGrant.prefillDismiss}
-                    </Button>
+                    </NoticeButton>
                   </div>
                 }
               >
@@ -490,6 +479,14 @@ export function PermissionGrantsScreen({
   ) : (
     shell
   );
+}
+
+/** A button of the prefill notice. It can leave while it holds the focus, which then goes to `returnFocus`. */
+function NoticeButton({ returnFocus, ref, ...props }: React.ComponentPropsWithRef<typeof Button> & { returnFocus: React.RefObject<HTMLElement | null> }): React.ReactElement {
+  const own = React.useRef<HTMLButtonElement | null>(null);
+  React.useImperativeHandle<HTMLButtonElement | null, HTMLButtonElement | null>(ref, () => own.current);
+  useFocusHandOver(own, () => returnFocus.current);
+  return <Button ref={own} {...props} />;
 }
 
 function permissionDisplayName(

@@ -476,7 +476,7 @@ describe('maximize', () => {
     [691, 1, false],
     [692, 3, true],
   ])('matches the dock fold boundary at %d px of dock content (groups=%d, maximize=%s)', async (px, groups, offered) => {
-    width = px;
+    width = px + 16; // The frame box includes two 8px insets around the dock.
     await openLayout(THREE);
     expect([groupsNow().length, button('') !== null]).toEqual([groups, offered]);
   });
@@ -668,7 +668,7 @@ describe('a request for the focus', () => {
   /** Closes `p1`, which stands in front in the saved arrangement, puts `at` in front and the focus on what `find` gives, and goes Back. */
   let atEnd: unknown[] = [];
   beforeEach(() => { atEnd = []; });
-  const backToFront = async (saved: Sheet, at: string, find: () => HTMLElement | null, step = () => go(() => { window.history.back(); })) => {
+  const backToFront = async (saved: Sheet, at: string, find: () => HTMLElement | null, step = () => go(() => { window.history.back(); }), checkContinuity = false) => {
     await openLayout(saved);
     await click(closeOf('p1'));
     if (at !== '') await select(at);
@@ -677,14 +677,20 @@ describe('a request for the focus', () => {
     const id = at === 'p0' ? '' : at;
     // What the page shows at the very moment a request ends.
     const stop = main.sideFocus.subscribe(() => { if (main.sideFocus.get() === null) atEnd.push([...isOff(id), tabOf(id || 'p0').getAttribute('aria-selected')]); });
+    const changed: MutationRecord[] = [];
+    const observer = new MutationObserver(records => { changed.push(...records); });
+    if (checkContinuity) for (const shown of seen()) observer.observe(pane(shown), { attributes: true, attributeFilter: ['hidden', 'inert'] });
     await step();
     await settle();
     stop();
     await waitFor(() => { expect(main.sides.some(({ id }) => id === 'p1')).toBe(true); });
+    changed.push(...observer.takeRecords());
+    observer.disconnect();
+    if (checkContinuity) expect(changed.map(record => record.attributeName)).toEqual([]);
     return target ?? document.body;
   };
   it.each<[string, Sheet, string]>([['a side screen', BEHIND, 'p3'], ['the first screen', FIRST_BEHIND, '']])('L29: Back to an arrangement that has another tab in front keeps %s with the focus in sight', async (_, saved, at) => {
-    const target = await backToFront(saved, at, () => note(at));
+    const target = await backToFront(saved, at, () => note(at), undefined, true);
     expect([isOff(at), document.activeElement === target, isOff('p1'), main.focusRequest]).toEqual([[false, false], true, [true, true], null]);
     expect(atEnd).toEqual([[false, false, 'true']]);
   });

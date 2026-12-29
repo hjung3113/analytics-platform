@@ -1,5 +1,5 @@
 import { useId, type MouseEventHandler } from 'react';
-import { Button, Stepper } from '@ap/ui';
+import { Button, Stepper, useFocusHome } from '@ap/ui';
 import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
@@ -79,7 +79,9 @@ export function WorkspaceKickoff({ workspace, allowed, canGate, pending, error, 
   const { tx } = useHostText();
   const reasonId = useId();
   const open = workspace.project.openRound;
-  return <div className="grid justify-items-start gap-1">
+  const home = useFocusHome<HTMLDivElement>();
+  // Without an error the start went through and this part is about to leave: it is no home then, and ProjectScreen moves the focus.
+  return <div className="grid justify-items-start gap-1 outline-hidden" {...(error ? home : {})}>
     {open ? <>
       <Button type="button" variant="secondary" onClick={() => onOpenRound(open.id)}>{tx(canGate ? text.openRoundGate(open.seq) : text.openRound(open.seq))}</Button>
       <p className="text-xs text-text-secondary">{tx(canGate ? text.kickoffOpenRound(open.seq) : text.kickoffOpenRoundNoGate(open.seq))}</p>
