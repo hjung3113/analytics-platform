@@ -1,4 +1,4 @@
-import { useEffect, useInsertionEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useInsertionEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { onlineManager } from '@tanstack/react-query';
 
 export type UseActivationReadOptions<T> = {
@@ -79,11 +79,16 @@ function createReader<T>() {
   };
 }
 
-/** Dispatch can happen in a layout effect, before passive options updates. */
-export function useCommittedReadInputs<T>(inputs: T) {
-  const committed = useRef(inputs);
-  useInsertionEffect(() => { committed.current = inputs; });
-  return committed;
+/**
+ * Dispatch can happen in a layout effect, before passive options updates.
+ * A retained dispatcher keeps the cell of its own key. Only commits of that key update the cell.
+ */
+export function useCommittedReadInputs<T>(key: string | object, inputs: T) {
+  const [held, setHeld] = useState(() => ({ key, current: inputs }));
+  const cell = held.key === key ? held : { key, current: inputs };
+  if (held !== cell) setHeld(cell);
+  useInsertionEffect(() => { cell.current = inputs; });
+  return cell;
 }
 
 /**
@@ -107,7 +112,7 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
   const state = useSyncExternalStore(reader.subscribe, view, view);
   const pending = enabled && state.phase === 'pending';
 
-  const latestRef = useCommittedReadInputs({ run, onError, onAccept });
+  const inputs = useCommittedReadInputs(activation, { run, onError, onAccept });
   useInsertionEffect(() => { reader.commit(activation); }, [reader, activation]);
 
   useEffect(() => {
@@ -122,30 +127,30 @@ export function useActivationRead<T>(options: UseActivationReadOptions<T>): Acti
     }
 
     const controller = new AbortController();
-    const latest = latestRef.current;
+    const dispatched = inputs.current;
     let live = true;
     let done = false;
     const start = async () => {
       let answer: T;
       try {
         // The executor turns a synchronous throw into a rejection, so every outcome settles asynchronously.
-        answer = await new Promise<T>(resolve => { resolve(latest.run(controller.signal)); });
+        answer = await new Promise<T>(resolve => { resolve(dispatched.run(controller.signal)); });
       } catch (error) {
         // Only this invocation's own abort means superseded (#183); any other rejection —
         // including an adapter-internal AbortError timeout — converts via `onError`.
         if (!live) return;
-        answer = latest.onError(error);
+        answer = dispatched.onError(error);
       }
       if (!live) return;
       done = true;
-      reader.settle(read, answer, latest.onAccept);
+      reader.settle(read, answer, dispatched.onAccept);
     };
     void start();
     return () => {
       live = false;
       if (!done) controller.abort();
     };
-  }, [reader, state, pending, latestRef]);
+  }, [reader, state, pending, inputs]);
 
   const { read } = state;
   const cancel = useMemo(() => () => reader.cancel(read), [reader, read]);

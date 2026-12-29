@@ -4,6 +4,7 @@ import { createHierarchyRefresh } from '../hierarchy-refresh';
 
 afterEach(() => vi.unstubAllGlobals());
 
+const target = { menuId: 'home', isCurrentGeneration: () => true };
 const forbidden: ApiResponse<never> = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' };
 
 it('withholds the owning sidebar snapshot before the reader can publish an accepted refusal', () => {
@@ -14,14 +15,14 @@ it('withholds the owning sidebar snapshot before the reader can publish an accep
     if (event.reason === 'screen-refusal' && event.menuId === 'home') names = [];
   });
   refresh.subscribe(seen);
-  expect(refresh.accept(forbidden, 'home')).toBe(true);
+  expect(refresh.accept(forbidden, target)).toBe(true);
   expect(names).toEqual([]);
   expect(seen).toHaveBeenCalledExactlyOnceWith({ reason: 'screen-refusal', menuId: 'home' });
 });
 
 it('drops an unobserved refusal and keeps delivering when a listener throws', () => {
   const refresh = createHierarchyRefresh();
-  expect(refresh.accept(forbidden, 'home')).toBe(false);
+  expect(refresh.accept(forbidden, target)).toBe(false);
   const report = vi.fn();
   vi.stubGlobal('reportError', report);
   const failure = new Error('unmounted subscriber');
@@ -30,9 +31,10 @@ it('drops an unobserved refusal and keeps delivering when a listener throws', ()
   refresh.subscribe(seen);
   expect(seen).not.toHaveBeenCalled();
   expect(refresh.accept(forbidden, undefined)).toBe(false);
-  expect(refresh.accept({ ...forbidden, outcome: 'error', message: 'unavailable' }, 'home')).toBe(false);
+  expect(refresh.accept(forbidden, { ...target, isCurrentGeneration: () => false })).toBe(false);
+  expect(refresh.accept({ ...forbidden, outcome: 'error', message: 'unavailable' }, target)).toBe(false);
   expect(seen).not.toHaveBeenCalled();
-  expect(refresh.accept(forbidden, 'home')).toBe(true);
+  expect(refresh.accept(forbidden, target)).toBe(true);
   expect(seen).toHaveBeenCalledExactlyOnceWith({ reason: 'screen-refusal', menuId: 'home' });
   expect(report).toHaveBeenCalledExactlyOnceWith(failure);
   broken();

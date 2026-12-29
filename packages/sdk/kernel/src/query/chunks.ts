@@ -17,6 +17,7 @@ import {
   type ChunksMachineState,
   type StartedChunkRead,
 } from './chunks-state';
+import { useCommittedReadInputs } from './activation-read';
 import { useEndpointWatchSnapshot, useMenuReadIdentity } from './query';
 import type { QueryMissing } from './query-draft';
 import type { ReadResult } from './query-engine';
@@ -59,11 +60,10 @@ type ViewSnapshot<D, T> =
     readonly outdated: boolean;
   };
 
-type LatestCallbacks<P extends ChunkTimeParams, T, D> = {
+type ChunkReadInputs<P extends ChunkTimeParams, T, D> = {
   read: (params: P, signal?: AbortSignal) => Promise<ReadResult<T, MenuQueryResponse<T>>>;
   decode: (data: T, params: P) => D;
   empty: T;
-  gateOpen: boolean;
   acceptRefusal: (response: ApiResponse<T>) => boolean;
 };
 
@@ -82,8 +82,10 @@ function projectSnapshot<P extends ChunkTimeParams, D, T>(
   return { status: 'open', parts: toPartsMap(state.entries), outdated: isChunksOutdated(state) };
 }
 
-export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: LatestCallbacks<P, T, D>) {
-  let committed: ChunksBinding<P> | null = null;
+export function createChunksStore<P extends ChunkTimeParams, T, D>() {
+  type Inputs = ChunkReadInputs<P, T, D>;
+  type InputCell = { readonly current: Inputs };
+  let committed: { binding: ChunksBinding<P>; inputs: InputCell } | null = null;
   let state: ChunksMachineState<P, D, T> | null = null;
   let told = false;
   let publishedState: ChunksMachineState<P, D, T> | null = null;
@@ -98,9 +100,8 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
   let rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   let publishRaf: number | null = null;
   let publishTimeout: ReturnType<typeof setTimeout> | null = null;
-  let latest = initialCallbacks;
   // Always ask the live online manager at the read-starting boundary (as `activation-read.ts` does).
-  const canRead = () => mounted && visible && latest.gateOpen && onlineManager.isOnline();
+  const canRead = () => mounted && visible && committed?.binding.gateOpen && onlineManager.isOnline();
 
   const setPublished = (next: ChunksMachineState<P, D, T>) => {
     told = false;
@@ -190,7 +191,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
   };
 
   const startAvailableReads = (): boolean => {
-    if (!state) return false;
+    if (!state || !committed) return false;
     if (!canRead()) {
       clearRateLimitTimer();
       return false;
@@ -198,17 +199,18 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
     const prev = state;
     const { state: next, started } = startChunks(state, monotonicNow());
     state = next;
-    launchStarted(started);
+    launchStarted(started, committed.inputs);
     syncRateLimitTimer();
     return state !== prev;
   };
 
-  const onAnswer = (epoch: number, key: string, readId: number, response: MenuQueryResponse<T>, acceptRefusal: LatestCallbacks<P, T, D>['acceptRefusal']) => {
-    if (!state || !visible) return;
+  const onAnswer = (epoch: number, key: string, readId: number, response: MenuQueryResponse<T>, acceptRefusal: Inputs['acceptRefusal']) => {
+    if (!state || !visible || !committed) return;
+    const { decode, empty } = committed.inputs.current;
     const prev = state;
     const answered = stepChunks(state, {
       type: 'answer', epoch, key, readId, response,
-      now: monotonicNow(), decode: latest.decode, empty: latest.empty,
+      now: monotonicNow(), decode, empty,
     });
     if (answered === prev) return;
     state = answered;
@@ -234,13 +236,13 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
     schedulePublish();
   };
 
-  const launchStarted = (started: readonly StartedChunkRead<P>[]) => {
+  const launchStarted = (started: readonly StartedChunkRead<P>[], inputs: InputCell) => {
     for (const item of started) {
       const controller = new AbortController();
       controllers.set(item.readId, controller);
-      const { read: run, acceptRefusal } = latest;
+      const { read, acceptRefusal } = inputs.current;
       void new Promise<ReadResult<T, MenuQueryResponse<T>>>(resolve => {
-        resolve(run(item.params, controller.signal));
+        resolve(read(item.params, controller.signal));
       }).then(
         result => {
           controllers.delete(item.readId);
@@ -278,9 +280,8 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    setLatest: (next: LatestCallbacks<P, T, D>) => { latest = next; },
     view: (binding: ChunksBinding<P>): ViewSnapshot<D, T> => {
-      if (committed === binding && snapshot !== null) return snapshot;
+      if (committed?.binding === binding && snapshot !== null) return snapshot;
       const cached = previewCache.get(binding);
       if (cached && cached.revision === revision) return cached.snapshot;
       const base = publishedState;
@@ -289,8 +290,8 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       previewCache.set(binding, { revision, snapshot: preview });
       return preview;
     },
-    commit: (binding: ChunksBinding<P>) => {
-      committed = binding;
+    commit: (binding: ChunksBinding<P>, inputs: InputCell) => {
+      committed = { binding, inputs };
       const prev = state;
       const next = prev ? stepChunks(prev, { type: 'bind', ...binding }) : initialChunksState<P, D, T>(binding);
       const reset = prev !== null && next.denial === null
@@ -319,7 +320,7 @@ export function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallba
       else { cancelPublish(); clearRateLimitTimer(); abortRetired(); }
     },
     retry: (key?: string) => {
-      if (!state || !latest.gateOpen) return;
+      if (!state || !committed?.binding.gateOpen) return;
       const prev = state;
       const next = stepChunks(state, { type: 'retry', key });
       if (next === prev) return;
@@ -339,12 +340,12 @@ export function useProtectedChunks<P extends ChunkTimeParams, T, D>(
   options: ProtectedChunksOptions<P, T, D>,
 ): ProtectedChunks<D, T> {
   const { chunks, first, decode, empty, alsoInvalidatedBy = [] } = options;
-  const { channel, menuId, isCurrentGeneration } = useRefusalTarget(spec.menuId);
+  const { channel, target } = useRefusalTarget(spec.menuId);
   const { gen } = useQueryEngine();
   const { ready, missing, read, identity } = useMenuReadIdentity(spec);
   const watchSnapshot = useEndpointWatchSnapshot([spec.id, ...alsoInvalidatedBy]);
   const gateOpen = ready && missing === null;
-  const acceptRefusal = (response: ApiResponse<T>) => !!menuId && isCurrentGeneration() && channel.accept(response, menuId);
+  const acceptRefusal = (response: ApiResponse<T>) => channel.accept(response, target);
 
   // `identity` is [spec.id, projected, lentInstanceId, scopeValidationIdOrNull].
   // Denial latches across watch and Scope revalidation, clearing only on session, endpoint, Context or lent change.
@@ -366,13 +367,13 @@ export function useProtectedChunks<P extends ChunkTimeParams, T, D>(
   );
 
   const online = useSyncExternalStore(subscribeOnline, getOnline, getServerOnline);
-  const [store] = useState(() => createChunksStore<P, T, D>({ read, decode, empty, gateOpen, acceptRefusal }));
+  const inputs = useCommittedReadInputs(readIdentity, { read, decode, empty, acceptRefusal });
+  const [store] = useState(createChunksStore<P, T, D>);
   const [revealEpoch, setRevealEpoch] = useState(0);
   const getSnapshot = () => store.view(binding);
   const view = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 
-  useInsertionEffect(() => { store.setLatest({ read, decode, empty, gateOpen, acceptRefusal }); });
-  useInsertionEffect(() => { store.commit(binding); }, [store, binding]);
+  useInsertionEffect(() => { store.commit(binding, inputs); }, [store, binding, inputs]);
   useLayoutEffect(() => {
     if (store.reveal()) setRevealEpoch(n => n + 1);
     return () => { store.suspend(); };

@@ -10,6 +10,8 @@ export type HierarchyRefresh =
   | { reason: 'reconnect' }
   | { reason: 'screen-refresh' | 'screen-refusal'; menuId: string };
 
+export type RefusalTarget = { menuId: string; isCurrentGeneration: () => boolean };
+
 export function createHierarchyRefresh() {
   const listeners = new Set<(event: HierarchyRefresh) => void>();
   const publish = (event: HierarchyRefresh) => listeners.forEach(listener => listener(event));
@@ -19,9 +21,9 @@ export function createHierarchyRefresh() {
       return () => { listeners.delete(listener); };
     },
     publish,
-    accept(response: ApiResponse<unknown>, menuId: string | undefined): boolean {
-      if (!menuId || !isHierarchyRefusal(response)) return false;
-      const event = { reason: 'screen-refusal', menuId } as const;
+    accept(response: ApiResponse<unknown>, target: RefusalTarget | undefined): boolean {
+      if (!target || !isHierarchyRefusal(response) || !target.isCurrentGeneration()) return false;
+      const event = { reason: 'screen-refusal', menuId: target.menuId } as const;
       let told = false;
       for (const listener of listeners) {
         try {
@@ -74,8 +76,7 @@ export function useRefusalTarget(menuId: string | undefined) {
     ? hierarchyOwner(registry, registry.menuById(menuId))
     : undefined;
   return {
-    menuId: owner?.id,
-    isCurrentGeneration,
+    target: owner && { menuId: owner.id, isCurrentGeneration },
     channel: app.internal.hierarchyRefresh,
   };
 }

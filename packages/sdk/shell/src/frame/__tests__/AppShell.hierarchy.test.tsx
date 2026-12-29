@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { defineEndpoint, groupId, HierarchyFailure, isAnswered, spaceId, type ApiResponse, type HierarchyPage, type HierarchySource, type Session } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, useProtectedPlatformQuery, useUnsavedGuard, type PlatformMenuEntry } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuFetch, usePlatformQuery, useProtectedPlatformQuery, useUnsavedGuard, type PlatformMenuEntry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { createSyntheticHierarchySource, stubHierarchyGeometry } from '@ap/components/testing';
 import { AppShell } from '../AppShell';
@@ -185,6 +185,60 @@ describe('a refusal accepted away from its owning screen', () => {
     expect(commits).not.toContainEqual({ originalNameVisible: true, rereadShown: false });
     expect(run).toHaveBeenCalledTimes(1);
   });
+});
+
+it('retries the plain screen in its first layout while the declaring hierarchy stays open', async () => {
+  subscriptions.received.mockClear();
+  const group = groupId('fixture-space');
+  const home = menu('fixture-home', group, '/fixture');
+  const plain = { ...menu('fixture-plain', group, '/other'), primary: false };
+  const source = targetSource();
+  const list = vi.spyOn(source, 'listChildren');
+  const registry = createRegistry({
+    spaces: [testSpace({ homeMenuId: home.id })],
+    groups: [{ id: group, space: spaceId('mars'), label: home.label, icon: House }],
+    menus: [{ ...home, navTree: { label: home.label, Source } }, plain],
+  });
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session });
+  const empty: ApiResponse<never> = { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'fixture' };
+  let finish!: (answer: ApiResponse<never>) => void;
+  const retryAnswer = new Promise<ApiResponse<never>>(resolve => { finish = resolve; });
+  const transport = vi.fn<(menuId: string | undefined) => Promise<ApiResponse<never>>>()
+    .mockResolvedValueOnce(empty).mockReturnValue(retryAnswer);
+  const refusalFrames: { oldNameVisible: boolean; notices: number }[] = [];
+  function Reader() {
+    const { route } = useHostPlatform();
+    const id = route?.menu.id;
+    const { response, refetch } = usePlatformQuery(() => transport(id), { identity: 'session' });
+    useLayoutEffect(() => {
+      if (id === plain.id) refetch();
+    }, [id, refetch]);
+    useLayoutEffect(() => {
+      if (response?.outcome === 'forbidden') {
+        refusalFrames.push({
+          oldNameVisible: screen.queryByRole('link', { name: 'Item 1' }) !== null,
+          notices: subscriptions.received.mock.calls.filter(([event]) => event.reason === 'screen-refusal').length,
+        });
+      }
+    });
+    return <output>{response?.outcome ?? 'waiting'}</output>;
+  }
+  render(<SourceContext.Provider value={source}><I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    <AppShell><RouteControl /><Reader /></AppShell>
+  </PlatformProvider></I18nProvider></SourceContext.Provider>);
+
+  await screen.findByRole('link', { name: 'Item 1' });
+  await screen.findByText('empty', { selector: 'output' });
+  fireEvent.click(screen.getByRole('button', { name: 'Other group' }));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(2));
+  await act(async () => finish({ ...empty, outcome: 'forbidden' }));
+  await screen.findByText('forbidden', { selector: 'output' });
+  expect(transport.mock.calls).toEqual([[home.id], [plain.id]]);
+  expect(refusalFrames.length).toBeGreaterThan(0);
+  expect(refusalFrames.every(frame => frame.oldNameVisible && frame.notices === 0)).toBe(true);
+  expect(subscriptions.received.mock.calls.filter(([event]) => event.reason === 'screen-refusal')).toEqual([]);
+  expect(list).toHaveBeenCalledTimes(1);
 });
 
 const hierarchyEndpoint = defineEndpoint<Record<string, never>, HierarchyPage>({

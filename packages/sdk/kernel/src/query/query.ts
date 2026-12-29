@@ -81,7 +81,7 @@ export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiRes
   const read = useReportedRead(run);
   const instance = useId();
   return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs],
-    async signal => ({ response: await read(signal) }), enabled, refreshEpoch, null, undefined, { screenMenuId: route?.menu.id ?? null });
+    async signal => ({ response: await read(signal) }), enabled, refreshEpoch, null, undefined, { menuId: route?.menu.id });
 }
 
 /** Chart lists keep independent axis/range results and refresh together for their session's storage target. */
@@ -92,7 +92,7 @@ export function useChartAnnotationList(ref: AnnotationQuery, enabled: boolean) {
   const instance = useId();
   const query = useQueryLifecycle(['chart-annotations', chartId, scopeId, instance, axisKind, from, to],
     async signal => ({ response: await adapter.listAnnotations(ref, signal) }),
-    enabled && scopeId !== null, 0, null, undefined, { screenMenuId: route?.menu.id ?? null });
+    enabled && scopeId !== null, 0, null, undefined, { menuId: route?.menu.id });
 
   const refreshAfterWrite = useCallback(() => {
     const filters = { queryKey: ['chart-annotations', gen, chartId, scopeId] };
@@ -162,14 +162,14 @@ function useDropOnIdle(client: QueryClient, openKey: QueryKey, hash: string, isI
  * lets an enabled hook keep its last accepted `ok`/`empty` result as `refreshing` while a key that differs only in page inputs
  * loads; the kept result keeps its own `completedAt`, and any reply of the new key (also an error) replaces it.
  */
-function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; menuId?: string; screenMenuId?: string | null }): QueryState<T> {
+function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number; menuId?: string }): QueryState<T> {
   const { client, gen } = useQueryEngine();
-  const { menuId, isCurrentGeneration } = useRefusalTarget(options?.menuId ?? options?.screenMenuId ?? undefined);
-  const committedMenuId = useCommittedReadInputs(menuId);
+  const { target } = useRefusalTarget(options?.menuId);
   const isIdle = idle !== null;
   const [kind, ...rest] = parts;
   const queryKey = [kind, gen, ...rest, isIdle];
   const hash = jsonHash(queryKey);
+  const inputs = useCommittedReadInputs(hash, { run, target });
   const scopeHash = jsonHash([kind, gen, ...(keepScope ?? []), isIdle]);
   const ready = enabled && !isIdle;
   const [cancelledKey, setCancelledKey] = useState<string | null>(null);
@@ -185,18 +185,18 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     queryKey,
     queryFn: async ({ signal }) => {
       const request = ++lastRequest;
-      const dispatchedMenuId = options?.screenMenuId === undefined ? menuId : committedMenuId.current;
+      const dispatched = inputs.current;
       let result: ReadResult<T>;
       try {
-        result = await run(signal);
+        result = await dispatched.run(signal);
       } catch (error) {
         // Only the Kernel's own abort means superseded (#183); any other rejection — even an adapter-internal AbortError
         // timeout — is the normal error path, like validateScope since #167.
         if (signal.aborted) throw error;
         result = { response: errorEnvelope(error) };
       }
-      const refusalMenuId = !result.notSent && !signal.aborted && isCurrentGeneration() ? dispatchedMenuId : undefined;
-      return { ...result, request, refusalMenuId };
+      const refusalTarget = result.notSent || signal.aborted ? undefined : dispatched.target;
+      return { ...result, request, refusalTarget };
     },
     enabled: active,
   }, client);

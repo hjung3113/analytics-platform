@@ -1,5 +1,5 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { Activity, Suspense, useLayoutEffect, type ReactNode } from 'react';
+import { Activity, startTransition, Suspense, useLayoutEffect, type ReactNode } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineEndpoint, groupId, spaceId, type ApiResponse } from '@ap/contracts';
@@ -41,10 +41,14 @@ const missing: ApiResponse<never> = { ...forbidden, outcome: 'error', message: '
 const ok: ApiResponse<never> = { ...forbidden, outcome: 'empty' };
 type Run = (signal: AbortSignal) => Promise<ApiResponse<never>>;
 type Read = { response: ApiResponse<unknown> | null; retry: () => void; cancel?: () => void };
-const useDirect = (run: Run): Read => {
-  const query = usePlatformQuery(run, { identity: 'session' });
+const useDirectRead = (run: Run, pageInputs?: unknown): Read => {
+  const query = usePlatformQuery(run, { identity: 'session', pageInputs });
   return { response: query.response, retry: query.refetch, cancel: query.cancel };
 };
+const useDirect = (run: Run): Read => useDirectRead(run);
+function useMenuKeyedDirect(run: Run): Read {
+  return useDirectRead(run, useHostPlatform().route?.menu.id);
+}
 const useChart = (): Read => {
   const { query } = useChartAnnotationList({ chartId: 'fixture-chart', scopeId: 'site-a' }, true);
   return { response: query.response, retry: query.refetch, cancel: query.cancel };
@@ -81,6 +85,8 @@ function mount(
 ) {
   const calls: ((response: ApiResponse<never>) => void)[] = [];
   const signals: (AbortSignal | undefined)[] = [];
+  const requests: { menu: string | undefined; filter: string }[] = [];
+  const blockedRenders: string[] = [];
   const notices: string[] = [];
   const noticeFrames: number[] = [];
   const frames: { menu: string | undefined; outcome: string | undefined; notices: number }[] = [];
@@ -112,7 +118,10 @@ function mount(
   let second = false;
   const unresolved = new Promise<never>(() => {});
   function Barrier() {
-    if (suspended) throw unresolved;
+    if (suspended) {
+      blockedRenders.push(filter);
+      throw unresolved;
+    }
     return null;
   }
   function Host() {
@@ -128,7 +137,11 @@ function mount(
   }
   function Reader({ primary = true }: { primary?: boolean }) {
     const { route } = useHostPlatform();
-    const read = useRead(run, filter, spec);
+    const readFilter = filter;
+    const read = useRead(signal => {
+      requests.push({ menu: route?.menu.id, filter: readFilter });
+      return run(signal);
+    }, readFilter, spec);
     useLayoutEffect(() => {
       if (primary) {
         retry = read.retry;
@@ -162,8 +175,12 @@ function mount(
   const view = render(tree());
   const update = async (change: () => void) => act(async () => { change(); view.rerender(tree()); });
   const go = (menuId: string) => host.navigate(host.linkTo(menuId));
+  const replaceSession = () => {
+    session = testSession(['platform:view'], { user: { ...session.user, id: 'u2' } });
+    notify();
+  };
   return {
-    calls, signals, notices, noticeFrames, frames, go,
+    calls, signals, notices, noticeFrames, frames, go, requests, blockedRenders,
     settle: async (answer = forbidden, after?: () => void, index = calls.length - 1) => act(async () => {
       calls[index]!(answer);
       // Let the adapter and acceptance continuations finish within the same React batch.
@@ -190,10 +207,21 @@ function mount(
       await act(async () => go(menuId));
       return callsAtLayout;
     },
-    changeSession: () => act(async () => {
-      session = testSession(['platform:view'], { user: { ...session.user, id: 'u2' } });
-      notify();
+    changeSession: () => act(async () => replaceSession()),
+    changeSessionBeforeCacheSuccess: (answer: ApiResponse<never>) => act(async () => {
+      calls[0]!(answer);
+      // The reported read, envelope wrapper and query function each resume in order.
+      // The cache success handler runs in a later continuation in this same React batch.
+      for (let turn = 0; turn < 3; turn++) await Promise.resolve();
+      expect(notices).toEqual([]);
+      expect(calls).toHaveLength(1);
+      replaceSession();
+      expect(calls).toHaveLength(1);
     }),
+    holdCallbackInTransition: () => act(async () => {
+      startTransition(() => { filter = 'uncommitted'; suspended = true; view.rerender(tree()); });
+    }),
+    retryOnReveal: (menuId: string) => { refetchOnLayout = menuId; },
     changeFilter: () => update(() => { filter = 'next'; }),
     hide: (hidden: boolean) => update(() => { mode = hidden ? 'hidden' : 'visible'; }),
     suspend: (hidden: boolean) => { suspended = hidden; view.rerender(tree()); },
@@ -354,13 +382,14 @@ async function fastRetryAfterCancel(h: Harness, answer: ApiResponse<never>) {
   expectNoticeBeforeDisplay(h, 'home', answer);
 }
 
-async function retryFromNewMenuLayout(h: Harness, answer: ApiResponse<never>, dispatchInLayout: boolean) {
+async function retryFromNewMenuLayout(h: Harness, answer: ApiResponse<never>, dispatchInLayout: boolean, readsRoute = true) {
   await h.settle(ok);
   await display(h, ok);
   expect(await h.moveWithLayoutRetry('other')).toBe(dispatchInLayout ? 2 : 1);
   await waitFor(() => expect(h.calls).toHaveLength(2));
   await h.settle(answer);
   await display(h, answer);
+  if (readsRoute) expect(h.requests.map(request => request.menu)).toEqual(['home', 'other']);
   expectNoticeBeforeDisplay(h, 'other', answer);
 }
 
@@ -413,7 +442,7 @@ describe.each(hooks)('$name refusal notice', ({ useRead, answer, fastRetry, layo
 describe.each([{ name: 'platform query', useRead: useDirect }, { name: 'chart list', useRead: useChart }])('$name refusal notice', ({ useRead }) => {
   it('F1 notifies for a refetch answered before re-enable after cancel', async () => fastRetryAfterCancel(mount(useRead), forbidden));
 
-  it('F2 sends a layout refetch for the newly committed menu', async () => retryFromNewMenuLayout(mount(useRead), forbidden, true));
+  it('F2 sends a layout refetch for the newly committed menu', async () => retryFromNewMenuLayout(mount(useRead), forbidden, true, useRead === useDirect));
 
   it('F4 tells for a Scope-independent read it still shows', async () => acceptsAcrossScope(mount(useRead, endpoint, true), forbidden));
 });
@@ -509,4 +538,74 @@ it.each(['home', 'other'])('12 a Suspense-hidden single read accepts on %s', asy
   await display(h, forbidden);
   expect(h.calls).toHaveLength(1);
   expect(h.notices).toEqual(['home']);
+});
+
+
+describe('platform query committed dispatch', () => {
+  it.each(['automatic Activity reveal', 'layout retry on Activity reveal', 'layout retry on Suspense reveal'])(
+    'dispatches the revealed screen on %s', async scenario => {
+      const h = mount(useDirect);
+      await h.settle(ok);
+      await display(h, ok);
+      const suspense = scenario.includes('Suspense');
+      if (suspense) await act(async () => h.suspend(true));
+      else await h.hide(true);
+      await act(async () => h.go('other'));
+      expect(h.requests.map(request => request.menu)).toEqual(['home']);
+      if (scenario.startsWith('layout')) h.retryOnReveal('other');
+      if (suspense) await act(async () => h.suspend(false));
+      else await h.hide(false);
+      await waitFor(() => expect(h.calls).toHaveLength(2));
+      await h.settle(forbidden);
+      await display(h, forbidden);
+      expect(h.requests.map(request => request.menu)).toEqual(['home', 'other']);
+      expectNoticeBeforeDisplay(h, 'other', forbidden);
+    },
+  );
+
+  it('keeps a layout retry of the previous key with that key until it is retired', async () => {
+    const h = mount(useMenuKeyedDirect);
+    await h.settle(ok);
+    await display(h, ok);
+    expect(await h.moveWithLayoutRetry('other')).toBe(2);
+    await waitFor(() => expect(h.calls).toHaveLength(3));
+    expect(h.requests.map(request => request.menu)).toEqual(['home', 'home', 'other']);
+    expect(h.signals[1]?.aborted).toBe(true);
+    await h.settle(forbidden, undefined, 1);
+    expect(h.notices).toEqual([]);
+    expect(h.latest()).toBeUndefined();
+    await h.settle(forbidden);
+    await display(h, forbidden);
+    expectNoticeBeforeDisplay(h, 'other', forbidden);
+  });
+
+  it('uses the newest committed callback for a retry of the same key', async () => {
+    const h = mount(useDirect);
+    await h.settle(ok);
+    await display(h, ok);
+    await h.changeFilter();
+    expect(h.calls).toHaveLength(1);
+    await h.retry();
+    expect(h.requests).toEqual([{ menu: 'home', filter: '' }, { menu: 'home', filter: 'next' }]);
+  });
+
+  it('keeps the committed callback while a transition suspends', async () => {
+    const h = mount(useDirect);
+    await h.settle(ok);
+    await display(h, ok);
+    await h.holdCallbackInTransition();
+    expect(h.blockedRenders).toContain('uncommitted');
+    expect(h.calls).toHaveLength(1);
+    await h.retry();
+    expect(h.requests).toEqual([{ menu: 'home', filter: '' }, { menu: 'home', filter: '' }]);
+  });
+
+  it('8a also ignores an older session replaced between transport settlement and cache acceptance', async () => {
+    const h = mount(useDirect);
+    await waitFor(() => expect(h.calls).toHaveLength(1));
+    await h.changeSessionBeforeCacheSuccess(forbidden);
+    await waitFor(() => expect(h.calls).toHaveLength(2));
+    expect(h.notices).toEqual([]);
+    expect(h.frames.some(frame => frame.outcome === 'forbidden')).toBe(false);
+  });
 });

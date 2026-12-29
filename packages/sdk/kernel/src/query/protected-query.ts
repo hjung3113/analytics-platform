@@ -46,7 +46,7 @@ export function useProtectedPlatformQuery<T>(
   const { gen } = useQueryEngine();
   const identityHash = jsonHash([gen, identity === 'session' ? null : serializeGlobal(global), pageInputs]);
 
-  const { channel, menuId, isCurrentGeneration } = useRefusalTarget(endpointMenuId ?? route?.menu.id);
+  const { channel, target } = useRefusalTarget(endpointMenuId ?? route?.menu.id);
   const reportedRun = useReportedRead(run);
   const read = useActivationRead({
     identityHash,
@@ -54,9 +54,7 @@ export function useProtectedPlatformQuery<T>(
     refreshEpoch,
     run: reportedRun,
     onError: errorEnvelope,
-    onAccept: response => {
-      if (isCurrentGeneration()) channel.accept(response, menuId);
-    },
+    onAccept: response => { channel.accept(response, target); },
   });
 
   const { answer } = read;

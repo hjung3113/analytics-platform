@@ -514,13 +514,13 @@ describe('chunks-state pure machine', () => {
 
   it('finding G: preview cache is keyed by both binding identity and published state revision', async () => {
     let resolveRead!: (result: { response: MenuQueryResponse<Raw> }) => void;
-    const store = createChunksStore<Params, Raw, Decoded>({
-      read: () => new Promise(r => { resolveRead = r; }),
+    const store = createChunksStore<Params, Raw, Decoded>();
+    const inputs = { current: {
+      read: () => new Promise<{ response: MenuQueryResponse<Raw> }>(r => { resolveRead = r; }),
       decode,
       empty: emptyData,
-      gateOpen: true,
       acceptRefusal: () => false,
-    });
+    } };
     const binding1 = {
       accessKey: 'acc-1',
       readIdentity: 'id-1',
@@ -533,7 +533,7 @@ describe('chunks-state pure machine', () => {
       first: ['2026-09-25T09:00:00', '2026-09-25T10:00:00'] as readonly [string, string],
     };
 
-    store.commit(binding1);
+    store.commit(binding1, inputs);
     store.reveal();
     store.mount();
 
