@@ -1135,6 +1135,7 @@ function makeStepCtx(job, {
   failure = false,
   installOutcome = 'success',
   findRunId = '12345',
+  findArtifactId = '98765',
 } = {}) {
   const effectiveOutputs = changesResult === 'success' ? changesOutputs : {};
   const baseCtx = {
@@ -1148,7 +1149,7 @@ function makeStepCtx(job, {
     needs: { changes: { result: changesResult, outputs: effectiveOutputs } },
     steps: {
       install: { outcome: installOutcome },
-      passed_find: { outputs: { run_id: findRunId } },
+      passed_find: { outputs: { run_id: findRunId, artifact_id: findArtifactId } },
     },
     env: {},
   };
@@ -1206,13 +1207,13 @@ function checkPassedTasksWorkflow(yaml) {
     const artifactName = `passed-tasks-${slot}`;
 
     const findStep = steps.find((s) => String(s.run ?? '').includes('passed-tasks.mjs find'));
-    const downloadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/download-artifact@') && s.with?.name === artifactName);
+    const downloadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/download-artifact@') && s.with?.['artifact-ids'] === '${{ steps.passed_find.outputs.artifact_id }}');
     const turboStep = steps.find((s) => String(s.run ?? '').includes('passed-tasks.mjs run'));
     const uploadStep = steps.find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact@') && s.with?.name === artifactName);
     const cacheSaveSteps = steps.filter((s) => String(s.uses ?? '').startsWith('actions/cache/save@'));
 
     assert.ok(findStep, `${id}: missing passed-tasks find step`);
-    assert.ok(downloadStep, `${id}: missing passed-tasks download step for ${artifactName}`);
+    assert.ok(downloadStep, `${id}: missing passed-tasks download-by-id step`);
     assert.ok(turboStep, `${id}: missing passed-tasks run step`);
     assert.ok(uploadStep, `${id}: missing passed-tasks upload step for ${artifactName}`);
     assert.equal(cacheSaveSteps.length, 1, `${id}: must have exactly one actions/cache/save step`);
@@ -1237,8 +1238,10 @@ function checkPassedTasksWorkflow(yaml) {
     }
     assert.equal(turboStep['continue-on-error'], undefined, `${id} turbo step must not have continue-on-error`);
 
-    // Download & upload pin official actions, exact file path, and expected inputs.
+    // Download & upload pin official actions, exact file path, and expected inputs (download by ID without name).
     assert.equal(downloadStep.uses, 'actions/download-artifact@v8', `${id} download must use pinned download-artifact@v8`);
+    assert.equal(downloadStep.with?.['artifact-ids'], '${{ steps.passed_find.outputs.artifact_id }}', `${id} download must pass artifact-ids`);
+    assert.equal(downloadStep.with?.name, undefined, `${id} download must not set name alongside artifact-ids`);
     assert.equal(downloadStep.with?.['run-id'], '${{ steps.passed_find.outputs.run_id }}', `${id} download must pass run-id`);
     assert.equal(downloadStep.with?.['github-token'], '${{ github.token }}', `${id} download must pass github-token`);
     assert.equal(downloadStep.with?.path, '${{ runner.temp }}/passed-tasks-in', `${id} download must target exact RUNNER_TEMP folder`);
@@ -1250,9 +1253,10 @@ function checkPassedTasksWorkflow(yaml) {
     assert.equal(uploadStep.with?.['if-no-files-found'], 'ignore', `${id} upload must ignore missing file`);
     assert.equal(uploadStep.with?.overwrite, true, `${id} upload must set overwrite: true`);
 
-    // Expected-value inputs and producer/consumer paths on turboStep.env.
+    // Expected-value inputs and producer/consumer paths on turboStep.env (no run attempt).
     assert.equal(turboStep.env?.PASSED_EXPECTED_RUN_ID, '${{ steps.passed_find.outputs.run_id }}', `${id}: PASSED_EXPECTED_RUN_ID`);
-    assert.equal(turboStep.env?.PASSED_EXPECTED_RUN_ATTEMPT, '${{ steps.passed_find.outputs.run_attempt }}', `${id}: PASSED_EXPECTED_RUN_ATTEMPT`);
+    assert.equal(turboStep.env?.PASSED_EXPECTED_RUN_ATTEMPT, undefined, `${id}: no PASSED_EXPECTED_RUN_ATTEMPT`);
+    assert.equal(turboStep.env?.RUN_ATTEMPT, undefined, `${id}: no RUN_ATTEMPT`);
     assert.equal(turboStep.env?.PASSED_EXPECTED_HEAD_SHA, '${{ steps.passed_find.outputs.head_sha }}', `${id}: PASSED_EXPECTED_HEAD_SHA`);
     assert.equal(turboStep.env?.PASSED_EXPECTED_PR_NUMBER, '${{ steps.passed_find.outputs.pr_number }}', `${id}: PASSED_EXPECTED_PR_NUMBER`);
     assert.equal(turboStep.env?.PASSED_PR_DIR, downloadStep.with.path, `${id}: PASSED_PR_DIR must match download path`);
@@ -1260,45 +1264,6 @@ function checkPassedTasksWorkflow(yaml) {
       ? "${{ github.event_name == 'pull_request' && format('{0}/passed-tasks-out/passed-tasks-typecheck.json', runner.temp) || '.turbo/cache/passed-tasks-typecheck.json' }}"
       : "${{ github.event_name == 'pull_request' && format('{0}/passed-tasks-out/passed-tasks-test-{1}.json', runner.temp, matrix.shard) || format('.turbo/cache/passed-tasks-test-{0}.json', matrix.shard) }}";
     assert.equal(turboStep.env?.PASSED_OUT_FILE, expectedOutExpr, `${id}: PASSED_OUT_FILE must match upload path and cache path`);
-
-    // Execute the real shell command of findStep and turboStep with a stand-in `node` in every event context.
-    const tmpDir = mkdtempSync(join(tmpdir(), `ci-cmd-${id}-`));
-    try {
-      writeFileSync(join(tmpDir, 'node'), '#!/bin/sh\nprintf "%s\\0" "$@" >> "$CALLS"\n', { mode: 0o755 });
-      const runShell = (script, extraEnv) => {
-        const log = join(tmpDir, 'calls');
-        writeFileSync(log, '');
-        const r = spawnSync('bash', ['-e', '-c', script], {
-          encoding: 'utf8',
-          env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}`, CALLS: log, RUNNER_TEMP: tmpDir, ...extraEnv },
-        });
-        assert.equal(r.status, 0, `${id} shell failed: ${r.stderr}`);
-        return readFileSync(log, 'utf8').split('\0').slice(0, -1);
-      };
-      if (id === 'platform-typecheck') {
-        assert.deepEqual(runShell(findStep.run, {}), ['.github/scripts/passed-tasks.mjs', 'find', '--slot', 'typecheck']);
-        for (const ev of ['pull_request', 'push', 'workflow_dispatch']) {
-          assert.deepEqual(
-            runShell(turboStep.run, { GITHUB_EVENT_NAME: ev }),
-            ['.github/scripts/passed-tasks.mjs', 'run', '--slot', 'typecheck', '--', 'pnpm', 'typecheck', '--concurrency=4'],
-            `${id} command on ${ev}`,
-          );
-        }
-      } else {
-        const shardRow = job.strategy.matrix.include[0];
-        const subst = (s) => s.replaceAll('${{ matrix.shard }}', String(shardRow.shard)).replaceAll('${{ matrix.packages }}', String(shardRow.packages));
-        assert.deepEqual(runShell(subst(findStep.run), {}), ['.github/scripts/passed-tasks.mjs', 'find', '--slot', `test-${shardRow.shard}`]);
-        for (const ev of ['pull_request', 'push', 'workflow_dispatch']) {
-          assert.deepEqual(
-            runShell(subst(turboStep.run), { GITHUB_EVENT_NAME: ev, SHARD_FILTER: shardRow.filter }),
-            ['.github/scripts/passed-tasks.mjs', 'run', '--slot', `test-${shardRow.shard}`, '--', 'pnpm', 'exec', 'turbo', 'run', 'test', ...shardRow.filter.trim().split(/\s+/), `--concurrency=${shardRow.packages}`],
-            `${id} command on ${ev}`,
-          );
-        }
-      }
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
 
     // Semantic evaluation of step `if` (with implicit success()) across contexts.
     const evalAll = (opts) => {
@@ -1317,13 +1282,62 @@ function checkPassedTasksWorkflow(yaml) {
     assert.deepEqual(evalAll({ changesOutputs: { code: 'false', full: 'false' } }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: docs-only PR`);
     assert.deepEqual(evalAll({ headRepo: 'fork/repo' }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: fork PR`);
     assert.deepEqual(evalAll({ eventName: 'workflow_dispatch' }), { find: false, download: false, turbo: true, upload: false, cacheSave: false }, `${id}: manual run`);
-    assert.deepEqual(evalAll({ eventName: 'push' }), { find: true, download: true, turbo: true, upload: false, cacheSave: true }, `${id}: main push with run_id`);
-    assert.deepEqual(evalAll({ eventName: 'push', findRunId: '' }), { find: true, download: false, turbo: true, upload: false, cacheSave: true }, `${id}: main push without run_id`);
+    assert.deepEqual(evalAll({ eventName: 'push' }), { find: true, download: true, turbo: true, upload: false, cacheSave: true }, `${id}: main push with artifact_id`);
+    assert.deepEqual(evalAll({ eventName: 'push', findArtifactId: '' }), { find: true, download: false, turbo: true, upload: false, cacheSave: true }, `${id}: main push without artifact_id`);
     assert.deepEqual(evalAll({ eventName: 'pull_request' }), { find: true, download: true, turbo: true, upload: true, cacheSave: false }, `${id}: warm same-repo PR`);
-    assert.deepEqual(evalAll({ eventName: 'pull_request', findRunId: '' }), { find: true, download: false, turbo: true, upload: true, cacheSave: false }, `${id}: PR without earlier run`);
+    assert.deepEqual(evalAll({ eventName: 'pull_request', findArtifactId: '' }), { find: true, download: false, turbo: true, upload: true, cacheSave: false }, `${id}: PR without earlier artifact_id`);
     assert.deepEqual(evalAll({ eventName: 'pull_request', failure: true }), { find: false, download: false, turbo: false, upload: true, cacheSave: false }, `${id}: PR upload still runs on failure`);
     assert.deepEqual(evalAll({ eventName: 'pull_request', cancelled: true }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: PR upload skipped on cancel`);
     assert.deepEqual(evalAll({ eventName: 'pull_request', installOutcome: 'failure' }), { find: false, download: false, turbo: false, upload: false, cacheSave: false }, `${id}: skipped if install failed`);
+
+    // Execute the real shell command of findStep and turboStep with a stand-in `node` in every event context.
+    if (id === 'platform-test') {
+      assert.equal(turboStep.env?.SHARD_FILTER, '${{ matrix.filter }}', `${id}: SHARD_FILTER must map matrix.filter`);
+    }
+    const tmpDir = mkdtempSync(join(tmpdir(), `ci-cmd-${id}-`));
+    try {
+      writeFileSync(join(tmpDir, 'node'), '#!/bin/sh\nprintf "%s\\0" "$@" >> "$CALLS"\necho "fake-node-out"\nexit "${FAKE_NODE_EXIT:-0}"\n', { mode: 0o755 });
+      const runShell = (script, extraEnv, expectedExit = 0) => {
+        const log = join(tmpDir, 'calls');
+        writeFileSync(log, '');
+        const r = spawnSync('bash', ['-e', '-c', script], {
+          encoding: 'utf8',
+          env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}`, CALLS: log, RUNNER_TEMP: tmpDir, ...extraEnv },
+        });
+        assert.equal(r.status, expectedExit, `${id} shell exit ${r.status} != ${expectedExit}: ${r.stderr}`);
+        return readFileSync(log, 'utf8').split('\0').slice(0, -1);
+      };
+      if (id === 'platform-typecheck') {
+        assert.deepEqual(runShell(findStep.run, {}), ['.github/scripts/passed-tasks.mjs', 'find', '--slot', 'typecheck']);
+        for (const ev of ['pull_request', 'push', 'workflow_dispatch']) {
+          assert.deepEqual(
+            runShell(turboStep.run, { GITHUB_EVENT_NAME: ev }),
+            ['.github/scripts/passed-tasks.mjs', 'run', '--slot', 'typecheck', '--', 'pnpm', 'typecheck', '--concurrency=4'],
+            `${id} command on ${ev}`,
+          );
+        }
+      } else {
+        for (const shardRow of job.strategy.matrix.include) {
+          const subst = (s) => s.replaceAll('${{ matrix.shard }}', String(shardRow.shard)).replaceAll('${{ matrix.packages }}', String(shardRow.packages));
+          assert.deepEqual(runShell(subst(findStep.run), {}), ['.github/scripts/passed-tasks.mjs', 'find', '--slot', `test-${shardRow.shard}`]);
+          for (const ev of ['pull_request', 'push', 'workflow_dispatch']) {
+            assert.deepEqual(
+              runShell(subst(turboStep.run), { GITHUB_EVENT_NAME: ev, SHARD_FILTER: shardRow.filter }),
+              ['.github/scripts/passed-tasks.mjs', 'run', '--slot', `test-${shardRow.shard}`, '--', 'pnpm', 'exec', 'turbo', 'run', 'test', ...shardRow.filter.trim().split(/\s+/), `--concurrency=${shardRow.packages}`],
+              `${id} shard ${shardRow.shard} command on ${ev}`,
+            );
+          }
+          // On push, a failing node makes the step fail (pipefail) and the log file is written (tee).
+          const vitestLog = join(tmpDir, 'main-vitest.log');
+          rmSync(vitestLog, { force: true });
+          runShell(subst(turboStep.run), { GITHUB_EVENT_NAME: 'push', SHARD_FILTER: shardRow.filter, FAKE_NODE_EXIT: '7' }, 7);
+          assert.ok(existsSync(vitestLog), `${id} shard ${shardRow.shard}: push must write main-vitest.log`);
+          assert.match(readFileSync(vitestLog, 'utf8'), /fake-node-out/, `${id} shard ${shardRow.shard}: main-vitest.log must contain node output`);
+        }
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -1422,4 +1436,38 @@ test('passed-tasks reuse stays on platform-typecheck and platform-test only, sem
   );
   assert.notEqual(secondCache, workflow);
   assert.throws(() => checkPassedTasksWorkflow(secondCache), /must have exactly one actions\/cache\/save step/);
+
+  // Mutation 13: download sets name alongside artifact-ids.
+  const downloadWithName = workflow.replace(
+    '          artifact-ids: ${{ steps.passed_find.outputs.artifact_id }}\n',
+    '          artifact-ids: ${{ steps.passed_find.outputs.artifact_id }}\n          name: passed-tasks-typecheck\n',
+  );
+  assert.notEqual(downloadWithName, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(downloadWithName), /download must not set name alongside artifact-ids/);
+
+  // Mutation 14: SHARD_FILTER replaced with a fixed filter.
+  const fixedShardFilter = workflow.replace(
+    '          SHARD_FILTER: ${{ matrix.filter }}\n',
+    '          SHARD_FILTER: --filter=@ap/ui\n',
+  );
+  assert.notEqual(fixedShardFilter, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(fixedShardFilter), /SHARD_FILTER must map matrix\.filter/);
+
+  // Mutation 15: shard command hardcodes shard 1's filter instead of $SHARD_FILTER (caught on shard 2).
+  const hardcodedShard1 = workflow.replaceAll(
+    'turbo run test $SHARD_FILTER',
+    'turbo run test --filter=@ap/feature-screens --filter=@ap/platform-web',
+  );
+  assert.notEqual(hardcodedShard1, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(hardcodedShard1), /shard 2 command on pull_request/);
+
+  // Mutation 16: pipefail removed from main push shard command.
+  const noPipefail = workflow.replace('            set -o pipefail\n', '');
+  assert.notEqual(noPipefail, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(noPipefail), /shell exit 0 != 7/);
+
+  // Mutation 17: tee removed from main push shard command.
+  const noTee = workflow.replace(' 2>&1 | tee "$RUNNER_TEMP/main-vitest.log"', '');
+  assert.notEqual(noTee, workflow);
+  assert.throws(() => checkPassedTasksWorkflow(noTee), /push must write main-vitest\.log/);
 });

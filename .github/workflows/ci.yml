@@ -445,7 +445,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
-          RUN_ID: ${{ github.run_id }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -455,12 +454,12 @@ jobs:
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
         run: node .github/scripts/passed-tasks.mjs find --slot typecheck
       - name: Download PR passed tasks
-        if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && steps.passed_find.outputs.run_id != '' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && steps.passed_find.outputs.artifact_id != '' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/download-artifact@v8
         with:
-          name: passed-tasks-typecheck
+          artifact-ids: ${{ steps.passed_find.outputs.artifact_id }}
           path: ${{ runner.temp }}/passed-tasks-in
           run-id: ${{ steps.passed_find.outputs.run_id }}
           github-token: ${{ github.token }}
@@ -470,7 +469,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -479,7 +477,6 @@ jobs:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           PASSED_EXPECTED_RUN_ID: ${{ steps.passed_find.outputs.run_id }}
-          PASSED_EXPECTED_RUN_ATTEMPT: ${{ steps.passed_find.outputs.run_attempt }}
           PASSED_EXPECTED_HEAD_SHA: ${{ steps.passed_find.outputs.head_sha }}
           PASSED_EXPECTED_PR_NUMBER: ${{ steps.passed_find.outputs.pr_number }}
           PASSED_PR_DIR: ${{ runner.temp }}/passed-tasks-in
@@ -578,7 +575,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
-          RUN_ID: ${{ github.run_id }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -588,12 +584,12 @@ jobs:
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
         run: node .github/scripts/passed-tasks.mjs find --slot "test-${{ matrix.shard }}"
       - name: Download PR passed tasks
-        if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && steps.passed_find.outputs.run_id != '' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        if: ${{ env.DOCS_ONLY != 'true' && env.TURBO_FORCE != 'true' && steps.passed_find.outputs.artifact_id != '' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/download-artifact@v8
         with:
-          name: passed-tasks-test-${{ matrix.shard }}
+          artifact-ids: ${{ steps.passed_find.outputs.artifact_id }}
           path: ${{ runner.temp }}/passed-tasks-in
           run-id: ${{ steps.passed_find.outputs.run_id }}
           github-token: ${{ github.token }}
@@ -610,7 +606,6 @@ jobs:
           SHARD_FILTER: ${{ matrix.filter }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -619,7 +614,6 @@ jobs:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
           PASSED_EXPECTED_RUN_ID: ${{ steps.passed_find.outputs.run_id }}
-          PASSED_EXPECTED_RUN_ATTEMPT: ${{ steps.passed_find.outputs.run_attempt }}
           PASSED_EXPECTED_HEAD_SHA: ${{ steps.passed_find.outputs.head_sha }}
           PASSED_EXPECTED_PR_NUMBER: ${{ steps.passed_find.outputs.pr_number }}
           PASSED_PR_DIR: ${{ runner.temp }}/passed-tasks-in

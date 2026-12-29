@@ -30,11 +30,12 @@ const RE = {
   taskId: new RegExp(`^(?:@${PKG_SEG}/)?${PKG_SEG}#(?:test|typecheck)$`),
   concurrency: /^--concurrency=[1-9][0-9]*$/,
 };
-const ROOT_KEYS = ['version', 'repository', 'prNumber', 'headSha', 'runId', 'runAttempt', 'slot', 'entries'];
+const ROOT_KEYS = ['version', 'repository', 'prNumber', 'headSha', 'runId', 'slot', 'entries'];
 const ENTRY_KEYS = ['taskId', 'hash', 'passedAt', 'runId'];
 
 const oneLine = (err) => String(err?.message ?? err).replace(/\s+/g, ' ').trim();
 const isPosInt = (v) => Number.isSafeInteger(v) && v > 0;
+const parseTime = (v) => (typeof v === 'string' && v.trim() ? Date.parse(v) : Number.NaN);
 const hasExactKeys = (o, keys) => Boolean(o && typeof o === 'object' && !Array.isArray(o)
   && Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k)));
 const assertNotSymlink = (p) => { if (existsSync(p) && lstatSync(p).isSymbolicLink()) throw new Error(`refusing symlink: ${p}`); };
@@ -67,24 +68,18 @@ export function selectMergedPr(pulls, { repo, sha }) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-/** Filter workflow runs to verified completed same-repo human PR runs of ci.yml for this PR. */
-export function selectCandidateRuns(runs, { repo, workflowPath = WORKFLOW_PATH, prNumber, headBranch, headSha = '', currentRunId = 0 }) {
-  if (!Array.isArray(runs) || !repo || !isPosInt(prNumber) || !headBranch) return [];
-  return runs.filter((run) => {
-    if (!run || typeof run !== 'object' || !isPosInt(run.id) || !isPosInt(run.run_attempt)) return false;
-    if (run.status !== 'completed' || (run.conclusion !== 'success' && run.conclusion !== 'failure')) return false;
-    if (run.event !== 'pull_request' || run.path !== workflowPath) return false;
-    if (run.repository?.full_name !== repo || run.head_repository?.full_name !== repo) return false;
-    if (run.head_branch !== headBranch || !RE.sha.test(run.head_sha ?? '')) return false;
-    if (!isKnownHumanUser(run.actor) || !isKnownHumanUser(run.triggering_actor) || !Array.isArray(run.pull_requests)) return false;
-    const allThisPr = run.pull_requests.length > 0 && run.pull_requests.every((p) => Number(p?.number) === prNumber);
-    return headSha
-      ? run.head_sha === headSha && (run.pull_requests.length === 0 || allThisPr)
-      : isPosInt(currentRunId) && run.id < currentRunId && allThisPr;
-  }).sort((a, b) => b.id - a.id);
+/** Verify provenance of one workflow run: same-repo human PR run of ci.yml for this PR. */
+export function isVerifiedPassedRun(run, { repo, workflowPath = WORKFLOW_PATH, prNumber, headBranch, headSha = '' }) {
+  if (!run || typeof run !== 'object' || !repo || !isPosInt(prNumber) || !headBranch) return false;
+  if (!isPosInt(run.id) || run.event !== 'pull_request' || run.path !== workflowPath) return false;
+  if (run.repository?.full_name !== repo || run.head_repository?.full_name !== repo) return false;
+  if (run.head_branch !== headBranch || !RE.sha.test(run.head_sha ?? '')) return false;
+  if (!isKnownHumanUser(run.actor) || !isKnownHumanUser(run.triggering_actor) || !Array.isArray(run.pull_requests)) return false;
+  const allThisPr = run.pull_requests.length > 0 && run.pull_requests.every((p) => Number(p?.number) === prNumber);
+  return headSha ? run.head_sha === headSha && (run.pull_requests.length === 0 || allThisPr) : allThisPr;
 }
 
-/** Find the newest unexpired slot artifact and verify its run (<=2 API calls on PR, <=3 on push to main). */
+/** Find the newest unexpired slot artifact by created_at and verify its run (<=2 API calls on PR, <=3 on push to main). */
 export async function findPassedRun({
   slot, env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(),
   totalTimeoutMs = 20_000, requestTimeoutMs = 10_000,
@@ -99,7 +94,6 @@ export async function findPassedRun({
     const repo = env.GITHUB_REPOSITORY || '';
     const token = env.GITHUB_TOKEN || '';
     const eventName = env.EVENT_NAME || env.GITHUB_EVENT_NAME || '';
-    const currentRunId = Number(env.RUN_ID || env.GITHUB_RUN_ID || 0);
     if (!repo || !token) return finish({ ok: false, run: null, reason: 'missing repo or token' });
     if (eventName !== 'pull_request' && eventName !== 'push') return finish({ ok: true, run: null, reason: `skipped (event ${eventName || 'unknown'})` });
 
@@ -134,23 +128,24 @@ export async function findPassedRun({
 
     const artUrl = `https://api.github.com/repos/${repo}/actions/artifacts?name=${encodeURIComponent(artifactName)}&per_page=100`;
     const artifacts = ((await fetchJson(artUrl))?.artifacts ?? [])
-      .filter((a) => a && typeof a === 'object' && a.name === artifactName && a.expired === false
+      .map((a) => ({ a, ts: parseTime(a?.created_at) }))
+      .filter(({ a, ts }) => a && typeof a === 'object' && isPosInt(a.id) && Number.isFinite(ts)
+        && a.name === artifactName && a.expired === false
         && a.workflow_run && typeof a.workflow_run === 'object' && isPosInt(a.workflow_run.id)
-        && (headSha ? a.workflow_run.id !== currentRunId && a.workflow_run.head_sha === headSha
-          : isPosInt(currentRunId) && a.workflow_run.id < currentRunId && a.workflow_run.head_branch === headBranch))
-      .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-    if (artifacts.length === 0) return finish({ ok: true, run: null, reason: `no earlier ${artifactName} artifact for PR #${prNumber}` });
+        && (headSha ? a.workflow_run.head_sha === headSha : a.workflow_run.head_branch === headBranch))
+      .sort((x, y) => y.ts - x.ts);
+    if (artifacts.length === 0) return finish({ ok: true, run: null, reason: `no ${artifactName} artifact for PR #${prNumber}` });
 
-    const runId = artifacts[0].workflow_run.id;
-    const chosen = selectCandidateRuns(
-      [await fetchJson(`https://api.github.com/repos/${repo}/actions/runs/${runId}`)],
-      { repo, prNumber, headBranch, headSha, currentRunId },
-    )[0];
-    if (!chosen) return finish({ ok: true, run: null, reason: `newest artifact run ${runId} refused` });
+    const artifact = artifacts[0].a;
+    const runId = artifact.workflow_run.id;
+    const chosen = await fetchJson(`https://api.github.com/repos/${repo}/actions/runs/${runId}`);
+    if (!isVerifiedPassedRun(chosen, { repo, prNumber, headBranch, headSha })) {
+      return finish({ ok: true, run: null, reason: `newest artifact run ${runId} refused` });
+    }
     return finish({
       ok: true,
-      run: { id: chosen.id, runAttempt: chosen.run_attempt, headSha: chosen.head_sha, prNumber },
-      reason: `selected PR #${prNumber} run ${chosen.id} (attempt ${chosen.run_attempt})`,
+      run: { id: chosen.id, artifactId: artifact.id, headSha: chosen.head_sha, prNumber },
+      reason: `selected PR #${prNumber} artifact ${artifact.id} (run ${chosen.id})`,
     });
   } catch (err) {
     return finish({ ok: false, run: null, reason: oneLine(err) });
@@ -169,9 +164,9 @@ export function readPassedList(filePath, { slot, expected = {}, allowNullPr = fa
     if (!hasExactKeys(data, ROOT_KEYS) || data.version !== 1) return { ok: false, entries: [], reason: 'invalid root schema' };
     if (typeof data.repository !== 'string' || !RE.repo.test(data.repository)) return { ok: false, entries: [], reason: 'invalid repository' };
     if (!(isPosInt(data.prNumber) || (allowNullPr && data.prNumber === null))) return { ok: false, entries: [], reason: 'invalid prNumber' };
-    if (typeof data.headSha !== 'string' || !RE.sha.test(data.headSha) || !isPosInt(data.runId) || !isPosInt(data.runAttempt)) return { ok: false, entries: [], reason: 'invalid run identity' };
+    if (typeof data.headSha !== 'string' || !RE.sha.test(data.headSha) || !isPosInt(data.runId)) return { ok: false, entries: [], reason: 'invalid run identity' };
     if (data.slot !== slot) return { ok: false, entries: [], reason: 'slot mismatch' };
-    for (const key of allowNullPr ? ['repository'] : ['repository', 'prNumber', 'headSha', 'runId', 'runAttempt']) {
+    for (const key of allowNullPr ? ['repository'] : ['repository', 'prNumber', 'headSha', 'runId']) {
       if (expected[key] == null || expected[key] === '' || data[key] !== expected[key]) return { ok: false, entries: [], reason: `${key} mismatch` };
     }
     if (!Array.isArray(data.entries) || data.entries.length > MAX_ENTRIES) return { ok: false, entries: [], reason: 'invalid entries array' };
@@ -240,10 +235,9 @@ function buildMetadata(slot, env) {
   const ev = env.EVENT_NAME || env.GITHUB_EVENT_NAME || '';
   const headSha = env.PR_HEAD_SHA || env.SHA || env.GITHUB_SHA || '';
   const runId = Number(env.RUN_ID || env.GITHUB_RUN_ID || 0);
-  const runAttempt = Number(env.RUN_ATTEMPT || env.GITHUB_RUN_ATTEMPT || 1);
   const prNumber = ev === 'pull_request' ? Number(env.PR_NUMBER || 0) : null;
-  if (!RE.repo.test(repo) || !RE.sha.test(headSha) || !isPosInt(runId) || !isPosInt(runAttempt)) return null;
-  return ev === 'pull_request' && !isPosInt(prNumber) ? null : { version: 1, repository: repo, prNumber, headSha, runId, runAttempt, slot };
+  if (!RE.repo.test(repo) || !RE.sha.test(headSha) || !isPosInt(runId)) return null;
+  return ev === 'pull_request' && !isPosInt(prNumber) ? null : { version: 1, repository: repo, prNumber, headSha, runId, slot };
 }
 
 export function runWithPassedTasks({
@@ -276,7 +270,7 @@ export function runWithPassedTasks({
       loadList('PR', resolve(cwd, prDir, listFileNameForSlot(slot)), {
         expected: {
           repository: repo, prNumber: Number(env.PASSED_EXPECTED_PR_NUMBER || 0),
-          headSha: env.PASSED_EXPECTED_HEAD_SHA || '', runId: expectedRunId, runAttempt: Number(env.PASSED_EXPECTED_RUN_ATTEMPT || 0),
+          headSha: env.PASSED_EXPECTED_HEAD_SHA || '', runId: expectedRunId,
         },
         allowNullPr: false,
       });
@@ -343,7 +337,7 @@ export function runWithPassedTasks({
     const summary = JSON.parse(readFileSync(join(runsDir, afterRuns[0]), 'utf8'));
     if (!Array.isArray(summary?.tasks)) throw new Error('missing tasks in summary');
     newlyPassed = summary.tasks
-      .filter((st) => st && plannedById.get(st.taskId) === st.hash && (st.execution?.exitCode === 0 || st.cache?.status === 'HIT'))
+      .filter((st) => st && plannedById.has(st.taskId) && plannedById.get(st.taskId) === st.hash && (st.execution?.exitCode === 0 || st.cache?.status === 'HIT'))
       .map((st) => ({ taskId: st.taskId, hash: st.hash, passedAt: stamp, runId: meta?.runId || 0 }));
   } catch (err) {
     summaryErr = oneLine(err);
@@ -375,7 +369,7 @@ async function main() {
     const res = await findPassedRun({ slot: opts.slot, env: process.env });
     console.log(`passed-tasks: ${res.reason}`);
     if (res.ok && res.run && process.env.GITHUB_OUTPUT) {
-      appendFileSync(process.env.GITHUB_OUTPUT, `run_id=${res.run.id}\nrun_attempt=${res.run.runAttempt}\nhead_sha=${res.run.headSha}\npr_number=${res.run.prNumber}\nartifact_name=${artifactNameForSlot(opts.slot)}\n`, 'utf8');
+      appendFileSync(process.env.GITHUB_OUTPUT, `run_id=${res.run.id}\nartifact_id=${res.run.artifactId}\nhead_sha=${res.run.headSha}\npr_number=${res.run.prNumber}\n`, 'utf8');
     }
     return;
   }

@@ -21,10 +21,10 @@ import {
   artifactNameForSlot,
   findPassedRun,
   isKnownHumanUser,
+  isVerifiedPassedRun,
   listFileNameForSlot,
   readPassedList,
   runWithPassedTasks,
-  selectCandidateRuns,
   selectMergedPr,
 } from './passed-tasks.mjs';
 
@@ -97,7 +97,6 @@ function prEnv(overrides = {}) {
     GITHUB_REPOSITORY: REPO,
     GITHUB_EVENT_NAME: 'pull_request',
     GITHUB_RUN_ID: '200',
-    GITHUB_RUN_ATTEMPT: '1',
     GITHUB_SHA: SHA_A,
     PR_NUMBER: '42',
     PR_HEAD_BRANCH: 'feat/x',
@@ -157,13 +156,14 @@ test('real Turbo: passed task is skipped on same hash, changed input runs again,
       slot: 'test-1',
       command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile: out1,
-      env: prEnv({ GITHUB_RUN_ID: '100', GITHUB_RUN_ATTEMPT: '1' }),
+      env: prEnv({ GITHUB_RUN_ID: '100' }),
     });
     assert.equal(r1.exitCode, 0);
     assert.equal(r1.skipped.length, 0);
     assert.equal(r1.ran, 2);
     assert.ok(existsSync(out1), 'first run must write passed list');
     const saved1 = JSON.parse(readFileSync(out1, 'utf8'));
+    assert.equal('runAttempt' in saved1, false, 'list must not contain runAttempt');
     assert.deepEqual(Object.keys(saved1.entries[0]).sort(), ['hash', 'passedAt', 'runId', 'taskId']);
 
     // Second run with the first run's list: both tasks have same hash -> both skipped, nothing runs.
@@ -177,7 +177,6 @@ test('real Turbo: passed task is skipped on same hash, changed input runs again,
       env: prEnv({
         GITHUB_RUN_ID: '200',
         PASSED_EXPECTED_RUN_ID: '100',
-        PASSED_EXPECTED_RUN_ATTEMPT: '1',
         PASSED_EXPECTED_HEAD_SHA: SHA_A,
         PASSED_EXPECTED_PR_NUMBER: '42',
       }),
@@ -199,7 +198,6 @@ test('real Turbo: passed task is skipped on same hash, changed input runs again,
       env: prEnv({
         GITHUB_RUN_ID: '300',
         PASSED_EXPECTED_RUN_ID: '100',
-        PASSED_EXPECTED_RUN_ATTEMPT: '1',
         PASSED_EXPECTED_HEAD_SHA: SHA_A,
         PASSED_EXPECTED_PR_NUMBER: '42',
       }),
@@ -302,7 +300,6 @@ test('real Turbo: same hash skips regardless of worker count, and expired (>7d) 
         GITHUB_RUN_ID: '200',
         VITEST_MAX_WORKERS: '2',
         PASSED_EXPECTED_RUN_ID: '100',
-        PASSED_EXPECTED_RUN_ATTEMPT: '1',
         PASSED_EXPECTED_HEAD_SHA: SHA_A,
         PASSED_EXPECTED_PR_NUMBER: '42',
       }),
@@ -321,7 +318,6 @@ test('real Turbo: same hash skips regardless of worker count, and expired (>7d) 
         GITHUB_RUN_ID: '201',
         VITEST_MAX_WORKERS: '4',
         PASSED_EXPECTED_RUN_ID: '100',
-        PASSED_EXPECTED_RUN_ATTEMPT: '1',
         PASSED_EXPECTED_HEAD_SHA: SHA_A,
         PASSED_EXPECTED_PR_NUMBER: '42',
       }),
@@ -363,7 +359,6 @@ test('real Turbo: cold run (TURBO_FORCE), docs-only and manual run ignore list a
         env: prEnv({
           GITHUB_RUN_ID: '200',
           PASSED_EXPECTED_RUN_ID: '100',
-          PASSED_EXPECTED_RUN_ATTEMPT: '1',
           PASSED_EXPECTED_HEAD_SHA: SHA_A,
           PASSED_EXPECTED_PR_NUMBER: '42',
           ...extraEnv,
@@ -389,7 +384,7 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses that f
       slot: 'test-1',
       command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
       outFile: validFile,
-      env: prEnv({ GITHUB_RUN_ID: '100', GITHUB_RUN_ATTEMPT: '1' }),
+      env: prEnv({ GITHUB_RUN_ID: '100' }),
     });
     const validObj = JSON.parse(readFileSync(validFile, 'utf8'));
 
@@ -399,7 +394,7 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses that f
       ['foreign repository', JSON.stringify({ ...validObj, repository: 'evil/repo' })],
       ['foreign PR number', JSON.stringify({ ...validObj, prNumber: 999 })],
       ['foreign runId', JSON.stringify({ ...validObj, runId: 999 })],
-      ['foreign runAttempt', JSON.stringify({ ...validObj, runAttempt: 9 })],
+      ['unexpected runAttempt field', JSON.stringify({ ...validObj, runAttempt: 1 })],
       ['foreign headSha', JSON.stringify({ ...validObj, headSha: SHA_B })],
       ['wrong slot', JSON.stringify({ ...validObj, slot: 'test-2' })],
       ['partly wrong: one bad hash in second entry', JSON.stringify({
@@ -428,7 +423,6 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses that f
           env: prEnv({
             GITHUB_RUN_ID: '200',
             PASSED_EXPECTED_RUN_ID: '100',
-            PASSED_EXPECTED_RUN_ATTEMPT: '1',
             PASSED_EXPECTED_HEAD_SHA: SHA_A,
             PASSED_EXPECTED_PR_NUMBER: '42',
           }),
@@ -444,7 +438,6 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses that f
     for (const [label, override] of [
       ['empty headSha', { PASSED_EXPECTED_HEAD_SHA: '' }],
       ['empty prNumber', { PASSED_EXPECTED_PR_NUMBER: '' }],
-      ['empty runAttempt', { PASSED_EXPECTED_RUN_ATTEMPT: '' }],
     ]) {
       const res = runWithPassedTasks({
         cwd: dir,
@@ -454,7 +447,6 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses that f
         env: prEnv({
           GITHUB_RUN_ID: '200',
           PASSED_EXPECTED_RUN_ID: '100',
-          PASSED_EXPECTED_RUN_ATTEMPT: '1',
           PASSED_EXPECTED_HEAD_SHA: SHA_A,
           PASSED_EXPECTED_PR_NUMBER: '42',
           ...override,
@@ -483,7 +475,6 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses that f
         env: prEnv({
           GITHUB_RUN_ID: '200',
           PASSED_EXPECTED_RUN_ID: '100',
-          PASSED_EXPECTED_RUN_ATTEMPT: '1',
           PASSED_EXPECTED_HEAD_SHA: SHA_A,
           PASSED_EXPECTED_PR_NUMBER: '42',
         }),
@@ -494,13 +485,42 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses that f
       rmSync(corruptPrDir, { recursive: true, force: true });
     }
 
+    // Reverse isolation: valid PR list is still used when main list is corrupt.
+    const corruptMainCache = join(dir, 'corrupt-main-cache');
+    mkdirSync(corruptMainCache, { recursive: true });
+    writeFileSync(join(corruptMainCache, listFileNameForSlot('test-1')), '{corrupt');
+    const validPrOnlyDir = mkdtempSync(join(tmpdir(), 'passed-valid-pr-'));
+    try {
+      writeFileSync(join(validPrOnlyDir, listFileNameForSlot('test-1')), JSON.stringify({
+        ...validObj,
+        entries: [validObj.entries.find((e) => e.taskId === '@t/b#test')],
+      }));
+      const res = runWithPassedTasks({
+        cwd: dir,
+        slot: 'test-1',
+        command: ['pnpm', 'exec', 'turbo', 'run', 'test', '--concurrency=2'],
+        cacheDir: corruptMainCache,
+        prDir: validPrOnlyDir,
+        env: prEnv({
+          GITHUB_RUN_ID: '200',
+          PASSED_EXPECTED_RUN_ID: '100',
+          PASSED_EXPECTED_HEAD_SHA: SHA_A,
+          PASSED_EXPECTED_PR_NUMBER: '42',
+        }),
+      });
+      assert.deepEqual(res.skipped.map((s) => s.taskId), ['@t/b#test'], 'valid PR list still skips @t/b when main list is corrupt');
+      assert.equal(res.ran, 1);
+    } finally {
+      rmSync(validPrOnlyDir, { recursive: true, force: true });
+    }
+
     // Wrong filename and symlink are refused by readPassedList directly.
     const symDir = mkdtempSync(join(tmpdir(), 'passed-sym-'));
     try {
       symlinkSync(validFile, join(symDir, listFileNameForSlot('test-1')));
       const symRes = readPassedList(join(symDir, listFileNameForSlot('test-1')), {
         slot: 'test-1',
-        expected: { repository: REPO, slot: 'test-1', prNumber: 42, headSha: SHA_A, runId: 100, runAttempt: 1 },
+        expected: { repository: REPO, slot: 'test-1', prNumber: 42, headSha: SHA_A, runId: 100 },
       });
       assert.equal(symRes.ok, false, 'symlinked list file must be refused');
 
@@ -508,7 +528,7 @@ test('broken, oversized, foreign, symlinked, or partly wrong list refuses that f
       writeFileSync(wrongName, JSON.stringify(validObj), 'utf8');
       const nameRes = readPassedList(wrongName, {
         slot: 'test-1',
-        expected: { repository: REPO, slot: 'test-1', prNumber: 42, headSha: SHA_A, runId: 100, runAttempt: 1 },
+        expected: { repository: REPO, slot: 'test-1', prNumber: 42, headSha: SHA_A, runId: 100 },
       });
       assert.equal(nameRes.ok, false, 'wrong filename must be refused');
     } finally {
@@ -541,46 +561,47 @@ test('selection point 7: every refusal one at a time', () => {
   assert.equal(selectMergedPr([makeMergedPr({ user: null })], { repo: REPO, sha: MERGE_SHA }), null, 'missing PR author');
   assert.equal(selectMergedPr([makeMergedPr(), makeMergedPr({ number: 43 })], { repo: REPO, sha: MERGE_SHA }), null, 'ambiguous multiple PRs');
 
-  // selectCandidateRuns refusals on pull_request, one at a time.
-  const prOpts = { repo: REPO, prNumber: 42, headBranch: 'feat/x', currentRunId: 200 };
-  assert.equal(selectCandidateRuns([makeRun()], prOpts).length, 1);
-  assert.equal(selectCandidateRuns([makeRun({ path: '.github/workflows/other.yml' })], prOpts).length, 0, 'wrong workflow path');
-  assert.equal(selectCandidateRuns([makeRun({ event: 'push' })], prOpts).length, 0, 'wrong event');
-  assert.equal(selectCandidateRuns([makeRun({ repository: { full_name: 'other/repo' } })], prOpts).length, 0, 'wrong repository');
-  assert.equal(selectCandidateRuns([makeRun({ head_repository: { full_name: 'fork/repo' } })], prOpts).length, 0, 'fork head_repository');
-  assert.equal(selectCandidateRuns([makeRun({ actor: { login: 'bot[bot]', type: 'Bot' } })], prOpts).length, 0, 'bot actor');
-  assert.equal(selectCandidateRuns([makeRun({ actor: null })], prOpts).length, 0, 'missing actor');
-  assert.equal(selectCandidateRuns([makeRun({ actor: { login: 'org', type: 'Organization' } })], prOpts).length, 0, 'non-User actor');
-  assert.equal(selectCandidateRuns([makeRun({ triggering_actor: { login: 'bot[bot]', type: 'Bot' } })], prOpts).length, 0, 'bot triggering_actor');
-  assert.equal(selectCandidateRuns([makeRun({ triggering_actor: null })], prOpts).length, 0, 'null triggering_actor');
+  // isVerifiedPassedRun refusals on pull_request, one at a time.
+  const prOpts = { repo: REPO, prNumber: 42, headBranch: 'feat/x' };
+  assert.equal(isVerifiedPassedRun(makeRun(), prOpts), true);
+  assert.equal(isVerifiedPassedRun(makeRun({ path: '.github/workflows/other.yml' }), prOpts), false, 'wrong workflow path');
+  assert.equal(isVerifiedPassedRun(makeRun({ event: 'push' }), prOpts), false, 'wrong event');
+  assert.equal(isVerifiedPassedRun(makeRun({ repository: { full_name: 'other/repo' } }), prOpts), false, 'wrong repository');
+  assert.equal(isVerifiedPassedRun(makeRun({ head_repository: { full_name: 'fork/repo' } }), prOpts), false, 'fork head_repository');
+  assert.equal(isVerifiedPassedRun(makeRun({ head_branch: 'feat/other' }), prOpts), false, 'wrong head_branch');
+  assert.equal(isVerifiedPassedRun(makeRun({ head_sha: 'not-a-sha' }), prOpts), false, 'invalid head_sha');
+  assert.equal(isVerifiedPassedRun(makeRun({ actor: { login: 'bot[bot]', type: 'Bot' } }), prOpts), false, 'bot actor');
+  assert.equal(isVerifiedPassedRun(makeRun({ actor: null }), prOpts), false, 'missing actor');
+  assert.equal(isVerifiedPassedRun(makeRun({ actor: { login: 'org', type: 'Organization' } }), prOpts), false, 'non-User actor');
+  assert.equal(isVerifiedPassedRun(makeRun({ triggering_actor: { login: 'bot[bot]', type: 'Bot' } }), prOpts), false, 'bot triggering_actor');
+  assert.equal(isVerifiedPassedRun(makeRun({ triggering_actor: null }), prOpts), false, 'null triggering_actor');
   const noTriggerActor = makeRun();
   delete noTriggerActor.triggering_actor;
-  assert.equal(selectCandidateRuns([noTriggerActor], prOpts).length, 0, 'missing triggering_actor refused');
-  assert.equal(selectCandidateRuns([makeRun({ id: 200 })], prOpts).length, 0, 'equal run id');
-  assert.equal(selectCandidateRuns([makeRun({ id: 201 })], prOpts).length, 0, 'higher run id');
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 99 }] })], prOpts).length, 0, 'other PR number');
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 42 }, { number: 99 }] })], prOpts).length, 0, 'mixed pull_requests refused on PR');
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [] })], prOpts).length, 0, 'empty pull_requests on PR event');
-  assert.equal(selectCandidateRuns([makeRun({ status: 'in_progress' })], prOpts).length, 0, 'incomplete run');
-  assert.equal(selectCandidateRuns([makeRun({ conclusion: 'cancelled' })], prOpts).length, 0, 'cancelled run');
-  assert.equal(selectCandidateRuns([makeRun({ conclusion: 'failure' })], prOpts).length, 1, 'failed run allowed (passed siblings)');
+  assert.equal(isVerifiedPassedRun(noTriggerActor, prOpts), false, 'missing triggering_actor refused');
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: [{ number: 99 }] }), prOpts), false, 'other PR number');
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: [{ number: 42 }, { number: 99 }] }), prOpts), false, 'mixed pull_requests refused on PR');
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: [] }), prOpts), false, 'empty pull_requests on PR event');
 
-  // selectCandidateRuns on push to main (headSha set).
+  // Run state, attempt, and current run ID do not disqualify a verified run.
+  assert.equal(isVerifiedPassedRun(makeRun({ id: 200 }), prOpts), true, 'rerun may use its own run ID');
+  assert.equal(isVerifiedPassedRun(makeRun({ run_attempt: 2 }), prOpts), true, 'attempt 2 run allowed');
+  assert.equal(isVerifiedPassedRun(makeRun({ run_attempt: undefined }), prOpts), true, 'run_attempt not required');
+  assert.equal(isVerifiedPassedRun(makeRun({ status: 'in_progress', conclusion: null }), prOpts), true, 'in-progress run allowed');
+  assert.equal(isVerifiedPassedRun(makeRun({ status: 'completed', conclusion: 'cancelled' }), prOpts), true, 'cancelled run allowed');
+  assert.equal(isVerifiedPassedRun(makeRun({ conclusion: 'failure' }), prOpts), true, 'failed run allowed (passed siblings)');
+
+  // isVerifiedPassedRun on push to main (headSha set).
   const mainOpts = { repo: REPO, prNumber: 42, headBranch: 'feat/x', headSha: SHA_A };
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [] })], mainOpts).length, 1, 'empty pull_requests allowed on merged head');
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 42 }] })], mainOpts).length, 1, 'matching pull_requests allowed on merged head');
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 42 }, { number: 99 }] })], mainOpts).length, 0, 'mixed pull_requests refused on merged head');
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: undefined })], mainOpts).length, 0, 'missing pull_requests refused on merged head');
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: '42' })], mainOpts).length, 0, 'non-array pull_requests refused on merged head');
-  assert.equal(selectCandidateRuns([makeRun({ pull_requests: [{ number: 99 }] })], mainOpts).length, 0, 'non-empty pull_requests naming another PR refused');
-  assert.equal(selectCandidateRuns([makeRun({ head_sha: SHA_B, pull_requests: [] })], mainOpts).length, 0, 'wrong head_sha refused');
-
-  // Newest run wins.
-  const picked = selectCandidateRuns([makeRun({ id: 120 }), makeRun({ id: 180 }), makeRun({ id: 150 })], prOpts);
-  assert.deepEqual(picked.map((r) => r.id), [180, 150, 120]);
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: [] }), mainOpts), true, 'empty pull_requests allowed on merged head');
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: [{ number: 42 }] }), mainOpts), true, 'matching pull_requests allowed on merged head');
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: [{ number: 42 }, { number: 99 }] }), mainOpts), false, 'mixed pull_requests refused on merged head');
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: undefined }), mainOpts), false, 'missing pull_requests refused on merged head');
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: '42' }), mainOpts), false, 'non-array pull_requests refused on merged head');
+  assert.equal(isVerifiedPassedRun(makeRun({ pull_requests: [{ number: 99 }] }), mainOpts), false, 'non-empty pull_requests naming another PR refused');
+  assert.equal(isVerifiedPassedRun(makeRun({ head_sha: SHA_B, pull_requests: [] }), mainOpts), false, 'wrong head_sha refused');
 });
 
-test('findPassedRun selects newest unexpired artifact (<=2 calls PR, <=3 main) and validates slot', async () => {
+test('findPassedRun selects newest unexpired artifact by created_at (<=2 calls PR, <=3 main) and returns artifactId', async () => {
   assert.equal(artifactNameForSlot('typecheck'), 'passed-tasks-typecheck');
   assert.equal(artifactNameForSlot('test-3'), 'passed-tasks-test-3');
   assert.throws(() => artifactNameForSlot('static'));
@@ -589,11 +610,13 @@ test('findPassedRun selects newest unexpired artifact (<=2 calls PR, <=3 main) a
     id: 500,
     name: 'passed-tasks-typecheck',
     expired: false,
+    created_at: '2026-12-30T22:00:00Z',
     workflow_run: { id: 150, head_branch: 'feat/x', head_sha: SHA_A },
     ...overrides,
   });
 
-  // PR event: queries artifacts by exact name, skips expired and current run, then fetches that ONE run (<=2 calls).
+  // Real order: IDs go down while created_at goes up (18189840140 at 22:18:04Z, 18189718389 at 22:31:47Z),
+  // in mixed order, alongside wrong name, other branch, expired, and missing/invalid created_at.
   const prUrls = [];
   const prRes = await findPassedRun({
     slot: 'typecheck',
@@ -605,14 +628,19 @@ test('findPassedRun selects newest unexpired artifact (<=2 calls PR, <=3 main) a
           ok: true,
           json: async () => ({
             artifacts: [
-              makeArtifact({ id: 700, expired: true, workflow_run: { id: 190, head_branch: 'feat/x', head_sha: SHA_A } }),
-              makeArtifact({ id: 650, workflow_run: { id: 200, head_branch: 'feat/x', head_sha: SHA_A } }),
-              makeArtifact({ id: 600, workflow_run: { id: 150, head_branch: 'feat/x', head_sha: SHA_A } }),
-              makeArtifact({ id: 400, workflow_run: { id: 120, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 18189840140, created_at: '2026-12-30T22:18:04Z', workflow_run: { id: 140, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 19000000001, created_at: '2026-12-30T23:59:00Z', name: 'passed-tasks-typecheck-other', workflow_run: { id: 195, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 19000000002, created_at: '2026-12-30T23:58:00Z', workflow_run: { id: 194, head_branch: 'feat/other', head_sha: SHA_A } }),
+              makeArtifact({ id: 19000000003, created_at: '2026-12-30T23:57:00Z', expired: true, workflow_run: { id: 193, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 19000000004, created_at: undefined, workflow_run: { id: 192, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 19000000005, created_at: 'not-a-date', workflow_run: { id: 191, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 18189718389, created_at: '2026-12-30T22:31:47Z', workflow_run: { id: 150, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 18189999999, created_at: '2026-12-30T21:00:00Z', workflow_run: { id: 120, head_branch: 'feat/x', head_sha: SHA_A } }),
             ],
           }),
         };
       }
+      // Run now reports attempt 2 even though artifact was from attempt 1.
       if (url.endsWith('/actions/runs/150')) return { ok: true, json: async () => makeRun({ id: 150, run_attempt: 2 }) };
       throw new Error(`unexpected url: ${url}`);
     },
@@ -621,7 +649,59 @@ test('findPassedRun selects newest unexpired artifact (<=2 calls PR, <=3 main) a
   assert.equal(prRes.apiCalls, 2);
   assert.match(prUrls[0], /\/actions\/artifacts\?name=passed-tasks-typecheck&per_page=100$/);
   assert.equal(prRes.run.id, 150);
-  assert.equal(prRes.run.runAttempt, 2);
+  assert.equal(prRes.run.artifactId, 18189718389);
+  assert.equal('runAttempt' in prRes.run, false);
+
+  // Artifact without valid created_at is never a candidate.
+  const noTimeRes = await findPassedRun({
+    slot: 'typecheck',
+    env: prEnv({ GITHUB_TOKEN: 'tok', GITHUB_RUN_ID: '200' }),
+    fetchImpl: async (url) => {
+      if (url.includes('/actions/artifacts')) {
+        return {
+          ok: true,
+          json: async () => ({
+            artifacts: [
+              makeArtifact({ id: 900, created_at: undefined }),
+              makeArtifact({ id: 901, created_at: '' }),
+              makeArtifact({ id: 902, created_at: 'invalid' }),
+            ],
+          }),
+        };
+      }
+      throw new Error(`must not fetch run when no valid created_at: ${url}`);
+    },
+  });
+  assert.equal(noTimeRes.ok, true);
+  assert.equal(noTimeRes.run, null);
+  assert.equal(noTimeRes.apiCalls, 1);
+
+  // Cancelled run, in-progress run, and rerun finding its own earlier list are all used.
+  for (const [label, runOverrides, currentRunId] of [
+    ['cancelled run', { id: 155, status: 'completed', conclusion: 'cancelled' }, '200'],
+    ['in-progress run', { id: 156, status: 'in_progress', conclusion: null }, '200'],
+    ['rerun using own earlier list', { id: 200, run_attempt: 2, status: 'in_progress', conclusion: null }, '200'],
+  ]) {
+    const res = await findPassedRun({
+      slot: 'typecheck',
+      env: prEnv({ GITHUB_TOKEN: 'tok', GITHUB_RUN_ID: currentRunId }),
+      fetchImpl: async (url) => {
+        if (url.includes('/actions/artifacts')) {
+          return {
+            ok: true,
+            json: async () => ({
+              artifacts: [makeArtifact({ id: 777, workflow_run: { id: runOverrides.id, head_branch: 'feat/x', head_sha: SHA_A } })],
+            }),
+          };
+        }
+        if (url.endsWith(`/actions/runs/${runOverrides.id}`)) return { ok: true, json: async () => makeRun(runOverrides) };
+        throw new Error(`unexpected url: ${url}`);
+      },
+    });
+    assert.equal(res.ok, true, label);
+    assert.equal(res.run?.id, runOverrides.id, label);
+    assert.equal(res.run?.artifactId, 777, label);
+  }
 
   // If that ONE run is refused, no list and no second run lookup.
   const refusedRes = await findPassedRun({
@@ -629,7 +709,15 @@ test('findPassedRun selects newest unexpired artifact (<=2 calls PR, <=3 main) a
     env: prEnv({ GITHUB_TOKEN: 'tok', GITHUB_RUN_ID: '200' }),
     fetchImpl: async (url) => {
       if (url.includes('/actions/artifacts')) {
-        return { ok: true, json: async () => ({ artifacts: [makeArtifact({ id: 600 }), makeArtifact({ id: 400, workflow_run: { id: 120, head_branch: 'feat/x', head_sha: SHA_A } })] }) };
+        return {
+          ok: true,
+          json: async () => ({
+            artifacts: [
+              makeArtifact({ id: 600, created_at: '2026-12-30T22:30:00Z' }),
+              makeArtifact({ id: 400, created_at: '2026-12-30T22:00:00Z', workflow_run: { id: 120, head_branch: 'feat/x', head_sha: SHA_A } }),
+            ],
+          }),
+        };
       }
       if (url.endsWith('/actions/runs/150')) return { ok: true, json: async () => makeRun({ id: 150, actor: { login: 'bot[bot]', type: 'Bot' } }) };
       throw new Error(`must not fetch second run: ${url}`);
@@ -660,8 +748,8 @@ test('findPassedRun selects newest unexpired artifact (<=2 calls PR, <=3 main) a
           ok: true,
           json: async () => ({
             artifacts: [
-              makeArtifact({ id: 700, name: 'passed-tasks-test-1', workflow_run: { id: 165, head_branch: 'feat/x', head_sha: SHA_B } }),
-              makeArtifact({ id: 600, name: 'passed-tasks-test-1', workflow_run: { id: 160, head_branch: 'feat/x', head_sha: SHA_A } }),
+              makeArtifact({ id: 700, name: 'passed-tasks-test-1', created_at: '2026-12-30T22:40:00Z', workflow_run: { id: 165, head_branch: 'feat/x', head_sha: SHA_B } }),
+              makeArtifact({ id: 600, name: 'passed-tasks-test-1', created_at: '2026-12-30T22:30:00Z', workflow_run: { id: 160, head_branch: 'feat/x', head_sha: SHA_A } }),
             ],
           }),
         };
@@ -674,6 +762,7 @@ test('findPassedRun selects newest unexpired artifact (<=2 calls PR, <=3 main) a
   assert.equal(mainRes.apiCalls, 3);
   assert.equal(calls, 3);
   assert.equal(mainRes.run.id, 160);
+  assert.equal(mainRes.run.artifactId, 600);
   assert.equal(mainRes.run.prNumber, 42);
 });
 
@@ -683,7 +772,7 @@ test('a plan this script cannot read in full, unsupported command, missing summa
   mkdirSync(binDir, { recursive: true });
   try {
     const good = { taskId: '@t/a#test', task: 'test', package: '@t/a', command: 'node a', hash: '1'.repeat(16) };
-    const passed = { version: 1, repository: REPO, prNumber: null, headSha: SHA_A, runId: 100, runAttempt: 1, slot: 'test-1', entries: [{
+    const passed = { version: 1, repository: REPO, prNumber: null, headSha: SHA_A, runId: 100, slot: 'test-1', entries: [{
       taskId: good.taskId, hash: good.hash, passedAt: Date.now(), runId: 100,
     }] };
     mkdirSync(join(dir, 'cache'));
@@ -772,6 +861,26 @@ process.exit(Number(process.env.FAKE_EXIT || 0));
     const savedForeign = JSON.parse(readFileSync(outForeign, 'utf8'));
     assert.equal(savedForeign.entries.some((e) => e.taskId === '@t/foreign#test'), false, 'unplanned task must never be written');
 
+    // Summary row without taskId and hash beside a real pass must not reach the list, and the list stays readable.
+    const outUndefRow = join(dir, 'undef-out', listFileNameForSlot('test-1'));
+    const undefRowRes = run([taskB], {
+      outFile: outUndefRow,
+      summary: {
+        tasks: [
+          { execution: { exitCode: 0 } },
+          { taskId: '@t/b#test', task: 'test', hash: '2'.repeat(16), execution: { exitCode: 0 } },
+        ],
+      },
+    });
+    assert.equal(undefRowRes.exitCode, 0);
+    const savedUndef = JSON.parse(readFileSync(outUndefRow, 'utf8'));
+    assert.deepEqual(savedUndef.entries.map((e) => e.taskId).sort(), ['@t/a#test', '@t/b#test']);
+    const rereadUndef = readPassedList(outUndefRow, {
+      slot: 'test-1',
+      expected: { repository: REPO, prNumber: 42, headSha: SHA_A, runId: 200 },
+    });
+    assert.equal(rereadUndef.ok, true, `written list must stay readable: ${rereadUndef.reason}`);
+
     // Pre-Turbo runsDir scan error falls back to exact command (Decision 3).
     rmSync(join(dir, '.turbo'), { recursive: true, force: true });
     mkdirSync(join(dir, '.turbo'), { recursive: true });
@@ -804,7 +913,7 @@ test('a list that grew to its cap keeps the newest 1,500 entries and stays reada
     mkdirSync(join(dir, '.turbo/cache'), { recursive: true });
     const at = Date.now() - 60_000;
     const entries = Array.from({ length: 3000 }, (_, i) => ({ taskId: '@t/old#test', hash: i.toString(16).padStart(16, '0'), passedAt: at + i, runId: 100 }));
-    writeFileSync(file, JSON.stringify({ version: 1, repository: REPO, prNumber: null, headSha: SHA_A, runId: 100, runAttempt: 1, slot: 'test-1', entries }));
+    writeFileSync(file, JSON.stringify({ version: 1, repository: REPO, prNumber: null, headSha: SHA_A, runId: 100, slot: 'test-1', entries }));
     const res = runWithPassedTasks({ cwd: dir, slot: 'test-1', command: ['pnpm', 'exec', 'turbo', 'run', 'test'], outFile: file, env: prEnv(), log: () => {} });
     assert.equal(res.exitCode, 0);
     const again = readPassedList(file, { slot: 'test-1', expected: { repository: REPO }, allowNullPr: true });
