@@ -162,7 +162,8 @@ describe('DetailDrawer list-leave focus (#4971)', () => {
     modalButton.focus();
     expect(document.activeElement).toBe(modalButton);
 
-    view.rerender(tree(<ListLeaveHost isInList={false} withPortalDialog />));
+    // The dialog still stands as the list is to take the focus, so only the record of the drawer tells that it was inside.
+    view.rerender(tree(<ListLeaveHost isInList={false} withPortalDialog onListLeave={() => {}} />));
     vi.runAllTimers();
     expect(document.activeElement).toBe(screen.getByTestId('list-target'));
   });
