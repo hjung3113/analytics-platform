@@ -8,6 +8,9 @@ const canTakeFocus = (element: HTMLElement | null | undefined): element is HTMLE
 
 const presses = (event: KeyboardEvent) => event.key === 'Enter' || event.key === ' ';
 
+/** Whether `target` is in what the control has open, which may stand longer than the control's row. */
+const asks = (control: HTMLElement, target: EventTarget | null) => target instanceof Node && !!openedBy(control)?.contains(target);
+
 /** The repeats of a key that is held press nothing until it is pressed anew. */
 const ignoreRepeats = (event: KeyboardEvent) => {
   if (!presses(event)) return;
@@ -41,6 +44,7 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
     const note = (target: EventTarget | null) => {
       const row = target instanceof Node && [...controls.current].find(control => control.contains(target) || openedBy(control)?.contains(target));
       if (row) { last.current = row; record(); }
+      else if (last.current && asks(last.current, target)) return;
       else if (!isFocusUnclaimed()) last.current = null;
     };
     const onFocusIn = (event: FocusEvent) => { note(event.target); };
@@ -56,7 +60,12 @@ export function useRowFocus(fallback?: RefObject<HTMLElement | null>): (control:
   }, []);
   useLayoutEffect(() => {
     const left = last.current;
-    if (left && drawn.current.some(control => !control.isConnected)) ignoreHeldPress();
+    const gone = !!left && drawn.current.some(control => !control.isConnected);
+    if (gone) ignoreHeldPress();
+    // The row left before the dialog it opened: its place counts until that dialog closes.
+    if (left && !left.isConnected && asks(left, document.activeElement)) return;
+    // Rows told apart by their place keep the pressed button, which now belongs to the next row.
+    if (gone && left.isConnected && isFocusUnclaimed() && canTakeFocus(left)) left.focus();
     if (left && !left.isConnected) {
       last.current = null;
       // The place the row left is right after the nearest row above it that still stands, so a row that moves up into a folded list

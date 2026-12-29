@@ -13,6 +13,8 @@ import { inboxRoute, triageRoute } from '../feature/voc-routes';
 const NO_VIEWS: SavedView[] = [];
 const QUERY_KEY = ['saved-views', 'voc'] as const;
 const SAVE_KEY = [...QUERY_KEY, 'create'] as const;
+/** Views whose delete has no answer yet: a second press sends nothing, also after the sidebar was closed and opened. */
+const deleting = new Set<string>();
 const SAVE_ROUTES = { 'inbox': inboxRoute, 'triage': triageRoute } as const;
 
 /**
@@ -25,8 +27,6 @@ export default function SavedViews() {
   const [name, setName] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const removeFocus = useRowFocus(inputRef);
-  /** Views being deleted, or deleted and not yet gone from the list: a second press sends nothing. */
-  const deleting = useRef(new Set<string>());
   const { data, isPending, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: ({ signal }) => fetchSavedViews('voc', signal), retry: false }, featureQueryClient);
   const views = data?.items ?? NO_VIEWS;
   const saveRoute = route !== null && route.menu.id in SAVE_ROUTES ? SAVE_ROUTES[route.menu.id as keyof typeof SAVE_ROUTES] : null;
@@ -62,9 +62,13 @@ export default function SavedViews() {
   };
 
   const remove = (view: SavedView) => {
-    if (deleting.current.has(view.id)) return;
-    deleting.current.add(view.id);
-    deleteSavedView(view.id).then(() => { void refetch(); }, (error: unknown) => { deleting.current.delete(view.id); fail(error); });
+    if (deleting.has(view.id)) return;
+    deleting.add(view.id);
+    deleteSavedView(view.id).then(() => {
+      // The row leaves with the answer; the read that follows also stops an older one that still has it.
+      featureQueryClient.setQueryData<typeof data>(QUERY_KEY, old => old && { ...old, items: old.items.filter(item => item.id !== view.id) });
+      void refetch();
+    }, fail).finally(() => { deleting.delete(view.id); });
   };
 
   const save = (event: FormEvent) => {

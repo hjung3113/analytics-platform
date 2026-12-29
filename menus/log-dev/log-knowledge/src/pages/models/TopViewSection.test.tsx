@@ -432,6 +432,17 @@ describe('focus after a successful unlink', () => {
     expect(document.activeElement).toBe(softwarePicker);
   });
 
+  it('returns to the pressed 해제 button on cancel also when the press did not focus it', async () => {
+    answer = () => linked({ links: three });
+    mount();
+    const pressed = (await screen.findAllByRole('button', { name: '해제' }, slow))[1]!;
+    expect(document.activeElement === document.body).toBe(true);
+    fireEvent.click(pressed);
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull(), slow);
+    await waitFor(() => expect(document.activeElement === pressed).toBe(true), slow);
+  });
+
   it('moves to the next 해제 button when the refresh finishes late and the user has not moved', async () => {
     answer = () => linked({ links: three });
     mount();

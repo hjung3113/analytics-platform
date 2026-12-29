@@ -22,6 +22,12 @@ function List({ rows: given, keep = false, disableOnPress = false }: { rows: str
   </div>;
 }
 
+/** Rows told apart by their place, as in a form's list. */
+function ByPlace({ rows }: { rows: string[] }) {
+  const control = useRowFocus();
+  return rows.map((row, at) => <button key={at} type="button" ref={control} aria-label={`remove ${row}`} />);
+}
+
 const button = (name: string) => screen.getByRole('button', { name });
 const focused = () => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent;
 const press = async (name: string) => { button(name).focus(); await act(async () => { fireEvent.click(button(name)); }); };
@@ -195,6 +201,28 @@ describe('useRowFocus (#5063)', () => {
   it('a press while nobody has the focus counts as the focus on that row', async () => {
     render(<List rows={['a', 'b', 'c']} />);
     await act(async () => { fireEvent.click(button('remove b')); });
+    expect(focused()).toBe('remove c');
+  });
+
+  it('a press while nobody has the focus goes to the next row also where rows are told apart by their place', async () => {
+    const view = render(<ByPlace rows={['a', 'b', 'c']} />);
+    await act(async () => { fireEvent.click(screen.getAllByRole('button')[1]!); });
+    await act(async () => { view.rerender(<ByPlace rows={['a', 'c']} />); });
+    expect(focused()).toBe('remove c');
+  });
+
+  it('goes to the next row as the dialog closes when the row left before it', async () => {
+    function Asked({ rows, asking }: { rows: string[]; asking: string | null }) {
+      const control = useRowFocus();
+      return <>{rows.map(row => <button key={row} type="button" ref={control} aria-label={`remove ${row}`} aria-controls={asking === row ? 'ask' : undefined} />)}
+        {asking && <div id="ask"><button type="button">yes</button><button type="button">no</button></div>}</>;
+    }
+    const view = render(<Asked rows={['a', 'b', 'c']} asking="b" />);
+    button('yes').focus();
+    await act(async () => { view.rerender(<Asked rows={['a', 'c']} asking="b" />); });
+    expect(focused()).toBe('yes');
+    button('no').focus();
+    await act(async () => { view.rerender(<Asked rows={['a', 'c']} asking={null} />); });
     expect(focused()).toBe('remove c');
   });
 

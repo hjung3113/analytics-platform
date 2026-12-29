@@ -195,6 +195,23 @@ it('focuses the next, previous, then list when removing middle, last and only hi
   expect(screen.getByRole('list', { name: '최근 조회 조건' })).toHaveFocus();
 });
 
+it('keeps the focus the person moved to another history row while one above it leaves', async () => {
+  let current = [entries[0]!, { id: 'mid', query: buildQuery(global, [['filter', 'm']]), schemaVersion: 1 as const, count: 1, lastAppliedAt: 2 }, entries[1]!];
+  const store = mount(true, current);
+  vi.mocked(store.list).mockImplementation(async () => current);
+  let release!: () => void;
+  vi.mocked(store.remove).mockImplementation((_, id) => new Promise<void>(resolve => { release = () => { current = current.filter(row => row.id !== id); resolve(); }; }));
+  await openHistory(userEvent.setup());
+  const first = await screen.findByRole('button', { name: '1번째 조건 삭제' });
+  act(() => first.focus());
+  fireEvent.click(first);
+  const third = screen.getByRole('button', { name: '3번째 조건 삭제' });
+  act(() => third.focus());
+  await act(async () => { release(); });
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+  expect(document.activeElement === third).toBe(true);
+});
+
 it('removes one history row while Enter is held', async () => {
   let current = [entries[0]!, { id: 'mid', query: buildQuery(global, [['filter', 'm']]), schemaVersion: 1 as const, count: 1, lastAppliedAt: 2 }, entries[1]!];
   const store = mount(true, current);

@@ -443,6 +443,24 @@ describe('delete and focus recovery', () => {
     expect(deletes()).toBe(2);
   });
 
+  it('sends no second delete from a list that was closed and opened before the answer', async () => {
+    rows = three();
+    let release!: () => void;
+    deleteGate = new Promise<void>(resolve => { release = resolve; });
+    await mount('/flow/dashboard');
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    act(() => { root!.unmount(); });
+    host!.remove();
+    await mount('/flow/dashboard');
+    await settle();
+    await act(async () => { removeButton('B')!.click(); });
+    expect(calls.filter(call => call.startsWith('DELETE'))).toHaveLength(1);
+    await act(async () => { release(); });
+    await settle();
+    expect(applyButton('B')).toBeNull();
+  });
+
   it('keeps focus the user moved to another row in the same list while delete is in flight', async () => {
     rows = three();
     let release!: () => void;
@@ -528,15 +546,15 @@ it.each([[C, B], [B, C]])('concurrent deletes settling %s then %s focus the surv
     }
   });
   expect(calls.filter(call => call.startsWith('DELETE ')).map(call => call.split('/').at(-1))).toEqual([C, B]);
-  // Both deletions fulfil before the two list snapshots land, matching the original regression.
+  // Both answers come before the list is read again: each takes its own row away, so no row stays that can no longer be deleted.
   let releaseRead!: () => void;
   getGate = new Promise<void>(resolve => { releaseRead = resolve; });
-  const originalRows = [...rows];
   await act(async () => { releases.get(first)?.(); releases.get(second)?.(); });
-  await act(async () => { featureQueryClient.setQueryData(['saved-views', 'voc'], { items: originalRows.filter(view => view.id !== first) }); });
   await settle();
   const removeButton = (name: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="저장된 보기 ${name} 삭제"]`);
-  expect(document.activeElement).toBe(removeButton(first === C ? 'B' : 'C'));
+  expect(document.activeElement).toBe(removeButton('A'));
+  expect(applyButton('B')).toBeNull();
+  expect(applyButton('C')).toBeNull();
   await act(async () => { releaseRead(); }); await settle();
   expect(document.activeElement).toBe(removeButton('A'));
   expect(applyButton('B')).toBeNull();
