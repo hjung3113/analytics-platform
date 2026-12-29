@@ -12,6 +12,22 @@ const copy = {
   leave: { ko: '변경 버리고 이동', en: 'Discard changes and leave' },
 };
 
+/** A menu item disappears when its menu closes; follow Radix's `aria-labelledby` chain out to the control that opened it. */
+function starterOf(active: Element | null): HTMLElement | null {
+  if (!(active instanceof HTMLElement) || active === document.body) return null;
+  let control: HTMLElement = active;
+  const seen = new Set<HTMLElement>();
+  for (;;) {
+    const menu: HTMLElement | null = control.closest<HTMLElement>('[role="menu"]');
+    if (!menu) return control;
+    const labelId: string | null = menu.getAttribute('aria-labelledby');
+    const trigger: HTMLElement | null = labelId ? menu.ownerDocument.getElementById(labelId) : null;
+    if (!trigger || seen.has(trigger)) return control;
+    seen.add(trigger);
+    control = trigger;
+  }
+}
+
 /** One host for every Kernel-held navigation; the Kernel alone owns the pending request. */
 export function LeaveConfirmDialog() {
   const request = useLeaveRequest();
@@ -50,8 +66,7 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
         event.preventDefault();
         // §26: the control that started the move, whatever usage `via` it carries (a link, a button, a drawer control). A
         // history move and a move nothing focused started fall back to main.
-        const active = document.activeElement;
-        opener.current = request.via !== 'history' && active instanceof HTMLElement && active !== document.body ? active : null;
+        opener.current = request.via !== 'history' ? starterOf(document.activeElement) : null;
         safe.current?.focus();
       }}
       onCloseAutoFocus={event => {
