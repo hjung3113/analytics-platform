@@ -12,13 +12,17 @@ import {
 export const SURVEY_OUTCOME_PICKER_QUERY_KEY = ['tasks', 'survey-outcome-picker'] as const;
 
 /**
- * Retires every cached Task picker list page (Create and Builder share the same key family)
- * when an exact Task read is refused, cancelling any pre-refusal in-flight list read so a
- * later unmount cannot revert the cache back to the refused row (FSC-08). Observed enabled
- * pickers start a fresh list read; new authorized list evidence is required before any row returns.
+ * Retires every cached Task picker list page for the selected Managed System (Create and Builder
+ * share the same key family) when an exact Task read is refused, cancelling any pre-refusal
+ * in-flight list read so a later unmount cannot revert the cache back to the refused row (FSC-08).
+ * Pages of other Managed Systems stay intact. Observed enabled pickers for that system start a
+ * fresh list read; new authorized list evidence is required before any row returns.
  */
-function retireOutcomeTaskPickerPages(client: QueryClient): void {
-  const queries = client.getQueryCache().findAll({ queryKey: SURVEY_OUTCOME_PICKER_QUERY_KEY });
+function retireOutcomeTaskPickerPages(client: QueryClient, systemId: string): void {
+  if (!systemId) return;
+  const queries = client.getQueryCache().findAll({
+    queryKey: [...SURVEY_OUTCOME_PICKER_QUERY_KEY, systemId],
+  });
   const toClearOnly: Query[] = [];
   const toClearAndAsk: Query[] = [];
 
@@ -52,8 +56,9 @@ function retireOutcomeTaskPickerPages(client: QueryClient): void {
  * Exact read for a user-chosen outcome Task ID (#4989).
  * The Task is shown and sent only from a finished, successful, non-placeholder read of that exact
  * ID (`staleTime: 0`). Absence from a picker list alone never clears it; a refused or failed read
- * means it is neither shown nor sent. A refused exact read also retires the Task picker list pages
- * so clearing the choice cannot expose a cached row before new authorized list evidence arrives.
+ * means it is neither shown nor sent. A refused exact read also retires the selected Managed
+ * System's Task picker list pages so clearing the choice cannot expose a cached row before new
+ * authorized list evidence arrives.
  */
 export function useSelectedOutcomeTask(
   taskId: string | null,
@@ -72,7 +77,7 @@ export function useSelectedOutcomeTask(
     staleTime: 0,
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
     behavior: withdrawOnRefusal<TaskDetailDto>(() => {
-      retireOutcomeTaskPickerPages(queryClient);
+      retireOutcomeTaskPickerPages(queryClient, options.systemId);
       return [];
     }),
   });

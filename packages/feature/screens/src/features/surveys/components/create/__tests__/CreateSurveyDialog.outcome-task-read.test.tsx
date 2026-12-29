@@ -441,7 +441,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(posts[0]).not.toHaveProperty('outcome_task_id');
   });
 
-  it('replays the exact same body and idempotency key on retry after an unknown Create result even if the Task is then refused', async () => {
+  it('omits the refused Task and keeps the same idempotency key on retry after an unknown Create result', async () => {
     const user = userEvent.setup();
     let taskRefused = false;
     const postAttempts: { body: string; key: string | null }[] = [];

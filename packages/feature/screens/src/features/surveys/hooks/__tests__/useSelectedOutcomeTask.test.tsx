@@ -14,14 +14,27 @@ import {
 } from '../useSelectedOutcomeTask';
 
 const SYSTEM_ID = surveyVisualFixture.primary_managed_system_id;
+const OTHER_SYSTEM_ID = 'ms-other-system-b';
 const OUTCOME_TASK = {
   ...linkedTask,
   primary_managed_system_id: SYSTEM_ID,
+};
+const OTHER_OUTCOME_TASK = {
+  ...linkedTask,
+  id: 'task-other-system-b',
+  display_id: 'TSK-202',
+  title: 'Other Managed System outcome task',
+  primary_managed_system_id: OTHER_SYSTEM_ID,
 };
 const OUTCOME_SURVEY = {
   ...surveyVisualFixture,
   type: 'outcome' as const,
   status: 'draft' as const,
+};
+const OTHER_OUTCOME_SURVEY = {
+  ...OUTCOME_SURVEY,
+  id: 'survey-other-system-b',
+  primary_managed_system_id: OTHER_SYSTEM_ID,
 };
 
 const json = (body: unknown, status = 200) =>
@@ -156,5 +169,128 @@ describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
     expect(
       await screen.findByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }),
     ).toBeVisible();
+  });
+
+  it('retires only the selected Managed System picker pages on 403 exact read and keeps another Managed System Builder picker usable through a 500 list failure (C32)', async () => {
+    const user = userEvent.setup();
+    let refusedSystemA = false;
+    let failListSystemB = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (refusedSystemA) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          const parsed = new URL(url, 'http://localhost');
+          const managedSystemId = parsed.searchParams.get('managed_system_id');
+          if (managedSystemId === OTHER_SYSTEM_ID) {
+            if (failListSystemB) {
+              return json({ code: 'internal.error', message: 'Temporary error' }, 500);
+            }
+            return json({ items: [OTHER_OUTCOME_TASK], page: { has_more: false } });
+          }
+          if (managedSystemId === SYSTEM_ID) {
+            return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+          }
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const systemASearchKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, SYSTEM_ID, 'search-a'] as const;
+    const systemBDefaultKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, OTHER_SYSTEM_ID, ''] as const;
+    const systemBSearchKey = [...SURVEY_OUTCOME_PICKER_QUERY_KEY, OTHER_SYSTEM_ID, 'search-b'] as const;
+    client.setQueryData(systemASearchKey, { items: [OUTCOME_TASK], page: { has_more: false } });
+    client.setQueryData(systemBSearchKey, { items: [OTHER_OUTCOME_TASK], page: { has_more: false } });
+
+    // 1. Warm Builder SurveySettings in Managed System B, then leave Builder in the same session.
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <SurveySettings
+          survey={OTHER_OUTCOME_SURVEY}
+          editable
+          outcomeTaskId={null}
+          outcomeTask={null}
+          hasOutcomeTask={false}
+          outcomeTaskLoading={false}
+          outcomeTaskLoadError={false}
+          onOutcomeTaskChange={vi.fn()}
+          onOutcomeTaskClear={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(client.getQueryData(systemBDefaultKey)).toEqual({
+      items: [OTHER_OUTCOME_TASK],
+      page: { has_more: false },
+    });
+
+    // 2. Open exact Task read for Managed System A, then lose access to A while keeping B.
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExactTaskProbe taskId={OUTCOME_TASK.id} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    refusedSystemA = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+
+    // System A's search page is retired; System B's default and search pages stay cached.
+    expect(client.getQueryCache().find({ queryKey: systemASearchKey, exact: true })).toBeUndefined();
+    expect(client.getQueryData(systemBDefaultKey)).toEqual({
+      items: [OTHER_OUTCOME_TASK],
+      page: { has_more: false },
+    });
+    expect(client.getQueryData(systemBSearchKey)).toEqual({
+      items: [OTHER_OUTCOME_TASK],
+      page: { has_more: false },
+    });
+
+    // 3. Reopen Builder in Managed System B while B's Task list has a temporary 500.
+    failListSystemB = true;
+    const onOutcomeTaskChange = vi.fn();
+    rerender(
+      <QueryClientProvider client={client}>
+        <SurveySettings
+          survey={OTHER_OUTCOME_SURVEY}
+          editable
+          outcomeTaskId={null}
+          outcomeTask={null}
+          hasOutcomeTask={false}
+          outcomeTaskLoading={false}
+          outcomeTaskLoadError={false}
+          onOutcomeTaskChange={onOutcomeTaskChange}
+          onOutcomeTaskClear={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    const picker = screen.getByRole('combobox');
+    await user.click(picker);
+    const option = screen.getByRole('option', {
+      name: new RegExp(OTHER_OUTCOME_TASK.display_id),
+    });
+    expect(option).toBeVisible();
+    await user.click(option);
+    expect(onOutcomeTaskChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: OTHER_OUTCOME_TASK.id,
+        display_id: OTHER_OUTCOME_TASK.display_id,
+        title: OTHER_OUTCOME_TASK.title,
+      }),
+    );
   });
 });
