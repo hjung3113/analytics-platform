@@ -188,7 +188,7 @@ POST /findings/:id/request-task        -> (finding, task_request, requested_task
 POST /vocs/:id/request-task            -> (voc, task_request, requested_task)        [#136]
 POST /voc-clusters/:id/request-task    -> (voc_cluster, task_request, requested_task) [#136]
 POST /survey-responses/:id/create-finding -> (survey_response, finding, generated_finding)
-POST /surveys, PATCH /surveys/:id (draft) -> (survey, task, measures_outcome_of) [#2540]
+POST /surveys, PATCH /surveys/:id (draft), PUT /surveys/:id/draft -> (survey, task, measures_outcome_of) [#2540]
 ```
 
 Direct `POST /entity-links` creation is narrower than the registered/DB tuple
@@ -248,8 +248,8 @@ response/Finding pair). FO ADR-0064 also accepts the
 source (`genericEntityLinkPairs` in the backend entity-links service).
 
 The `(survey, task, measures_outcome_of)` tuple is command-only for writes.
-`POST /surveys` and draft `PATCH /surveys/:id` own creation, replacement, and
-detachment. Generic `POST /entity-links` rejects it, and generic
+`POST /surveys`, draft `PATCH /surveys/:id` and `PUT /surveys/:id/draft` own creation, replacement, and detachment.
+Generic `POST /entity-links` rejects it, and generic
 `PATCH /entity-links/:id` detach returns the same non-disclosing `404` envelope
 as an absent link. Endpoint and workspace inventory listings include it under
 ordinary both-end visibility. Only an Outcome Survey may carry one active link;

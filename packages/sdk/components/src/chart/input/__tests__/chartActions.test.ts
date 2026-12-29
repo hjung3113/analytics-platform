@@ -3,7 +3,7 @@ import { CHART_ACTIONS, CHART_KEY_SETS, chartActionById } from '../chartActions'
 import { refusal } from '../chartBinding';
 
 describe('CHART_ACTIONS', () => {
-  it('declares the 12 actions from the controls design with ko/en labels and both sets', () => {
+  it('declares the 11 actions from the controls design with ko/en labels and both sets', () => {
     expect(CHART_ACTIONS.map((a) => a.id)).toEqual([
       'time.zoom',
       'rows.zoom',
@@ -15,7 +15,6 @@ describe('CHART_ACTIONS', () => {
       'time.zoomOut',
       'rows.taller',
       'rows.shorter',
-      'view.back',
       'view.all',
     ]);
     expect(CHART_KEY_SETS).toEqual(['ctrl', 'letters']);
@@ -51,7 +50,6 @@ describe('CHART_ACTIONS', () => {
     expect(chartActionById('time.zoomOut').defaults).toEqual({ ctrl: 'Minus', letters: 'Minus' });
     expect(chartActionById('rows.taller').defaults).toEqual({ ctrl: 'Shift+ArrowUp', letters: 'Shift+ArrowUp' });
     expect(chartActionById('rows.shorter').defaults).toEqual({ ctrl: 'Shift+ArrowDown', letters: 'Shift+ArrowDown' });
-    expect(chartActionById('view.back').defaults).toEqual({ ctrl: 'Shift+KeyZ', letters: 'Shift+KeyZ' });
     expect(chartActionById('view.all').defaults).toEqual({ ctrl: null, letters: null });
   });
 });

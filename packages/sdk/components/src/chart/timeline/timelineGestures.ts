@@ -1,7 +1,10 @@
+/** How long the wheel must rest for the next turn to be another gesture. */
+export const WHEEL_REST_MS = 150;
+
 /** The parts of a timeline a gesture can start on. The corner beside the axis is none of them. */
 export type TimelinePart = 'plot' | 'axis' | 'names';
 /** What a turn of the wheel or a drag does. The three zooms work with both; on a drag, sideways is time and up or down is the row height. */
-export type TimelineGesture = 'time.zoom' | 'rows.zoom' | 'both.zoom' | 'time.pan' | 'view.drag' | 'range.pick';
+export type TimelineGesture = 'time.zoom' | 'rows.zoom' | 'both.zoom' | 'time.pan' | 'view.drag' | 'range.pick' | 'press';
 /** The one place that says which gesture an event (a wheel turn or a press) starts; null leaves it to the page. */
 export type GestureOf = (event: WheelEvent | PointerEvent, part: TimelinePart) => TimelineGesture | null;
 
@@ -17,11 +20,4 @@ export const plainGesture: GestureOf = (event, part) => {
   if (part === 'axis') return null;
   if (isWheel(event)) return isMainKey(event) ? 'time.zoom' : null;
   return event.button === 0 && part === 'plot' ? 'view.drag' : null;
-};
-
-/** The analysis timeline: a drag picks a range. */
-export const analysisGesture: GestureOf = (event, part) => {
-  if (part === 'axis') return null;
-  if (isWheel(event)) return isMainKey(event) ? event.shiftKey ? 'rows.zoom' : 'time.zoom' : event.shiftKey ? 'time.pan' : null;
-  return event.button !== 0 || part !== 'plot' ? null : event.shiftKey ? 'view.drag' : 'range.pick';
 };
