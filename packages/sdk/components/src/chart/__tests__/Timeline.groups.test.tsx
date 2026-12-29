@@ -1140,16 +1140,24 @@ function drawnPixels(on: HTMLCanvasElement) {
   return pixels;
 }
 
-it.each([1, 1.25, 2])('C32: samples the canvas picture against the pointer at DPR %s', dpr => {
+/** The seed after `draws` more draws, so each case of a split sweep keeps the scenes it had as one run. */
+function seedAfter(seed: number, draws: number) {
+  for (let i = 0; i < draws; i++) seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed;
+}
+
+const sampledHeights = [1.5, 2.01, 4, 4.2, 8.4, 24], sampledModes = ['plain', 'open', 'folded'], sampledBars = 100;
+// One case for each height: all of them in one test pass the time limit on a slow machine.
+it.each([1, 1.25, 2].flatMap(dpr => sampledHeights.map((rowHeight, at) => ({ dpr, rowHeight, at }))))('C32: samples the canvas picture against the pointer at DPR $dpr, row height $rowHeight', ({ dpr, rowHeight, at }) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('devicePixelRatio', dpr);
   const render = vi.spyOn(renderers, 'createTimelineRenderer');
   const drawStrip = strips.drawStrip;
   const draw = vi.spyOn(strips, 'drawStrip').mockImplementation((layout, paint, frame, past, enough) =>
     drawStrip(layout, paint, frame, past, enough && (() => true)));
-  let seed = 4934;
-  for (const rowHeight of [1.5, 2.01, 4, 4.2, 8.4, 24]) for (const mode of ['plain', 'open', 'folded']) {
-    const bars = Array.from({ length: 100 }, (_, i) => {
+  let seed = seedAfter(4934, at * sampledModes.length * sampledBars);
+  for (const mode of sampledModes) {
+    const bars = Array.from({ length: sampledBars }, (_, i) => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       const start = itemAt([0, 1, 2, 14, 15], Math.floor(i / 20)) * S;
       return { start, end: start + (3 + seed % 7) * S, row: i % 20, color: 1 + (i % 3) };
@@ -1271,68 +1279,67 @@ it('opens the menu on a later copy that wins a pixel, with a fallback for a full
   expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: GUTTER + 1, y: 2 });
 });
 
-it('anchors each bar that wins a visible pixel at a point barAt gives to the same bar in seeded scenes', () => {
-  let seed = 0x4934c;
+// The four scenes of one ratio take 303 draws.
+it.each([[1, 0], [1.25, 303], [2, 606]])('anchors each bar that wins a visible pixel at a point barAt gives to the same bar in seeded scenes at DPR %s', (dpr, drawn) => {
+  let seed = seedAfter(0x4934c, drawn);
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 2 ** 32;
   };
-  for (const dpr of [1, 1.25, 2]) {
-    vi.stubGlobal('devicePixelRatio', dpr);
-    for (let trial = 0; trial < 4; trial++) {
-      const rowHeight = trial === 0 ? 4 : 4 + random() * 20;
-      const bars = Array.from({ length: 18 }, () => {
-        const start = Math.round((random() * 34 - 6) * S);
-        return { start, end: start + Math.round(random() * (random() < 0.5 ? 800 : 18 * S)), color: Math.floor(random() * 3) };
-      });
-      bars.push({ start: 423.9 * S, end: 430 * S, color: 0 }, { start: 424 * S, end: 430 * S, color: 2 });
-      // Keep a trimmed column lit beyond a covered bar's box, away from the random cluster.
-      bars.push({ start: 100 * S, end: 120 * S, color: 3 }, { start: 100 * S, end: 120 * S, color: 4 },
-        { start: 119_400, end: 120 * S, color: 3 });
-      bars.sort((a, b) => a.start - b.start);
-      const chunk = { ...edgeChunk, start: Float64Array.from(bars, b => b.start), end: Float64Array.from(bars, b => b.end), barId: (i: number) => `bar-${i}` };
-      const data = { ...edgeData, chunks: [chunk] }, rows = oneRow(bars.length), layout = layoutTimeline(data, rows);
-      const paint: TimelinePaint = {
-        palette: [
-          ...Array.from({ length: 3 }, (_, i) => ({ colorToken: 'chart-series-1' as const, label: `Color ${i}`, emphasis: random() < 0.35 })),
-          { colorToken: 'chart-series-1', label: 'Color 3', emphasis: false },
-          { colorToken: 'chart-series-1', label: 'Color 4', emphasis: true },
-        ],
-        colorOf: new Map([['k', Uint8Array.from(bars, b => b.color)]]),
-      };
-      const frame = { view: edgeTime, width: 424, height: 40, scroll: 0, rowHeight, dpr };
-      const strip = drawStrip(layout, paint, frame);
-      const winners = new Map<string, { place: BarPlace; pixels: { x: number; y: number }[] }>();
-      const find = (x: number, y: number) => { const hit = barAt(strip, x, y); return hit?.chunk.barId(hit.bar); };
-      for (let y = 0.5; y / dpr < frame.height; y++) {
-        for (let x = 0.5; x / dpr < frame.width; x++) {
-          const place = barAt(strip, x / dpr, y / dpr);
-          if (!place) continue;
-          const id = place.chunk.barId(place.bar);
-          let winner = winners.get(id);
-          if (!winner) winners.set(id, winner = { place, pixels: [] });
-          winner.pixels.push({ x: x / dpr, y: y / dpr });
-        }
+  vi.stubGlobal('devicePixelRatio', dpr);
+  for (let trial = 0; trial < 4; trial++) {
+    const rowHeight = trial === 0 ? 4 : 4 + random() * 20;
+    const bars = Array.from({ length: 18 }, () => {
+      const start = Math.round((random() * 34 - 6) * S);
+      return { start, end: start + Math.round(random() * (random() < 0.5 ? 800 : 18 * S)), color: Math.floor(random() * 3) };
+    });
+    bars.push({ start: 423.9 * S, end: 430 * S, color: 0 }, { start: 424 * S, end: 430 * S, color: 2 });
+    // Keep a trimmed column lit beyond a covered bar's box, away from the random cluster.
+    bars.push({ start: 100 * S, end: 120 * S, color: 3 }, { start: 100 * S, end: 120 * S, color: 4 },
+      { start: 119_400, end: 120 * S, color: 3 });
+    bars.sort((a, b) => a.start - b.start);
+    const chunk = { ...edgeChunk, start: Float64Array.from(bars, b => b.start), end: Float64Array.from(bars, b => b.end), barId: (i: number) => `bar-${i}` };
+    const data = { ...edgeData, chunks: [chunk] }, rows = oneRow(bars.length), layout = layoutTimeline(data, rows);
+    const paint: TimelinePaint = {
+      palette: [
+        ...Array.from({ length: 3 }, (_, i) => ({ colorToken: 'chart-series-1' as const, label: `Color ${i}`, emphasis: random() < 0.35 })),
+        { colorToken: 'chart-series-1', label: 'Color 3', emphasis: false },
+        { colorToken: 'chart-series-1', label: 'Color 4', emphasis: true },
+      ],
+      colorOf: new Map([['k', Uint8Array.from(bars, b => b.color)]]),
+    };
+    const frame = { view: edgeTime, width: 424, height: 40, scroll: 0, rowHeight, dpr };
+    const strip = drawStrip(layout, paint, frame);
+    const winners = new Map<string, { place: BarPlace; pixels: { x: number; y: number }[] }>();
+    const find = (x: number, y: number) => { const hit = barAt(strip, x, y); return hit?.chunk.barId(hit.bar); };
+    for (let y = 0.5; y / dpr < frame.height; y++) {
+      for (let x = 0.5; x / dpr < frame.width; x++) {
+        const place = barAt(strip, x / dpr, y / dpr);
+        if (!place) continue;
+        const id = place.chunk.barId(place.bar);
+        let winner = winners.get(id);
+        if (!winner) winners.set(id, winner = { place, pixels: [] });
+        winner.pixels.push({ x: x / dpr, y: y / dpr });
       }
-      expect(winners.size).toBeGreaterThan(0);
-      const onBarMenu = vi.fn<(id: string, at: { x: number; y: number }) => void>();
-      const props = { data, rows, paint, view: new TimelineViewStore({ time: edgeTime, rowHeight }), height: 80, onBarMenu };
-      const { rerender, unmount } = shown(props);
-      for (const [selectedBarId, { place, pixels }] of winners) {
-        rerender(tree({ ...props, selectedBarId }));
-        flush();
-        onBarMenu.mockClear();
-        fireEvent.contextMenu(region());
-        const anchor = onBarMenu.mock.lastCall?.[1];
-        expect(anchor && find(anchor.x - GUTTER, anchor.y), `DPR ${dpr}, scene ${trial}, ${selectedBarId}`).toBe(selectedBarId);
-        const box = barBox(layout, frame, place)!;
-        const left = Math.max(0, box.x), right = Math.min(frame.width, box.x + box.width);
-        const x = right - left > 4 ? left + 4 : (left + right) / 2, y = (Math.max(0, box.y) + Math.min(frame.height, box.y + box.height)) / 2;
-        if (find(x, y) === selectedBarId) expect(anchor).toEqual({ x: GUTTER + x, y });
-        else expect(Math.abs(anchor!.x - GUTTER - x)).toBeCloseTo(Math.min(...pixels.map(pixel => Math.abs(pixel.x - x))));
-      }
-      unmount();
     }
+    expect(winners.size).toBeGreaterThan(0);
+    const onBarMenu = vi.fn<(id: string, at: { x: number; y: number }) => void>();
+    const props = { data, rows, paint, view: new TimelineViewStore({ time: edgeTime, rowHeight }), height: 80, onBarMenu };
+    const { rerender, unmount } = shown(props);
+    for (const [selectedBarId, { place, pixels }] of winners) {
+      rerender(tree({ ...props, selectedBarId }));
+      flush();
+      onBarMenu.mockClear();
+      fireEvent.contextMenu(region());
+      const anchor = onBarMenu.mock.lastCall?.[1];
+      expect(anchor && find(anchor.x - GUTTER, anchor.y), `DPR ${dpr}, scene ${trial}, ${selectedBarId}`).toBe(selectedBarId);
+      const box = barBox(layout, frame, place)!;
+      const left = Math.max(0, box.x), right = Math.min(frame.width, box.x + box.width);
+      const x = right - left > 4 ? left + 4 : (left + right) / 2, y = (Math.max(0, box.y) + Math.min(frame.height, box.y + box.height)) / 2;
+      if (find(x, y) === selectedBarId) expect(anchor).toEqual({ x: GUTTER + x, y });
+      else expect(Math.abs(anchor!.x - GUTTER - x)).toBeCloseTo(Math.min(...pixels.map(pixel => Math.abs(pixel.x - x))));
+    }
+    unmount();
   }
 });
 
