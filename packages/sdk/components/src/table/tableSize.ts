@@ -15,6 +15,8 @@ export const TABLE_SIZE_KEY = 'platform:table-size';
 
 /** Row height of 보통 in every context today (the `min-h-8` of header and body cells, also the virtualizer's estimate). A context with another baseline changes this one number; the steps below stay relative to it. */
 export const BASE_ROW_HEIGHT = 32;
+/** Baseline of a table with `rowSize="dense"`: the 작게 step then stops at 24px, the smallest desktop target. */
+export const DENSE_ROW_HEIGHT = 28;
 type Step = { /** px added to the baseline row height. */ rowDelta: number; /** Scale for default column widths. User-resized widths are preserved. */ widthScale: number };
 export const TABLE_SIZE_STEPS: Record<TableSize, Step> = {
   small: { rowDelta: -4, widthScale: 1 },
