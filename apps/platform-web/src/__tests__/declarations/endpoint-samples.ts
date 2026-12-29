@@ -11,6 +11,7 @@ const MCC_CONTEXT = { from: SAMPLE_CONTEXT.from, to: '2026-09-25T09:30:00', sele
 export const ENDPOINT_PARAMS: Record<string, Record<string, unknown>> = {
   // Version published by the synthetic summary for this equipment and 30-minute sample.
   'mcc.bars': { from: MCC_CONTEXT.from, to: MCC_CONTEXT.to, version: 'v1-eb9e5d60' },
+  'mcc.waferLinks': { from: MCC_CONTEXT.from, to: MCC_CONTEXT.to, version: 'v1-eb9e5d60' },
   // Configuration reads: Context-resolved equipment (roomNames: ['PHOTO']), including an export below its declared cap.
   'configuration.history': { itemId: 'cfg-000000', equipment: ['PHOTO0103', 'PHOTO0105'] },
   'configuration.lending': { itemId: 'cfg-000000' },

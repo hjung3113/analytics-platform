@@ -2747,6 +2747,74 @@
     "mergeTimeDomain": false
   },
   {
+    "id": "mcc.waferLinks",
+    "menuId": "mcc",
+    "paramKeys": [
+      "from",
+      "to",
+      "version"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "selection": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "limits": {
+      "maxRows": 60000,
+      "maxEquipment": 1
+    },
+    "mergeTimeDomain": false,
+    "chunk": {
+      "maxMinutes": 30
+    },
+    "columns": {
+      "dictionary": [
+        "state",
+        "visitId"
+      ]
+    }
+  },
+  {
+    "id": "mcc.waferVisits",
+    "menuId": "mcc",
+    "paramKeys": [],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "selection": "apply"
+    },
+    "requiredContext": [
+      "time",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "limits": {
+      "maxRows": 100000,
+      "maxEquipment": 1
+    },
+    "mergeTimeDomain": false,
+    "columns": {
+      "dictionary": [
+        "lotId",
+        "enteredState",
+        "leftState"
+      ]
+    }
+  },
+  {
     "id": "metrics.catalog.export",
     "menuId": "metric-catalog",
     "paramKeys": [

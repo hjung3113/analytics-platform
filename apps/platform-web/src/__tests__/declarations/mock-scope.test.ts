@@ -25,7 +25,7 @@ const RESPONSE_FIELDS: Record<string, ReferenceFields> = {
 
 // These response contracts expose aggregates or other entities without equipment IDs.
 const NO_EQUIPMENT_IDS = new Set([
-  'mcc.summary', 'mcc.bars',
+  'mcc.summary', 'mcc.bars', 'mcc.waferLinks', 'mcc.waferVisits',
   'equipment.master.makers',
   'analytics.productivity.kpis', 'analytics.productivity.trend', 'analytics.productivity.breakdown',
   'analytics.cycle.kpi', 'analytics.cycle.trend', 'analytics.cycle.dist',
@@ -198,6 +198,25 @@ it('serves a dense 48-hour MCC summary and the same bars when an interior chunk 
   expect(full.outcome).toBe('ok');
   expect(alone.outcome).toBe('ok');
   expect(alone.data).toEqual(full.data);
+
+  const linksFull = await adapter.menuQuery({ endpoint: 'mcc.waferLinks', context, params: { from, to, version } });
+  const linksAlone = await adapter.menuQuery({ endpoint: 'mcc.waferLinks', context: { ...context, from, to }, params: { from, to, version } });
+  expect(linksFull.outcome).toBe('ok');
+  expect(linksAlone.outcome).toBe('ok');
+  expect(linksAlone.data).toEqual(linksFull.data);
+
+  const visits = await adapter.menuQuery({ endpoint: 'mcc.waferVisits', context: { ...context, from, to }, params: {} });
+  expect(visits.outcome).toBe('ok');
+
+  const barsSpec = endpointSpec('mcc.bars');
+  for (const id of ['mcc.waferLinks', 'mcc.waferVisits'] as const) {
+    const spec = endpointSpec(id);
+    expect(spec.permission).toBe(barsSpec.permission);
+    expect(spec.requiresScope).toBe(barsSpec.requiresScope);
+    expect(spec.limits?.maxEquipment).toBe(barsSpec.limits?.maxEquipment);
+    expect(spec.context).toEqual(barsSpec.context);
+    expect(spec.requiredContext).toEqual(barsSpec.requiredContext);
+  }
 }));
 
 it('requires an equipment ID in a successful motionDays scope sample', () => asRole('admin', async () => {

@@ -1,8 +1,9 @@
 import { wallClockEpochMs } from '@ap/contracts';
 import { MockRequestError, defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
-import { mcc, type MccBarRow, type MccSummaryRow } from '../endpoints';
+import { mcc, type MccBarRow, type MccSummaryRow, type MccWaferLinkRow, type MccWaferVisitRow } from '../endpoints';
 import { summarizeMccBars, type MockModule } from './summary';
 import { baseChunkVersion, mccSeed } from './version';
+import { generateMccWaferLinks, generateMccWaferVisits, type MccWaferSource } from './wafers';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -167,6 +168,14 @@ export function generateMccBars(equipment: string, from: number, to: number): Mc
   return rows.sort((a, b) => a.start - b.start || ((a.id ?? '') < (b.id ?? '') ? -1 : (a.id ?? '') > (b.id ?? '') ? 1 : 0));
 }
 
+export { generateMccWaferLinks, generateMccWaferVisits, type MccWaferSource } from './wafers';
+
+export const mccWaferSource: MccWaferSource = {
+  generateBars: generateMccBars,
+  lockCycleMs: LOCK_CYCLE,
+  usesPool: equipment => equipment === MCC_MEASURING_EQUIPMENT,
+};
+
 export const mccMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(mcc.summary, {
     handle: ({ equipment, context }): readonly MccSummaryRow[] => {
@@ -188,6 +197,31 @@ export const mccMock: readonly AnyMockEndpoint[] = [
         throw new MockRequestError('chunk params from and to must be calendar times YYYY-MM-DDTHH:mm:ss');
       }
       return generateMccBars(target.equipmentId, from, to);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.waferLinks, {
+    handle: ({ equipment, params }): readonly MccWaferLinkRow[] => {
+      const target = equipment[0];
+      if (!target) return [];
+      if (params.version !== baseChunkVersion(target.equipmentId, params.from, params.to)) {
+        throw new MockRequestError('chunk_version_changed');
+      }
+      const from = wallClockEpochMs(params.from), to = wallClockEpochMs(params.to);
+      if (from === null || to === null || from >= to) {
+        throw new MockRequestError('chunk params from and to must be calendar times YYYY-MM-DDTHH:mm:ss');
+      }
+      return generateMccWaferLinks(target.equipmentId, from, to, mccWaferSource);
+    },
+    source: 'synthetic.mcc',
+  }),
+  defineMockEndpoint(mcc.waferVisits, {
+    handle: ({ equipment, context }): readonly MccWaferVisitRow[] => {
+      const target = equipment[0];
+      if (!target || !context.from || !context.to) return [];
+      const from = wallClockEpochMs(context.from), to = wallClockEpochMs(context.to);
+      if (from === null || to === null || from >= to) return [];
+      return generateMccWaferVisits(target.equipmentId, from, to, mccWaferSource);
     },
     source: 'synthetic.mcc',
   }),
