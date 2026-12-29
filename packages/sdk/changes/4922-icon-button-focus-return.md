@@ -1,0 +1,1 @@
+| 다음 릴리스 (#4922) | `@ap/ui` | 표준 오버레이가 닫히면서 포커스를 돌려줄 때 `IconButton` 이름표를 열지 않는다. 직접 포커스를 돌려주는 오버레이에서 쓸 수 있는 `withOverlayFocusReturn`을 추가했다. | 표준 오버레이는 그대로 쓴다. 직접 복귀를 구현한 오버레이는 `withOverlayFocusReturn(document, () => opener.focus())`로 복귀를 감쌀 수 있다. |

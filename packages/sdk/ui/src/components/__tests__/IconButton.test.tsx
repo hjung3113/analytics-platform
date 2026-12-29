@@ -1,5 +1,5 @@
 import { Slottable } from '@radix-ui/react-slot';
-import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -7,9 +7,10 @@ import { renderToString } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Button, type ButtonProps } from '../Button';
 import { IconButton } from '../IconButton';
-import { Dialog, DialogContent, DialogTitle } from '../shadcn/dialog';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '../shadcn/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../shadcn/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '../shadcn/popover';
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '../shadcn/sheet';
 import { TransientOverlayScope } from '../TransientOverlayScope';
 
 const reason = '되돌릴 변경이 없습니다.';
@@ -267,6 +268,82 @@ it('lets a focused popover close on the first Escape while a pointer tag is open
   escape(input);
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(tags()).toHaveLength(0);
+});
+
+it.each(['popover', 'dialog'] as const)('gives a focused tag the first Escape inside a %s', layer => {
+  const tool = <IconButton label="Zoom">{icon}</IconButton>;
+  render(layer === 'popover'
+    ? <Popover defaultOpen><PopoverContent aria-label="Tools">{tool}</PopoverContent></Popover>
+    : <Dialog defaultOpen><DialogContent aria-describedby={undefined}><DialogTitle>Tools</DialogTitle>{tool}</DialogContent></Dialog>);
+  const button = screen.getByRole('button', { name: 'Zoom' });
+  act(() => button.focus());
+  expect(tags()).toHaveLength(1);
+  const outerCapture = vi.fn();
+  document.addEventListener('keydown', outerCapture, true);
+  try {
+    expect(escape(button)).toBe(false);
+    expect(tags()).toHaveLength(0);
+    expect(screen.getByRole('dialog', { name: 'Tools' })).toBeInTheDocument();
+    fireEvent.keyDown(button, { key: 'Escape', repeat: true });
+    expect(screen.getByRole('dialog', { name: 'Tools' })).toBeInTheDocument();
+    expect(outerCapture).not.toHaveBeenCalled();
+    fireEvent.keyUp(button, { key: 'Escape' });
+    escape(button);
+    expect(screen.queryByRole('dialog', { name: 'Tools' })).not.toBeInTheDocument();
+  } finally {
+    fireEvent.keyUp(button.isConnected ? button : document.body, { key: 'Escape' });
+    document.removeEventListener('keydown', outerCapture, true);
+  }
+});
+
+it.each(['composing', 'prevented'] as const)('leaves a focused tag open on a %s Escape', heldBy => {
+  const user = vi.fn();
+  render(<IconButton label="Zoom" onKeyDown={user}>{icon}</IconButton>);
+  const button = screen.getByRole('button', { name: 'Zoom' });
+  act(() => button.focus());
+  const key = createEvent.keyDown(button, { key: 'Escape', isComposing: heldBy === 'composing' });
+  if (heldBy === 'prevented') key.preventDefault();
+  fireEvent(button, key);
+  expect(user).toHaveBeenCalledOnce();
+  expect(tags()).toHaveLength(1);
+});
+
+it.each([
+  ['drawer', 'Escape'], ['drawer', 'Enter'], ['drawer', 'pointer'],
+  ['dialog', 'Escape'], ['dialog', 'Enter'], ['dialog', 'pointer'],
+  ['popover', 'Escape'], ['popover', 'Enter'], ['popover', 'pointer'],
+] as const)('leaves the opener tag closed after a %s closes by %s', async (layer, closeWith) => {
+  const user = userEvent.setup();
+  const outsideEscape = vi.fn();
+  const opener = <IconButton label="Open tools">{icon}</IconButton>;
+  function PopoverFixture() {
+    const [open, setOpen] = useState(false);
+    return <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{opener}</PopoverTrigger>
+      <PopoverContent aria-label="Tools"><button type="button" onClick={() => setOpen(false)}>닫기</button></PopoverContent>
+    </Popover>;
+  }
+  render(<div onKeyDown={event => {
+    if (event.key === 'Escape' && event.target === screen.getByRole('button', { name: 'Open tools', hidden: true })) outsideEscape();
+  }}>
+    {layer === 'drawer'
+      ? <Sheet><SheetTrigger asChild>{opener}</SheetTrigger><SheetContent aria-describedby={undefined}><SheetTitle>Tools</SheetTitle></SheetContent></Sheet>
+      : layer === 'dialog'
+        ? <Dialog><DialogTrigger asChild>{opener}</DialogTrigger><DialogContent aria-describedby={undefined}><DialogTitle>Tools</DialogTitle></DialogContent></Dialog>
+        : <PopoverFixture />}
+  </div>);
+  await user.tab();
+  expect(tags()).toHaveLength(1);
+  await user.keyboard('{Enter}');
+  const close = screen.getByRole('button', { name: '닫기' });
+  expect(close).toHaveFocus();
+  if (closeWith === 'pointer') await user.click(close);
+  else await user.keyboard(`{${closeWith}}`);
+  const trigger = screen.getByRole('button', { name: 'Open tools' });
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(tags()).toHaveLength(0);
+  await user.keyboard('{Escape}');
+  expect(outsideEscape).toHaveBeenCalledOnce();
 });
 
 function trackDocumentKeydowns() {
