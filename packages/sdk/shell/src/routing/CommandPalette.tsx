@@ -133,7 +133,7 @@ export function CommandPalette() {
           if (!paletteSession.isCurrent()) return;
           if (paletteSession.isSelecting()) return;
           const { opener } = paletteSession;
-          if (opener?.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
+          if (opener?.isConnected && opener !== document.body && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
           else loseFocus();
         }}>
         <DialogTitle className="sr-only">{t('goTo')}</DialogTitle>

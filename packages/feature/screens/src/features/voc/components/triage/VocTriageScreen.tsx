@@ -45,6 +45,7 @@ import { Flag } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import { VocAreaFilterSelect } from '../VocAreaFilterSelect';
+import { PanelContent } from './PanelContent';
 import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
@@ -122,13 +123,6 @@ function PanelFrame({ className, tab, children }: {
   const ref = useRef<HTMLDivElement>(null);
   useFocusHandOver(ref, tab);
   return <div ref={ref} tabIndex={-1} className={cn('outline-hidden', className)}>{children}</div>;
-}
-
-/** Draws no box of its own. Hands the focus to the panel frame when its content goes away with it. */
-function PanelContent({ children }: { children: React.ReactNode }): React.ReactElement {
-  const ref = useRef<HTMLDivElement>(null);
-  useFocusHandOver(ref);
-  return <div ref={ref} className="contents">{children}</div>;
 }
 
 export function VocTriageScreen({
@@ -657,24 +651,27 @@ export function VocTriageScreen({
           >
             <DetailPanelFullscreenContext.Provider value={{ expanded: isFullscreen, toggle }}>
               <DetailPanelReadingColumn data-testid="triage-panel-column">
+                {/* Two keys: the content that leaves has to unmount to hand the focus over. */}
                 {selectedSummary !== null ? (
-                  <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
-                    <div className="flex items-center justify-between h-toolbar px-5 border-b border-border-subtle shrink-0">
-                      <span className="font-mono text-xs text-text-muted tabular-nums">
-                        {selectedSummary.display_id}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <VocHeaderActions
-                          vocId={selectedSummary.id}
-                          displayId={selectedSummary.display_id}
-                        />
-                        <DetailPanelFullscreenToggle />
+                  <PanelContent key="summary">
+                    <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
+                      <div className="flex items-center justify-between h-toolbar px-5 border-b border-border-subtle shrink-0">
+                        <span className="font-mono text-xs text-text-muted tabular-nums">
+                          {selectedSummary.display_id}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <VocHeaderActions
+                            vocId={selectedSummary.id}
+                            displayId={selectedSummary.display_id}
+                          />
+                          <DetailPanelFullscreenToggle />
+                        </div>
                       </div>
+                      <SummaryPermissionBody data={selectedSummary} />
                     </div>
-                    <SummaryPermissionBody data={selectedSummary} />
-                  </div>
+                  </PanelContent>
                 ) : panelVoc !== null ? (
-                  <PanelContent>
+                  <PanelContent key="detail">
                     <TriagePanel
                       voc={panelVoc}
                       {...(panelDrafts !== undefined ? { panelDrafts } : {})}

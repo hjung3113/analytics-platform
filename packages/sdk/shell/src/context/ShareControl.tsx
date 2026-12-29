@@ -5,7 +5,7 @@ import { SHARE_SNAPSHOT_ID_PATTERN, type ShareSnapshotIssued } from '@ap/contrac
 import { useI18n } from '@ap/kernel';
 import { useHoldsPanels, useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { useCopyLink } from '@ap/components';
-import { Button, copyText, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Button, copyText, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, isFocusUnclaimed, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { useLatestRef } from '../latestRef';
 import { MeasuringContext } from './ContextBarLayout';
 import { buildShareLink, type ShareLinkKind } from './shareLink';
@@ -354,6 +354,7 @@ export function ShareFallback({ align = 'end', anchorRef, restoreFocus, children
     <PopoverContent align={align} collisionPadding={8} className="w-80" onFocusOutside={event => event.preventDefault()}
       onCloseAutoFocus={event => {
         event.preventDefault();
+        if (!isFocusUnclaimed()) return;
         if (anchorRef) anchorRef.current?.focus();
         else restoreFocus?.();
       }} role="dialog" aria-label={failureText}>

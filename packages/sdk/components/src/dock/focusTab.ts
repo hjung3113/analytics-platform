@@ -1,3 +1,4 @@
+import { isFocusUnclaimed } from '@ap/ui';
 import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 
@@ -42,7 +43,7 @@ function focusWhenDrawn(
     done?.(outcome);
   };
   function onFocus(event: FocusEvent) {
-    if (!isRecoveryFocus() && !ignoreFocus?.(event.target)) finish('interrupted');
+    if (!isRecoveryFocus() && !isFocusUnclaimed() && !ignoreFocus?.(event.target)) finish('interrupted');
   }
   const attempt = () => {
     if (finished) return;
@@ -176,10 +177,7 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
   };
   // The new panel's tab is the fallback only once the trigger's panel is out of sight, or the watch ends without finding the trigger.
   const covered = () => source === undefined || !hosts().some(host => shown(host));
-  const lost = () => {
-    const active = document.activeElement;
-    return active === null || active === document.body || !shown(active);
-  };
+  const lost = () => isFocusUnclaimed() || !shown(document.activeElement);
   let tries = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
@@ -190,6 +188,7 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
   };
   // Focus inside the closing menu or on the trigger (Radix returning it) is the hand-off itself; anywhere else is the user's move.
   function onFocus(event: FocusEvent) {
+    if (isFocusUnclaimed()) return;
     const target = event.target;
     if (target instanceof Element && (isTrigger(target) || target.closest('[role="menu"]'))) return;
     stop();
@@ -244,7 +243,7 @@ export function returnToGroupMenu(trigger: HTMLElement, layout: Element, panelId
   // The engine's own recovery focus moves and focus on this group's (new) menu keep the claim.
   const onFocus = (event: FocusEvent) => {
     const target = event.target;
-    if (isRecoveryFocus()) return;
+    if (isRecoveryFocus() || isFocusUnclaimed()) return;
     if (target instanceof HTMLElement && target.matches('[data-dock-group-menu]') && target.closest('[data-dock-group-actions]')?.getAttribute('data-dock-active') === panelId) return;
     release();
   };

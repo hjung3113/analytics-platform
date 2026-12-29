@@ -506,6 +506,21 @@ describe('VF follow-up area (#3426 part c)', () => {
     expect(vfFollowupCreate).toHaveBeenCalledTimes(1);
   });
 
+  it('hands focus to the review area when the recheck succeeds and its button leaves (#4819)', async () => {
+    const retry = vi.fn(async (): Promise<WriteResult> => okWrite({ followupId: 'f-replayed', state: 'queued' }));
+    setup({
+      read: () => done(makeReview({ canRequestFollowup: true })),
+      followupCreate: async () => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], message: 'timeout', retry }),
+    });
+    fireEvent.click(followups().getByRole('button', { name: '재병합 요청' }));
+    fireEvent.click(dialog().getByRole('button', { name: '요청 만들기' }));
+    const recheck = await followups().findByRole('button', { name: '같은 요청 다시 확인' });
+    recheck.focus();
+    fireEvent.click(recheck);
+    await waitFor(() => expect(followups().queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+    expect(document.activeElement === screen.getByTestId('vf-review-items')).toBe(true);
+  });
+
   it('closes confirm and forces refreshed confirmation when revision or digest changes while confirm is open', async () => {
     let phase: 'v1' | 'v2' = 'v1';
     const { vfFollowupCreate, refreshReads } = setup({

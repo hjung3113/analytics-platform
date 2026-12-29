@@ -183,6 +183,17 @@ describe('attempt diagnostics (#1815 B2)', () => {
     await userEvent.setup().click(required(screen.getAllByRole('button', { name: '규칙 필터 해제' })[0]));
     expect(t.patches).toHaveBeenLastCalledWith({ diagnosticRule: undefined, diagnostic: undefined });
   });
+  it('hands the focus from the filter button that leaves to the part that holds the list (#4819)', async () => {
+    setup({ state: { view: 'diagnostics', diagnosticRule: rule.id } });
+    const clear = required(screen.getAllByRole('button', { name: '규칙 필터 해제' })[0]);
+    clear.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: '규칙 필터 해제' })).toBeNull();
+    const held = document.activeElement;
+    expect(held?.getAttribute('tabindex')).toBe('-1');
+    expect(held?.contains(screen.getByTestId('diagnostic-list-frame'))).toBe(true);
+    expect(held?.contains(screen.getByRole('tab', { name: '진단' }))).toBe(false);
+  });
   it('shows the not-submitted state for documents: []', () => {
     setup({ list: { ...listData, documents: [], rows: [], total: 0 } });
     expect(screen.getByText('이 시도에 제출된 진단이 없습니다')).toBeVisible();

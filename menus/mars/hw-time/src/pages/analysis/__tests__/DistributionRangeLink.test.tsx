@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import type { MenuQuery } from '@ap/contracts';
 import { usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useLeaveRequest, useSavedViews, type SavedViews } from '@ap/kernel/testing';
+import { isFocusUnclaimed } from '@ap/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import type { HwTimeMotionDays, HwTimeRuns } from '../../../endpoints';
@@ -361,7 +362,7 @@ describe('the focus after a range is cleared', () => {
     act(() => { fireEvent.click(button); setPage({ drillModule: 'PM2' }); });
     await cleared();
     expect(new URLSearchParams(location.search).get('drillModule')).toBe('PM2');
-    expect([button, document.body]).toContain(document.activeElement);
+    expect(document.activeElement === button || isFocusUnclaimed()).toBe(true);
   });
 
   it('stays where it is when the button did not have it, or something else cleared the range', async () => {

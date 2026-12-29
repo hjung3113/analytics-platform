@@ -62,6 +62,7 @@
   "permission-grants-toolbar.spec.ts": 3.6,
   "popup-search-layout.spec.ts": 4.6,
   "rcc-chart-head.spec.ts": 3.3,
+  "screen-focus.spec.ts": 2.0,
   "sdk-held-surfaces-geometry.spec.ts": 1.0,
   "sdk-held-table-geometry.spec.ts": 1.9
  }

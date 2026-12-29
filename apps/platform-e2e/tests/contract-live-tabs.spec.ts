@@ -64,6 +64,72 @@ const openBeside = async (page: Page) => {
 /** Nothing in `area` is on its way any more, so a place reached now is one that lasts. */
 const loaded = (area: Locator) => expect(area.locator('[aria-busy="true"]')).toHaveCount(0);
 
+test('본문으로 건너뛰면 배치를 불러오는 중에는 안내로, 완료되면 보이는 화면으로 간다', async ({ page }, testInfo) => {
+  const panes = ['productivity-overview', 'cycle-time', 'cycle-time'].map((menuId, index) => ({
+    id: `p${index}`, previous: null,
+    screen: { menuId, params: {}, query: `?v=1&scopeId=MEM&roomNames=${index === 2 ? 'ETCH' : 'PHOTO'}&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00` },
+  }));
+  const tree = { type: 'group', panes: panes.map(pane => pane.id), active: 'p0' };
+  await page.addInitScript(board => {
+    const key = 'platform:board:v2:engineer';
+    if (!localStorage.getItem(key)) localStorage.setItem(key, board);
+  }, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '점검 배치', panes, tree, selectedPaneId: 'p0' }] }));
+  await page.goto(PRODUCTIVITY);
+  await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
+  await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true })
+    .getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
+  await expect(page.locator('[data-pane-dock]').getByRole('tab')).toHaveCount(3);
+
+  // The link moves the focus only: a step in the address of its own would carry none of the screens beside the first.
+  const skip = page.getByRole('link', { name: '본문으로 건너뛰기', exact: true });
+  const address = page.url();
+  await skip.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#platform-main')).toBeFocused();
+  expect(page.url()).toBe(address);
+  await expect(page.locator('[data-pane-dock]').getByRole('tab')).toHaveCount(3);
+
+  let releaseDock = () => {};
+  const dockReady = new Promise<void>(resolve => { releaseDock = resolve; });
+  let dockRequested = false;
+  await page.route(/\/TabDock(?:-[^/]+\.js|\.tsx)(?:\?.*)?$/, async route => {
+    dockRequested = true;
+    await dockReady;
+    await route.continue();
+  });
+  const main = page.locator('#platform-main');
+  const cover = page.locator('[data-pane-loading]');
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect.poll(() => dockRequested).toBe(true);
+    await expect(cover).toBeVisible();
+    await expect(main).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(skip).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await main.evaluate(element => element.contains(document.activeElement))).toBe(false);
+    // Read Chromium's accessibility tree, which reflects native inert behavior.
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    expect(nodes.some(node => !node.ignored && node.role?.value === 'main')).toBe(false);
+    await expect(cover).toBeFocused();
+    await evidence(page, testInfo, '배치를 불러오는 중 본문으로 건너뛰기');
+    // What the cover hides must not show through: taking it out of the picture changes no pixel.
+    const box = (await cover.boundingBox())!;
+    const covered = await page.screenshot({ clip: box, animations: 'disabled' });
+    await main.evaluate(element => { element.style.visibility = 'hidden'; });
+    const alone = await page.screenshot({ clip: box, animations: 'disabled' });
+    await main.evaluate(element => { element.style.visibility = ''; });
+    expect(covered.equals(alone)).toBe(true);
+  } finally {
+    releaseDock();
+    await cdp.detach();
+  }
+  await expect(cover).toHaveCount(0);
+  await expect(main).toBeFocused();
+  await expect(page.locator('[data-pane-dock]').getByRole('tab')).toHaveCount(3);
+});
+
 test('나란히 본 폭은 탭마다 따로이고 새로 고침 뒤에도 남는다', async ({ page }, testInfo) => {
   await openBeside(page);
   const half = await width(page, '#platform-main');
