@@ -572,7 +572,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional triggers, see comment above
   }, [plotShown, panelShown, spec, columnTimes, cells, rows, extended, active, activeSet, controlledCell, effectiveControlledKey, isOutlinedKey, plotSize, timePlot, topNSplit, topN, axisNames, cellText, valueText, unit, textWidths, shareOf, size, lang, rowFloor, themeRevision, fontGeneration, heatmapGrid, scale, validThreshold, ramp, positionTooltip, fitted]);
   useLayoutEffect(() => { liveTooltip.current = formatTooltip; }, [formatTooltip]);
-  const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}:${timePlot ?? ''}`);
+  const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   /** The engine width of the last Top N measurement. A report of that same width moved nothing: what a drawing changed comes with `finished`. */
   const measuredWidth = useRef<number>(undefined);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. */

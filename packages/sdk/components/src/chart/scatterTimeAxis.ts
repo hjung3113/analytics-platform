@@ -22,6 +22,11 @@ export function scatterTimeAxis(times: readonly number[], width = FIRST_WIDTH) {
   let ticks = timelineTicks([min, max], width, undefined);
   // One time alone gives no scale: a narrow plot takes the ticks of a wider one. Texts that then meet are left out by `hideOverlap`.
   for (let times = 2; ticks.length < 2 && times <= 4; times++) ticks = timelineTicks([min, max], width * times, undefined);
-  const texts = new Map(ticks.map(({ time, text }) => [time, text])), customValues = ticks.map(({ time }) => time);
-  return { min, max, axisTick: { customValues }, axisLabel: { customValues, hideOverlap: true, showMinLabel: undefined, showMaxLabel: undefined, formatter: (time: number) => texts.get(time) ?? '' } };
+  const customValues = ticks.map(({ time }) => time), tickTexts = ticks.map(({ text }) => text);
+  const indexByTime = new Map(customValues.map((time, index) => [time, index]));
+  // `tickTexts` is not read by ECharts; `sameDrawing` compares it so text-only width changes replace the held option.
+  return {
+    min, max, axisTick: { customValues },
+    axisLabel: { customValues, tickTexts, hideOverlap: true, showMinLabel: undefined, showMaxLabel: undefined, formatter: (time: number) => tickTexts[indexByTime.get(time) ?? -1] ?? '' },
+  };
 }

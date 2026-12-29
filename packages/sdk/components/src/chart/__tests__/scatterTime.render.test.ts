@@ -90,7 +90,15 @@ it('drops a time that is no number', () => {
   expect(draw(spec([at('2026-12-28T10:00:00'), '1798419600000' as unknown as number])).projection.rows).toHaveLength(1);
 });
 
-it.each([false, true])('ignores xUnit and xCategories on a time scatter with one diagnostic (status=%s)', withStatus => {
+const MIXED_FIELDS = [
+  { label: 'xUnit only', extra: { xUnit: 'ms' } },
+  { label: 'xCategories only', extra: { xCategories: { order: ['A', 'B'], jitter: 0 } } },
+  { label: 'xUnit and xCategories', extra: { xUnit: 'ms', xCategories: { order: ['A', 'B'], jitter: 0 } } },
+] as const;
+
+it.each(
+  MIXED_FIELDS.flatMap(({ label, extra }) => [false, true].map(withStatus => ({ label, extra, withStatus }))),
+)('ignores $label on a time scatter with one diagnostic (status=$withStatus)', ({ extra, withStatus }) => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const points = [
@@ -98,7 +106,7 @@ it.each([false, true])('ignores xUnit and xCategories on a time scatter with one
       { id: 'b', x: at('2026-12-28T12:00:01.250'), y: 2, category: 'B' },
     ];
     const clean = spec([], { points });
-    const mixed = { ...clean, xUnit: 'ms', xCategories: { order: ['A', 'B'], jitter: 0 } } as unknown as TimeScatterSpec;
+    const mixed = { ...clean, ...extra } as unknown as TimeScatterSpec;
     const expected = draw(clean), actual = draw(mixed);
     expect(error).toHaveBeenCalledTimes(1);
     expect({ min: actual.axis.min, max: actual.axis.max }).toEqual({ min: expected.axis.min, max: expected.axis.max });

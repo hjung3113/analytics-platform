@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { CustomChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
@@ -168,6 +168,69 @@ it('updates the tick text inside a declared panel when a width change keeps the 
   await waitFor(() => { expect(svgTexts()).toContain('12-28 12:00'); });
   act(() => { reports.get(state.dom!)!(200); });
   await waitFor(() => { expect(svgTexts()).toContain('12-28 12:00:00'); }, { timeout: 500 });
+});
+
+it('keeps the held option and an active brush drag inside a declared panel when a width change keeps ticks and texts', async () => {
+  const reports = new Map<Element, (width: number) => void>();
+  vi.stubGlobal('ResizeObserver', class implements ResizeObserver {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      reports.set(target, width => {
+        const box = [{ inlineSize: width, blockSize: 240 }];
+        this.callback([{ target, contentRect: new DOMRect(0, 0, width, 240), borderBoxSize: box, contentBoxSize: box, devicePixelContentBoxSize: box }], this);
+      });
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const narrow: TimeScatterSpec = {
+    ...timed,
+    points: [
+      { id: 't0', x: Date.UTC(2026, 11, 28, 11, 59, 39), y: 1 },
+      { id: 't1', x: Date.UTC(2026, 11, 28, 12, 0, 17), y: 2 },
+    ],
+  };
+  state.width = 180;
+  render(
+    <I18nProvider>
+      <DeclaredQueryPanelContext.Provider value={{ trust: null, lang: 'ko' }}>
+        <AnalysisChart chartId="scatter-panel-width-same" title="Runs" unit="s" spec={narrow} />
+      </DeclaredQueryPanelContext.Provider>
+    </I18nProvider>,
+  );
+  await act(() => vi.dynamicImportSettled());
+  const svgTexts = () => [...(state.dom?.querySelectorAll('text') ?? [])].map(node => node.textContent ?? '');
+  await waitFor(() => { expect(svgTexts()).toContain('12-28 12:00'); });
+  const chart = echarts.getInstanceByDom(state.dom!)!;
+  const brushEnd = vi.fn();
+  chart.on('brushEnd', brushEnd);
+  fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+
+  const [x0, y0] = chart.convertToPixel({ seriesIndex: 0 }, [narrow.points[0]!.x!, narrow.points[0]!.y!]) as unknown as [number, number];
+  const [x1, y1] = chart.convertToPixel({ seriesIndex: 0 }, [narrow.points[1]!.x!, narrow.points[1]!.y!]) as unknown as [number, number];
+  const pointer = (type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {
+    act(() => { chart.getZr().handler.dispatch(type, Object.assign(new MouseEvent(type, { button: 0 }), { zrX: x, zrY: y })); });
+  };
+  const brushAreas = () => (chart as unknown as { getModel: () => { getComponent: (key: string) => { areas: unknown[] } | undefined } })
+    .getModel().getComponent('brush')?.areas ?? [];
+
+  const drawsBefore = state.options.length;
+  pointer('mousedown', x0, y0);
+  pointer('mousemove', (x0 + x1) / 2, (y0 + y1) / 2);
+  expect(brushAreas()).toHaveLength(1);
+
+  act(() => { reports.get(state.dom!)!(181); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+
+  expect(state.options.length).toBe(drawsBefore);
+  expect(svgTexts()).toContain('12-28 12:00');
+  expect(brushAreas()).toHaveLength(1);
+
+  pointer('mousemove', x1, y1);
+  pointer('mouseup', x1, y1);
+  expect(brushEnd).toHaveBeenCalledTimes(1);
+  expect((brushEnd.mock.calls[0]?.[0] as { areas?: unknown[] } | undefined)?.areas).toHaveLength(1);
 });
 
 it('refuses a time scatter mixed with xUnit or xCategories while keeping plain scatter and ChartSpec assignable', () => {
