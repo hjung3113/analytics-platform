@@ -1,3 +1,4 @@
 import { defineConfig } from 'vitest/config';
+import { testLimits } from '../../tooling/test-support/test-limits.mjs';
 
-export default defineConfig({ test: { environment: 'node' } });
+export default defineConfig({ test: { ...testLimits, environment: 'node' } });
