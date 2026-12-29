@@ -721,6 +721,7 @@ describe('short period chip on the live line (#5059)', () => {
     ['of the server year', '2025', '2025-12-31T00:00:00', true],
     ['of the browser year', '2026', '2025-12-31T00:00:00', false],
     ['without a server time', '2025', null, false],
+    ['of the browser year without a server time', '2026', null, false],
   ] as const)('takes the current year from the server, not from the browser: a period %s', (_case, year, reference, short) => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T00:00:00') });
     onTestFinished(() => { vi.useRealTimers(); });
