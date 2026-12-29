@@ -84,7 +84,7 @@ export function sizeButton({ sheet, layout }: Drawing, change: (cells: readonly 
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
  * follows the same drawing. The dock sends user edits back to the frame.
  */
-export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaximized, onArrange, onWork, onClose }: {
+export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaximized, onArrange, onWork, onClose, onShown }: {
   /** The tab this draws, for as long as it is mounted, and the one that the page has shown since its last commit. */
   tab: string | null; shownTab: RefObject<string | null>;
   drawing: Drawing;
@@ -95,8 +95,10 @@ export function TabDock({ tab, shownTab, drawing, menus, working, hidden, onMaxi
   onWork: (pane: string) => void;
   /** `onWritten` runs once the close is accepted and in the address. */
   onClose: (pane: string, onWritten?: () => void) => void;
+  onShown?: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { onShown?.(); });
   const { lang, tx } = useI18n();
   const text = TEXT[lang];
   const { registry, canOpen } = useHostPlatformSelector(({ registry, canOpen }) => ({ registry, canOpen }), 'shallow');

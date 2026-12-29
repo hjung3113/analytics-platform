@@ -14,6 +14,14 @@ it.each([[false, 'platform-main'], [true, '']])('a lost focus waits for the list
   const { result } = renderHook(() => usePanes({ area, working: '', mainTab, owner: "owner", arranged: { tab: null, sides: null, share: 50, dock: null }, covered: false, gaveUp: false, page }));
   act(() => { result.current.loseFocus(); });
   expect(document.activeElement?.id).toBe(id);
+
+  const { shown } = result.current;
+  if (shown?.kind === 'pair' || shown === null) {
+    // @ts-expect-error A concealed pair has no splitter.
+    void (() => shown.splitter);
+    // @ts-expect-error A concealed pair cannot stack.
+    void (() => shown.stacked);
+  }
 });
 
 it('waits for the requested pair before giving up a lost focus', () => {
@@ -24,7 +32,7 @@ it('waits for the requested pair before giving up a lost focus', () => {
     covered: false, gaveUp: false, page: true,
   }), { initialProps: { mainTab: address([]), confirmed: false } });
   rerender({ mainTab: address([{ id: 'x' }]), confirmed: false });
-  expect(result.current.inFront).toEqual(['']);
+  expect(Object.keys(result.current.shown?.places ?? {}).filter(pane => result.current.shown?.places[pane]?.visible)).toEqual(['']);
   act(() => { result.current.loseFocus(); });
   expect(document.activeElement?.id).toBe('');
   rerender({ mainTab: address([{ id: 'x' }]), confirmed: true });

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { useMainTabOptional } from '@ap/kernel/host';
 import { groupsOf } from '../../board/boardDockTree';
@@ -27,6 +27,8 @@ function placesOfSheet(sheet: Sheet, narrow: boolean, working: string): PanePlac
   }
   return out;
 }
+
+vi.mock('../ShellBoundary', () => ({ ShellBoundary: ({ children }: { children: ReactNode }) => children }));
 
 vi.mock('../TabDock', async () => ({
   ...(await import('../tabDrawing')),
@@ -92,8 +94,9 @@ function Harness({ step, arranged, working, log, owner = "owner", gaveUp = false
   gaveUp?: boolean;
 }) {
   const area = useRef<HTMLDivElement>(null);
+  const shownTab = useRef(step.tab);
   const panes = usePanes({
-    area, working,
+    area, working, shownTab, menuId: 'main',
     mainTab: makeMainTab(step.tab, step.sideIds),
     arranged,
     page: true,
@@ -103,30 +106,20 @@ function Harness({ step, arranged, working, log, owner = "owner", gaveUp = false
   });
 
   useLayoutEffect(() => {
-    const pair = panes.pair;
+    const { shown } = panes;
+    const ids = [MAIN_PANE, ...step.sideIds];
     log.push({
-      kind: panes.kind, loading: panes.loading, inFront: [...panes.inFront],
-      share: pair?.share,
-      places: [MAIN_PANE, ...step.sideIds].map(panes.placeOf),
+      kind: shown?.kind ?? 'one', loading: panes.loading,
+      inFront: ids.filter(pane => shown?.places[pane]?.visible),
+      share: shown?.kind === 'pair' ? shown.share : undefined,
+      places: ids.map(pane => shown?.places[pane]),
     });
   });
 
-  const Dock = panes.dock?.Dock;
   return <div ref={element => {
     area.current = element;
     if (element) element.getBoundingClientRect = () => new DOMRect(0, 0, stubNarrow ? 500 : 1208, 700);
-  }}>{Dock && <Dock
-    tab={step.tab}
-    shownTab={{ current: step.tab }}
-    drawing={panes.dock!.drawing}
-    menus={[MAIN_PANE, ...step.sideIds].map(pane => ({ pane, menuId: pane }))}
-    working={working}
-    hidden={false}
-    onMaximized={panes.onMaximized}
-    onArrange={() => {}}
-    onWork={() => {}}
-    onClose={() => {}}
-  />}</div>;
+  }}>{panes.dock}</div>;
 }
 
 beforeAll(async () => {

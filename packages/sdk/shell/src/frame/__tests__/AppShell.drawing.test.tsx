@@ -1,4 +1,5 @@
 import { Profiler, useContext, type ContextType } from 'react';
+import { PlatformPageOneLineHead } from '@ap/components';
 import { testSavedView } from '@ap/kernel/testing';
 import { OpenApprovalReview } from '../../saved-view/approvalReview';
 import { REVIEW_PARTS } from '../../saved-view/reviewParts';
@@ -10,7 +11,7 @@ import * as shell from '../../tabs/__tests__/test-support';
 import { tabDockModule } from '../usePanes';
 import type { PanePlaces } from '../../tabs/menuPick';
 
-const probe = vi.hoisted(() => ({ shellCommits: 0, reports: [] as PanePlaces[], holdList: false, breakDock: false, breakForPane: null as string | null, releaseList: undefined as (() => void) | undefined }));
+const probe = vi.hoisted(() => ({ shellCommits: 0, reports: [] as PanePlaces[], holdList: false, breakDock: false, breakForPane: null as string | null, releaseList: undefined as (() => void) | undefined, strip: null as { stacked: boolean; inFront: readonly string[] } | null }));
 vi.mock('../usePanes', async importOriginal => {
   const actual = await importOriginal<typeof import('../usePanes')>();
   const { useLayoutEffect } = await import('react');
@@ -29,6 +30,10 @@ vi.mock('../../tabs/WindowTabs', async importOriginal => {
       if (probe.holdList) probe.releaseList = () => { tell(next); };
       else tell(next);
     }, [tell]);
+    React.useLayoutEffect(() => {
+      probe.strip = { stacked: props.stacked, inFront: props.inFront };
+      return () => { probe.strip = null; };
+    });
     return <actual.LiveTabs {...props} onArranged={onArranged} />;
   } };
 });
@@ -662,10 +667,24 @@ function recordDrawing() {
     id: card.id,
     hidden: Boolean(card.hidden) || !!card.querySelector(':scope > *[hidden]:not([data-side-scroll])') && card.id === MAIN_CARD_ID,
     place: card.className,
+    inert: card.inert || card.hasAttribute('inert'),
+    working: card.getAttribute('data-working'),
+    label: card.getAttribute('aria-label'),
+    corner: !!card.querySelector('[data-pane-maximize]'),
+    oneLine: card.querySelector('[data-test-one-line]')?.getAttribute('data-test-one-line'),
     box: ['left', 'top', 'width', 'height'].map(edge => card.style.getPropertyValue(`--pane-${edge}`)),
     mounted: !!card.querySelector('input'),
   }));
+  const area = document.querySelector<HTMLElement>('[data-board-window-area]');
   commits?.push({
+    floor: !!area?.classList.contains('bg-surface-pane-floor'),
+    stack: !!area?.classList.contains('flex-col'),
+    basis: area?.style.getPropertyValue('--split-basis'),
+    splitter: !!area?.querySelector('[role="separator"][aria-controls="platform-main"]'),
+    notice: !!document.querySelector('[data-shell-boundary]'),
+    loading: !!area?.querySelector('[data-pane-loading]'),
+    strip: probe.strip,
+    focus: document.activeElement?.closest('#platform-main, [data-side-screen]')?.id,
     dockHidden: root ? Boolean(root.hidden) : undefined,
     groups: groups.map(element => ({
       element,
@@ -679,10 +698,18 @@ function recordDrawing() {
   });
 }
 type Commit = {
+  floor: boolean;
+  stack: boolean;
+  basis: string | undefined;
+  splitter: boolean;
+  notice: boolean;
+  loading: boolean;
+  strip: typeof probe.strip;
+  focus: string | undefined;
   dockHidden: boolean | undefined;
   groups: { element: HTMLElement; hidden: boolean; tabs: { id?: string; pane?: string; active: boolean }[] }[];
   handles: (string | null)[];
-  cards: { id: string; hidden: boolean; place: string; box: string[]; mounted: boolean }[];
+  cards: { id: string; hidden: boolean; place: string; box: string[]; mounted: boolean; inert: boolean; working: string | null; label: string | null; corner: boolean; oneLine: string | null | undefined }[];
 };
 let commits: Commit[] | undefined;
 afterEach(() => { commits = undefined; });
@@ -712,6 +739,26 @@ function expectMatchingDrawing(log: Commit[], keep: string[] = []) {
     }
     if (!dockHidden) for (const id of keep) expect(visible.some(card => card.id === id)).toBe(true);
   }
+}
+
+function expectConcealed(commit: Commit) {
+  expect(commit.floor).toBe(false);
+  expect(commit.stack).toBe(false);
+  expect(commit.basis).toBe('');
+  expect(commit.splitter).toBe(false);
+  expect(commit.dockHidden).not.toBe(false);
+  for (const card of commit.cards) {
+    if (card.id !== MAIN_CARD_ID) {
+      expect(card.hidden).toBe(true);
+      expect(card.inert).toBe(true);
+    } else if (!commit.loading) expect(card.hidden).toBe(true);
+    expect(card.place).not.toContain('border-border-pane');
+    expect(card.box.every(value => !value)).toBe(true);
+    expect(card.working).toBeNull();
+    expect(card.corner).toBe(false);
+  }
+  expect(commit.cards.find(card => card.id === MAIN_CARD_ID)?.label).toBeNull();
+  if (commit.strip) expect(commit.strip).toEqual({ stacked: false, inFront: [] });
 }
 
 it.each([12, 13, 15, 19, 21, 24, 29, 42])('row %i draws dock chrome and cards together in each Shell commit', async row => {
@@ -768,7 +815,10 @@ it.each([[500, 500, false], [500, 1208, false], [1208, 500, false], [1208, 1208,
     };
     commits.length = 0;
     const close = await review();
-    for (const commit of commits) expectOriginalGroups(commit);
+    for (const commit of commits) {
+      expectOriginalGroups(commit);
+      expectConcealed(commit);
+    }
     deferObserver = true;
     resize(0);
     width = after;
@@ -777,7 +827,16 @@ it.each([[500, 500, false], [500, 1208, false], [1208, 500, false], [1208, 1208,
     expectMatchingDrawing(commits);
     const exposed = commits.filter(commit => commit.dockHidden === false);
     expect(exposed.length).toBeGreaterThan(0);
-    for (const commit of exposed) expect(commit.groups).toHaveLength(after === 500 ? 1 : 3);
+    for (const commit of commits) {
+      if (commit.dockHidden) expectConcealed(commit);
+      else {
+        expect(commit.groups).toHaveLength(after === 500 ? 1 : 3);
+        expect(commit.floor).toBe(true);
+        expect(commit.splitter).toBe(false);
+        expect(commit.handles).toHaveLength(after === 500 || maximize ? 0 : 2);
+        expect(commit.strip?.inFront).toEqual(commit.cards.filter(card => !card.hidden).map(card => card.id === MAIN_CARD_ID ? '' : card.id.slice('platform-side-'.length)));
+      }
+    }
     if (before === after) {
       for (const commit of commits) expectOriginalGroups(commit);
     }
@@ -869,4 +928,116 @@ it('restores the previous drawing when only the incoming dock throws', async () 
   probe.breakForPane = null;
   await userEvent.click(retry);
   await waitFor(() => { expect(side('new')).toBeVisible(); });
+});
+
+it.each([[1208, 1208], [1208, 500], [500, 1208]])(
+  'keeps pair chrome with its cards through review from %i to %i', async (before, after) => {
+    commits = [];
+    const review = reviewer();
+    const drawReview = shell.inPage.draw;
+    function HeadProbe() {
+      return <span data-test-one-line={useContext(PlatformPageOneLineHead)} />;
+    }
+    shell.inPage.draw = name => <>{drawReview?.(name)}<HeadProbe /></>;
+    width = before;
+    seed(split(group(['p0']), group(['s1'])), ['s1']);
+    await waitFor(() => { expect(side('s1')).toBeVisible(); });
+    commits.length = 0;
+    await waitFor(() => { expect(probe.strip?.inFront).toEqual(['', 's1']); });
+    if (before === 1208) await screen.findByRole('separator', { name: '두 화면 너비 조절' });
+    const mainNote = screen.getByRole<HTMLInputElement>('textbox', { name: 'a note' });
+    const sideNote = await screen.findByRole<HTMLInputElement>('textbox', { name: 'b note' });
+    fireEvent.change(mainNote, { target: { value: 'first draft' } });
+    fireEvent.change(sideNote, { target: { value: 'side draft' } });
+    const ports = [first(), side('s1').querySelector<HTMLElement>('[data-side-scroll]')!];
+    const offsets = [90, 65];
+    ports.forEach((port, index) => { port.scrollTop = offsets[index]; fireEvent.scroll(port); });
+    commits.length = 0;
+    const close = await review();
+    // Simulate the browser clamping the scrollports when their contents are hidden.
+    ports.forEach(port => { port.scrollTop = 0; fireEvent.scroll(port); });
+    resize(after);
+    fireEvent.click(close);
+    await shell.settle();
+    expect(commits.some(commit => commit.floor)).toBe(true);
+    expect(commits.some(commit => !commit.floor)).toBe(true);
+    for (const commit of commits) {
+      const visible = commit.cards.every(card => !card.hidden);
+      if (!visible) expectConcealed(commit);
+      expect(commit.floor).toBe(visible);
+      expect(Boolean(commit.basis)).toBe(visible);
+      expect(commit.stack).toBe(visible && after === 500);
+      expect(commit.splitter).toBe(visible && after === 1208);
+      expect(commit.loading).toBe(false);
+      if (visible) expect(commit.strip).toEqual({ stacked: after === 500, inFront: ['', 's1'] });
+      for (const card of commit.cards) {
+        expect(card.place.includes('border-border-pane')).toBe(visible);
+        expect(card.oneLine).toBe(String(visible));
+      }
+    }
+    expect(ports.map(port => port.scrollTop)).toEqual(offsets);
+    expect(mainNote).toHaveValue('first draft');
+    expect(sideNote).toHaveValue('side draft');
+    await act(async () => { addThird(); });
+    await waitFor(() => { expect(dock()).toBeTruthy(); });
+    expect(ports.map(port => port.scrollTop)).toEqual(offsets);
+  },
+);
+
+it.each([false, true])('leaves a cold dock failure behind on Back, then opens a dock (%s)', async nextDock => {
+  commits = [];
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  probe.breakDock = true;
+  // The ordering of these entries is what a reload of a dock opened from one screen sees.
+  const replace = history.replaceState.bind(history);
+  const replaceState = vi.spyOn(history, 'replaceState').mockImplementationOnce((state, unused, url) => {
+    replace({ ...state, apTab: { ...state.apTab, side: [] } }, unused, url);
+    history.pushState({ ...state, apIdx: 1 }, unused, url);
+  });
+  seed(split(group(['p0', 's1']), group(['s2'])), ['s1', 's2']);
+  replaceState.mockRestore();
+  await screen.findByRole('button', { name: '다시 시도' });
+  commits.length = 0;
+  await shell.go(() => history.back());
+  expect(first()).toBeVisible();
+  expect(side('s1')).toBeNull();
+  probe.breakDock = false;
+  await act(async () => {
+    pushSides([{ id: 'new', screen: address('b') }, ...(nextDock ? [{ id: 's2', screen: address('c') }] : [])]);
+    shell.main.sideFocus.ask('new');
+  });
+  expect(commits.every(commit => !commit.notice)).toBe(true);
+  for (const commit of commits) {
+    if (commit.focus === 'platform-side-new') expect(commit.cards.find(card => card.id === commit.focus)?.hidden).toBe(false);
+  }
+  expectMatchingDrawing(commits);
+  expect(side('new')).toBeVisible();
+  expect(document.activeElement).toBe(side('new'));
+  expect(shell.main.focusRequest).toBeNull();
+});
+
+it('shows a loading cover until a cold dock download fails, then shows its retry beside one screen', async () => {
+  commits = [];
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const status = vi.spyOn(tabDockModule, 'status').mockReturnValue({ status: 'loading' });
+  const view = seed(split(group(['p0']), group(['s1']), group(['s2'])), ['s1', 's2']);
+  await waitFor(() => { expect(first().querySelector('[inert] input')).toBeTruthy(); });
+  expect(commits.some(commit => commit.cards.find(card => card.id === MAIN_CARD_ID)?.mounted)).toBe(true);
+  expect(commits.length).toBeGreaterThan(0);
+  for (const commit of commits) {
+    expectConcealed(commit);
+    expect(commit.loading).toBe(true);
+    expect(commit.notice).toBe(false);
+  }
+  commits.length = 0;
+  status.mockReturnValue({ status: 'failed', error: new Error('fixture dock download failed') });
+  view.rerender(<Profiler id="shell" onRender={recordDrawing}>{shell.app()}</Profiler>);
+  await screen.findByRole('button', { name: '다시 시도' });
+  for (const commit of commits) {
+    expect(commit.loading).toBe(false);
+    expect(commit.dockHidden).toBeUndefined();
+    expect(commit.floor).toBe(false);
+    expect(commit.cards.filter(card => !card.hidden).map(card => card.id)).toEqual([MAIN_CARD_ID]);
+    if (commit.strip) expect(commit.strip.inFront).toEqual(['']);
+  }
 });

@@ -691,6 +691,72 @@ test.describe('06 §21 저장된 뷰', () => {
     await expect(first).toBeHidden();
   });
 
+  test('두 화면에서 승인 검토를 여닫으며 폭을 바꿔도 너비 손잡이가 화면보다 먼저 나오지 않는다 (#4978)', async ({ page }) => {
+    const name = 'E2E 두 화면 폭';
+    const group = (id: string) => ({ type: 'group', panes: [id], active: id });
+    const panes = ['cycle-time', 'productivity-overview'].map((menuId, i) => ({ id: `p${i}`, previous: null, screen: { menuId, params: {}, query: `?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}` } }));
+    await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
+      JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '두 칸', panes, selectedPaneId: 'p0', tree: { type: 'branch', dir: 'row', sizes: [50, 50], children: [group('p0'), group('p1')] } }] }));
+    const first = page.locator('#platform-main');
+    const side = page.locator('[data-side-screen]');
+    const handle = page.getByRole('separator', { name: '두 화면 너비 조절', exact: true });
+    const review = page.getByRole('region', { name: '승인 검토' });
+    await signInAs(page, 'engineer');
+    await openCycle(page);
+    await saveShared(page, name, { official: true });
+    await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
+    await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^두 칸,.*새 탭에서 열기$/ }).click();
+    await expect(side).toBeVisible();
+    await expect(handle).toBeVisible();
+    await page.evaluate(() => {
+      const seen = { handles: 0, alone: 0 };
+      Object.assign(window, { seen });
+      const isHandle = (node: Node) => node instanceof HTMLElement && node.matches('[data-board-window-area] > *') && (node.matches('[role="separator"]') || node.querySelector(':scope > [role="separator"]') !== null);
+      new MutationObserver(records => {
+        for (const { addedNodes } of records) seen.handles += [...addedNodes].filter(node => (node instanceof HTMLElement && node.matches('[role="separator"]')) || isHandle(node)).length;
+      }).observe(document.body, { subtree: true, childList: true });
+      const look = () => {
+        const cards = document.querySelector('[data-side-screen]');
+        const separator = document.querySelector('[data-board-window-area] [role="separator"][aria-controls="platform-main"]');
+        if (separator && !cards?.getClientRects().length) seen.alone += 1;
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const seen = () => page.evaluate(() => (window as unknown as { seen: { handles: number; alone: number } }).seen);
+    const openReview = async () => {
+      await first.getByRole('button', { name: '더보기', exact: true }).first().click();
+      await page.getByRole('group', { name: '기타 페이지 동작', exact: true }).getByRole('button', { name: '조회 조건 동작', exact: true }).click();
+      await page.getByRole('menuitem', { name: '뷰 선택', exact: true }).click();
+      const dialog = await openManagement(page);
+      await dialog.getByRole('radio', { name: '승인 대기' }).click();
+      await dialog.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+      await dialog.getByRole('button', { name: '검토 열기' }).click();
+      await expect(reviewScreen(page)).toBeVisible();
+      await expect(handle).toHaveCount(0);
+    };
+    const closeReview = async () => {
+      await review.getByRole('button', { name: /닫기/ }).press('Enter');
+      await expect(review).toHaveCount(0);
+      await expect(side).toBeVisible();
+      await expect(first).toBeVisible();
+    };
+
+    await openReview();
+    await page.setViewportSize({ width: 700, height: 900 });
+    const before = (await seen()).handles;
+    await closeReview();
+    await expect(handle).toHaveCount(0);
+    expect((await seen()).handles).toBe(before);
+    await openReview();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await closeReview();
+    await expect(handle).toBeVisible();
+    await openReview();
+    await closeReview();
+    await expect(handle).toBeVisible();
+    expect((await seen()).alone).toBe(0);
+  });
   test('최대화한 채 연 승인 검토를 좁은 창에서 닫아도 다른 화면이 잠깐 나오지 않는다 (#4978)', async ({ page }) => {
     const name = 'E2E 폭';
     const group = (id: string) => ({ type: 'group', panes: [id], active: id });
