@@ -808,8 +808,8 @@ it('restores the previous drawing when only the incoming dock throws', async () 
   await waitFor(() => { expect(side('new')).toBeVisible(); });
 });
 
-it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window refocus', 'Tab', 'right button then Tab', 'click with Shift held', 'late keyboard focus', 'request'])(
-  'scrolls on focus according to the last input or shell request: %s', async action => {
+it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window refocus', 'Tab', 'request'])(
+  'moves the area only for a focus that the shell was asked to give: %s', async action => {
     shell.inPage.draw = name => name === 'a' && <>
       <label htmlFor="focus-field">Focus field</label>
       <input id="focus-field" />
@@ -823,7 +823,6 @@ it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window 
     Object.defineProperties(area, { clientWidth: { value: 1148 }, scrollWidth: { value: 1400 } });
     const field = screen.getByLabelText('Focus field');
     vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-      if (action === 'right button then Tab' && this === field) return new DOMRect(100 - area.scrollLeft, 0, 80, 24);
       return this === first() ? new DOMRect(80 - area.scrollLeft, 0, 338, 700) : new DOMRect(0, 0, geometry.width, 700);
     });
     area.scrollLeft = 200;
@@ -835,10 +834,6 @@ it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window 
       act(() => { field.focus(); });
     } else if (action === 'sibling focus') {
       pointer(screen.getByRole('button', { name: 'Focus sibling' }), 'pointerdown');
-    } else if (action === 'click with Shift held') {
-      pointer(area, 'pointerdown');
-      fireEvent.keyDown(area, { key: 'Shift', repeat: true });
-      act(() => { field.focus(); });
     } else if (action === 'label click') {
       const label = screen.getByText('Focus field');
       pointer(label, 'pointerdown');
@@ -854,11 +849,9 @@ it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window 
       fireEvent.keyDown(area, { key: 'Tab' });
       fireEvent.blur(window);
       act(() => { field.focus(); });
-    } else if (action === 'Tab' || action === 'right button then Tab' || action === 'late keyboard focus') {
-      const target = action === 'Tab' ? field : area;
-      pointer(target, 'pointerdown', action === 'Tab' ? 0 : 2);
-      fireEvent.keyDown(target, { key: 'Tab' });
-      if (action === 'late keyboard focus') await shell.settle();
+    } else if (action === 'Tab') {
+      // The browser shows what Tab reaches. jsdom scrolls nothing, so a move here would be the shell's.
+      fireEvent.keyDown(area, { key: 'Tab' });
       act(() => { field.focus(); });
     } else {
       pointer(area, 'pointerdown');
@@ -867,13 +860,7 @@ it.each(['right button', 'sibling focus', 'label click', 'toast close', 'window 
     }
     await shell.settle();
     if (action !== 'request' && action !== 'toast close') expect(field).toHaveFocus();
-    if (action === 'right button then Tab') {
-      const { left, right } = field.getBoundingClientRect();
-      expect(left).toBeGreaterThanOrEqual(0);
-      expect(right).toBeLessThanOrEqual(area.clientWidth);
-    } else {
-      expect(area.scrollLeft).toBe(['Tab', 'late keyboard focus', 'request'].includes(action) ? 80 : 200);
-    }
+    expect(area.scrollLeft).toBe(action === 'request' ? 80 : 200);
   },
 );
 
@@ -930,12 +917,6 @@ it.each(['visible focus', 'scrolled away', 'held pointer', 'still visible'] as c
     expect(size).toHaveFocus();
     expect(visible()).toBe(condition === 'still visible');
     expect(area.scrollLeft).toBe(before);
-    if (condition === 'visible focus') {
-      fireEvent.keyDown(size, { key: 'a' });
-      await shell.settle();
-      expect(size).toHaveFocus();
-      expect(visible()).toBe(true);
-    }
     if (condition === 'held pointer') {
       fireEvent.pointerUp(size, { pointerId: 1 });
       await shell.settle();
@@ -944,60 +925,6 @@ it.each(['visible focus', 'scrolled away', 'held pointer', 'still visible'] as c
     }
   },
 );
-
-it.each([
-  { name: 'letter', key: 'a', reveal: true },
-  { name: 'Enter', key: 'Enter', reveal: true },
-  { name: 'Escape', key: 'Escape', reveal: true },
-  { name: 'IME', key: 'Process', isComposing: true, reveal: true },
-  { name: 'repeated letter', key: 'a', repeat: true, reveal: true },
-  { name: 'Ctrl+C', key: 'c', ctrlKey: true, reveal: false },
-  { name: 'Meta+C', key: 'c', metaKey: true, reveal: false },
-  { name: 'Alt+A', key: 'a', altKey: true, reveal: false },
-  ...['Control', 'Shift', 'Alt', 'Meta', 'ArrowDown', 'PageDown', ' '].map(key => ({
-    name: `untaken ${JSON.stringify(key)}`, key, reveal: false,
-  })),
-  { name: 'taken ArrowDown', key: 'ArrowDown', taken: true, reveal: true },
-  { name: 'Space on a button', key: ' ', button: true, reveal: true },
-  { name: 'visible control in a cut card', key: 'a', visible: true, reveal: false },
-  { name: 'control clipped inside its card', key: 'a', innerClip: true, reveal: true },
-  { name: 'press before reveal timer', key: 'a', press: true, reveal: false },
-])('reveals only for a key that goes to off-side focus: $name', async row => {
-  const { area } = await wideFocusFixture();
-  const card = side('s3');
-  const clip = document.createElement('div');
-  clip.style.overflow = 'auto';
-  // A focusable div leaves native Space scrolling to the browser.
-  const target = document.createElement('button' in row ? 'button' : 'div');
-  target.tabIndex = 0;
-  clip.append(target);
-  card.append(clip);
-  const measure = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
-  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-    if (this === clip) return new DOMRect(980 - area.scrollLeft, 0, 300, 40);
-    if (this === target) return new DOMRect(('visible' in row ? 1010 : 1200) - area.scrollLeft, 'innerClip' in row ? 100 : 0, 28, 24);
-    if (this === card) return new DOMRect(980 - area.scrollLeft, 0, 300, 700);
-    return measure.call(this);
-  });
-  if ('taken' in row) target.addEventListener('keydown', event => { event.preventDefault(); }, { once: true });
-  act(() => { target.focus({ preventScroll: true }); });
-  expect(area.scrollLeft).toBe(0);
-  const { key } = row;
-  fireEvent.keyDown(target, {
-    key, ctrlKey: 'ctrlKey' in row, metaKey: 'metaKey' in row, altKey: 'altKey' in row,
-    repeat: 'repeat' in row, isComposing: 'isComposing' in row,
-  });
-  expect(area.scrollLeft).toBe(0);
-  if ('press' in row) fireEvent.pointerDown(target);
-  await shell.settle();
-  expect(target).toHaveFocus();
-  expect(area.scrollLeft).toBe(row.reveal ? 220 : 0);
-  if ('innerClip' in row) {
-    // The shell shows the card sideways. The card still clips its own control.
-    expect(target.getBoundingClientRect().top).toBeGreaterThan(clip.getBoundingClientRect().bottom);
-    expect(clip.scrollTop).toBe(0);
-  }
-});
 
 it('keeps scroll on release after Escape cancels a divider drag and the area narrows', async () => {
   const { area, size, visible } = await wideFocusFixture();
@@ -1035,20 +962,6 @@ it('reveals the whole chosen card when its focused control is already visible', 
   expect(size).toHaveFocus();
   expect(card.getBoundingClientRect().left).toBeGreaterThanOrEqual(0);
   expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(area.clientWidth);
-});
-
-it('reveals keyboard focus after a right press without a release', async () => {
-  const { area, size, visible } = await wideFocusFixture();
-  await act(async () => { shell.main.closeSide('s2'); });
-  resize(850);
-  expect(visible()).toBe(false);
-
-  fireEvent(area, Object.assign(new MouseEvent('pointerdown', { bubbles: true, button: 2, buttons: 2 }), { pointerId: 1 }));
-  fireEvent.keyDown(area, { key: 'Tab', shiftKey: true });
-  act(() => { size.focus({ preventScroll: true }); });
-  await shell.settle();
-  expect(size).toHaveFocus();
-  expect(visible()).toBe(true);
 });
 
 it('focuses and reveals the restore button when click itself does not give focus', async () => {

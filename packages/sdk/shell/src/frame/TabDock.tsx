@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyEvent, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { cellOf, useHostPlatformSelector } from '@ap/kernel/host';
@@ -12,7 +12,6 @@ import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
 import { enlargedPanel, frameCardBox, MIN_PANEL_SIZE, type draw } from './tabDrawing';
 import { LoseFocusContext, MAIN_PANE, paneElementId } from './sideSplit';
-import { MODIFIERS } from './useSideFocus';
 
 export { dockHeight, draw, drawPicture, fitPicture, refit, showPicture } from './tabDrawing';
 
@@ -32,73 +31,6 @@ export function revealPane(area: HTMLElement, pane: HTMLElement, focused: Elemen
     else if (left >= end) area.scrollLeft += Math.ceil(left - start);
   } else if (left <= start - 1) area.scrollLeft += Math.floor(left - start);
   else if (right >= end + 1) area.scrollLeft += Math.ceil(right - end);
-}
-
-function paneAround(area: HTMLElement, element: Element) {
-  const card = element.closest<HTMLElement>('#platform-main, [data-side-screen]');
-  if (card?.parentElement === area) return card;
-  const dock = element.closest('[data-pane-dock]');
-  if (dock?.parentElement === area) return element.closest<HTMLElement>('[data-dock-separator], [data-dock-group]');
-  return null;
-}
-
-function horizontallyVisible(area: HTMLElement, element: Element) {
-  const width = area.clientWidth;
-  const start = area.getBoundingClientRect().left + area.clientLeft;
-  const end = start + width;
-  const rect = element.getBoundingClientRect();
-  return rect.width > width
-    ? rect.right > start && rect.left < end
-    : rect.left > start - 1 && rect.right < end + 1;
-}
-
-const SIDE_ARROWS = ['ArrowLeft', 'ArrowRight'];
-const UP_DOWN = ['ArrowUp', 'ArrowDown'];
-const ARROWS = [...SIDE_ARROWS, ...UP_DOWN];
-const EDGES = ['Home', 'End'];
-const PAGES = ['PageUp', 'PageDown'];
-const SCROLL_KEYS = new Set([...ARROWS, ...EDGES, ...PAGES, ' ']);
-const TEXT_INPUTS = ['text', 'search', 'email', 'password', 'tel', 'url', 'number'];
-const DATE_INPUTS = ['date', 'datetime-local', 'time', 'month', 'week'];
-const SPACE_INPUTS = ['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'color'];
-
-/** Only a key that goes to the control that has the focus reveals retained focus. */
-function keyGoesToControl(event: KeyboardEvent, target: Element) {
-  const { key } = event;
-  if (event.ctrlKey || event.metaKey || event.altKey || MODIFIERS.has(key)) return false;
-  if (!SCROLL_KEYS.has(key) || event.defaultPrevented) return true;
-  if (target.matches(':disabled')) return false;
-  if (target instanceof HTMLSelectElement) {
-    return !(target.multiple || target.size > 1) || !SIDE_ARROWS.includes(key);
-  }
-  const input = target instanceof HTMLInputElement ? target.type : '';
-  const editable = target instanceof HTMLElement && target.isContentEditable;
-  if (input === 'range') return key !== ' ';
-  // Radio arrows that select another radio move focus. Date segments handle up/down and Space.
-  if (DATE_INPUTS.includes(input)) return target.matches(':read-write') && (UP_DOWN.includes(key) || key === ' ');
-  if (editable || target instanceof HTMLTextAreaElement || TEXT_INPUTS.includes(input)) {
-    return key === ' ' ? editable || target.matches(':read-write') : !PAGES.includes(key);
-  }
-  return key === ' ' && (target.matches('button, details > summary:first-of-type') || SPACE_INPUTS.includes(input));
-}
-
-export function focusEvents(lastInputIsKey: () => boolean) {
-  const later = (area: HTMLElement, target: EventTarget, key?: KeyboardEvent) => {
-    if (!lastInputIsKey() || !(target instanceof Element)) return;
-    setTimeout(() => {
-      if (!lastInputIsKey() || target !== document.activeElement || !area.contains(target)) return;
-      if (key && (!keyGoesToControl(key, target) || horizontallyVisible(area, target))) return;
-      const pane = paneAround(area, target);
-      // The outer area can show a card sideways. The card still clips and scrolls its own contents.
-      if (pane) revealPane(area, pane, target);
-    }, 0);
-  };
-  return {
-    onFocusCapture: ({ currentTarget, target }: FocusEvent<HTMLElement>) => later(currentTarget, target),
-    onKeyDownCapture: ({ currentTarget, target, nativeEvent }: ReactKeyEvent<HTMLElement>) => {
-      if (target === document.activeElement) later(currentTarget, target, nativeEvent);
-    },
-  };
 }
 
 export function needsConfirmation(sheet: Sheet, pane: string) {

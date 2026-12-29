@@ -283,6 +283,28 @@ it.each([
   expect(pressElsewhere ? document.body : firstInFront ? first() : side('s1')).toHaveFocus();
 });
 
+it.each(['pointer while loading', 'pointer on a drawn dock'])('the skip link shows a card outside the area: %s', async when => {
+  const release = when === 'pointer while loading' ? holdDock() : () => {};
+  seed(split(group(['s1']), group(['s2']), group(['p0'])), addresses.three);
+  if (when === 'pointer while loading') await waitFor(() => expect(cover()).toBeInTheDocument());
+  else await waitFor(() => expect(side('s1')).toBeVisible());
+  const area = first().parentElement!;
+  Object.defineProperties(area, { clientWidth: { value: 850 }, scrollWidth: { value: 1020 } });
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    return this === first() ? new DOMRect(680 - area.scrollLeft, 0, 330, 700) : new DOMRect(0, 0, geometry.width, 700);
+  });
+  resize(850);
+  fireEvent.pointerDown(skipLink());
+  fireEvent.click(skipLink());
+  if (when === 'pointer while loading') {
+    expect(cover()).toHaveFocus();
+    expect(area.scrollLeft).toBe(0);
+  }
+  release();
+  await waitFor(() => expect(first()).toHaveFocus());
+  expect(area.scrollLeft).toBe(160);
+});
+
 it('skips to the working card of a drawn dock', async () => {
   seed(split(group(['p0']), group(['s1']), group(['s2'])), addresses.three);
   await waitFor(() => expect(side('s1')).toBeVisible());

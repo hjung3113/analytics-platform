@@ -323,11 +323,17 @@ export function revealDockGroup(element: HTMLElement): void {
   if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
 }
 
+/** Reveals what a key of the dock has focused in the scrolling area that holds the whole dock (`data-dock-reveal-x`), sideways only: what is above or below stays put. */
+export function revealDockKeyFocus(): void {
+  const element = document.activeElement;
+  if (element instanceof HTMLElement) revealHorizontally(element, undefined, element.closest<HTMLElement>('[data-dock-reveal-x]'));
+}
+
 /** Reveals an element within its opted-in horizontal strip only. */
-export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOMRect, 'left' | 'right'> = () => element.getBoundingClientRect()): void {
+export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOMRect, 'left' | 'right'> = () => element.getBoundingClientRect(),
+  container = element.closest<HTMLElement>('[data-reveal-x]')): void {
   // Only a strip that opts in (`data-reveal-x`, the compact chart toolbar) scrolls sideways: a page or panel scroller whose
   // `overflow-x` merely computes to auto next to `overflow-y: auto` (#platform-main) must never move horizontally.
-  const container = element.closest<HTMLElement>('[data-reveal-x]');
   if (!container || container.scrollWidth <= container.clientWidth) return;
   const left = container.getBoundingClientRect().left + container.clientLeft;
   const right = left + container.clientWidth;

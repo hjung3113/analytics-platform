@@ -6,7 +6,7 @@ import { useLatestRef } from '../latestRef';
 import { MAIN_PANE, paneElementId } from './sideSplit';
 
 /** Keys that do nothing alone: the modifier keys of UI Events, the locks among them. */
-export const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
 
 /**
  * The pane that has the focus now, on its dock tab, on its card or inside; `working` when nothing on the page has it. Null on any other control, where a person
@@ -34,7 +34,6 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
   const sideFocus = mainTab?.sideFocus;
   const page = useLatestRef({ drawn, working });
   const drawnRequest = useRef(mainTab?.focusRequest);
-  const lastKey = useRef(false);
   useLayoutEffect(() => { drawnRequest.current = mainTab?.focusRequest; });
   useLayoutEffect(() => {
     if (!sideFocus) return;
@@ -44,17 +43,7 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
       const now = sideFocus.get();
       if (now?.focus !== 'keep' || !(target instanceof Node && document.getElementById(paneElementId(now.pane))?.contains(target))) sideFocus.end();
     };
-    const onBlur = () => { lastKey.current = false; };
-    const onPointerDown = (event: PointerEvent) => {
-      lastKey.current = false;
-      onPress(event);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      // Shift held for a click repeats its keydown, and that is no key press after the pointer.
-      if (MODIFIERS.has(event.key)) return;
-      lastKey.current = true;
-      if (!event.repeat) onPress(event);
-    };
+    const onKey = (event: KeyboardEvent) => { if (!event.repeat && !MODIFIERS.has(event.key)) onPress(event); };
     const onFocus = () => {
       // An area that holds a lost focus (`useFocusHome`): nobody moved it.
       if (isFocusUnclaimed()) return;
@@ -62,17 +51,14 @@ export function useSideFocus({ mainTab, drawn, working, onPersonActs }: {
       const now = sideFocus.get();
       if (now?.follows && now !== drawnRequest.current && !isProgrammaticFocus()) sideFocus.end(now);
     };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('blur', onBlur);
+    document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
     return () => {
       detach();
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('pointerdown', onPress, true);
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocus, true);
     };
   }, [sideFocus, page, onPersonActs]);
-  return { lastInputIsKey: () => lastKey.current };
 }

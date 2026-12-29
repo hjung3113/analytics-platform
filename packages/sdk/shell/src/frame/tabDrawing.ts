@@ -156,7 +156,8 @@ function scrollArea(width: number) {
   return {
     // Leave the same floor before and after the drawing.
     width: `${width + 2 * GAP}px`,
-    className: 'overflow-x-auto overflow-y-hidden scrollbar-pane-floor before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-px before:w-(--pane-scroll-width)',
+    // Chromium scrolls to a focused button only when none of it shows. The padding, as wide as a short button, counts one cut at the edge as hidden.
+    className: 'overflow-x-auto scroll-px-15 overflow-y-hidden scrollbar-pane-floor before:pointer-events-none before:absolute before:top-0 before:left-0 before:h-px before:w-(--pane-scroll-width)',
   };
 }
 

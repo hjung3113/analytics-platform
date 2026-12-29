@@ -190,10 +190,10 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   };
 
   /** The focus is lost, and these panes would be right for it; null while it is not. Ends as it is given, or as the person acts. */
-  const lost = useRef<readonly string[] | null>(null);
+  const lost = useRef<{ prefer: readonly string[]; reveal?: true } | null>(null);
   // Who loses the focus can draw apart from the shell, as the messages do.
   const [, wake] = useReducer((n: number) => n + 1, 0);
-  const loseFocus = useCallback<LoseFocus>((...prefer) => { lost.current = prefer; wake(); }, []);
+  const loseFocus = useCallback<LoseFocus>((...prefer) => { lost.current = { prefer }; wake(); }, []);
   const onPersonActs = useCallback(() => { lost.current = null; }, []);
   // A host that hides the shell takes its cards away, and that is no loss to make good as it comes back. Ahead of the effect that gives.
   useLayoutEffect(() => { lost.current = null; }, []);
@@ -201,10 +201,14 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
   useLayoutEffect(() => {
     const places = covered ? ALONE : settled;
     if (!places || (!covered && !dockCommitted())) return;
-    const prefer = lost.current;
+    const asked = lost.current;
+    const prefer = asked?.prefer;
     lost.current = null;
     const isLost = prefer ? isFocusUnclaimed() || hiddenWithFocus(places) !== undefined : !request && !covered && hiddenWithFocus(places) !== undefined;
-    if (isLost) programmaticFocus(() => document.getElementById(paneElementId(heirOf(places, prefer ?? [])))?.focus({ preventScroll: true }));
+    if (!isLost) return;
+    const card = document.getElementById(paneElementId(heirOf(places, prefer ?? [])));
+    programmaticFocus(() => card?.focus({ preventScroll: true }));
+    if (card && asked?.reveal && document.activeElement === card) reveal(card);
   });
   // The list stores the tab that was drawn. Its report must catch up before the request can end.
   const sheet = shown?.kind === 'dock' ? dock?.sheet : null;
@@ -235,11 +239,14 @@ export function usePanes({ mainTab, owner, arranged, covered, gaveUp, page, area
       if (cover) {
         cover.focus();
         // The link's keydown and the cover's focusin precede this request.
-        loseFocus(working);
+        lost.current = { prefer: [working], reveal: true };
+        wake();
         return;
       }
       const places = shown?.places ?? ALONE;
-      document.getElementById(paneElementId(heirOf(places, [working, MAIN_PANE, ...ids])))?.focus();
+      const card = document.getElementById(paneElementId(heirOf(places, [working, MAIN_PANE, ...ids])));
+      card?.focus();
+      if (card && document.activeElement === card) reveal(card);
     },
     main: (render: (body: ReactNode) => ReactElement<ComponentProps<'main'>>, reviewCopy: boolean) => {
       const hidden = !reviewCopy && !mainVisible && !earlyMain;

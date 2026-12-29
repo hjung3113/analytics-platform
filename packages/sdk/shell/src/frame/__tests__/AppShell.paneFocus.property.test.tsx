@@ -2,9 +2,8 @@
  * State                         | Events that can change it
  * Area width, drawn places      | resize, open, choose, close, Back, Forward,
  * and content width             | tab list arrives, dock code arrives, dock fails, Retry
- * Scroll offset                 | manual scroll, keyboard focus, shell focus, browser clamping
+ * Scroll offset                 | manual scroll, Tab that the dock moves, shell focus, browser clamping
  * Focused control and visibility| press with/without native focus, Tab, controls handing off focus
- * Last input                    | press, blur, Tab, Escape, operation key
  * Maximized card                | size button, Escape, address/width changes, Retry
  * Dock ready / waiting / failed | delivery of list or code, dock failure, Retry
  */
@@ -249,35 +248,19 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
       const area = getArea();
       const scrollport = installScrollport(area);
       let held: { target: HTMLElement; kind: 'pointer' | 'divider' | 'cancelled divider' | 'tab' } | undefined;
-      let lastInputIsKey = false;
-      let keyFocusArrived = false;
-      const input: { key?: KeyboardEvent } = {};
       let givenCard: HTMLElement | null = null;
       let focusRequest = shell.main.sideFocus.get();
       const unsubscribe = shell.main.sideFocus.subscribe(() => {
         const next = shell.main.sideFocus.get();
-        if (!next && focusRequest?.focus === 'give') {
+        // A press or a key that ends the request gives nothing.
+        const ended = window.event?.type === 'pointerdown' || window.event?.type === 'keydown';
+        if (!next && !ended && focusRequest?.focus === 'give') {
           const card = focusRequest.pane === '' ? first() : side(focusRequest.pane);
           if (card?.contains(document.activeElement)) givenCard = card;
         }
         focusRequest = next;
       });
-      const onPress = () => { lastInputIsKey = false; };
-      const onKey = (event: KeyboardEvent) => { lastInputIsKey = true; input.key = event; };
-      const onFocus = (event: FocusEvent) => {
-        if (lastInputIsKey && event.target instanceof Node && area.contains(event.target)) keyFocusArrived = true;
-      };
-      document.addEventListener('pointerdown', onPress, true);
-      document.addEventListener('keydown', onKey, true);
-      document.addEventListener('focusin', onFocus, true);
-      window.addEventListener('blur', onPress);
-      retireInput = () => {
-        unsubscribe();
-        document.removeEventListener('pointerdown', onPress, true);
-        document.removeEventListener('keydown', onKey, true);
-        document.removeEventListener('focusin', onFocus, true);
-        window.removeEventListener('blur', onPress);
-      };
+      retireInput = unsubscribe;
       let claimedFocus: HTMLElement | undefined;
       let waitingChoice: string | undefined;
       let furthest = withHistory ? 1 : 0;
@@ -308,9 +291,8 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         const commits = probe.shellCommits;
         const errors = consoleErrors.mock.calls.length;
         const writes = scrollport.writes.length;
-        keyFocusArrived = false;
-        input.key = undefined;
         givenCard = null;
+        let dockMovedFocus = false;
         let focusIntent: HTMLElement | undefined;
         let buttonRestore: HTMLElement | undefined;
         let shellMayFocus = false;
@@ -392,8 +374,10 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
               const from = stops.indexOf(before.active!);
               const to = from < 0 ? (shiftKey ? stops.length - 1 : 0) : (from + (shiftKey ? -1 : 1) + stops.length) % stops.length;
               focusIntent = stops[to];
-              fireEvent.keyDown(before.active ?? document.body, { key: 'Tab', shiftKey });
-              nativeFocus(focusIntent);
+              // The dock moves the focus itself where the page order is not the reading order. Else the browser does, and shows it.
+              dockMovedFocus = !fireEvent.keyDown(before.active ?? document.body, { key: 'Tab', shiftKey });
+              if (dockMovedFocus) focusIntent = document.activeElement as HTMLElement;
+              else nativeFocus(focusIntent);
               detail = `${focusIntent.closest(cardSelector)?.id ?? 'outside'}${shiftKey ? ' backwards' : ''}`;
               break;
             }
@@ -519,9 +503,7 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
             }
           }
         });
-        // The native capture callback can set this during the dispatch inside act.
-        const key = input.key as KeyboardEvent | undefined;
-        if (keyFocusArrived || key?.target === before.active || (heldBefore && !held) || action === 'size' || action === 'size without focus' || action === 'Retry') await shell.settle();
+        if ((heldBefore && !held) || action === 'size' || action === 'size without focus' || action === 'Retry') await shell.settle();
         if (!probe.holdList) reportedSides = sideSet();
         if (addressChanged) furthest = Number(history.state.apIdx);
         scrollport.settle();
@@ -532,7 +514,6 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
         const previousOffset = Math.min(before.offset, after.content - after.width);
         const wrote = scrollport.writes.length > writes;
         const pointerHeld = Boolean(held);
-        const keyboardFocus = action === 'Tab' && after.active !== before.active;
         const focusedByShell = shellMayFocus && after.active !== before.active && area.contains(after.active);
         const restoreFocus = buttonRestore?.querySelector<HTMLElement>(sizeSelector);
         // A choice made while the dock or list is unavailable can give focus when it arrives.
@@ -556,14 +537,10 @@ it.each(seeds)('keeps the scroll and focus contract across interleaved pane even
           expect(inView(restoreFocus, area), `restore visibility: ${context}`).toBe(true);
           claimedFocus = restoreFocus;
         }
-        if (keyboardFocus && area.contains(after.active)) expect(after.inView, `key focus clipped: ${context}`).toBe(true);
+        if (dockMovedFocus && area.contains(after.active)) expect(after.inView, `dock focus clipped: ${context}`).toBe(true);
         if (choiceTarget) expect(inView(choiceTarget, area), `chosen card clipped: ${context}`).toBe(true);
-        const keyOnOffSideFocus = lastInputIsKey && retained && area.contains(after.active)
-          && !inView(after.active, area, previousOffset) && key?.target === after.active
-          && (key.key === 'x' || key.key === 'Escape' || key.key === 'ArrowDown'
-            && (key.defaultPrevented || after.active instanceof HTMLInputElement));
         const restoreRevealed = restoreFocus && after.active === restoreFocus;
-        if (manualOffset === undefined && !(lastInputIsKey && keyFocusArrived || keyOnOffSideFocus || givenCard || restoreRevealed)) {
+        if (manualOffset === undefined && !(dockMovedFocus || givenCard || restoreRevealed)) {
           expect(wrote, `unexpected horizontal scroll ${before.offset} → ${after.offset}: ${context}`).toBe(false);
           expect(after.offset, context).toBe(previousOffset);
         }

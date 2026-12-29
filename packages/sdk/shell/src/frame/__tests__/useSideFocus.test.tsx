@@ -13,11 +13,9 @@ let request: typeof FOLLOWS | null;
 const readers = new Set<Reader>();
 const end = vi.fn(), onPersonActs = vi.fn();
 const sideFocus = { get: () => request, end, attach: (reader: Reader) => { readers.add(reader); return () => { readers.delete(reader); }; } };
-function Host({ drawn = 't', drawnRequest = null, onFocus }: {
-  drawn?: string | null; drawnRequest?: typeof request; onFocus?: (lastInputIsKey: boolean) => void;
-}) {
-  const { lastInputIsKey } = useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2', onPersonActs });
-  return onFocus ? <button onFocus={() => onFocus(lastInputIsKey())}>Test press</button> : null;
+function Host({ drawn = 't', drawnRequest = null }: { drawn?: string | null; drawnRequest?: typeof request }) {
+  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2', onPersonActs });
+  return null;
 }
 const mount = (props: ComponentProps<typeof Host> = {}) => render(<Host {...props} />, { wrapper: StrictMode });
 const read = (tab = 't', orWorking = true) => [...readers].map(reader => reader.focusedPane(tab, orWorking));
@@ -87,27 +85,6 @@ it('tells that the person acts, by a press, a key or a move of the focus, not by
     told(() => { fireEvent.pointerDown(document.body); }), told(() => { fireEvent.keyDown(document.body, { key: 'Tab' }); }), told(() => { at('a').focus(); }),
     told(() => { fireEvent.keyDown(document.body, { key: 'Enter', repeat: true }); }), told(() => { fireEvent.keyDown(document.body, { key: 'Shift' }); }),
   ]).toEqual([1, 1, 1, 0, 0]);
-});
-
-it.each([[0, true], [1, true], [2, true], [0, false]])('uses the last input after button %s (primary %s)', (button, isPrimary) => {
-  const onFocus = vi.fn();
-  mount({ onFocus });
-  const target = screen.getByRole('button', { name: 'Test press' });
-  const input = (type: string) => fireEvent(target,
-    Object.assign(new MouseEvent(type, { bubbles: true, button }), { isPrimary, pointerId: 1 }));
-  const read = () => { act(() => { target.focus(); target.blur(); }); };
-  read();
-  for (const event of ['pointerdown', 'pointerup', 'click', 'contextmenu']) {
-    input(event);
-    read();
-  }
-  fireEvent.keyDown(target, { key: 'Shift' });
-  read();
-  fireEvent.keyDown(target, { key: 'Tab', repeat: true });
-  read();
-  fireEvent.blur(window);
-  read();
-  expect(onFocus.mock.calls.flat()).toEqual([false, false, false, false, false, false, true, false]);
 });
 
 it('does not end a following request, nor tell that the person acts, when a focus home holds lost focus', async () => {

@@ -179,3 +179,27 @@ it.each([
   sizes.resize(0, 500);
   expect(reports.at(-1)).toEqual(visible);
 });
+
+it.each([
+  { name: 'Tab from a tab into its card', from: () => tab('b'), key: { key: 'Tab' }, to: 'b1' },
+  { name: 'Tab from a card to the next tab', from: 'a2', key: { key: 'Tab' }, to: 'tab b' },
+  { name: 'Shift+Tab from a card to its tab', from: 'b1', key: { key: 'Tab', shiftKey: true }, to: 'tab b' },
+  { name: 'an arrow to the next tab of a group', from: () => tab('b'), key: { key: 'ArrowRight' }, to: 'tab c' },
+])('shows what $name reaches in a wide area, and moves it sideways only', async ({ from: start, key, to }) => {
+  drawCards(['a', 'b', 'c']);
+  await mount(row([50, 50], group(['a']), group(['b', 'c'])));
+  const area = document.createElement('div');
+  area.dataset.dockRevealX = '';
+  document.body.append(area);
+  area.append(document.querySelector('[data-dock-layout]')!.parentElement!, document.getElementById('cards')!);
+  Object.defineProperties(area, { clientWidth: { value: 400 }, scrollWidth: { value: 800 } });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return this === area ? new DOMRect(0, 0, 400, 300) : new DOMRect(380 - area.scrollLeft, -500, 60, 20);
+  });
+  act(() => { (typeof start === 'function' ? start() : [...document.querySelectorAll('button')].find(one => one.textContent === start)!).focus({ preventScroll: true }); });
+  expect(area.scrollLeft).toBe(0);
+  fireEvent.keyDown(document.activeElement!, key);
+  expect(at()).toBe(to);
+  expect(area.scrollLeft).toBe(40);
+  expect(area.scrollTop).toBe(0);
+});

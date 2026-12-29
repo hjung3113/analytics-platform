@@ -306,50 +306,79 @@ test('사이드바를 펼친 뒤 마지막 카드를 마우스로 복원하면 �
   await expect(size).toBeInViewport({ ratio: 1 });
 });
 
-test('가로로 스크롤한 줄에서 Tab과 Shift+Tab이 이동한 화면 전체를 보인다 (#5067)', async ({ page }, testInfo) => {
-  await openNarrowRow(page, testInfo);
-  const area = paneArea(page);
-  const scroll = () => area.evaluate(element => element.scrollLeft);
-  const fullCard = async (id: string) => {
-    const [frame, pane] = await Promise.all([box(area), box(card(page, id))]);
-    return pane.x >= frame.x && pane.x + pane.width <= frame.x + frame.width;
-  };
+/** How much of the focused control the area cuts off at its sides. */
+const cutOfFocus = (page: Page) => paneArea(page).evaluate(area => {
+  const at = document.activeElement!;
+  if (!area.contains(at)) return null;
+  const [frame, own] = [area.getBoundingClientRect(), at.getBoundingClientRect()];
+  return Math.round(Math.max(0, frame.left - own.left, own.right - frame.right));
+});
+const setLeft = (page: Page, to: number) => paneArea(page).evaluate((element, left) => { element.scrollLeft = left; }, to);
 
-  // The dock handles Shift+Tab from the first control of a pane with preventScroll.
-  await paneTab(page, 'p3').focus();
-  const press = { pointerId: 1, isPrimary: true, pointerType: 'mouse' };
-  await card(page, '').dispatchEvent('pointerdown', press);
+test('가로로 스크롤한 줄에서 Tab과 Shift+Tab, 카드 안 탭의 화살표가 옮긴 포커스가 보인다 (#5067)', async ({ page }, testInfo) => {
+  await openNarrowRow(page, testInfo);
+  // The dock moves the focus between a tab and its card.
+  await paneTab(page, 'p3').evaluate(tab => { (tab as HTMLElement).focus({ preventScroll: true }); });
+  await setLeft(page, 0);
   await page.keyboard.press('Tab');
   await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
-  await expect.poll(() => fullCard('p3')).toBe(true);
-  await expect.poll(scroll).toBeGreaterThan(0);
-  await area.evaluate(element => { element.scrollLeft = 0; });
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
+  await setLeft(page, 0);
   await page.keyboard.press('Shift+Tab');
   await expect(paneTab(page, 'p3')).toBeFocused();
-  await expect.poll(() => fullCard('p3')).toBe(true);
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
 
-  const close = closeOf(page, 'p3');
-  for (let press = 0; press < 300; press += 1) {
-    if (await close.evaluate(button => button === document.activeElement)) break;
-    await page.keyboard.press('Tab');
+  const tabs = card(page, 'p3').getByRole('tab');
+  await tabs.first().evaluate(tab => { (tab as HTMLElement).focus({ preventScroll: true }); });
+  await setLeft(page, 0);
+  const top = await topOf(page, 'p3');
+  await page.keyboard.press('End');
+  await expect(tabs.last()).toBeFocused();
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
+  expect(await paneArea(page).evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await topOf(page, 'p3')).toBe(top);
+});
+
+test('가장자리에 걸친 단추는 Tab으로 가면 모두 보이고, 마우스로 누르면 자리가 그대로다 (#5067)', async ({ page }) => {
+  await open(page, 4, FOUR_ACROSS);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const area = paneArea(page);
+  await expect.poll(() => area.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(300);
+  /** Puts half of the button past one edge. */
+  const cutAt = (more: Locator, edge: 'left' | 'right') => more.evaluate((button, side) => {
+    const area = button.closest('[data-board-window-area]')!;
+    const own = button.getBoundingClientRect();
+    const frame = area.getBoundingClientRect();
+    const middle = own.left + own.width / 2 - frame.left + area.scrollLeft;
+    area.scrollLeft = side === 'left' ? middle : middle - area.clientWidth;
+    return area.scrollLeft;
+  }, edge);
+  for (const [edge, id] of [['left', ''], ['right', 'p3']] as const) {
+    const more = card(page, id).getByRole('button', { name: '최대화', exact: true });
+    for (const [away, back] of [['Shift+Tab', 'Tab'], ['Tab', 'Shift+Tab']] as const) {
+      await more.evaluate(button => { button.focus({ preventScroll: true }); });
+      await page.keyboard.press(away);
+      await cutAt(more, edge);
+      await page.keyboard.press(back);
+      await expect(more).toBeFocused();
+      await expect.poll(() => cutOfFocus(page), `${edge} ${back}`).toBe(0);
+    }
+    await more.evaluate(button => {
+      button.blur();
+      button.addEventListener('click', event => { event.preventDefault(); event.stopImmediatePropagation(); button.dataset.clicked = 'yes'; }, { capture: true, once: true });
+    });
+    const at = await cutAt(more, edge);
+    const [button, frame] = [await box(more), await box(area)];
+    expect(edge === 'left' ? button.x : -button.x - button.width).toBeLessThan(edge === 'left' ? frame.x : -frame.x - frame.width);
+    await page.mouse.move(edge === 'left' ? frame.x + button.width / 4 : frame.x + frame.width - button.width / 4, button.y + button.height / 2);
+    await page.mouse.down();
+    await expect(more).toBeFocused();
+    expect(await area.evaluate(el => el.scrollLeft)).toBe(at);
+    await page.mouse.up();
+    await expect(more).toHaveAttribute('data-clicked', 'yes');
+    expect(await area.evaluate(el => el.scrollLeft)).toBe(at);
+    await more.evaluate(element => { element.removeAttribute('data-clicked'); });
   }
-  await expect(close).toBeFocused();
-  await expect(close).toBeInViewport({ ratio: 1 });
-
-  // Move focus with the same preventScroll option the shell uses while the frame is at its right end.
-  await expect.poll(scroll).toBeGreaterThan(0);
-  const first = card(page, '');
-  await first.evaluate(pane => {
-    const spacer = document.createElement('div');
-    spacer.style.minHeight = '2000px';
-    pane.append(spacer);
-    pane.scrollTop = 800;
-  });
-  expect(await first.evaluate(pane => pane.scrollTop)).toBe(800);
-  await first.evaluate(pane => pane.focus({ preventScroll: true }));
-  await expect(first).toBeFocused();
-  await expect.poll(() => fullCard('')).toBe(true);
-  expect(await first.evaluate(pane => pane.scrollTop)).toBe(800);
 });
 
 classicScrollbars('막대 위에 화면을 놓고 최대화와 사이드바 접기에서 스크롤을 없앤다 (#5067)', async ({ page }, testInfo) => {
@@ -445,7 +474,7 @@ test('가로 스크롤 끝에서 경계를 움직이고 두 화면을 한 칸에
   await area.evaluate(el => { el.scrollLeft = 0; });
   await page.keyboard.press('Tab');
   await expect.poll(() => card(page, 'p3').evaluate(el => el.contains(document.activeElement))).toBe(true);
-  await expect(card(page, 'p3')).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => cutOfFocus(page)).toBe(0);
 });
 
 test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이 보인다 (#5067)', async ({ page }) => {
@@ -476,7 +505,7 @@ test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이
   await expect(right).toBeFocused();
   await expect(right).toBeInViewport({ ratio: 1 });
 
-  // Back restores the row. A letter reveals the same focused card.
+  // Back restores the row and leaves the area where it is.
   await closeOf(page, 'p2').click();
   await expect(card(page, 'p2')).toHaveCount(0);
   await page.setViewportSize({ width: 1170, height: 900 });
@@ -488,12 +517,9 @@ test('최근 주소로 가거나 새로 열고 뒤로 가면 오른쪽 화면이
   await expect(right).toBeFocused();
   await expect(right).not.toBeInViewport({ ratio: 1 });
   expect(await area.evaluate(el => el.scrollLeft)).toBe(0);
-  await page.keyboard.press('a');
-  await expect(right).toBeFocused();
-  await expect(right).toBeInViewport({ ratio: 1 });
 });
 
-test('뒤로 가기로 가려진 넷째 화면의 크기 단추는 키를 누르면 다시 보인다 (#5067 C11)', async ({ page }, testInfo) => {
+test('뒤로 가기로 가려진 넷째 화면의 크기 단추는 포커스가 옮겨 오면 다시 보인다 (#5067 C11)', async ({ page }, testInfo) => {
   await open(page, 4, FOUR_ACROSS);
   await page.keyboard.press('[');
   const area = paneArea(page);
@@ -512,14 +538,16 @@ test('뒤로 가기로 가려진 넷째 화면의 크기 단추는 키를 누르
   await expect(size).toBeFocused();
   await expect(size).not.toBeInViewport();
   expect(await area.evaluate(el => el.scrollLeft)).toBe(before);
-  await page.keyboard.press('a');
-  await expect(size).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Shift+Tab');
+  await area.evaluate((el, left) => { el.scrollLeft = left; }, before);
+  await page.keyboard.press('Tab');
   await expect(size).toBeFocused();
+  await expect(size).toBeInViewport({ ratio: 1 });
   await expect.poll(() => area.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
   await evidence(page, testInfo, '5067-back-revealed-focus');
 });
 
-test('방향키로 스크롤할 수 있고 글자 키는 카드 안의 스크롤을 지킨다 (#5067 C24)', async ({ page }) => {
+test('방향키로 스크롤할 수 있고 단추에 누른 글자는 자리를, 입력 칸에 쓴 글자는 그 칸을 보인다 (#5067 C24)', async ({ page }) => {
   await open(page, 4, FOUR_ACROSS);
   await page.setViewportSize({ width: 1000, height: 900 });
   const area = paneArea(page);
@@ -573,12 +601,24 @@ test('방향키로 스크롤할 수 있고 글자 키는 카드 안의 스크롤
   expect(await top()).toBeGreaterThan(800);
   expect(await left()).toBe(offset);
 
+  // A key on a button keeps the reading place. Typing brings the place of the text back.
   await first.evaluate(pane => { pane.scrollTo({ top: 800, behavior: 'instant' }); });
   await page.keyboard.press('a');
-  await expect.poll(left).toBeLessThan(offset);
-  await expect(button).toBeInViewport({ ratio: 1 });
-  expect(await top()).toBe(800);
+  await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => { requestAnimationFrame(resolve); }); }));
+  expect([await left(), await top()]).toEqual([offset, 800]);
   await expect(button).toBeFocused();
+  await button.evaluate(el => {
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', '입력 확인');
+    field.style.cssText = 'position: absolute; left: 0; top: 920px; width: 80px';
+    el.after(field);
+    field.focus({ preventScroll: true });
+  });
+  const field = first.getByRole('textbox', { name: '입력 확인' });
+  await expect(field).not.toBeInViewport();
+  await page.keyboard.press('a');
+  await expect(field).toBeInViewport();
+  expect(await top()).toBe(800);
 });
 
 test('경계 끌기를 취소하고 너비가 줄어도 마우스를 놓을 때 가로 위치를 지킨다 (#5067 C13)', async ({ page }, testInfo) => {
