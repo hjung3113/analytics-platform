@@ -532,6 +532,7 @@ describe('undoing the view', () => {
     const view = new TimelineViewStore(); shown({ view });
     const before = view.get(); wheel(); wheel(); flush();
     expect(view.get().time).not.toEqual(before.time);
+    expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'false');
     back();
     expect(view.get()).toEqual(before);
     expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
@@ -544,7 +545,7 @@ describe('undoing the view', () => {
       shown({ view });
       view.onMove(moves);
       const before = view.get();
-      const set = (time: [number, number]) => view.set({ time }, { by: 'person', run: 'wheel' });
+      const set = (time: [number, number]) => act(() => { view.set({ time }, { by: 'person', run: 'wheel' }); });
       set([50 * S, 350 * S]);
       vi.advanceTimersByTime(100);
       wheel();
@@ -585,7 +586,7 @@ describe('undoing the view', () => {
       const view = new TimelineViewStore(), moves = vi.fn(), { rerender, unmount } = shown({ view });
       view.onMove(moves);
       const before = view.get();
-      view.set({ time: [100 * S, 200 * S] }, { by: 'person', run: 'wheel' });
+      act(() => { view.set({ time: [100 * S, 200 * S] }, { by: 'person', run: 'wheel' }); });
       expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['start']);
       if (end === 'undo') back();
       if (end === 'another move') zoom();
@@ -835,6 +836,8 @@ describe('undoing the view', () => {
     view.onMove(moves);
     expect(tool('보기 되돌리기')).toHaveAttribute('aria-disabled', 'true');
     back();
+    expect(moves).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(tool('보기 되돌리기'), { key: 'z', code: 'KeyZ', ctrlKey: true })).toBe(true);
     expect(moves.mock.calls.map(([move]) => move.phase)).toEqual(['end']);
   });
 
@@ -1208,7 +1211,8 @@ describe('undoing the view', () => {
     shown({ view }); fireEvent.click(tool('축소'));
     const undo = tool('보기 되돌리기');
     expect(undo).toHaveAttribute('aria-disabled', 'true');
-    expect(undo).toHaveAttribute('title', expect.stringContaining('되돌릴 확대나 이동이 없습니다'));
+    expect(undo).not.toHaveAttribute('title');
+    expect(undo).toHaveAccessibleDescription('되돌릴 확대나 이동이 없습니다');
     act(() => { undo.focus(); });
     view.onMove(moves);
     expect(fireEvent.keyDown(undo, { key: 'Z', code: 'KeyZ', shiftKey: true })).toBe(true);
@@ -1271,23 +1275,28 @@ it('lets a click-only plot override pass the wheel through while keeping bar sel
 });
 
 it.each([
-  ['확대', '확대 (+)'],
-  ['축소', '축소 (−)'],
-  ['전체 시간', '전체 시간'],
-  ['행 높게', '행 높게 (Shift+↑)'],
-  ['행 낮게', '행 낮게 (Shift+↓)'],
-  ['모든 행 보기', '모든 행 보기'],
-  ['보기 되돌리기', '보기 되돌리기 (Ctrl+Z)'],
-  ['표로 보기', '표로 보기'],
-])('shows the name and assigned key in the %s toolbar tooltip', (name, tooltip) => {
+  ['확대', ['+']],
+  ['축소', ['−']],
+  ['전체 시간', []],
+  ['행 높게', ['Shift', '↑']],
+  ['행 낮게', ['Shift', '↓']],
+  ['모든 행 보기', []],
+  ['보기 되돌리기', ['Ctrl', 'Z']],
+] as const)('shows the name and assigned keys in the %s name tag', (name, keys) => {
   shown();
   fireEvent.click(zoomTool('확대'));
   const button = zoomTool(name);
-  expect(button).toHaveAttribute('title', tooltip);
-  if (name !== '표로 보기') {
-    act(() => { button.focus(); });
-    expect(screen.getByRole('tooltip')).toHaveTextContent(tooltip);
-  }
+  expect(button).not.toHaveAttribute('title');
+  act(() => { button.focus(); });
+  const tag = screen.getByText(name, { exact: true }).closest('[role="tooltip"]');
+  expect(tag).toBeVisible();
+  expect([...(tag?.querySelectorAll('kbd') ?? [])].map(key => key.textContent)).toEqual(keys);
+});
+
+it('shows the table toggle name as its native title', () => {
+  shown();
+  fireEvent.click(zoomTool('확대'));
+  expect(zoomTool('표로 보기')).toHaveAttribute('title', '표로 보기');
 });
 
 it.each([

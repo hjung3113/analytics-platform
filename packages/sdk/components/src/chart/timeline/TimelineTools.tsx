@@ -1,5 +1,5 @@
 import { FoldVertical, MoveHorizontal, Rows4, Undo2, UnfoldVertical, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react';
-import { Button, FocusTooltip, InfoTip } from '@ap/ui';
+import { IconButton, InfoTip } from '@ap/ui';
 import { useMessages } from '@ap/kernel';
 import { ChartTableToggle } from '../ChartInteractionToolbar';
 import { chartToolVariant } from '../chartChrome';
@@ -60,26 +60,21 @@ export function TimelineTools({ keymap, lang, actions, allRows, toggleAllRows, c
   const tool = (id: ToolAction) => {
     const label = id === 'undo' ? m('timelineUndo') : chartActionById(id).label[lang];
     const binding = id === 'undo' ? VIEW_UNDO_BINDING : keymap.bindings.get(id);
-    const text = binding ? `${label} (${bindingLabel(binding, lang)})` : label;
-    const disabled = id === 'undo' && !canGoBack, Icon = ICONS[id];
-    return <FocusTooltip label={disabled ? `${text} · ${m('timelineNoUndo')}` : text}>
-      {/* eslint-disable-next-line shadcn/no-restyle -- keep the ghost variant's resting fill while the button remains a pointer target for undoing an open run */}
-      <Button type="button" size="icon-xs" variant={chartToolVariant(true, false)} className="aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
-        aria-label={label} aria-disabled={id === 'undo' ? disabled : undefined} onClick={actions[id]}>
-        <Icon className="size-3.5" aria-hidden />
-      </Button>
-    </FocusTooltip>;
+    const Icon = ICONS[id];
+    return <IconButton label={label} shortcut={binding ? bindingLabel(binding, lang) : undefined}
+      disabledReason={id === 'undo' && !canGoBack ? m('timelineNoUndo') : undefined}
+      size="icon-xs" variant={chartToolVariant(true, false)} onClick={actions[id]}>
+      <Icon className="size-3.5" aria-hidden />
+    </IconButton>;
   };
   const separator = <span className="mx-1 h-4 border-l border-border-subtle" aria-hidden="true" />;
   return <>
     {tool('time.zoomIn')}{tool('time.zoomOut')}{tool('view.all')}
     {separator}
     {tool('rows.taller')}{tool('rows.shorter')}
-    <FocusTooltip label={m('timelineAllRows')}>
-      <Button type="button" size="icon-xs" variant={chartToolVariant(true, allRows)} aria-label={m('timelineAllRows')} aria-pressed={allRows} onClick={toggleAllRows}>
-        <Rows4 className="size-3.5" aria-hidden />
-      </Button>
-    </FocusTooltip>
+    <IconButton label={m('timelineAllRows')} size="icon-xs" variant={chartToolVariant(true, allRows)} aria-pressed={allRows} onClick={toggleAllRows}>
+      <Rows4 className="size-3.5" aria-hidden />
+    </IconButton>
     {separator}
     {tool('undo')}
     {separator}

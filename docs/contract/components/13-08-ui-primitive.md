@@ -7,6 +7,15 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architectur
 
 `InfoTip`(`@ap/ui`): props `{ label: string; children: ReactNode; descriptionId?: string }`. 24px ⓘ 버튼(`<button type="button" aria-label={label}>`)이고, hover·포커스로 tooltip(`TooltipContent portal size="sm"`, 최대 18rem)이 열리며 Esc로 닫힌다. 같은 글은 늘 있는 `sr-only` 설명 칸(`div`라 목록 같은 블록 설명도 올바르게 담는다) 하나에 두고 버튼이 `aria-describedby`로 가리킨다(`descriptionId`를 주면 그 id, 섹션도 같은 칸을 가리킬 수 있다). 정적 안내 문장에만 쓴다: 경고·부분 데이터·미완료 상태·권한 안내·상태 배지는 ⓘ로 숨기지 않고 보이는 글로 둔다(첫 화면 점검 원칙). 표 툴바 ⓘ(`ToolbarDescription`)는 이 조각에 기본 라벨 「설명」만 채운다. 차트 머리의 ⓘ(compact 차트의 `description`, 라벨 「차트 설명」)와 `LaneTimeline`의 「조작 방법」 ⓘ도 이 조각이다.
 
+`FocusTooltip`(`@ap/ui`)은 키보드로 컨트롤에 포커스를 두면 이름을 보여 준다. 마우스에는 네이티브 `title`을 쓴다.
+
+`IconButton`(`@ap/ui`)은 이름표가 있는 아이콘 버튼이다. `Button`을 직접 그리며 `variant`와 `size`는 같은 값을 쓴다. `label`이 언제나 접근 가능한 이름이다. `aria-label`, `aria-labelledby`, `title`, `asChild`, `disabled`, `loading`은 받지 않는다. 메뉴나 팝오버를 열 때는 `<DropdownMenuTrigger asChild><IconButton … /></DropdownMenuTrigger>`처럼 트리거를 바깥에 둔다.
+
+- 이름표는 버튼 위에 놓이고, 창 위쪽에 자리가 없으면 아래로 옮긴다. 마우스나 펜을 올리면 0.4초 뒤에 열리고 키보드 포커스로는 바로 열린다. 이름표가 열려 있거나 포인터가 벗어난 뒤 0.3초 안에 다른 아이콘 버튼에 닿으면 바로 열린다. 다른 도구 줄에서도 같은 규칙을 따른다.
+- 터치로는 열리지 않는다. 버튼을 누르거나, 포인터를 벗어나거나, 키보드 포커스를 옮기거나, Esc를 누르면 해당 이름표가 닫힌다. 포인터로 열린 이름표는 Esc를 가로채지 않으므로 포커스가 있는 팝오버가 첫 Esc에 닫힌다.
+- `shortcut`은 버튼 이름 옆에 키 모양으로 단축키를 표시한다.
+- `disabledReason`은 지금 쓸 수 없는 이유를 이름 아래에 표시하고 보조 기술에는 설명으로 준다. 버튼은 `aria-disabled`로 포커스를 받지만 클릭, Enter, Space가 동작하지 않고 바깥 트리거의 메뉴도 열리지 않는다. `pointerdown`은 기본 동작이 막힌 채 전달된다. 설명은 `IconButton`의 `aria-describedby`에 한 번 선언하며 이유와 함께 읽힌다. 보이는 글로 이유를 둘 자리가 있으면 `Button`의 `disabledReason`을 쓴다.
+
 `Stepper`(`@ap/ui`)는 소비자가 선언한 `steps`(`{ id, label }` 배열)를 원·라벨·연결선이 있는 읽기 전용 순서 목록으로 표시한다. ID는 목록 안에서 고유해야 한다. `aria-label`은 목록의 이름이며 `completedLabel`은 완료한 항목의 보조 기술용 문구다. `current`와 `completed`는 독립적으로 선언한다. 현재 항목에는 `aria-current="step"`과 번호를 유지해 진행 위치를 보여 준다. 현재 항목도 완료 목록에 있으면 완료 문구를 함께 읽는다. 그 밖의 완료 항목은 `accent-primary-soft`로 채운 원 안의 체크로, 대기 항목은 `border-control` 테두리의 번호로 표시하고, 완료 항목 뒤 연결선만 `accent-primary`로 칠해 어디까지 왔는지 색으로 읽힌다. 마친 흐름은 `current`를 생략하거나 `null`로 두고 마지막 단계까지 `completed`에 넣어 완료를 표시할 수 있다. 건너뛴 단계의 완료 여부는 소비자가 정한다.
 
 `ShortHash`(`@ap/ui`)는 `value` 앞 8자를 고정폭 글꼴로 한 줄에 표시한다. `prefixLength`는 양의 정수로 바꿀 수 있다. 버튼을 누르면 공유 `copyText`가 원본 전체를 복사하고 `role="status"`로 성공(「복사했습니다」) 또는 실패를 알린다. 줄인 값에는 포인터 hover와 키보드 포커스에서 전체 값이 담긴 공유 Tooltip이 열리고, 보조 기술에는 같은 값이 버튼의 설명으로 제공된다. 원래 길이가 표시 길이 이하면 Tooltip을 붙이지 않는다. 복사 문구는 `lang`(`ko` 기본, `en` 지원)을 따른다.
