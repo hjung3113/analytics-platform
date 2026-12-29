@@ -27,8 +27,8 @@ type Words = {
 /**
  * `id`: its two ends, which tell one period from another. `texts`: the ways to write it, the shortest first: in the words of the query bar (06 §6.3)
  * without and with the year, which carry the hours of a range that is not whole days (#5059), then the same two with the seconds.
- * The ones with the year are in the odd places. `shown` is the text, and `ends` is it without the length: two periods that differ only in the
- * length they show get the seconds, which say where the difference is.
+ * The ones with the year are in the odd places. `shown` is the text, and `ends` the two ends cut to what that way can tell. Only `ends` is compared:
+ * a text also has a length, or a calendar form for whole days, and may differ where the ends do not.
  */
 type Period = { id: string; texts: readonly { shown: string; ends: string }[] };
 /** `at`: where it is, whatever the language. */
@@ -63,10 +63,11 @@ function screenOf(registry: Registry, { menuId, query }: { menuId: string; query
     const steps = drillPlace(menu.drill, page, lang);
     const at = JSON.stringify([menuId, drillPlace(menu.drill, page, 'ko'), from, to]);
     if (menu.context.time !== 'apply' || !from || !to) return { ...known, steps, period: null, at };
-    const texts = (['minute', 'second'] as const).flatMap(precision => [true, false].map(short => {
-      const ends = formatExactPeriod(from, to, lang, { short, precision });
-      return { shown: precision === 'minute' ? formatPeriod(from, to, lang, { short }) : ends, ends };
-    }));
+    const texts = (['minute', 'second'] as const).flatMap(precision => [true, false].map(short => ({
+      shown: precision === 'minute' ? formatPeriod(from, to, lang, { short }) : formatExactPeriod(from, to, lang, { short, precision }),
+      // `YYYY-MM-DDTHH:mm:ss`, the one form a period has.
+      ends: [from, to].map(end => end.slice(short ? 'YYYY-'.length : 0, precision === 'minute' ? -':ss'.length : undefined)).join(' '),
+    })));
     return { ...known, steps, at, period: { id: `${from} ${to}`, texts } };
   } catch { return { ...known, steps: null, period: null }; }
 }
