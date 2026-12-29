@@ -723,4 +723,98 @@ describe('MCC chunked query integration (mock server -> useProtectedChunks -> de
     const { rows } = mccRowBasis('module', { modules: summary.modules, kinds: summary.kinds, wafers: [] });
     expect(rows.some(r => r.id === JSON.stringify(['module', 'm-pm2']))).toBe(true);
   });
+
+  it('decodes a period beginning exactly at a boundary bar end through useProtectedChunks and agrees with summary', async () => {
+    const boundaryFrom = '2026-09-25T00:30:00';
+    const boundaryTo = '2026-09-25T01:00:00';
+    const boundaryFromMs = Date.UTC(2026, 8, 25, 0, 30, 0);
+    const adapter = makeAdapter();
+
+    const summaryRes = await adapter.menuQuery({
+      endpoint: mcc.summary.id,
+      context: { scopeId: 'MEM', from: boundaryFrom, to: boundaryTo, selection: [eq1] },
+      params: {},
+    });
+    expect(summaryRes.outcome).toBe('ok');
+    const summaryRows = summaryRes.data as readonly MccSummaryRow[];
+    const summary = readMccSummary(summaryRows, {
+      period: { from: boundaryFrom, to: boundaryTo },
+      previous: null,
+    });
+    expect(summary.chunks).toHaveLength(1);
+
+    window.history.replaceState(
+      null,
+      '',
+      `/mars/mcc?v=1&scopeId=MEM&from=${encodeURIComponent(boundaryFrom)}&to=${encodeURIComponent(boundaryTo)}&selectedEquipmentIds=${encodeURIComponent(eq1)}`,
+    );
+
+    const holder: { current: ProtectedChunks<DecodedTimelineChunk, ColumnarRows> | null } = { current: null };
+    function Probe() {
+      holder.current = useProtectedChunks(mcc.bars, {
+        chunks: summary.chunks,
+        first: [boundaryFrom, boundaryTo],
+        decode: (data, params) => decodeMccBars(data, params, summary),
+        empty: EMPTY_COLUMNAR,
+      });
+      return null;
+    }
+
+    mount(
+      <I18nProvider>
+        <PlatformProvider registry={registry} adapter={adapter}>
+          <Probe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+
+    const chunkKey = summary.chunks[0]!.key;
+    await vi.waitFor(() => {
+      const snap = holder.current;
+      expect(snap?.status).toBe('open');
+      if (snap?.status !== 'open') return;
+      const part = snap.parts.get(chunkKey);
+      expect(part?.status === 'ready' || part?.status === 'failed').toBe(true);
+    });
+
+    const snap = holder.current;
+    expect(snap?.status).toBe('open');
+    if (snap?.status !== 'open') return;
+    const part = snap.parts.get(chunkKey);
+    expect(part?.status).toBe('ready');
+    if (part?.status !== 'ready') return;
+
+    const { chunk, columns } = part.data;
+    expect(chunk.carried).toBeGreaterThanOrEqual(1);
+    let boundaryIdx = -1;
+    for (let i = 0; i < chunk.carried; i++) {
+      if (chunk.start[i]! < boundaryFromMs && chunk.end[i] === boundaryFromMs) {
+        boundaryIdx = i;
+        break;
+      }
+    }
+    expect(boundaryIdx).toBeGreaterThanOrEqual(0);
+    const boundaryKind = columns.kind[boundaryIdx]!;
+
+    const kindBasis: TimelineRowBasis = {
+      by: 'kind',
+      rowOf: Uint32Array.from(summary.kinds.map((_, i) => i)),
+      rowCount: summary.kinds.length,
+    };
+    const sums = sumTimelineRange([chunk], new Map([[chunk.key, columns]]), kindBasis, [chunk.from, chunk.to]);
+
+    const expectedByKind = new Map<number, { started: number; busyMs: number }>();
+    for (const r of summaryRows) {
+      if (r.moduleId !== null && r.motion !== null) {
+        const k = summary.kindOf([r.moduleId, r.motion, r.fromId, r.toId]);
+        if (k !== undefined) expectedByKind.set(k, { started: r.started, busyMs: r.busyMs });
+      }
+    }
+    expect(expectedByKind.get(boundaryKind)).toEqual({ started: 0, busyMs: 0 });
+    for (let k = 0; k < summary.kinds.length; k++) {
+      const exp = expectedByKind.get(k) ?? { started: 0, busyMs: 0 };
+      expect(sums.started[k]).toBe(exp.started);
+      expect(sums.ms[k]).toBe(exp.busyMs);
+    }
+  });
 });

@@ -230,8 +230,8 @@ export function decodeTimelineChunk(
     }
     prevStart = s;
 
-    // Allowed: start in [from, to), or start < from and end > from.
-    if (s >= to || (s < from && e <= from)) {
+    // Allowed: start < to and end >= from (a carried row may end exactly at from).
+    if (s >= to || e < from) {
       throw new Error(`decodeTimelineChunk: row ${i}: row does not touch chunk window`);
     }
 
@@ -282,12 +282,14 @@ export function decodeTimelineChunk(
     } else {
       const gapFrom = s < from ? from : s;
       const gapTo = e > to ? to : e;
-      gaps.push({
-        state: tCode === TYPE_GAP ? 'gap' : 'unknown',
-        from: gapFrom,
-        to: gapTo,
-        values: resolveKindValues(kindValues, kindIdxBuf),
-      });
+      if (gapTo > gapFrom || s >= from) {
+        gaps.push({
+          state: tCode === TYPE_GAP ? 'gap' : 'unknown',
+          from: gapFrom,
+          to: gapTo,
+          values: resolveKindValues(kindValues, kindIdxBuf),
+        });
+      }
     }
   }
 

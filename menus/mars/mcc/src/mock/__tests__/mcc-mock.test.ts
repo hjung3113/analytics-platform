@@ -35,7 +35,7 @@ describe('MCC synthetic mock source', () => {
 
     const longRows = generateMccBars(EQ_ID, longFrom, longTo);
     const c1Alone = generateMccBars(EQ_ID, c1From, c1To);
-    const c1FromLong = longRows.filter(r => r.start < c1To && (r.start >= c1From || r.end > c1From));
+    const c1FromLong = longRows.filter(r => r.start < c1To && r.end >= c1From);
     expect(c1Alone).toEqual(c1FromLong);
 
     // Carried bar spans c0, c1, c2 with exact same id, start, end.
@@ -51,6 +51,14 @@ describe('MCC synthetic mock source', () => {
 
     // Chunk 3 (pattern 3) is empty.
     expect(c3).toEqual([]);
+
+    // Boundary bar ends exactly at c0To === c1From and appears in both chunks with identical id, start, end.
+    const boundaryInC0 = c0.find(r => r.type === 'bar' && r.end === c0To);
+    expect(boundaryInC0).toBeDefined();
+    const boundaryInC1 = c1Alone.find(r => r.id === boundaryInC0?.id);
+    expect(boundaryInC1).toEqual(boundaryInC0);
+    expect(boundaryInC1?.start).toBeLessThan(c1From);
+    expect(boundaryInC1?.end).toBe(c1From);
 
     // Transfers with routes, fractional-second starts, overlapping bars, single-module gap, all-module gap, unknown.
     expect(longRows.some(r => r.type === 'bar' && r.fromId !== null && r.toId !== null)).toBe(true);
@@ -97,5 +105,29 @@ describe('MCC synthetic mock source', () => {
     expect(pm2Row?.started).toBe(0);
     expect(pm2Row?.busyMs).toBe(0);
     expect(summaryRows.some(r => r.moduleId === null)).toBe(false);
+  });
+
+  it('emits a zero-count kind row when a kind only appears via a carried bar ending at chunk from', () => {
+    const boundaryFrom = '2026-09-25T00:30:00';
+    const boundaryTo = '2026-09-25T01:00:00';
+    const fromMs = wallClockEpochMs(boundaryFrom)!;
+    const toMs = wallClockEpochMs(boundaryTo)!;
+
+    const bars = generateMccBars(EQ_ID, fromMs, toMs);
+    const boundaryBar = bars.find(r => r.type === 'bar' && r.start < fromMs && r.end === fromMs);
+    expect(boundaryBar).toBeDefined();
+
+    const summaryRows = generateMccSummary(EQ_ID, boundaryFrom, boundaryTo, currentMccChunkVersion);
+    const kindRow = summaryRows.find(
+      r =>
+        r.moduleId === boundaryBar?.moduleId &&
+        r.motion === boundaryBar?.motion &&
+        r.fromId === boundaryBar?.fromId &&
+        r.toId === boundaryBar?.toId,
+    );
+    expect(kindRow).toBeDefined();
+    expect(kindRow?.motion).toBe(boundaryBar?.motion);
+    expect(kindRow?.started).toBe(0);
+    expect(kindRow?.busyMs).toBe(0);
   });
 });

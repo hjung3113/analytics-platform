@@ -169,6 +169,27 @@ describe('decodeTimelineChunk', () => {
     }
   });
 
+  it('keeps a carried bar ending exactly at from and accepts a carried gap/unknown ending at from without emitting a gap', () => {
+    const rows = pack([
+      { type: 'gap', id: null, start: 600, end: 1000, mod: 'PM1', act: null },
+      { type: 'unknown', id: null, start: 700, end: 1000, mod: null, act: null },
+      { type: 'bar', id: 'b-end-at-from', start: 800, end: 1000, mod: 'PM1', act: 'Run' },
+      { type: 'gap', id: null, start: 1000, end: 1000, mod: 'PM1', act: null },
+      { type: 'bar', id: 'b-inside', start: 1200, end: 1500, mod: 'PM2', act: 'Purge' },
+    ]);
+    const decoded = decodeTimelineChunk(rows, makeSpec());
+    expect(decoded.chunk.carried).toBe(1);
+    expect(Array.from(decoded.chunk.start)).toEqual([800, 1200]);
+    expect(Array.from(decoded.chunk.end)).toEqual([1000, 1500]);
+    expect(Array.from(decoded.columns.kind)).toEqual([0, 1]);
+    expect(decoded.chunk.barId(0)).toBe('b-end-at-from');
+    expect(decoded.chunk.barId(1)).toBe('b-inside');
+    // Carried gap/unknown ending at from produce no gap; an in-window gap keeps existing behavior.
+    expect(decoded.gaps).toEqual([
+      { state: 'gap', from: 1000, to: 1000, values: ['PM1', null] },
+    ]);
+  });
+
   describe('refusals (names rule and row number, never echoes data values)', () => {
     it.each<{
       label: string;
@@ -368,13 +389,22 @@ describe('decodeTimelineChunk', () => {
         secret: '2000',
       },
       {
-        label: 'row ending at or before window from',
+        label: 'row ending 1 ms before window from',
         rows: pack([
-          { type: 'bar', id: 'b1', start: 800, end: 1000, mod: 'PM1', act: 'Run' },
+          { type: 'bar', id: 'b1', start: 800, end: 999, mod: 'PM1', act: 'Run' },
         ]),
         rulePattern: /window/i,
         rowNumber: 0,
         secret: '800',
+      },
+      {
+        label: 'gap ending 1 ms before window from',
+        rows: pack([
+          { type: 'gap', id: null, start: 800, end: 999, mod: 'PM1', act: null },
+        ]),
+        rulePattern: /window/i,
+        rowNumber: 0,
+        secret: '999',
       },
       {
         label: 'kindOf returns undefined',

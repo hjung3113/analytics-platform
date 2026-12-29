@@ -137,9 +137,9 @@ const sums = sumTimelineRange(drawn, columnsByKey, basis, [from, to]);
 
 ### 시간선 조각 해독 (`decodeTimelineChunk`)
 
-열 묶음 조각 응답(`ColumnarRows`) 하나를 `TimelineChunk`·`TimelineColumns`·창에 자른 `gaps`로 바꾸는 순수 함수다(#4934). 고정 열은 `type`(사전: `bar`·`gap`·`unknown`), `id`, `start`, `end`(정수 ms)이며, `count: 0`과 빈 열 객체는 유효한 빈 조각이다. `bar`는 응답 순서대로 typed array에 담고 `start < from`인 앞쪽 막대 수를 `carried`로 센다. `gap`·`unknown`은 막대에서 빼고 `[from, to)`로 잘라 돌려주므로 여러 조각에 걸친 결측이 겹치지 않는다. `kindOf`는 사전 번호 조합마다 한 번만 부른다. `barId`는 id 열만 잡아 전체 응답을 붙잡지 않는다.
+열 묶음 조각 응답(`ColumnarRows`) 하나를 `TimelineChunk`·`TimelineColumns`·창에 자른 `gaps`로 바꾸는 순수 함수다(#4934). 고정 열은 `type`(사전: `bar`·`gap`·`unknown`), `id`, `start`, `end`(정수 ms)이며, `count: 0`과 빈 열 객체는 유효한 빈 조각이다. `bar`는 응답 순서대로 typed array에 담고 `start < from`인 앞쪽 막대 수(끝이 정확히 `from`인 막대 포함)를 `carried`로 센다. `gap`·`unknown`은 막대에서 빼고 `[from, to)`로 잘라 돌려주므로 여러 조각에 걸친 결측이 겹치지 않는다(`start < from`이고 `end === from`인 결측은 받아들이되 잘랐을 때 길이가 없으므로 `gaps`에 넣지 않는다). `kindOf`는 사전 번호 조합마다 한 번만 부른다. `barId`는 id 열만 잡아 전체 응답을 붙잡지 않는다.
 
-다음 입력은 깨진 조각이 빈 시간으로 보이지 않게(훅이 실패 조각으로 다루도록) 데이터 값을 되풀이하지 않고 규칙과 행 번호를 담아 예외를 던진다: 열 누락·모양·길이 불일치, 알 수 없는 `type`, 막대 `id` 누락·중복, 비정수 시각, `end < start`, 비단조 `start`, 창 `[from, to)`에 닿지 않는 행(`start ∈ [from, to)` 또는 `start < from && end > from` 밖), `kindOf`가 `undefined`이거나 `0..65535` 정수가 아닌 값.
+다음 입력은 깨진 조각이 빈 시간으로 보이지 않게(훅이 실패 조각으로 다루도록) 데이터 값을 되풀이하지 않고 규칙과 행 번호를 담아 예외를 던진다: 열 누락·모양·길이 불일치, 알 수 없는 `type`, 막대 `id` 누락·중복, 비정수 시각, `end < start`, 비단조 `start`, 창 `[from, to)`에 닿지 않는 행(`start < to && end >= from` 밖), `kindOf`가 `undefined`이거나 `0..65535` 정수가 아닌 값.
 
 ## 플랫폼 밖의 Chart Frame (`AnalysisChartFrame`, #1953 C)
 

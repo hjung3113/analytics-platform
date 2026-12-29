@@ -48,7 +48,7 @@ function compareCodeUnits(a: string, b: string): number {
 /**
  * Generates all events originating in one absolute 30-minute slot `slotIndex`.
  * Slot pattern `((slotIndex % 8) + 8) % 8`:
- * - 0: bars, transfers with routes, fractional-second starts, overlapping bars on one row, 3-chunk carried bar (0 -> 1 -> 2)
+ * - 0: bars, transfers with routes, fractional-second starts, overlapping bars on one row, 3-chunk carried bar (0 -> 1 -> 2), half-hour boundary-ending bar (0 -> 1)
  * - 1: bars, transfers, gap for one module (`m-pm2`)
  * - 2: bars, gap for all modules
  * - 3: empty chunk (no bars, no carried bars reach here)
@@ -112,6 +112,10 @@ function generateSlotEvents(equipmentId: string, slotIndex: number): MccBarRow[]
     // Carried bar spanning 3 consecutive chunks: starts at +25 min in slot 0, ends at +65 min (inside slot 2).
     // Ends 25 min before slot 3 begins so slot 3 stays empty.
     addBar('pm1-carry-3', 25 * MINUTE_MS + 350, 40 * MINUTE_MS + 200, 'm-pm1', 'Process');
+
+    // Carried bar ending exactly on the next half-hour boundary (slot 0 -> slot 1).
+    // Its kind (m-pm2, Purge) has no bars starting in slot 1, exercising zero-count summary rows at a boundary.
+    addBar('pm2-boundary', 28 * MINUTE_MS, 2 * MINUTE_MS, 'm-pm2', 'Purge');
   } else if (pattern === 1) {
     // Gap for one module (PM2).
     events.push({
@@ -171,7 +175,8 @@ function compareRows(a: MccBarRow, b: MccBarRow): number {
 }
 
 /**
- * Returns all synthetic rows touching half-open `[fromMs, toMs)`, ordered by `start` then `id`.
+ * Returns all synthetic rows with `start < toMs && end >= fromMs` (including carried bars ending at `fromMs`),
+ * ordered by `start` then `id`.
  */
 export function generateMccBars(equipmentId: string, fromMs: number, toMs: number): MccBarRow[] {
   if (!(fromMs < toMs)) return [];
@@ -183,7 +188,7 @@ export function generateMccBars(equipmentId: string, fromMs: number, toMs: numbe
     const slotEvents = generateSlotEvents(equipmentId, slot);
     for (let i = 0; i < slotEvents.length; i++) {
       const ev = slotEvents[i]!;
-      if (ev.start < toMs && (ev.start >= fromMs || ev.end > fromMs)) {
+      if (ev.start < toMs && ev.end >= fromMs) {
         rows.push(ev);
       }
     }

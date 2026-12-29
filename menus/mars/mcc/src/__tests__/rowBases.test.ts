@@ -403,6 +403,12 @@ describe('mccRowBasis', () => {
       const dense = mccRowBasis(basisId, { modules: MODULES, kinds: denseKinds, wafers: WAFERS });
 
       expect(sparse.rows).toEqual(dense.rows);
+      if (basisId === 'module') {
+        expect('groups' in sparse).toBe(false);
+        expect('groups' in dense).toBe(false);
+      } else {
+        expect(sparse.groups).toEqual(dense.groups);
+      }
       expect(sparse.basis.rowOf.length).toBe(sparseKinds.length);
       expect(sparse.basis.rowOf[0]).toBe(TIMELINE_NO_ROW);
       expect(sparse.basis.rowOf[2]).toBe(TIMELINE_NO_ROW);
@@ -451,5 +457,7 @@ describe('mccRowBasis', () => {
     const waferSparse = mccRowBasis('wafer', { modules: MODULES, kinds: sparseKinds, wafers: WAFERS });
     const waferDense = mccRowBasis('wafer', { modules: MODULES, kinds: denseKinds, wafers: WAFERS });
     expect(waferSparse.rows).toEqual(waferDense.rows);
+    expect('groups' in waferSparse).toBe(false);
+    expect('groups' in waferDense).toBe(false);
   });
 });

@@ -242,6 +242,39 @@ describe('readMccSummary & decodeMccBars', () => {
     expect(decoded.gaps).toHaveLength(2);
   });
 
+  it('accepts a kind row with zero started and busyMs and decodes a carried bar ending exactly at from', () => {
+    const boundaryPeriod = { from: '2026-09-25T00:30:00', to: '2026-09-25T01:00:00' };
+    const summary = readMccSummary(
+      [
+        row({
+          from: boundaryPeriod.from,
+          to: boundaryPeriod.to,
+          moduleId: 'm-pm2',
+          moduleName: 'PM2',
+          moduleType: 'PM',
+          motion: 'Purge',
+          started: 0,
+          busyMs: 0,
+        }),
+      ],
+      { period: boundaryPeriod, previous: null },
+    );
+
+    const kindIdx = summary.kindOf(['m-pm2', 'Purge', null, null]);
+    expect(kindIdx).toBe(0);
+
+    const fromMs = Date.UTC(2026, 8, 25, 0, 30, 0);
+    const packed = packColumnarRows(
+      [{ type: 'bar', id: 'b-boundary', start: fromMs - 120_000, end: fromMs, moduleId: 'm-pm2', motion: 'Purge', fromId: null, toId: null }],
+      { dictionary: MCC_BARS_DICTIONARY },
+    )!;
+    const decoded = decodeMccBars(packed, summary.chunks[0]!.params, summary);
+    expect(decoded.chunk.carried).toBe(1);
+    expect(decoded.chunk.barId(0)).toBe('b-boundary');
+    expect(decoded.chunk.end[0]).toBe(fromMs);
+    expect(decoded.columns.kind[0]).toBe(0);
+  });
+
   it.each<{ label: string; period?: { from: string; to: string }; rows: () => MccSummaryRow[]; pattern: RegExp; secret?: string }>([
     {
       label: 'one chunk with two versions',
