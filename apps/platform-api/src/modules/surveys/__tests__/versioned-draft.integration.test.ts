@@ -14,7 +14,8 @@ import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
 import { defined } from '../../../test-support/defined.js';
 import { uid } from '../../../test-support/ids.js';
-import { grantCapability } from '../../../test-support/permissions-fixtures.js';
+import { afterLockWait } from '../../../test-support/lock-wait.js';
+import { expireCapabilityGrant, grantCapability } from '../../../test-support/permissions-fixtures.js';
 import {
   cleanupSystemRecoveryFixtures,
   deleteRecoveryFixtureParents,
@@ -152,6 +153,146 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('versioned Survey drafts
       workspaceId, primaryManagedSystemId: systemId, createdBy: adminId,
     });
   }
+
+  async function scopedManager() {
+    const actor = await insertDevActor(migrate, workspaceId, uid(slug));
+    actorIds.push(actor.id);
+    const read = await grantCapability(migrate, workspaceId, actor.id, 'survey.read', systemId, adminId);
+    const manage = await grantCapability(migrate, workspaceId, actor.id, 'survey.manage', systemId, adminId);
+    return { id: actor.id, cookie: await loginAs(app, actor.externalId), grants: { read, manage } };
+  }
+
+  function keyedSave(
+    survey: { id: string; updated_at: string },
+    body: object,
+    key: string,
+    cookie = admin,
+  ) {
+    return app.inject({
+      method: 'PUT',
+      url: `/surveys/${survey.id}/draft`,
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${cookie}`,
+        'if-match': survey.updated_at,
+        'idempotency-key': key,
+      },
+      payload: body,
+    });
+  }
+
+  async function surveyUpdateAudits(id: string) {
+    const result = await migrate.pool.query<{ id: string }>(
+      "select id from core.audit_log where workspace_id=$1 and subject_id=$2 and event_type='survey_updated' order by id",
+      [workspaceId, id],
+    );
+    return result.rows;
+  }
+
+  it('replays the original committed draft save without advancing its version or auditing twice', async () => {
+    const survey = await createDraft();
+    const body = { ...draftBody, title: 'Stored save', questions: [question()] };
+    const key = randomUUID();
+    const first = await keyedSave(survey, body, key);
+    expect(first.statusCode, first.body).toBe(200);
+    const committed = first.json<DraftDetail>();
+    const audits = await surveyUpdateAudits(survey.id);
+    expect(audits).toHaveLength(1);
+
+    const replay = await keyedSave(survey, body, key);
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json()).toEqual(committed);
+    expect(await get(survey.id)).toEqual(committed);
+    expect(await surveyUpdateAudits(survey.id)).toEqual(audits);
+  });
+
+  it.each(['body', 'version', 'Survey'] as const)('rejects a committed draft key reused with a different %s', async (changed) => {
+    const survey = await createDraft();
+    const key = randomUUID();
+    const first = await keyedSave(survey, draftBody, key);
+    expect(first.statusCode, first.body).toBe(200);
+    const committed = first.json<DraftDetail>();
+    const target = changed === 'Survey' ? await createDraft() : changed === 'version' ? committed : survey;
+    const body = changed === 'body' ? { ...draftBody, title: 'Reused key' } : draftBody;
+
+    const replay = await keyedSave(target, body, key);
+    expect(replay.statusCode, replay.body).toBe(409);
+    expect(replay.json()).toMatchObject({ code: 'conflict.idempotency_key_reuse' });
+    expect(await get(target.id)).toMatchObject({
+      updated_at: changed === 'Survey' ? target.updated_at : committed.updated_at,
+    });
+  });
+
+  it('rejects a malformed optional draft key before saving', async () => {
+    const survey = await createDraft();
+    const response = await keyedSave(survey, draftBody, 'invalid');
+    expect(response.statusCode, response.body).toBe(422);
+    expect(response.json()).toMatchObject({ code: 'validation.malformed_idempotency_key' });
+    expect(await get(survey.id)).toMatchObject({ updated_at: survey.updated_at });
+  });
+
+  it.each([
+    { grant: 'read', status: 404, code: 'not_found.record' },
+    { grant: 'manage', status: 403, code: 'permission.denied' },
+  ] as const)('refuses a draft replay after survey.$grant ends', async ({ grant, status, code }) => {
+    const survey = await createDraft();
+    const manager = await scopedManager();
+    const key = randomUUID();
+    const first = await keyedSave(survey, draftBody, key, manager.cookie);
+    expect(first.statusCode, first.body).toBe(200);
+    const authorizedReplay = await keyedSave(survey, draftBody, key, manager.cookie);
+    expect(authorizedReplay.statusCode, authorizedReplay.body).toBe(200);
+    expect(authorizedReplay.json()).toEqual(first.json());
+    await expireCapabilityGrant(migrate, manager.grants[grant]);
+
+    const replay = await keyedSave(survey, draftBody, key, manager.cookie);
+    expect(replay.statusCode, replay.body).toBe(status);
+    expect(replay.json()).toMatchObject({ code });
+    expect(replay.body).not.toContain(first.json<DraftDetail>().updated_at);
+  });
+
+  it('filters the stored draft Task link when Task read access ends before replay', async () => {
+    const measured = await task();
+    const survey = await createDraft(measured.id);
+    const manager = await scopedManager();
+    const taskRead = await grantCapability(migrate, workspaceId, manager.id, 'finding.read', systemId, adminId);
+    const key = randomUUID();
+    const first = await keyedSave(survey, draftBody, key, manager.cookie);
+    expect(first.statusCode, first.body).toBe(200);
+    const committed = first.json<DraftDetail>();
+    expect(committed.outcome_task_link).toMatchObject({ visibility_state: 'allowed', target_id: measured.id });
+    await expireCapabilityGrant(migrate, taskRead);
+
+    const replay = await keyedSave(survey, draftBody, key, manager.cookie);
+    expect(replay.statusCode, replay.body).toBe(200);
+    const current = await get(survey.id, manager.cookie);
+    expect(current.outcome_task_link).toMatchObject({ visibility_state: 'hidden' });
+    expect(replay.json()).toEqual({ ...committed, outcome_task_link: current.outcome_task_link });
+    expect(replay.body).not.toContain(measured.id);
+  });
+
+  it('refuses a draft save when survey.manage ends during the Managed System lock wait', async () => {
+    const survey = await createDraft();
+    const manager = await scopedManager();
+    const before = await get(survey.id, manager.cookie);
+    const audits = await surveyUpdateAudits(survey.id);
+    const body = { ...draftBody, title: 'Must not persist', questions: [question()] };
+
+    const response = await afterLockWait(
+      migrate.pool,
+      ['select id from core.managed_systems where workspace_id=$1 and id=$2 for update', [workspaceId, systemId]],
+      () => save(survey, body, manager.cookie),
+      () => expireCapabilityGrant(migrate, manager.grants.manage),
+    );
+    expect(response.statusCode, response.body).toBe(403);
+    expect(response.json()).toMatchObject({ code: 'permission.denied' });
+    expect(await get(survey.id, manager.cookie)).toEqual(before);
+    expect(await surveyUpdateAudits(survey.id)).toEqual(audits);
+    const questionAudits = await migrate.pool.query(
+      'select id from core.audit_log where workspace_id=$1 and subject_id=$2',
+      [workspaceId, defined(body.questions[0]).id],
+    );
+    expect(questionAudits.rows).toEqual([]);
+  });
 
   it('allows only one competing save for a version and returns the winning version to the stale writer', async () => {
     const survey = await createDraft();

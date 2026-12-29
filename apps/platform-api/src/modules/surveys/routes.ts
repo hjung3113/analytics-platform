@@ -12,7 +12,11 @@ import {
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { fieldsFromZodIssues, sendError } from '../../lib/errors.js';
-import { requireIdempotencyKey, requireIfMatchTimestamp } from '../../lib/http-headers.js';
+import {
+  optionalIdempotencyKey,
+  requireIdempotencyKey,
+  requireIfMatchTimestamp,
+} from '../../lib/http-headers.js';
 import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from '../auth/session-service.js';
@@ -489,12 +493,21 @@ export const surveysRoutes: FastifyPluginAsync<SurveysRoutesOptions> = async (ap
     const expectedUpdatedAt = requireIfMatchTimestamp(req.headers);
     const input = parse(draftSave, req.body, reply);
     if (!input) return;
+    const key = optionalIdempotencyKey(req.headers);
     return reply.send(
       await opts.surveysService.saveDraft({
         actor: actor(req),
         surveyId: id,
         expectedUpdatedAt,
         input,
+        ...(key === undefined ? {} : {
+          idempotency: {
+            key,
+            requestHash: hashRequestBody({
+              route: 'survey.draft.save', surveyId: id, expectedUpdatedAt, body: input,
+            }),
+          },
+        }),
       }),
     );
   });

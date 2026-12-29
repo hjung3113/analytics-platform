@@ -474,24 +474,26 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     });
   }
 
+  async function readOutcomeTaskLink(tx: Tx, actor: SurveysActor, surveyId: string) {
+    const links = await deps.entityLinksService.listLinks({
+      tx,
+      actor,
+      endpoint: { type: 'survey', id: surveyId },
+      side: 'source',
+    });
+    return links.find((link) => link.relation_type === 'measures_outcome_of') ?? null;
+  }
+
   async function draftDetail(
     tx: Tx,
     actor: SurveysActor,
     s: SurveyRow,
     questions: QuestionRow[],
   ): Promise<SurveyDraftDetailDto> {
-    const links = s.type === 'outcome'
-      ? await deps.entityLinksService.listLinks({
-          tx,
-          actor,
-          endpoint: { type: 'survey', id: s.id },
-          side: 'source',
-        })
-      : [];
     return {
       ...dtoWithQuestions(s, questions),
       status: 'draft',
-      outcome_task_link: links.find((link) => link.relation_type === 'measures_outcome_of') ?? null,
+      outcome_task_link: s.type === 'outcome' ? await readOutcomeTaskLink(tx, actor, s.id) : null,
     };
   }
 
@@ -500,13 +502,12 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     surveyId: string;
     expectedUpdatedAt: string;
     input: SaveDraftInput;
+    idempotency?: { key: string; requestHash: string };
   }) {
-    const { actor, input } = a;
+    const { actor, input, idempotency } = a;
     const workspaceId = actor.workspace_id;
-    return deps.db.transaction(async (tx) => {
-      const s = await lockSurvey(tx, workspaceId, a.surveyId);
-      if (!s) throw new HttpError('not_found.record', 'survey not found');
-      await requireManage(deps, tx, actor, s);
+
+    async function write(tx: Tx, s: SurveyRow) {
       draft(s);
       assertSurveyVersion(s, a.expectedUpdatedAt);
 
@@ -529,6 +530,7 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
       }
       const system = await lockManagedSystem(tx, workspaceId, s.primary_managed_system_id);
       if (!system) throw new HttpError('not_found.record', 'managed system not found');
+      await requireManage(deps, tx, actor, s);
       if (system.archived_at)
         throw new HttpError('conflict.parent_archived', 'managed system archived');
 
@@ -591,6 +593,37 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
       });
       await recordSurveyEdit(tx, actor, s.id, 'survey_updated');
       return draftDetail(tx, actor, updated, questions);
+    }
+
+    return deps.db.transaction(async (tx) => {
+      async function lockManageableSurvey() {
+        const survey = await lockSurvey(tx, workspaceId, a.surveyId);
+        if (!survey) throw new HttpError('not_found.record', 'survey not found');
+        await requireManage(deps, tx, actor, survey);
+        return survey;
+      }
+
+      if (idempotency === undefined) return write(tx, await lockManageableSurvey());
+      const result = await deps.idempotencyService.runIdempotent<SurveyDraftDetailDto>(
+        tx,
+        actor.actor_id,
+        idempotency.key,
+        idempotency.requestHash,
+        async () => ({ status: 200, body: await write(tx, await lockManageableSurvey()) }),
+        {
+          beforeReplay: async ({ body }) => {
+            const survey = await lockManageableSurvey();
+            const storedLink = body.outcome_task_link;
+            if (!storedLink) return;
+            const currentLink = await readOutcomeTaskLink(tx, actor, survey.id);
+            if (currentLink?.id !== storedLink.id) return { ...body, outcome_task_link: null };
+            if (currentLink.visibility_state !== 'allowed') {
+              return { ...body, outcome_task_link: currentLink };
+            }
+          },
+        },
+      );
+      return result.body;
     });
   }
 

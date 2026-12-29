@@ -263,6 +263,16 @@ The command uses the mutation rate limit and requires Survey read access and
 An authorized request for a draft whose version has changed returns
 `409 conflict.stale_write` with `detail.current_updated_at`.
 
+The optional `Idempotency-Key` is a UUIDv4. An omitted or empty key uses the
+version check alone. A malformed key returns `422 validation.malformed_idempotency_key`.
+A stored key binds the Survey ID, `If-Match` version, and request body.
+Reusing it with different input returns `409 conflict.idempotency_key_reuse`.
+An exact retry returns the stored success before the draft and version checks,
+subject to current Survey read and management access. The replay filters
+the stored Task link through current Entity Link visibility and clears it in
+the response if the link is no longer active. The shared idempotency retention
+and response size limits apply.
+
 The strict body contains `title`, `description` (string or null), and
 `questions` in their complete desired order. Each question has a UUID `id`,
 `kind`, `prompt`, and the applicable question fields from the existing
@@ -281,7 +291,8 @@ A successful response is `200` with the draft detail described below. A
 successful save advances `updated_at` by at least one millisecond, including
 when every submitted value matches the stored draft. The Survey, question
 set, measured Task link, and the existing Survey, question, and Entity Link
-audit events are committed together.
+audit events are committed together. After the Managed System lock wait, the
+command rechecks Survey read and management access before writing.
 
 ### Existing Survey list and mutation commands
 
@@ -350,6 +361,12 @@ zero questions returns `422 validation.failed` with
 questions. A successful open/close updates the status and records respectively
 `survey_opened` (with `survey_id`, `display_id`, `question_count`) or
 `survey_closed` (with `survey_id`, `display_id`). A missing or empty `Idempotency-Key` returns `422 validation.failed` with `fields: [{ path: ['headers', 'idempotency-key'], code: 'required' }]`; a malformed one returns `422 validation.malformed_idempotency_key`.
+
+Enable a builder that sends versioned Open and draft PUT only on a server
+release that includes the #4989 Survey draft API. This is the first release
+that serves draft PUT, enforces Open's `If-Match`, and advances the draft
+version on legacy question writes. Keep the versioned builder disabled
+before rolling back to an older server, including for already loaded tabs.
 
 `GET /surveys/:id/form` is the respondent form read surface. Any authenticated
 Actor in the same Workspace may read an open Survey without `survey.read`; a
