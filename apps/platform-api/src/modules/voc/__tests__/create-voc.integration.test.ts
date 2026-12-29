@@ -362,7 +362,9 @@ describe.skipIf(!runIntegration)('POST /vocs (#13)', () => {
           'select response_status, response_body from core.idempotency_keys where actor_id=$1 and key=$2',
           [actor.id, key],
         );
-        expect(receipt.rows).toEqual([{ response_status: 201, response_body: original }]);
+        // The receipt leaves out screen_context (#4694): a replay reads it from the VOC.
+        const { screen_context: _omitted, ...stored } = original;
+        expect(receipt.rows).toEqual([{ response_status: 201, response_body: stored }]);
         const audit = await canonicalHistory.pool.query(
           "select id from core.audit_log where subject_id=$1 and event_type='voc_created'",
           [original.id],

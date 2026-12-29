@@ -1,3 +1,4 @@
+import type { VocScreenContext } from '@ap/feature-shared';
 import type { ReporterFacingStatus, VocSeverity, VocSourceContext, VocTriageState } from '@ap/feature-shared/enums';
 
 // Shared VOC repository row shape and row/date mapping.
@@ -20,6 +21,7 @@ export interface VocReadRow {
   triageStateReviewPostponedAt: Date | null;
   sourceContext: VocSourceContext;
   traceId: string | null;
+  screenContext?: VocScreenContext | null;
   descriptionRichContent: unknown;
   createdAt: Date;
   updatedAt: Date;
@@ -59,6 +61,7 @@ export function mapVocRow(row: RawVocReadRow): VocReadRow {
     ),
     sourceContext: row.source_context,
     traceId: (row.trace_id as string | null | undefined) ?? null,
+    screenContext: (row.screen_context as VocScreenContext | null | undefined) ?? null,
     // For list rows, descriptionRichContent is null (heavy column not fetched).
     descriptionRichContent: row.description_rich_content ?? null,
     createdAt: toDate(row.created_at as Date | string),
