@@ -28,7 +28,7 @@ const networkError: Answer = () => {
 };
 const approved: Answer = () => json({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
 const notApproved: Answer = () => json({ state: 'blocked_non_requestable', decision: { allow: false } });
-const draft: Answer = () => json({ ...S1, id: DRAFT_ID, status: 'draft' });
+const draft: Answer = () => json({ ...S1, id: DRAFT_ID, status: 'draft', outcome_task_link: null });
 
 const PASSING: [string, Answer][] = [
   ['503', failWith(503)],
@@ -98,7 +98,14 @@ beforeEach(() => {
     if (url.pathname === '/me' && meAnswer !== null) return meAnswer();
     if (url.pathname === `/surveys/${DRAFT_ID}`) return answers.survey();
     if (url.pathname === `/surveys/${OTHER_ID}`) {
-      return json({ ...S1, id: OTHER_ID, status: 'draft', title: '다른 설문', primary_managed_system_id: OTHER_MS });
+      return json({
+        ...S1,
+        id: OTHER_ID,
+        status: 'draft',
+        title: '다른 설문',
+        primary_managed_system_id: OTHER_MS,
+        outcome_task_link: null,
+      });
     }
     return base(input, init);
   }));

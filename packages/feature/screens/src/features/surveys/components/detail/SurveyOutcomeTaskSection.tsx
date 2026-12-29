@@ -9,11 +9,13 @@ export function SurveyOutcomeTaskSection({
   surveyId,
   managedSystemId,
   outcomeTaskLink,
+  className = 'mt-6 px-5',
 }: {
   surveyId: string;
   managedSystemId: string;
   /** When the Survey detail already supplies the draft's Task link projection, read it directly. */
   outcomeTaskLink?: EntityLinkDto | null | undefined;
+  className?: string;
 }) {
   const { canLink } = useHostSeam();
   const hasDetailLink = outcomeTaskLink !== undefined;
@@ -34,14 +36,14 @@ export function SurveyOutcomeTaskSection({
       );
   if (!hasDetailLink && links.isPending)
     return (
-      <section className="mt-6 px-5">
+      <section className={className}>
         <h2 className="mb-2 text-sm font-medium">{OUTCOME_LINK_COPY.taskHeading}</h2>
         <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
       </section>
     );
   if (!hasDetailLink && links.isError)
     return (
-      <section className="mt-6 px-5">
+      <section className={className}>
         <h2 className="mb-2 text-sm font-medium">{OUTCOME_LINK_COPY.taskHeading}</h2>
         <p role="alert" className="text-xs text-text-danger">
           {OUTCOME_LINK_COPY.taskLoadError}
@@ -56,7 +58,7 @@ export function SurveyOutcomeTaskSection({
   const hidden = outcomeLink?.visibility_state === 'hidden' || outcomeLink?.visibility_state === 'denied';
 
   return (
-    <section className="mt-6 px-5">
+    <section className={className}>
       <h2 className="mb-2 text-sm font-medium">{OUTCOME_LINK_COPY.taskHeading}</h2>
       {task && canLink(searchHref('/tasks', { view: 'backlog', param: task.id })) ? (
         <HostLink

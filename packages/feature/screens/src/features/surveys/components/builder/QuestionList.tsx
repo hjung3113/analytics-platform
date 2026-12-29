@@ -19,11 +19,11 @@ export function QuestionList({
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
   onAdd: () => void;
-  onReorder: (fromIndex: number, toIndex: number) => void;
+  onReorder: (fromId: string, toId: string) => void;
 }) {
   const listMotion = useListMotion();
-  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
-  const [overIndex, setOverIndex] = React.useState<number | null>(null);
+  const [dragId, setDragId] = React.useState<string | null>(null);
+  const [overId, setOverId] = React.useState<string | null>(null);
   return (
     <section className="min-h-0 overflow-y-auto border-r border-border-subtle p-3">
       <div className="mb-3 flex items-center justify-between">
@@ -40,30 +40,30 @@ export function QuestionList({
             key={question.id}
             draggable={editable}
             data-testid={`survey-question-row-${question.id}`}
-            data-drag-over={overIndex === index ? 'true' : undefined}
+            data-drag-over={overId === question.id ? 'true' : undefined}
             onDragStart={(event) => {
               if (!editable) return;
               event.dataTransfer.effectAllowed = 'move';
-              event.dataTransfer.setData('text/plain', String(index));
-              setDragIndex(index);
+              event.dataTransfer.setData('text/plain', question.id);
+              setDragId(question.id);
             }}
             onDragOver={(event) => {
               if (!editable) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = 'move';
-              setOverIndex(index);
+              setOverId(question.id);
             }}
             onDrop={(event) => {
               event.preventDefault();
-              if (dragIndex !== null) onReorder(dragIndex, index);
-              setDragIndex(null);
-              setOverIndex(null);
+              if (dragId !== null) onReorder(dragId, question.id);
+              setDragId(null);
+              setOverId(null);
             }}
             onDragEnd={() => {
-              setDragIndex(null);
-              setOverIndex(null);
+              setDragId(null);
+              setOverId(null);
             }}
-            className={`relative w-full rounded text-left text-sm hover:bg-surface-card ${selectedId === question.id ? 'bg-surface-card' : ''} ${overIndex === index ? 'ring-2 ring-focus-ring' : ''}`}
+            className={`relative w-full rounded text-left text-sm hover:bg-surface-card ${selectedId === question.id ? 'bg-surface-card' : ''} ${overId === question.id ? 'ring-2 ring-focus-ring' : ''}`}
           >
             <button
               type="button"
@@ -84,7 +84,10 @@ export function QuestionList({
               <span className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => onReorder(index, index - 1)}
+                  onClick={() => {
+                    const target = questions[index - 1];
+                    if (target) onReorder(question.id, target.id);
+                  }}
                   aria-label={`Q${index + 1} 위로 이동`}
                   disabled={index === 0}
                 >
@@ -92,7 +95,10 @@ export function QuestionList({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onReorder(index, index + 1)}
+                  onClick={() => {
+                    const target = questions[index + 1];
+                    if (target) onReorder(question.id, target.id);
+                  }}
                   aria-label={`Q${index + 1} 아래로 이동`}
                   disabled={index === questions.length - 1}
                 >

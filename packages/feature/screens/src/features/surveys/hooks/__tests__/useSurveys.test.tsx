@@ -233,7 +233,10 @@ it('invalidates Entity Links after saving a Survey draft', async () => {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   for (const key of linkCacheKeys()) client.setQueryData(key, { items: [] });
-  global.fetch = mockFetch({ status: 200, jsonBody: SURVEY });
+  global.fetch = mockFetch({
+    status: 200,
+    jsonBody: { ...SURVEY, status: 'draft', outcome_task_link: null },
+  });
   const { result } = renderHookWithQueryClient(
     () => useSaveSurveyDraft(SURVEY.id),
     client,

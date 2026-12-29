@@ -306,13 +306,7 @@ describe('useSelectedOutcomeTask picker list retirement (C27)', () => {
     });
     expect(option).toBeVisible();
     await user.click(option);
-    expect(onOutcomeTaskChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: OTHER_OUTCOME_TASK.id,
-        display_id: OTHER_OUTCOME_TASK.display_id,
-        title: OTHER_OUTCOME_TASK.title,
-      }),
-    );
+    expect(onOutcomeTaskChange).toHaveBeenCalledWith(OTHER_OUTCOME_TASK.id);
   });
 
   it('keeps retryFailure retrying through a cold 503 refetch and resets it when disabled (dialog closed)', async () => {

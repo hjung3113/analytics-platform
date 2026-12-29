@@ -10,6 +10,7 @@ import {
   type EntityLinkDto,
   type MySurveyResponsesResponse,
   type SurveyDetailDto,
+  type SurveyDraftDetailDto,
   type SurveyResponseSubmission,
   type SurveyResultDto,
   answerableSurveysResponseSchema,
@@ -19,6 +20,7 @@ import {
   surveyCopySourceResponseSchema,
   surveyCopySourcesResponseSchema,
   surveyDetailDtoSchema,
+  surveyDraftDetailDtoSchema,
   surveyDtoSchema,
   surveyRespondentFormDtoSchema,
   surveyResponseSubmittedDtoSchema,
@@ -32,9 +34,11 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useRef } from 'react';
+import { z } from 'zod';
 import {
   type SurveyRead,
   hasCurrentSurveyReadDenial,
+  nextSurveyReadOrder,
   surveyResultsReadDenialKeys,
   unwrapSurveyRead,
   useSurveyReadDenial,
@@ -42,9 +46,15 @@ import {
 } from '../policy/resultsReadDenial';
 import type { CreateSurveyInput, DraftSaveInput, Survey } from '../types';
 
-const surveyDetailWithOutcomeLinkSchema = surveyDetailDtoSchema.extend({
+const surveyNonDraftDetailDtoSchema = surveyDetailDtoSchema.extend({
+  status: z.enum(['open', 'closed']),
   outcome_task_link: entityLinkDtoSchema.nullable().optional(),
 });
+
+const surveyDetailWithOutcomeLinkSchema = z.discriminatedUnion('status', [
+  surveyDraftDetailDtoSchema,
+  surveyNonDraftDetailDtoSchema,
+]);
 
 export type SurveyDetailWithOutcomeLink = SurveyDetailDto & {
   outcome_task_link?: EntityLinkDto | null | undefined;
@@ -272,23 +282,35 @@ async function settleSurveyWrite(
   surveyId: string,
 ): Promise<void> {
   await queryClient.cancelQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
-  void queryClient.invalidateQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
   void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
   void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
 }
 
 export function useSaveSurveyDraft(surveyId: string) {
   const queryClient = useQueryClient();
-  return useMutation<Survey, ApiError, { body: DraftSaveInput; ifMatch: string }>({
+  return useMutation<SurveyDraftDetailDto, ApiError, { body: DraftSaveInput; ifMatch: string }>({
     mutationKey: surveyKeys.write(surveyId),
     networkMode: 'always',
     mutationFn: async ({ body, ifMatch }) => {
+      const readStartedAt = nextSurveyReadOrder();
       try {
-        return (
-          await apiClient<Survey>('PUT', apiPath`/surveys/${surveyId}/draft`, { body, ifMatch })
+        const saved = (
+          await apiRequest(
+            'PUT',
+            apiPath`/surveys/${surveyId}/draft`,
+            withRequestedId(surveyDraftDetailDtoSchema, surveyId),
+            { body, ifMatch },
+          )
         ).data;
+        await queryClient.cancelQueries({ queryKey: surveyKeys.detail(surveyId), exact: true });
+        queryClient.setQueryData<SurveyRead<SurveyDetailWithOutcomeLink>>(
+          surveyKeys.detail(surveyId),
+          { data: saved, readStartedAt },
+        );
+        return saved;
       } finally {
-        await settleSurveyWrite(queryClient, surveyId);
+        void queryClient.invalidateQueries({ queryKey: surveyKeys.list });
+        void queryClient.invalidateQueries({ queryKey: ['entity-links'] });
       }
     },
   });

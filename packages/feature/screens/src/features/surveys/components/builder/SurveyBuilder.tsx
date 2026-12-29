@@ -1,9 +1,7 @@
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { SURVEY_QUESTION_KIND_LABELS, SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
-import {
-  SURVEY_BUILDER_CONFLICT_COPY,
-  SURVEY_BUILDER_COPY,
-} from '../../../../lib/copy/survey-builder';
+import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
+import { SURVEY_BUILDER_COPY as SURVEY_BUILDER_ERROR_COPY } from '../../../../lib/copy/surveys';
 import type { ConfirmedQueryValue } from '../../../../lib/query/useConfirmedQueryValue';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
 import { Button, Callout, DirtyConfirmation, Input, Textarea, WorkbenchShell } from '@ap/ui';
@@ -14,50 +12,12 @@ import { RereadFailedNotice, type RereadFailure } from '../../../../components/R
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge, surveyStatusLabel } from '../SurveyStatusBadge';
 import { SurveyStatusConfirmationDialog } from '../SurveyStatusConfirmationDialog';
+import { DraftComparisonDialog } from './DraftComparisonDialog';
 import { PreviewPane } from './PreviewPane';
 import { QuestionEditor } from './QuestionEditor';
 import { QuestionList } from './QuestionList';
 import { SurveySettings } from './SurveySettings';
 import { useSurveyBuilderController } from './hooks/useSurveyBuilderController';
-import type { DraftConflict } from './lib/mergeSurveyDraft';
-
-function conflictKey(conflict: DraftConflict): string {
-  switch (conflict.kind) {
-    case 'questionChanged':
-    case 'questionDeleted':
-      return `${conflict.kind}:${conflict.questionId}`;
-    case 'title':
-    case 'description':
-    case 'outcomeTask':
-    case 'order':
-      return conflict.kind;
-  }
-}
-
-function conflictMessage(conflict: DraftConflict): string {
-  const copy = SURVEY_BUILDER_CONFLICT_COPY.ko;
-  switch (conflict.kind) {
-    case 'title':
-      return copy.title(conflict.serverValue);
-    case 'description':
-      return copy.description(conflict.serverValue);
-    case 'outcomeTask':
-      if (conflict.serverValue.kind === 'allowed') {
-        return copy.outcomeTaskLinked(
-          `${conflict.serverValue.display_id} · ${conflict.serverValue.title}`,
-        );
-      }
-      return conflict.serverValue.kind === 'hidden'
-        ? copy.outcomeTaskHidden
-        : copy.outcomeTaskCleared;
-    case 'questionChanged':
-      return copy.questionChanged(conflict.serverPrompt);
-    case 'questionDeleted':
-      return copy.questionDeleted(conflict.localPrompt);
-    case 'order':
-      return copy.orderChanged;
-  }
-}
 
 function FirstQuestionOnboarding({ onAdd }: { onAdd: (kind: QuestionKind) => void }) {
   return (
@@ -106,7 +66,7 @@ export function SurveyBuilder({
   onDirtyChange,
 }: {
   survey: Survey;
-  confirmedSurvey?: ConfirmedQueryValue<Survey>;
+  confirmedSurvey: ConfirmedQueryValue<Survey>;
   writeInFlight?: boolean;
   canManage: boolean;
   gateState?: 'loading' | 'error' | 'absent';
@@ -117,6 +77,8 @@ export function SurveyBuilder({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const {
+    storedSurvey,
+    storedTask,
     title,
     onTitleChange,
     description,
@@ -127,25 +89,35 @@ export function SurveyBuilder({
     select,
     editable,
     dirty,
+    hasLeftoverEditOnNonDraft,
+    discardLeftoverEdit,
+    choiceOwed,
+    comparing,
+    openComparison,
+    closeComparison,
+    useStoredDraft,
+    saveMineFromComparison,
     savedAt,
     sendLocked,
     checking,
     saveFailed,
     saveError,
-    conflicts,
+    startMovedNotice,
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
+    outcomeTaskLoading,
+    outcomeTaskError,
+    outcomeTaskRetry,
     setOutcomeTask,
     clearOutcomeTask,
     preview,
     setPreview,
     launchOpen,
-    setLaunchOpen,
+    closeLaunch,
+    requestStart,
     launchPending,
     launchError,
-    launchSaveFailed,
-    launchOptionValidationFailed,
     confirmLaunch,
     patch,
     add,
@@ -168,10 +140,10 @@ export function SurveyBuilder({
   const titleIsBlank = editable && title.trim().length === 0;
   const titleErrorId = 'survey-title-error';
   const [showValidationErrors, setShowValidationErrors] = useState(false);
-  const confirmLaunchAfterValidation = () => {
-    setShowValidationErrors(true);
-    confirmLaunch();
-  };
+  if (!dirty && showValidationErrors) {
+    setShowValidationErrors(false);
+  }
+
   const savedStatus = savedAt ? (
     <>
       저장 시각 <FeatureTimestamp at={savedAt.toISOString()} notation="summary" />
@@ -227,12 +199,12 @@ export function SurveyBuilder({
             <h1 className="min-w-0 truncate font-semibold">{title}</h1>
           )}
           <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs text-text-muted">
-            <SurveyStatusBadge status={survey.status} />
+            <SurveyStatusBadge status={storedSurvey.status} />
             <span className="inline-flex shrink-0 items-center rounded border border-border-default bg-surface-card px-1.5 py-0.5 text-text-secondary">
-              {SURVEY_TYPE_LABELS[survey.type]}
+              {SURVEY_TYPE_LABELS[storedSurvey.type]}
             </span>
             <SurveyManagedSystemPill
-              name={managedSystemNamesById?.get(survey.primary_managed_system_id)}
+              name={managedSystemNamesById?.get(storedSurvey.primary_managed_system_id)}
               resolved={managedSystemNamesById !== undefined}
             />
           </div>
@@ -249,15 +221,12 @@ export function SurveyBuilder({
             <Button
               variant="secondary"
               size="sm"
-              disabled={!dirty}
-              aria-disabled={sendLocked || undefined}
+              aria-disabled={!dirty || sendLocked || undefined}
               className="aria-disabled:opacity-50"
               onClick={() => {
                 if (!dirty || sendLocked) return;
                 setShowValidationErrors(true);
-                void save().then((saved) => {
-                  if (saved) setShowValidationErrors(false);
-                });
+                save();
               }}
             >
               <Check className="h-4 w-4" />
@@ -266,7 +235,7 @@ export function SurveyBuilder({
           </>
         )}
         <PreviewPane
-          survey={{ ...survey, title, description: description || null, questions }}
+          survey={{ ...storedSurvey, title, description: description || null, questions }}
           open={preview}
           onOpenChange={setPreview}
         />
@@ -286,7 +255,8 @@ export function SurveyBuilder({
               {...(questions.length === 0 ? { 'aria-describedby': 'survey-start-hint' } : {})}
               onClick={() => {
                 if (questions.length === 0 || sendLocked) return;
-                setLaunchOpen(true);
+                setShowValidationErrors(true);
+                requestStart();
               }}
             >
               <Megaphone className="h-4 w-4" />
@@ -300,20 +270,48 @@ export function SurveyBuilder({
           <RereadFailedNotice failure={failure} detailRef={editorRef} framed />
         </div>
       )}
-      {conflicts.length > 0 && (
+      {choiceOwed && (
         <div
           role="alert"
-          data-testid="survey-builder-conflict-notice"
+          data-testid="survey-builder-choice-notice"
           className="shrink-0 border-b border-border-subtle px-4 py-2"
         >
+          <Callout
+            tone="amber"
+            icon={<TriangleAlert className="size-3.5" aria-hidden />}
+            action={
+              <div className="-my-1.5 flex">
+                <Button type="button" variant="secondary" size="sm" onClick={openComparison}>
+                  {SURVEY_BUILDER_COPY.compareAndChoose}
+                </Button>
+              </div>
+            }
+          >
+            <span className="break-keep">{SURVEY_BUILDER_COPY.draftChangedNotice}</span>
+          </Callout>
+        </div>
+      )}
+      {startMovedNotice && (
+        <div role="alert" className="shrink-0 border-b border-border-subtle px-4 py-2">
           <Callout tone="amber" icon={<TriangleAlert className="size-3.5" aria-hidden />}>
-            <ul className="space-y-1">
-              {conflicts.map((conflict) => (
-                <li key={conflictKey(conflict)} className="break-keep">
-                  {conflictMessage(conflict)}
-                </li>
-              ))}
-            </ul>
+            <span className="break-keep">{SURVEY_BUILDER_COPY.startMovedNotice}</span>
+          </Callout>
+        </div>
+      )}
+      {hasLeftoverEditOnNonDraft && (
+        <div role="alert" className="shrink-0 border-b border-border-subtle px-4 py-2">
+          <Callout
+            tone="amber"
+            icon={<TriangleAlert className="size-3.5" aria-hidden />}
+            action={
+              <div className="-my-1.5 flex">
+                <Button type="button" variant="secondary" size="sm" onClick={discardLeftoverEdit}>
+                  {SURVEY_BUILDER_COPY.viewStoredSurvey}
+                </Button>
+              </div>
+            }
+          >
+            <span className="break-keep">{SURVEY_BUILDER_ERROR_COPY.notDraft}</span>
           </Callout>
         </div>
       )}
@@ -339,8 +337,8 @@ export function SurveyBuilder({
       )}
       {!editable && (
         <div className="border-b border-border-subtle bg-surface-detail px-4 py-3 text-sm text-text-muted">
-          {survey.status !== 'draft'
-            ? `${surveyStatusLabel(survey.status)} 상태 — 질문 변경은 잠겨 있습니다.`
+          {storedSurvey.status !== 'draft'
+            ? `${surveyStatusLabel(storedSurvey.status)} 상태 — 질문 변경은 잠겨 있습니다.`
             : '설문 관리 권한이 없습니다.'}
         </div>
       )}
@@ -368,10 +366,12 @@ export function SurveyBuilder({
         <section className="min-w-0 overflow-auto p-5">
           {selected ? (
             <QuestionEditor
+              key={selected.id}
               question={selected}
               questions={questions}
               editable={editable}
               showValidationErrors={showValidationErrors}
+              returnFocusRef={editorRef}
               onChange={patch}
             />
           ) : questions.length === 0 && editable ? (
@@ -383,30 +383,43 @@ export function SurveyBuilder({
           )}
         </section>
         <SurveySettings
-          survey={survey}
-          managedSystemName={managedSystemNamesById?.get(survey.primary_managed_system_id)}
+          survey={storedSurvey}
+          managedSystemName={managedSystemNamesById?.get(storedSurvey.primary_managed_system_id)}
           managedSystemResolved={managedSystemNamesById !== undefined}
           editable={editable}
-          sendLocked={sendLocked}
           outcomeTaskId={outcomeTaskId}
           outcomeTask={outcomeTask}
           hasOutcomeTask={hasOutcomeTask}
+          outcomeTaskLoading={outcomeTaskLoading}
+          outcomeTaskError={outcomeTaskError}
+          outcomeTaskRetry={outcomeTaskRetry}
           onOutcomeTaskChange={setOutcomeTask}
           onOutcomeTaskClear={clearOutcomeTask}
         />
       </div>
+      <DraftComparisonDialog
+        open={comparing}
+        storedSurvey={storedSurvey}
+        storedTask={storedTask}
+        mine={{ title, description, questions }}
+        mineHasOutcomeTask={hasOutcomeTask}
+        mineOutcomeTask={outcomeTask}
+        mineOutcomeTaskLoading={outcomeTaskLoading}
+        mineOutcomeTaskError={outcomeTaskError}
+        sendLocked={sendLocked}
+        onClose={closeComparison}
+        onUseStored={useStoredDraft}
+        onSaveMine={saveMineFromComparison}
+      />
       <SurveyStatusConfirmationDialog
         open={launchOpen}
         target="open"
         isPending={launchPending}
+        confirmDisabled={sendLocked}
         error={launchError}
-        {...(launchOptionValidationFailed
-          ? { saveError: SURVEY_BUILDER_COPY.launchOptionValidationFailed }
-          : launchSaveFailed
-            ? { saveError: SURVEY_BUILDER_COPY.launchSaveFailed }
-            : {})}
-        onClose={() => setLaunchOpen(false)}
-        onConfirm={confirmLaunchAfterValidation}
+        {...(failure ? { rereadFailure: failure } : {})}
+        onClose={closeLaunch}
+        onConfirm={confirmLaunch}
       />
       {pendingRemoval && (
         <DirtyConfirmation

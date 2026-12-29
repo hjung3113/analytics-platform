@@ -211,9 +211,6 @@ class FakeSurveyServer {
   }
 
   applyOpen(req: RecordedOpen): Response {
-    if (this.survey.status === 'open') {
-      return json(structuredClone(this.survey), 200);
-    }
     if (req.ifMatch && req.ifMatch !== this.survey.updated_at) {
       return json(
         {
@@ -224,10 +221,16 @@ class FakeSurveyServer {
         409,
       );
     }
+    if (this.survey.status === 'open') {
+      return json(structuredClone(this.survey), 200);
+    }
     this.survey.status = 'open';
     this.survey.opened_at = this.bumpVersion();
     return json(structuredClone(this.survey), 200);
   }
+
+  onTaskGet: ((taskId: string) => Promise<Response> | Response) | null = null;
+  onEntityLinksGet: (() => Promise<Response> | Response) | null = null;
 
   install() {
     installSurveysFetch();
@@ -262,8 +265,28 @@ class FakeSurveyServer {
         if (method === 'GET' && url.pathname === '/tasks') {
           return json({ items: this.tasks, page: { has_more: false } }, 200);
         }
+        if (method === 'GET' && url.pathname.startsWith('/tasks/')) {
+          const taskId = url.pathname.slice('/tasks/'.length);
+          if (this.onTaskGet) return await this.onTaskGet(taskId);
+          const task = this.tasks.find((t) => t.id === taskId);
+          if (!task) return json({ code: 'not_found.record', message: 'not found' }, 404);
+          return json(
+            {
+              ...task,
+              description: null,
+              priority: 'medium',
+              assignee_actor_id: null,
+              due_date: null,
+              created_by: S1.created_by,
+              created_at: '2026-07-01T00:00:00.000Z',
+              updated_at: '2026-07-01T00:00:00.000Z',
+            },
+            200,
+          );
+        }
         if (method === 'GET' && url.pathname === '/entity-links') {
-          throw new Error('Builder must not call /entity-links under design C');
+          if (this.onEntityLinksGet) return await this.onEntityLinksGet();
+          throw new Error('Builder must not call /entity-links for a draft');
         }
         return base(input, init);
       }),
@@ -392,16 +415,38 @@ describe('D15 (rewritten for C): stored PUT with dropped answer settles via re-r
       fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
       await waitFor(() => expect(server.puts).toHaveLength(1));
-      // Re-read shows stored value -> draft is clean and only 1 PUT was sent.
-      await waitFor(() => expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull());
+      // Re-read shows stored value -> draft is settled clean and only 1 PUT was sent.
+      await waitFor(() => {
+        expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull();
+        expect(screen.queryByText('확인하는 중')).toBeNull();
+        expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute(
+          'aria-disabled',
+          'true',
+        );
+      });
       expect(server.puts).toHaveLength(1);
+      expect(server.survey.updated_at).toBe(server.versionTimestamp(2));
+      if (kind === 'update') {
+        expect(server.survey.title).toBe('저장된 새 제목');
+      } else {
+        expect(server.survey.questions?.map((q) => q.id)).toEqual([Q2_ID, Q1_ID]);
+      }
 
       // A further edit saves with the new version (v2).
       fireEvent.change(screen.getByLabelText('설문 제목'), { target: { value: '두 번째 편집' } });
       fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
       await waitFor(() => expect(server.puts).toHaveLength(2));
       expect(server.puts[1]?.ifMatch).toBe(server.versionTimestamp(2));
-      await waitFor(() => expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull());
+      await waitFor(() => {
+        expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull();
+        expect(screen.queryByText('확인하는 중')).toBeNull();
+        expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute(
+          'aria-disabled',
+          'true',
+        );
+      });
+      expect(server.survey.title).toBe('두 번째 편집');
+      expect(server.survey.updated_at).toBe(server.versionTimestamp(3));
     },
   );
 
@@ -443,10 +488,10 @@ describe('D15 (rewritten for C): stored PUT with dropped answer settles via re-r
         'true',
       ),
     );
-    // Comparison with last-sent keeps '초안 제목' as unsaved edit, with no false conflict notice.
+    // Comparison with unanswered keeps '초안 제목' as unsaved edit, with no false choice notice.
     expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
     expect(screen.getByLabelText('설문 제목')).toHaveValue('초안 제목');
-    expect(screen.queryByTestId('survey-builder-conflict-notice')).toBeNull();
+    expect(screen.queryByTestId('survey-builder-choice-notice')).toBeNull();
   });
 });
 
@@ -559,7 +604,7 @@ describe('E1-E9: Design C schedules', () => {
     expect(server.survey.title).toBe('초안 제목');
   });
 
-  it('E3: another tab changes the same title -> my text stays, notice shows theirs, nothing sent before Save', async () => {
+  it('E3: another tab changes the same title -> my text stays, choice is offered, nothing sent before choosing', async () => {
     const server = new FakeSurveyServer();
     server.install();
 
@@ -577,19 +622,25 @@ describe('E1-E9: Design C schedules', () => {
     });
 
     expect(screen.getByLabelText('설문 제목')).toHaveValue('내 제목');
-    const notice = await screen.findByTestId('survey-builder-conflict-notice');
-    expect(notice).toHaveTextContent('다른 창 제목');
+    expect(await screen.findByTestId('survey-builder-choice-notice')).toBeInTheDocument();
     expect(server.puts).toHaveLength(0);
 
-    // Pressing Save sends my title with the new version (v2).
+    // Pressing Save opens the comparison dialog showing both drafts.
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
+    expect(dialog).toHaveTextContent('다른 창 제목');
+    expect(dialog).toHaveTextContent('내 제목');
+    expect(server.puts).toHaveLength(0);
+
+    // Choosing my draft sends PUT with the new version (v2).
+    fireEvent.click(within(dialog).getByRole('button', { name: '입력한 초안으로 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(1));
     expect(server.puts[0]?.ifMatch).toBe(server.versionTimestamp(2));
     expect(server.puts[0]?.body.title).toBe('내 제목');
-    await waitFor(() => expect(screen.queryByTestId('survey-builder-conflict-notice')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('survey-builder-choice-notice')).toBeNull());
   });
 
-  it('E4: another tab deletes the question I edit -> my question stays, and Save stores it', async () => {
+  it('E4: another tab deletes the question I edit -> my question stays, choice dialog lets me save it', async () => {
     const server = new FakeSurveyServer();
     server.install();
 
@@ -606,10 +657,12 @@ describe('E1-E9: Design C schedules', () => {
     });
 
     expect(screen.getByLabelText('질문 제목')).toHaveValue('내가 고친 첫 질문');
-    expect(await screen.findByTestId('survey-builder-conflict-notice')).toBeInTheDocument();
+    expect(await screen.findByTestId('survey-builder-choice-notice')).toBeInTheDocument();
     expect(server.puts).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '입력한 초안으로 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(1));
     expect(server.puts[0]?.body.questions.some((q) => q.id === Q1_ID && q.prompt === '내가 고친 첫 질문')).toBe(true);
     expect(server.survey.questions?.some((q) => q.id === Q1_ID && q.prompt === '내가 고친 첫 질문')).toBe(true);
@@ -672,9 +725,8 @@ describe('E1-E9: Design C schedules', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
 
     await waitFor(() => expect(server.puts).toHaveLength(1));
-    // Re-read returns v3 with T2. Nothing else is sent; T2 stays on server; notice shows T2.
-    const notice = await screen.findByTestId('survey-builder-conflict-notice');
-    expect(notice).toHaveTextContent('TSK-2');
+    // Re-read returns v3 with T2. Nothing else is sent; T2 stays on server; choice is owed.
+    expect(await screen.findByTestId('survey-builder-choice-notice')).toBeInTheDocument();
     expect(server.puts).toHaveLength(1);
     expect(
       server.survey.outcome_task_link?.visibility_state === 'allowed'
@@ -682,9 +734,12 @@ describe('E1-E9: Design C schedules', () => {
         : null,
     ).toBe(TASK_2_ID);
 
-    // Only when the person saves again does it send with v3.
+    // Opening comparison shows T2 in the stored draft; only choosing my draft sends with v3.
     server.onPut = null;
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
+    expect(dialog).toHaveTextContent('TSK-2');
+    fireEvent.click(within(dialog).getByRole('button', { name: '입력한 초안으로 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(2));
     expect(server.puts[1]?.ifMatch).toBe(server.versionTimestamp(3));
     expect(server.puts[1]?.body.outcome_task_id).toBeNull();
@@ -734,16 +789,17 @@ describe('E1-E9: Design C schedules', () => {
     await waitFor(() => expect(server.gets).toBeGreaterThan(getsBeforeResolve));
     expect(screen.queryByTestId('survey-builder')).toBeNull();
 
-    // Now finish the post-Start read -> editor opens in open (locked) state.
+    // Now finish the post-Start read -> editor opens in open (locked) state and old owner never called onBack.
     holdGets = false;
     await act(async () => {
       holdPostOpenGet.resolve(new Response(null, { status: 200 }));
     });
     expect(await screen.findByTestId('survey-builder')).toBeInTheDocument();
     expect(screen.getByText('진행 중 상태 — 질문 변경은 잠겨 있습니다.')).toBeInTheDocument();
+    expect(onBack).not.toHaveBeenCalled();
   });
 
-  it('E8 (C35): request lost, Task cancelled, title changed in another tab -> other title stays', async () => {
+  it('E8 (C35): request lost, Task edit cancelled after another tab changed title -> other title stays', async () => {
     const server = new FakeSurveyServer();
     server.onPut = () => {
       // Request lost before reaching server; meanwhile another tab changed the title.
@@ -759,18 +815,18 @@ describe('E1-E9: Design C schedules', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(1));
 
-    // Re-read brings the other tab's title (we did not touch title), while Task unlink stays unsaved.
-    await waitFor(() =>
-      expect(screen.getByLabelText('설문 제목')).toHaveValue('다른 창에서 바꾼 제목'),
-    );
-    expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
+    // Choice is owed: opening comparison shows the other tab's title.
+    expect(await screen.findByTestId('survey-builder-choice-notice')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '비교하고 고르기' }));
+    const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
+    expect(dialog).toHaveTextContent('다른 창에서 바꾼 제목');
 
-    // Saving again sends the other tab's title along with the Task unlink (does not overwrite title).
-    server.onPut = null;
-    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
-    await waitFor(() => expect(server.puts).toHaveLength(2));
-    expect(server.puts[1]?.body.title).toBe('다른 창에서 바꾼 제목');
-    expect(server.puts[1]?.body.outcome_task_id).toBeNull();
+    // Person cancels their Task unlink by choosing the stored draft -> other tab's title stays, no second PUT.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장된 초안 쓰기' }));
+    await waitFor(() => expect(screen.queryByTestId('survey-draft-comparison-dialog')).toBeNull());
+    expect(screen.getByLabelText('설문 제목')).toHaveValue('다른 창에서 바꾼 제목');
+    expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull();
+    expect(server.puts).toHaveLength(1);
     expect(server.survey.title).toBe('다른 창에서 바꾼 제목');
   });
 
@@ -793,12 +849,11 @@ describe('E1-E9: Design C schedules', () => {
     fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(server.puts).toHaveLength(1));
 
-    // Re-read failed -> notice appears, Save/Start/Unlink are locked via aria-disabled, typing stays open.
+    // Re-read failed -> notice appears, Save/Start are locked via aria-disabled, typing stays open.
     const retryButton = await screen.findByRole('button', { name: '다시 시도' });
     const saveButton = screen.getByRole('button', { name: '초안 저장' });
     expect(saveButton).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: '설문 시작' })).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('button', { name: 'Task 연결 해제' })).toHaveAttribute('aria-disabled', 'true');
 
     // Clicking locked Save does not send.
     fireEvent.click(saveButton);
@@ -872,11 +927,562 @@ describe('E1-E9: Design C schedules', () => {
       await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
     });
 
-    // Does not overwrite the user's text, keeps it readable, and shows the notDraft message.
+    // Does not overwrite the user's text, keeps it readable, and offers «저장된 설문 보기».
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '설문이 더 이상 초안 상태가 아닙니다. 변경 내용을 따로 보관한 뒤 설문을 다시 불러와 주세요.',
     );
     expect(screen.getByText('열리기 전에 입력한 제목')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '초안 저장' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '저장된 설문 보기' }));
+    expect(await screen.findByText('다른 창에서 연 제목')).toBeInTheDocument();
+    expect(screen.queryByText('열리기 전에 입력한 제목')).toBeNull();
+  });
+});
+
+function makeHiddenTaskLink(linkId: string): EntityLinkDto {
+  return {
+    id: linkId,
+    source_type: 'survey',
+    target_type: 'task',
+    relation_type: 'measures_outcome_of',
+    status: 'active',
+    managed_system_id: MS_1,
+    created_by: S1.created_by,
+    created_at: '2026-07-01T00:00:00.000Z',
+    updated_at: null,
+    visibility_state: 'hidden',
+  };
+}
+
+function makeChoiceQuestion(
+  id: string,
+  prompt: string,
+  sortOrder: number,
+  options: Array<{ key: string; label: string }>,
+): SurveyQuestion {
+  return {
+    id,
+    survey_id: SURVEY_ID,
+    kind: 'single_choice',
+    prompt,
+    is_required: false,
+    options,
+    rating_min: null,
+    rating_max: null,
+    rating_low_label: null,
+    rating_high_label: null,
+    sort_order: sortOrder,
+    branch_depth: 0,
+    branch_parent_question_id: null,
+    branch_trigger_option_key: null,
+  };
+}
+
+const Q0_ID = '00000000-0000-4000-8000-000000000000';
+const Q3_ID = '33333333-3333-4333-8333-333333333303';
+const Q4_ID = '44444444-4444-4444-8444-444444444404';
+
+describe('F1-F14: no-merge redesign & C1-C11 regression tests', () => {
+  it.each(['r1-wins', 'r2-wins'] as const)(
+    'F1 (%s): explicit revert stays unsaved when R1 wins, or commits cleanly when R2 wins',
+    async (order) => {
+      const server = new FakeSurveyServer();
+      let heldR1: { apply: () => Response } | null = null;
+      server.onPut = (_req, apply) => {
+        if (!heldR1) {
+          heldR1 = { apply };
+          throw new TypeError('Failed to fetch');
+        }
+        if (order === 'r1-wins') {
+          heldR1.apply(); // R1 commits B at v2 first
+          return apply(); // R2 at v1 gets 409
+        }
+        const r2Res = apply(); // R2 commits A at v2 first
+        expect(heldR1.apply().status).toBe(409);
+        return r2Res;
+      };
+      server.install();
+
+      mountScreen();
+      const titleInput = await screen.findByLabelText('설문 제목');
+      fireEvent.change(titleInput, { target: { value: '임시 제목 B' } });
+      fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+      await waitFor(() => expect(heldR1).not.toBeNull());
+      await waitFor(() => expect(server.gets).toBeGreaterThanOrEqual(2));
+
+      // Revert back to original title A and press Save (R2).
+      fireEvent.change(titleInput, { target: { value: '초안 제목' } });
+      fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+      await waitFor(() => expect(server.puts).toHaveLength(2));
+
+      if (order === 'r1-wins') {
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: '초안 저장' })).not.toHaveAttribute(
+            'aria-disabled',
+            'true',
+          ),
+        );
+        expect(screen.getByLabelText('설문 제목')).toHaveValue('초안 제목');
+        expect(screen.getByText('저장되지 않은 변경 사항')).toBeInTheDocument();
+        expect(server.survey.title).toBe('임시 제목 B');
+      } else {
+        await waitFor(() => expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull());
+        expect(screen.getByLabelText('설문 제목')).toHaveValue('초안 제목');
+        expect(server.survey.title).toBe('초안 제목');
+      }
+    },
+  );
+
+  it('F2: clearing hidden L1 while another window links hidden L2 sends no PUT until chosen', async () => {
+    const server = new FakeSurveyServer({
+      outcome_task_link: makeHiddenTaskLink(LINK_1_ID),
+    });
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    fireEvent.click(screen.getByRole('button', { name: 'Task 연결 해제' }));
+
+    // Another window links hidden L2 and advances version.
+    server.survey.outcome_task_link = makeHiddenTaskLink(LINK_2_ID);
+    server.bumpVersion();
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    expect(
+      await screen.findByText('저장된 초안이 그사이 바뀌었습니다. 입력한 내용은 그대로입니다.'),
+    ).toBeInTheDocument();
+
+    // Clicking Save opens the comparison instead of sending PUT.
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    expect(await screen.findByTestId('survey-draft-comparison-dialog')).toBeInTheDocument();
+    expect(server.puts).toHaveLength(0);
+  });
+
+  it('F3: reorder, save, reorder back while pending, D added elsewhere -> my order stays and both drafts are shown', async () => {
+    const server = new FakeSurveyServer({
+      questions: [
+        makeQuestion(Q1_ID, '질문 A', 0),
+        makeQuestion(Q2_ID, '질문 B', 1),
+        makeQuestion(Q3_ID, '질문 C', 2),
+      ],
+    });
+    const holdPut = deferred<Response>();
+    server.onPut = (_req, apply) => {
+      return holdPut.promise.then(() => {
+        const res = apply();
+        // Another window appends D before the post-write GET.
+        server.survey.questions = [
+          ...(server.survey.questions ?? []),
+          makeQuestion(Q4_ID, '질문 D', 3),
+        ];
+        server.bumpVersion();
+        return res;
+      });
+    };
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+
+    // Reorder to B, A, C and Save.
+    fireEvent.click(screen.getByRole('button', { name: 'Q2 위로 이동' }));
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+
+    // While Save is pending, reorder back to A, B, C.
+    fireEvent.click(screen.getByRole('button', { name: 'Q2 위로 이동' }));
+
+    await act(async () => {
+      holdPut.resolve(new Response(null, { status: 200 }));
+    });
+
+    expect(
+      await screen.findByText('저장된 초안이 그사이 바뀌었습니다. 입력한 내용은 그대로입니다.'),
+    ).toBeInTheDocument();
+
+    const rows = screen.getAllByTestId(/^survey-question-row-/);
+    expect(rows.map((el) => el.getAttribute('data-testid'))).toEqual([
+      `survey-question-row-${Q1_ID}`,
+      `survey-question-row-${Q2_ID}`,
+      `survey-question-row-${Q3_ID}`,
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: '비교하고 고르기' }));
+    const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
+    expect(dialog).toHaveTextContent('질문 D');
+    expect(dialog).toHaveTextContent('질문 A');
+  });
+
+  it('F4: Start dialog open at v1 closes when draft moves to v2 and sends no POST', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    expect(await screen.findByTestId('survey-open-confirmation')).toBeInTheDocument();
+
+    // Another tab changes the draft to v2.
+    server.survey.title = '다른 창에서 바꾼 제목';
+    server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+    expect(
+      await screen.findByText(
+        '저장된 초안이 바뀌어 시작하지 않았습니다. 내용을 확인한 뒤 다시 시작하세요.',
+      ),
+    ).toBeInTheDocument();
+    expect(server.opens).toHaveLength(0);
+  });
+
+  it('F5: leaving during Start and reopening never lets the old screen call onBack', async () => {
+    const server = new FakeSurveyServer();
+    const holdOpen = deferred<Response>();
+    server.onOpen = (_req, apply) => holdOpen.promise.then(() => apply());
+    server.install();
+
+    const firstOnBack = vi.fn();
+    onBack = firstOnBack;
+    const view = mountScreen();
+    await screen.findByTestId('survey-builder');
+
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    fireEvent.click(
+      within(await screen.findByTestId('survey-open-confirmation')).getByTestId(
+        'survey-status-confirm',
+      ),
+    );
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+
+    // Leave and reopen with a new onBack callback while POST is pending.
+    view.unmount();
+    const secondOnBack = vi.fn();
+    onBack = secondOnBack;
+    mountScreen();
+
+    await act(async () => {
+      holdOpen.resolve(new Response(null, { status: 200 }));
+    });
+
+    expect(await screen.findByTestId('survey-builder')).toBeInTheDocument();
+    expect(screen.getByText('진행 중 상태 — 질문 변경은 잠겨 있습니다.')).toBeInTheDocument();
+    expect(firstOnBack).not.toHaveBeenCalled();
+    expect(secondOnBack).not.toHaveBeenCalled();
+  });
+
+  it('F6: Start stored with lost answer and failed read -> retry inside dialog shows read-only survey', async () => {
+    const server = new FakeSurveyServer();
+    let failGet = false;
+    server.onGet = () => {
+      if (failGet) return json({ code: 'internal.unexpected', message: 'boom' }, 503);
+      return json(structuredClone(server.survey), 200);
+    };
+    server.onOpen = (_req, apply) => {
+      apply(); // commits open on server
+      failGet = true;
+      throw new TypeError('Failed to fetch');
+    };
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    fireEvent.click(screen.getByRole('button', { name: '설문 시작' }));
+    const dialog = await screen.findByTestId('survey-open-confirmation');
+    fireEvent.click(within(dialog).getByTestId('survey-status-confirm'));
+    await waitFor(() => expect(server.opens).toHaveLength(1));
+
+    // Retry button is reachable inside the Start dialog.
+    const retryInDialog = await within(
+      screen.getByTestId('survey-open-confirmation'),
+    ).findByRole('button', { name: '다시 시도' });
+    failGet = false;
+    fireEvent.click(retryInDialog);
+
+    await waitFor(() => expect(screen.queryByTestId('survey-open-confirmation')).toBeNull());
+    expect(server.opens).toHaveLength(1);
+    expect(screen.getByText('진행 중 상태 — 질문 변경은 잠겨 있습니다.')).toBeInTheDocument();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('F7: another window changes question options and order -> comparison dialog shows both versions', async () => {
+    const server = new FakeSurveyServer({
+      questions: [
+        makeChoiceQuestion(Q1_ID, '찬반 질문', 0, [
+          { key: 'yes', label: '예' },
+          { key: 'no', label: '아니오' },
+        ]),
+        makeQuestion(Q2_ID, '둘째 질문', 1),
+      ],
+    });
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '내가 고친 찬반 질문' } });
+
+    // Another window changes Q1's options and swaps order to [Q2, Q1].
+    server.survey.questions = [
+      makeQuestion(Q2_ID, '둘째 질문', 0),
+      makeChoiceQuestion(Q1_ID, '찬반 질문', 1, [
+        { key: 'yes', label: '찬성' },
+        { key: 'no', label: '반대' },
+      ]),
+    ];
+    server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: '비교하고 고르기' }));
+    const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
+    const storedCol = within(dialog).getByTestId('comparison-stored-draft');
+    const mineCol = within(dialog).getByTestId('comparison-mine-draft');
+    expect(storedCol).toHaveTextContent('찬성 / 반대');
+    expect(storedCol).toHaveTextContent('1. 둘째 질문');
+    expect(storedCol).toHaveTextContent('2. 찬반 질문');
+    expect(mineCol).toHaveTextContent('예 / 아니오');
+    expect(mineCol).toHaveTextContent('1. 내가 고친 찬반 질문');
+    expect(mineCol).toHaveTextContent('2. 둘째 질문');
+  });
+
+  it('F8: choosing my draft when draft moved again gets 409 and asks again', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+
+    mountScreen();
+    fireEvent.change(await screen.findByLabelText('설문 제목'), { target: { value: '내 제목' } });
+
+    server.survey.title = '다른 제목 1';
+    server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: '비교하고 고르기' }));
+    const dialog = await screen.findByTestId('survey-draft-comparison-dialog');
+    expect(dialog).toHaveTextContent('다른 제목 1');
+
+    // Draft moves again on server before the user confirms.
+    server.survey.title = '다른 제목 2';
+    server.bumpVersion();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '입력한 초안으로 저장' }));
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+    expect(server.puts[0]?.ifMatch).toBe(server.versionTimestamp(2));
+
+    // Dialog closes and notice remains; reopening shows the newer stored draft.
+    await waitFor(() => expect(screen.queryByTestId('survey-draft-comparison-dialog')).toBeNull());
+    expect(
+      screen.getByText('저장된 초안이 그사이 바뀌었습니다. 입력한 내용은 그대로입니다.'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '비교하고 고르기' }));
+    expect(await screen.findByTestId('survey-draft-comparison-dialog')).toHaveTextContent(
+      '다른 제목 2',
+    );
+  });
+
+  it('F9: withdrawing Task permission while choice is owed removes the Task name from screen and dialog', async () => {
+    const server = new FakeSurveyServer();
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    expect(screen.getAllByText('TSK-1 · 첫 번째 Task').length).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText('설문 제목'), { target: { value: '내 제목' } });
+
+    // Another window edits description, and viewer's Task permission is withdrawn.
+    server.survey.description = '바뀐 설명';
+    server.survey.outcome_task_link = makeHiddenTaskLink(LINK_1_ID);
+    server.bumpVersion();
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    expect(
+      await screen.findByText('저장된 초안이 그사이 바뀌었습니다. 입력한 내용은 그대로입니다.'),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('첫 번째 Task');
+    expect(document.body.textContent).not.toContain('TSK-1');
+
+    fireEvent.click(screen.getByRole('button', { name: '비교하고 고르기' }));
+    await screen.findByTestId('survey-draft-comparison-dialog');
+    expect(document.body.textContent).not.toContain('첫 번째 Task');
+    expect(document.body.textContent).not.toContain('TSK-1');
+  });
+
+  it('F10: Save refused with 422, identical read, undo -> draft becomes clean', async () => {
+    const server = new FakeSurveyServer();
+    server.onPut = () =>
+      json({ code: 'validation.failed', message: 'rejected', detail: { fields: [] } }, 422);
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.change(titleInput, { target: { value: '거절될 제목' } });
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+    await waitFor(() => expect(server.gets).toBeGreaterThanOrEqual(2));
+
+    // Undo back to original title.
+    fireEvent.change(titleInput, { target: { value: '초안 제목' } });
+    await waitFor(() => expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull());
+    expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('F11: draft without outcome_task_link fails as read error; started Outcome survey shows real Task section', async () => {
+    // Part 1: draft missing outcome_task_link
+    const badServer = new FakeSurveyServer();
+    badServer.onGet = () => {
+      const { outcome_task_link: _omitted, ...withoutLink } = structuredClone(badServer.survey);
+      return json(withoutLink, 200);
+    };
+    badServer.install();
+
+    const view1 = mountScreen();
+    expect(await screen.findByText('설문을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(screen.queryByTestId('survey-builder')).toBeNull();
+    view1.unmount();
+    client.clear();
+
+    // Part 2: started Outcome survey without outcome_task_link uses SurveyOutcomeTaskSection
+    const openServer = new FakeSurveyServer({
+      status: 'open',
+      opened_at: '2026-07-02T00:00:01.000Z',
+    });
+    openServer.onGet = () => {
+      const { outcome_task_link: _omitted, ...openWithoutLink } = structuredClone(openServer.survey);
+      return json(openWithoutLink, 200);
+    };
+    openServer.onEntityLinksGet = () =>
+      json({ items: [makeTaskLink(LINK_1_ID, TASK_1_ID, 'TSK-1', '첫 번째 Task')] }, 200);
+    openServer.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    expect(await screen.findByText('TSK-1 · 첫 번째 Task')).toBeInTheDocument();
+  });
+
+  it('F12: new question stored with lost answer -> saving again keeps the question once with same ID', async () => {
+    const server = new FakeSurveyServer();
+    let droppedOnce = false;
+    server.onPut = (_req, apply) => {
+      const res = apply();
+      if (!droppedOnce) {
+        droppedOnce = true;
+        throw new TypeError('Failed to fetch');
+      }
+      return res;
+    };
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+    fireEvent.click(screen.getByRole('button', { name: '새 질문 추가' }));
+    fireEvent.change(screen.getByLabelText('질문 제목'), { target: { value: '추가한 새 질문' } });
+    fireEvent.change(screen.getByLabelText('옵션 1'), { target: { value: '예' } });
+    fireEvent.change(screen.getByLabelText('옵션 2'), { target: { value: '아니오' } });
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+    const addedId = server.puts[0]?.body.questions[2]?.id;
+    expect(addedId).toBeTruthy();
+
+    // Post-write GET settles clean.
+    await waitFor(() => expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull());
+
+    // Save another edit.
+    fireEvent.change(screen.getByLabelText('설문 제목'), { target: { value: '추가 수정 제목' } });
+    fireEvent.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(server.puts).toHaveLength(2));
+
+    const matching = (server.survey.questions ?? []).filter((q) => q.prompt === '추가한 새 질문');
+    expect(matching).toHaveLength(1);
+    expect(matching[0]?.id).toBe(addedId);
+  });
+
+  it('F13: inserting a question above during a drag still moves the dragged question, not its neighbour', async () => {
+    const server = new FakeSurveyServer({
+      questions: [
+        makeQuestion(Q1_ID, '질문 A', 0),
+        makeQuestion(Q2_ID, '질문 B', 1),
+        makeQuestion(Q3_ID, '질문 C', 2),
+      ],
+    });
+    server.install();
+
+    mountScreen();
+    await screen.findByTestId('survey-builder');
+
+    const rowB = screen.getByTestId(`survey-question-row-${Q2_ID}`);
+    fireEvent.dragStart(rowB, {
+      dataTransfer: { effectAllowed: '', setData: vi.fn(), dropEffect: '' },
+    });
+
+    // Server inserts Q0 before Q1 while dragging B.
+    server.survey.questions = [
+      makeQuestion(Q0_ID, '질문 X', 0),
+      makeQuestion(Q1_ID, '질문 A', 1),
+      makeQuestion(Q2_ID, '질문 B', 2),
+      makeQuestion(Q3_ID, '질문 C', 3),
+    ];
+    server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    const rowC = screen.getByTestId(`survey-question-row-${Q3_ID}`);
+    fireEvent.dragOver(rowC, { dataTransfer: { dropEffect: '' } });
+    fireEvent.drop(rowC, { dataTransfer: {} });
+
+    const rows = screen.getAllByTestId(/^survey-question-row-/);
+    expect(rows.map((el) => el.getAttribute('data-testid'))).toEqual([
+      `survey-question-row-${Q0_ID}`,
+      `survey-question-row-${Q1_ID}`,
+      `survey-question-row-${Q3_ID}`,
+      `survey-question-row-${Q2_ID}`,
+    ]);
+  });
+
+  it('F14: keyboard Save keeps focus on Save; remote deletion of focused question moves focus to builder', async () => {
+    const server = new FakeSurveyServer({
+      questions: [makeQuestion(Q1_ID, '유일한 질문', 0)],
+    });
+    server.install();
+
+    mountScreen();
+    const titleInput = await screen.findByLabelText('설문 제목');
+    fireEvent.change(titleInput, { target: { value: '키보드로 저장할 제목' } });
+    const saveButton = screen.getByRole('button', { name: '초안 저장' });
+    saveButton.focus();
+    expect(saveButton).toHaveFocus();
+
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(server.puts).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('저장되지 않은 변경 사항')).toBeNull());
+    expect(saveButton).toHaveFocus();
+    expect(saveButton).toHaveAttribute('aria-disabled', 'true');
+
+    // Now focus the only question's prompt, then delete it on the server.
+    const promptInput = screen.getByLabelText('질문 제목');
+    promptInput.focus();
+    expect(promptInput).toHaveFocus();
+
+    server.survey.questions = [];
+    server.bumpVersion();
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['surveys', SURVEY_ID], exact: true });
+    });
+
+    await waitFor(() => expect(screen.queryByLabelText('질문 제목')).toBeNull());
+    expect(screen.getByTestId('survey-builder')).toHaveFocus();
   });
 });

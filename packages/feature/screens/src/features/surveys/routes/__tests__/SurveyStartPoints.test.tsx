@@ -11,9 +11,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import * as React from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useConfirmedQueryValue } from '../../../../lib/query/useConfirmedQueryValue';
 import { SurveyBuilder } from '../../components/builder/SurveyBuilder';
+import { surveyKeys, useSurvey } from '../../hooks/useSurveys';
+import type { SurveyRead } from '../../policy/resultsReadDenial';
+import type { Survey } from '../../types';
 import { SurveyList } from '../../components/list/SurveyList';
-import { useSurvey } from '../../hooks/useSurveys';
 
 const fetchCapabilityScopeMock = vi.hoisted(() =>
   vi.fn(async () => ({ scope: { kind: 'all' as const } })),
@@ -186,6 +189,7 @@ it('searches and loads another page, previews saved branches/rating, and loads p
             ...surveyVisualFixture,
             updated_at: '2026-07-20T00:00:01.000Z',
             questions: persistedQuestions,
+            outcome_task_link: null,
           }),
         );
       }
@@ -209,6 +213,7 @@ it('searches and loads another page, previews saved branches/rating, and loads p
         JSON.stringify({
           ...surveyVisualFixture,
           questions: persistedQuestions,
+          outcome_task_link: null,
         }),
       );
     }),
@@ -260,7 +265,12 @@ it('searches and loads another page, previews saved branches/rating, and loads p
   await user.clear(screen.getByLabelText('질문 제목'));
   await user.type(screen.getByLabelText('질문 제목'), '새 라운드의 질문');
   await user.click(screen.getByRole('button', { name: '초안 저장' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: '초안 저장' })).toBeDisabled());
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: '초안 저장' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    ),
+  );
   await user.click(screen.getByRole('button', { name: '미리보기' }));
   expect(within(screen.getByRole('dialog')).getAllByText('새 라운드의 질문')[0]).toBeVisible();
   await user.keyboard('{Escape}');
@@ -482,7 +492,14 @@ it.each([
 
 function PersistedBuilder({ id }: { id: string }) {
   const survey = useSurvey(id);
-  return survey.data ? <SurveyBuilder survey={survey.data} canManage onBack={vi.fn()} /> : null;
+  const selectSurvey = React.useCallback((read: SurveyRead<Survey>) => read.data, []);
+  const confirmed = useConfirmedQueryValue<SurveyRead<Survey>, Survey>(
+    surveyKeys.detail(id),
+    selectSurvey,
+  );
+  return survey.data ? (
+    <SurveyBuilder survey={survey.data} confirmedSurvey={confirmed} canManage onBack={vi.fn()} />
+  ) : null;
 }
 
 it.each(['cancel', 'X', 'Escape', 'outside', 'external close', 'permission loss'])(

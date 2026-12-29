@@ -24,7 +24,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 import { SurveyBuilderScreen } from '../SurveyBuilderScreen';
 import { SurveyDetailRoute } from '../../../../test/surveys-host/detail';
 
-const DRAFT = { ...S1, status: 'draft' };
+const DRAFT = { ...S1, status: 'draft', outcome_task_link: null };
 let detailGets = 0;
 
 function installCountingFetch(): void {

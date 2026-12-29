@@ -1,3 +1,4 @@
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import { SURVEY_QUESTION_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
@@ -22,14 +23,18 @@ export function QuestionEditor({
   questions,
   editable,
   showValidationErrors,
+  returnFocusRef,
   onChange,
 }: {
   question: SurveyQuestion;
   questions: SurveyQuestion[];
   editable: boolean;
   showValidationErrors: boolean;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   onChange: (question: SurveyQuestion) => void;
 }) {
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  useFocusHandOver(containerRef, returnFocusRef && (() => returnFocusRef.current));
   const [blockedBranchKindChangeId, setBlockedBranchKindChangeId] = React.useState<string | null>(
     null,
   );
@@ -58,7 +63,7 @@ export function QuestionEditor({
     return [candidate.branch_trigger_option_key];
   });
   return (
-    <div className="space-y-4">
+    <div ref={containerRef} className="space-y-4">
       <div className="block text-sm">
         <label htmlFor="question-kind">질문 유형</label>
         <Select

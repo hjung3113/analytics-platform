@@ -1,5 +1,7 @@
 import type { Survey } from '../../types';
+import { ReadAgainButton, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
+import { SurveyOutcomeTaskSection } from '../detail/SurveyOutcomeTaskSection';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../../lib/copy/survey-builder';
 import { listTasks } from '../../../../lib/api/tasks';
 import { Button, Combobox } from '@ap/ui';
@@ -11,12 +13,13 @@ export function SurveySettings({
   managedSystemName,
   managedSystemResolved,
   editable,
-  sendLocked = false,
   outcomeTaskId,
   outcomeTask,
   hasOutcomeTask,
   outcomeTaskLoading = false,
   outcomeTaskLoadError = false,
+  outcomeTaskError,
+  outcomeTaskRetry,
   onOutcomeTaskChange,
   onOutcomeTaskClear,
 }: {
@@ -24,13 +27,14 @@ export function SurveySettings({
   managedSystemName?: string | undefined;
   managedSystemResolved?: boolean | undefined;
   editable: boolean;
-  sendLocked?: boolean;
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
   outcomeTaskLoading?: boolean;
   outcomeTaskLoadError?: boolean;
-  onOutcomeTaskChange: (task: { id: string; display_id: string; title: string }) => void;
+  outcomeTaskError?: string | undefined;
+  outcomeTaskRetry?: RereadFailure | undefined;
+  onOutcomeTaskChange: (taskId: string) => void;
   onOutcomeTaskClear: () => void;
 }) {
   const [taskSearch, setTaskSearch] = useOutcomeTaskSearch(`${survey.id}:${survey.primary_managed_system_id}`);
@@ -66,7 +70,13 @@ export function SurveySettings({
           : '응답에 개인 식별자가 포함될 수 있으니 관련 정책을 확인하세요.'}
       </p>
       <p className="mt-5 text-xs text-text-muted">설문 응답 → VOC 생성은 금지됩니다.</p>
-      {survey.type === 'outcome' ? (
+      {survey.type === 'outcome' && (survey.status === 'open' || survey.status === 'closed') ? (
+        <SurveyOutcomeTaskSection
+          surveyId={survey.id}
+          managedSystemId={survey.primary_managed_system_id}
+          className="mt-5"
+        />
+      ) : survey.type === 'outcome' ? (
         <div className="mt-5 flex flex-col gap-2">
           {editable ? (
             <label htmlFor="survey-builder-outcome-task" className="text-sm font-medium">
@@ -79,6 +89,13 @@ export function SurveySettings({
             <p role="alert" className="text-xs text-text-danger">
               {OUTCOME_LINK_COPY.taskLoadError} 다시 열어 확인해 주세요.
             </p>
+          ) : outcomeTaskError ? (
+            <div className="flex flex-col gap-1">
+              <p role="alert" className="text-xs text-text-danger">
+                {outcomeTaskError}
+              </p>
+              {outcomeTaskRetry ? <ReadAgainButton failure={outcomeTaskRetry} /> : null}
+            </div>
           ) : outcomeTaskLoading ? (
             <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
           ) : hasOutcomeTask && outcomeTaskId === null ? (
@@ -98,14 +115,7 @@ export function SurveySettings({
                 id="survey-builder-outcome-task"
                 value={outcomeTaskId}
                 onChange={(id) => {
-                  const selected = tasks.data?.items.find((task) => task.id === id);
-                  if (selected) {
-                    onOutcomeTaskChange({
-                      id: selected.id,
-                      display_id: selected.display_id,
-                      title: selected.title,
-                    });
-                  }
+                  if (id) onOutcomeTaskChange(id);
                 }}
                 onSearchChange={setTaskSearch}
                 filterOptions={false}
@@ -122,13 +132,9 @@ export function SurveySettings({
                   type="button"
                   variant="subtle"
                   size="sm"
-                  className="self-start aria-disabled:opacity-50"
+                  className="self-start"
                   disabled={outcomeTaskLoadError}
-                  aria-disabled={sendLocked || undefined}
-                  onClick={() => {
-                    if (sendLocked) return;
-                    onOutcomeTaskClear();
-                  }}
+                  onClick={onOutcomeTaskClear}
                 >
                   {OUTCOME_LINK_COPY.clearTask}
                 </Button>
