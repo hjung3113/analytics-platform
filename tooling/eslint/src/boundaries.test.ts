@@ -1262,7 +1262,7 @@ rows.push(
   { file: 'packages/sdk/components/src/x.ts', code: `export function bind(node: Element) { node.addEventListener('focusin', () => {}); }`, rule: '' },
   { file: 'packages/sdk/ui/src/x.ts', code: `document.addEventListener('focusin', () => {});`, rule: '' },
   { file: 'packages/sdk/shell/src/frame/useSideFocus.ts', code: `document.addEventListener('focusin', () => {});`, rule: '' },
-  { file: 'packages/sdk/components/src/drawer/DetailDrawer.tsx', code: `document.addEventListener('focusin', () => {});`, rule: '' },
+  { file: 'packages/sdk/components/src/drawer/DetailDrawer.tsx', code: `document.addEventListener('focusin', () => {});`, rule: RAW_FOCUSIN },
 );
 
 describe('boundary + contract fixtures', () => {
