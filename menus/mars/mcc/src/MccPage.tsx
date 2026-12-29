@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { ChevronDown, CircleHelp, TriangleAlert } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { ChevronDown, CircleHelp, Inbox, TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, isAnswered, periodHours, wallClockEpochMs, type ApiResponse, type ColumnarRows } from '@ap/contracts';
 import {
   DataTrustIndicator, DeclaredWorkspace, LoadingBlock, OutcomeView, PageKeyWarning, PlatformPage, QueryView, StateMessage, Timeline,
@@ -15,7 +15,6 @@ import { describeFailures, differingQuality, useTimelineLayers, type MccChunkPar
 
 const BASIS_RULES = [{ key: MCC_BASIS_KEY, label: MCC_MESSAGES.basis, valid: isMccScreenBasis }];
 const UNREAD_CHUNK: ColumnarRows = { count: 0, columns: {} };
-const EMPTY_RESPONSE: ApiResponse<never> = { outcome: 'empty', data: null, assessments: [], correlationId: '', trust: null };
 const LAST_TWENTY_MINUTES = 20 * 60_000;
 
 type QueryPeriod = MccSummaryPeriod & { fromMs: number; toMs: number };
@@ -69,10 +68,10 @@ function MccRead({ owner, period }: { owner: string; period: QueryPeriod | null 
   </div>;
 }
 
-function SummaryUnavailable({ refresh }: { refresh: () => void }) {
+function SummaryUnavailable({ refresh, busy }: { refresh: () => void; busy: boolean }) {
   const m = useMessages(MCC_MESSAGES);
   return <StateMessage icon={<TriangleAlert className="size-4" aria-hidden />} tone="warning" title={m('malformedSummary')}
-    action={<Button type="button" variant="outline" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button>} />;
+    action={<Button type="button" variant="outline" size="toolbar" disabled={busy} onClick={refresh}>{m('refreshSummary')}</Button>} />;
 }
 
 function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod; query: QueryState<readonly MccSummaryRow[]> }) {
@@ -80,7 +79,7 @@ function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod
   const initialTime = useMemo(() => [Math.max(domain[0], domain[1] - LAST_TWENTY_MINUTES), domain[1]] as const, [domain]);
   const [first, setFirst] = useState<readonly [string, string]>(() => [timeText(initialTime[0]), timeText(initialTime[1])]);
   const response = query.response;
-  const rows = response && isAnswered(response.outcome) && !query.showingPrevious ? response.data : null;
+  const rows = response && isAnswered(response.outcome) ? response.data : null;
   const [parsed, setParsed] = useState<{ rows: readonly MccSummaryRow[]; current: boolean; accepted: RecoveredSummary | null } | null>(null);
   if (rows !== null && parsed?.rows !== rows) {
     let accepted: RecoveredSummary | null = null;
@@ -106,7 +105,8 @@ function MccQuery({ owner, period, query }: { owner: string; period: QueryPeriod
     setFirst(previous => previous[0] === next[0] && previous[1] === next[1] ? previous : next);
   }, [domain]);
   if (chunks.status === 'denied') return <OutcomeView response={chunks.response} onRetry={chunks.retry}>{() => null}</OutcomeView>;
-  const result = response?.outcome === 'empty' && rows !== null ? { ...query, response: { ...response, outcome: 'ok' as const } } : query;
+  // Every answered summary goes through the same content slot, including a body the parser cannot use.
+  const result = response?.outcome === 'empty' ? { ...query, response: { ...response, outcome: 'ok' as const } } : query;
   return <MccPlace owner={owner} period={period} domain={domain} initialTime={initialTime} onVisibleTime={setVisibleTime}
     query={result} accepted={rows !== null && parsed?.current ? accepted : undefined}
     parts={chunks.status === 'open' ? chunks.parts : undefined} retry={chunks.retry} />;
@@ -129,12 +129,10 @@ function MccPlace({ initialTime, onVisibleTime, query, accepted, ...timeline }: 
   const view = useTimelineView({ initial: { time: initialTime } });
   const [selected, setSelected] = useState<BarSelection | null>(null);
   useEffect(() => view.subscribe(({ time }) => onVisibleTime(time), { when: 'settled' }), [view, onVisibleTime]);
-  const unavailable = <SummaryUnavailable refresh={query.refetch} />;
-  if (query.response?.outcome === 'empty' && query.response.data === null) return unavailable;
   return <QueryView query={query} fill>{(_rows, response) => accepted
     ? <MccTimeline {...timeline} {...accepted} response={response} view={view}
         selected={selected} setSelected={setSelected} refresh={query.refetch} />
-    : unavailable}</QueryView>;
+    : <SummaryUnavailable refresh={query.refetch} busy={query.status === 'refreshing'} />}</QueryView>;
 }
 
 type BarSelection = { id: string; revision: string };
@@ -145,6 +143,19 @@ const statusTime = (ms: number) => new Date(ms).toISOString().replace('T', ' ').
 function statusTimes(from: number, to: number) {
   const start = statusTime(from), end = statusTime(to);
   return { from: start, to: start.slice(0, 4) === end.slice(0, 4) ? end.slice(5) : end };
+}
+
+function WindowDisclosure({ label, buttonLabel = label, accessibleName = label, children }: {
+  label: string; buttonLabel?: string; accessibleName?: string; children: ReactNode;
+}) {
+  return <Popover>
+    <PopoverTrigger asChild><Button type="button" size="toolbar" variant="link" padding="compact" aria-label={accessibleName}>
+      {buttonLabel}
+    </Button></PopoverTrigger>
+    <PopoverContent aria-label={label} align="start" className="max-h-64 w-max max-w-(--radix-popover-content-available-width) overflow-y-auto break-words">
+      <ul className="space-y-1">{children}</ul>
+    </PopoverContent>
+  </Popover>;
 }
 
 function BasisControl({ basis }: { basis: MccScreenBasis }) {
@@ -190,6 +201,7 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
   const describeGap = (gap: (typeof layers.gaps)[number]) => m('gapDetail', {
     module: gap.module ?? m('allModules'), ...statusTimes(gap.from, gap.to),
   });
+  const describeWindow = ({ from, to }: { from: number; to: number }) => m('chunkPeriod', statusTimes(from, to));
   const [firstGap] = layers.gaps;
   const moreGaps = m('moreGaps', { count: formatNumber(layers.gaps.length - 1, lang) });
   const seconds = Math.round((periodHours(period) ?? 0) * 3_600);
@@ -205,38 +217,46 @@ function MccTimeline({ owner, period, domain, summary, count, response, parts, r
     <DataTrustIndicator trust={response.trust} assessments={response.assessments} showWithoutTrust />
     {firstGap && <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1 text-text-warning-label">
       <span>{m('gap')} · {describeGap(firstGap)}</span>
-      {layers.gaps.length > 1 && <> · <Popover>
-        <PopoverTrigger asChild><Button type="button" size="toolbar" variant="link" padding="compact" aria-label={`${m('gap')} · ${moreGaps}`}>
-          {moreGaps}
-        </Button></PopoverTrigger>
-        <PopoverContent aria-label={m('gap')} align="start" className="max-h-64 w-max max-w-(--radix-popover-content-available-width) overflow-y-auto break-words">
-          <ul className="space-y-1">{layers.gaps.map(gap => <li key={gap.id}>{describeGap(gap)}</li>)}</ul>
-        </PopoverContent>
-      </Popover></>}
+      {layers.gaps.length > 1 && <> · <WindowDisclosure label={m('gap')} buttonLabel={moreGaps} accessibleName={`${m('gap')} · ${moreGaps}`}>
+        {layers.gaps.map(gap => <li key={gap.id}>{describeGap(gap)}</li>)}
+      </WindowDisclosure></>}
     </span>}
+    {chunkQuality.length > 0 && <WindowDisclosure label={m('windowQuality')}>
+      {chunkQuality.map(window => <li key={window.key} className="flex flex-wrap items-center gap-x-1">
+        <span>{describeWindow(window)}</span>
+        <DataTrustIndicator trust={window.response.trust} assessments={window.response.assessments}
+          subjectLabel={describeWindow(window)} showWithoutTrust />
+      </li>)}
+    </WindowDisclosure>}
   </div>;
   if (!parts || (!layers.data.chunks.length && !layers.failures.length)) return <>{status}<LoadingBlock /></>;
   const chart = <div className="flex h-full min-h-0 flex-col">
-    {failures.reload && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
-      title={m('changedChunk')} action={<Button type="button" variant="outline" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button>} />}
-    {failures.outcomes.map(({ id, response, keys }) => <OutcomeView key={id} compact response={response} onRetry={() => {
-      statusRef.current?.focus({ preventScroll: true });
-      keys.forEach(key => retry(key));
-    }}>{() => null}</OutcomeView>)}
+    {failures.map(({ id, windows }) => {
+      const first = windows[0];
+      return <div key={id}>
+        {first.response.message === 'chunk_version_changed'
+          ? <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />}
+              title={m('changedChunk')} action={<Button type="button" variant="outline" size="toolbar" onClick={refresh}>{m('refreshSummary')}</Button>} />
+          : <OutcomeView compact response={first.response} onRetry={() => {
+              statusRef.current?.focus({ preventScroll: true });
+              windows.forEach(({ key }) => retry(key));
+            }}>{() => null}</OutcomeView>}
+        <WindowDisclosure label={m('failedWindows')} accessibleName={`${m('failedWindows')} · ${describeWindow(first)}`}>
+          {windows.map(window => <li key={window.key}>
+            {describeWindow(window)}
+            {window.response.correlationId && <span className="block">{t('correlationId')} {window.response.correlationId}</span>}
+          </li>)}
+        </WindowDisclosure>
+      </div>;
+    })}
     {empty
-      ? <OutcomeView response={EMPTY_RESPONSE} emptyText={m('empty')} onRetry={refresh}>{() => null}</OutcomeView>
+      ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('empty')} />
       : <Timeline ariaLabel={m('timeline')} {...layers.timeline} view={view} selectedBarId={selected?.id ?? null}
           onSelectBar={id => setSelected(id === null ? null : { id, revision: summary.revision })}
           fill overview showBarTable={false} leastSpan={1_000} rowHeader={<BasisControl basis={basis} />} />}
   </div>;
   return <>
     {status}
-    {chunkQuality.length > 0 && <ul aria-label={t('dataTrust')} className="mb-2 flex max-h-24 shrink-0 flex-wrap gap-x-4 gap-y-1 overflow-y-auto text-xs text-text-secondary">
-      {chunkQuality.map(({ key, from, to, response }) => <li key={key} className="inline-flex items-center gap-1">
-        <span>{m('chunkPeriod', statusTimes(from, to))}</span>
-        <DataTrustIndicator trust={response.trust} assessments={response.assessments} showWithoutTrust />
-      </li>)}
-    </ul>}
     <DeclaredWorkspace {...declaredWorkspace({
       key: 'mcc-timeline', label: MCC_MESSAGES.timeline, mode: 'fit',
       primary: 'timeline', roles: { timeline: { title: MCC_MESSAGES.timeline, render: () => chart } },
