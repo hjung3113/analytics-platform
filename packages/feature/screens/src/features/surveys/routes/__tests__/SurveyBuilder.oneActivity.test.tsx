@@ -613,6 +613,35 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     },
   );
 
+  it('C2: a Survey editor without Task management access sees the saved title and gets Task errors only in the picker', async () => {
+    const server = new FakeSurveyServer();
+    const denyTaskRead = () => json({
+      code: 'permission.denied',
+      message: 'forbidden',
+      detail: { reason: 'role_required' },
+    }, 403);
+    server.onTaskGet = denyTaskRead;
+    server.onTaskList = denyTaskRead;
+    server.install();
+
+    mountScreen();
+    const savedTitle = await screen.findByText('TSK-1 · 첫 번째 Task', { selector: 'aside p' });
+    await waitFor(() => expect(client.getQueryState(['task', TASK_1_ID])?.status).toBe('error'));
+    const combobox = screen.getByRole('combobox', { name: '효과를 확인할 Task' });
+    const loadError = 'Task 연결 정보를 불러오지 못했습니다.';
+    const rejected = '선택한 Task를 연결할 수 없습니다. 권한 또는 시스템을 확인하세요.';
+    expect(savedTitle).toBeVisible();
+    expect(screen.queryByText(loadError)).not.toBeInTheDocument();
+    expect(screen.queryByText(rejected)).not.toBeInTheDocument();
+
+    fireEvent.click(combobox);
+    expect(await screen.findByText(rejected)).toHaveAttribute('role', 'alert');
+    expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByPlaceholderText('Task 검색…'), { key: 'Escape' });
+    expect(screen.queryByText(rejected)).not.toBeInTheDocument();
+    expect(savedTitle).toBeVisible();
+  });
+
   it('H9 (C22): warm Task list -> pick T2 -> hold exact GET then 503 -> trigger never shows T2 name or 선택 안 함', async () => {
     const server = new FakeSurveyServer({ outcome_task_link: null });
     const holdTaskGet = deferred<Response>();
@@ -1068,8 +1097,9 @@ describe('H1-H10, H12: one-activity rule for Start, opening, C22, C23, C24, C26 
     const viewStoredBtn = await screen.findByRole('button', { name: '저장된 설문 보기' });
     expect(screen.getByTestId('survey-builder')).toHaveFocus();
     expect(screen.getByLabelText('설문 제목')).toHaveValue('보류 중 제목');
-    // Both the non-draft callout and the rejected-save reason alert are shown once settled.
-    expect(screen.getAllByText(/설문이 더 이상 초안 상태가 아닙니다/).length).toBeGreaterThanOrEqual(2);
+    const [notice] = screen.getAllByText(/설문이 더 이상 초안 상태가 아닙니다/);
+    expect(screen.getAllByText(/설문이 더 이상 초안 상태가 아닙니다/)).toHaveLength(1);
+    expect(notice?.closest('[role="alert"]')).toContainElement(viewStoredBtn);
 
     fireEvent.click(viewStoredBtn);
     await waitFor(() => expect(screen.queryByLabelText('설문 제목')).toBeNull());

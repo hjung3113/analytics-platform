@@ -137,7 +137,7 @@ describe('Outcome Task picker reads', () => {
     expect(listbox.queryByRole('option')).not.toBeInTheDocument();
   });
 
-  it('keeps the selected exact title visible beside a failed candidate search in Builder', async () => {
+  it('keeps the stored Survey title for the Task visible beside a failed candidate search in Builder', async () => {
     const user = userEvent.setup();
     const exactTitle = '정확 조회의 Task 제목';
     const taskRequests = vi.fn(async (input: RequestInfo | URL) => {
@@ -169,12 +169,13 @@ describe('Outcome Task picker reads', () => {
     );
 
     const picker = screen.getByRole('combobox');
-    await waitFor(() => expect(picker).toHaveTextContent(exactTitle));
+    await waitFor(() => expect(client.getQueryState(['task', OUTCOME_TASK.id])?.status).toBe('success'));
+    expect(picker).toHaveTextContent(OUTCOME_TASK.title);
     await user.click(picker);
     await user.type(screen.getByPlaceholderText(SURVEY_OUTCOME_LINK_COPY.taskSearchPlaceholder), 'other');
 
     expect(await screen.findByRole('alert')).toHaveTextContent(SURVEY_OUTCOME_LINK_COPY.taskLoadError);
-    expect(picker).toHaveTextContent(exactTitle);
+    expect(picker).toHaveTextContent(OUTCOME_TASK.title);
     expect(within(screen.getByRole('listbox')).queryByRole('option')).not.toBeInTheDocument();
     expect(taskRequests.mock.calls.filter(([input]) => String(input).endsWith(`/tasks/${OUTCOME_TASK.id}`)))
       .toHaveLength(1);

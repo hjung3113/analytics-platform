@@ -37,7 +37,7 @@ function hasInvalidQuestion(question: SurveyQuestion): boolean {
   );
 }
 
-function formatSaveError(cause: unknown): string | null {
+function formatSaveError(cause: unknown, hasLeftoverEditOnNonDraft: boolean): string | null {
   if (!cause) return null;
   if (cause instanceof ApiError && cause.code === 'conflict.stale_write') return null;
   const fields =
@@ -49,7 +49,9 @@ function formatSaveError(cause: unknown): string | null {
       (Array.isArray(field.path) && field.path[0] === 'question_ids' && field.code === 'invalid')
     );
   });
-  if (reloadReason?.code === 'not_draft') return SURVEY_BUILDER_COPY.notDraft;
+  if (reloadReason?.code === 'not_draft') {
+    return hasLeftoverEditOnNonDraft ? null : SURVEY_BUILDER_COPY.notDraft;
+  }
   if (reloadReason) return SURVEY_BUILDER_COPY.questionsChanged;
   return cause instanceof ApiError ? mapUnknownError(cause).message : SURVEY_BUILDER_COPY.saveFailed;
 }
@@ -481,13 +483,10 @@ export function useSurveyBuilderController(args: {
   const startFailure =
     state.writeFailure?.write === 'open' ? state.writeFailure.cause : null;
 
+  const hasLeftoverEditOnNonDraft = storedSurvey.status !== 'draft' && activeEdit !== null;
   const saveError =
-    activeEdit !== null && !inputLocked && saveFailure
-      ? choiceOwed
-        ? isDisplayableRejection(saveFailure)
-          ? formatSaveError(saveFailure)
-          : null
-        : formatSaveError(saveFailure)
+    activeEdit !== null && !inputLocked && (!choiceOwed || isDisplayableRejection(saveFailure))
+      ? formatSaveError(saveFailure, hasLeftoverEditOnNonDraft)
       : null;
 
   const startError =
@@ -517,7 +516,7 @@ export function useSurveyBuilderController(args: {
     editable,
     inputLocked,
     dirty,
-    hasLeftoverEditOnNonDraft: storedSurvey.status !== 'draft' && activeEdit !== null,
+    hasLeftoverEditOnNonDraft,
     discardLeftoverEdit,
     choiceOwed,
     comparing: activeStep.kind === 'choosing',

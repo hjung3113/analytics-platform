@@ -51,24 +51,22 @@ export function SurveySettings({
     enabled,
     systemId,
   });
-  const selected = outcomeTaskSelection ?? storedSelection;
   const taskPicker = useOutcomeTaskPicker({
     enabled: enabled && !locked,
     scope,
     systemId,
     taskId: outcomeTaskId,
+    selectionError: storedSelection.errorMessage,
   });
   const taskOptions = taskPicker.candidates.map((task) => ({
     value: task.id,
     label: `${task.display_id} · ${task.title}`,
   }));
   const unavailableTaskLabel = outcomeTaskUnread ? OUTCOME_LINK_COPY.taskLinked : OUTCOME_LINK_COPY.taskHidden;
-  const summaryTask = outcomeTask ?? selected.task;
-  const outcomeTaskLabel = summaryTask ? `${summaryTask.display_id} · ${summaryTask.title}` : null;
-  const summaryError = outcomeTaskError ?? (!summaryTask ? selected.errorMessage : undefined);
-  const pickerPlaceholder = selected.isFetching
+  const outcomeTaskLabel = outcomeTask ? `${outcomeTask.display_id} · ${outcomeTask.title}` : null;
+  const pickerPlaceholder = outcomeTaskLoading
     ? OUTCOME_LINK_COPY.taskLoading
-    : selected.errorMessage
+    : outcomeTaskError
       ? OUTCOME_LINK_COPY.taskLoadError
       : hasOutcomeTask && outcomeTaskId === null
         ? unavailableTaskLabel
@@ -104,14 +102,14 @@ export function SurveySettings({
             <p role="alert" className="text-xs text-text-danger">
               {OUTCOME_LINK_COPY.taskLoadError} 다시 열어 확인해 주세요.
             </p>
-          ) : summaryError ? (
+          ) : outcomeTaskError ? (
             <div className="flex flex-col gap-1">
               <p role="alert" className="text-xs text-text-danger">
-                {summaryError}
+                {outcomeTaskError}
               </p>
-              {selected.retryFailure ? <ReadAgainButton failure={selected.retryFailure} /> : null}
+              {outcomeTaskSelection?.retryFailure ? <ReadAgainButton failure={outcomeTaskSelection.retryFailure} /> : null}
             </div>
-          ) : outcomeTaskLoading || (!summaryTask && selected.isFetching) ? (
+          ) : outcomeTaskLoading ? (
             <output className="text-xs text-text-muted">{OUTCOME_LINK_COPY.taskLoading}</output>
           ) : hasOutcomeTask && outcomeTaskId === null ? (
             <OutcomeTaskSummaryLine label={unavailableTaskLabel} muted />
@@ -125,8 +123,8 @@ export function SurveySettings({
               <Combobox
                 key={scope}
                 id={taskPickerId}
-                value={selected.task?.id ?? null}
-                getLabel={() => selected.task ? `${selected.task.display_id} · ${selected.task.title}` : undefined}
+                value={outcomeTask ? outcomeTaskId : null}
+                getLabel={() => outcomeTaskLabel ?? undefined}
                 onChange={(id) => {
                   if (taskPicker.candidates.some((task) => task.id === id)) {
                     onOutcomeTaskChange(id);
