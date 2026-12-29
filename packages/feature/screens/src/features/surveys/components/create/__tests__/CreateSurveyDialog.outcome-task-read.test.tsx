@@ -212,7 +212,9 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
 
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
     expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
 
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
     await user.click(screen.getByTestId('survey-create-submit'));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).not.toHaveProperty('outcome_task_id');
@@ -266,8 +268,11 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
 
     heldRead.resolve(json({ code: 'permission.denied', message: 'Forbidden' }, 403));
     await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
+
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
   });
 
   it('B2: does not show or send the cached Task when the exact read fails with 5xx', async () => {
@@ -318,7 +323,9 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
 
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
     await user.click(screen.getByTestId('survey-create-submit'));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).not.toHaveProperty('outcome_task_id');
@@ -436,7 +443,9 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.title);
     expect(screen.getByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
 
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
     await user.click(screen.getByTestId('survey-create-submit'));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).not.toHaveProperty('outcome_task_id');
@@ -492,7 +501,7 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
       outcome_task_id: OUTCOME_TASK.id,
     });
 
-    // Before retry, the Task read is refused so the Task drops out on screen.
+    // Before retry, the Task read is refused so the Task drops out on screen and Create is blocked until cleared.
     taskRefused = true;
     act(() => {
       focusManager.setFocused(false);
@@ -500,8 +509,10 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     });
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
 
-    // Retry sends what the screen shows now (without the refused Task) under the same Idempotency-Key (#4989).
+    // After clearing the refused Task, retry sends without it under the same Idempotency-Key (#4989).
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
     await user.click(screen.getByTestId('survey-create-submit'));
     await waitFor(() => expect(postAttempts).toHaveLength(2));
     expect(JSON.parse(postAttempts[1]?.body ?? '{}')).not.toHaveProperty('outcome_task_id');
@@ -560,7 +571,9 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
       focusManager.setFocused(true);
     });
     await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
 
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
     await user.click(screen.getByTestId('survey-create-submit'));
     await waitFor(() => expect(postAttempts).toHaveLength(2));
 
@@ -1052,5 +1065,149 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     expect(
       await screen.findByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) }),
     ).toBeVisible();
+  });
+
+  it('refusal gate: disables Create without Retry on 403 exact read until the user clears the Task choice', async () => {
+    const user = userEvent.setup();
+    let refused = false;
+    const posts: Record<string, unknown>[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          posts.push(JSON.parse(String(init.body)));
+          return json(surveyVisualFixture, 201);
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (refused) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          return json({ items: refused ? [] : [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+
+    refused = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
+    expect(screen.queryByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).not.toBeInTheDocument();
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).not.toHaveProperty('outcome_task_id');
+  });
+
+  it('503 gate and retry: disables Create on settled 503, retries in place, and submits with the Task once confirmed', async () => {
+    const user = userEvent.setup();
+    let mode: 'ok' | 'fail503' | 'hold' = 'ok';
+    let heldRead = deferred<Response>();
+    const posts: Record<string, unknown>[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          posts.push(JSON.parse(String(init.body)));
+          return json(surveyVisualFixture, 201);
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (mode === 'fail503') {
+            return json({ code: 'service.unavailable', message: 'Unavailable' }, 503);
+          }
+          if (mode === 'hold') {
+            heldRead = deferred<Response>();
+            return heldRead.promise;
+          }
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    client.setDefaultOptions({
+      queries: { ...client.getDefaultOptions().queries, retryDelay: 0 },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+
+    mode = 'fail503';
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskLoadError)).toBeVisible();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
+    const retryBtn = screen.getByRole('button', { name: '다시 시도' });
+    expect(retryBtn).toBeVisible();
+    expect(retryBtn).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask })).toBeVisible();
+    expect(posts).toHaveLength(0);
+
+    // Retry in place: button stays mounted with busy/disabled state while reading.
+    mode = 'hold';
+    await user.click(retryBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
+    });
+
+    // Resolve retry with 200: Task is confirmed again, Retry disappears, Create sends the Task.
+    mode = 'ok';
+    heldRead.resolve(json(OUTCOME_TASK));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    expect(picker()).toHaveTextContent(OUTCOME_TASK.display_id);
+    expect(screen.getByTestId('survey-create-submit')).toBeEnabled();
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ outcome_task_id: OUTCOME_TASK.id });
   });
 });

@@ -1,3 +1,4 @@
+import { ReadAgainButton } from '../../../../components/RereadFailedNotice';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { fetchCapabilityScopeViaClient } from '../../../../lib/api/permission-reads';
 import { fetchManagedSystems } from '../../../../lib/api/registry-reads';
@@ -64,6 +65,7 @@ interface SurveyCreateValues {
   type: SurveyType | '';
   system: string;
   outcomeTaskId: string | null;
+  outcomeTaskUnconfirmed: boolean;
   identityProtected: 'true' | 'false' | '';
   mode: 'blank' | 'builtin' | 'existing';
   startingPoint: string;
@@ -170,7 +172,9 @@ export function CreateSurveyDialog({
     enabled: open && canManage && type === 'outcome' && Boolean(system),
     systemId: system,
   });
-  const resolvedOutcomeTask = selectedOutcomeTask.task;
+  const hasChosenOutcomeTask = type === 'outcome' && outcomeTaskId !== null;
+  const confirmedOutcomeTask = hasChosenOutcomeTask ? selectedOutcomeTask.task : null;
+  const outcomeTaskUnconfirmed = hasChosenOutcomeTask && confirmedOutcomeTask === null;
   const displayOutcomeTaskError = outcomeTaskError ?? selectedOutcomeTask.errorMessage;
   const systemsLoading = Boolean(systems.isLoading || systems.isPending || scope.isLoading || scope.isPending);
   const systemsError = Boolean(systems.isError || scope.isError);
@@ -247,8 +251,6 @@ export function CreateSurveyDialog({
     submitDisabledReason = COPY.systemsLoadFailed;
   } else if (startingPointLoading || startingPointListLoading) {
     submitDisabledReason = COPY.loading;
-  } else if (selectedOutcomeTask.isFetching) {
-    submitDisabledReason = OUTCOME_LINK_COPY.taskLoading;
   } else if (!blocked && startingPointListUnavailable) {
     submitDisabledReason = COPY.loadFailed;
   } else if (!blocked && noAvailableStartingPoints) {
@@ -326,7 +328,8 @@ export function CreateSurveyDialog({
       !canManage ||
       values.type === '' ||
       values.system === '' ||
-      values.identityProtected === ''
+      values.identityProtected === '' ||
+      values.outcomeTaskUnconfirmed
     )
       return;
     const startingPoint: SurveyStartingPoint | undefined =
@@ -433,7 +436,8 @@ export function CreateSurveyDialog({
             title,
             type,
             system,
-            outcomeTaskId: resolvedOutcomeTask?.id ?? null,
+            outcomeTaskId: confirmedOutcomeTask?.id ?? null,
+            outcomeTaskUnconfirmed,
             identityProtected,
             mode,
             startingPoint: mode === 'builtin' ? templateId : mode === 'existing' ? sourceId : '',
@@ -577,7 +581,7 @@ export function CreateSurveyDialog({
                     {(control) => (
                       <Combobox
                         {...control}
-                        value={resolvedOutcomeTask?.id ?? null}
+                        value={confirmedOutcomeTask?.id ?? null}
                         onChange={(id) => {
                           setOutcomeTaskId(id);
                           setOutcomeTaskError(undefined);
@@ -585,11 +589,11 @@ export function CreateSurveyDialog({
                         onSearchChange={setTaskSearch}
                         filterOptions={false}
                         options={[
-                          ...(resolvedOutcomeTask
+                          ...(confirmedOutcomeTask
                             ? [
                                 {
-                                  value: resolvedOutcomeTask.id,
-                                  label: `${resolvedOutcomeTask.display_id} · ${resolvedOutcomeTask.title}`,
+                                  value: confirmedOutcomeTask.id,
+                                  label: `${confirmedOutcomeTask.display_id} · ${confirmedOutcomeTask.title}`,
                                 },
                               ]
                             : []),
@@ -610,23 +614,32 @@ export function CreateSurveyDialog({
                       />
                     )}
                   </FormField>
+                  {outcomeTaskUnconfirmed && !displayOutcomeTaskError ? (
+                    <output id="survey-outcome-task-status" className="text-xs text-text-muted">
+                      {OUTCOME_LINK_COPY.taskLoading}
+                    </output>
+                  ) : null}
                   <p id="survey-outcome-task-help" className="text-xs text-text-muted">
                     {system ? OUTCOME_LINK_COPY.taskHelp : OUTCOME_LINK_COPY.systemRequired}
                   </p>
                   {outcomeTaskId !== null ? (
-                    <Button
-                      type="button"
-                      variant="subtle"
-                      size="sm"
-                      className="self-start"
-                      onClick={() => {
-                        setOutcomeTaskId(null);
-                        setOutcomeTaskError(undefined);
-                        document.getElementById('survey-outcome-task')?.focus();
-                      }}
-                    >
-                      {OUTCOME_LINK_COPY.clearTask}
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      {selectedOutcomeTask.retryFailure ? (
+                        <ReadAgainButton failure={selectedOutcomeTask.retryFailure} />
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="subtle"
+                        size="sm"
+                        onClick={() => {
+                          setOutcomeTaskId(null);
+                          setOutcomeTaskError(undefined);
+                          document.getElementById('survey-outcome-task')?.focus();
+                        }}
+                      >
+                        {OUTCOME_LINK_COPY.clearTask}
+                      </Button>
+                    </div>
                   ) : null}
                 </div>
               ) : null}
@@ -903,8 +916,15 @@ export function CreateSurveyDialog({
             </Button>
             <Button
               type="submit"
-              disabled={submitDisabledReason !== undefined}
+              disabled={submitDisabledReason !== undefined || outcomeTaskUnconfirmed}
               disabledReason={submitDisabledReason}
+              aria-describedby={
+                submitDisabledReason === undefined && outcomeTaskUnconfirmed
+                  ? displayOutcomeTaskError
+                    ? 'survey-outcome-task-error'
+                    : 'survey-outcome-task-status'
+                  : undefined
+              }
               data-testid="survey-create-submit"
             >
               초안 만들기

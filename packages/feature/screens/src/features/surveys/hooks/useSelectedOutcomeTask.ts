@@ -1,5 +1,6 @@
 import type { TaskDetailDto } from '@ap/feature-shared';
 import { type Query, type QueryClient, notifyManager, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { RereadFailure } from '../../../components/RereadFailedNotice';
 import { getTask } from '../../../lib/api/tasks';
 import { SURVEY_OUTCOME_LINK_COPY as OUTCOME_LINK_COPY } from '../../../lib/copy/survey-builder';
 import {
@@ -55,10 +56,11 @@ function retireOutcomeTaskPickerPages(client: QueryClient, systemId: string): vo
 /**
  * Exact read for a user-chosen outcome Task ID (#4989).
  * The Task is shown and sent only from a finished, successful, non-placeholder read of that exact
- * ID (`staleTime: 0`). Absence from a picker list alone never clears it; a refused or failed read
- * means it is neither shown nor sent. A refused exact read also retires the selected Managed
- * System's Task picker list pages so clearing the choice cannot expose a cached row before new
- * authorized list evidence arrives.
+ * ID (`staleTime: 0`). Absence from a picker list alone never clears it; while reading, refused,
+ * or failed, the chosen Task is not confirmed (`task` is `null`) so Create stays disabled until it
+ * is confirmed or cleared. A failed (non-refusal) read exposes `retryFailure` for in-place retry.
+ * A refused exact read also retires the selected Managed System's Task picker list pages so
+ * clearing the choice cannot expose a cached row before new authorized list evidence arrives.
  */
 export function useSelectedOutcomeTask(
   taskId: string | null,
@@ -67,6 +69,7 @@ export function useSelectedOutcomeTask(
   task: TaskDetailDto | null;
   isFetching: boolean;
   errorMessage: string | undefined;
+  retryFailure: RereadFailure | undefined;
 } {
   const queryClient = useQueryClient();
   const active = options.enabled && taskId !== null && options.systemId !== '';
@@ -93,6 +96,7 @@ export function useSelectedOutcomeTask(
   const settledError = active && query.isError && isIdle;
   const settledMismatch = active && query.isSuccess && isIdle && !confirmed;
   const isFetching = active && !(confirmed || settledError || settledMismatch);
+  const failedRetryable = active && query.isError && !withdrawsRecord(query.error);
 
   const task = confirmed ? query.data : null;
 
@@ -105,9 +109,20 @@ export function useSelectedOutcomeTask(
     errorMessage = OUTCOME_LINK_COPY.taskRejected;
   }
 
+  const retryFailure: RereadFailure | undefined = failedRetryable
+    ? {
+        count: query.errorUpdateCount ?? 0,
+        retrying: query.isFetching,
+        onRetry: () => {
+          void query.refetch?.();
+        },
+      }
+    : undefined;
+
   return {
     task,
     isFetching,
     errorMessage,
+    retryFailure,
   };
 }
