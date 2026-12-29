@@ -721,7 +721,7 @@ it('opens and clears from the action menu inside the folded chip list', async ()
   expect(zone().getByRole('button', { name: 'module 선택 지우기' })).toHaveFocus();
 });
 
-it.each(['hold', 'move'])('keeps the deferred chip clear recovery only while outside focus is a %s', async kind => {
+it.each(['hold', 'move', 'press'])('keeps the deferred chip clear recovery only while outside focus is a %s', async kind => {
   let apply: (() => void) | undefined;
   function DeferredPane({ children }: { children: ReactNode }) {
     const [pane, setPane] = useState<PaneScreen>({ menuId: 'home', params: {}, query: '?v=1&equip=E1&mod=M1' });
@@ -737,10 +737,11 @@ it.each(['hold', 'move'])('keeps the deferred chip clear recovery only while out
     control.focus();
     await userEvent.setup().keyboard('{Enter}');
     expect(apply).toBeTypeOf('function');
-    if (kind === 'hold') {
+    if (kind !== 'move') {
       control.blur();
       control.hidden = true;
       await waitFor(() => expect(outside).toHaveFocus());
+      if (kind === 'press') fireEvent.mouseDown(outside);
     } else outside.focus();
     act(() => apply!());
     expect(kind === 'hold' ? zone().getByRole('button', { name: 'equipment 선택 지우기' }) : outside).toHaveFocus();

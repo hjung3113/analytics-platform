@@ -2,18 +2,26 @@
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'Hyper', 'Super', 'Symbol', 'Fn', 'CapsLock', 'NumLock', 'ScrollLock', 'FnLock', 'SymbolLock']);
 const COVERING_ATTRIBUTES = ['hidden', 'inert', 'aria-hidden'];
 
-type Watch = { target: Element; homes: HTMLElement[]; event: Event | null };
+type Watch = {
+  target: Element;
+  homes: HTMLElement[];
+  event?: Event;
+  departure?: { destination: Element | null };
+  fallback: LastHolder | null;
+};
 type Loss = {
   homes: HTMLElement[];
-  held: { element: HTMLElement; owner: LastHolder | null } | null;
   restore: HTMLElement | null;
-  candidate: HTMLElement | null;
+  fallback: LastHolder | null;
+  candidate?: HTMLElement | null;
 };
 type LastHolder = { choose: () => HTMLElement | null };
 
 const docs = new WeakMap<Document, ReturnType<typeof createFocusHome>>();
 
-/** Whether the element is available for focus. Callers still check whether their focus attempt succeeded. */
+/** Whether the element is available for focus. Callers still check whether their focus attempt succeeded.
+ * Eligibility checks cover the light DOM.
+ */
 export function canTakeFocus<T extends Element>(element: T | null | undefined): element is T {
   const node: Element | null | undefined = element;
   if (!node?.isConnected || node === node.ownerDocument.body
@@ -30,207 +38,216 @@ export function canTakeFocus<T extends Element>(element: T | null | undefined): 
 }
 
 function createFocusHome(doc: Document) {
+  const claims = new Set<(target: Element) => void>();
   let watch: Watch | null = null;
   let loss: Loss | null = null;
   let lastHolder: LastHolder | null = null;
-  let lastFocusIn: WeakRef<Event> | null = null;
-  let pendingBlur: { watch: Watch | null; loss: Loss | null; target: Element; destination: boolean } | null = null;
+  let focusing: Watch | null = null;
   let task: ReturnType<typeof setTimeout> | undefined;
-  let listening = false;
-  let observingTree = false;
-  let observingLoss = false;
+  let resources: 'off' | 'arrivals' | 'watch' | 'tree' | 'loss' = 'off';
 
-  const vacant = () => !doc.activeElement || doc.activeElement === doc.body;
-  const sync = () => {
-    const listen = !!(watch || loss || lastHolder);
-    if (listen !== listening) {
-      listening = listen;
-      if (listen) {
-        doc.addEventListener('focusin', onFocusIn, true);
-        doc.addEventListener('blur', onBlur, true);
-        doc.addEventListener('pointerdown', endOnInteraction, true);
-        doc.addEventListener('mousedown', endOnInteraction, true);
-        doc.addEventListener('keydown', onKey, true);
-      } else {
-        doc.removeEventListener('focusin', onFocusIn, true);
-        doc.removeEventListener('blur', onBlur, true);
-        doc.removeEventListener('pointerdown', endOnInteraction, true);
-        doc.removeEventListener('mousedown', endOnInteraction, true);
-        doc.removeEventListener('keydown', onKey, true);
+  const active = () => doc.activeElement === doc.body ? null : doc.activeElement;
+  // A press, a key or a blur matters only to a watched or lost focus; whoever just listens for claims needs arrivals.
+  const watchListeners = { blur: onBlur, pointerdown: onPress, mousedown: onPress, keydown: onKey } as const;
+  function sync() {
+    const next = loss ? 'loss' : watch ? watch.homes.length || (lastHolder && watch.fallback === lastHolder) ? 'tree' : 'watch'
+      : lastHolder || claims.size ? 'arrivals' : 'off';
+    if (next === resources) return;
+    if (resources === 'off') doc.addEventListener('focusin', onFocusIn, true);
+    else if (next === 'off') doc.removeEventListener('focusin', onFocusIn, true);
+    const watches = (state: typeof resources) => state !== 'off' && state !== 'arrivals';
+    if (watches(next) !== watches(resources)) {
+      for (const [type, handler] of Object.entries(watchListeners)) {
+        if (watches(next)) doc.addEventListener(type, handler as EventListener, true);
+        else doc.removeEventListener(type, handler as EventListener, true);
       }
     }
-    const tree = !!(watch?.homes.length || loss);
-    if (tree !== observingTree) {
-      observingTree = tree;
-      if (tree) treeObserver.observe(doc, { childList: true, subtree: true });
-      else treeObserver.disconnect();
-    }
-    const attributes = !!loss;
-    if (attributes !== observingLoss) {
-      observingLoss = attributes;
-      if (attributes) lossObserver.observe(doc, {
-        attributes: true, attributeOldValue: true, subtree: true,
+    if (resources === 'tree' || resources === 'loss') observer.disconnect();
+    resources = next;
+    if (next === 'tree' || next === 'loss') observer.observe(doc, {
+      childList: true, subtree: true,
+      ...(next === 'loss' && {
+        attributes: true, attributeOldValue: true,
         attributeFilter: [...COVERING_ATTRIBUTES, 'disabled'],
-      });
-      else lossObserver.disconnect();
-    }
-  };
-  const clear = () => {
-    watch = null;
-    loss = null;
-    pendingBlur = null;
+      }),
+    });
+  }
+
+  function end() {
+    watch = loss = null;
     clearTimeout(task);
     task = undefined;
-  };
-  const end = () => { clear(); sync(); };
-  const endOnInteraction = () => {
-    if (loss) {
-      const { held, homes } = loss;
-      clear();
-      if (held && doc.activeElement === held.element && (lastHolder || homes.length)) {
-        watch = { target: held.element, homes, event: null };
-      }
-      sync();
-    } else if (watch && (pendingBlur || !watch.target.isConnected) && doc.activeElement !== watch.target) end();
-  };
-  const onKey = (event: KeyboardEvent) => { if (!MODIFIERS.has(event.key)) endOnInteraction(); };
-  const onFocusIn = (event: FocusEvent) => {
-    lastFocusIn = new WeakRef(event);
-    if (event.target === loss?.held?.element) return;
-    clear();
-    const target = event.target as Element | null;
-    if (lastHolder && target?.nodeType === 1 && target !== doc.body) {
-      watch = { target, event, homes: [] };
-    }
     sync();
-  };
-  const hold = (current: Loss, element: HTMLElement, owner: LastHolder | null = null) => {
-    if (!canTakeFocus(element) || element.ownerDocument !== doc) return false;
-    current.held = { element, owner };
-    element.focus({ preventScroll: true });
-    if (doc.activeElement === element || loss !== current) return true;
-    current.held = null;
-    return false;
-  };
-  const askLastHolder = (current: Loss) => {
-    if (loss !== current || current.held || !vacant() || !lastHolder) return;
-    const holder = lastHolder;
-    const element = holder.choose();
-    if (loss !== current || lastHolder !== holder || !vacant()) return;
-    current.candidate = element;
-    if (element) hold(current, element, holder);
-  };
-  const place = (current: Loss, afterTask = false) => {
-    if (loss !== current || current.held || !vacant()) return;
-    while (current.homes.length) {
-      const home = current.homes.shift();
-      if (home && hold(current, home)) return;
+  }
+  function claim(target: Element) {
+    for (const listener of [...claims]) {
+      if ((active() ?? doc.body) !== target) break;
+      if (claims.has(listener)) listener(target);
     }
-    if (lastHolder) {
-      if (afterTask) askLastHolder(current);
-      else schedule(() => askLastHolder(current));
-    } else end();
-  };
-  const schedule = (callback: () => void) => {
-    clearTimeout(task);
-    task = setTimeout(() => { task = undefined; callback(); }, 0);
-  };
-  const lose = (target: Element, afterTask = false) => {
-    if (watch?.target !== target && loss?.held?.element !== target) return;
-    const current = loss ?? {
-      homes: watch?.homes ?? [], held: null, candidate: null,
-      restore: target.isConnected && target.matches(':disabled') && 'focus' in target ? target as HTMLElement : null,
-    };
-    watch = null;
-    current.held = null;
-    loss = current;
+  }
+  function onFocusIn(event: FocusEvent) {
+    const target = active();
+    if (!target || event.target !== target) return;
+    if (focusing === watch && focusing?.target === target) {
+      focusing = null;
+      return;
+    }
+    // Returning to the window can report the focus that the document retained.
+    if (loss && watch?.target === target && !watch.departure) return;
+    end();
+    const arrival: Watch = { target, event, homes: [], fallback: lastHolder };
+    watch = arrival;
     sync();
-    place(current, afterTask);
-  };
-  function blur(target: Element, relatedTarget: EventTarget | null) {
-    if (watch?.target !== target && loss?.held?.element !== target) return;
-    const check = { watch, loss, target, destination: !!relatedTarget };
-    pendingBlur = check;
     queueMicrotask(() => {
-      if (pendingBlur !== check) return;
-      if (doc.activeElement === target) { pendingBlur = null; return; }
-      const finish = () => {
-        if (pendingBlur !== check || watch !== check.watch || loss !== check.loss) return;
-        pendingBlur = null;
-        if (vacant() && !canTakeFocus(target)) lose(target, check.destination);
-        else end();
-      };
-      if (check.destination) schedule(finish);
-      else finish();
+      if (watch === arrival && !arrival.homes.length && !arrival.fallback) end();
     });
+    claim(target);
+  }
+  function onPress() {
+    const current = watch;
+    const target = active();
+    if (loss) {
+      end();
+      if (target && current?.target === target) {
+        if (current.homes.length || lastHolder) watch = { target, homes: current.homes, fallback: lastHolder };
+        sync();
+      }
+      claim(target ?? doc.body);
+    } else if (current && (current.departure || !current.target.isConnected) && target !== current.target) {
+      end();
+    }
+  }
+  function onKey(event: KeyboardEvent) {
+    if (!MODIFIERS.has(event.key)) onPress();
   }
   function onBlur(event: FocusEvent) {
     const target = event.target as Element | null;
     if (target?.nodeType === 1) blur(target, event.relatedTarget);
   }
-  const treeObserver = new MutationObserver(() => {
-    // Keep the existing removal path where the engine does not send blur.
-    const target = loss?.held?.element ?? watch?.target;
-    if (target && !target.isConnected && !pendingBlur && vacant()) lose(target);
-    else restore();
-  });
-  function restore() {
-    const current = loss;
-    const target = current?.restore;
-    if (!current || !target) return;
-    if (!target.isConnected) { current.restore = null; return; }
-    if ((!vacant() && doc.activeElement !== current.held?.element) || !canTakeFocus(target)) return;
-    current.restore = null;
-    target.focus({ preventScroll: true });
+  function blur(target: Element, relatedTarget: EventTarget | null) {
+    const current = watch;
+    if (!current || current.target !== target) return;
+    if (focusing === current) focusing = null;
+    const departure = { destination: relatedTarget && 'nodeType' in relatedTarget && relatedTarget.nodeType === 1 ? relatedTarget as Element : null };
+    current.departure = departure;
+    queueMicrotask(() => {
+      if (watch === current && current.departure === departure) settle();
+    });
   }
-  const lossObserver = new MutationObserver(records => {
-    restore();
+  function nextTask() {
+    task ??= setTimeout(() => {
+      task = undefined;
+      settle(true);
+    }, 0);
+  }
+  function moveFocus(element: HTMLElement, held?: Watch) {
+    focusing = held ?? null;
+    try { element.focus({ preventScroll: true }); }
+    finally { focusing = null; }
+  }
+  function settle(afterTask = false, retry = false) {
+    const target = active();
+    const leaving = watch;
+    if (leaving && (leaving.departure || !leaving.target.isConnected)) {
+      if (target === leaving.target) {
+        // A window can blur while the document keeps its active element.
+        delete leaving.departure;
+      } else {
+        const origin = leaving.target;
+        if (target || canTakeFocus(leaving.target)) { end(); return; }
+        if (!afterTask && leaving.departure?.destination?.isConnected) { nextTask(); return; }
+        clearTimeout(task);
+        task = undefined;
+        const previous = loss;
+        loss = {
+          homes: leaving.homes,
+          fallback: leaving.fallback,
+          restore: previous?.restore ?? (origin.isConnected && origin.matches(':disabled') && 'focus' in origin ? origin as HTMLElement : null),
+        };
+        watch = null;
+        sync();
+        retry = true;
+      }
+    }
+
+    const newLoss = !!leaving && !watch;
     const current = loss;
-    if (!current || task !== undefined) return;
-    if (records.some(({ attributeName, oldValue, target }) => {
+    if (!current || (target && target !== watch?.target)) return;
+    if (current.restore && !current.restore.isConnected) current.restore = null;
+    if (canTakeFocus(current.restore)) {
+      const original = current.restore;
+      current.restore = null;
+      moveFocus(original);
+      if (loss !== current || active()) return;
+    }
+    if (watch) return;
+
+    const hold = (element: HTMLElement | null) => {
+      if (!canTakeFocus(element) || element.ownerDocument !== doc) return false;
+      watch = { target: element, homes: current.homes, fallback: lastHolder };
+      moveFocus(element, watch);
+      if (active() === element || loss !== current) return true;
+      watch = null;
+      return false;
+    };
+    while (current.homes.length) {
+      if (hold(current.homes.shift() ?? null)) return;
+    }
+    if (!current.fallback || current.fallback !== lastHolder) { end(); return; }
+    if (!afterTask && newLoss) { nextTask(); return; }
+    if (task !== undefined || (!afterTask && !retry)) return;
+    const element = current.fallback.choose();
+    if (loss !== current || current.fallback !== lastHolder || active()) return;
+    current.candidate = element;
+    hold(element);
+  }
+  const observer = new MutationObserver(records => {
+    const candidate = loss?.candidate;
+    const uncovered = records.some(({ attributeName, oldValue, target }) => {
       if (!attributeName || attributeName === 'disabled' || oldValue === null) return false;
-      if (current.candidate?.isConnected && !target.contains(current.candidate)) return false;
+      if (candidate?.isConnected && !target.contains(candidate)) return false;
       const value = (target as Element).getAttribute(attributeName);
       return attributeName === 'aria-hidden' ? oldValue === 'true' && value !== 'true' : value === null;
-    })) {
-      askLastHolder(current);
-    }
+    });
+    settle(false, uncovered);
   });
 
   return {
-    get held() { return loss?.held?.element ?? null; },
+    get held() { return loss ? watch?.target ?? null : null; },
     watch(home: HTMLElement, target: Element, event: Event) {
-      if (target === loss?.held?.element || (doc.activeElement !== target && event !== lastFocusIn?.deref())) return;
+      if (loss && watch?.target === target) return;
+      if (active() !== target && (watch?.event !== event || (target.isConnected && !watch.departure))) return;
       if (watch?.event !== event) {
-        clear();
-        watch = { target, event, homes: [] };
+        end();
+        watch = { target, event, homes: [], fallback: lastHolder };
       }
       if (!watch.homes.includes(home)) watch.homes.push(home);
       sync();
-      if (!target.isConnected) queueMicrotask(() => {
-        if (watch?.event === event && vacant() && !pendingBlur) lose(target);
-      });
+      const arrival = watch;
+      if (!target.isConnected) queueMicrotask(() => { if (watch === arrival) settle(); });
     },
     blur,
     setLastHolder(choose: () => HTMLElement | null) {
       const registration = { choose };
-      const active = doc.activeElement;
-      if ((loss && (!loss.held || loss.held.owner))
-        || (watch && !watch.homes.length && active !== watch.target)) clear();
+      const target = active();
+      if (loss && (!watch || watch.target === loss.candidate)) end();
       lastHolder = registration;
-      if (!watch && !loss && active && active !== doc.body) {
-        watch = { target: active, homes: [], event: null };
-      }
+      if (target && !watch) watch = { target, homes: [], fallback: registration };
+      else if (watch && watch.target === target && !watch.departure) watch.fallback = registration;
       sync();
       return () => {
         if (lastHolder !== registration) return;
         lastHolder = null;
-        if ((loss && (!loss.held || loss.held.owner === registration)) || (watch && !watch.homes.length)) clear();
+        if ((loss && (!watch || watch.target === loss.candidate)) || (watch && !watch.homes.length && !loss)) end();
         sync();
       };
     },
-    layoutSettled() {
-      if (loss && task === undefined) askLastHolder(loss);
+    layoutSettled() { queueMicrotask(() => settle(false, true)); },
+    listen(listener: (target: Element) => void) {
+      const subscription = (target: Element) => listener(target);
+      claims.add(subscription);
+      sync();
+      return () => { claims.delete(subscription); sync(); };
     },
   };
 }
@@ -271,11 +288,10 @@ export function isFocusUnclaimed(doc: Document = document): boolean {
   return active === null || active === doc.body || active === docs.get(doc)?.held;
 }
 
-/** Listens for a focus arrival that claims focus. A temporary hold still dispatches the original event. */
-export function listenForFocusClaim(
-  doc: Document, listener: (event: FocusEvent) => void, options?: boolean | AddEventListenerOptions,
-): () => void {
-  const onFocus = (event: FocusEvent) => { if (!isFocusUnclaimed(doc)) listener(event); };
-  doc.addEventListener('focusin', onFocus, options);
-  return () => doc.removeEventListener('focusin', onFocus, options);
+/**
+ * Reports the active element when focus is claimed, including a press or non-modifier key during a hold.
+ * Uses the document body when focus is vacant. Returns the unsubscribe function.
+ */
+export function listenForFocusClaim(doc: Document, listener: (target: Element) => void): () => void {
+  return getState(doc).listen(listener);
 }

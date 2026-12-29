@@ -647,7 +647,7 @@ describe('TreeMatrix emphasis', () => {
   });
 });
 
-it.each(['hold', 'move'])('keeps the delayed matrix focus only while outside focus is a %s', async kind => {
+it.each(['hold', 'move', 'press'])('keeps the delayed matrix focus only while outside focus is a %s', async kind => {
   const outside = document.body.appendChild(document.createElement('button'));
   const remove = setLastFocusHolder(() => outside);
   const onWindowChange = vi.fn();
@@ -660,10 +660,11 @@ it.each(['hold', 'move'])('keeps the delayed matrix focus only while outside foc
     act(() => source.focus());
     fireEvent.keyDown(source, { key: 'PageDown' });
     expect(onWindowChange).toHaveBeenCalledWith(4);
-    if (kind === 'hold') {
+    if (kind !== 'move') {
       source.blur();
       source.hidden = true;
       await waitFor(() => expect(outside).toHaveFocus());
+      if (kind === 'press') fireEvent.mouseDown(outside);
     } else act(() => outside.focus());
     view.rerender(grid(true));
     expect(kind === 'hold' ? cell('remote', 'x') : outside).toHaveFocus();

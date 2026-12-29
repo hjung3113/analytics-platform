@@ -104,13 +104,12 @@ function CatalogWorkspace({ query, rejectedNode, onSequenceLoad }: { query: Quer
     const aside = panel.current;
     if (!overlayOpen || !aside) return;
     const doc = aside.ownerDocument;
-    const dismissOnFocusOutside = (event: FocusEvent) => {
-      const target = event.target;
-      if (target instanceof Node && !aside.contains(target) && !supportToggle.current?.contains(target) && !focusToggle.current?.contains(target)) {
+    const dismissOnFocusOutside = (target: Element) => {
+      if (!aside.contains(target) && !supportToggle.current?.contains(target) && !focusToggle.current?.contains(target)) {
         closeSupport({ returnFocus: false });
       }
     };
-    return listenForFocusClaim(doc, dismissOnFocusOutside, true);
+    return listenForFocusClaim(doc, dismissOnFocusOutside);
   }, [closeSupport, overlayOpen]);
   function resize(next: number) { setPreference(old => ({ ...old, width: Math.max(SUPPORT_MIN_WIDTH, Math.min(maxWidth, next)) })); }
   function separatorKey(event: KeyboardEvent) {

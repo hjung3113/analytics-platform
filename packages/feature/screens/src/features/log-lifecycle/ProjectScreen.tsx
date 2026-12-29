@@ -137,7 +137,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
     if (doc.activeElement !== button) focus.abort();
     // Native disabling or detaching the opener may leave focus on body. A newer interaction ends our claim to focus.
     const cancel = () => focus.abort();
-    listenForFocusClaim(doc, cancel, { capture: true, signal: focus.signal });
+    if (!focus.signal.aborted) focus.signal.addEventListener('abort', listenForFocusClaim(doc, cancel), { once: true });
     doc.addEventListener('pointerdown', cancel, { capture: true, signal: focus.signal });
     return cancel;
   }

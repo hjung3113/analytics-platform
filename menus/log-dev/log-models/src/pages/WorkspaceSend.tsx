@@ -63,11 +63,12 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
     if (!doc || !ownsFocus(doc.activeElement)) return;
     const listener = new AbortController();
     sendFocus.current = { phase, listener };
-    const releaseOnOutsideInteraction = (event: Event) => {
-      if (!ownsFocus(event.target)) releaseFocusClaim();
+    const releaseOnOutsideInteraction = (target: EventTarget | null) => {
+      if (!ownsFocus(target)) releaseFocusClaim();
     };
-    listenForFocusClaim(doc, releaseOnOutsideInteraction, { capture: true, signal: listener.signal });
-    doc.addEventListener('pointerdown', releaseOnOutsideInteraction, { capture: true, signal: listener.signal });
+    const stopListening = listenForFocusClaim(doc, releaseOnOutsideInteraction);
+    listener.signal.addEventListener('abort', stopListening, { once: true });
+    doc.addEventListener('pointerdown', event => releaseOnOutsideInteraction(event.target), { capture: true, signal: listener.signal });
   }
 
   function claimDismissal() {

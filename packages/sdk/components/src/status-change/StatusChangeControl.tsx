@@ -317,7 +317,7 @@ function StatusChangeForm(props: StatusChangeSurfaceProps) {
     };
     trackFocus();
     // Remember a move even if that control later loses focus.
-    return listenForFocusClaim(control.ownerDocument, trackFocus, true);
+    return listenForFocusClaim(control.ownerDocument, trackFocus);
   }, [reading]);
 
   useLayoutEffect(() => {

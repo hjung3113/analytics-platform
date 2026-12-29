@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from '../components/shadcn/alert-dialog';
 import { Dialog, DialogContent, DialogTitle } from '../components/shadcn/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/shadcn/dropdown-menu';
-import { isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, setLastFocusHolder } from '../focusHome';
+import { isFocusUnclaimed, listenForFocusClaim, notifyFocusLayoutSettled, registerFocusHome, setLastFocusHolder } from '../focusHome';
 import { useFocusHome } from '../useFocusHome';
 
 afterEach(cleanup);
@@ -268,8 +268,8 @@ it('leaves no document listeners after a key-remounted home holds and is removed
   }
   const view = render(<KeyedHome homeKey={1} shown mounted />);
   view.rerender(<KeyedHome homeKey={2} shown mounted />);
-  const counts = { focusin: 0, pointerdown: 0, keydown: 0 };
-  const isTracked = (type: string): type is keyof typeof counts => type === 'focusin' || type === 'pointerdown' || type === 'keydown';
+  const counts = { focusin: 0, blur: 0, pointerdown: 0, mousedown: 0, keydown: 0 };
+  const isTracked = (type: string): type is keyof typeof counts => Object.hasOwn(counts, type);
   const origAdd = document.addEventListener.bind(document);
   const origRemove = document.removeEventListener.bind(document);
   const addSpy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
@@ -285,10 +285,10 @@ it('leaves no document listeners after a key-remounted home holds and is removed
     view.rerender(<KeyedHome homeKey={2} shown={false} mounted />);
     await settle();
     expect(hasFocus(screen.getByTestId('home-2'))).toBe(true);
-    expect(counts).toEqual({ focusin: 1, pointerdown: 1, keydown: 1 });
+    expect(counts).toEqual({ focusin: 1, blur: 1, pointerdown: 1, mousedown: 1, keydown: 1 });
     view.rerender(<KeyedHome homeKey={2} shown={false} mounted={false} />);
     await settle();
-    expect(counts).toEqual({ focusin: 0, pointerdown: 0, keydown: 0 });
+    expect(counts).toEqual({ focusin: 0, blur: 0, pointerdown: 0, mousedown: 0, keydown: 0 });
   } finally {
     addSpy.mockRestore();
     removeSpy.mockRestore();
@@ -429,8 +429,8 @@ it('takes focus after the turn when a connected destination refuses focus and le
   await settle();
 
   let activeObservers = 0;
-  const counts = { focusin: 0, pointerdown: 0, keydown: 0 };
-  const isTracked = (type: string): type is keyof typeof counts => type === 'focusin' || type === 'pointerdown' || type === 'keydown';
+  const counts = { focusin: 0, blur: 0, pointerdown: 0, mousedown: 0, keydown: 0 };
+  const isTracked = (type: string): type is keyof typeof counts => Object.hasOwn(counts, type);
   const origObserve = MutationObserver.prototype.observe;
   const origDisconnect = MutationObserver.prototype.disconnect;
   const origAdd = document.addEventListener.bind(document);
@@ -459,7 +459,7 @@ it('takes focus after the turn when a connected destination refuses focus and le
     view2.rerender(page(false, false));
     await settle();
     expect(activeObservers).toBe(0);
-    expect(counts).toEqual({ focusin: 0, pointerdown: 0, keydown: 0 });
+    expect(counts).toEqual({ focusin: 0, blur: 0, pointerdown: 0, mousedown: 0, keydown: 0 });
   } finally {
     view2.unmount();
     observeSpy.mockRestore();
@@ -562,7 +562,7 @@ it.each(['hidden', 'inert', 'aria-hidden', 'layout'] as const)(
     const choose = vi.fn(() => candidate);
     const remove = setLastFocusHolder(choose);
     const report = vi.fn();
-    const stop = listenForFocusClaim(document, report, true);
+    const stop = listenForFocusClaim(document, report);
     try {
       const control = button('control');
       control.focus();
@@ -669,3 +669,223 @@ it.each(['Shift', 'Tab', 'mousedown'] as const)(
     } finally { remove(); }
   },
 );
+
+it.each(['explicit blur', 'refocus', 'press'] as const)('ends a disabled control return on %s', async interaction => {
+  render(<Home name="home"><button type="button">control</button></Home>);
+  const control = screen.getByRole<HTMLButtonElement>('button', { name: 'control' });
+  const home = screen.getByTestId('home');
+  const report = vi.fn();
+  const stop = listenForFocusClaim(document, report);
+  try {
+    control.focus();
+    loseFocus(control, () => { control.disabled = true; });
+    await settle();
+    expect(home).toHaveFocus();
+    report.mockClear();
+    if (interaction === 'explicit blur') {
+      control.disabled = false;
+      home.blur();
+    } else if (interaction === 'refocus') {
+      home.blur();
+      home.focus();
+      control.disabled = false;
+    } else {
+      fireEvent.pointerDown(home);
+      fireEvent.mouseDown(home);
+      control.disabled = false;
+    }
+    await settle();
+    expect(interaction === 'explicit blur' ? document.body : home).toHaveFocus();
+    expect(report.mock.calls).toEqual(interaction === 'explicit blur' ? [] : [[home]]);
+  } finally { stop(); }
+});
+
+it('watches the destination of a synchronous redirect, even when an older focusin arrives later', async () => {
+  render(<><button type="button">first</button><button type="button">destination</button><button type="button">fallback</button></>);
+  const first = button('first');
+  const destination = button('destination');
+  const remove = setLastFocusHolder(() => button('fallback'));
+  try {
+    first.addEventListener('focus', () => destination.focus());
+    first.focus();
+    expect(destination).toHaveFocus();
+    loseFocus(destination, () => { destination.hidden = true; });
+    await settle();
+    expect(button('fallback')).toHaveFocus();
+  } finally { remove(); }
+});
+
+it('serves an existing home chain without offering its departure to a newly registered fallback', async () => {
+  render(<><Home name="home"><button type="button">control</button></Home><button type="button">fallback</button></>);
+  const control = button('control');
+  control.focus();
+  loseFocus(control, () => screen.getByTestId('home').setAttribute('inert', ''));
+  const choose = vi.fn(() => button('fallback'));
+  const remove = setLastFocusHolder(choose);
+  try {
+    await settle();
+    expect(choose).not.toHaveBeenCalled();
+    expect(document.body).toHaveFocus();
+  } finally { remove(); }
+});
+
+it('recovers in the microtask when the named destination is already gone', async () => {
+  const page = (shown: boolean) => <><Home name="home">{shown && <button type="button">control</button>}</Home>{shown && <button type="button">destination</button>}</>;
+  const view = render(page(true));
+  const control = button('control');
+  const destination = button('destination');
+  control.focus();
+  fireEvent.blur(control, { relatedTarget: destination });
+  view.rerender(page(false));
+  await Promise.resolve();
+  expect(screen.getByTestId('home')).toHaveFocus();
+});
+
+it('settles every three-event sequence and releases idle resources', async () => {
+  const events = ['focus A', 'focus B', 'blur', 'remove', 'disable', 'enable', 'press',
+    'remove home', 'set fallback', 'remove fallback'] as const;
+  type Place = 'A' | 'B' | 'home' | 'fallback' | 'body';
+  const frame = document.body.appendChild(document.createElement('iframe'));
+  const doc = frame.contentDocument!;
+  const listeners = new Set<string>();
+  const observing = new Set<MutationObserver>();
+  const add = doc.addEventListener.bind(doc);
+  const remove = doc.removeEventListener.bind(doc);
+  const observe = MutationObserver.prototype.observe;
+  const disconnect = MutationObserver.prototype.disconnect;
+  const spies = [
+    vi.spyOn(doc, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (['focusin', 'blur', 'pointerdown', 'mousedown', 'keydown'].includes(type)) listeners.add(type);
+      add(type, listener, options);
+    }),
+    vi.spyOn(doc, 'removeEventListener').mockImplementation((type, listener, options) => {
+      listeners.delete(type);
+      remove(type, listener, options);
+    }),
+    vi.spyOn(MutationObserver.prototype, 'observe').mockImplementation(function (this: MutationObserver, target, options) {
+      if (target === doc) observing.add(this);
+      observe.call(this, target, options);
+    }),
+    vi.spyOn(MutationObserver.prototype, 'disconnect').mockImplementation(function (this: MutationObserver) {
+      observing.delete(this);
+      disconnect.call(this);
+    }),
+  ];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const flush = async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.runOnlyPendingTimers();
+    await Promise.resolve();
+  };
+  let stopFallback: (() => void) | undefined;
+  try {
+    for (const first of events) for (const second of events) for (const third of events) {
+      const home = doc.createElement('div');
+      const a = doc.createElement('button');
+      const b = doc.createElement('button');
+      const fallback = doc.createElement('button');
+      home.tabIndex = -1;
+      home.append(a);
+      doc.body.append(home, b, fallback);
+      home.addEventListener('focusin', event => registerFocusHome(home, event.target as Element, event));
+      const nodes = { A: a, B: b, home, fallback, body: doc.body };
+      let expected: Place = 'A';
+      let held = false;
+      let returnToA = false;
+      a.focus();
+
+      const afterLoss = (place: Place): Place => {
+        if (place !== 'A' && !held && !stopFallback) return 'body';
+        if (place === 'A' && home.isConnected) return 'home';
+        return stopFallback ? 'fallback' : 'body';
+      };
+      for (const step of [first, second, third]) {
+        const before = expected;
+        switch (step) {
+          case 'focus A':
+          case 'focus B': {
+            const place = step === 'focus A' ? 'A' : 'B';
+            if (nodes[place].isConnected && !nodes[place].disabled) {
+              nodes[place].focus();
+              expected = place;
+              held = returnToA = false;
+            }
+            break;
+          }
+          case 'blur':
+            nodes[before].blur();
+            expected = 'body';
+            held = returnToA = false;
+            break;
+          case 'remove':
+            if (before === 'A' || before === 'B') {
+              nodes[before].remove();
+              expected = afterLoss(before);
+              held = expected !== 'body';
+            }
+            break;
+          case 'disable':
+            if (before === 'A') a.blur();
+            a.disabled = true;
+            if (before === 'A') {
+              expected = afterLoss(before);
+              held = expected !== 'body';
+              returnToA = true;
+            }
+            break;
+          case 'enable':
+            a.disabled = false;
+            if (a.isConnected && returnToA) {
+              expected = 'A';
+              held = returnToA = false;
+            }
+            break;
+          case 'press':
+            nodes[before].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            held = returnToA = false;
+            break;
+          case 'remove home':
+            home.remove();
+            if (before === 'A' || before === 'home') {
+              expected = afterLoss(before);
+              held = expected !== 'body';
+            }
+            returnToA = false;
+            break;
+          case 'set fallback':
+            if (stopFallback && before === 'fallback') held = returnToA = false;
+            stopFallback = setLastFocusHolder(() => fallback, doc);
+            break;
+          case 'remove fallback':
+            if (stopFallback && before === 'fallback') held = returnToA = false;
+            stopFallback?.();
+            stopFallback = undefined;
+            break;
+        }
+        await flush();
+        const trace = [first, second, third, 'at', step].join(' / ');
+        expect(doc.activeElement === nodes[expected], trace).toBe(true);
+        expect(isFocusUnclaimed(doc), trace).toBe(held || expected === 'body');
+        if (!stopFallback && !held && (expected === 'body' || expected === 'B')) {
+          expect(listeners.size, trace).toBe(0);
+          expect(observing.size, trace).toBe(0);
+          expect(vi.getTimerCount(), trace).toBe(0);
+        }
+      }
+
+      stopFallback?.();
+      stopFallback = undefined;
+      doc.body.replaceChildren();
+      await flush();
+      expect(listeners.size).toBe(0);
+      expect(observing.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  } finally {
+    stopFallback?.();
+    frame.remove();
+    for (const spy of spies) spy.mockRestore();
+    vi.useRealTimers();
+  }
+}, 20_000);

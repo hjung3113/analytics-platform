@@ -189,8 +189,8 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
   useEffect(() => { requested.current = null; }, [offset, generation, nodes]);
   useEffect(() => {
     if (!pending) return;
-    const cancelOutsideFocus = (event: FocusEvent) => {
-      if (event.target instanceof Node && !viewport.current?.contains(event.target)) setPending(null);
+    const cancelOutsideFocus = (target: Element) => {
+      if (!viewport.current?.contains(target)) setPending(null);
     };
     return listenForFocusClaim(document, cancelOutsideFocus);
   }, [pending]);

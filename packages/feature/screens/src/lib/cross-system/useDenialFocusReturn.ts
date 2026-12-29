@@ -13,8 +13,8 @@ export function focusListDenialCard(card: HTMLDivElement | null, options?: Focus
 export function useDenialFocusReturn(denied: boolean, cardRef: RefObject<HTMLDivElement | null>) {
   const lastFocused = useRef<Element | null>(null);
   useEffect(() => {
-    const record = (event: FocusEvent) => {
-      lastFocused.current = event.target instanceof Element ? event.target : null;
+    const record = (target: Element) => {
+      lastFocused.current = target;
     };
     // Focus that leaves a still-connected element was moved by the user, not by a removal; a restore that focuses it again keeps it (#3072).
     const release = (event: FocusEvent) => {

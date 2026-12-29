@@ -162,10 +162,10 @@ export function LegendTree(props: LegendTreeProps) {
   }, [model.duplicate, expanded, controlled]);
 
   useEffect(() => {
-    const onFocus = (event: FocusEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) ownsFocus.current = false;
+    const onFocus = (target: Element) => {
+      if (!root.current?.contains(target)) ownsFocus.current = false;
       // Focus that moved anywhere else (a removal fires no focusin) means the head button no longer owns it.
-      if (!(event.target instanceof HTMLElement && event.target.hasAttribute('data-legend-show-all'))) showAllFocused.current = false;
+      if (!(target instanceof HTMLElement && target.hasAttribute('data-legend-show-all'))) showAllFocused.current = false;
     };
     return listenForFocusClaim(document, onFocus);
   }, []);

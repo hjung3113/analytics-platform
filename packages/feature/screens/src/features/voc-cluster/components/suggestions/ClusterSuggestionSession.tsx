@@ -169,7 +169,7 @@ export function ClusterSuggestionSession({
           ? undoNodes.current.get(focus.id)
           : listNode.current;
     // Focus that waits for a restored row ends when the person goes on to another control (#4819).
-    const onFocusIn = () => {
+    const onClaim = () => {
       if (focus.restored) setFocus(null);
     };
     if (target) {
@@ -181,7 +181,7 @@ export function ClusterSuggestionSession({
       listNode.current?.focus();
       setFocus(null);
     }, 1000);
-    const stopListening = listenForFocusClaim(document, onFocusIn);
+    const stopListening = listenForFocusClaim(document, onClaim);
     return () => {
       clearTimeout(fallback);
       stopListening();
